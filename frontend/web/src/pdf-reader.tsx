@@ -1,20 +1,43 @@
-import { useId, useEffect, useState, useRef } from 'react';
+import { type FormEvent, useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { type Book, useCheckpoint } from './book-session';
 import './pdf-reader.css';
 
 type Ink = {
-  widths?: number[];
-  opacity?: number;
-  color?: number;
-  width?: number;
   tool: 'pen' | 'marker';
-  points: [number, number][];
+  family: 'pressure_pen' | 'marker' | 'highlighter' | 'dashed_line';
+  color: number;
+  size: number;
+  epsilon?: number;
+  opacity: number;
+  inputs?: string;
+  points?: [number, number][];
+  pressures?: number[];
 };
-// Match the native ink outline. Fill once so overlapping samples do not darken translucent strokes.
-function inkOutline(points: Ink['points'], widths: number[], w: number, h: number) {
-  const sample = points.map(([x, y], i) => ({ x: x * w, y: y * h, r: (widths[i] * w) / 1600 }));
+
+type SearchHit = {
+  page: number;
+  excerpt: string;
+  rects: [number, number, number, number][];
+};
+
+type InkNote = {
+  page: number;
+  language: string;
+  ink_version: number;
+  effective_text: string;
+  edited: boolean;
+  bboxes?: [number, number, number, number][] | null;
+};
+
+// Match variable pressure strokes in 800-unit page width coordinates. Fill once so translucent joins do not darken.
+function inkOutline(points: [number, number][], pressures: number[], size: number) {
+  const sample = points.map(([x, y], i) => {
+    const p = pressures[i] ?? 0.5;
+    const r = Math.max(0.25, size * (0.35 + p * 0.65) * 0.5);
+    return { x, y, r };
+  });
   return sample
     .map(({ x, y, r }, i) => {
       const dot = `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0Z`;
@@ -184,6 +207,16 @@ export function PdfReader({
   const [failure, setFailure] = useState(false);
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [ink, setInk] = useState<Ink[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [noteHits, setNoteHits] = useState<InkNote[]>([]);
+  const [outlineHits, setOutlineHits] = useState<Bookmark[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [searchedQuery, setSearchedQuery] = useState('');
+  const [highlights, setHighlights] = useState<[number, number, number, number][]>([]);
+  const [returnPage, setReturnPage] = useState<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const count = book.ebook_summary!.spine_count;
   const start = useRef(initialSpine);
@@ -222,7 +255,7 @@ export function PdfReader({
     if (!path) return;
     const request = new AbortController();
     const load = () =>
-      void api<{ strokes: Ink[] }>(path + '/ink', { signal: request.signal })
+      void api<{ strokes: Ink[] }>(path + '/ink?include_geometry=1', { signal: request.signal })
         .then((data) => {
           if (!request.signal.aborted) setInk(data.strokes);
         })
@@ -283,15 +316,46 @@ export function PdfReader({
       window.clearTimeout(timer);
     };
   }, [path, size]);
-  function go(next: number) {
-    if (next === page || next < 0 || next >= count) return;
+  function go(next: number, nextHighlights: [number, number, number, number][] = []) {
+    if (next === page) {
+      setHighlights(nextHighlights);
+      return;
+    }
+    if (next < 0 || next >= count) return;
     setSize(undefined);
     setInk([]);
+    setHighlights(nextHighlights);
     setFailure(false);
     setPage(next);
     viewport.current?.scrollTo(0, 0);
   }
-  const scale = size ? size.width / 800 : 1;
+  async function runSearch(event: FormEvent) {
+    event.preventDefault();
+    const term = searchQuery.trim();
+    if (!edition || !term) return;
+    setSearching(true);
+    setSearchError(false);
+    setSearchedQuery(term);
+    try {
+      const pdfRoot = root + '/ebook/pdf/' + edition;
+      const [body, notes, outline] = await Promise.all([
+        api<{ items: SearchHit[] }>(pdfRoot + '/search?q=' + encodeURIComponent(term)),
+        api<{ items: InkNote[] }>(pdfRoot + '/ink-notes').catch(() => ({ items: [] as InkNote[] })),
+        api<Bookmark[]>(pdfRoot + '/outline').catch(() => [] as Bookmark[]),
+      ]);
+      const needle = term.toLocaleLowerCase();
+      setSearchHits(body.items);
+      setNoteHits(
+        notes.items.filter((item) => item.effective_text.toLocaleLowerCase().includes(needle)),
+      );
+      setOutlineHits(outline.filter((entry) => entry.title.toLocaleLowerCase().includes(needle)));
+    } catch {
+      setSearchError(true);
+    } finally {
+      setSearching(false);
+    }
+  }
+  const viewHeight = size ? (800 * size.height) / size.width : 800;
   return (
     <div
       className="pdf-reader"
@@ -309,6 +373,15 @@ export function PdfReader({
           {t('bookshelf.backToBook')}
         </button>
         <strong>{book.title}</strong>
+        {path && (
+          <button
+            type="button"
+            aria-expanded={searchOpen}
+            onClick={() => setSearchOpen((open) => !open)}
+          >
+            {t('pdf.search')}
+          </button>
+        )}
         {path && <PdfContents bookId={book.id} page={page} edition={edition} onSelect={go} />}
         <div>
           <button
@@ -351,83 +424,214 @@ export function PdfReader({
           </button>
         </div>
       )}
-      <div className="pdf-viewport" ref={viewport}>
-        {!size && !failure && <p role="status">{t('pdf.loading')}</p>}
-        {path && (
-          <div
-            className="pdf-page"
-            style={{
-              width: zoom * 100 + '%',
-              maxWidth: size ? zoom * Math.min(1120, size.width) + 'px' : undefined,
-            }}
-          >
-            <img
-              key={path + ':' + reload}
-              src={'/api/v1' + path + '/page.jpg'}
-              alt={t('pdf.page', { number: page + 1 })}
-              onError={() => setFailure(true)}
-              onLoad={(e) => {
-                setSize({
-                  width: e.currentTarget.naturalWidth,
-                  height: e.currentTarget.naturalHeight,
-                });
-                if (!size && !checkpoint.error)
-                  void checkpoint.save(
-                    {
-                      spine_index: page,
-                      block_index: 0,
-                      char_offset: 0,
-                      reading_mode: 'paginated',
-                    },
-                    page === count - 1,
-                  );
+      <div className="pdf-workspace">
+        <div className="pdf-viewport" ref={viewport}>
+          {!size && !failure && <p role="status">{t('pdf.loading')}</p>}
+          {path && (
+            <div
+              className="pdf-page"
+              style={{
+                width: zoom * 100 + '%',
+                maxWidth: size ? zoom * Math.min(1120, size.width) + 'px' : undefined,
               }}
-            />
-            {size && (
+            >
               <img
-                className="pdf-detail"
-                ref={detail}
-                alt=""
-                hidden
+                key={path + ':' + reload}
+                src={'/api/v1' + path + '/page.jpg'}
+                alt={t('pdf.page', { number: page + 1 })}
+                onError={() => setFailure(true)}
                 onLoad={(e) => {
-                  e.currentTarget.hidden = false;
+                  setSize({
+                    width: e.currentTarget.naturalWidth,
+                    height: e.currentTarget.naturalHeight,
+                  });
+                  if (!size && !checkpoint.error)
+                    void checkpoint.save(
+                      {
+                        spine_index: page,
+                        block_index: 0,
+                        char_offset: 0,
+                        reading_mode: 'paginated',
+                      },
+                      page === count - 1,
+                    );
                 }}
               />
-            )}
-            {size && (
-              <svg viewBox={'0 0 ' + size.width + ' ' + size.height} aria-hidden="true">
-                {ink.map(({ tool, points, color, width, widths, opacity }, i) => {
-                  const rgb =
-                    '#' +
-                    (color ?? (tool === 'pen' ? 0x2455ab : 0xffb400)).toString(16).padStart(6, '0');
-                  const alpha = opacity ?? (tool === 'pen' ? 1 : 0.42);
-                  if (widths)
-                    return (
-                      <path
-                        key={i}
-                        d={inkOutline(points, widths, size.width, size.height)}
-                        fill={rgb}
-                        fillOpacity={alpha}
-                      />
-                    );
-
-                  const line = points.map(([x, y]) => [x * size.width, y * size.height].join(','));
-                  return (
-                    <polyline
-                      key={i}
-                      points={line.length === 1 ? line[0] + ' ' + line[0] : line.join(' ')}
-                      fill="none"
-                      stroke={rgb}
-                      strokeOpacity={alpha}
-                      strokeWidth={(width ?? (tool === 'pen' ? 2.5 : 16)) * scale}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+              {size && (
+                <img
+                  className="pdf-detail"
+                  ref={detail}
+                  alt=""
+                  hidden
+                  onLoad={(e) => {
+                    e.currentTarget.hidden = false;
+                  }}
+                />
+              )}
+              {size && (
+                <svg viewBox={'0 0 800 ' + viewHeight} aria-hidden="true">
+                  {highlights.map(([left, top, right, bottom], i) => (
+                    <rect
+                      key={'hl-' + i}
+                      x={left * 800}
+                      y={top * viewHeight}
+                      width={(right - left) * 800}
+                      height={(bottom - top) * viewHeight}
+                      rx={2}
+                      fill="var(--accent)"
+                      fillOpacity={0.22}
+                      stroke="var(--accent)"
+                      strokeOpacity={0.6}
+                      strokeWidth={1.2}
                     />
-                  );
-                })}
-              </svg>
+                  ))}
+                  {ink.map(
+                    ({ tool, family, points, pressures, color, size: strokeSize, opacity }, i) => {
+                      if (!points?.length) return null;
+                      const rgb =
+                        '#' +
+                        (color ?? (tool === 'pen' ? 0x2455ab : 0xffb400))
+                          .toString(16)
+                          .padStart(6, '0');
+                      const alpha = opacity ?? (tool === 'pen' ? 1 : 0.42);
+                      const widthVal = strokeSize ?? (tool === 'pen' ? 2.5 : 16);
+                      if (family === 'pressure_pen' && pressures?.length === points.length)
+                        return (
+                          <path
+                            key={i}
+                            d={inkOutline(points, pressures, widthVal)}
+                            fill={rgb}
+                            fillOpacity={alpha}
+                          />
+                        );
+                      const line = points.map(([x, y]) => [x, y].join(','));
+                      return (
+                        <polyline
+                          key={i}
+                          points={line.length === 1 ? line[0] + ' ' + line[0] : line.join(' ')}
+                          fill="none"
+                          stroke={rgb}
+                          strokeOpacity={alpha}
+                          strokeWidth={widthVal}
+                          strokeLinecap={family === 'highlighter' ? 'butt' : 'round'}
+                          strokeLinejoin="round"
+                          strokeDasharray={
+                            family === 'dashed_line'
+                              ? `${Math.max(4, widthVal * 2)} ${Math.max(4, widthVal * 2)}`
+                              : undefined
+                          }
+                        />
+                      );
+                    },
+                  )}
+                </svg>
+              )}
+            </div>
+          )}
+        </div>
+        {searchOpen && (
+          <aside className="pdf-search-pane" aria-label={t('pdf.search')}>
+            <form onSubmit={runSearch} className="pdf-search-form">
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('pdf.searchPlaceholder')}
+                aria-label={t('pdf.searchPlaceholder')}
+              />
+              <button type="submit" disabled={searching || !searchQuery.trim()}>
+                {t('pdf.search')}
+              </button>
+              <button
+                type="button"
+                aria-label={t('bookshelf.close')}
+                onClick={() => setSearchOpen(false)}
+              >
+                ×
+              </button>
+            </form>
+            {returnPage !== null && returnPage !== page && (
+              <button
+                type="button"
+                className="pdf-search-return"
+                onClick={() => {
+                  const target = returnPage;
+                  setReturnPage(null);
+                  go(target);
+                }}
+              >
+                {t('pdf.returnToPage', { number: returnPage + 1 })}
+              </button>
             )}
-          </div>
+            {searchError && <div role="alert">{t('pdf.searchError')}</div>}
+            <div className="pdf-search-results">
+              {searchedQuery &&
+                !searching &&
+                !searchError &&
+                !searchHits.length &&
+                !noteHits.length &&
+                !outlineHits.length && <p>{t('pdf.searchNoMatches')}</p>}
+              {noteHits.length > 0 && (
+                <section>
+                  <h4>{t('pdf.searchNotes')}</h4>
+                  {noteHits.map((note) => (
+                    <button
+                      type="button"
+                      key={'note-' + note.page}
+                      onClick={() => {
+                        if (returnPage === null) setReturnPage(page);
+                        go(note.page, note.bboxes ?? []);
+                      }}
+                    >
+                      <small className="tnum">
+                        {t('pdf.page', { number: note.page + 1 })}
+                        {note.edited ? ' · ' + t('pdf.noteEdited') : ''}
+                      </small>
+                      <span>{note.effective_text}</span>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {outlineHits.length > 0 && (
+                <section>
+                  <h4>{t('pdf.searchOutline')}</h4>
+                  {outlineHits.map((entry, idx) => (
+                    <button
+                      type="button"
+                      key={'out-' + idx}
+                      onClick={() => {
+                        if (returnPage === null) setReturnPage(page);
+                        go(entry.spine_index);
+                      }}
+                    >
+                      <small className="tnum">
+                        {t('pdf.page', { number: entry.spine_index + 1 })}
+                      </small>
+                      <span>{entry.title}</span>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {searchHits.length > 0 && (
+                <section>
+                  <h4>{t('pdf.searchBody')}</h4>
+                  {searchHits.map((hit, idx) => (
+                    <button
+                      type="button"
+                      key={'body-' + idx}
+                      onClick={() => {
+                        if (returnPage === null) setReturnPage(page);
+                        go(hit.page, hit.rects);
+                      }}
+                    >
+                      <small className="tnum">{t('pdf.page', { number: hit.page + 1 })}</small>
+                      <span>{hit.excerpt}</span>
+                    </button>
+                  ))}
+                </section>
+              )}
+            </div>
+          </aside>
         )}
       </div>
       <footer>

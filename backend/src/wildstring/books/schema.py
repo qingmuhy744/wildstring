@@ -408,3 +408,39 @@ def migrate_pdf(db):
         if db.in_transaction:
             db.rollback()
         db.execute("PRAGMA foreign_keys=ON")
+
+
+def migrate_pdf_ink_v2(db):
+    db.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(book_pdf_ink)")}
+    # Early JSON test strokes are intentionally cleared when moving to Google Ink format.
+    if "format" not in columns:
+        db.execute("DELETE FROM book_pdf_ink")
+        db.execute(
+            "ALTER TABLE book_pdf_ink ADD COLUMN format TEXT NOT NULL DEFAULT 'google_ink_v1'"
+        )
+    db.execute("""CREATE TABLE IF NOT EXISTS book_pdf_ink_notes (
+        book_id TEXT NOT NULL REFERENCES book_ebooks(book_id) ON DELETE CASCADE ON UPDATE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sha256 TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        language TEXT NOT NULL DEFAULT 'zh-Hans',
+        ink_version INTEGER NOT NULL,
+        recognized_text TEXT NOT NULL DEFAULT '',
+        manual_text TEXT,
+        bboxes_json TEXT,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY(book_id,user_id,sha256,page)
+    )""")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS book_pdf_ink_notes_by_user "
+        "ON book_pdf_ink_notes(user_id,book_id)"
+    )
+    db.execute("""CREATE TABLE IF NOT EXISTS user_note_settings (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        sync_recognized_notes INTEGER NOT NULL DEFAULT 0 CHECK(sync_recognized_notes IN (0,1)),
+        allow_worker_note_processing INTEGER NOT NULL DEFAULT 0 CHECK(allow_worker_note_processing IN (0,1)),
+        updated_at REAL NOT NULL
+    )""")
+    db.execute("PRAGMA user_version=87")
+    db.commit()

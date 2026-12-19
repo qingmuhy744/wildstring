@@ -1,23 +1,25 @@
 package com.wildstring.app.ui
 
+import android.content.Context
+import android.util.AtomicFile
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import com.google.gson.Gson
 import com.wildstring.app.R
 import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
-import kotlinx.coroutines.*
-import retrofit2.HttpException
-import android.content.Context
-import android.util.AtomicFile
-import com.google.gson.Gson
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.*
+import retrofit2.HttpException
 
 /** One page, one writer. Keep editing while a previous revision is on the wire. */
 internal class PdfInkState(
     private val scope: CoroutineScope,
     private val checkpoint: suspend (PdfInk?) -> Unit,
+    private val pointCounter: (PdfStroke) -> Int = { 1 },
     private val save: suspend (PdfInk) -> Int,
 ) {
     var strokes by mutableStateOf(emptyList<PdfStroke>())
@@ -36,6 +38,8 @@ internal class PdfInkState(
     var dirty by mutableStateOf(false)
         private set
     var version = 0
+        private set
+    var lastEditAtMs by mutableLongStateOf(0L)
         private set
     private var timer: Job? = null
     private var sending = false
@@ -73,7 +77,7 @@ internal class PdfInkState(
     }
 
     fun edit(value: List<PdfStroke>) {
-        if (value.size > 512 || value.sumOf { it.points.size } > 64000) {
+        if (value.size > 512 || value.sumOf(pointCounter) > 64000) {
             full = true
             return
         }
@@ -83,11 +87,36 @@ internal class PdfInkState(
         replace(value)
     }
 
-    fun shift(delta: androidx.compose.ui.geometry.Offset, duplicate: Boolean = false) {
+    fun shift(delta: Offset, aspect: Float, duplicate: Boolean = false) {
         val group = selection ?: return
+        val groups = strokes.map { InkCodec.samples(it, aspect) }
+        val shifted = group.translateSamples(groups, delta)
         val before = strokes.size
-        edit(group.translated(strokes, delta, duplicate))
-        if (!full) selection = InkSelection(if (duplicate) (before until strokes.size).toSet() else group.indices, strokes)
+        val next = if (duplicate) {
+            strokes + group.indices.sorted().map { idx ->
+                val src = strokes[idx]
+                InkCodec.strokeFromSamples(
+                    src.tool, src.family, src.color, src.size, src.opacity,
+                    checkNotNull(shifted[idx]), aspect, src.epsilon,
+                )
+            }
+        } else {
+            strokes.mapIndexed { idx, src ->
+                val moved = shifted[idx] ?: return@mapIndexed src
+                InkCodec.strokeFromSamples(
+                    src.tool, src.family, src.color, src.size, src.opacity,
+                    moved, aspect, src.epsilon,
+                )
+            }
+        }
+        edit(next)
+        if (!full) {
+            val nextGroups = next.map { InkCodec.samples(it, aspect) }
+            selection = InkSelection(
+                if (duplicate) (before until next.size).toSet() else group.indices,
+                nextGroups,
+            )
+        }
     }
 
     fun undo() {
@@ -107,6 +136,7 @@ internal class PdfInkState(
         strokes = value
         full = false
         dirty = true
+        lastEditAtMs = System.currentTimeMillis()
         persist()
         if (error == 0 && timer == null && !sending) timer = scope.launch {
             delay(1000)
@@ -115,14 +145,13 @@ internal class PdfInkState(
         }
     }
 
-    // Only an atomic local write gates a page turn. Do not wait for the network.
     private fun persist() {
         if (writing) return
         writing = true
         scope.launch {
             try {
                 do {
-                    val pending = if (dirty) PdfInk(version, strokes) else null
+                    val pending = if (dirty) PdfInk(version, strokes, "google_ink_v1") else null
                     checkpoint(pending)
                     durable = pending?.strokes
                 } while (if (dirty) durable !== strokes || pending?.version != version else pending != null)
@@ -155,7 +184,7 @@ internal class PdfInkState(
         scope.launch {
             val snapshot = strokes
             try {
-                version = save(PdfInk(version, snapshot))
+                version = save(PdfInk(version, snapshot, "google_ink_v1"))
                 dirty = strokes !== snapshot
                 durable = null
                 urgent = dirty
@@ -176,7 +205,7 @@ internal class PdfInkState(
     }
 }
 
-/** Drafts live outside the cache. Only pending pages survive the reader that created them. */
+/** Drafts live outside the cache. Only pending google_ink_v1 pages survive the reader that created them. */
 internal class PdfDrafts(private val scope: CoroutineScope, private val repository: Repository, context: Context) {
     private val root = File(context.noBackupFilesDir, "pdf-drafts")
     private val gson = Gson()
@@ -191,24 +220,28 @@ internal class PdfDrafts(private val scope: CoroutineScope, private val reposito
         val file = File(folder(id, sha), "$index.json")
         val path = "api/v1/books/$id/ebook/pdf/$sha/$index/ink"
         lateinit var state: PdfInkState
-        state = active[file] ?: PdfInkState(scope, checkpoint = { value ->
-            if (value != null) active[file] = state
-            withContext(Dispatchers.IO) {
-                val draft = AtomicFile(file)
-                if (value == null) draft.delete()
-                else {
-                    val out = draft.startWrite()
-                    try {
-                        out.write(gson.toJson(value).toByteArray())
-                        draft.finishWrite(out)
-                    } catch (e: IOException) {
-                        draft.failWrite(out)
-                        throw e
+        state = active[file] ?: PdfInkState(
+            scope = scope,
+            checkpoint = { value ->
+                if (value != null) active[file] = state
+                withContext(Dispatchers.IO) {
+                    val draft = AtomicFile(file)
+                    if (value == null) draft.delete()
+                    else {
+                        val out = draft.startWrite()
+                        try {
+                            out.write(gson.toJson(value).toByteArray())
+                            draft.finishWrite(out)
+                        } catch (e: IOException) {
+                            draft.failWrite(out)
+                            throw e
+                        }
                     }
                 }
-            }
-            if (value == null && !state.dirty) active.remove(file)
-        }) { value ->
+                if (value == null && !state.dirty) active.remove(file)
+            },
+            pointCounter = InkCodec::pointCount,
+        ) { value ->
             try {
                 repository.api().savePdfInk(path, value, owner).get("version").asInt
             } catch (e: HttpException) {
@@ -225,7 +258,18 @@ internal class PdfDrafts(private val scope: CoroutineScope, private val reposito
         val files = withContext(Dispatchers.IO) { folder(id, sha).listFiles().orEmpty() }
         for (file in files) {
             if (file.extension != "json" || active.containsKey(file)) continue
-            val value = withContext(Dispatchers.IO) { gson.fromJson(AtomicFile(file).readFully().decodeToString(), PdfInk::class.java) }
+            val value = withContext(Dispatchers.IO) {
+                try {
+                    gson.fromJson(AtomicFile(file).readFully().decodeToString(), PdfInk::class.java)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            // Discard incompatible pre-release legacy JSON drafts cleanly as authorized.
+            if (value == null || value.format != "google_ink_v1" || value.strokes.any { it.inputs.isNullOrBlank() }) {
+                withContext(Dispatchers.IO) { AtomicFile(file).delete() }
+                continue
+            }
             val state = page(id, sha, file.nameWithoutExtension.toInt(), owner)
             active[file] = state
             state.recover(value)

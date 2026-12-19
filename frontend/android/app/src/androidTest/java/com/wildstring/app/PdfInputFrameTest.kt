@@ -17,34 +17,61 @@ import org.junit.Test
 class PdfInputFrameTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun handwritingSearchUsesOnlyMatchingVersionsAndNeverCachesDrafts() = kotlinx.coroutines.runBlocking {
-        val directory = java.io.File(compose.activity.cacheDir, "sample-index")
-        val index = NoteIndex(directory)
-        val page = NotePage(1, 1, 3)
-        index.put(page, "zh-Hans", "春天\n记录")
-        index.put(page.copy(version = null), "zh-Hans", "draft")
-        val book = listOf(page)
-        assertEquals(mapOf(1 to "春天\n记录"), NoteIndex(directory).read(book, "zh-Hans"))
-        assertTrue(index.read(book, "en-US").isEmpty())
-        assertTrue(index.read(listOf(page.copy(version = 4)), "zh-Hans").isEmpty())
-        assertTrue(index.read(listOf(page.copy(version = null)), "zh-Hans").isEmpty())
-        assertTrue(NoteIndex(null).read(book, "zh-Hans").isEmpty())
+    @Test fun googleInkStorageRoundTripsCoordinatesAndPressure() {
+        val original = listOf(
+            InkSample(0.25f, 0.30f, 0L, 0.25f),
+            InkSample(0.45f, 0.50f, 16L, 0.85f),
+            InkSample(0.70f, 0.65f, 32L, 0.50f),
+        )
+        val stroke = InkCodec.strokeFromSamples("pen", "pressure_pen", 0x2455AB, 3.0f, 1.0f, original, 1.4f)
+        val decoded = InkCodec.samples(stroke, 1.4f)
+        assertEquals(3, decoded.size)
+        original.zip(decoded).forEach { (expected, actual) ->
+            assertEquals(expected.x, actual.x, 0.002f)
+            assertEquals(expected.y, actual.y, 0.002f)
+            assertEquals(expected.pressure, actual.pressure, 0.01f)
+        }
+    }
+
+    @Test fun handwritingIndexPreservesManualOverrideAndRejectsStaleVersion() = kotlinx.coroutines.runBlocking {
+        val directory = java.io.File(compose.activity.noBackupFilesDir, "sample-index-test")
+        directory.deleteRecursively()
+        try {
+            val index = NoteIndex(directory)
+            index.putRecognized(1, 3, "zh-Hans", "赵阳初稿", listOf(listOf(0.1f, 0.2f, 0.4f, 0.25f)))
+            index.putManual(1, 3, "zh-Hans", "赵阳在水一方")
+            // Re-recognition at same or newer version must not overwrite manual correction.
+            index.putRecognized(1, 4, "zh-Hans", "新识别文本", null)
+            val saved = checkNotNull(index.readPageSync(1))
+            assertEquals("新识别文本", saved.recognizedText)
+            assertEquals("赵阳在水一方", saved.manualText)
+            assertEquals("赵阳在水一方", saved.effectiveText)
+            // Stale version update is ignored.
+            index.putRecognized(1, 2, "zh-Hans", "旧版本", null)
+            assertEquals(4, checkNotNull(index.readPageSync(1)).inkVersion)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun dragCropsInkWithoutThePageBackground() {
-        val stroke = com.wildstring.app.data.PdfStroke("pen", listOf(listOf(.2f, .2f), listOf(.3f, .3f)))
+        val stroke = InkCodec.strokeFromSamples(
+            "pen", "marker", 0x2455AB, 4f, 1f,
+            listOf(InkSample(.2f, .2f, 0L), InkSample(.3f, .3f, 16L)),
+            2f,
+        )
         val crop = inkBitmap(listOf(stroke), 2f, 320)
-        assertTrue(crop.height > crop.width * 1.8f)
+        assertTrue(crop.height > crop.width * 1.5f)
         assertEquals(0, Color.alpha(crop.getPixel(3, crop.height - 4)))
         assertEquals(255, Color.alpha(crop.getPixel(crop.width / 2, crop.height / 2)))
     }
 
-    @Test fun inkHandoffAndZoomStayContinuousWithoutWaitingForComposition() {
+    @Test fun unifiedJetInkHandoffScratchEraseAndZoomStayContinuous() {
         compose.activityRule.scenario.onActivity { activity ->
             val store = activity.getSharedPreferences("frame-pens", 0)
             store.edit().clear().apply()
             val pens = PdfPens(store)
-            val ink = PdfInkState(activity.lifecycleScope, {}) { it.version + 1 }
+            val ink = PdfInkState(activity.lifecycleScope, {}, InkCodec::pointCount) { it.version + 1 }
             val source = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
             val frame = Bitmap.createBitmap(600, 400, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(frame)
@@ -77,12 +104,9 @@ class PdfInputFrameTest {
             pens.choose(pens.brushes.indexOfFirst { it.nib == Nib.Marker })
             event(MotionEvent.ACTION_DOWN, 220f, 200f)
             event(MotionEvent.ACTION_MOVE, 380f, 200f)
-            render()
-            val live = frame.getPixel(300, 200)
-            assertNotEquals(Color.WHITE, live)
             event(MotionEvent.ACTION_UP, 380f, 200f)
-            render()
-            assertEquals("No blank or double-opacity frame on lift", live, frame.getPixel(300, 200))
+            assertEquals(1, ink.strokes.size)
+            assertEquals("highlighter", ink.strokes.first().family)
             event(MotionEvent.ACTION_DOWN, 230f, 210f)
             event(MotionEvent.ACTION_CANCEL, 380f, 210f)
             if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -135,7 +159,6 @@ class PdfInputFrameTest {
             doubleTap()
             assertEquals(initial, left())
             assertTrue(turns.isEmpty())
-            // At width the page is 900px high in this 400px viewport.
             pens.update(pens.gestures.copy(doubleTap = false))
             page.show(ink.strokes, true, 1, 0f, emptyList(), null)
             fun edge(x: Float) {

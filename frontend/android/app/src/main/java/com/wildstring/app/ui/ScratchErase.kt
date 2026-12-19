@@ -1,61 +1,64 @@
 package com.wildstring.app.ui
 
-import com.wildstring.app.data.PdfStroke
-
 /** A miss stays ordinary ink. Only count full passes between opposite outer quarters. */
-internal fun scratchErase(
-    strokes: List<PdfStroke>,
-    points: List<List<Float>>,
+internal fun scratchEraseIndices(
+    strokeTools: List<String>,
+    sampleGroups: List<List<InkSample>>,
+    scribble: List<InkSample>,
     aspect: Float,
-): List<PdfStroke>? {
-    if (strokes.isEmpty() || points.size < 5) return null
-    val left = points.minOf { it[0] }
-    val right = points.maxOf { it[0] }
-    val top = points.minOf { it[1] }
-    val bottom = points.maxOf { it[1] }
+): Set<Int>? {
+    if (sampleGroups.isEmpty() || scribble.size < 5) return null
+    val left = scribble.minOf { it.x }
+    val right = scribble.maxOf { it.x }
+    val top = scribble.minOf { it.y }
+    val bottom = scribble.maxOf { it.y }
     val width = right - left
     if (width < .025f || (bottom - top) * aspect > width * .5f) return null
 
     var side = 0
     var passes = 0
-    for ((x) in points) {
+    for (p in scribble) {
         val next = when {
-            x <= left + width * .25f -> -1
-            x >= right - width * .25f -> 1
+            p.x <= left + width * .25f -> -1
+            p.x >= right - width * .25f -> 1
             else -> continue
         }
-        if (side != 0 && side != next) passes++
+        if (side != 0 && next != side) passes++
         side = next
     }
     if (passes < 4) return null
 
     // Keep long annotations and strokes extending well beyond the scratched word.
     val margin = minOf(width * .5f, .05f) / aspect
-    val remaining = strokes.filterNot { stroke ->
-        if (stroke.tool != "pen") return@filterNot false
-        val path = stroke.points
-        if (path.any { (x, y) -> x < left - width * .2f || x > right + width * .2f ||
-                y < top - margin || y > bottom + margin }) return@filterNot false
-        if (path.maxOf { it[0] } - path.minOf { it[0] } > .1f ||
-            (path.maxOf { it[1] } - path.minOf { it[1] }) * aspect > .1f) return@filterNot false
+    val hits = sampleGroups.indices.filterTo(mutableSetOf()) { index ->
+        if (strokeTools[index] != "pen") return@filterTo false
+        val path = sampleGroups[index]
+        if (path.isEmpty()) return@filterTo false
+        if (path.any { s ->
+                s.x < left - width * .2f || s.x > right + width * .2f ||
+                    s.y < top - margin || s.y > bottom + margin
+            }
+        ) return@filterTo false
+        if (path.maxOf { it.x } - path.minOf { it.x } > .1f ||
+            (path.maxOf { it.y } - path.minOf { it.y }) * aspect > .1f
+        ) return@filterTo false
 
         var previous = path.first()
         path.any { current ->
-            val hit = (1..points.lastIndex).any { i ->
-                crosses(previous, current, points[i - 1], points[i])
+            val hit = (1..scribble.lastIndex).any { i ->
+                crosses(previous, current, scribble[i - 1], scribble[i])
             }
             previous = current
             hit
         }
     }
-    return remaining.takeIf { it.size < strokes.size }
+    return hits.takeIf { it.isNotEmpty() }
 }
 
-private fun crosses(a: List<Float>, b: List<Float>, c: List<Float>, d: List<Float>): Boolean {
-    for (i in 0..1) {
-        if (maxOf(a[i], b[i]) < minOf(c[i], d[i]) || maxOf(c[i], d[i]) < minOf(a[i], b[i])) return false
-    }
-    fun side(p: List<Float>, q: List<Float>, r: List<Float>) =
-        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+private fun crosses(a: InkSample, b: InkSample, c: InkSample, d: InkSample): Boolean {
+    if (maxOf(a.x, b.x) < minOf(c.x, d.x) || maxOf(c.x, d.x) < minOf(a.x, b.x)) return false
+    if (maxOf(a.y, b.y) < minOf(c.y, d.y) || maxOf(c.y, d.y) < minOf(a.y, b.y)) return false
+    fun side(p: InkSample, q: InkSample, r: InkSample) =
+        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
     return side(a, b, c) * side(a, b, d) <= 0f && side(c, d, a) * side(c, d, b) <= 0f
 }

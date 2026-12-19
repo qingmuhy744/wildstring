@@ -3,7 +3,15 @@ package com.wildstring.app.ui
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -13,7 +21,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -27,6 +39,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import java.io.IOException
@@ -34,11 +47,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDirectory, initialPage: Int?, close: () -> Unit) {
+internal fun PdfReader(
+    vm: MusicViewModel,
+    book: BookSummary,
+    directory: BookDirectory,
+    initialPage: Int?,
+    openHandwritingModels: (String) -> Unit = {},
+    close: () -> Unit,
+) {
     val repository = vm.repository
     val drafts = vm.pdfDrafts
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val wide = pad && LocalConfiguration.current.screenWidthDp >= 840
     val owner = remember { RequestOwner(repository.session.cacheScope()) }
     val sync = remember { BookSync(repository, book.id, "reading",
         initialIntent = if (book.readingProgress?.completed == true) "restart" else "resume") }
@@ -51,6 +73,8 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
     val feedback = remember { SnackbarHostState() }
     val restored = stringResource(R.string.pdf_restored)
     val undo = stringResource(R.string.pdf_undo)
+    val doneToast = stringResource(R.string.ink_done_toast)
+    val viewLabel = stringResource(R.string.ink_view)
     LaunchedEffect(pens.undoReset) {
         val action = pens.undoReset ?: return@LaunchedEffect
         if (feedback.showSnackbar(restored, undo, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) action()
@@ -87,11 +111,47 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
     var jump by remember { mutableStateOf(false) }
     var resetZoom by remember { mutableIntStateOf(0) }
     val count = edition?.chapters?.size ?: 0
-    var immersive by remember { mutableStateOf(false) }
+    // Decoupled overlay chrome visibility (center tap) and true fullscreen (explicit button).
+    var chromeVisible by remember { mutableStateOf(true) }
+    var fullscreen by remember { mutableStateOf(false) }
     var gestures by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchReturnPage by remember { mutableStateOf<Int?>(null) }
+    var highlightPage by remember { mutableIntStateOf(-1) }
+    var highlightRects by remember { mutableStateOf<List<List<Float>>>(emptyList()) }
+    var convertStrokes by remember { mutableStateOf<List<PdfStroke>?>(null) }
+
+    val selectionTask by vm.inkRecognition.selectionTask.collectAsStateWithLifecycle()
+    val bookTask by vm.inkRecognition.bookTask.collectAsStateWithLifecycle()
+    val recognitionBusy = (selectionTask.phase == RecognitionPhase.Running) ||
+        (bookTask.phase == RecognitionPhase.Running && bookTask.bookId == book.id)
+
+    LaunchedEffect(vm.inkRecognition) {
+        vm.inkRecognition.events.collect { event ->
+            val result = feedback.showSnackbar(doneToast, viewLabel, duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) {
+                when (event) {
+                    is RecognitionCompletionEvent.SelectionDone -> convertStrokes = ink?.strokes.orEmpty()
+                    is RecognitionCompletionEvent.BookDone -> notes = true
+                }
+            }
+        }
+    }
+
+    // Idle incremental recognition only when language pack is already downloaded.
+    LaunchedEffect(ink?.lastEditAtMs, ink?.dirty, ink?.version, pens.gestures.autoRecognize, edition?.sha256) {
+        val doc = edition ?: return@LaunchedEffect
+        val activeInk = ink ?: return@LaunchedEffect
+        if (!pad || !pens.gestures.autoRecognize || activeInk.lastEditAtMs == 0L || activeInk.dirty) return@LaunchedEffect
+        vm.inkRecognition.scheduleIdlePageRecognition(
+            book.id, book.title, doc.sha256, page, activeInk, aspect, "zh-Hans", owner,
+        )
+    }
+
     val window = LocalActivity.current?.window
-    DisposableEffect(immersive, window) {
-        if (!immersive || window == null) return@DisposableEffect onDispose {}
+    DisposableEffect(fullscreen, window) {
+        if (!fullscreen || window == null) return@DisposableEffect onDispose {}
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val previous = controller.systemBarsBehavior
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -101,7 +161,17 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
             controller.systemBarsBehavior = previous
         }
     }
-    BackHandler { if (immersive) immersive = false else if (ink == null) close() else ink.flush(close) }
+    BackHandler {
+        when {
+            searchOpen -> searchOpen = false
+            fullscreen -> {
+                fullscreen = false
+                chromeVisible = true
+            }
+            ink == null -> close()
+            else -> ink.flush(close)
+        }
+    }
     LaunchedEffect(attempt) {
         error = null
         try {
@@ -114,116 +184,330 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { directory.discard(); error = friendlyError(e) }
     }
+
+    val animateChrome = LocalWaveformMotion.current && playbackMotionAllowed()
     Surface(Modifier.fillMaxSize().testTag("pdf-reader")) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(if (immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
-            if (!immersive) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ if (ink == null) close() else ink.flush(close) }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+        Row(Modifier.fillMaxSize().windowInsetsPadding(if (fullscreen) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                val document = edition
+                if (document == null || pages == null || ink == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (error == null) CircularProgressIndicator()
+                        else TextButton({ attempt++ }) { Text(error.orEmpty() + " · " + stringResource(R.string.books_retry)) }
                     }
-                    Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium)
-                    if (count > 0) {
-                        IconButton({ outline = true }, Modifier.testTag("pdf-reader-contents")) {
-                            Icon(Icons.Default.List, stringResource(R.string.books_contents))
-                        }
-                        if (pad) {
-                            TextButton({ notes = true }, Modifier.testTag("pdf-notes")) {
-                                Icon(Icons.Default.EditNote, null)
-                                Text(stringResource(R.string.ink_notes))
+                } else {
+                    // Page container never resizes when overlay chrome toggles: 0px layout shift.
+                    key(document.sha256, page) {
+                        Column(Modifier.fillMaxSize()) {
+                            PdfPage(
+                                repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
+                                pad, pens, ink, resetZoom, scale, { scale = it }, fullscreen, pages, direction,
+                                magnify = magnify && pad, dismissLens = { magnify = false }, onAspect = { aspect = it },
+                                enterAtBottom = atBottom,
+                                highlights = if (highlightPage == page) highlightRects else emptyList(),
+                                previousScreen = { if (page > 0) move(page - 1, true) },
+                                discard = { drafts.discard(book.id, document.sha256, page) },
+                            ) { delta ->
+                                if (delta == 0) chromeVisible = !chromeVisible
+                                else if (page + delta in 0 until count) move(page + delta)
                             }
                         }
-                        val number = stringResource(R.string.pdf_page, page + 1, count)
-                        TextButton({ jump = true }, Modifier.testTag("pdf-page-number").semantics {
-                            contentDescription = number
-                        },
-                            contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Text("${page + 1} / $count", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
-                    if (pad && ink != null && !ink.ready && pending.isEmpty()) {
-                        Spacer(Modifier.size(48.dp))
-                    } else if (pad && ink != null) {
-                        val (icon, label) = when {
-                            problem != null -> Icons.Default.CloudOff to problem.second.error
-                            pending.isNotEmpty() -> Icons.Default.Sync to R.string.pdf_saving
-                            else -> Icons.Default.CloudDone to R.string.pdf_synced
+                    if (pad) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) 52.dp else 0.dp) { picked -> convertStrokes = picked }
+                }
+
+                // Overlay top bar preserves exact PDF coordinates and ink positions during chrome toggle.
+                val barContent: @Composable () -> Unit = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        modifier = Modifier.fillMaxWidth().testTag("pdf-top-bar"),
+                    ) {
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton({ if (ink == null) close() else ink.flush(close) }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                                }
+                                Text(
+                                    book.title,
+                                    Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                if (count > 0) {
+                                    IconButton({ searchOpen = !searchOpen }, Modifier.testTag("pdf-search")) {
+                                        Icon(Icons.Default.Search, stringResource(R.string.books_search))
+                                    }
+                                    IconButton({ outline = true }, Modifier.testTag("pdf-reader-contents")) {
+                                        Icon(Icons.Default.List, stringResource(R.string.books_contents))
+                                    }
+                                    if (pad) {
+                                        TextButton({ notes = true }, Modifier.testTag("pdf-notes")) {
+                                            Box {
+                                                Icon(Icons.Default.EditNote, null)
+                                                if (recognitionBusy) {
+                                                    Box(
+                                                        Modifier.align(Alignment.TopEnd).size(8.dp)
+                                                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                                            .testTag("pdf-notes-busy-badge"),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(stringResource(R.string.ink_notes))
+                                        }
+                                    }
+                                    val number = stringResource(R.string.pdf_page, page + 1, count)
+                                    TextButton(
+                                        { jump = true },
+                                        Modifier.testTag("pdf-page-number").semantics { contentDescription = number },
+                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                    ) {
+                                        Text(
+                                            "${page + 1} / $count",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (pad && ink != null && (ink.ready || pending.isNotEmpty())) {
+                                    val (icon, label) = when {
+                                        problem != null -> Icons.Default.CloudOff to problem.second.error
+                                        pending.isNotEmpty() -> Icons.Default.Sync to R.string.pdf_saving
+                                        else -> Icons.Default.CloudDone to R.string.pdf_synced
+                                    }
+                                    IconButton(
+                                        { problem?.let { move(it.first) } },
+                                        enabled = problem != null,
+                                        modifier = Modifier.testTag("pdf-sync"),
+                                    ) {
+                                        Icon(
+                                            icon,
+                                            stringResource(label),
+                                            tint = when {
+                                                problem != null -> MaterialTheme.colorScheme.error
+                                                pending.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                                if (pad && ink != null) {
+                                    IconToggleButton(magnify, { magnify = it }, Modifier.testTag("pdf-magnify"), enabled = ink.ready) {
+                                        MagnifyPenIcon(stringResource(R.string.ink_magnify))
+                                    }
+                                }
+                                PdfZoom(scale) { scale = it; resetZoom++ }
+                                IconButton(
+                                    onClick = {
+                                        fullscreen = !fullscreen
+                                        if (fullscreen) chromeVisible = false
+                                    },
+                                    modifier = Modifier.testTag("pdf-fullscreen"),
+                                ) {
+                                    Icon(
+                                        if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                        stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen),
+                                    )
+                                }
+                                IconButton({ gestures = true }, Modifier.testTag("pdf-gestures")) {
+                                    Icon(Icons.Default.Settings, stringResource(R.string.pdf_gestures))
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
-                        IconButton({ problem?.let { move(it.first) } }, enabled = problem != null,
-                            modifier = Modifier.testTag("pdf-sync")) {
-                            Icon(icon, stringResource(label), tint = when {
-                                problem != null -> MaterialTheme.colorScheme.error
-                                pending.isNotEmpty() -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            })
-                        }
-                    }
-                    if (pad && ink != null) {
-                        IconToggleButton(magnify, { magnify = it }, Modifier.testTag("pdf-magnify"), enabled = ink.ready) {
-                            Icon(Icons.Default.ZoomIn, stringResource(R.string.ink_magnify))
-                        }
-                    }
-                    PdfZoom(scale) { scale = it; resetZoom++ }
-                    IconButton({ gestures = true }, Modifier.testTag("pdf-gestures")) {
-                        Icon(Icons.Default.Settings, stringResource(R.string.pdf_gestures))
                     }
                 }
-                HorizontalDivider()
-            }
-            val document = edition
-            if (document == null || pages == null || ink == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (error == null) CircularProgressIndicator()
-                    else TextButton({ attempt++ }) { Text(error.orEmpty() + " · " + stringResource(R.string.books_retry)) }
+                if (animateChrome) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = chromeVisible,
+                        enter = fadeIn() + slideInVertically { -it },
+                        exit = fadeOut() + slideOutVertically { -it },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    ) { barContent() }
+                } else if (chromeVisible) {
+                    Box(Modifier.align(Alignment.TopCenter)) { barContent() }
                 }
-                return@Column
-            }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                key(document.sha256, page) {
-                    Column(Modifier.fillMaxSize()) {
-                        PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
-                            pad, pens, ink, resetZoom, scale, { scale = it }, immersive, pages, direction,
-                            magnify = magnify && pad, dismissLens = { magnify = false }, onAspect = { aspect = it },
-                            enterAtBottom = atBottom, previousScreen = { if (page > 0) move(page - 1, true) },
-                            discard = { drafts.discard(book.id, document.sha256, page) }) { delta ->
-                            if (delta == 0) immersive = !immersive
-                            else if (page + delta in 0 until count) move(page + delta)
-                        }
-                    }
-                }
-                if (pad) PdfToolbox(pens, ink, aspect)
+
                 SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
+            }
+
+            // Docked right-hand search pane on tablet landscape keeps PDF visible & highlighted.
+            val doc = edition
+            if (searchOpen && wide && doc != null && pages != null && ink != null) {
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                PdfUnifiedSearchPane(
+                    vm = vm,
+                    bookId = book.id,
+                    bookTitle = book.title,
+                    sha256 = doc.sha256,
+                    directory = directory,
+                    pages = pages,
+                    currentPage = page,
+                    ink = ink,
+                    pending = pending,
+                    aspect = aspect,
+                    returnPage = searchReturnPage,
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onJump = { target, rects ->
+                        if (searchReturnPage == null) searchReturnPage = page
+                        highlightPage = target
+                        highlightRects = rects
+                        move(target)
+                    },
+                    onReturnOrigin = {
+                        val origin = searchReturnPage ?: return@PdfUnifiedSearchPane
+                        searchReturnPage = null
+                        highlightPage = -1
+                        highlightRects = emptyList()
+                        move(origin)
+                    },
+                    openModels = openHandwritingModels,
+                    onClose = { searchOpen = false },
+                    modifier = Modifier.width(340.dp).fillMaxHeight(),
+                )
             }
         }
     }
-    if (notes && pages != null && ink != null) {
-        PdfNotes(pages, page, ink, pending, aspect, pens.cacheMode != "off", close = { notes = false }) {
+
+    val doc = edition
+    if (searchOpen && !wide && doc != null && pages != null && ink != null) {
+        ModalBottomSheet(
+            onDismissRequest = { searchOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            PdfUnifiedSearchPane(
+                vm = vm,
+                bookId = book.id,
+                bookTitle = book.title,
+                sha256 = doc.sha256,
+                directory = directory,
+                pages = pages,
+                currentPage = page,
+                ink = ink,
+                pending = pending,
+                aspect = aspect,
+                returnPage = searchReturnPage,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onJump = { target, rects ->
+                    if (searchReturnPage == null) searchReturnPage = page
+                    highlightPage = target
+                    highlightRects = rects
+                    move(target)
+                },
+                onReturnOrigin = {
+                    val origin = searchReturnPage ?: return@PdfUnifiedSearchPane
+                    searchReturnPage = null
+                    highlightPage = -1
+                    highlightRects = emptyList()
+                    move(origin)
+                },
+                openModels = openHandwritingModels,
+                onClose = { searchOpen = false },
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.75f),
+            )
+        }
+    }
+    convertStrokes?.let { picked ->
+        if (doc != null && ink != null) {
+            RecognizeInk(
+                vm = vm,
+                bookId = book.id,
+                bookTitle = book.title,
+                sha256 = doc.sha256,
+                page = page,
+                inkVersion = ink.version,
+                strokes = picked,
+                aspect = aspect,
+                openModels = openHandwritingModels,
+                dismiss = { convertStrokes = null },
+            )
+        }
+    }
+    if (notes && doc != null && pages != null && ink != null) {
+        PdfNotes(
+            vm = vm,
+            bookId = book.id,
+            bookTitle = book.title,
+            sha256 = doc.sha256,
+            pages = pages,
+            current = page,
+            ink = ink,
+            pending = pending,
+            aspect = aspect,
+            openModels = openHandwritingModels,
+            close = { notes = false },
+        ) {
             notes = false
             move(it)
         }
     }
-    if (outline) PdfContentsSheet(repository, directory, page,
-        close = { outline = false }, select = ::move)
-    if (gestures) PdfGestureSettings(pens, clear = {
-        pages?.clear()
-        vm.bookDirectories.clear()
-        directory.discard()
-    }) { gestures = false }
+    if (outline) PdfContentsSheet(repository, directory, page, close = { outline = false }, select = ::move)
+    if (gestures) PdfGestureSettings(
+        vm = vm,
+        pens = pens,
+        openModels = openHandwritingModels,
+        clear = {
+            pages?.clear()
+            vm.bookDirectories.clear()
+            directory.discard()
+        },
+    ) { gestures = false }
     if (jump) {
         var target by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { jump = false },
+        AlertDialog(
+            onDismissRequest = { jump = false },
             title = { Text(stringResource(R.string.pdf_page, page + 1, count)) },
             text = {
-                OutlinedTextField(target, { target = it.filter(Char::isDigit).take(5) },
+                OutlinedTextField(
+                    target, { target = it.filter(Char::isDigit).take(5) },
                     label = { Text(stringResource(R.string.pdf_page_number)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
             },
             confirmButton = {
                 TextButton({ move(target.toInt() - 1); jump = false }, enabled = (target.toIntOrNull() ?: 0) in 1..count) {
                     Text(stringResource(R.string.pdf_go))
                 }
-            })
+            },
+        )
+    }
+}
+
+/** Distinct 4-corner focus frame with a pen nib so Search and Writing Window never look alike. */
+@Composable
+private fun MagnifyPenIcon(contentDescription: String) {
+    val tint = LocalContentColor.current
+    Canvas(Modifier.size(22.dp).semantics { this.contentDescription = contentDescription }) {
+        val stroke = 1.9.dp.toPx()
+        val pad = size.minDimension * 0.14f
+        val arm = size.minDimension * 0.24f
+        val left = pad
+        val top = pad
+        val right = size.width - pad
+        val bottom = size.height - pad
+        // Four corner brackets representing the writing focus window.
+        drawLine(tint, Offset(left, top + arm), Offset(left, top), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(left, top), Offset(left + arm, top), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(right - arm, top), Offset(right, top), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(right, top), Offset(right, top + arm), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(left, bottom - arm), Offset(left, bottom), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(left, bottom), Offset(left + arm, bottom), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(right - arm, bottom), Offset(right, bottom), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(right, bottom), Offset(right, bottom - arm), stroke, StrokeCap.Round)
+        // Diagonal pen stroke & nib inside the frame.
+        val x0 = size.width * 0.34f
+        val y0 = size.height * 0.66f
+        val x1 = size.width * 0.68f
+        val y1 = size.height * 0.32f
+        drawLine(tint, Offset(x0, y0), Offset(x1, y1), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(x0 - 1.dp.toPx(), y0 + 1.dp.toPx()), Offset(x0 + arm * 0.35f, y0 - arm * 0.08f), stroke * 0.8f, StrokeCap.Round)
     }
 }
 
@@ -269,9 +553,9 @@ private fun PdfZoom(scale: Float, choose: (Float) -> Unit) {
 private fun ColumnScope.PdfPage(
     repository: Repository, owner: RequestOwner, sync: BookSync, path: String, page: Int,
     last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
-    scale: Float, fit: (Float) -> Unit, immersive: Boolean, pages: PdfPages, direction: Int,
+    scale: Float, fit: (Float) -> Unit, fullscreen: Boolean, pages: PdfPages, direction: Int,
     magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
-    enterAtBottom: Boolean, previousScreen: () -> Unit,
+    enterAtBottom: Boolean, highlights: List<List<Float>>, previousScreen: () -> Unit,
     discard: suspend () -> Unit, navigate: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -358,7 +642,7 @@ private fun ColumnScope.PdfPage(
         else {
             val previous = stringResource(R.string.pdf_previous)
             val next = stringResource(R.string.pdf_next)
-            val toggle = stringResource(if (immersive) R.string.books_exit_fullscreen else R.string.books_fullscreen)
+            val toggle = stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)
             val animate = LocalWaveformMotion.current && playbackMotionAllowed()
             AndroidView(
                 factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, previousScreen, fit, ink, enterAtBottom) },
@@ -371,6 +655,7 @@ private fun ColumnScope.PdfPage(
                 },
                 update = { view ->
                     view.lens(lens)
+                    view.highlights(highlights)
                     view.animate = animate
                     view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail)
                 },

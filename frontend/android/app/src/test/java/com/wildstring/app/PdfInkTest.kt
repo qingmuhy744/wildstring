@@ -1,23 +1,12 @@
 package com.wildstring.app
 
+import androidx.compose.ui.geometry.Offset
 import com.wildstring.app.data.BookChapter
 import com.wildstring.app.data.BookManifest
-import com.wildstring.app.data.RequestOwner
-import com.wildstring.app.ui.BookDirectories
 import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
-import com.wildstring.app.ui.PdfInkState
-import com.wildstring.app.ui.PdfTrace
-import com.wildstring.app.ui.tidyStroke
-import com.wildstring.app.ui.selectInk
-import androidx.compose.ui.geometry.Offset
-import com.wildstring.app.ui.cut
-import com.wildstring.app.ui.PdfBrush
-import com.wildstring.app.ui.Nib
-import com.wildstring.app.ui.trimPdfCache
-import com.wildstring.app.ui.markerHeight
-import com.wildstring.app.ui.PdfGestures
-import com.wildstring.app.ui.PageTurn
+import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.ui.*
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -26,21 +15,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PdfInkTest {
-    private val stroke = PdfStroke("pen", listOf(listOf(.3f, .4f)))
+    private val stroke = PdfStroke("pen", "marker", 0x2455AB, 2.5f, 0.05f, 1f, "stub-1")
 
     @Test fun freeSelectionHitsCrossingLinesAndKeepsTheGroupOnPaper() {
-        val line = PdfStroke("marker", listOf(listOf(.1f,.4f), listOf(.9f,.4f)))
-        val outsideTriangle = stroke.copy(points = listOf(listOf(.72f,.7f)))
-        val strokes = listOf(stroke, line, outsideTriangle)
-        val triangle = listOf(Offset(.2f,.2f), Offset(.8f,.2f), Offset(.2f,.8f))
-        val selected = checkNotNull(selectInk(strokes, triangle))
+        val dot = listOf(InkSample(.3f, .4f))
+        val line = listOf(InkSample(.1f, .4f), InkSample(.9f, .4f))
+        val outside = listOf(InkSample(.72f, .7f))
+        val groups = listOf(dot, line, outside)
+        val triangle = listOf(Offset(.2f, .2f), Offset(.8f, .2f), Offset(.2f, .8f))
+        val selected = checkNotNull(selectInk(groups, triangle))
         assertEquals(setOf(0, 1), selected.indices)
-        val moved = selected.translated(strokes, Offset(.6f, -.7f))
-        assertEquals(.4f, moved[0].points.single()[0], .0001f)
-        assertEquals(1f, moved[1].points.last()[0])
-        assertEquals(0f, moved[1].points.last()[1])
-        assertSame(outsideTriangle, moved[2])
-        assertNull(selectInk(strokes, listOf(Offset.Zero, Offset.Zero, Offset.Zero)))
+        val moved = selected.translateSamples(groups, Offset(.6f, -.7f))
+        assertEquals(.4f, moved.getValue(0).single().x, .0001f)
+        assertEquals(1f, moved.getValue(1).last().x, .0001f)
+        assertEquals(0f, moved.getValue(1).last().y, .0001f)
+        assertFalse(2 in moved)
+        assertNull(selectInk(groups, listOf(Offset.Zero, Offset.Zero, Offset.Zero)))
+    }
+
+    @Test fun writingWindowReversesImmediatelyFromRightEdgeAndNewlineReturnsToStartX() {
+        val lens = WritingWindow(1.4f)
+        lens.viewport = 0.35f
+        lens.zoom = 3
+        lens.moveTo(Offset(0.28f, 0.25f), recordLineStart = true)
+        val startX = lens.lineStartX
+        // Push hard against the right edge.
+        lens.dragBy(Offset(0.95f, 0f), recordLineStart = false)
+        val atEdge = lens.bounds.center.x
+        assertEquals(1f, lens.bounds.right, .0001f)
+        // Very first tiny leftward drag must move immediately with zero deadzone.
+        lens.dragBy(Offset(-0.02f, 0f), recordLineStart = false)
+        assertEquals(atEdge - 0.02f, lens.bounds.center.x, .0001f)
+        // Newline returns horizontally to lineStartX and advances vertically.
+        val beforeY = lens.bounds.center.y
+        lens.nextLine()
+        assertEquals(startX, lens.bounds.center.x, .0001f)
+        assertTrue(lens.bounds.center.y > beforeY)
     }
 
     @Test fun reopeningContentsReusesAnEmptyOutlineAndValidatesNewEditions() = runBlocking {
@@ -162,17 +172,12 @@ class PdfInkTest {
     }
 
     @Test fun partialEraserCutsThroughLongSegmentsWithPressure() {
-        val pen = PdfBrush.create(Nib.Fountain)
-        val light = pen.pointWidth(.1f)
-        val heavy = pen.pointWidth(.9f)
-        assertTrue(pen.pressure && light < heavy)
-        val original = PdfStroke("pen", listOf(listOf(0f,.5f),listOf(1f,.5f)), widths = listOf(light,heavy))
-        val (left, right) = original.cut(50f,50f,10f,100f,100f)
-        assertEquals(.4f, left.points.last()[0], .0001f)
-        assertEquals(.6f, right.points.first()[0], .0001f)
-        assertTrue(left.widths!!.last() < right.widths!!.first())
-        assertEquals(left.points.size, left.widths!!.size)
-        assertTrue(stroke.cut(30f,40f,2f,100f,100f).isEmpty())
+        val original = listOf(InkSample(0f, .5f, 0L, .1f), InkSample(1f, .5f, 16L, .9f))
+        val (left, right) = original.cut(50f, 50f, 10f, 100f, 100f)
+        assertEquals(.4f, left.last().x, .0001f)
+        assertEquals(.6f, right.first().x, .0001f)
+        assertTrue(left.last().pressure < right.first().pressure)
+        assertTrue(listOf(InkSample(.3f, .4f)).cut(30f, 40f, 2f, 100f, 100f).isEmpty())
     }
 
     @Test fun cacheEvictsOldOriginalsOnly() {

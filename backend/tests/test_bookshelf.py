@@ -4122,49 +4122,143 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
             },
         )
         assert progress.json()["overall_ratio"] == 0.5, progress.text
+        from wildstring.books.ink_storage import encode_input_batch
+
         index = pdf + "/ink-pages"
         assert owner.get(index).json() == []
         assert owner.get(root + "/ebook/pdf/outdated/ink-pages").status_code == 404
         ink = pdf + "/0/ink"
-        body = {"version": 0, "strokes": [{"tool": "pen", "points": [[0.25, 0.75], [1, 0]]}]}
+        sample_inputs = encode_input_batch([(200.0, 600.0), (800.0, 0.0)], [0.4, 0.9])
+        stroke = {
+            "tool": "pen",
+            "family": "pressure_pen",
+            "color": 0x2455AB,
+            "size": 2.5,
+            "epsilon": 0.05,
+            "opacity": 1.0,
+            "inputs": sample_inputs,
+        }
+        body = {"version": 0, "format": "google_ink_v1", "strokes": [stroke]}
         assert owner.put(ink, json=body, headers=HEADERS).json() == {"version": 1}
         assert owner.put(ink, json=body, headers=HEADERS).status_code == 409
         assert owner.get(ink).json() == body | {"version": 1}
-        stroke = body["strokes"][0]
-        style = dict(stroke, color=0x19734A, width=1.5, opacity=0.7, widths=[0.3, 2.2])
+        with_geo = owner.get(ink + "?include_geometry=1").json()
+        assert len(with_geo["strokes"][0]["points"]) == 2
+        assert len(with_geo["strokes"][0]["pressures"]) == 2
+        style = dict(stroke, color=0x19734A, size=1.5, opacity=0.7, family="marker")
         for invalid in [
-            dict(style, width=-1),
+            dict(style, size=-1),
             dict(style, color=0x1000000),
-            dict(style, widths=[1]),
-            dict(style, widths=[0, 1]),
+            dict(style, inputs="not-valid-base64!!!"),
             dict(style, opacity=1.1),
+            dict(style, family="legacy"),
         ]:
             assert (
                 owner.put(
-                    ink, json={"version": 1, "strokes": [invalid]}, headers=HEADERS
+                    ink,
+                    json={"version": 1, "format": "google_ink_v1", "strokes": [invalid]},
+                    headers=HEADERS,
                 ).status_code
                 == 422
             )
-        styled = {"version": 1, "strokes": [stroke, style]}
+        styled = {"version": 1, "format": "google_ink_v1", "strokes": [stroke, style]}
         assert owner.put(ink, json=styled, headers=HEADERS).json() == {"version": 2}
         assert owner.get(ink).json() == styled | {"version": 2}
         reader, _ = listener(owner, [])
-        assert reader.get(ink).json() == {"version": 0, "strokes": []}
+        assert reader.get(ink).json() == {"version": 0, "format": "google_ink_v1", "strokes": []}
         assert reader.get(index).json() == []
         assert owner.put(pdf + "/1/ink", json=body, headers=HEADERS).status_code == 200
         assert owner.get(index).json() == [
             {"page": 0, "version": 2, "count": 2},
             {"page": 1, "version": 1, "count": 1},
         ]
+        # Note settings default to False and are controlled independently.
+        assert owner.get("/api/v1/books/note-settings").json() == {
+            "sync_recognized_notes": False,
+            "allow_worker_note_processing": False,
+        }
+        note_url = pdf + "/0/ink-note"
         assert (
-            owner.put(ink, json={"version": 2, "strokes": []}, headers=HEADERS).status_code == 200
+            owner.put(
+                note_url,
+                headers=HEADERS,
+                json={"ink_version": 2, "language": "zh-Hans", "mode": "auto", "text": "赵阳初稿"},
+            ).status_code
+            == 403
         )
-        assert owner.get(index).json() == [{"page": 1, "version": 1, "count": 1}]
-        assert reader.get(pdf + "/0/page.jpg").status_code == 200
+        assert owner.put(
+            "/api/v1/books/note-settings",
+            headers=HEADERS,
+            json={"sync_recognized_notes": True, "allow_worker_note_processing": False},
+        ).json() == {
+            "sync_recognized_notes": True,
+            "allow_worker_note_processing": False,
+        }
+        saved_note = owner.put(
+            note_url,
+            headers=HEADERS,
+            json={"ink_version": 2, "language": "zh-Hans", "mode": "auto", "text": "赵阳初稿"},
+        )
+        assert saved_note.status_code == 200 and saved_note.json()["effective_text"] == "赵阳初稿"
+        # Manual correction is preserved across subsequent auto re-recognition.
+        edited = owner.put(
+            note_url,
+            headers=HEADERS,
+            json={
+                "ink_version": 2,
+                "language": "zh-Hans",
+                "mode": "manual",
+                "text": "赵阳在水一方",
+            },
+        )
+        assert edited.status_code == 200 and edited.json()["edited"] is True
+        rerun = owner.put(
+            note_url,
+            headers=HEADERS,
+            json={"ink_version": 2, "language": "zh-Hans", "mode": "auto", "text": "新识别结果"},
+        )
+        assert rerun.status_code == 200
+        assert rerun.json()["recognized_text"] == "新识别结果"
+        assert rerun.json()["manual_text"] == "赵阳在水一方"
+        assert rerun.json()["effective_text"] == "赵阳在水一方"
+        # Stale ink_version is rejected.
+        assert (
+            owner.put(
+                note_url,
+                headers=HEADERS,
+                json={"ink_version": 1, "language": "zh-Hans", "mode": "auto", "text": "旧"},
+            ).status_code
+            == 409
+        )
+        # Cross-book note search is user-isolated and returns PDF ink hit.
+        found = owner.get("/api/v1/books/notes/search?q=赵阳").json()
+        assert len(found["items"]) == 1 and found["items"][0]["kind"] == "pdf_ink"
+        assert found["items"][0]["page"] == 0 and found["semantic_available"] is False
+        assert reader.get("/api/v1/books/notes/search?q=赵阳").json()["items"] == []
+        # Scanned PDF has no text layer and cleanly returns empty search hits.
+        assert owner.get(pdf + "/search?q=hello").json() == {"items": []}
+        # Clearing ink removes its note immediately from cross-book search.
         assert (
             owner.put(
                 ink,
-                json={"version": 1, "strokes": [{"tool": "marker", "points": [[-1, 2]]}]},
+                json={"version": 2, "format": "google_ink_v1", "strokes": []},
+                headers=HEADERS,
+            ).status_code
+            == 200
+        )
+        assert owner.get(pdf + "/ink-notes").json() == {"items": []}
+        assert owner.get("/api/v1/books/notes/search?q=赵阳").json()["items"] == []
+        assert owner.get(index).json() == [{"page": 1, "version": 1, "count": 1}]
+        assert reader.get(pdf + "/0/page.jpg").status_code == 200
+        bad_inputs = encode_input_batch([(-500.0, 2000.0)])
+        assert (
+            owner.put(
+                ink,
+                json={
+                    "version": 1,
+                    "format": "google_ink_v1",
+                    "strokes": [dict(stroke, tool="marker", inputs=bad_inputs)],
+                },
                 headers=HEADERS,
             ).status_code
             == 422
@@ -4177,3 +4271,123 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
                 files={"file": ("book.pdf", payload, "application/pdf")},
             )
             assert uploaded.status_code == expected, uploaded.text
+
+
+def test_schema_87_migration_clears_legacy_ink_and_adds_note_tables():
+    import sqlite3
+
+    from wildstring.books.schema import migrate_pdf_ink_v2
+
+    db = sqlite3.connect(":memory:", isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE book_ebooks (book_id TEXT PRIMARY KEY)")
+    db.execute(
+        "CREATE TABLE book_pdf_ink (book_id TEXT, user_id TEXT, sha256 TEXT, "
+        "page INTEGER, strokes_json TEXT, version INTEGER, "
+        "PRIMARY KEY(book_id, user_id, sha256, page))"
+    )
+    db.execute("INSERT INTO book_pdf_ink VALUES ('b1','u1','sha',0,'[{\"points\":[[0,0]]}]',1)")
+    migrate_pdf_ink_v2(db)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 87
+    assert db.execute("SELECT COUNT(*) FROM book_pdf_ink").fetchone()[0] == 0
+    cols = {r[1] for r in db.execute("PRAGMA table_info(book_pdf_ink)")}
+    assert "format" in cols
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"book_pdf_ink_notes", "user_note_settings"} <= tables
+
+
+def test_cross_book_note_search_and_pdf_text_search(settings, authenticated_client, tmp_path):
+    source = tmp_path / "lib"
+    source.mkdir()
+    (source / "novel.txt").write_text("第一章\n赵阳在书房写下笔记。", encoding="utf-8")
+    with authenticated_client(settings) as owner:
+        library = create_library(
+            owner, "Private", source_roots=[str(source)], default_access="restricted"
+        )
+        owner.post(
+            f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS
+        ).raise_for_status()
+        book = owner.get("/api/v1/books").json()["items"][0]
+        owner.post(
+            f"/api/v1/books/{book['id']}/annotations",
+            headers=HEADERS,
+            json={
+                "spine_index": 0,
+                "start_block_index": 0,
+                "start_char_offset": 0,
+                "end_block_index": 0,
+                "end_char_offset": 2,
+                "selected_text": "赵阳",
+                "note": "关于赵阳的批注",
+                "color": "amber",
+            },
+        ).raise_for_status()
+        reader, reader_id = listener(owner, [])
+        assert reader.get("/api/v1/books/notes/search?q=赵阳").json()["items"] == []
+        owner.put(
+            f"/api/v1/book-libraries/{library['id']}/access/{reader_id}",
+            headers=HEADERS,
+            json={"granted": True},
+        ).raise_for_status()
+        assert reader.get("/api/v1/books/notes/search?q=赵阳").json()["items"] == []
+        assert len(owner.get("/api/v1/books/notes/search?q=赵阳").json()["items"]) == 1
+        reader.post(
+            f"/api/v1/books/{book['id']}/annotations",
+            headers=HEADERS,
+            json={
+                "spine_index": 0,
+                "start_block_index": 0,
+                "start_char_offset": 0,
+                "end_block_index": 0,
+                "end_char_offset": 2,
+                "selected_text": "赵阳",
+                "note": "读者自己的笔记",
+                "color": "sage",
+            },
+        ).raise_for_status()
+        assert len(reader.get("/api/v1/books/notes/search?q=赵阳").json()["items"]) == 1
+        owner.put(
+            f"/api/v1/book-libraries/{library['id']}/access/{reader_id}",
+            headers=HEADERS,
+            json={"granted": False},
+        ).raise_for_status()
+        assert reader.get("/api/v1/books/notes/search?q=赵阳").json()["items"] == []
+
+        # Minimal valid PDF containing searchable text "Hello ZhaoYang".
+        stream = b"BT /F1 18 Tf 72 700 Td (Hello ZhaoYang) Tj ET"
+        objs = [
+            b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+            b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+            b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+            f"5 0 obj << /Length {len(stream)} >> stream\n".encode()
+            + stream
+            + b"\nendstream endobj\n",
+        ]
+        out = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for obj in objs:
+            offsets.append(len(out))
+            out.extend(obj)
+        xref = len(out)
+        out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode())
+        for off in offsets[1:]:
+            out.extend(f"{off:010d} 00000 n \n".encode())
+        out.extend(
+            f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+        )
+        uploaded = owner.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            files={"file": ("text.pdf", bytes(out), "application/pdf")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        pdf_book = uploaded.json()
+        manifest = owner.get(f"/api/v1/books/{pdf_book['id']}/ebook/manifest").json()
+        search_res = owner.get(
+            f"/api/v1/books/{pdf_book['id']}/ebook/pdf/{manifest['sha256']}/search?q=zhaoyang"
+        ).json()
+        assert len(search_res["items"]) == 1
+        assert search_res["items"][0]["page"] == 0
+        assert search_res["items"][0]["rects"]

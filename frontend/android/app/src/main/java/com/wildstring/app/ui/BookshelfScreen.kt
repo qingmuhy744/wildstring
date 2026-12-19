@@ -15,6 +15,7 @@ import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
@@ -153,6 +155,7 @@ internal fun BookshelfScreen(
     onAsk: ((AssistantTopic) -> Unit)? = null,
     vm: MusicViewModel,
     suppressSystemBars: Boolean = false,
+    openHandwritingModels: (String) -> Unit = {},
     onExpandBookPlayer: () -> Unit = {},
     onCloseDetail: () -> Unit = {},
 ) {
@@ -189,6 +192,11 @@ internal fun BookshelfScreen(
         actionError = null
     }
     var filter by rememberSaveable(owner) { mutableStateOf("") }
+    var searchNotesMode by rememberSaveable(owner) { mutableStateOf(false) }
+    var noteHits by remember(owner) { mutableStateOf<List<BookNoteSearchHit>>(emptyList()) }
+    var localNoteHits by remember(owner) { mutableStateOf<List<LocalNoteHit>>(emptyList()) }
+    var noteSearching by remember(owner) { mutableStateOf(false) }
+    var noteSearchError by remember(owner) { mutableStateOf<String?>(null) }
     var libraryFilter by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     val uploadTarget = resolveEbookUploadTarget(bookLibraries, libraryFilter, profileName == "owner")
     var formatFilter by rememberSaveable(owner) { mutableStateOf("all") }
@@ -467,7 +475,7 @@ internal fun BookshelfScreen(
     if (book != null && reading) {
         if (book.ebookSummary?.format == "pdf") {
             androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
-                PdfReader(vm, book, checkNotNull(directory), initialSpine) {
+                PdfReader(vm, book, checkNotNull(directory), initialSpine, openHandwritingModels = openHandwritingModels) {
                     reading = false
                     initialSpine = null
                     reload++
@@ -608,11 +616,46 @@ internal fun BookshelfScreen(
                     )
                 }
 
+                LaunchedEffect(searchNotesMode, filter, libraryFilter, owner) {
+                    if (!searchNotesMode) return@LaunchedEffect
+                    val term = filter.trim()
+                    if (term.isEmpty()) {
+                        noteHits = emptyList()
+                        localNoteHits = emptyList()
+                        noteSearchError = null
+                        noteSearching = false
+                        return@LaunchedEffect
+                    }
+                    noteSearching = true
+                    noteSearchError = null
+                    val reqOwner = RequestOwner(repository.session.cacheScope())
+                    val remote = runCatching {
+                        repository.api().searchBookNotes(term, libraryId = libraryFilter, owner = reqOwner).items
+                    }.onFailure { noteSearchError = friendlyError(it) }.getOrDefault(emptyList())
+                    val local = NoteIndex.searchLocalAllBooks(context, owner, term)
+                    val remoteKeys = remote.filter { it.kind == "pdf_ink" }.map { "${it.bookId}:${it.sha256}:${it.page}" }.toSet()
+                    noteHits = remote
+                    localNoteHits = local.filter { "${it.bookId}:${it.sha256}:${it.page}" !in remoteKeys }
+                    noteSearching = false
+                }
+
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("books-filters"),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    FilterChip(
+                        selected = !searchNotesMode,
+                        onClick = { searchNotesMode = false },
+                        label = { Text(stringResource(R.string.search_mode_books)) },
+                        modifier = Modifier.testTag("books-search-mode-books"),
+                    )
+                    FilterChip(
+                        selected = searchNotesMode,
+                        onClick = { searchNotesMode = true },
+                        label = { Text(stringResource(R.string.search_mode_notes)) },
+                        modifier = Modifier.testTag("books-search-mode-notes"),
+                    )
                     if (bookLibraries.size > 1) {
                         var libMenu by remember { mutableStateOf(false) }
                         val libLabel = bookLibraries.find { it.id == libraryFilter }?.name
@@ -774,7 +817,103 @@ internal fun BookshelfScreen(
                     }
                 }
 
-                if (visible == null && !error) {
+                if (searchNotesMode) {
+                    if (noteSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    noteSearchError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    val emptyTerm = filter.trim().isEmpty()
+                    if (emptyTerm) {
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
+                            Text(stringResource(R.string.search_notes_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else if (!noteSearching && noteHits.isEmpty() && localNoteHits.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
+                            Text(stringResource(R.string.search_notes_no_matches), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth().testTag("books-notes-results"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            items(localNoteHits, key = { "local-${it.bookId}-${it.sha256}-${it.page}" }) { hit ->
+                                Surface(
+                                    Modifier.fillMaxWidth().clickable {
+                                        selectedId = hit.bookId
+                                        initialSpine = hit.page
+                                        reading = true
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(hit.bookTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(stringResource(R.string.pdf_page_number_label, hit.page + 1), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(stringResource(R.string.search_local_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                                            }
+                                            Text(hit.excerpt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
+                            items(noteHits, key = { it.id }) { hit ->
+                                val thumb by produceState<android.graphics.Bitmap?>(null, hit.id) {
+                                    if (hit.kind != "pdf_ink" || hit.sha256 == null || hit.page == null) return@produceState
+                                    val reqOwner = RequestOwner(repository.session.cacheScope())
+                                    runCatching {
+                                        val ink = repository.api().pdfInk("api/v1/books/${hit.bookId}/ebook/pdf/${hit.sha256}/${hit.page}/ink", reqOwner)
+                                        withContext(Dispatchers.Default) { inkBitmap(ink.strokes, 1.4f, 240) }
+                                    }.onSuccess { value = it }
+                                }
+                                Surface(
+                                    Modifier.fillMaxWidth().testTag("books-note-hit-${hit.id}").clickable {
+                                        selectedId = hit.bookId
+                                        initialSpine = hit.page ?: hit.spineIndex ?: 0
+                                        reading = true
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (thumb != null) {
+                                            Box(Modifier.size(72.dp, 46.dp).background(Color.White, RoundedCornerShape(6.dp)).padding(4.dp)) {
+                                                Image(checkNotNull(thumb).asImageBitmap(), null, Modifier.fillMaxSize())
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(hit.bookTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    when {
+                                                        hit.page != null -> stringResource(R.string.pdf_page_number_label, hit.page + 1)
+                                                        else -> hit.chapterTitle.orEmpty()
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    stringResource(when (hit.kind) {
+                                                        "pdf_ink" -> R.string.search_kind_ink
+                                                        "annotation_note" -> R.string.search_kind_note
+                                                        "highlight" -> R.string.search_kind_highlight
+                                                        else -> R.string.search_kind_bookmark
+                                                    }),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                )
+                                                if (hit.edited) {
+                                                    Text(stringResource(R.string.ink_edited), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                            Text(hit.excerpt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (visible == null && !error) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(260.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -3663,6 +3802,17 @@ private fun BookReading(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f).padding(end = 4.dp),
                                     )
+                                    IconButton(
+                                        onClick = {
+                                            clearSelection()
+                                            showTools = false
+                                            panelMode = PanelMode.SEARCH
+                                            showPanel = true
+                                        },
+                                        modifier = Modifier.size(48.dp).focusProperties { canFocus = false }.testTag("ebook-search"),
+                                    ) {
+                                        Icon(Icons.Default.Search, stringResource(R.string.books_search), tint = ink)
+                                    }
                                     TextButton(
                                         onClick = {
                                             clearSelection()
@@ -3901,47 +4051,18 @@ private fun BookReading(
                                 }
                             }
                             PanelMode.SEARCH -> {
-                                var searched by remember(book.id) { mutableStateOf(false) }
-                                var searching by remember { mutableStateOf(false) }
-                                var searchError by remember { mutableStateOf<Int?>(null) }
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedTextField(
-                                            searchQuery,
-                                            { searchQuery = it },
-                                            singleLine = true,
-                                            label = { Text(stringResource(R.string.books_search_hint)) },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        TextButton(enabled = !searching && searchQuery.isNotBlank(), onClick = {
-                                            scope.launch {
-                                                searching = true
-                                                searched = false
-                                                searchMatches = emptyList()
-                                                searchError = null
-                                                runCatching { repository.api().searchBookEbook(book.id, searchQuery.trim()).items }
-                                                    .onSuccess { searchMatches = it; searched = true }
-                                                    .onFailure { searchError = it.readerMessage(R.string.books_search_failed) }
-                                                searching = false
-                                            }
-                                        }) { Text(stringResource(R.string.books_search)) }
-                                    }
-                                    if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    searchError?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-                                    if (searched && searchMatches.isEmpty()) {
-                                        Text(stringResource(R.string.books_search_no_matches), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    LazyColumn {
-                                        items(searchMatches) { match ->
-                                            TextButton(onClick = {
-                                                val s = match.get("spine_index")?.asInt ?: 0
-                                                val b = match.get("block_index")?.asInt ?: 0
-                                                val c = match.get("char_offset")?.asInt ?: 0
-                                                jumpFromPanel(s, b, c)
-                                            }) { Text(match.get("excerpt")?.takeUnless { it.isJsonNull }?.asString.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                        }
-                                    }
-                                }
+                                EbookUnifiedSearchContent(
+                                    repository = repository,
+                                    bookId = book.id,
+                                    chapters = manifest?.chapters.orEmpty(),
+                                    annotations = annotations,
+                                    bookmarks = marks,
+                                    query = searchQuery,
+                                    onQueryChange = { searchQuery = it },
+                                    matches = searchMatches,
+                                    onMatchesChange = { searchMatches = it },
+                                    onJump = ::jumpFromPanel,
+                                )
                             }
                         }
                     }
@@ -4630,7 +4751,7 @@ private fun BookParagraph(
     )
 }
 
-private fun Throwable.readerMessage(fallback: Int): Int = when {
+internal fun Throwable.readerMessage(fallback: Int): Int = when {
     this is CancellationException -> throw this
     this is HttpException && code() in listOf(401, 403) -> R.string.books_read_denied
     else -> fallback

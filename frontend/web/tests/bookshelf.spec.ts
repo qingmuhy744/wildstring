@@ -4,7 +4,75 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { captureExperience, captureThemes, login, manageTab, section, test } from './helpers';
+
+function encodeVarint(value: number): number[] {
+  const bytes: number[] = [];
+  let v = value >>> 0;
+  while (v > 0x7f) {
+    bytes.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  bytes.push(v);
+  return bytes;
+}
+
+function encodeNumericRun(values: number[], scale: number): Buffer {
+  const offset = values[0];
+  const packed: number[] = [];
+  let prev = 0;
+  for (const val of values) {
+    const q = Math.round((val - offset) / scale);
+    const delta = q - prev;
+    prev = q;
+    const zz = (delta << 1) ^ (delta >> 31);
+    packed.push(...encodeVarint(zz));
+  }
+  const scaleBuf = Buffer.alloc(4);
+  scaleBuf.writeFloatLE(scale, 0);
+  const offsetBuf = Buffer.alloc(4);
+  offsetBuf.writeFloatLE(offset, 0);
+  return Buffer.concat([
+    Buffer.from([(1 << 3) | 2, ...encodeVarint(packed.length), ...packed, (2 << 3) | 5]),
+    scaleBuf,
+    Buffer.from([(3 << 3) | 5]),
+    offsetBuf,
+  ]);
+}
+
+function encodeTestInkBatch(points: [number, number][], pressures?: number[]): string {
+  const chunks: Buffer[] = [];
+  const runs: [number, Buffer][] = [
+    [
+      1,
+      encodeNumericRun(
+        points.map((p) => p[0]),
+        0.01,
+      ),
+    ],
+    [
+      2,
+      encodeNumericRun(
+        points.map((p) => p[1]),
+        0.01,
+      ),
+    ],
+    [
+      3,
+      encodeNumericRun(
+        points.map((_, i) => i * 0.008),
+        0.001,
+      ),
+    ],
+  ];
+  if (pressures) runs.push([4, encodeNumericRun(pressures, 0.001)]);
+  for (const [field, run] of runs) {
+    chunks.push(Buffer.from([(field << 3) | 2, ...encodeVarint(run.length)]), run);
+  }
+  chunks.push(Buffer.from([(7 << 3) | 0, 3]));
+  return gzipSync(Buffer.concat(chunks)).toString('base64');
+}
 
 const bookClientHeaders = { 'X-Wildstring-Client': 'web' };
 
@@ -3151,27 +3219,36 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
         headers: bookClientHeaders,
         data: {
           version: 0,
+          format: 'google_ink_v1',
           strokes: [
             {
               tool: 'pen',
-              points: [
-                [0.15, 0.33],
-                [0.31, 0.36],
-                [0.38, 0.29],
-              ],
+              family: 'pressure_pen',
               color: 0x2455ab,
-              widths: [0.5, 8, 1],
+              size: 4,
+              epsilon: 0.05,
               opacity: 0.8,
+              inputs: encodeTestInkBatch(
+                [
+                  [120, 340],
+                  [248, 370],
+                  [304, 298],
+                ],
+                [0.2, 0.9, 0.3],
+              ),
             },
             {
               tool: 'pen',
+              family: 'marker',
               color: 0x19734a,
-              width: 4,
-              points: [
-                [0.12, 0.2],
-                [0.33, 0.21],
-                [0.54, 0.19],
-              ],
+              size: 4,
+              epsilon: 0.05,
+              opacity: 1,
+              inputs: encodeTestInkBatch([
+                [96, 206],
+                [264, 216],
+                [432, 196],
+              ]),
             },
           ],
         },

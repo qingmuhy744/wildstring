@@ -13,6 +13,7 @@ from wildstring.books.access import VISIBLE, library_record
 from wildstring.books.content import router as content_router
 from wildstring.books.intake import IgnorePatterns, ignore_pending, unique_patterns
 from wildstring.books.metadata import router as metadata_router
+from wildstring.books.notes import router as notes_router
 from wildstring.books.pairing import router as pairing_router
 from wildstring.books.progress import BOOK_PROGRESS_FIELDS, BOOK_PROGRESS_JOINS
 from wildstring.books.progress import router as progress_router
@@ -213,6 +214,7 @@ def router(
 
     manage_rules = Annotated[dict, Depends(dependency(auth, "books:manage_libraries"))]
     books = Books(database, catalog.settings)
+    router.include_router(notes_router(database, auth))
 
     @router.get("/book-libraries/{library_id}/rules")
     def get_rules(library_id: str, user: manage_rules):

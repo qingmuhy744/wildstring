@@ -70,8 +70,7 @@ internal class PdfPages(
 
     fun cached(index: Int): Bitmap? = memory.get(index)
 
-    private val textRoot = File(root, "handwriting")
-    val textIndex = File(textRoot, source.nameWithoutExtension)
+    val textIndex = NoteIndex.directoryFor(context, repository.session.storageScope(), id, sha)
 
     suspend fun annotations(): List<InkPageSummary> = repository.api().inkPages(id, sha, owner)
     suspend fun annotation(index: Int): PdfInk = repository.api().pdfInk("api/v1/books/$id/ebook/pdf/$sha/$index/ink", owner)
@@ -94,7 +93,6 @@ internal class PdfPages(
         local = false
         memory.evictAll()
         trimPdfCache(root, 0)
-        textRoot.deleteRecursively()
     }
 
     suspend fun prepare(pens: PdfPens) = withContext(Dispatchers.IO) {
@@ -106,7 +104,6 @@ internal class PdfPages(
         if (mode == "off") {
             memory.evictAll()
             trimPdfCache(root, 0)
-            textRoot.deleteRecursively()
             return@withContext
         }
         root.mkdirs()

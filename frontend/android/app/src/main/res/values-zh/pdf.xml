@@ -46,7 +46,7 @@
     <string name="pdf_both">点按或滑动</string>
     <string name="pdf_tap">仅点按</string>
     <string name="pdf_swipe">仅滑动</string>
-    <string name="pdf_center">切换全屏</string>
+    <string name="pdf_center">显隐工具栏</string>
     <string name="pdf_edge">左右点按区各占</string>
     <string name="pdf_swipe_distance">翻页所需滑动距离</string>
     <string name="pdf_off">关闭</string>
@@ -119,7 +119,7 @@
     <string name="pdf_long_swipe">长</string>
     <string name="pdf_tap_previous">向前</string>
     <string name="pdf_tap_next">向后</string>
-    <string name="pdf_tap_hint">左滑下一页，右滑上一页。轻点中间切换全屏。</string>
+    <string name="pdf_tap_hint">左滑下一页，右滑上一页。轻点中间显隐工具栏。</string>
     <string name="pdf_swipe_hint">左滑下一页，右滑上一页。</string>
     <string name="pdf_screens_hint">轻点右侧先向下看一屏，到页底再点才翻页。</string>
     <string name="pdf_screens_off">轻点左右边缘直接换页。</string>
