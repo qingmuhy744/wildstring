@@ -1,4 +1,4 @@
-import { PdfReader } from './pdf-reader';
+import { PdfContents, PdfReader } from './pdf-reader';
 import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
@@ -131,7 +131,10 @@ function CardProgress({ book }: { book: Book }) {
         <small className="book-card-progress" title={reading.chapter_title ?? undefined}>
           <span>
             {t('bookshelf.readTo', {
-              chapter: reading.chapter_title || `${Math.round(reading.overall_ratio * 100)}%`,
+              chapter:
+                book.ebook_summary?.format === 'pdf'
+                  ? t('pdf.page', { number: reading.spine_index + 1 })
+                  : reading.chapter_title || `${Math.round(reading.overall_ratio * 100)}%`,
             })}
           </span>
         </small>
@@ -1913,6 +1916,13 @@ export function Bookshelf({
               {selectedMeta && <p className="book-detail-meta">{selectedMeta}</p>}
               <nav className="book-detail-actions" aria-label={t('bookshelf.title')}>
                 {listeningPrimary ? [listenAction, readAction] : [readAction, listenAction]}
+                {isPdf && (
+                  <PdfContents
+                    bookId={selected.id}
+                    page={readingProgress?.spine_index}
+                    onSelect={(index) => enterReading(selected, index)}
+                  />
+                )}
                 {onAsk && (
                   <button
                     type="button"
@@ -1969,7 +1979,9 @@ export function Bookshelf({
                   {readingProgress && (
                     <li>
                       {t('bookshelf.readingSummary', {
-                        chapter: readingProgress.chapter_title || t('bookshelf.ebook'),
+                        chapter: isPdf
+                          ? t('pdf.page', { number: readingProgress.spine_index + 1 })
+                          : readingProgress.chapter_title || t('bookshelf.ebook'),
                         percent: Math.round(readingProgress.overall_ratio * 100),
                       })}
                     </li>

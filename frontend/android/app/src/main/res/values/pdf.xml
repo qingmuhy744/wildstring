@@ -57,4 +57,6 @@
     <string name="pdf_line_unit">%1$d%% of text height</string>
     <string name="pdf_restore">Reset gestures</string>
     <string name="pdf_restore_marker">Reset highlight gestures</string>
+    <string name="pdf_page_number_label">Page %1$d</string>
+    <string name="pdf_no_outline">This PDF has no embedded table of contents. Use the page number in the reader to jump to a page.</string>
 </resources>

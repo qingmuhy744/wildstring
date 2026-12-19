@@ -4105,6 +4105,8 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
             assert detail.getpixel((500, 500))[1] < 10
         assert owner.get(clip.replace("0.75", "0")).status_code == 422
         assert owner.get(pdf + "/0/lines").json() == []
+        assert owner.get(pdf + "/outline").json() == []
+        assert owner.get(root + "/ebook/pdf/outdated/outline").status_code == 404
         progress = owner.put(
             root + "/reading-progress",
             headers=HEADERS,

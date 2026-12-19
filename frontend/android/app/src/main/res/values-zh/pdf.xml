@@ -57,4 +57,6 @@
     <string name="pdf_line_unit">字高的 %1$d%%</string>
     <string name="pdf_restore">恢复默认</string>
     <string name="pdf_restore_marker">重置荧光笔手势</string>
+    <string name="pdf_page_number_label">第 %1$d 页</string>
+    <string name="pdf_no_outline">这份 PDF 没有内嵌目录，可在阅读器中按页码跳转。</string>
 </resources>

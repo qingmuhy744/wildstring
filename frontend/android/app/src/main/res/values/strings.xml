@@ -1872,7 +1872,8 @@
     <string name="books_chapter_count">%1$d chapters</string>
     <string name="books_audio_chapters_count">Audio (%1$d)</string>
     <string name="books_ebook_contents_count">Contents (%1$d)</string>
-    <string name="books_edit_book">Edit &amp; manage</string>
+    <string name="books_more_fields">More fields</string>
+    <string name="books_edit_book">Edit book</string>
     <string name="books_book_title_label">Book title</string>
     <string name="books_save">Save</string>
     <string name="books_cover">Change cover</string>
@@ -1957,7 +1958,9 @@
     <string name="books_write_annotation">Write a note</string>
     <string name="books_character_count">%1$d characters</string>
     <string name="books_progress_actions">Book actions</string>
-    <string name="books_manage_actions">Book management</string>
+    <string name="books_discard_edits">Discard unsaved changes?</string>
+    <string name="books_discard">Discard</string>
+    <string name="books_keep_editing">Keep editing</string>
     <string name="books_rescan_book">Rescan book</string>
     <string name="books_delete_book">Delete book</string>
     <string name="books_delete_book_confirm">Delete “%1$s”? This removes its library record and managed copies. Imported source files are kept.</string>

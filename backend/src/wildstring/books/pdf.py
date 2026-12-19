@@ -66,7 +66,7 @@ class Ink(BaseModel):
 
 
 def router(database, auth, remote_storage):
-    routes = APIRouter(prefix="/books/{book_id}/ebook/pdf/{sha256}/{page}")
+    routes = APIRouter(prefix="/books/{book_id}/ebook/pdf/{sha256}")
     read = Annotated[dict, Depends(dependency(auth, "personal:read"))]
     write = Annotated[dict, Depends(dependency(auth, "personal:write"))]
 
@@ -96,13 +96,19 @@ def router(database, auth, remote_storage):
             return drive.materialize(cache.object(row), partial(cache.materialize, row=row))
         return open_source(Path(book["managed_root"]), Path(item["managed_path"]))
 
-    @routes.get("/page.jpg")
+    @routes.get("/outline")
+    def outline(book_id: str, sha256: str, user: book_read):
+        with source_file(book_id, sha256, 0, user) as stream:
+            data = render(stream, "outline")
+        return Response(data, media_type="application/json", headers=private)
+
+    @routes.get("/{page}/page.jpg")
     def image(book_id: str, sha256: str, page: int, user: book_read):
         with source_file(book_id, sha256, page, user) as stream:
             data = render(stream, str(page))
         return Response(data, media_type="image/jpeg", headers=private)
 
-    @routes.get("/detail.png")
+    @routes.get("/{page}/detail.png")
     def detail(
         book_id: str,
         sha256: str,
@@ -119,13 +125,13 @@ def router(database, auth, remote_storage):
             data = render(stream, str(page), "detail", *area)
         return Response(data, media_type="image/png", headers=private)
 
-    @routes.get("/lines")
+    @routes.get("/{page}/lines")
     def lines(book_id: str, sha256: str, page: int, user: book_read):
         with source_file(book_id, sha256, page, user) as stream:
             data = render(stream, str(page), "lines")
         return Response(data, media_type="application/json", headers=private)
 
-    @routes.get("/ink")
+    @routes.get("/{page}/ink")
     def load(book_id: str, sha256: str, page: int, user: read):
         with database.connect(scoped=False) as db:
             document(db, book_id, user, sha256, page)
@@ -138,7 +144,7 @@ def router(database, auth, remote_storage):
             "version": row["version"] if row else 0,
         }
 
-    @routes.put("/ink", dependencies=[Depends(auth.require_client)])
+    @routes.put("/{page}/ink", dependencies=[Depends(auth.require_client)])
     def save(book_id: str, sha256: str, page: int, user: write, body: Ink):
         with database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")

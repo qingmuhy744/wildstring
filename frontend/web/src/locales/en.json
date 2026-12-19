@@ -1,5 +1,7 @@
 {
   "pdf": {
+    "loadingOutline": "Loading contents…",
+    "emptyOutline": "This PDF has no embedded contents. Use the page number in the reader to jump to a page.",
     "less": "Zoom out",
     "fit": "Reset width",
     "more": "Zoom in",

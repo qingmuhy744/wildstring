@@ -107,6 +107,8 @@ class BookReaderSelectionTest {
                     ask.assertDoesNotExist()
                     more.performClick()
                     ask.assertIsDisplayed()
+                    compose.onNodeWithTag("books-edit-open").assertDoesNotExist()
+                    compose.onNodeWithText(uiString(R.string.books_delete_book)).assertDoesNotExist()
                     compose.onNodeWithText(uiString(R.string.books_mark_complete)).assertIsDisplayed()
                     auditShot("book-actions-menu-$theme")
                     if (theme == "light") androidx.test.espresso.Espresso.pressBack()
@@ -327,7 +329,7 @@ class BookReaderSelectionTest {
             val path = request.requestUrl!!.encodedPath
             return when {
                 path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
-                path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"owner"}}""")
+                path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "listener" else "owner"}"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
                 path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio],"total":4}""")

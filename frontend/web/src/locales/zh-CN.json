@@ -1,5 +1,7 @@
 {
   "pdf": {
+    "loadingOutline": "正在读取目录…",
+    "emptyOutline": "这份 PDF 没有内嵌目录，可在阅读器中按页码跳转。",
     "less": "缩小",
     "fit": "恢复页宽",
     "more": "放大",

@@ -71,3 +71,60 @@
 .pdf-page .pdf-detail:not([src]) {
   display: none;
 }
+.pdf-contents:popover-open {
+  position: fixed;
+  inset: 5rem 1rem auto auto;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  width: min(26rem, calc(100% - 2rem));
+  max-height: min(70dvh, calc(100dvh - 7rem));
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--modal-shadow);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.pdf-contents > div:first-child,
+.pdf-contents .pdf-entries button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pdf-contents .pdf-entries {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pdf-contents .pdf-entries button {
+  width: 100%;
+  text-align: start;
+  min-height: 42px;
+  font-size: 0.875rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
+.pdf-contents .pdf-entries button:hover {
+  background: var(--bg-hover);
+}
+.pdf-contents .pdf-entries button[aria-current] {
+  background: var(--nav-active);
+  color: var(--accent-text);
+}
+.pdf-contents .pdf-entries span {
+  overflow-wrap: anywhere;
+}
+.pdf-contents .pdf-entries small {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-contents [data-current-page] small {
+  color: var(--accent-text);
+  font-weight: 700;
+}
