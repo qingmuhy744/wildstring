@@ -70,6 +70,7 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
         pens.settings = false
         ink.flush { page = target }
     }
+    var outline by remember { mutableStateOf(false) }
     var jump by remember { mutableStateOf(false) }
     var resetZoom by remember { mutableIntStateOf(0) }
     val count = edition?.chapters?.size ?: 0
@@ -108,6 +109,9 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
                     Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium)
                     if (count > 0) {
+                        IconButton({ outline = true }, Modifier.testTag("pdf-reader-contents")) {
+                            Icon(Icons.Default.List, stringResource(R.string.books_contents))
+                        }
                         val number = stringResource(R.string.pdf_page, page + 1, count)
                         TextButton({ jump = true }, Modifier.testTag("pdf-page-number").semantics {
                             contentDescription = number
@@ -159,6 +163,8 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
             }
         }
     }
+    if (outline) PdfContentsSheet(repository, book.id, edition?.sha256, page,
+        close = { outline = false }, select = ::move)
     if (gestures) PdfGestureSettings(pens) { gestures = false }
     if (jump) {
         var target by remember { mutableStateOf("") }

@@ -3122,9 +3122,9 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   await login(page);
   const source = await page.context().newPage();
   await source.setContent(
-    '<style>body{padding:50px;font:22px Georgia;color:#243842}h1{font-size:36px}section{break-before:page}</style><h1>Field Notes</h1><p>01 &nbsp; Sunlight and shadows</p><hr/><p>Observe how the direction of the light changes.</p><section><h1>Evening studies</h1></section>',
+    '<style>body{padding:50px;font:22px Georgia;color:#243842}h1{font-size:36px}section{break-before:page}</style><h1>Field Notes</h1><p>01 &nbsp; Sunlight and shadows</p><hr/><h2>Observation guide</h2><p>Observe how the direction of the light changes.</p><section><h1>Evening studies</h1></section>',
   );
-  const buffer = await source.pdf({ format: 'A5' });
+  const buffer = await source.pdf({ format: 'A5', tagged: true, outline: true });
   await source.close();
   const library = await page.request.post('/api/v1/book-libraries', {
     headers: bookClientHeaders,
@@ -3199,7 +3199,14 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   await expect(detail).toBeVisible();
   await captureThemes(page, reader, info, 'pdf-detail');
   await expect(stroke).toHaveCount(1);
-  await reader.getByRole('button', { name: '下一页' }).click();
+  await reader.getByRole('button', { name: '目录', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '目录' });
+  await expect(panel.getByRole('button', { name: /第 1 页/ })).toHaveCount(2);
+  await expect(panel.locator('button[aria-current]')).toHaveCount(0);
+  await expect(panel.locator('button[data-current-page]')).toHaveCount(2);
+  await captureThemes(page, reader, info, 'pdf-contents');
+  await panel.getByRole('searchbox').fill('evening');
+  await panel.getByRole('button', { name: /Evening studies/ }).click();
   await expect(reader.getByRole('img', { name: '第 2 页' })).toBeVisible();
   await expect(stroke).toHaveCount(0);
   await expect
@@ -3210,4 +3217,15 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   await reader.getByRole('button', { name: '返回书籍' }).click();
   await expect(reader).toHaveCount(0);
   expect(writes).toBe(0);
+  await page.getByRole('button', { name: '目录', exact: true }).click();
+  await expect(panel.getByRole('button', { name: /Evening studies/ })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  for (const width of [1024, 1360]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, panel, info, 'pdf-book-contents-' + width, { viewport: true });
+  }
+  await panel.getByRole('button', { name: /Observation guide/ }).click();
+  await expect(reader.getByRole('img', { name: '第 1 页' })).toBeVisible();
 });

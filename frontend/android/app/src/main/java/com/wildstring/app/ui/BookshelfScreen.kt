@@ -57,6 +57,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -207,7 +209,6 @@ internal fun BookshelfScreen(
     var uploadLibrary by remember(owner) { mutableStateOf<BookLibrary?>(null) }
     var attachTargetBookId by remember(owner) { mutableStateOf<String?>(null) }
     var coverTargetBookId by remember(owner) { mutableStateOf<String?>(null) }
-    var showEdit by rememberSaveable(selectedId) { mutableStateOf(false) }
 
     var managingBook by remember(owner) { mutableStateOf(false) }
 
@@ -507,8 +508,6 @@ internal fun BookshelfScreen(
                         canUpload = canUpload,
                         canAttachEbook = bookLibraries.find { it.id == book.libraryId }?.canAttachEbook() != false,
                         uploading = uploading,
-                        showEdit = showEdit,
-                        onToggleEdit = { showEdit = !showEdit },
                         coverRevision = coverRev,
                         onBack = ::closeDetail,
                         onRead = { spineIndex ->
@@ -1126,7 +1125,9 @@ private fun BookProgressLines(book: BookSummary) {
             Text(
                 stringResource(
                     if (listening) R.string.books_listened_to else R.string.books_read_to,
-                    progress.location(listening),
+                    if (!listening && book.ebookSummary?.format == "pdf" && progress.spineIndex != null)
+                        stringResource(R.string.pdf_page_number_label, progress.spineIndex + 1)
+                    else progress.location(listening),
                 ),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = if (book.resumeKind == (if (listening) "listening" else "reading"))
@@ -1160,8 +1161,6 @@ private fun BookDetailScreen(
     canUpload: Boolean,
     canAttachEbook: Boolean,
     uploading: Boolean,
-    showEdit: Boolean,
-    onToggleEdit: () -> Unit,
     coverRevision: Int,
     onBack: () -> Unit,
     onRead: (Int?) -> Unit,
@@ -1183,6 +1182,8 @@ private fun BookDetailScreen(
     }
     var chapterReload by remember(book.id) { mutableIntStateOf(0) }
     var actionsOpen by remember(book.id) { mutableStateOf(false) }
+    var editing by rememberSaveable(book.id) { mutableStateOf(false) }
+    var outline by remember(book.id) { mutableStateOf(false) }
     var confirmDelete by remember(book.id) { mutableStateOf(false) }
     var editingChapter by remember { mutableStateOf<BookAudioChapter?>(null) }
 
@@ -1256,6 +1257,13 @@ private fun BookDetailScreen(
                     modifier = Modifier.testTag("book-progress-actions"),
                 ) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.books_progress_actions)) }
                 DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                    if (canEdit || canUpload) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.books_edit_book)) },
+                            onClick = { actionsOpen = false; editing = true },
+                            modifier = Modifier.testTag("books-edit-open"),
+                        )
+                    }
                     if (onAsk != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.ask_assistant)) },
@@ -1274,6 +1282,17 @@ private fun BookDetailScreen(
                         text = { Text(stringResource(R.string.books_clear_progress)) },
                         onClick = { actionsOpen = false; onAction(BookAction.ClearProgress) },
                     )
+                    if (canManage) {
+                        HorizontalDivider()
+                        if (canRescan) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.books_rescan_book)) },
+                            onClick = { actionsOpen = false; onAction(BookAction.Rescan) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error) },
+                            onClick = { actionsOpen = false; confirmDelete = true },
+                        )
+                    }
                 }
             }
         }
@@ -1340,7 +1359,6 @@ private fun BookDetailScreen(
                 }
 
                 BookProgressLines(book)
-                val isPad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
                 val readLabel = when {
                     book.readingProgress?.completed == true -> R.string.books_read
                     book.readingProgress != null || book.resumeKind == "reading" -> R.string.books_continue_reading_action
@@ -1351,7 +1369,7 @@ private fun BookDetailScreen(
                     book.listeningProgress != null || book.resumeKind == "listening" -> R.string.books_continue_listening_action
                     else -> R.string.books_listen
                 }
-                if (book.hasEbook || book.hasAudiobook || canEdit || canUpload) {
+                if (book.hasEbook || book.hasAudiobook) {
                     FlowRow(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1385,49 +1403,14 @@ private fun BookDetailScreen(
                                 }
                             }
                         }
-                        if (canEdit || canUpload) {
-                            if (isPad) {
-                                if (showEdit) {
-                                    FilledTonalButton(
-                                        onClick = onToggleEdit,
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        modifier = Modifier.height(48.dp).focusProperties { canFocus = false }.testTag("books-edit-toggle"),
-                                    ) {
-                                        Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.books_edit_book), maxLines = 1, softWrap = false)
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = onToggleEdit,
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        modifier = Modifier.height(48.dp).focusProperties { canFocus = false }.testTag("books-edit-toggle"),
-                                    ) {
-                                        Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.books_edit_book), maxLines = 1, softWrap = false)
-                                    }
-                                }
-                            } else {
-                                val editModifier = Modifier.size(48.dp)
-                                    .focusProperties { canFocus = false }
-                                    .testTag("books-edit-toggle")
-                                if (showEdit) {
-                                    FilledTonalIconButton(onClick = onToggleEdit, modifier = editModifier) {
-                                        Icon(Icons.Default.Tune, stringResource(R.string.books_edit_book), Modifier.size(20.dp))
-                                    }
-                                } else {
-                                    OutlinedIconButton(
-                                        onClick = onToggleEdit,
-                                        modifier = editModifier,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    ) {
-                                        Icon(Icons.Default.Tune, stringResource(R.string.books_edit_book), Modifier.size(20.dp))
-                                    }
-                                }
+                        if (book.ebookSummary?.format == "pdf") {
+                            FilledTonalButton(
+                                onClick = { outline = true },
+                                modifier = actionModifier.testTag("pdf-detail-contents"),
+                            ) {
+                                Icon(Icons.Default.List, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.books_contents))
                             }
                         }
                     }
@@ -1459,7 +1442,7 @@ private fun BookDetailScreen(
 
         val seriesName = book.seriesName?.takeIf { it.isNotBlank() }
         val descriptionText = book.description?.takeIf { it.isNotBlank() }
-        val secondaryFields = if (!showEdit) bookSecondaryMetadataFields(book) else emptyList()
+        val secondaryFields = bookSecondaryMetadataFields(book)
         if (seriesName != null || descriptionText != null || secondaryFields.isNotEmpty()) {
             BookInformationCard(
                 book = book,
@@ -1483,24 +1466,14 @@ private fun BookDetailScreen(
             },
         )
 
-        AnimatedVisibility(visible = showEdit && (canEdit || canUpload)) {
-            BookEditCard(
-                vm = vm,
-                book = book,
-                allBooks = allBooks,
-                canEdit = canEdit,
-                canManage = canManage,
-                canRescan = canRescan,
-                managing = managing,
-                onRescan = { onAction(BookAction.Rescan) },
-                onDelete = { confirmDelete = true },
-                canUpload = canUpload,
-                canAttachEbook = canAttachEbook,
-                uploading = uploading,
-                onPickCover = onPickCover,
-                onAttachEbook = onAttachEbook,
-                onSaved = onRefreshBook,
-                onReportError = onReportError,
+        if (outline) PdfContentsSheet(
+            repository, book.id, null, book.readingProgress?.spineIndex,
+            close = { outline = false }, select = { onRead(it) },
+        )
+        if (editing && (canEdit || canUpload)) {
+            BookEditDialog(
+                vm, book, allBooks, canEdit, canManage, canUpload, canAttachEbook,
+                uploading, onPickCover, onAttachEbook, onRefreshBook, close = { editing = false },
             )
         }
 
@@ -1712,23 +1685,19 @@ private fun BookDetailScreen(
 }
 
 @Composable
-private fun BookEditCard(
+private fun BookEditDialog(
     vm: MusicViewModel,
     book: BookSummary,
     allBooks: List<BookSummary>,
     canEdit: Boolean,
     canManage: Boolean,
-    canRescan: Boolean,
-    managing: Boolean,
-    onRescan: () -> Unit,
-    onDelete: () -> Unit,
     canUpload: Boolean,
     canAttachEbook: Boolean,
     uploading: Boolean,
     onPickCover: () -> Unit,
     onAttachEbook: () -> Unit,
     onSaved: () -> Unit,
-    onReportError: (String) -> Unit,
+    close: () -> Unit,
 ) {
     val repository = vm.repository
     val scope = rememberCoroutineScope()
@@ -1789,6 +1758,7 @@ private fun BookEditCard(
                 draft = emptyMap()
                 review = null
                 onSaved()
+                close()
             }
             is BookMetadataSave.Review -> review = result.review
             is BookMetadataSave.RefreshFailed -> {
@@ -1863,47 +1833,15 @@ private fun BookEditCard(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth().testTag("books-edit-panel"),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (canManage) {
-                var manageOpen by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { manageOpen = true }, enabled = !busy && !managing) {
-                        Text(stringResource(R.string.books_manage_actions))
-                    }
-                    DropdownMenu(expanded = manageOpen, onDismissRequest = { manageOpen = false }) {
-                        if (canRescan) DropdownMenuItem(
-                            text = { Text(stringResource(R.string.books_rescan_book)) },
-                            onClick = { manageOpen = false; onRescan() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error) },
-                            onClick = { manageOpen = false; onDelete() },
-                        )
-                    }
-                }
-            }
+    val snapshot = base
+    val comparison = review
+    val changes = snapshot?.takeIf { it.isValidDraft(draft) }?.manualChanges(draft)
+    val dirty = comparison != null || draft.any { (key, value) -> value != snapshot?.fields?.get(key) }
 
+    @Composable
+    fun EditorFields() {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (canEdit) {
-                metadataError?.let { error ->
-                    Text(
-                        error,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                    retryMetadata?.let { retry ->
-                        TextButton(enabled = !busy, onClick = { runMetadata(retry) }) {
-                            Text(stringResource(R.string.books_retry))
-                        }
-                    }
-                }
-                val snapshot = base
-                val comparison = review
                 if (snapshot == null) {
                     if (metadataError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else if (comparison != null) {
@@ -1928,12 +1866,10 @@ private fun BookEditCard(
                 } else {
                     BookMetadataEditor(
                         snapshot = snapshot,
+                        audio = book.hasAudiobook,
                         draft = draft,
                         onChange = { field, value -> draft = draft + (field to value) },
                         enabled = !busy && retryMetadata == null,
-                        onSave = { changes ->
-                            runMetadata { finishSave(saveBookMetadata(snapshot, changes, ::readMetadata, ::patchMetadata)) }
-                        },
                     )
                 }
                 pendingCandidate?.let { candidate ->
@@ -1952,6 +1888,7 @@ private fun BookEditCard(
                     )
                 }
 
+                HorizontalDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         stringResource(R.string.books_metadata_search),
@@ -2006,7 +1943,7 @@ private fun BookEditCard(
                             } catch (cause: CancellationException) {
                                 throw cause
                             } catch (cause: Exception) {
-                                onReportError(friendlyError(cause))
+                                metadataError = friendlyError(cause)
                             } finally {
                                 busy = false
                             }
@@ -2096,6 +2033,7 @@ private fun BookEditCard(
             }
 
             if (canUpload) {
+                HorizontalDivider()
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2160,7 +2098,7 @@ private fun BookEditCard(
                                     } catch (cause: CancellationException) {
                                         throw cause
                                     } catch (cause: Exception) {
-                                        onReportError(friendlyError(cause))
+                                        metadataError = friendlyError(cause)
                                     } finally {
                                         busy = false
                                     }
@@ -2223,7 +2161,7 @@ private fun BookEditCard(
                                     } catch (cause: CancellationException) {
                                         throw cause
                                     } catch (cause: Exception) {
-                                        onReportError(friendlyError(cause))
+                                        metadataError = friendlyError(cause)
                                     } finally {
                                         busy = false
                                     }
@@ -2233,6 +2171,89 @@ private fun BookEditCard(
                     }
                 }
             }
+        }
+    }
+
+    var confirmClose by remember { mutableStateOf(false) }
+    val dismiss: () -> Unit = {
+        if (!busy && !uploading) {
+            if (dirty) confirmClose = true else close()
+        }
+    }
+    Dialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val view = LocalView.current
+        val darkBars = LocalDarkAppearance.current
+        LaunchedEffect(view, darkBars, isPad) {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.enableEdgeToEdge(window)
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkBars
+                    isAppearanceLightNavigationBars = !darkBars
+                }
+            }
+        }
+        val shape = if (isPad) RoundedCornerShape(24.dp) else androidx.compose.ui.graphics.RectangleShape
+        Surface(
+            modifier = Modifier.then(
+                if (isPad) Modifier.safeDrawingPadding().padding(24.dp).widthIn(max = 640.dp).heightIn(max = 800.dp)
+                else Modifier
+            ).fillMaxSize().testTag("books-edit-panel"),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.then(if (isPad) Modifier else Modifier.safeDrawingPadding()).imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(dismiss, Modifier.testTag("books-edit-close"), enabled = !busy && !uploading) {
+                        Icon(Icons.Default.Close, stringResource(R.string.books_close))
+                    }
+                    Text(stringResource(R.string.books_edit_book), Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium)
+                    if (canEdit && comparison == null) {
+                        TextButton(
+                            enabled = !busy && !uploading && retryMetadata == null && changes != null && changes.size() > 0,
+                            modifier = Modifier.testTag("books-edit-save"),
+                            onClick = {
+                                if (snapshot != null && changes != null) runMetadata {
+                                    finishSave(saveBookMetadata(snapshot, changes, ::readMetadata, ::patchMetadata))
+                                }
+                            },
+                        ) { Text(stringResource(R.string.books_save)) }
+                    }
+                }
+                HorizontalDivider()
+                if (busy || uploading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                metadataError?.let { error ->
+                    Text(
+                        error,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    retryMetadata?.let { retry ->
+                        TextButton(enabled = !busy, onClick = { runMetadata(retry) }) {
+                            Text(stringResource(R.string.books_retry))
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f)) { EditorFields() }
+            }
+        }
+        if (confirmClose) {
+            AlertDialog(
+                onDismissRequest = { confirmClose = false },
+                title = { Text(stringResource(R.string.books_discard_edits)) },
+                confirmButton = {
+                    TextButton(close, Modifier.testTag("books-edit-discard")) {
+                        Text(stringResource(R.string.books_discard), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton({ confirmClose = false }) { Text(stringResource(R.string.books_keep_editing)) }
+                },
+            )
         }
     }
 }
@@ -2494,7 +2515,7 @@ private fun BookInformationCard(
     }
 }
 
-private val bookMetadataFields = listOf(
+private val bookMetadataFields = mapOf(
     "title" to R.string.books_book_title_label,
     "authors" to R.string.books_field_authors,
     "narrators" to R.string.books_field_narrators,
@@ -2516,42 +2537,48 @@ private fun BookMetadataEditor(
     draft: Map<String, String>,
     enabled: Boolean,
     onChange: (String, String) -> Unit,
-    onSave: (JsonObject) -> Unit,
+    audio: Boolean,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val original = snapshot.fields
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        bookMetadataFields.forEachIndexed { index, (field, label) ->
-            if (field == "subtitle") {
-                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { selected = expanded }) {
-                    Text(stringResource(R.string.books_more_metadata))
-                }
-            }
-            if (index < 6 || expanded) {
-                OutlinedTextField(
-                    value = draft.getOrDefault(field, original.getValue(field)),
-                    onValueChange = { onChange(field, it.take(4096)) },
-                    label = { Text(stringResource(label)) },
-                    singleLine = field != "description",
-                    minLines = if (field == "description") 2 else 1,
-                    maxLines = if (field == "description") 4 else 1,
-                    keyboardOptions = when (field) {
-                        "series_index" -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                        "published_year" -> KeyboardOptions(keyboardType = KeyboardType.Number)
-                        else -> KeyboardOptions.Default
-                    },
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+    @Composable
+    fun field(key: String, modifier: Modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = draft.getOrDefault(key, original.getValue(key)),
+            onValueChange = { onChange(key, it.take(4096)) },
+            label = { Text(stringResource(bookMetadataFields.getValue(key))) },
+            singleLine = key != "description",
+            minLines = if (key == "description") 2 else 1,
+            maxLines = if (key == "description") 4 else 1,
+            keyboardOptions = when (key) {
+                "series_index" -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                "published_year" -> KeyboardOptions(keyboardType = KeyboardType.Number)
+                else -> KeyboardOptions.Default
+            },
+            enabled = enabled,
+            modifier = modifier.testTag("books-field-$key"),
+        )
+    }
+
+    val showNarrator = audio || !original["narrators"].isNullOrBlank()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        field("title")
+        field("authors")
+        if (showNarrator) field("narrators")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            field("series_name", Modifier.weight(2f))
+            field("series_index", Modifier.weight(1f))
         }
-        val changes = if (snapshot.isValidDraft(draft)) snapshot.manualChanges(draft) else null
-        Button(
-            enabled = enabled && changes != null && changes.size() > 0,
-            modifier = Modifier.align(Alignment.End),
-            onClick = { changes?.let(onSave) },
-        ) { Text(stringResource(R.string.books_save)) }
+        field("description")
+        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { selected = expanded }) {
+            Text(stringResource(R.string.books_more_fields))
+            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+        }
+        if (expanded) {
+            if (!showNarrator) field("narrators")
+            bookMetadataFields.keys.dropWhile { it != "subtitle" }.forEach { field(it) }
+        }
     }
 }
 
@@ -2568,7 +2595,7 @@ private fun BookMetadataConflictPanel(
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
-    val labels = bookMetadataFields.toMap()
+    val labels = bookMetadataFields
     for (group in review.groups) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (useRemote in listOf(false, true)) {

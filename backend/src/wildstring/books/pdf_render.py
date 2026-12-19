@@ -50,6 +50,19 @@ def detail(page, edge, left, top, right, bottom):
     bitmap.to_pil().save(sys.stdout.buffer, "PNG", compress_level=2)
 
 
+def outline(document):
+    entries = []
+    for bookmark in document.get_toc():
+        dest = bookmark.get_dest()
+        if dest is None:
+            continue
+        index = dest.get_index()
+        title = " ".join(bookmark.get_title().split())
+        if title and index is not None and 0 <= index < len(document):
+            entries.append({"title": title, "level": bookmark.level, "spine_index": index})
+    print(json.dumps(entries))
+
+
 def main():
     with pdfium.PdfDocument(sys.stdin.buffer) as document:
         count = len(document)
@@ -57,6 +70,9 @@ def main():
             sys.exit(2)
         if len(sys.argv) == 1:
             print(count)
+            return
+        if sys.argv[1] == "outline":
+            outline(document)
             return
         page = document[int(sys.argv[1])]
         mode = sys.argv[2] if len(sys.argv) > 2 else "preview"

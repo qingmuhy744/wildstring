@@ -1880,7 +1880,8 @@
     <string name="books_chapter_count">共 %1$d 章</string>
     <string name="books_audio_chapters_count">有声章节 (%1$d)</string>
     <string name="books_ebook_contents_count">阅读目录 (%1$d)</string>
-    <string name="books_edit_book">整理与编辑</string>
+    <string name="books_more_fields">更多字段</string>
+    <string name="books_edit_book">编辑书籍</string>
     <string name="books_book_title_label">书名</string>
     <string name="books_save">保存</string>
     <string name="books_cover">更换封面</string>
@@ -1965,7 +1966,9 @@
     <string name="books_write_annotation">写批注</string>
     <string name="books_character_count">%1$d 字</string>
     <string name="books_progress_actions">书籍操作</string>
-    <string name="books_manage_actions">书目管理</string>
+    <string name="books_discard_edits">放弃未保存的修改？</string>
+    <string name="books_discard">放弃修改</string>
+    <string name="books_keep_editing">继续编辑</string>
     <string name="books_rescan_book">重新扫描</string>
     <string name="books_delete_book">删除书目</string>
     <string name="books_delete_book_confirm">删除《%1$s》？仅移除书库记录与托管副本，保留导入源文件。</string>

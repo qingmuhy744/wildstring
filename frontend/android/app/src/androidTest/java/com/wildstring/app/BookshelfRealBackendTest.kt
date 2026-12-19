@@ -153,7 +153,8 @@ class BookshelfRealBackendTest {
         Thread.sleep(700)
         capture("book-detail-expanded-light.png")
         compose.onNodeWithText(uiString(R.string.books_more_metadata)).performClick()
-        compose.onNodeWithTag("books-edit-toggle").performScrollTo().performClick()
+        compose.onNodeWithTag("book-progress-actions").performScrollTo().performClick()
+        compose.onNodeWithTag("books-edit-open").performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("books-edit-panel").fetchSemanticsNodes().isNotEmpty()
         }
@@ -161,10 +162,12 @@ class BookshelfRealBackendTest {
             compose.onAllNodesWithTag("books-source-chip-itunes").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(uiString(R.string.books_field_publisher)).assertDoesNotExist()
-        compose.onNodeWithText(uiString(R.string.books_more_metadata)).performScrollTo().performClick()
+        compose.onNodeWithText(uiString(R.string.books_more_fields)).performScrollTo().performClick()
         compose.onNodeWithText(uiString(R.string.books_field_publisher)).assertExists()
-        compose.onNodeWithText(uiString(R.string.books_more_metadata)).performClick()
+        compose.onNodeWithText(uiString(R.string.books_more_fields)).performClick()
         compose.onNodeWithTag("books-source-chip-openlibrary").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("books-field-title").performScrollTo()
+        compose.onNodeWithTag("books-edit-save").assertIsNotEnabled()
         compose.onNodeWithTag("books-source-chip-google_books").assertDoesNotExist()
         capture("book-detail-edit-light.png")
         compose.runOnIdle { vm.settings.appearance("dark") }
@@ -174,7 +177,21 @@ class BookshelfRealBackendTest {
         }
         compose.runOnIdle { vm.settings.appearance("light") }
         compose.waitForIdle()
-        compose.onNodeWithTag("books-edit-toggle").performScrollTo().performClick()
+        compose.onNodeWithTag("books-field-title").performScrollTo().performTextReplacement("Unsaved title")
+        compose.onNodeWithTag("books-edit-close").performClick()
+        compose.onNodeWithText(uiString(R.string.books_keep_editing)).performClick()
+        compose.onNodeWithTag("books-field-title").assertTextContains("Unsaved title")
+        compose.onNodeWithTag("books-edit-close").performClick()
+        compose.onNodeWithTag("books-edit-discard").performClick()
+        compose.onNodeWithTag("books-edit-panel").assertDoesNotExist()
+        compose.onNodeWithTag("book-progress-actions").performScrollTo().performClick()
+        compose.onNodeWithTag("books-edit-open").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-field-title").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("books-field-title").assertTextContains("Portable Pages")
+        compose.onNodeWithTag("books-field-description").performScrollTo().performTextReplacement("A short field guide")
+        compose.onNodeWithTag("books-edit-save").assertIsEnabled().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-edit-panel").fetchSemanticsNodes().isEmpty() }
+        assertTrue(runBlocking { vm.repository.api().book(bookId).description == "A short field guide" })
         if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithTag("nav-assistant").performClick()
             for (theme in listOf("light", "dark")) {
@@ -444,6 +461,11 @@ class BookshelfRealBackendTest {
                 compose.waitUntil(15_000) { compose.onAllNodesWithTag("pdf-surface").fetchSemanticsNodes().isNotEmpty() }
                 return compose.onNodeWithTag("pdf-surface")
             }
+            surface()
+            compose.onNodeWithTag("pdf-reader-contents").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.pdf_no_outline)).fetchSemanticsNodes().isNotEmpty() }
+            capture("pdf-empty-contents.png")
+            compose.onNodeWithTag("pdf-contents-close").performClick()
             compose.onNodeWithTag("pdf-gestures").performClick()
             compose.onNodeWithTag("pdf-turn-Tap").performClick().assertIsSelected()
             compose.onNodeWithTag("pdf-turn-Both").performClick().assertIsSelected()

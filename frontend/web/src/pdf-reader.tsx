@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { type Book, useCheckpoint } from './book-session';
@@ -11,6 +11,129 @@ type PageMark = {
   char_offset: number;
   reading_mode: 'paginated';
 };
+
+type Bookmark = { title: string; level: number; spine_index: number };
+
+export function PdfContents({
+  bookId,
+  edition,
+  page,
+  onSelect,
+}: {
+  bookId: string;
+  edition?: string;
+  page?: number;
+  onSelect: (index: number) => void;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const panel = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<Bookmark[]>();
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const root = '/books/' + bookId + '/ebook/';
+    setError(false);
+    setItems(undefined);
+    setQuery('');
+    async function load() {
+      const sha = edition ?? (await api<{ sha256: string }>(root + 'manifest', { signal })).sha256;
+      const data = await api<Bookmark[]>(root + 'pdf/' + sha + '/outline', { signal });
+      if (!signal.aborted) setItems(data);
+    }
+    void load().catch(() => {
+      if (!signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, [open, bookId, edition, retry]);
+  const current = items?.reduce(
+    (best, b) =>
+      page !== undefined && b.spine_index <= page ? Math.max(best, b.spine_index) : best,
+    -1,
+  );
+  const shared = items && items.filter((b) => b.spine_index === current).length > 1;
+  useEffect(() => {
+    if (open && items && !query)
+      panel.current?.querySelector('[data-current-page]')?.scrollIntoView({ block: 'center' });
+  }, [open, items, query, current]);
+  const visible = items?.filter((b) =>
+    b.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+  );
+  return (
+    <>
+      <button type="button" popoverTarget={id} aria-expanded={open}>
+        {t('bookshelf.contents')}
+      </button>
+      <aside
+        className="pdf-contents"
+        id={id}
+        ref={panel}
+        popover="auto"
+        aria-label={t('bookshelf.contents')}
+        onToggle={(e) => setOpen(e.currentTarget.matches(':popover-open'))}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <div>
+          <strong>{t('bookshelf.contents')}</strong>
+          <button
+            type="button"
+            popoverTarget={id}
+            popoverTargetAction="hide"
+            aria-label={t('bookshelf.close')}
+          >
+            ×
+          </button>
+        </div>
+        {error ? (
+          <div role="alert">
+            {t('bookshelf.contentsLoadFailed')}{' '}
+            <button type="button" onClick={() => setRetry((n) => n + 1)}>
+              {t('bookshelf.retry')}
+            </button>
+          </div>
+        ) : !items ? (
+          <span role="status">{t('pdf.loadingOutline')}</span>
+        ) : !items.length ? (
+          <p>{t('pdf.emptyOutline')}</p>
+        ) : (
+          <>
+            <input
+              type="search"
+              aria-label={t('bookshelf.searchChapters')}
+              placeholder={t('bookshelf.searchChapters')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="pdf-entries">
+              {visible?.map((entry, i) => (
+                <button
+                  type="button"
+                  key={i}
+                  aria-current={!shared && entry.spine_index === current ? 'location' : undefined}
+                  data-current-page={entry.spine_index === current || undefined}
+                  style={{ paddingInlineStart: 10 + Math.min(entry.level, 4) * 14 }}
+                  onClick={() => {
+                    panel.current?.hidePopover();
+                    onSelect(entry.spine_index);
+                  }}
+                >
+                  <span>{entry.title}</span>
+                  <small>{t('pdf.page', { number: entry.spine_index + 1 })}</small>
+                </button>
+              ))}
+              {!visible?.length && <p>{t('bookshelf.noChaptersMatch')}</p>}
+            </div>
+          </>
+        )}
+      </aside>
+    </>
+  );
+}
 
 export function PdfReader({
   book,
@@ -157,6 +280,7 @@ export function PdfReader({
           {t('bookshelf.backToBook')}
         </button>
         <strong>{book.title}</strong>
+        {path && <PdfContents bookId={book.id} page={page} edition={edition} onSelect={go} />}
         <div>
           <button
             type="button"
