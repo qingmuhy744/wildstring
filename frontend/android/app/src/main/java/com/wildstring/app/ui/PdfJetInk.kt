@@ -29,6 +29,27 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
     private var activePen: PdfBrush? = null
     private var startTimeMs = 0L
     private var lastElapsedMs = 0L
+    private var lastX = Float.NaN
+    private var lastY = Float.NaN
+    private var strokeHasTilt = false
+
+    companion object {
+        private const val TWO_PI = (2.0 * Math.PI).toFloat()
+        private const val HALF_PI = (Math.PI / 2.0).toFloat()
+
+        private fun safeUnit(v: Float, fallback: Float = 0f): Float =
+            if (v.isFinite()) v.coerceIn(0f, 1f) else fallback
+
+        internal fun normalizeTilt(raw: Float): Float =
+            if (raw.isFinite()) raw.coerceIn(0f, HALF_PI) else 0f
+
+        internal fun normalizeOrientation(raw: Float): Float {
+            if (!raw.isFinite()) return 0f
+            var r = raw % TWO_PI
+            if (r < 0f) r += TWO_PI
+            return if (r >= TWO_PI) 0f else r
+        }
+    }
 
     init {
         host.addView(front, FrameLayout.LayoutParams(-1, -1))
@@ -47,14 +68,15 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
 
     private fun input(sample: InkSample, elapsedMs: Long, tilt: Float = 0f, orientation: Float = 0f) =
         StrokeInput().apply {
+            // libink requires consistent tilt/orientation presence across a batch, tilt in [0, pi/2], orientation in [0, 2*pi).
             update(
-                x = sample.x.coerceIn(0f, 1f) * INK_STROKE_SPACE,
-                y = sample.y.coerceIn(0f, 1f) * aspect * INK_STROKE_SPACE,
+                x = safeUnit(sample.x) * INK_STROKE_SPACE,
+                y = safeUnit(sample.y) * aspect * INK_STROKE_SPACE,
                 elapsedTimeMillis = elapsedMs.coerceAtLeast(0L),
                 toolType = InputToolType.STYLUS,
-                pressure = sample.pressure.coerceIn(0f, 1f),
-                tiltRadians = if (tilt > 0f) tilt else StrokeInput.NO_TILT,
-                orientationRadians = if (tilt > 0f) orientation else StrokeInput.NO_ORIENTATION,
+                pressure = safeUnit(sample.pressure, 0.5f),
+                tiltRadians = if (strokeHasTilt) normalizeTilt(tilt) else StrokeInput.NO_TILT,
+                orientationRadians = if (strokeHasTilt) normalizeOrientation(orientation) else StrokeInput.NO_ORIENTATION,
             )
         }
 
@@ -66,13 +88,16 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
         orientation: Float,
         paper: RectF,
     ) {
-        if (samples.isEmpty()) return
+        if (samples.isEmpty() || !paper.width().isFinite() || paper.width() <= 0f || !aspect.isFinite() || aspect <= 0f) return
         val key = id ?: run {
             startTimeMs = samples.first().timeMs
             lastElapsedMs = 0L
+            strokeHasTilt = tilt.isFinite() && tilt > 0f
             activePen = pen
             sent = 1
             val firstInput = input(samples.first(), 0L, tilt, orientation)
+            lastX = firstInput.x
+            lastY = firstInput.y
             val batch = MutableStrokeInputBatch().apply { add(firstInput) }
             liveBatch = batch
             val matrix = Matrix().apply {
@@ -83,36 +108,30 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
             front.startStroke(firstInput, pen.toJetBrush(), matrix).also { id = it }
         }
         val batch = liveBatch ?: return
-        if (samples.size <= sent) {
-            if (prediction != null) {
-                val predElapsed = (prediction.timeMs - startTimeMs).coerceAtLeast(lastElapsedMs + 1L)
-                front.addToStroke(
-                    MutableStrokeInputBatch(),
-                    key,
-                    MutableStrokeInputBatch().apply { add(input(prediction, predElapsed, tilt, orientation)) },
-                )
-            }
-            return
-        }
         val delta = MutableStrokeInputBatch()
-        for (i in sent..samples.lastIndex) {
-            val s = samples[i]
-            val elapsed = maxOf(lastElapsedMs, s.timeMs - startTimeMs)
-            lastElapsedMs = elapsed
-            val si = input(s, elapsed, tilt, orientation)
-            delta.add(si)
-            batch.add(si)
+        if (samples.size > sent) {
+            for (i in sent..samples.lastIndex) {
+                val s = samples[i]
+                val elapsed = maxOf(lastElapsedMs, s.timeMs - startTimeMs)
+                val si = input(s, elapsed, tilt, orientation)
+                // libink rejects duplicate (position, elapsed_time) pairs in a batch.
+                if (si.x == lastX && si.y == lastY && elapsed == lastElapsedMs) continue
+                delta.add(si)
+                batch.add(si)
+                lastX = si.x
+                lastY = si.y
+                lastElapsedMs = elapsed
+            }
+            sent = samples.size
         }
-        sent = samples.size
-        if (prediction == null) {
-            front.addToStroke(delta, key)
-        } else {
+        val predBatch = if (prediction != null && prediction.x.isFinite() && prediction.y.isFinite()) {
             val predElapsed = maxOf(lastElapsedMs + 1L, prediction.timeMs - startTimeMs)
-            front.addToStroke(
-                delta,
-                key,
-                MutableStrokeInputBatch().apply { add(input(prediction, predElapsed, tilt, orientation)) },
-            )
+            MutableStrokeInputBatch().apply { add(input(prediction, predElapsed, tilt, orientation)) }
+        } else null
+        when {
+            !delta.isEmpty() && predBatch != null -> front.addToStroke(delta, key, predBatch)
+            !delta.isEmpty() -> front.addToStroke(delta, key)
+            predBatch != null -> front.addToStroke(MutableStrokeInputBatch(), key, predBatch)
         }
     }
 
@@ -133,13 +152,22 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
 
     fun finish(stroke: PdfStroke, lastSample: InkSample, tilt: Float = 0f, orientation: Float = 0f) {
         val key = id ?: return
-        val elapsed = maxOf(lastElapsedMs, lastSample.timeMs - startTimeMs)
+        var elapsed = maxOf(lastElapsedMs, lastSample.timeMs - startTimeMs)
+        var si = input(lastSample, elapsed, tilt, orientation)
+        if (si.x == lastX && si.y == lastY && elapsed <= lastElapsedMs) {
+            elapsed = lastElapsedMs + 1L
+            si = input(lastSample, elapsed, tilt, orientation)
+        }
         pending[key] = stroke
-        front.finishStroke(input(lastSample, elapsed, tilt, orientation), key)
+        front.finishStroke(si, key)
         id = null
         liveBatch = null
         activePen = null
+        sent = 0
         lastElapsedMs = 0L
+        lastX = Float.NaN
+        lastY = Float.NaN
+        strokeHasTilt = false
     }
 
     fun cancel() {
@@ -149,6 +177,9 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
         activePen = null
         sent = 0
         lastElapsedMs = 0L
+        lastX = Float.NaN
+        lastY = Float.NaN
+        strokeHasTilt = false
     }
 
     fun dispose() {

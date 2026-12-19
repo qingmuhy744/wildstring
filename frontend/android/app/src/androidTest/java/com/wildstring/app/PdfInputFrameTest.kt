@@ -180,4 +180,61 @@ class PdfInputFrameTest {
             host.removeView(page)
         }
     }
+
+    @Test fun realStylusNegativeOrientationVaryingTiltAndDuplicatePointsDoNotCrash() {
+        compose.activityRule.scenario.onActivity { activity ->
+            val store = activity.getSharedPreferences("stylus-edge-pens", 0)
+            store.edit().clear().apply()
+            val pens = PdfPens(store)
+            val ink = PdfInkState(activity.lifecycleScope, {}, InkCodec::pointCount) { it.version + 1 }
+            val source = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+            val page = PdfPageView(activity, source, pens, {}, {}, {}, {}, ink, false)
+            val host = FrameLayout(activity)
+            host.addView(page)
+            activity.addContentView(host, FrameLayout.LayoutParams(600, 400))
+            page.layout(0, 0, 600, 400)
+            page.show(ink.strokes, true, 0, 1f, emptyList(), null)
+
+            var down = SystemClock.uptimeMillis()
+            fun stylusEvent(action: Int, time: Long, x: Float, y: Float, tilt: Float, orientation: Float, pressure: Float = 0.5f) {
+                val prop = MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = MotionEvent.TOOL_TYPE_STYLUS
+                }
+                val coords = MotionEvent.PointerCoords().apply {
+                    this.x = x
+                    this.y = y
+                    this.pressure = pressure
+                    setAxisValue(MotionEvent.AXIS_TILT, tilt)
+                    setAxisValue(MotionEvent.AXIS_ORIENTATION, orientation)
+                }
+                val e = MotionEvent.obtain(down, time, action, 1, arrayOf(prop), arrayOf(coords), 0, 0, 1f, 1f,
+                    0, 0, InputDevice.SOURCE_STYLUS, 0)
+                page.onTouchEvent(e)
+                e.recycle()
+            }
+
+            // Stroke 1: starts tilted with negative orientation, drops tilt to 0f, exceeds pi/2, ends on duplicate point+time.
+            stylusEvent(MotionEvent.ACTION_DOWN, down, 220f, 150f, tilt = 0.4f, orientation = -1.2f)
+            stylusEvent(MotionEvent.ACTION_MOVE, down + 8L, 260f, 160f, tilt = 0f, orientation = (-Math.PI).toFloat())
+            stylusEvent(MotionEvent.ACTION_MOVE, down + 8L, 260f, 160f, tilt = 0f, orientation = (-Math.PI).toFloat())
+            stylusEvent(MotionEvent.ACTION_MOVE, down + 16L, 320f, 175f, tilt = 1.8f, orientation = 0f)
+            stylusEvent(MotionEvent.ACTION_MOVE, down + 24L, 360f, 185f, tilt = 0.2f, orientation = 2.5f)
+            stylusEvent(MotionEvent.ACTION_UP, down + 24L, 360f, 185f, tilt = 0.2f, orientation = 2.5f)
+
+            // Stroke 2: starts with tilt == 0f, then rises to 0.5f with negative orientation.
+            down += 100L
+            stylusEvent(MotionEvent.ACTION_DOWN, down, 220f, 220f, tilt = 0f, orientation = 0f)
+            stylusEvent(MotionEvent.ACTION_MOVE, down + 10L, 280f, 230f, tilt = 0.5f, orientation = -2.1f)
+            stylusEvent(MotionEvent.ACTION_UP, down + 10L, 280f, 230f, tilt = 0.5f, orientation = -2.1f)
+
+            assertEquals(2, ink.strokes.size)
+            ink.strokes.forEach { stroke ->
+                val decoded = InkCodec.samples(stroke, 1.5f)
+                assertTrue(decoded.size >= 2)
+                assertTrue(decoded.all { it.x.isFinite() && it.y.isFinite() && it.pressure.isFinite() })
+            }
+            host.removeView(page)
+        }
+    }
 }
