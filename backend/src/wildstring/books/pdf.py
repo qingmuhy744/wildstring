@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
 from wildstring.books.access import book_record
@@ -49,6 +49,8 @@ Normalized = Annotated[float, Field(ge=0, le=1, strict=True)]
 
 class Stroke(BaseModel):
     tool: Literal["pen", "marker"]
+    color: int | None = Field(None, strict=True, ge=0, le=0xFFFFFF)
+    width: float | None = Field(None, strict=True, ge=0.5, le=40)
     points: list[tuple[Normalized, Normalized]] = Field(min_length=1, max_length=4096)
 
 
@@ -78,13 +80,11 @@ def router(database, auth, remote_storage):
             raise HTTPException(404, "book_chapter_not_found")
         return book, item
 
-    @routes.get("/page.jpg")
-    def image(
-        book_id: str,
-        sha256: str,
-        page: int,
-        user: Annotated[dict, Depends(dependency(auth, "books:read"))],
-    ):
+    book_read = Annotated[dict, Depends(dependency(auth, "books:read"))]
+    fraction = Annotated[float, Query(ge=0, le=1)]
+    private = {"Cache-Control": "private, no-store"}
+
+    def source_file(book_id, sha256, page, user):
         with database.connect(scoped=False) as db:
             book, item = document(db, book_id, user, sha256, page)
         if book["storage_backend"] == "gdrive":
@@ -93,14 +93,37 @@ def router(database, auth, remote_storage):
             if row is None or not row["available"]:
                 raise HTTPException(404, "remote_storage_file_not_found")
             drive = remote_storage.accounts.drive(row["account_id"])
-            source = drive.materialize(cache.object(row), partial(cache.materialize, row=row))
-        else:
-            source = open_source(Path(book["managed_root"]), Path(item["managed_path"]))
-        with source as stream:
+            return drive.materialize(cache.object(row), partial(cache.materialize, row=row))
+        return open_source(Path(book["managed_root"]), Path(item["managed_path"]))
+
+    @routes.get("/page.jpg")
+    def image(book_id: str, sha256: str, page: int, user: book_read):
+        with source_file(book_id, sha256, page, user) as stream:
             data = render(stream, str(page))
-        return Response(
-            data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"}
-        )
+        return Response(data, media_type="image/jpeg", headers=private)
+
+    @routes.get("/detail.png")
+    def detail(
+        book_id: str,
+        sha256: str,
+        page: int,
+        user: book_read,
+        edge: Annotated[int, Query(ge=1, le=24576)],
+        left: fraction,
+        top: fraction,
+        right: fraction,
+        bottom: fraction,
+    ):
+        with source_file(book_id, sha256, page, user) as stream:
+            area = map(str, (edge, left, top, right, bottom))
+            data = render(stream, str(page), "detail", *area)
+        return Response(data, media_type="image/png", headers=private)
+
+    @routes.get("/lines")
+    def lines(book_id: str, sha256: str, page: int, user: book_read):
+        with source_file(book_id, sha256, page, user) as stream:
+            data = render(stream, str(page), "lines")
+        return Response(data, media_type="application/json", headers=private)
 
     @routes.get("/ink")
     def load(book_id: str, sha256: str, page: int, user: read):
@@ -133,7 +156,9 @@ def router(database, auth, remote_storage):
                       strokes_json=excluded.strokes_json, version=excluded.version""",
                 (
                     *key,
-                    json.dumps(body.model_dump()["strokes"], separators=(",", ":")),
+                    json.dumps(
+                        body.model_dump(exclude_none=True)["strokes"], separators=(",", ":")
+                    ),
                     body.version + 1,
                 ),
             )

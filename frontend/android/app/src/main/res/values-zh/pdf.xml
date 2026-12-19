@@ -8,7 +8,6 @@
     <string name="pdf_eraser">橡皮擦</string>
     <string name="pdf_undo">撤销</string>
     <string name="pdf_redo">重做</string>
-    <string name="pdf_saving">保存中…</string>
     <string name="pdf_unsaved">笔迹未保存，请重试。</string>
     <string name="pdf_conflict">此页已在其他设备修改。重新加载将放弃本机未保存的笔迹。</string>
     <string name="pdf_discard">放弃修改</string>
@@ -18,4 +17,44 @@
     <string name="pdf_reset">还原缩放</string>
     <string name="pdf_full">此页已满，请先擦除部分笔迹。</string>
     <string name="pdf_invalid">无法读取文件，请选择未加密的有效 PDF。</string>
+    <string name="pdf_saving">正在同步笔迹</string>
+    <string name="pdf_synced">笔迹已同步</string>
+    <string name="pdf_fit_width">适合宽度</string>
+    <string name="pdf_settings">笔具设置</string>
+    <string name="pdf_expand">展开笔具</string>
+    <string name="pdf_collapse">收起笔具</string>
+    <string name="pdf_ink_width">粗细</string>
+    <string name="pdf_line_mode">荧光笔拉直</string>
+    <string name="pdf_hold">停笔</string>
+    <string name="pdf_auto">自动</string>
+    <string name="pdf_free">自由</string>
+    <string name="pdf_hold_time">停笔时长</string>
+    <string name="pdf_snap">吸附文字行</string>
+    <string name="pdf_snap_zoom">缩放吸附</string>
+    <string name="pdf_wait">%1$d 毫秒</string>
+    <string name="pdf_detail_failed">高清加载失败，重试</string>
+    <string-array name="pdf_colors">
+        <item>墨黑</item>
+        <item>蓝色</item>
+        <item>绿色</item>
+        <item>红色</item>
+        <item>紫色</item>
+        <item>金黄</item>
+        <item>橙色</item>
+        <item>薄荷绿</item>
+        <item>天蓝</item>
+        <item>粉色</item>
+    </string-array>
+    <string name="pdf_gestures">阅读手势</string>
+    <string name="pdf_both">都开启</string>
+    <string name="pdf_tap">点按</string>
+    <string name="pdf_swipe">滑动</string>
+    <string name="pdf_center">切换全屏</string>
+    <string name="pdf_edge">单侧边缘范围</string>
+    <string name="pdf_swipe_distance">最短滑动距离</string>
+    <string name="pdf_off">关闭</string>
+    <string name="pdf_snap_distance">吸附距离</string>
+    <string name="pdf_line_unit">字高的 %1$d%%</string>
+    <string name="pdf_restore">恢复默认</string>
+    <string name="pdf_restore_marker">重置荧光笔手势</string>
 </resources>

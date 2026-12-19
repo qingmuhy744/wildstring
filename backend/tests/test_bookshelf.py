@@ -4077,14 +4077,16 @@ def test_chapter_progress_is_personal_sparse_and_versioned(
 
 
 def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_path):
+    from io import BytesIO
+
     from PIL import Image
 
     source = tmp_path / "pdf"
     source.mkdir()
     path = source / "pages.pdf"
-    Image.new("RGB", (240, 320), "white").save(
-        path, save_all=True, append_images=[Image.new("RGB", (400, 200), "blue")]
-    )
+    sheet = Image.new("RGB", (240, 320), "white")
+    sheet.paste("red", (120, 0, 240, 160))
+    sheet.save(path, save_all=True, append_images=[Image.new("RGB", (400, 200), "blue")])
     with authenticated_client(settings) as owner:
         library = create_library(owner, "Pages", source_roots=[str(source)], default_access="all")
         scan = owner.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS)
@@ -4096,6 +4098,13 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
         pdf = root + "/ebook/pdf/" + manifest["sha256"]
         assert owner.get(pdf + "/1/page.jpg").content.startswith(b"\xff\xd8")
         assert owner.get(pdf + "/2/page.jpg").status_code == 404
+        clip = pdf + "/0/detail.png?edge=6400&left=0.75&top=0.0&right=1&bottom=0.25"
+        with Image.open(BytesIO(owner.get(clip).content)) as detail:
+            assert detail.size == (1200, 1600)
+            assert detail.getpixel((500, 500))[0] > 240
+            assert detail.getpixel((500, 500))[1] < 10
+        assert owner.get(clip.replace("0.75", "0")).status_code == 422
+        assert owner.get(pdf + "/0/lines").json() == []
         progress = owner.put(
             root + "/reading-progress",
             headers=HEADERS,
@@ -4116,6 +4125,18 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
         assert owner.put(ink, json=body, headers=HEADERS).json() == {"version": 1}
         assert owner.put(ink, json=body, headers=HEADERS).status_code == 409
         assert owner.get(ink).json() == body | {"version": 1}
+        stroke = body["strokes"][0]
+        style = dict(stroke, color=0x19734A, width=1.5)
+        for invalid in [dict(style, width=-1), dict(style, color=0x1000000)]:
+            assert (
+                owner.put(
+                    ink, json={"version": 1, "strokes": [invalid]}, headers=HEADERS
+                ).status_code
+                == 422
+            )
+        styled = {"version": 1, "strokes": [stroke, style]}
+        assert owner.put(ink, json=styled, headers=HEADERS).json() == {"version": 2}
+        assert owner.get(ink).json() == styled | {"version": 2}
         reader, _ = listener(owner, [])
         assert reader.get(ink).json() == {"version": 0, "strokes": []}
         assert reader.get(pdf + "/0/page.jpg").status_code == 200
