@@ -49,6 +49,10 @@ internal enum class Nib(val label: Int, val rgb: Int, val thickness: Float) {
     Fountain(R.string.pdf_fountain, 0x292824, 4f),
     Fineliner(R.string.pdf_fineliner, 0xBE372B, 1.5f),
     Marker(R.string.pdf_marker, 0xFFB400, 16f),
+    Pencil(R.string.pdf_pencil, 0x292824, 1.5f),
+    Brush(R.string.pdf_brush, 0x292824, 6f),
+    Paint(R.string.pdf_paint, 0x19734A, 10f),
+    Dashed(R.string.pdf_dashed, 0xBE372B, 2.5f),
 }
 
 internal data class PdfBrush(
@@ -60,19 +64,24 @@ internal data class PdfBrush(
     @SerializedName("response") val response: Int,
     @SerializedName("smooth") val smoothing: Int,
     @SerializedName("pinned") val pinned: Boolean,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("custom") val custom: Boolean = false,
 ) {
     val nib get() = Nib.valueOf(kind)
+    val variable get() = pressure || nib == Nib.Pencil || nib == Nib.Dashed
     val tool get() = if (nib == Nib.Marker) "marker" else "pen"
 
     fun pointWidth(force: Float): Float {
         val strength = (force.coerceIn(0f, 1f) - .5f) * response / 50f
-        return (width * (1f + strength)).coerceIn(.1f, 40f)
+        return (width * (if (pressure) 1f + strength else 1f)).coerceIn(.1f, 40f)
     }
 
     companion object {
         fun create(nib: Nib) = PdfBrush(nib.name, nib.rgb, nib.thickness,
-            if (nib == Nib.Marker) 42 else 100, nib == Nib.Fountain, 75,
-            when (nib) { Nib.Fineliner -> 55; Nib.Fountain -> 30; else -> 0 }, true)
+            when (nib) { Nib.Marker -> 42; Nib.Pencil -> 65; Nib.Paint -> 85; else -> 100 },
+            nib == Nib.Fountain || nib == Nib.Brush, if (nib == Nib.Brush) 100 else 75,
+            when (nib) { Nib.Fineliner -> 55; Nib.Fountain -> 30; Nib.Brush -> 45; else -> 0 },
+            nib in setOf(Nib.Ballpoint, Nib.Fountain, Nib.Fineliner, Nib.Marker))
     }
 }
 
@@ -84,50 +93,129 @@ internal class PdfPens(private val store: SharedPreferences) {
         return b.copy(color = store.getInt("${b.tool}.rgb", b.color), width = store.getFloat("${b.tool}.width", b.width))
     }
 
-    val brushes = (store.getString("brushes", null)?.let {
-        gson.fromJson(it, Array<PdfBrush>::class.java).toList()
-    } ?: Nib.entries.map(::initial)).toMutableStateList()
+    // The original four pens could be duplicated without marking the copy.
+    private fun loadBrushes(): List<PdfBrush> {
+        val raw = store.getString("brushes", null) ?: return Nib.entries.map(::initial)
+        val saved = gson.fromJson(raw, Array<PdfBrush>::class.java).toList()
+        if (store.contains("presets")) return saved
+        val seen = mutableSetOf<Nib>()
+        return saved.map { it.copy(custom = !seen.add(it.nib)) } +
+            Nib.entries.filterNot(seen::contains).map { PdfBrush.create(it).copy(pinned = false) }
+    }
+
+    val brushes = loadBrushes().toMutableStateList()
     var selected by mutableIntStateOf(store.getInt("selected", 0))
         private set
     var erasing by mutableStateOf(false)
+    var selecting by mutableStateOf(false)
+    var lasso by mutableStateOf(store.getBoolean("lasso", false))
+    var showEraser by mutableStateOf(store.getBoolean("showEraser", true))
+    var showSelection by mutableStateOf(store.getBoolean("showSelection", true))
     var partial by mutableStateOf(store.getBoolean("partial", false))
         private set
     var library by mutableStateOf(false)
+    var undoReset by mutableStateOf<(() -> Unit)?>(null)
     val current get() = brushes[selected]
-    val tool get() = if (erasing) "eraser" else current.tool
+    val tool get() = when { selecting -> "select"; erasing -> "eraser"; else -> current.tool }
     val pinned get() = brushes.indices.filter { brushes[it].pinned }
 
     fun choose(index: Int) {
         erasing = false
+        selecting = false
         selected = index
         store.edit { putInt("selected", selected) }
     }
 
     fun saveBox() {
+        undoReset = null
         store.edit {
+            putBoolean("presets", true)
             putString("brushes", gson.toJson(brushes.toList()))
             putInt("selected", selected)
+            putBoolean("showEraser", showEraser)
+            putBoolean("showSelection", showSelection)
+            putBoolean("lasso", lasso)
         }
     }
 
     fun add(brush: PdfBrush) {
-        brushes.add(brush.copy(pinned = pinned.size < 5))
-        selected = brushes.lastIndex
-        erasing = false
+        brushes.add(brush.copy(pinned = true, custom = true))
+        choose(brushes.lastIndex)
         saveBox()
     }
 
     fun remove(index: Int) {
-        if (brushes.size == 1) return
+        if (!brushes[index].custom) return
         brushes.removeAt(index)
         if (index < selected || selected > brushes.lastIndex) selected--
+        if (pinned.isEmpty()) brushes[selected] = current.copy(pinned = true)
+        if (!current.pinned) choose(pinned.first())
         saveBox()
     }
 
-    fun moveUp(index: Int) {
-        brushes.add(index - 1, brushes.removeAt(index))
-        if (selected == index) selected-- else if (selected == index - 1) selected++
+    fun move(from: Int, to: Int) {
+        val active = current
+        brushes.add(to, brushes.removeAt(from))
+        selected = brushes.indexOfFirst { it === active }
         saveBox()
+    }
+
+    fun resetBrush() {
+        val index = selected
+        val original = current
+        configure(PdfBrush.create(original.nib).copy(name = original.name, pinned = original.pinned, custom = original.custom))
+        undoReset = { brushes[index] = original; saveBox() }
+    }
+
+    fun resetBox() {
+        val old = brushes.toList()
+        val index = selected
+        val eraser = showEraser
+        val selector = showSelection
+        val parts = partial
+        val free = lasso
+        brushes.clear()
+        brushes.addAll(Nib.entries.map(PdfBrush::create) + old.filter { it.custom }.map { it.copy(pinned = false) })
+        choose(0)
+        showEraser = true
+        showSelection = true
+        lasso = false
+        eraseParts(false)
+        saveBox()
+        undoReset = {
+            brushes.clear()
+            brushes.addAll(old)
+            choose(index)
+            showEraser = eraser
+            showSelection = selector
+            lasso = free
+            eraseParts(parts)
+            saveBox()
+        }
+    }
+
+    fun resetReader() {
+        val before = gestures
+        val oldX = x
+        val oldY = y
+        val oldTrigger = mode
+        val oldSnap = snapText
+        val oldDelay = delayMs
+        val wasCollapsed = collapsed
+        update(PdfGestures())
+        configure(trigger = MarkerMode.Hold, text = true, delay = 350)
+        x = 0f
+        y = .14f
+        collapsed = false
+        savePosition()
+        undoReset = {
+            update(before)
+            configure(trigger = oldTrigger, text = oldSnap, delay = oldDelay)
+            x = oldX
+            y = oldY
+            collapsed = wasCollapsed
+            savePosition()
+        }
     }
 
     fun eraseParts(value: Boolean) {
@@ -160,6 +248,7 @@ internal class PdfPens(private val store: SharedPreferences) {
         private set
 
     fun update(value: PdfGestures) {
+        undoReset = null
         gestures = value
         store.edit {
             putString("turn", value.turn.name)
@@ -169,15 +258,20 @@ internal class PdfPens(private val store: SharedPreferences) {
             putInt("line", value.linePercent)
         }
     }
-    var collapsed by mutableStateOf(false)
+    var collapsed by mutableStateOf(store.getBoolean("collapsed", false))
     var settings by mutableStateOf(false)
-    var x by mutableFloatStateOf(0f)
-    var y by mutableFloatStateOf(.14f)
+    var x by mutableFloatStateOf(store.getFloat("x", 0f))
+    var y by mutableFloatStateOf(store.getFloat("y", .14f))
+
+    fun savePosition() {
+        store.edit { putFloat("x", x); putFloat("y", y); putBoolean("collapsed", collapsed) }
+    }
 
     fun configure(
         brush: PdfBrush = current, trigger: MarkerMode = mode, text: Boolean = snapText,
         delay: Int = delayMs,
     ) {
+        undoReset = null
         if (brush != current) {
             brushes[selected] = brush
             saveBox()

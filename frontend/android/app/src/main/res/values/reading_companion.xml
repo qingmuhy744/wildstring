@@ -30,4 +30,10 @@
     <string name="book_listen_hide">Hide sources (%1$d)</string>
     <string name="book_listen_notice">Only your question and excerpts from the 5 minutes before this position are shared when you send.</string>
     <string name="book_listen_unverified">The model gave no verifiable sources. Check the excerpts below.</string>
+    <string name="book_drag_panel">Move question panel</string>
+    <string name="book_new_position">You moved back. Ask from here</string>
+    <string name="book_location">%1$s · paragraph %2$d</string>
+    <string name="book_hide_sources">Hide sources</string>
+    <string name="book_show_sources">View sources</string>
+    <string name="book_question_hint">Ask about this book</string>
 </resources>

@@ -62,7 +62,7 @@
 
 `GET /notifications?limit=&offset=&cursor=` 返回 `{items,total,limit,offset,next_cursor,unread_count,high_watermark}`。`cursor` 是上次响应的 next_cursor；全量首次不传，增量按收件箱变更序列递增返回，包含跨设备已读变化及草案状态更新。游标过期 410 `notification_cursor_expired`，应全量重拉。item：`id,event_id,event_type,title,summary,severity:info|warning|error,task_id,draft_id,draft_status,draft_version,draft_kind,draft_revertible,trace_id,created_at,read_at,version,detail_route`（关联草案时 `draft_status` 为 `pending|approved|applied|rejected|reverted`，否则为 `null`；`draft_revertible` 仅当 `draft_status='applied'` 且存在服务端回滚快照时为 `true`）。
 
-Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。过期历史和草案幂等键按[保留契约](history-retention.md)清理。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。`GET /notification-preferences` 和 `PUT /notification-preferences {telegram_enabled:false,event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai}`。站内不关闭。`GET /deliveries`；`POST /deliveries/{id}/retry {acknowledge_unknown:true?}`，unknown 必须明确确认。投递字段 `id,event_id,target_id,status,attempt,next_attempt_at,error_code,message_id,trace_id`。
+Android 横屏平板从右上角弹出通知，其他布局保留独立页面。Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。过期历史和草案幂等键按[保留契约](history-retention.md)清理。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。`GET /notification-preferences` 和 `PUT /notification-preferences {telegram_enabled:false,event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai}`。站内不关闭。`GET /deliveries`；`POST /deliveries/{id}/retry {acknowledge_unknown:true?}`，unknown 必须明确确认。投递字段 `id,event_id,target_id,status,attempt,next_attempt_at,error_code,message_id,trace_id`。
 
 ## Telegram
 
@@ -115,6 +115,7 @@ Web 和 Android 仅在当前账号至少有一个启用的模型连接时显示�
 - `safe` 默认只给模型选段、问题和已读片段。检索指定人物时扫描至截止段，保留首次、最近两段和最多三段按问题关键词选出的其他场景。未指定人物时取当前及上一章的最近五个非空片段。每个检索片段最多 300 字。选段和问题合计最多 8,000 字。
 - `full` 单独开会话，并把书名交给模型，允许讨论后续剧情。两种模式均不使用通用工具、联网搜索、长期记忆和通用会话摘要。仅从同版本同模式、截止位置不晚于本次的对话取最近六条，每条最多 1,200 字。生成完成后一次性展示，SSE 保留开始和结束事件。
 - 人名快捷提问可带 `card=true`。有模型且有相关前文时，请求 `identity`、`relationships`、`events` 三组事实，每项为 `{text,source}`。`source` 从 1 开始，指向随消息返回的 `passages`。服务端过滤无效编号和超过 240 字的条目，各组最多保留 1、4、5 条。无有效条目时展示原文。编号校验只保证出处存在，不保证模型解释正确。追问恢复普通问答，重试使用原请求。
+- Android 平板的阅读问答可拖动或固定。点击正文保留问答和输入草稿，回到更早位置时隐藏后文回答。回顾是独立操作，输入区直接发送问题，出处按章和段落展开。仅主动选择人物快捷提问时将选段作为人物检索词。
 - 追问和重试沿用原问题与当前可见位置中较早的一处。重新选段建立新截止点。消息附带的 `reader` 与 `passages` 用于恢复范围和按编号跳回原文，和网络来源 `sources` 分开。用户主动查询的本地摘录作为回答保存在会话历史中，按账号保留策略清理。
 
 ## 安全和运行边界

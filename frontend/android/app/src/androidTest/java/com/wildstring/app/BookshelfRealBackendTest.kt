@@ -157,7 +157,7 @@ class BookshelfRealBackendTest {
         Thread.sleep(700)
         capture("book-detail-expanded-light.png")
         compose.onNodeWithText(uiString(R.string.books_more_metadata)).performClick()
-        compose.onNodeWithTag("book-progress-actions").performScrollTo().performClick()
+        compose.onNodeWithTag("book-progress-actions").apply { if (!isDisplayed()) performScrollTo() }.performClick()
         compose.onNodeWithTag("books-edit-open").performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("books-edit-panel").fetchSemanticsNodes().isNotEmpty()
@@ -173,6 +173,7 @@ class BookshelfRealBackendTest {
         compose.onNodeWithTag("books-field-title").performScrollTo()
         compose.onNodeWithTag("books-edit-save").assertIsNotEnabled()
         compose.onNodeWithTag("books-source-chip-google_books").assertDoesNotExist()
+        compose.onNodeWithTag("books-cover-picker").assertIsDisplayed().assertHasClickAction()
         capture("book-detail-edit-light.png")
         compose.runOnIdle { vm.settings.appearance("dark") }
         compose.waitForIdle()
@@ -188,7 +189,7 @@ class BookshelfRealBackendTest {
         compose.onNodeWithTag("books-edit-close").performClick()
         compose.onNodeWithTag("books-edit-discard").performClick()
         compose.onNodeWithTag("books-edit-panel").assertDoesNotExist()
-        compose.onNodeWithTag("book-progress-actions").performScrollTo().performClick()
+        compose.onNodeWithTag("book-progress-actions").apply { if (!isDisplayed()) performScrollTo() }.performClick()
         compose.onNodeWithTag("books-edit-open").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-field-title").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-field-title").assertTextContains("Portable Pages")
@@ -273,7 +274,18 @@ class BookshelfRealBackendTest {
         assertTrue("Toolbar stays near the first line ($menuY vs $lineY)",
             kotlin.math.abs(menuY - lineY) < 2 * menu.boundsInRoot.height)
         compose.onNodeWithTag("book-ask-selection").performClick()
-        compose.onNodeWithTag("reading-send").performScrollTo().performClick()
+        compose.onNodeWithTag("reading-send").assertIsNotEnabled()
+        compose.onNodeWithTag("reading-input").performTextInput("Who opened the window?")
+        if (compose.onNodeWithTag("reading-drag").isDisplayed()) {
+            val panel = compose.onNodeWithTag("book-reader-panel")
+            val before = panel.fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithTag("reading-drag").performTouchInput { swipe(center, center - Offset(120f, 0f), 280) }
+            assertTrue(panel.fetchSemanticsNode().boundsInRoot.left < before.left - 30f)
+            first.performTouchInput { click(Offset(20f, centerY)) }
+            compose.onNodeWithTag("reading-input").assertTextContains("Who opened the window?")
+            capture("reader-floating.png")
+        }
+        compose.onNodeWithTag("reading-send").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("reading-answer").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("reading-answer").performScrollTo().assertTextContains("Chapter", substring = true)
         compose.onNodeWithTag("reading-answer").assert(!hasText("Window", substring = true))
@@ -395,7 +407,7 @@ class BookshelfRealBackendTest {
         compose.waitForIdle()
         capture("bookshelf-in-progress-light.png")
         compose.onAllNodes(book).onFirst().performClick()
-        compose.onNodeWithTag("book-progress-actions").performScrollTo().performClick()
+        compose.onNodeWithTag("book-progress-actions").apply { if (!isDisplayed()) performScrollTo() }.performClick()
         capture("book-progress-actions.png")
         compose.onNodeWithText(uiString(R.string.books_mark_complete)).performClick()
         compose.waitUntil(10_000) {
@@ -468,6 +480,22 @@ class BookshelfRealBackendTest {
                 compose.onNodeWithTag("pdf-inline-contents").assertIsDisplayed()
                 compose.waitUntil(10000) { compose.onAllNodesWithTag("pdf-thumb-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
                 SystemClock.sleep(250)
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                val config = compose.activity.resources.configuration
+                if (config.screenWidthDp > config.screenHeightDp) {
+                    val original = compose.activity.window.decorView.display.rotation
+                    try {
+                        automation.setRotation((original + 1) % 4)
+                        compose.waitUntil(8000) { compose.activity.resources.configuration.screenWidthDp < compose.activity.resources.configuration.screenHeightDp }
+                        compose.onNodeWithTag("pdf-thumb-0", useUnmergedTree = true).assertExists()
+                        capture("pdf-rotated.png")
+                    } finally {
+                        automation.setRotation(original)
+                        compose.waitUntil(8000) { compose.activity.resources.configuration.screenWidthDp > compose.activity.resources.configuration.screenHeightDp }
+                        automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+                    }
+                    compose.onNodeWithTag("pdf-thumb-0", useUnmergedTree = true).assertExists()
+                }
                 capture("pdf-inline.png")
             } else compose.onNodeWithTag("pdf-detail-contents").assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.books_read)).performClick()
@@ -554,7 +582,6 @@ class BookshelfRealBackendTest {
                 capture("pdf-collapsed.png")
                 handle.performClick()
                 compose.onNodeWithTag("pdf-marker").performClick()
-                compose.onNodeWithTag("pdf-settings").performClick()
                 compose.onNodeWithTag("pdf-case").performClick()
                 compose.onNodeWithTag("pdf-add-pen").assertIsDisplayed()
                 SystemClock.sleep(300)
@@ -585,8 +612,39 @@ class BookshelfRealBackendTest {
                 val widths = checkNotNull(variable.widths)
                 assertTrue(widths.size == variable.points.size && widths.max() > widths.min())
                 capture("pdf-pressure.png")
+                val original = runBlocking { api.pdfInk(path, owner).strokes }
+                fun gesture(vararg points: Pair<Float, Float>) {
+                    start = SystemClock.uptimeMillis()
+                    points.forEachIndexed { index, (x, y) ->
+                        sample(when (index) {
+                            0 -> MotionEvent.ACTION_DOWN
+                            points.lastIndex -> MotionEvent.ACTION_UP
+                            else -> MotionEvent.ACTION_MOVE
+                        }, x, y)
+                    }
+                    compose.waitForIdle()
+                }
+                fun saved(check: (List<com.wildstring.app.data.PdfStroke>) -> Boolean) {
+                    compose.waitUntil(8_000) { runBlocking { check(api.pdfInk(path, owner).strokes) } }
+                }
+                compose.onNodeWithTag("pdf-select").performClick()
+                compose.onNodeWithTag("pdf-rectangle").performClick()
+                gesture(-160f to -125f, 20f to 10f, 140f to 50f)
+                compose.onNodeWithTag("pdf-selection-actions").assertIsDisplayed()
+                capture("pdf-selection.png")
+                gesture(0f to -50f, 18f to -12f, 36f to 10f)
+                saved { list -> list.size == original.size && list.indices.all { list[it].points != original[it].points } }
+                compose.onNodeWithContentDescription(uiString(R.string.pdf_undo)).performClick()
+                saved { it == original }
+                compose.onNodeWithTag("pdf-select").performClick()
+                compose.onNodeWithTag("pdf-lasso").performClick()
+                gesture(-150f to -130f, 120f to -130f, 150f to -50f, -130f to -45f, -150f to -130f)
+                compose.onNodeWithTag("pdf-copy").performClick()
+                saved { it.size == original.size + 1 && it.last().widths == variable.widths }
+                compose.onNodeWithTag("pdf-delete").performClick()
+                saved { it == original }
                 compose.onNodeWithTag("pdf-marker").performClick()
-                compose.onNodeWithTag("pdf-settings").performClick()
+                compose.onNodeWithTag("pdf-marker").performClick()
                 compose.onNodeWithTag("pdf-color-7").performClick()
                 compose.onNodeWithTag("pdf-width-1").performClick()
                 capture("pdf-palette.png")
@@ -604,8 +662,13 @@ class BookshelfRealBackendTest {
                 compose.onNodeWithTag("pdf-marker").assertDoesNotExist()
                 assertTrue(runBlocking { api.pdfInk(path, owner).strokes.isEmpty() })
             }
+            if (pad) compose.onNodeWithTag("pdf-marker").performClick()
             surface().performTouchInput { click(Offset(width * .92f, centerY)) }
             surface()
+            if (pad) {
+                compose.onNodeWithTag("pdf-options").assertIsDisplayed()
+                compose.onNodeWithTag("pdf-close-options").performClick()
+            }
             compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
             if (pad) {
                 compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes.lastOrNull()?.tool == "marker" } }

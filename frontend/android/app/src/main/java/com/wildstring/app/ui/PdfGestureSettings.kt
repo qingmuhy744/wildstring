@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
@@ -19,11 +21,14 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun PdfRange(
-    name: Int, value: Int, range: IntRange, step: Int, display: String, change: (Int) -> Unit,
+    name: Int, value: Int, range: IntRange, step: Int, display: String, default: Int? = null, change: (Int) -> Unit,
 ) {
     val label = stringResource(name)
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.heightIn(min = if (default == null) 0.dp else 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
+        if (default != null && value != default) IconButton({ change(default) }) {
+            Icon(Icons.Default.Restore, stringResource(R.string.pdf_restore) + " · " + label, Modifier.size(18.dp))
+        }
         Text(display, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
     }
     Slider(value.toFloat(), { change(it.roundToInt()) },
@@ -98,8 +103,8 @@ internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close:
             }
         },
         dismissButton = {
-            TextButton({ pens.update(PdfGestures(linePercent = prefs.linePercent)) }) {
-                Text(stringResource(R.string.pdf_restore))
+            TextButton({ pens.resetReader(); close() }, Modifier.testTag("pdf-reset-reader")) {
+                Text(stringResource(R.string.pdf_read_reset))
             }
         },
         confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } },

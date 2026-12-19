@@ -3,6 +3,9 @@ package com.wildstring.app
 import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.ui.PdfInkState
+import com.wildstring.app.ui.PdfTrace
+import com.wildstring.app.ui.selectInk
+import androidx.compose.ui.geometry.Offset
 import com.wildstring.app.ui.cut
 import com.wildstring.app.ui.PdfBrush
 import com.wildstring.app.ui.Nib
@@ -19,6 +22,34 @@ import org.junit.Test
 
 class PdfInkTest {
     private val stroke = PdfStroke("pen", listOf(listOf(.3f, .4f)))
+
+    @Test fun freeSelectionHitsCrossingLinesAndKeepsTheGroupOnPaper() {
+        val line = PdfStroke("marker", listOf(listOf(.1f,.4f), listOf(.9f,.4f)))
+        val outsideTriangle = stroke.copy(points = listOf(listOf(.72f,.7f)))
+        val strokes = listOf(stroke, line, outsideTriangle)
+        val triangle = listOf(Offset(.2f,.2f), Offset(.8f,.2f), Offset(.2f,.8f))
+        val selected = checkNotNull(selectInk(strokes, triangle))
+        assertEquals(setOf(0, 1), selected.indices)
+        val moved = selected.translated(strokes, Offset(.6f, -.7f))
+        assertEquals(.4f, moved[0].points.single()[0], .0001f)
+        assertEquals(1f, moved[1].points.last()[0])
+        assertEquals(0f, moved[1].points.last()[1])
+        assertSame(outsideTriangle, moved[2])
+        assertNull(selectInk(strokes, listOf(Offset.Zero, Offset.Zero, Offset.Zero)))
+    }
+
+    @Test fun texturedPensRetainValidWidthsOnSparseStylusEvents() {
+        for (nib in listOf(Nib.Dashed, Nib.Pencil)) {
+            val brush = PdfBrush.create(nib)
+            val trace = PdfTrace(1.4f)
+            trace.add(brush, 0f, 0f, .3f, false, 1000f)
+            trace.add(brush, .7f, .4f, .3f, true, 1000f)
+            assertEquals(trace.points.size, trace.widths.size)
+            assertTrue(trace.widths.all { it in .1f..40f })
+            assertTrue(trace.widths.min() < trace.widths.max())
+            assertEquals(listOf(.7f, .4f), trace.points.last())
+        }
+    }
 
     @Test fun turnWaitsForDiskButNotForNetworkAndLaterEditsUseNextVersion() = runBlocking {
         val disk = CompletableDeferred<Unit>()

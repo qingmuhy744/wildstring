@@ -827,19 +827,67 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 }
             }) { settings = false } }
             else {
-                Row(Modifier.fillMaxSize()) {
-                    if (rail && !readingBook) NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.testTag("navigation-rail")) {
-                        Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(vertical = 24.dp).size(36.dp), tint = Color.Unspecified)
-                        RailItems(state, ::selectTab)
-                    }
-                    val showBookMini = bookState.book != null &&
-                        showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
-                        (state.tab != "assistant" || bookState.playing || bookState.buffering)
-                    val showMiniPlayer = showBookMini || remoteTrackId != null ||
-                        (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
-                    Scaffold(
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        topBar = {
+                val showBookMini = bookState.book != null &&
+                    showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
+                    (state.tab != "assistant" || bookState.playing || bookState.buffering)
+                val showMiniPlayer = showBookMini || remoteTrackId != null ||
+                    (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        if (!readingBook) {
+                            val showBottomNav = !rail && state.tab != "assistant"
+                            Surface(
+                                modifier = Modifier.onSizeChanged { catalogBottomPx = it.height },
+                                color = if (showBookMini || showMiniPlayer || showBottomNav) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
+                                tonalElevation = 0.dp,
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().then(
+                                        if (!rail || !showMiniPlayer) {
+                                            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                ) {
+                                    if (showBookMini) {
+                                        BookMiniPlayer(
+                                            vm = vm,
+                                            bookState = bookState,
+                                            underRail = rail, includeBottomInset = rail,
+                                            onCast = { outputPicker = OutputPicker.Book },
+                                            onChapters = { bookExpanded = true; bookChaptersOpen = true },
+                                            expand = { bookExpanded = true; bookChaptersOpen = false },
+                                        )
+                                    } else if (showMiniPlayer) {
+                                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, underRail = rail, includeBottomInset = rail) {
+                                            playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
+                                        }
+                                    }
+                                    if (showBottomNav) {
+                                        NavigationBar(
+                                            windowInsets = WindowInsets(0, 0, 0, 0),
+                                            containerColor = Color.Transparent,
+                                            tonalElevation = 0.dp,
+                                            modifier = Modifier.testTag("bottom-navigation"),
+                                        ) {
+                                            BottomItems(state, ::selectTab)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) { padding ->
+                    Row(Modifier.fillMaxSize().padding(padding)) {
+                        if (rail && !readingBook) NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
+                            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(vertical = 24.dp).size(36.dp), tint = Color.Unspecified)
+                                RailItems(state, ::selectTab)
+                            }
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
                             val selection = selectedTracks
                             if (selection != null) {
                                 Box {
@@ -910,54 +958,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
                                 )
                             }
-                        },
-                        bottomBar = {
-                            if (!readingBook) {
-                                val showBottomNav = !rail && state.tab != "assistant"
-                                Surface(
-                                    modifier = Modifier.onSizeChanged { catalogBottomPx = it.height },
-                                    color = if (showBookMini || showMiniPlayer || showBottomNav) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
-                                    tonalElevation = 0.dp,
-                                ) {
-                                    Column(
-                                        Modifier.fillMaxWidth().then(
-                                            if (!rail || !showMiniPlayer) {
-                                                Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                    ) {
-                                        if (showBookMini) {
-                                            BookMiniPlayer(
-                                                vm = vm,
-                                                bookState = bookState,
-                                                includeBottomInset = rail,
-                                                onCast = { outputPicker = OutputPicker.Book },
-                                                onChapters = { bookExpanded = true; bookChaptersOpen = true },
-                                                expand = { bookExpanded = true; bookChaptersOpen = false },
-                                            )
-                                        } else if (showMiniPlayer) {
-                                            MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = rail) {
-                                                playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
-                                            }
-                                        }
-                                        if (showBottomNav) {
-                                            NavigationBar(
-                                                windowInsets = WindowInsets(0, 0, 0, 0),
-                                                containerColor = Color.Transparent,
-                                                tonalElevation = 0.dp,
-                                                modifier = Modifier.testTag("bottom-navigation"),
-                                            ) {
-                                                BottomItems(state, ::selectTab)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                    ) { padding ->
-                        Box(Modifier.fillMaxSize().padding(padding)) {
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
                             if (state.kind == "podcast") {
                                 savedPages.SaveableStateProvider("podcast") { PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize()) }
                             } else if (state.kind == "books") {
@@ -1130,6 +1131,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         }
                         }
                     }
+                }
                 }
             }
             }
