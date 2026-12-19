@@ -115,6 +115,12 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation(libs.core)
+    implementation(libs.ink.authoring)
+    implementation(libs.ink.brush)
+    implementation(libs.ink.strokes)
+    implementation(libs.ink.geometry)
+    implementation(libs.ink.rendering)
+    implementation(libs.ink.recognition)
     implementation(libs.commonmark)
     implementation(libs.commonmark.tables)
     implementation(platform(libs.compose.bom))

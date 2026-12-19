@@ -13,6 +13,8 @@ import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.wildstring.app.data.InkPageSummary
+import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.Api
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
@@ -45,7 +47,7 @@ internal fun trimPdfCache(root: File, maxMb: Int) {
 private suspend fun Api.bitmap(url: String, owner: RequestOwner): Bitmap =
     pdfPage(url, owner).use { BitmapFactory.decodeStream(it.byteStream()) ?: throw IOException() }
 
-/** A reader owns its decoded window. The only persistent cache is the verified original. */
+/** A reader owns its decoded window. Only the verified original and local handwriting index persist. */
 internal class PdfPages(
     private val context: Context,
     private val repository: Repository,
@@ -68,11 +70,31 @@ internal class PdfPages(
 
     fun cached(index: Int): Bitmap? = memory.get(index)
 
+    private val textRoot = File(root, "handwriting")
+    val textIndex = File(textRoot, source.nameWithoutExtension)
+
+    suspend fun annotations(): List<InkPageSummary> = repository.api().inkPages(id, sha, owner)
+    suspend fun annotation(index: Int): PdfInk = repository.api().pdfInk("api/v1/books/$id/ebook/pdf/$sha/$index/ink", owner)
+
+    suspend fun aspect(index: Int, fallback: Float): Float = withContext(Dispatchers.IO) {
+        cached(index)?.let { return@withContext it.height.toFloat() / it.width }
+        // Avoid fetching full page images just to show thumbnails of the ink.
+        if (!local) return@withContext fallback
+        renderLock.withLock {
+            try {
+                ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    PdfRenderer(fd).use { pdf -> pdf.openPage(index).use { it.height.toFloat() / it.width } }
+                }
+            } catch (_: IOException) { fallback }
+        }
+    }
+
     suspend fun clear() = withContext(Dispatchers.IO) {
         download?.cancelAndJoin()
         local = false
         memory.evictAll()
         trimPdfCache(root, 0)
+        textRoot.deleteRecursively()
     }
 
     suspend fun prepare(pens: PdfPens) = withContext(Dispatchers.IO) {
@@ -84,6 +106,7 @@ internal class PdfPages(
         if (mode == "off") {
             memory.evictAll()
             trimPdfCache(root, 0)
+            textRoot.deleteRecursively()
             return@withContext
         }
         root.mkdirs()

@@ -23,6 +23,8 @@ internal data class PdfGestures(
     val hover: Boolean = false,
     val sideErase: Boolean = true,
     val prediction: Boolean = true,
+    val jetInk: Boolean = false,
+    val scratch: Boolean = false,
 ) {
     fun tap(fraction: Float): Int? {
         val edge = edgePercent / 100f
@@ -263,6 +265,7 @@ internal class PdfPens(private val store: SharedPreferences) {
             store.getBoolean("screens", it.screens), store.getBoolean("doubleTap", it.doubleTap),
             store.getBoolean("hoverOptIn", it.hover), store.getBoolean("sideErase", it.sideErase),
             store.getBoolean("prediction", it.prediction),
+            store.getBoolean("jetInk", it.jetInk), store.getBoolean("scratch", it.scratch),
         )
     })
         private set
@@ -281,6 +284,8 @@ internal class PdfPens(private val store: SharedPreferences) {
             putBoolean("hoverOptIn", value.hover)
             putBoolean("sideErase", value.sideErase)
             putBoolean("prediction", value.prediction)
+            putBoolean("jetInk", value.jetInk)
+            putBoolean("scratch", value.scratch)
         }
     }
     var collapsed by mutableStateOf(store.getBoolean("collapsed", false))

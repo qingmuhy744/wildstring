@@ -35,7 +35,8 @@ internal class PdfInkState(
         private set
     var dirty by mutableStateOf(false)
         private set
-    private var version = 0
+    var version = 0
+        private set
     private var timer: Job? = null
     private var sending = false
     private var afterSave: (() -> Unit)? = null

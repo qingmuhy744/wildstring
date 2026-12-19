@@ -4122,6 +4122,9 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
             },
         )
         assert progress.json()["overall_ratio"] == 0.5, progress.text
+        index = pdf + "/ink-pages"
+        assert owner.get(index).json() == []
+        assert owner.get(root + "/ebook/pdf/outdated/ink-pages").status_code == 404
         ink = pdf + "/0/ink"
         body = {"version": 0, "strokes": [{"tool": "pen", "points": [[0.25, 0.75], [1, 0]]}]}
         assert owner.put(ink, json=body, headers=HEADERS).json() == {"version": 1}
@@ -4147,6 +4150,16 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
         assert owner.get(ink).json() == styled | {"version": 2}
         reader, _ = listener(owner, [])
         assert reader.get(ink).json() == {"version": 0, "strokes": []}
+        assert reader.get(index).json() == []
+        assert owner.put(pdf + "/1/ink", json=body, headers=HEADERS).status_code == 200
+        assert owner.get(index).json() == [
+            {"page": 0, "version": 2, "count": 2},
+            {"page": 1, "version": 1, "count": 1},
+        ]
+        assert (
+            owner.put(ink, json={"version": 2, "strokes": []}, headers=HEADERS).status_code == 200
+        )
+        assert owner.get(index).json() == [{"page": 1, "version": 1, "count": 1}]
         assert reader.get(pdf + "/0/page.jpg").status_code == 200
         assert (
             owner.put(

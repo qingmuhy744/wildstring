@@ -181,6 +181,12 @@ internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close:
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             ReaderTab.Pen -> {
+                                PreferenceSwitch(R.string.ink_engine, prefs.jetInk, R.string.ink_engine_detail) {
+                                    pens.update(prefs.copy(jetInk = it))
+                                }
+                                PreferenceSwitch(R.string.ink_scratch, prefs.scratch, R.string.ink_scratch_detail) {
+                                    pens.update(prefs.copy(scratch = it))
+                                }
                                 PreferenceSwitch(R.string.pen_hover, prefs.hover) { pens.update(prefs.copy(hover = it)) }
                                 PreferenceSwitch(R.string.pen_side, prefs.sideErase) { pens.update(prefs.copy(sideErase = it)) }
                                 if (android.os.Build.VERSION.SDK_INT >= 34) {
