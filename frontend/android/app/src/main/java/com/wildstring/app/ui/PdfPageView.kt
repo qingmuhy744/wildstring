@@ -117,6 +117,8 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
 
     private fun erase(x: Float, y: Float) {
         val radius = 12 * resources.displayMetrics.density
+        val pageX = x - paper.left
+        val pageY = y - paper.top
         val hit = strokes.indices.lastOrNull { index ->
             if (index in erased) return@lastOrNull false
             val stroke = strokes[index]
@@ -124,8 +126,8 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
             stroke.points.any { point ->
                 val dx = (point[0] - last[0]) * paper.width()
                 val dy = (point[1] - last[1]) * paper.height()
-                val ax = (x - paper.left) - (last[0] * paper.width())
-                val ay = (y - paper.top) - (last[1] * paper.height())
+                val ax = pageX - (last[0] * paper.width())
+                val ay = pageY - (last[1] * paper.height())
                 last = point
                 val squaredLength = (dx * dx) + (dy * dy)
                 val projection = (ax * dx) + (ay * dy)
