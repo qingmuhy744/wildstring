@@ -27,7 +27,7 @@
     <string name="pdf_free">Free</string>
     <string name="pdf_hold_time">Hold time</string>
     <string name="pdf_snap">Snap to text</string>
-    <string name="pdf_snap_zoom">Snap zoom</string>
+    <string name="pdf_snap_zoom">Snap to fit</string>
     <string name="pdf_wait">%1$d ms</string>
     <string name="pdf_detail_failed">High resolution unavailable. Retry</string>
     <string-array name="pdf_colors">
@@ -42,13 +42,13 @@
         <item>Sky</item>
         <item>Pink</item>
     </string-array>
-    <string name="pdf_gestures">Reading gestures</string>
-    <string name="pdf_both">Both</string>
-    <string name="pdf_tap">Tap</string>
-    <string name="pdf_swipe">Swipe</string>
+    <string name="pdf_gestures">PDF reading settings</string>
+    <string name="pdf_both">Tap or swipe</string>
+    <string name="pdf_tap">Tap only</string>
+    <string name="pdf_swipe">Swipe only</string>
     <string name="pdf_center">Full screen</string>
-    <string name="pdf_edge">Side zone</string>
-    <string name="pdf_swipe_distance">Swipe distance</string>
+    <string name="pdf_edge">Tap area on each side</string>
+    <string name="pdf_swipe_distance">Minimum swipe distance</string>
     <string name="pdf_off">Off</string>
     <string name="pdf_snap_distance">Text snap radius</string>
     <string name="pdf_line_unit">%1$d%% of text height</string>
@@ -76,7 +76,7 @@
     <string name="pdf_width">Page width</string>
     <string name="pdf_actual">Actual size</string>
     <string name="pdf_custom">Custom zoom</string>
-    <string name="pdf_cache">Local PDF cache</string>
+    <string name="pdf_cache">Save PDFs on this device</string>
     <string name="pdf_wifi">Wi-Fi only</string>
     <string name="pdf_limit">Storage limit</string>
     <string name="pdf_clean">Clear PDF cache</string>
@@ -111,6 +111,25 @@
     <string name="pdf_move">Drag selection to move</string>
     <string name="pdf_copy">Duplicate selection</string>
     <string name="pdf_clear">Deselect</string>
-    <string name="pdf_read_reset">Reset reading preferences</string>
+    <string name="pdf_read_reset">Reset reading settings</string>
     <string name="pdf_sample_clear">Clear practice area</string>
+    <string name="pdf_turn_page">Pages</string>
+    <string name="pdf_turn_method">Turn pages with</string>
+    <string name="pdf_short_swipe">Short</string>
+    <string name="pdf_long_swipe">Long</string>
+    <string name="pdf_tap_previous">Back</string>
+    <string name="pdf_tap_next">Next</string>
+    <string name="pdf_tap_hint">Tap the centre for full screen. Swipe left for the next page, right to go back.</string>
+    <string name="pdf_swipe_hint">Swipe left for the next page, right to go back.</string>
+    <string name="pdf_screens_hint">Tap the right edge to move down. Tap again at the bottom for the next page.</string>
+    <string name="pdf_screens_off">Tap either edge to turn a full page.</string>
+    <string name="pdf_zoom_hint">Switch between fit width and full page. When they match, zoom to 2×.</string>
+    <string name="pdf_snap_hint">Release a pinch near fit width or full page to snap to it.</string>
+    <string name="pdf_pen_tab">Stylus</string>
+    <string name="pdf_cache_tab">Cache</string>
+    <string name="pdf_predict_hint">Preview the next point while writing. Only actual strokes are saved.</string>
+    <string name="pdf_reset_question">Reset reading settings?</string>
+    <string name="pdf_reset_scope">Resets page turns, zoom, stylus options, highlighter snapping and toolbar position. Keeps ink, pen presets and cached files.</string>
+    <string name="pdf_centre_tap">Tap zones</string>
+    <string name="pdf_hand_signals">Stylus detection</string>
 </resources>

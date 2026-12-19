@@ -33,7 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
-import com.wildstring.app.data.BookChapter
+import com.wildstring.app.data.BookManifest
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
 import kotlinx.coroutines.CancellationException
@@ -41,7 +41,7 @@ import kotlinx.coroutines.CancellationException
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PdfContentsSheet(
-    repository: Repository, bookId: String, edition: String?, page: Int?,
+    repository: Repository, directory: BookDirectory, page: Int?,
     close: () -> Unit, select: (Int) -> Unit,
 ) {
     val sheet = rememberBottomSheetState(
@@ -49,7 +49,7 @@ internal fun PdfContentsSheet(
     )
     ModalBottomSheet(onDismissRequest = close, sheetState = sheet) {
         val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .78f }
-        PdfContents(repository, bookId, edition, page,
+        PdfContents(repository, directory, page,
             Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(horizontal = 16.dp).padding(bottom = 16.dp)
                 .testTag("pdf-contents"), close, select)
     }
@@ -57,24 +57,27 @@ internal fun PdfContentsSheet(
 
 @Composable
 internal fun PdfContents(
-    repository: Repository, bookId: String, edition: String?, page: Int?, modifier: Modifier,
+    repository: Repository, directory: BookDirectory, page: Int?, modifier: Modifier,
     close: (() -> Unit)? = null, select: (Int) -> Unit,
 ) {
-    var version by remember { mutableStateOf(edition) }
-    var entries by remember { mutableStateOf<List<BookChapter>?>(null) }
-    var failed by remember { mutableStateOf(false) }
+    val bookId = directory.id
+    var entries by remember(directory) { mutableStateOf(directory.outline) }
+    var failed by remember(directory) { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
-    LaunchedEffect(bookId, edition, retry) {
+    var query by remember(directory) { mutableStateOf("") }
+    LaunchedEffect(directory, retry) {
         failed = false
         try {
-            val owner = RequestOwner(repository.session.cacheScope())
             val api = repository.api()
-            val sha = edition ?: api.bookManifest(bookId).sha256
-            version = sha
-            entries = api.pdfOutline(bookId, sha, owner)
+            directory.load { api.bookManifest(bookId) }
+            entries = directory.outline
+            entries = directory.bookmarks { sha -> api.pdfOutline(bookId, sha, directory.owner) }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
+        catch (_: Exception) {
+            directory.discard()
+            entries = null
+            failed = true
+        }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (close != null) {
@@ -96,7 +99,7 @@ internal fun PdfContents(
                 var previews by remember { mutableStateOf(false) }
                 if (!previews) {
                     TextButton({ previews = true }, Modifier.testTag("pdf-previews")) { Text(stringResource(R.string.pdf_thumbnails)) }
-                } else PagePreviews(repository, bookId, checkNotNull(version), page) {
+                } else PagePreviews(repository, bookId, checkNotNull(directory.manifest), page) {
                     close?.invoke()
                     select(it)
                 }
@@ -147,22 +150,13 @@ internal fun PdfContents(
 }
 
 @Composable
-private fun PagePreviews(repository: Repository, id: String, sha: String, page: Int?, select: (Int) -> Unit) {
+private fun PagePreviews(repository: Repository, id: String, manifest: BookManifest, page: Int?, select: (Int) -> Unit) {
     val context = LocalContext.current
     val owner = remember { RequestOwner(repository.session.cacheScope()) }
-    var count by remember { mutableIntStateOf(0) }
+    val count = manifest.chapters.size
+    val sha = manifest.sha256
     var number by remember { mutableStateOf("") }
-    var failed by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(attempt) {
-        failed = false
-        try { count = repository.api().bookManifest(id).chapters.size }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-    }
-    if (failed) TextButton({ attempt++ }) { Text(stringResource(R.string.books_retry)) }
-    else if (count == 0) LinearProgressIndicator()
-    else {
+    key(sha) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(number, { number = it.filter(Char::isDigit).take(5) }, Modifier.weight(1f),
                 placeholder = { Text(stringResource(R.string.pdf_page_number)) }, singleLine = true)

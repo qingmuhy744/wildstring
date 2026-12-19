@@ -6,4 +6,5 @@
     <string name="metadata_expand">Expand</string>
     <string name="metadata_collapse">Collapse</string>
     <string name="metadata_remaining_tracks">+%1$d more</string>
+    <string name="metadata_basic">Basic information</string>
 </resources>

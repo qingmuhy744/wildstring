@@ -1,6 +1,16 @@
 package com.wildstring.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -37,90 +47,186 @@ internal fun PdfRange(
         steps = (range.last - range.first) / step - 1)
 }
 
+private enum class ReaderTab(val label: Int) {
+    Turn(R.string.pdf_turn_page), Zoom(R.string.pdf_zoom), Pen(R.string.pdf_pen_tab), Cache(R.string.pdf_cache_tab)
+}
+
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
+private fun PreferenceSwitch(name: Int, value: Boolean, hint: Int? = null, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(value, role = Role.Switch, onValueChange = change)
+        .heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(name), style = MaterialTheme.typography.bodyLarge)
+            if (hint != null) Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(value, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun PageTurns(pens: PdfPens) {
+    val prefs = pens.gestures
+    val colors = MaterialTheme.colorScheme
+    val modes = listOf(PageTurn.Tap to R.string.pdf_tap, PageTurn.Swipe to R.string.pdf_swipe,
+        PageTurn.Both to R.string.pdf_both)
+    Text(stringResource(R.string.pdf_turn_method), style = MaterialTheme.typography.titleSmall)
+    Row(Modifier.padding(top = 8.dp).fillMaxWidth().selectableGroup()
+        .background(colors.surfaceContainerHighest, MaterialTheme.shapes.medium).padding(4.dp)) {
+        for ((mode, label) in modes) {
+            val active = prefs.turn == mode
+            Box(Modifier.weight(if (mode == PageTurn.Both) 1.3f else 1f).clip(MaterialTheme.shapes.small)
+                .then(if (active) Modifier.background(colors.inverseSurface) else Modifier)
+                .testTag("pdf-turn-$mode")
+                .selectable(active, role = Role.RadioButton) { pens.update(prefs.copy(turn = mode)) }
+                .heightIn(min = 48.dp).padding(4.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(label), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                    color = if (active) colors.inverseOnSurface else colors.onSurfaceVariant)
+            }
+        }
+    }
+    if (prefs.turn != PageTurn.Swipe) {
+        val edge = prefs.edgePercent / 100f
+        Row(Modifier.padding(top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.pdf_centre_tap), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.pdf_edge) + " " + prefs.edgePercent + "%",
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).height(60.dp)) {
+            for (side in -1..1) {
+                val label = stringResource(when (side) {
+                    -1 -> R.string.pdf_tap_previous
+                    1 -> R.string.pdf_tap_next
+                    else -> R.string.pdf_center
+                })
+                BoxWithConstraints(Modifier.weight(if (side == 0) 1f - 2f * edge else edge)
+                    .background(if (side == 0) colors.surfaceContainerHighest else colors.primaryContainer)
+                    .fillMaxHeight().padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center) {
+                    if (side != 0 && maxWidth < 56.dp) {
+                        Icon(if (side < 0) Icons.AutoMirrored.Filled.ArrowBack else Icons.AutoMirrored.Filled.ArrowForward,
+                            label, Modifier.size(18.dp), tint = colors.onPrimaryContainer)
+                    } else Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,
+                        color = if (side == 0) colors.onSurfaceVariant else colors.onPrimaryContainer)
+                }
+            }
+        }
+        val area = stringResource(R.string.pdf_edge)
+        Slider(prefs.edgePercent.toFloat(), { pens.update(prefs.copy(edgePercent = it.roundToInt())) },
+            modifier = Modifier.testTag("pdf-tap-range").semantics { contentDescription = area },
+            valueRange = 10f..36f, steps = 12)
+        PreferenceSwitch(R.string.pdf_screens, prefs.screens,
+            if (prefs.screens) R.string.pdf_screens_hint else R.string.pdf_screens_off) {
+            pens.update(prefs.copy(screens = it))
+        }
+    }
+    if (prefs.turn != PageTurn.Tap) {
+        HorizontalDivider(Modifier.padding(vertical = 14.dp))
+        Text(stringResource(R.string.pdf_swipe_distance), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(if (prefs.turn == PageTurn.Swipe) R.string.pdf_tap_hint else R.string.pdf_swipe_hint),
+            Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        val distance = stringResource(R.string.pdf_swipe_distance)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.pdf_short_swipe), style = MaterialTheme.typography.labelMedium)
+            Slider(prefs.swipeDp.toFloat(), { pens.update(prefs.copy(swipeDp = it.roundToInt())) },
+                Modifier.weight(1f).testTag("pdf-swipe-range").semantics { contentDescription = distance },
+                valueRange = 24f..120f, steps = 11)
+            Text(stringResource(R.string.pdf_long_swipe), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var cleared by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
     val prefs = pens.gestures
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(stringResource(R.string.pdf_gestures)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((mode, title) in listOf(PageTurn.Tap to R.string.pdf_tap,
-                        PageTurn.Swipe to R.string.pdf_swipe, PageTurn.Both to R.string.pdf_both)) {
-                        FilterChip(prefs.turn == mode, { pens.update(prefs.copy(turn = mode)) },
-                            { Text(stringResource(title)) }, Modifier.testTag("pdf-turn-$mode"))
+    val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val tabs = ReaderTab.entries.filter { pad || it != ReaderTab.Pen }
+    var tab by remember(pad) { mutableStateOf(ReaderTab.Turn) }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 600.dp).fillMaxHeight().wrapContentHeight(Alignment.Top),
+            shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.pdf_gestures), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(close) { Text(stringResource(R.string.close)) }
+                }
+                PrimaryTabRow(tabs.indexOf(tab), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    tabs.forEach { item ->
+                        Tab(tab == item, { tab = item }, modifier = Modifier.testTag("pdf-settings-$item"),
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = { Text(stringResource(item.label)) })
                     }
                 }
-                val edge = prefs.edgePercent / 100f
-                val tap = prefs.turn != PageTurn.Swipe
-                val scheme = MaterialTheme.colorScheme
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)
-                    .background(scheme.surfaceVariant, MaterialTheme.shapes.medium),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    @Composable
-                    fun RowScope.zone(weight: Float, label: String, tinted: Boolean) {
-                        Box(Modifier.weight(weight).heightIn(min = 48.dp)
-                            .background(if (tinted) scheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-                                MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
-                            Text(label, style = MaterialTheme.typography.labelMedium,
-                                color = if (tinted) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
+                key(tab) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp)) {
+                        when (tab) {
+                            ReaderTab.Turn -> PageTurns(pens)
+                            ReaderTab.Zoom -> {
+                                PreferenceSwitch(R.string.pdf_double_tap, prefs.doubleTap, R.string.pdf_zoom_hint) {
+                                    pens.update(prefs.copy(doubleTap = it))
+                                }
+                                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                                val zoom = if (prefs.zoomPercent == 0) stringResource(R.string.pdf_off) else "±${prefs.zoomPercent}%"
+                                PdfRange(R.string.pdf_snap_zoom, prefs.zoomPercent, 0..12, 1, zoom) {
+                                    pens.update(prefs.copy(zoomPercent = it))
+                                }
+                                Text(stringResource(R.string.pdf_snap_hint), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            ReaderTab.Pen -> {
+                                PreferenceSwitch(R.string.pen_hover, prefs.hover) { pens.update(prefs.copy(hover = it)) }
+                                PreferenceSwitch(R.string.pen_side, prefs.sideErase) { pens.update(prefs.copy(sideErase = it)) }
+                                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                                    PreferenceSwitch(R.string.pen_predict, prefs.prediction, R.string.pdf_predict_hint) {
+                                        pens.update(prefs.copy(prediction = it))
+                                    }
+                                }
+                                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                                Text(stringResource(R.string.pdf_hand_signals), style = MaterialTheme.typography.titleSmall)
+                                val observed = pens.observed.map { stringResource(it) }
+                                Text(if (observed.isEmpty()) stringResource(R.string.pen_unseen)
+                                    else stringResource(R.string.pen_seen, observed.joinToString(" · ")),
+                                    Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            ReaderTab.Cache -> {
+                                Text(stringResource(R.string.pdf_cache), style = MaterialTheme.typography.titleSmall)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for ((key, label) in listOf("auto" to R.string.pdf_auto, "wifi" to R.string.pdf_wifi,
+                                        "off" to R.string.pdf_no_cache)) {
+                                        FilterChip(pens.cacheMode == key, { pens.cache(mode = key); cleared = false },
+                                            { Text(stringResource(label)) })
+                                    }
+                                }
+                                if (pens.cacheMode != "off") PdfRange(R.string.pdf_limit, pens.cacheMb, 64..1024, 64, "${pens.cacheMb} MiB") {
+                                    pens.cache(mb = it)
+                                }
+                                TextButton({ scope.launch { clear(); cleared = true } }) {
+                                    Text(stringResource(if (cleared) R.string.pdf_cleaned else R.string.pdf_clean))
+                                }
+                            }
                         }
                     }
-                    zone(edge, if (tap) "←" else "", tap)
-                    zone(1f - 2 * edge, stringResource(R.string.pdf_center), false)
-                    zone(edge, if (tap) "→" else "", tap)
                 }
-                OptionSwitch(R.string.pdf_double_tap, prefs.doubleTap) { pens.update(prefs.copy(doubleTap = it)) }
-                if (tap) OptionSwitch(R.string.pdf_screens, prefs.screens) { pens.update(prefs.copy(screens = it)) }
-                PdfRange(R.string.pdf_edge, prefs.edgePercent, 10..36, 2, "${prefs.edgePercent}%") {
-                    pens.update(prefs.copy(edgePercent = it))
-                }
-                if (prefs.turn != PageTurn.Tap) {
-                    PdfRange(R.string.pdf_swipe_distance, prefs.swipeDp, 24..120, 8, "${prefs.swipeDp} dp") {
-                        pens.update(prefs.copy(swipeDp = it))
+                if (tab != ReaderTab.Cache) {
+                    HorizontalDivider()
+                    TextButton({ confirm = true }, Modifier.padding(horizontal = 10.dp, vertical = 4.dp).testTag("pdf-reset-reader")) {
+                        Text(stringResource(R.string.pdf_read_reset))
                     }
-                }
-                val zoom = if (prefs.zoomPercent == 0) stringResource(R.string.pdf_off) else "±${prefs.zoomPercent}%"
-                PdfRange(R.string.pdf_snap_zoom, prefs.zoomPercent, 0..12, 1, zoom) {
-                    pens.update(prefs.copy(zoomPercent = it))
-                }
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad) {
-                    OptionSwitch(R.string.pen_hover, prefs.hover) { pens.update(prefs.copy(hover = it)) }
-                    OptionSwitch(R.string.pen_side, prefs.sideErase) { pens.update(prefs.copy(sideErase = it)) }
-                    if (android.os.Build.VERSION.SDK_INT >= 34) {
-                        OptionSwitch(R.string.pen_predict, prefs.prediction) { pens.update(prefs.copy(prediction = it)) }
-                    }
-                    val observed = pens.observed.map { stringResource(it) }
-                    Text(if (observed.isEmpty()) stringResource(R.string.pen_unseen)
-                        else stringResource(R.string.pen_seen, observed.joinToString(" · ")),
-                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                }
-                Text(stringResource(R.string.pdf_cache), style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((key, label) in listOf("auto" to R.string.pdf_auto, "wifi" to R.string.pdf_wifi, "off" to R.string.pdf_no_cache)) {
-                        FilterChip(pens.cacheMode == key, { pens.cache(mode = key); cleared = false },
-                            { Text(stringResource(label)) })
-                    }
-                }
-                if (pens.cacheMode != "off") PdfRange(R.string.pdf_limit, pens.cacheMb, 64..1024, 64, "${pens.cacheMb} MiB") {
-                    pens.cache(mb = it)
-                }
-                TextButton({ scope.launch { clear(); cleared = true } }) {
-                    Text(stringResource(if (cleared) R.string.pdf_cleaned else R.string.pdf_clean))
                 }
             }
-        },
-        dismissButton = {
-            TextButton({ pens.resetReader(); close() }, Modifier.testTag("pdf-reset-reader")) {
-                Text(stringResource(R.string.pdf_read_reset))
-            }
-        },
-        confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } },
-    )
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.pdf_reset_question)) },
+        text = { Text(stringResource(R.string.pdf_reset_scope)) },
+        dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { TextButton({ pens.resetReader(); close() }) { Text(stringResource(R.string.pdf_read_reset)) } })
 }

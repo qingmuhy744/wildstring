@@ -27,7 +27,7 @@
     <string name="pdf_free">自由</string>
     <string name="pdf_hold_time">停笔时长</string>
     <string name="pdf_snap">吸附文字行</string>
-    <string name="pdf_snap_zoom">缩放吸附</string>
+    <string name="pdf_snap_zoom">缩放吸附范围</string>
     <string name="pdf_wait">%1$d 毫秒</string>
     <string name="pdf_detail_failed">高清加载失败，重试</string>
     <string-array name="pdf_colors">
@@ -42,13 +42,13 @@
         <item>天蓝</item>
         <item>粉色</item>
     </string-array>
-    <string name="pdf_gestures">阅读手势</string>
-    <string name="pdf_both">都开启</string>
-    <string name="pdf_tap">点按</string>
-    <string name="pdf_swipe">滑动</string>
+    <string name="pdf_gestures">PDF 阅读设置</string>
+    <string name="pdf_both">点按或滑动</string>
+    <string name="pdf_tap">仅点按</string>
+    <string name="pdf_swipe">仅滑动</string>
     <string name="pdf_center">切换全屏</string>
-    <string name="pdf_edge">单侧边缘范围</string>
-    <string name="pdf_swipe_distance">最短滑动距离</string>
+    <string name="pdf_edge">左右点按区各占</string>
+    <string name="pdf_swipe_distance">翻页所需滑动距离</string>
     <string name="pdf_off">关闭</string>
     <string name="pdf_snap_distance">吸附距离</string>
     <string name="pdf_line_unit">字高的 %1$d%%</string>
@@ -76,7 +76,7 @@
     <string name="pdf_width">适宽</string>
     <string name="pdf_actual">实际大小</string>
     <string name="pdf_custom">自定义缩放</string>
-    <string name="pdf_cache">PDF 本地缓存</string>
+    <string name="pdf_cache">自动缓存 PDF 原件</string>
     <string name="pdf_wifi">仅 Wi-Fi</string>
     <string name="pdf_limit">缓存上限</string>
     <string name="pdf_clean">清理 PDF 缓存</string>
@@ -111,6 +111,25 @@
     <string name="pdf_move">拖动选区可移动笔迹</string>
     <string name="pdf_copy">复制到旁边</string>
     <string name="pdf_clear">清除选择</string>
-    <string name="pdf_read_reset">重置阅读偏好</string>
+    <string name="pdf_read_reset">恢复阅读默认设置</string>
     <string name="pdf_sample_clear">清空试写</string>
+    <string name="pdf_turn_page">翻页</string>
+    <string name="pdf_turn_method">翻页方式</string>
+    <string name="pdf_short_swipe">短</string>
+    <string name="pdf_long_swipe">长</string>
+    <string name="pdf_tap_previous">向前</string>
+    <string name="pdf_tap_next">向后</string>
+    <string name="pdf_tap_hint">左滑下一页，右滑上一页。轻点中间切换全屏。</string>
+    <string name="pdf_swipe_hint">左滑下一页，右滑上一页。</string>
+    <string name="pdf_screens_hint">轻点右侧先向下看一屏，到页底再点才翻页。</string>
+    <string name="pdf_screens_off">轻点左右边缘直接换页。</string>
+    <string name="pdf_zoom_hint">在适宽和整页之间切换。两者接近时，双击放大到两倍。</string>
+    <string name="pdf_snap_hint">双指缩放松手时，接近适宽或整页就自动对齐。</string>
+    <string name="pdf_pen_tab">手写笔</string>
+    <string name="pdf_cache_tab">缓存</string>
+    <string name="pdf_predict_hint">书写时预估笔尖走向，保存时只保留真实笔迹。</string>
+    <string name="pdf_reset_question">恢复阅读默认设置？</string>
+    <string name="pdf_reset_scope">重置翻页、缩放、手写笔、荧光笔吸附和笔栏位置。保留笔迹、自建笔具和缓存设置。</string>
+    <string name="pdf_centre_tap">点按示意</string>
+    <string name="pdf_hand_signals">设备检测</string>
 </resources>

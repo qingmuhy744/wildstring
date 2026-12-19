@@ -256,12 +256,27 @@ class PadLayoutTest {
             compose.waitUntil(15_000) { vm.state.value.tracks.size == 40 }
             compose.onNodeWithTag("track-artist-0", useUnmergedTree = true).assertDoesNotExist()
             window(1200, 800)
-            compose.onNodeWithTag("track-artist-0", useUnmergedTree = true).assertHasClickAction().performClick()
+            compose.onNodeWithTag("catalog-item-0").performTouchInput { longClick(androidx.compose.ui.geometry.Offset(width * .2f, centerY)) }
+            val calls = fixture.requests.count { it.contains("/tracks?") }
+            compose.onNodeWithTag("catalog-select-all").performClick()
+            compose.onNodeWithTag("catalog-item-1").assertIsOn().performClick().assertIsOff()
+            compose.onNodeWithTag("catalog-item-2").assertIsOn()
+            assertEquals(calls, fixture.requests.count { it.contains("/tracks?") })
+            compose.onNodeWithTag("catalog-exit-selection").performClick()
+            compose.onNodeWithTag("track-artist-0", useUnmergedTree = true).performTouchInput { longClick() }
+            compose.onNodeWithTag("track-artist-0-copy").assertIsDisplayed()
+            capture("artist-menu")
+            compose.onNodeWithTag("track-artist-0-view").performClick()
             compose.onNodeWithTag("track-artist-choice-0-1").performClick()
             compose.waitUntil(15_000) { vm.state.value.collectionId == "matched-artist" && !vm.state.value.loading }
             assertEquals("艺人乙", vm.state.value.title)
             compose.runOnIdle { vm.back() }
             compose.waitUntil(15_000) { vm.state.value.collection == null && !vm.state.value.loading }
+            compose.onNodeWithTag("track-album-0", useUnmergedTree = true).performTouchInput { longClick() }
+            compose.onNodeWithTag("track-album-0-view").assertIsDisplayed()
+            capture("album-menu")
+            compose.onNodeWithTag("track-album-0-copy").performClick()
+            compose.onNodeWithTag("track-album-0-view").assertDoesNotExist()
             compose.onNodeWithTag("track-album-0", useUnmergedTree = true).assertHasClickAction().performClick()
             compose.waitUntil(15_000) { vm.state.value.collectionId == "album" && !vm.state.value.loading }
             compose.onNodeWithTag("track-album-0", useUnmergedTree = true).assertDoesNotExist()

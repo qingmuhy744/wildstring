@@ -1,5 +1,9 @@
 package com.wildstring.app
 
+import com.wildstring.app.data.BookChapter
+import com.wildstring.app.data.BookManifest
+import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.ui.BookDirectories
 import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.ui.PdfInkState
@@ -37,6 +41,31 @@ class PdfInkTest {
         assertEquals(0f, moved[1].points.last()[1])
         assertSame(outsideTriangle, moved[2])
         assertNull(selectInk(strokes, listOf(Offset.Zero, Offset.Zero, Offset.Zero)))
+    }
+
+    @Test fun reopeningContentsReusesAnEmptyOutlineAndValidatesNewEditions() = runBlocking {
+        val recent = BookDirectories()
+        val owner = RequestOwner("first")
+        val selection = recent.select(owner, "a")
+        val original = BookManifest(listOf(BookChapter(0, "First")), "original")
+        selection.load { original }
+        selection.bookmarks { emptyList() }
+        assertSame(original, selection.load { error("already verified for this visit") })
+        assertEquals(emptyList<BookChapter>(), selection.bookmarks { error("empty is a valid outline") })
+        val again = recent.select(owner, "a")
+        assertNotNull(again.outline)
+        again.load { original.copy(sha256 = "new") }
+        assertNull(again.outline)
+        try {
+            again.bookmarks { throw IOException() }
+            fail("failed fetch must remain retryable")
+        } catch (_: IOException) { assertNull(again.outline) }
+        val chapters = again.bookmarks { assertEquals("new", it); original.chapters }
+        assertSame(chapters, again.bookmarks { error("same document") })
+        assertNull(recent.select(owner, "b").outline)
+        assertNull(recent.select(RequestOwner("second"), "a").outline)
+        recent.clear()
+        assertNull(recent.select(owner, "a").outline)
     }
 
     @Test fun screenTapsOverlapAndStopAtBothEndsBeforeTurning() {

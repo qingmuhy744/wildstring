@@ -545,7 +545,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var showAlbumInfo by rememberSaveable(albumId, state.selectedLibraryId) { mutableStateOf(false) }
     val offlineConfirmation by vm.offlineConfirmation.collectAsStateWithLifecycle()
     var selectedTracks by remember(state.contentKey, state.server, state.account?.id) {
-        mutableStateOf<Map<String, Track>?>(null)
+        mutableStateOf<TrackSelection?>(null)
     }
     var selectionBusy by remember { mutableStateOf(false) }
     var selectionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -554,13 +554,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         selectedTracks = null
     }
     fun selectTracks(track: Track? = null) {
-        if (selectedTracks == null) selectedTracks = emptyMap()
-        if (track != null) selectedTracks = selectedTracks.orEmpty() + (track.id to track)
+        selectedTracks = TrackSelection(if (track == null) emptyMap() else mapOf(track.id to track))
         actions = null
     }
     fun toggleTrackSelection(track: Track) {
         val current = selectedTracks ?: return
-        selectedTracks = if (track.id in current) current - track.id else current + (track.id to track)
+        selectedTracks = current.toggle(track)
     }
     var playlistChoices by remember { mutableStateOf<List<Playlist>?>(null) }
     var playlistTracksToAdd by remember { mutableStateOf<List<Track>?>(null) }
@@ -893,9 +892,20 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             val selection = selectedTracks
                             if (selection != null) {
+                                val count = selection.count(state.total)
+                                fun useTracks(accept: suspend (List<Track>) -> Unit) {
+                                    selectionJob = scope.launch {
+                                        selectionBusy = true
+                                        try {
+                                            accept(selection.resolve(state.window, state.total) { vm.collectTracksForSelection() })
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                        catch (e: Exception) { localError = friendlyError(e) }
+                                        finally { selectionBusy = false }
+                                    }
+                                }
                                 Box {
                                     TopAppBar(
-                                        title = { Text(stringResource(R.string.pl_tools_selected_count, selection.size),
+                                        title = { Text(stringResource(R.string.pl_tools_selected_count, count),
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")) },
                                         navigationIcon = {
@@ -906,34 +916,22 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         actions = {
                                             val ready = !selectionBusy
                                             IconButton({
-                                                selectionBusy = true
-                                                selectionJob = scope.launch {
-                                                    try { selectedTracks = vm.collectTracksForSelection().associateBy { it.id } }
-                                                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                                    catch (e: Exception) { localError = friendlyError(e) }
-                                                    finally { selectionBusy = false }
-                                                }
+                                                selectedTracks = TrackSelection(all = true)
                                             }, Modifier.testTag("catalog-select-all"), enabled = ready && state.total > 0) {
                                                 Icon(Icons.Default.SelectAll, stringResource(R.string.catalog_select_all_tracks))
                                             }
                                             IconButton({
-                                                selectionBusy = true
-                                                selectionJob = scope.launch {
-                                                    try {
-                                                        val choices = vm.playlistsForAdd()
-                                                        playlistTracksToAdd = selection.values.toList()
-                                                        playlistChoices = choices
-                                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                                    catch (e: Exception) { localError = friendlyError(e) }
-                                                    finally { selectionBusy = false }
+                                                useTracks { tracks ->
+                                                    val choices = vm.playlistsForAdd()
+                                                    playlistTracksToAdd = tracks
+                                                    playlistChoices = choices
                                                 }
-                                            }, enabled = ready && selection.isNotEmpty()) {
+                                            }, enabled = ready && count > 0) {
                                                 Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.playlist_add))
                                             }
-                                            IconButton({ vm.download(selection.values.toList()) },
-                                                Modifier.testTag("catalog-download-selection"),
-                                                enabled = ready && selection.isNotEmpty()) {
-                                                Icon(Icons.Default.Download, stringResource(R.string.offline_save_selection, selection.size))
+                                            IconButton({ useTracks { vm.download(it) } },
+                                                Modifier.testTag("catalog-download-selection"), enabled = ready && count > 0) {
+                                                Icon(Icons.Default.Download, stringResource(R.string.offline_save_selection, count))
                                             }
                                         },
                                         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -1111,7 +1109,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             val showRefreshIndicator = if (manualRefresh) state.loading else delayed(state.loading && state.hasContent, 320)
                             Box(Modifier.weight(1f)) {
                                 PullToRefreshBox(isRefreshing = showRefreshIndicator, onRefresh = { refreshCatalog() },
-                                    modifier = Modifier.fillMaxSize().testTag("catalog-refresh-area").semantics {
+                                    modifier = Modifier.fillMaxSize().clipToBounds().catalogEntry(
+                                        state.tab, state.navigationDepth,
+                                        albumId != null || state.collection == "artists",
+                                        preferences.interfaceAnimations && playbackMotionAllowed(),
+                                    ).testTag("catalog-refresh-area").semantics {
                                         customActions = listOf(CustomAccessibilityAction(resources.getString(R.string.refresh_page)) {
                                             refreshCatalog()
                                         })
@@ -1126,7 +1128,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             albumArtist = albumDetail?.album?.artists?.singleOrNull(),
                                             actions = {
                                                 actions = SongActionTarget(it, fromPlayer = false)
-                                            }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
+                                            }, select = ::selectTracks, selection = selectedTracks, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
                                     }
                                 }
                             }
@@ -1749,7 +1751,7 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
                 style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (columns) {
-            TrackMetadataColumns(vm, track, "track", index.toString(), select, selectionMode = checked != null, showAlbum = !album)
+            TrackMetadataColumns(vm, track, "track", index.toString(), selectionMode = checked != null, showAlbum = !album)
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
         }
@@ -1762,37 +1764,81 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
 }
 
 @Composable
-internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tagPrefix: String, index: String, select: (() -> Unit)? = null, selectionMode: Boolean = false, showAlbum: Boolean = true) {
-    var artistMenu by remember(track.id) { mutableStateOf(false) }
+internal fun RowScope.TrackMetadataColumns(
+    vm: MusicViewModel, track: Track, tagPrefix: String, index: String,
+    selectionMode: Boolean = false, showAlbum: Boolean = true,
+) {
     val artists = track.artists.filter { it.isNotBlank() }
-    val artistLabel = stringResource(R.string.open_artist_named, track.artist)
-    val selectLabel = select?.let { stringResource(R.string.track_select_multiple) }
+    var choosing by remember(track.id) { mutableStateOf(false) }
     Box(Modifier.weight(1.4f)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tagPrefix-artist-$index")
-            .then(if (selectionMode) Modifier else Modifier.combinedClickable(enabled = artists.isNotEmpty(), role = Role.Button,
-                onLongClick = select, onLongClickLabel = selectLabel,
-                onClick = { if (artists.size == 1) vm.openArtistName(artists.single(), libraryId = track.libraryId) else artistMenu = true }
-            )).semantics { contentDescription = artistLabel }.padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (artists.isNotEmpty()) Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Muted)
-            Text(track.artist, color = Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TrackNameLink(
+            tag = "$tagPrefix-artist-$index", name = track.artist, artist = true,
+            enabled = artists.isNotEmpty(), selectionMode = selectionMode,
+        ) {
+            if (artists.size == 1) vm.openArtistName(artists.single(), libraryId = track.libraryId)
+            else choosing = true
         }
-        DropdownMenu(artistMenu, { artistMenu = false }) {
+        DropdownMenu(choosing, { choosing = false }) {
             artists.forEachIndexed { artistIndex, name ->
                 DropdownMenuItem(text = { Text(name) }, modifier = Modifier.testTag("$tagPrefix-artist-choice-$index-$artistIndex"),
-                    onClick = { artistMenu = false; vm.openArtistName(name, libraryId = track.libraryId) })
+                    onClick = { choosing = false; vm.openArtistName(name, libraryId = track.libraryId) })
             }
         }
     }
-    if (!showAlbum) return
-    val albumLabel = listOfNotNull(stringResource(R.string.open_album), track.album?.takeIf { it.isNotBlank() }).joinToString(" · ")
-    Row(Modifier.weight(1.7f).heightIn(min = 48.dp).testTag("$tagPrefix-album-$index")
-        .then(if (selectionMode) Modifier else Modifier.combinedClickable(enabled = !track.album.isNullOrBlank() || !track.albumId.isNullOrBlank(), role = Role.Button,
-            onLongClick = select, onLongClickLabel = selectLabel, onClick = { vm.openTrackAlbum(track) }))
-        .semantics { contentDescription = albumLabel }.padding(end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!track.album.isNullOrBlank() || !track.albumId.isNullOrBlank()) Icon(Icons.Default.Album, null, Modifier.size(18.dp), tint = Muted)
-        Text(track.album?.takeIf { it.isNotBlank() } ?: "—", color = Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (showAlbum) Box(Modifier.weight(1.7f)) {
+        TrackNameLink(
+            tag = "$tagPrefix-album-$index", name = track.album.orEmpty(), artist = false,
+            enabled = !track.album.isNullOrBlank() || !track.albumId.isNullOrBlank(), selectionMode = selectionMode,
+        ) { vm.openTrackAlbum(track) }
+    }
+}
+
+@Composable
+private fun TrackNameLink(
+    tag: String, name: String, artist: Boolean, enabled: Boolean, selectionMode: Boolean, open: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    var menu by remember(name, selectionMode) { mutableStateOf(false) }
+    var activated by remember(name) { mutableStateOf(false) }
+    // A short tap in a scrolling list can emit press and release within a single frame.
+    LaunchedEffect(activated) {
+        if (activated) { delay(150); activated = false }
+    }
+    val label = stringResource(if (artist) R.string.open_artist else R.string.open_album)
+    val description = if (artist) stringResource(R.string.open_artist_named, name)
+        else listOf(label, name).filter { it.isNotBlank() }.joinToString(" · ")
+    val colors = MaterialTheme.colorScheme
+    val highlight = menu || activated
+    val tint = if (highlight) colors.onSurface else Muted
+    Box(Modifier.padding(end = 12.dp)) {
+        Row(Modifier.testTag(tag).heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+            .background(if (highlight) colors.onSurface.copy(alpha = .10f) else Color.Transparent)
+            .then(if (selectionMode) Modifier else Modifier.combinedClickable(
+                interactionSource = source, indication = ListFeedback(colors.onSurface),
+                enabled = enabled, role = Role.Button, hapticFeedbackEnabled = false,
+                onLongClickLabel = stringResource(R.string.track_actions_named, name),
+                onLongClick = tactile(TactileKind.DragStart) { menu = true },
+                onClick = tactile { activated = true; open() },
+            ))
+            .semantics { contentDescription = description }.padding(end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (enabled) Icon(if (artist) Icons.Default.Person else Icons.Default.Album, null,
+                Modifier.size(18.dp), tint = tint)
+            Text(name.ifBlank { "—" }, color = tint, style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(label) }, modifier = Modifier.testTag("$tag-view"),
+                leadingIcon = { Icon(if (artist) Icons.Default.Person else Icons.Default.Album, null) },
+                onClick = { menu = false; open() })
+            if (name.isNotBlank()) {
+                val copy = copyMusicText(name, R.string.track_copy_name)
+                DropdownMenuItem(text = { Text(stringResource(R.string.track_copy_name)) },
+                    modifier = Modifier.testTag("$tag-copy"),
+                    leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                    onClick = { copy(); menu = false })
+            }
+        }
     }
 }
 

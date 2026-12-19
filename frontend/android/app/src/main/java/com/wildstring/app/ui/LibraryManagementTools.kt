@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -366,20 +365,30 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
                 }
             }
         }
+        if (split) {
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Text(stringResource(R.string.metadata_basic), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.metadata_credits), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            }
+            // Share row height even when a credit wraps or a file override adds a restore control.
+            mainFields.entries.zip(creditFields.entries).forEach { (left, right) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Column(Modifier.weight(1f)) { field(left.key, left.value) }
+                    Column(Modifier.weight(1f)) { field(right.key, right.value) }
+                }
+            }
+        } else mainFields.forEach { (key, label) -> field(key, label) }
         EditorColumns(split, primary = {
-            mainFields.forEach { (key, label) -> field(key, label) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 numberFields.forEach { (key, label) ->
                     Column(Modifier.weight(1f)) { field(key, label) }
                 }
             }
         }, secondary = {
-            if (split) {
-                Text(stringResource(R.string.metadata_credits), style = MaterialTheme.typography.titleSmall)
-            } else {
+            if (!split) {
                 EditorDisclosure(R.string.metadata_more_fields, more) { more = !more }
+                if (more) creditFields.forEach { (key, label) -> field(key, label) }
             }
-            if (split || more) creditFields.forEach { (key, label) -> field(key, label) }
             if (state.account?.isOwner == true) {
                 OnlineMetadataMatcher(vm, track, record.number("version"), enabled = !action.busy) { updates, index ->
                     edits.putAll(updates)
@@ -411,9 +420,6 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track) {
     var text by remember(track.id) { mutableStateOf("") }
     var restore by remember(track.id) { mutableStateOf(false) }
     var timing by remember(track.id) { mutableStateOf(false) }
-    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
-    var times by remember { mutableStateOf<List<Long?>>(emptyList()) }
-    var cursor by remember { mutableIntStateOf(0) }
     suspend fun load() {
         val latest = vm.repository.api().objectGet(url)
         // Selecting online lyrics must not discard an in-progress manual edit or its timestamps.
@@ -424,9 +430,16 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track) {
     LaunchedEffect(track.id) { action.run { load() } }
 
     val dirty = restore || text != record?.text("text").orEmpty()
-    GuardEditor(dirty || (timing && times.any { it != null }))
+    if (timing) {
+        LyricTiming(vm, track, text, dirty, cancel = { timing = false }) {
+            text = it
+            timing = false
+        }
+        return
+    }
+    GuardEditor(dirty)
     EditorLayout(
-        action, saveLabel = R.string.lib_mgmt_save_lyrics.takeIf { tabIndex == 0 && !timing },
+        action, saveLabel = R.string.lib_mgmt_save_lyrics.takeIf { tabIndex == 0 },
         canSave = record != null && dirty,
         save = {
             val current = checkNotNull(record)
@@ -459,60 +472,33 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track) {
         }
 
         if (tabIndex == 0) {
-            if (!timing) {
-                OutlinedTextField(
-                    if (restore) current.text("observed_text") else text, { text = it; action.message = null },
-                    Modifier.fillMaxWidth().heightIn(min = 240.dp),
-                    label = { Text(stringResource(R.string.lib_mgmt_paste_lyrics_label)) },
-                    enabled = !action.busy && !restore,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({
-                        lines = text.lines().map { it.replace(Regex("\\[[^]]*]"), "").trim() }
-                        times = lines.map { null }
-                        cursor = 0
-                        timing = true
-                        action.message = null
-                    }, enabled = text.isNotBlank() && !action.busy && !restore) {
-                        Text(stringResource(R.string.lib_mgmt_start_timing))
-                    }
-                    TextButton({
-                        scope.launch {
-                            action.run {
-                                val preview = vm.repository.api().objectPost("$url/preview", obj("text" to if (restore) null else text))
-                                action.message = AppLanguage.string(R.string.lib_mgmt_preview_passed, preview.objects("lines").size)
-                            }
+            OutlinedTextField(
+                if (restore) current.text("observed_text") else text, { text = it; action.message = null },
+                Modifier.fillMaxWidth().heightIn(min = 240.dp),
+                label = { Text(stringResource(R.string.lib_mgmt_paste_lyrics_label)) },
+                enabled = !action.busy && !restore,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({
+                    timing = true
+                    action.message = null
+                }, enabled = text.isNotBlank() && !action.busy && !restore) {
+                    Text(stringResource(R.string.lib_mgmt_start_timing))
+                }
+                TextButton({
+                    scope.launch {
+                        action.run {
+                            val preview = vm.repository.api().objectPost("$url/preview", obj("text" to if (restore) null else text))
+                            action.message = AppLanguage.string(R.string.lib_mgmt_preview_passed, preview.objects("lines").size)
                         }
-                    }, enabled = !action.busy) { Text(stringResource(R.string.lib_mgmt_verify_preview)) }
-                }
-                if (hasCandidate || hasOverride) {
-                    RestoreFileValue(R.string.lib_mgmt_restore_file_lyrics, restore, !action.busy) {
-                        restore = it
-                        action.message = null
                     }
+                }, enabled = !action.busy) { Text(stringResource(R.string.lib_mgmt_verify_preview)) }
+            }
+            if (hasCandidate || hasOverride) {
+                RestoreFileValue(R.string.lib_mgmt_restore_file_lyrics, restore, !action.busy) {
+                    restore = it
+                    action.message = null
                 }
-            } else {
-                val state by vm.state.collectAsStateWithLifecycle()
-                val position by vm.position.collectAsStateWithLifecycle()
-                Text(stringResource(R.string.lib_mgmt_timing_hint), style = MaterialTheme.typography.bodySmall)
-                if (state.current?.id != track.id) Button({ vm.play(listOf(track)) }) { Text(stringResource(R.string.lib_mgmt_play_to_time)) }
-                else Row(verticalAlignment = Alignment.CenterVertically) { TextButton(vm::toggle) { Text(if (state.playing) stringResource(R.string.lib_mgmt_pause) else stringResource(R.string.lib_mgmt_play)) }; Text(formatTime(position), style = TextStyle(fontFeatureSettings = "tnum")); TextButton({ vm.seek(0) }) { Text(stringResource(R.string.lib_mgmt_seek_start)) } }
-                lines.forEachIndexed { index, line -> Row(Modifier.fillMaxWidth().clickable { cursor = index }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(cursor == index, { cursor = index }); Text((times.getOrNull(index)?.let(::formatTime) ?: stringResource(R.string.lib_mgmt_unmarked)) + "  " + line.ifBlank { stringResource(R.string.lib_mgmt_interlude) }, Modifier.weight(1f), color = if (cursor == index) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface, style = TextStyle(fontFeatureSettings = "tnum"))
-                } }
-                Button({
-                    if (cursor < lines.size) {
-                        val previous = times.take(cursor).filterNotNull().lastOrNull() ?: 0
-                        val next = times.drop(cursor + 1).filterNotNull().firstOrNull() ?: Long.MAX_VALUE
-                        if (position in previous..next) { times = times.toMutableList().apply { this[cursor] = position }; cursor = (cursor + 1).coerceAtMost(lines.size) }
-                        else action.message = AppLanguage.string(R.string.lib_mgmt_timing_order_error)
-                    }
-                }, enabled = state.current?.id == track.id && state.playing && !state.buffering && cursor < lines.size) { Text(stringResource(R.string.lib_mgmt_mark_next_line, cursor + 1, lines.size)) }
-                Row {
-                    TextButton({ val target = (cursor - 1).coerceAtLeast(0); times = times.toMutableList().apply { this[target] = null }; cursor = target }, enabled = times.any { it != null }) { Text(stringResource(R.string.lib_mgmt_undo_previous_line)) }
-                    TextButton({ timing = false }) { Text(stringResource(R.string.lib_mgmt_cancel_timing)) }
-                }
-                Button({ text = lines.mapIndexed { i, line -> val ms = times[i]!!; "[%02d:%02d.%03d]%s".format(ms / 60_000, ms / 1000 % 60, ms % 1000, line) }.joinToString("\n"); timing = false }, enabled = times.isNotEmpty() && times.all { it != null }) { Text(stringResource(R.string.lib_mgmt_generate_synced_lyrics)) }
             }
         } else {
             val eff = current.getAsJsonObject("effective")
@@ -547,7 +533,7 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track) {
                             restore = true
                             tabIndex = 0
                             action.message = null
-                        }, enabled = !action.busy && !timing) { Text(stringResource(R.string.lib_mgmt_restore_file_lyrics)) }
+                        }, enabled = !action.busy) { Text(stringResource(R.string.lib_mgmt_restore_file_lyrics)) }
                     }
                 }
             }

@@ -1,12 +1,31 @@
 package com.wildstring.app
 
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.TrackSelection
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class CatalogWindowTest {
     private fun page(offset: Int, total: Int = 1300) = CatalogPage(tracks =
         (offset until minOf(offset + 50, total)).map { Track("song-$it", "歌曲 $it", listOf("艺人"), "专辑", 180000) }, total = total)
+
+    @Test fun selectAllIsLocalAndExclusionsSurviveUnloadedPages() = runBlocking {
+        val small = page(0, 2)
+        val all = TrackSelection(all = true)
+        assertEquals(small.tracks, all.resolve(CatalogWindow(mapOf(0 to small)), 2) { error("No request needed") })
+        val large = page(0, 257)
+        val filtered = all.toggle(large.tracks[1])
+        assertEquals(256, filtered.count(257))
+        assertTrue(filtered.contains("song-200"))
+        assertFalse(filtered.contains("song-1"))
+        val tracks = filtered.resolve(CatalogWindow(mapOf(0 to large)), 257) {
+            (0..250 step 50).flatMap { page(it, 257).tracks }
+        }
+        assertEquals(256, tracks.size)
+        assertEquals("song-256", tracks.last().id)
+        assertFalse(tracks.any { it.id == "song-1" })
+    }
 
     @Test fun albumMetadataIsIndependentAndOmitsMissingSeparators() {
         val album = com.google.gson.Gson().fromJson(

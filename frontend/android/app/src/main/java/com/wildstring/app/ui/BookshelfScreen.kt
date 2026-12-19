@@ -460,10 +460,14 @@ internal fun BookshelfScreen(
     BackHandler(selectedId == null && !reading && seriesFilterKey != null) { seriesFilterKey = null }
 
     val book = selected
+    val directoryOwner = RequestOwner(repository.session.cacheScope())
+    val directory = remember(directoryOwner, book?.id, book?.ebookSummary, coverRev) {
+        book?.let { vm.bookDirectories.select(directoryOwner, it.id) }
+    }
     if (book != null && reading) {
         if (book.ebookSummary?.format == "pdf") {
             androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
-                PdfReader(vm, book, initialSpine) {
+                PdfReader(vm, book, checkNotNull(directory), initialSpine) {
                     reading = false
                     initialSpine = null
                     reload++
@@ -473,6 +477,7 @@ internal fun BookshelfScreen(
         }
         BookReading(
             vm = vm,
+            directory = checkNotNull(directory),
             book = book,
             images = coverLoader,
             initialSpine = initialSpine,
@@ -495,6 +500,7 @@ internal fun BookshelfScreen(
             if (book != null) {
                 key(book.id) {
                     BookDetailScreen(
+                        directory = checkNotNull(directory),
                         onAsk = onAsk,
                         vm = vm,
                         book = book,
@@ -1154,6 +1160,7 @@ private fun BookAlignment.label(reading: Boolean, source: BookCarrierProgress): 
 
 @Composable
 private fun BookDetailScreen(
+    directory: BookDirectory,
     onAsk: ((AssistantTopic) -> Unit)?,
     vm: MusicViewModel,
     book: BookSummary,
@@ -1182,7 +1189,9 @@ private fun BookDetailScreen(
     var audioChapters by remember(book.id) { mutableStateOf<List<BookAudioChapter>?>(null) }
     var audioListError by remember(book.id) { mutableStateOf(false) }
     var ebookError by remember(book.id) { mutableStateOf<Int?>(null) }
-    var ebookChapters by remember(book.id) { mutableStateOf<List<BookChapter>?>(null) }
+    var ebookChapters by remember(directory) {
+        mutableStateOf(directory.manifest?.chapters?.ebookContents())
+    }
     var chapterTab by rememberSaveable(book.id) {
         mutableStateOf(if (book.hasAudiobook) "audio" else "ebook")
     }
@@ -1193,7 +1202,7 @@ private fun BookDetailScreen(
     var confirmDelete by remember(book.id) { mutableStateOf(false) }
     var editingChapter by remember { mutableStateOf<BookAudioChapter?>(null) }
 
-    LaunchedEffect(book.id, book.hasAudiobook, book.hasEbook, chapterReload, coverRevision) {
+    LaunchedEffect(directory, book.hasAudiobook, book.hasEbook, chapterReload, coverRevision) {
         if (book.hasAudiobook) {
             audioListError = false
             try {
@@ -1209,10 +1218,12 @@ private fun BookDetailScreen(
         if (book.hasEbook && book.ebookSummary?.format != "pdf") {
             ebookError = null
             try {
-                ebookChapters = repository.api().bookManifest(book.id).chapters.ebookContents()
+                ebookChapters = directory.load { repository.api().bookManifest(book.id) }.chapters.ebookContents()
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Exception) {
+                directory.discard()
+                ebookChapters = null
                 ebookError = cause.readerMessage(R.string.books_contents_failed)
             }
         } else {
@@ -1481,7 +1492,7 @@ private fun BookDetailScreen(
             )
 
             if (outline) PdfContentsSheet(
-                repository, book.id, null, book.readingProgress?.spineIndex,
+                repository, directory, book.readingProgress?.spineIndex,
                 close = { outline = false }, select = { onRead(it) },
             )
             if (editing && (canEdit || canUpload)) {
@@ -1621,7 +1632,7 @@ private fun BookDetailScreen(
                                 )
                             }
                         } else if (inlinePdf) {
-                            PdfContents(repository, book.id, null, book.readingProgress?.spineIndex,
+                            PdfContents(repository, directory, book.readingProgress?.spineIndex,
                                 Modifier.fillMaxWidth().heightIn(max = (config.screenHeightDp * .62f).dp)
                                     .testTag("pdf-inline-contents"), select = { onRead(it) })
                         } else {
@@ -2777,6 +2788,7 @@ private enum class PanelMode { CONTENTS, NOTES, MARKS, ANNOTATIONS, SEARCH, RECA
 
 @Composable
 private fun BookReading(
+    directory: BookDirectory,
     vm: MusicViewModel,
     book: BookSummary,
     images: ImageLoader,
@@ -2967,6 +2979,7 @@ private fun BookReading(
         try {
             val data = try {
                 repository.api().bookManifest(book.id).also { next ->
+                    directory.accept(next)
                     if (owner != null) {
                         repository.database.books().replaceChapters(owner, book.id, next.cacheRows(owner, book.id, gson))
                     }
