@@ -1,3 +1,4 @@
+import { PdfReader } from './pdf-reader';
 import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
@@ -623,7 +624,7 @@ export function Bookshelf({
           if (!request.signal.aborted) setAudioError(true);
         });
     }
-    if (selected.has_ebook) {
+    if (selected.has_ebook && selected.ebook_summary?.format !== 'pdf') {
       void api<{ chapters: EbookChapter[] }>(`/books/${selected.id}/ebook/manifest`, {
         signal: request.signal,
       })
@@ -1508,11 +1509,12 @@ export function Bookshelf({
         )
       : undefined;
 
+  const isPdf = selected?.ebook_summary?.format === 'pdf';
   const showAudioChapters = Boolean(
-    selected?.has_audiobook && (!selected.has_ebook || chapterTab === 'audio'),
+    selected?.has_audiobook && (!selected.has_ebook || isPdf || chapterTab === 'audio'),
   );
   const readingVisits = useChapterVisits(
-    reading || showAudioChapters ? undefined : selected?.id,
+    reading || isPdf || showAudioChapters ? undefined : selected?.id,
     'reading',
   );
 
@@ -1537,23 +1539,35 @@ export function Bookshelf({
           duration={2600}
           toastOptions={{ className: 'feedback-toast' }}
         />
-        <BookReader
-          key={selected.id}
-          book={selected}
-          initialSpine={initialSpine}
-          renderAssistant={renderAssistant}
-          onClose={closeReader}
-          onProgressSaved={(progress) =>
-            updateProgress(selected.id, { reading_progress: progress })
-          }
-          listening={listening}
-          onToggleListen={() => {
-            if (!listening) audioSession.open(selected);
-            setListening(!listening);
-          }}
-          audioSession={audioSession}
-          canEdit={canEdit}
-        />
+        {selected.ebook_summary?.format === 'pdf' ? (
+          <PdfReader
+            key={selected.id}
+            book={selected}
+            initialSpine={initialSpine}
+            onClose={closeReader}
+            onProgressSaved={(progress) =>
+              updateProgress(selected.id, { reading_progress: progress })
+            }
+          />
+        ) : (
+          <BookReader
+            key={selected.id}
+            book={selected}
+            initialSpine={initialSpine}
+            renderAssistant={renderAssistant}
+            onClose={closeReader}
+            onProgressSaved={(progress) =>
+              updateProgress(selected.id, { reading_progress: progress })
+            }
+            listening={listening}
+            onToggleListen={() => {
+              if (!listening) audioSession.open(selected);
+              setListening(!listening);
+            }}
+            audioSession={audioSession}
+            canEdit={canEdit}
+          />
+        )}
       </dialog>
     );
   }
@@ -1562,10 +1576,12 @@ export function Bookshelf({
     ? otherMetadata.filter((field) => metadataText(selected, field))
     : [];
   const hasMoreMetadata =
-    secondaryMetadata.length || selected?.ebook_summary || selected?.audiobook_summary;
+    secondaryMetadata.length || (!isPdf && selected?.ebook_summary) || selected?.audiobook_summary;
   const selectedMeta = selected
     ? [
-        selected.has_ebook && t('bookshelf.ebook'),
+        isPdf
+          ? 'PDF · ' + t('pdf.pages', { count: selected.ebook_summary!.spine_count })
+          : selected.has_ebook && t('bookshelf.ebook'),
         selected.has_audiobook && t('bookshelf.audiobook'),
         progressLabel(t, selected.progress_status),
       ]
@@ -1599,6 +1615,7 @@ export function Bookshelf({
         }
       : savedListeningProgress;
   const canAlignAudio =
+    !isPdf &&
     selected?.has_ebook &&
     selected.has_audiobook &&
     readingProgress &&
@@ -1732,7 +1749,10 @@ export function Bookshelf({
       book.authors?.join(' / ') || t('bookshelf.unknownAuthor'),
       book.has_audiobook ? t('bookshelf.audiobook') : t('bookshelf.ebook'),
       ebook?.format.toUpperCase(),
-      ebook && t('bookshelf.chapterCount', { count: ebook.chapter_count }),
+      ebook &&
+        t(ebook.format === 'pdf' ? 'pdf.pages' : 'bookshelf.chapterCount', {
+          count: ebook.chapter_count,
+        }),
       audio && time(audio.total_duration_ms / 1000),
       book.narrators?.length &&
         t('bookshelf.credit', {
@@ -1787,7 +1807,7 @@ export function Bookshelf({
                   type="file"
                   tabIndex={-1}
                   aria-hidden="true"
-                  accept=".epub,.txt,application/epub+zip,text/plain"
+                  accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = '';
@@ -2061,7 +2081,7 @@ export function Bookshelf({
                         <dd>{metadataText(selected, field)}</dd>
                       </div>
                     ))}
-                    {selected.ebook_summary && (
+                    {selected.ebook_summary && !isPdf && (
                       <div>
                         <dt>{t('bookshelf.ebook')}</dt>
                         <dd>
@@ -2327,7 +2347,7 @@ export function Bookshelf({
                     type="file"
                     tabIndex={-1}
                     aria-hidden="true"
-                    accept=".epub,.txt,application/epub+zip,text/plain"
+                    accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
@@ -2449,10 +2469,10 @@ export function Bookshelf({
               }}
             />
           )}
-          {(selected.has_audiobook || selected.has_ebook) && (
+          {(selected.has_audiobook || (selected.has_ebook && !isPdf)) && (
             <section className="book-chapters-section">
               <div className="book-chapters-header">
-                {selected.has_ebook && selected.has_audiobook ? (
+                {!isPdf && selected.has_ebook && selected.has_audiobook ? (
                   <div
                     className="book-segmented"
                     role="tablist"

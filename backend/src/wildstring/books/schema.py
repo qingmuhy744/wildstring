@@ -20,6 +20,22 @@ ANNOTATION_INDEX = (
     "CREATE INDEX IF NOT EXISTS book_annotations_by_user_book ON book_annotations(user_id,book_id)"
 )
 
+EBOOKS = """CREATE TABLE IF NOT EXISTS book_ebooks (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL UNIQUE REFERENCES books(id) ON DELETE CASCADE,
+        format TEXT NOT NULL CHECK(format IN ('epub','txt','pdf')),
+        managed_path TEXT NOT NULL,
+        source_path TEXT,
+        link_mode TEXT NOT NULL DEFAULT 'copy' CHECK(link_mode IN ('copy','hardlink','managed_only')),
+        file_size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        encoding TEXT,
+        spine_count INTEGER NOT NULL DEFAULT 0,
+        total_chars INTEGER NOT NULL DEFAULT 0,
+        cache_key TEXT,
+        parsed_at REAL
+    )"""
+
 TABLES = (
     """CREATE TABLE IF NOT EXISTS book_libraries (
         id TEXT PRIMARY KEY,
@@ -105,21 +121,7 @@ TABLES = (
         UNIQUE(library_id,managed_dir)
     )""",
     """CREATE INDEX IF NOT EXISTS books_by_library_pair ON books(library_id,pair_key)""",
-    """CREATE TABLE IF NOT EXISTS book_ebooks (
-        id TEXT PRIMARY KEY,
-        book_id TEXT NOT NULL UNIQUE REFERENCES books(id) ON DELETE CASCADE,
-        format TEXT NOT NULL CHECK(format IN ('epub','txt')),
-        managed_path TEXT NOT NULL,
-        source_path TEXT,
-        link_mode TEXT NOT NULL DEFAULT 'copy' CHECK(link_mode IN ('copy','hardlink','managed_only')),
-        file_size INTEGER NOT NULL,
-        sha256 TEXT NOT NULL,
-        encoding TEXT,
-        spine_count INTEGER NOT NULL DEFAULT 0,
-        total_chars INTEGER NOT NULL DEFAULT 0,
-        cache_key TEXT,
-        parsed_at REAL
-    )""",
+    EBOOKS,
     """CREATE TABLE IF NOT EXISTS book_ebook_chapters (
         book_id TEXT NOT NULL REFERENCES book_ebooks(book_id) ON DELETE CASCADE,
         spine_index INTEGER NOT NULL,
@@ -378,3 +380,31 @@ INSERT OR IGNORE INTO book_listening_history
 PRAGMA user_version = 79;
 COMMIT;
 """
+
+
+def migrate_pdf(db):
+    # Rebuild only the parent table. Reusing book_id preserves all chapter references.
+    db.execute("PRAGMA foreign_keys=OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        definition = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name='book_ebooks'"
+        ).fetchone()[0]
+        if "'pdf'" not in definition:
+            db.execute(EBOOKS.replace("book_ebooks (", "book_ebooks_new ("))
+            db.execute("INSERT INTO book_ebooks_new SELECT * FROM book_ebooks")
+            db.execute("DROP TABLE book_ebooks")
+            db.execute("ALTER TABLE book_ebooks_new RENAME TO book_ebooks")
+        db.execute("""CREATE TABLE IF NOT EXISTS book_pdf_ink (
+            book_id TEXT NOT NULL REFERENCES book_ebooks(book_id) ON DELETE CASCADE ON UPDATE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sha256 TEXT NOT NULL, page INTEGER NOT NULL,
+            strokes_json TEXT NOT NULL, version INTEGER NOT NULL,
+            PRIMARY KEY(book_id,user_id,sha256,page)
+        )""")
+        db.execute("PRAGMA user_version=86")
+        db.commit()
+    finally:
+        if db.in_transaction:
+            db.rollback()
+        db.execute("PRAGMA foreign_keys=ON")

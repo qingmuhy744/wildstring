@@ -25,7 +25,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.books import recap, transcripts
+from wildstring.books import pdf, recap, transcripts
 from wildstring.books.access import VISIBLE, book_record, library_record
 from wildstring.books.batch import (
     BOOK_ACTION_SCOPES,
@@ -83,6 +83,7 @@ def router(database, settings, auth, transcoding, remote_storage=None):
     router = APIRouter()
     router.include_router(transcripts.router(database, auth))
     service = Books(database, settings)
+    router.include_router(pdf.router(database, auth, remote_storage))
     read = Annotated[dict, Depends(dependency(auth, "books:read"))]
     upload = Annotated[dict, Depends(dependency(auth, "books:upload_ebook"))]
     manage = Annotated[dict, Depends(dependency(auth, "books:manage_libraries"))]

@@ -313,6 +313,7 @@ internal fun BookshelfScreen(
                 val (name, body) = withContext(Dispatchers.IO) {
                     buildMultipartFromUri(uri, "file", "epub") { fileName ->
                         when (fileName.substringAfterLast('.').lowercase()) {
+                            "pdf" -> "application/pdf"
                             "epub" -> "application/epub+zip"
                             "txt" -> "text/plain"
                             else -> throw IllegalArgumentException("Unsupported ebook name")
@@ -335,7 +336,11 @@ internal fun BookshelfScreen(
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: HttpException) {
-                actionError = if (cause.code() in setOf(413, 422)) AppLanguage.string(R.string.books_upload_failed) else friendlyError(cause)
+                actionError = when {
+                    cause.code() == 422 && context.contentResolver.getType(uri) == "application/pdf" -> AppLanguage.string(R.string.pdf_invalid)
+                    cause.code() in setOf(413, 422) -> AppLanguage.string(R.string.books_upload_failed)
+                    else -> friendlyError(cause)
+                }
             } catch (cause: Exception) {
                 actionError = friendlyError(cause)
             } finally {
@@ -455,6 +460,16 @@ internal fun BookshelfScreen(
 
     val book = selected
     if (book != null && reading) {
+        if (book.ebookSummary?.format == "pdf") {
+            androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
+                PdfReader(repository, book, initialSpine) {
+                    reading = false
+                    initialSpine = null
+                    reload++
+                }
+            }
+            return
+        }
         BookReading(
             vm = vm,
             book = book,
@@ -509,7 +524,7 @@ internal fun BookshelfScreen(
                         },
                         onAttachEbook = {
                             attachTargetBookId = book.id
-                            selectEbook.launch(arrayOf("application/epub+zip", "text/plain"))
+                            selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
                         },
                         onOpenSeriesBook = { selectedId = it },
                         onRefreshBook = {
@@ -560,7 +575,7 @@ internal fun BookshelfScreen(
                             onClick = {
                                 actionError = null
                                 uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
-                                selectEbook.launch(arrayOf("application/epub+zip", "text/plain"))
+                                selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
                             },
                         ) {
                             Icon(Icons.Default.UploadFile, label.takeIf { phone }, Modifier.size(if (phone) 24.dp else 18.dp))
@@ -1184,7 +1199,7 @@ private fun BookDetailScreen(
         } else {
             audioChapters = emptyList()
         }
-        if (book.hasEbook) {
+        if (book.hasEbook && book.ebookSummary?.format != "pdf") {
             ebookError = null
             try {
                 ebookChapters = repository.api().bookManifest(book.id).chapters.ebookContents()
@@ -1206,14 +1221,15 @@ private fun BookDetailScreen(
     var offerAlignment by remember(book.id) { mutableStateOf(false) }
     val source = book.readingProgress
     val alignment = remember(book, displayedAudioChapters) {
-        if (book.hasEbook && source != null && source.canAlignTo(book.listeningProgress)) {
+        if (book.hasEbook && book.ebookSummary?.format != "pdf" && source != null && source.canAlignTo(book.listeningProgress)) {
             displayedAudioChapters?.alignListening(source)
         } else null
     }
     val statusLabel = progressStatusLabel(book.progressStatus)
     val authorsLine = book.authors.joinToString(" · ")
     val carrierLine = listOfNotNull(
-        stringResource(R.string.books_ebook).takeIf { book.hasEbook },
+        if (book.ebookSummary?.format == "pdf") stringResource(R.string.pdf_page_count, book.ebookSummary.chapterCount)
+        else stringResource(R.string.books_ebook).takeIf { book.hasEbook },
         stringResource(R.string.books_audiobook).takeIf { book.hasAudiobook },
         statusLabel,
     ).joinToString(" · ")
@@ -1489,8 +1505,9 @@ private fun BookDetailScreen(
         }
 
         val liveAudioPosition by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
-        if (book.hasAudiobook || book.hasEbook) {
-            val showAudio = book.hasAudiobook && (!book.hasEbook || chapterTab == "audio")
+        val textContents = book.hasEbook && book.ebookSummary?.format != "pdf"
+        if (book.hasAudiobook || textContents) {
+            val showAudio = book.hasAudiobook && (!textContents || chapterTab == "audio")
             val audioList = displayedAudioChapters
             val visits = if (managing) null else rememberChapterVisits(vm, book.id, showAudio)
             val savedAudio = book.listeningProgress
@@ -1511,7 +1528,7 @@ private fun BookDetailScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (book.hasEbook && book.hasAudiobook) {
+                    if (textContents && book.hasAudiobook) {
                         val audioCount = displayedAudioChapters?.size ?: 0
                         val ebookCount = ebookChapters?.size
                         Surface(
@@ -2230,7 +2247,8 @@ private fun bookSecondaryMetadataFields(book: BookSummary): List<Pair<Int, Strin
     book.isbn13?.takeIf { it.isNotBlank() }?.let { R.string.books_field_isbn13 to it },
     book.tags?.takeIf { it.isNotEmpty() }?.let { R.string.books_field_tags to it.joinToString(" · ") },
     book.ebookSummary?.let {
-        R.string.books_ebook to "${it.format.uppercase()} · ${stringResource(R.string.books_character_count, it.totalChars)}"
+        if (it.format == "pdf") null
+        else R.string.books_ebook to "${it.format.uppercase()} · ${stringResource(R.string.books_character_count, it.totalChars)}"
     },
     book.audiobookSummary?.let {
         R.string.books_audiobook to listOfNotNull(it.codecSummary?.uppercase(), formatTime(it.totalDurationMs)).joinToString(" · ")

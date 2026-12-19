@@ -210,7 +210,7 @@ class BookPlayerLayoutTest {
                 assertTrue(header.right < pane.left)
                 compose.onNodeWithTag("book-player-chapter-list").performTouchInput { swipeDown() }
                 compose.onNodeWithTag("book-player-cover").assertIsDisplayed()
-                assertTrue(header.width <= with(compose.density) { PlayerColumnMaxWidth.toPx() } + 1f)
+                assertTrue("Navigation stays at the safe left margin", header.left <= with(compose.density) { 24.dp.toPx() } + 1f)
                 compose.onNodeWithTag("book-player-chapters-open").assertDoesNotExist()
             } else {
                 compose.onNodeWithTag("book-player-chapters-open").assertIsDisplayed()

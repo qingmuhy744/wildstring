@@ -21,6 +21,8 @@ FULL = """读者允许讨论全书剧情。说明哪些内容来自编号原文�
 def chapter_data(root, ebook, index):
     if not 0 <= index < ebook["spine_count"]:
         raise HTTPException(404, "book_chapter_not_found")
+    if "format" in ebook.keys() and ebook["format"] == "pdf":
+        raise HTTPException(422, "book_text_unavailable")
     try:
         with open_source(root, Path(ebook["cache_key"]) / f"{index}.json") as stream:
             return json.load(stream)

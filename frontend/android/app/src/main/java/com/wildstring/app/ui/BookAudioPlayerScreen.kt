@@ -171,7 +171,7 @@ internal fun BookAudioPlayerScreen(
         ) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 val inlineTabs = !wide && maxWidth >= 344.dp && LocalDensity.current.fontScale <= 1f
-                Column(Modifier.widthIn(max = if (wide) PlayerColumnMaxWidth else 400.dp).fillMaxSize()) {
+                Column(Modifier.widthIn(max = if (wide) Dp.Infinity else 400.dp).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     PlayerColumnHeader(
                         modifier = Modifier.testTag("book-player-header")
                             .dismissPlayerSwipe(canDismiss, onDismiss, onDragOffset, thresholdTick),
@@ -208,7 +208,7 @@ internal fun BookAudioPlayerScreen(
                         },
                     )
                     if (!wide && !inlineTabs) BookTabs(false, tab, switchTab, Modifier.align(Alignment.CenterHorizontally))
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()
+                    BoxWithConstraints(Modifier.weight(1f).widthIn(max = if (wide) PlayerColumnMaxWidth else 400.dp).fillMaxWidth()
                         .playerTabSwipe(!wide, tab, lastTab, switchTab)
                         .then(if (reading) Modifier else Modifier.nestedScroll(dismissScroll))) {
                         val castHeight = if (bookState.casting) CastDevicePillMinHeight else 0.dp

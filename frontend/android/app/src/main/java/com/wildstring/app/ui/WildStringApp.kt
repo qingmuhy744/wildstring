@@ -2024,7 +2024,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     Modifier.weight(1f).fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth()) { header() }
+                    header()
                     BoxWithConstraints(
                         Modifier.weight(1f).widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().testTag("player-visual-stage-tablet")
                             .dismissPlayerSwipe(!lyrics && !queue, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)

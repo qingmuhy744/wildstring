@@ -24,6 +24,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -392,6 +393,87 @@ class BookshelfRealBackendTest {
                 vm.repository.session.invalidate()
                 vm.settings.appearance("system")
             }
+        }
+    }
+
+    @Test fun pdfStylusInkSurvivesPageChanges() {
+        val endpoint = InstrumentationRegistry.getArguments().getString("realBackend")
+        assumeTrue("Disposable synthetic realBackend is required", endpoint != null)
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val connecting = compose.runOnIdle {
+            vm.repository.session.invalidate()
+            vm.sharing.mode("off")
+            vm.connect(endpoint!!, "admin", "disposable-browser-test-password", true)
+        }
+        compose.waitUntil(20_000) { connecting.isCompleted }
+        val owner = RequestOwner(vm.repository.session.cacheScope())
+        val api = vm.repository.api()
+        val title = "Field notes " + System.currentTimeMillis()
+        val data = java.io.ByteArrayOutputStream()
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            for (i in 1..2) {
+                val sheet = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(420, 560, i).create())
+                val paint = android.graphics.Paint().apply { textSize = 25f }
+                sheet.canvas.drawText("Field notes   /   $i", 32f, 70f, paint)
+                paint.textSize = 14f
+                sheet.canvas.drawText("Latitude and longitude", 32f, 110f, paint)
+                pdf.finishPage(sheet)
+            }
+            pdf.writeTo(data)
+        } finally { pdf.close() }
+        val part = okhttp3.MultipartBody.Part.createFormData("file", "$title.pdf", data.toByteArray().toRequestBody())
+        val id = runBlocking { api.uploadEbook(file = part, owner = owner).get("id").asString }
+        try {
+            openBookshelf()
+            val entry = hasText(title, substring = true) and hasClickAction()
+            compose.waitUntil(15_000) { compose.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodes(entry).onFirst().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.books_read)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.books_read)).performClick()
+            fun surface(): SemanticsNodeInteraction {
+                compose.waitUntil(15_000) { compose.onAllNodesWithTag("pdf-surface").fetchSemanticsNodes().isNotEmpty() }
+                return compose.onNodeWithTag("pdf-surface")
+            }
+            val bounds = surface().fetchSemanticsNode().boundsInRoot
+            val pad = compose.activity.resources.configuration.smallestScreenWidthDp >= 600
+            val edition = runBlocking { api.bookManifest(id) }
+            val path = "api/v1/books/$id/ebook/pdf/${edition.sha256}/0/ink"
+            val instrument = InstrumentationRegistry.getInstrumentation()
+            fun draw(source: String) {
+                val x = bounds.center.x.toInt()
+                val y = bounds.center.y.toInt()
+                instrument.uiAutomation.executeShellCommand("input $source swipe ${x-60} $y ${x+60} $y 160").use {
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()
+                }
+                compose.waitForIdle()
+            }
+            draw("touchscreen")
+            assertTrue(runBlocking { api.pdfInk(path, owner).strokes.isEmpty() })
+            draw("stylus")
+            if (pad) {
+                compose.onNodeWithTag("pdf-marker").assertIsDisplayed()
+                compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
+                compose.onNodeWithText(uiString(R.string.pdf_undo)).performClick()
+                compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.isEmpty() } }
+                compose.onNodeWithText(uiString(R.string.pdf_redo)).performClick()
+                compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
+            } else {
+                compose.onNodeWithTag("pdf-marker").assertDoesNotExist()
+                assertTrue(runBlocking { api.pdfInk(path, owner).strokes.isEmpty() })
+            }
+            compose.onNodeWithText(uiString(R.string.pdf_next)).performClick()
+            surface()
+            compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
+            compose.onNodeWithText(uiString(R.string.pdf_previous)).performClick()
+            surface()
+            capture("pdf-page.png") { frame ->
+                // Wait for AndroidView to draw the white fixture, not just for the Compose node.
+                frame.getPixel(frame.width / 2, frame.height * 2 / 5) == android.graphics.Color.WHITE
+            }
+        } finally {
+            runBlocking { api.clearBookProgress(id, owner) }
+            compose.runOnIdle { vm.repository.session.invalidate() }
         }
     }
 

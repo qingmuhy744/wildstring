@@ -53,6 +53,7 @@ internal fun MusicInfoSheet(
     tag: String,
     close: () -> Unit,
     back: (() -> Unit)? = null,
+    headerAction: (@Composable () -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -74,6 +75,7 @@ internal fun MusicInfoSheet(
             }
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
+            headerAction?.invoke()
             IconButton(tactile(close)) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
         }
         // Short windows need the full height for scrolling, including the actions.

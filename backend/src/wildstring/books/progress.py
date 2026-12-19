@@ -109,6 +109,8 @@ def _epub_heading_only(cache_root, cache_key, spine_index):
 
 
 def heading_only(chapter, cache_root):
+    if chapter["format"] == "pdf":
+        return False
     if chapter["format"] == "txt":
         # The TXT parser always emits the level 1/2 heading as the first block.
         return chapter["level"] in (1, 2) and chapter["block_count"] == 1
@@ -288,15 +290,19 @@ def router(database, auth, settings=None, *, events):
                 if chapter is None or body.char_offset > chapter["char_count"]:
                     raise HTTPException(422, "book_anchor_invalid")
                 info = db.execute(
-                    "SELECT total_chars,spine_count,cache_key FROM book_ebooks WHERE book_id=?",
+                    "SELECT total_chars,spine_count,cache_key,format FROM book_ebooks WHERE book_id=?",
                     (book_id,),
                 ).fetchone()
-                exact = exact_chapter_chars(
-                    cache_root,
-                    info["cache_key"],
-                    chapter["spine_index"],
-                    body.block_index,
-                    body.char_offset,
+                exact = (
+                    0
+                    if info["format"] == "pdf"
+                    else exact_chapter_chars(
+                        cache_root,
+                        info["cache_key"],
+                        chapter["spine_index"],
+                        body.block_index,
+                        body.char_offset,
+                    )
                 )
                 if exact is not None:
                     in_chapter = min(chapter["char_count"], exact)
@@ -317,6 +323,8 @@ def router(database, auth, settings=None, *, events):
                     "overall_ratio": min(1.0, chars_before / max(1, info["total_chars"])),
                     "reading_mode": body.reading_mode,
                 }
+                if info["format"] == "pdf":
+                    fields["overall_ratio"] = (body.spine_index + 1) / info["spine_count"]
                 last_non_empty = last_readable(db, book_id, cache_root) if body.completed else None
                 if last_non_empty is not None:
                     at_end = body.spine_index > last_non_empty["spine_index"] or (

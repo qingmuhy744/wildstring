@@ -1,0 +1,21 @@
+<resources>
+    <string name="pdf_page_count">PDF · %1$d pages</string>
+    <string name="pdf_previous">Previous</string>
+    <string name="pdf_next">Next</string>
+    <string name="pdf_page">Page %1$d of %2$d</string>
+    <string name="pdf_pen">Pen</string>
+    <string name="pdf_marker">Marker</string>
+    <string name="pdf_eraser">Eraser</string>
+    <string name="pdf_undo">Undo</string>
+    <string name="pdf_redo">Redo</string>
+    <string name="pdf_saving">Saving…</string>
+    <string name="pdf_unsaved">Ink has not synced. Try again.</string>
+    <string name="pdf_conflict">This page changed on another device. Reloading will discard your unsaved strokes.</string>
+    <string name="pdf_discard">Discard changes</string>
+    <string name="pdf_failed">Page unavailable. Try again.</string>
+    <string name="pdf_page_number">Page</string>
+    <string name="pdf_go">Go</string>
+    <string name="pdf_reset">Reset zoom</string>
+    <string name="pdf_full">Page full. Erase a few strokes first.</string>
+    <string name="pdf_invalid">Cannot open this file. Choose a valid, unencrypted PDF.</string>
+</resources>

@@ -98,7 +98,11 @@ internal fun TrackInfoSheet(
     val hasDetails = track.format.isNotBlank() || release.isNotEmpty() || track.label.isNotBlank() || track.description.isNotBlank() ||
         track.tags.isNotEmpty() || track.genres.isNotEmpty() || credits.isNotEmpty() || artist != track.artist
 
-    MusicInfoSheet(R.string.track_info, "track-info", onDismiss, footer = {
+    MusicInfoSheet(R.string.track_info, "track-info", onDismiss, headerAction = {
+        IconButton(tactile { follow(onMore) }, Modifier.testTag("track-info-more")) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.info_song_more))
+        }
+    }, footer = {
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         val downloads by vm.repository.downloads.entries.collectAsStateWithLifecycle()
         val offline = downloads.firstOrNull { it.track.id == track.id }?.state
@@ -116,13 +120,6 @@ internal fun TrackInfoSheet(
             val download = songDownloadStatus(offline)
             InfoAction(if (download.enabled) R.string.info_download else download.label, download.icon,
                 enabled = track.isAvailable && download.enabled) { vm.download(listOf(track)) }
-        }
-        TextButton(onClick = { follow(onMore) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("track-info-more")) {
-            Icon(Icons.Default.MoreVert, null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.info_song_more))
-            Spacer(Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
         }
     }) {
         Row(Modifier.fillMaxWidth().testTag("music-sheet-header"), verticalAlignment = Alignment.CenterVertically) {

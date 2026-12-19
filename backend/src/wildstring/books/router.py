@@ -41,7 +41,7 @@ BOOK_FIELDS = (
                             'chapter_count',a.chapter_count,'codec_summary',a.codec_summary)
         FROM book_audiobooks a WHERE a.book_id=b.id) AS audiobook_summary"""
 )
-BOOK_MEDIA_SUFFIXES = {".epub", ".txt", ".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus"}
+BOOK_MEDIA_SUFFIXES = {".epub", ".txt", ".pdf", ".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus"}
 
 
 def public_book(row):

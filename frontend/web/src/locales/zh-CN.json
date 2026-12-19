@@ -1,4 +1,16 @@
 {
+  "pdf": {
+    "less": "缩小",
+    "fit": "恢复页宽",
+    "more": "放大",
+    "prev": "上一页",
+    "next": "下一页",
+    "choose": "跳到页码",
+    "page": "第 {{number}} 页",
+    "pages": "共 {{count}} 页",
+    "loading": "正在加载页面…",
+    "failed": "页面或批注加载失败，请重试。"
+  },
   "podcastPeople": {
     "directory": "节目人物",
     "people": "人物",
@@ -1538,7 +1550,8 @@
     "rebind_selection_required": "请选择一首曲目和一个来源文件。",
     "rebind_source_in_use": "这个来源文件已绑定到本库的另一首曲目。请选择其他文件。",
     "audio_upload_forbidden": "请通过书库来源目录导入有声书。",
-    "unsupported_ebook_format": "请选择 EPUB 或 TXT 电子书。",
+    "ebook_invalid": "无法读取电子书，请检查文件是否完整。PDF 请使用无需密码的版本。",
+    "unsupported_ebook_format": "请选择 EPUB、TXT 或 PDF 电子书。",
     "book_progress_conflict": "另一台设备更新了进度，请重新打开书籍以继续。",
     "insufficient_storage": "请释放托管卷空间后再迁移。",
     "account_session_changed": "账号已在其他页面变化，请重新登录。",

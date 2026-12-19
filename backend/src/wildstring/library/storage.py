@@ -368,7 +368,7 @@ class LibraryStorage:
     @property
     def media_suffixes(self):
         return (
-            {".epub", ".txt", ".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus"}
+            {".epub", ".txt", ".pdf", ".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus"}
             if self.book
             else {
                 ".mp3",

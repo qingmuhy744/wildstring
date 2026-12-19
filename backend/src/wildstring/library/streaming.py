@@ -25,6 +25,7 @@ MEDIA_TYPES = {
     "ogg": "audio/ogg",
     "opus": "audio/ogg",
     "epub": "application/epub+zip",
+    "pdf": "application/pdf",
     "txt": "text/plain",
 }
 
