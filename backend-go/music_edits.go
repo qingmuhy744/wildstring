@@ -291,7 +291,7 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 		albumID = importID(library, normalize(album), normalize(albumArtist))
 	}
 	merged["album_id"] = albumID
-	merged["album_sort_key"] = normalize(album)
+	merged["album_sort_key"] = browseSortKey(album)
 	merged["title_source"] = obs["title_source"]
 	if _, ok := over["title"]; ok {
 		merged["title_source"] = "user"
@@ -301,7 +301,7 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 		terms = append(terms, names(field)...)
 	}
 	search := normalize(strings.Join(terms, " "))
-	_, err = tx.Exec(ctx, `UPDATE tracks SET metadata=$2,sort_key=$3,search_text=$4 WHERE id=$1`, id, merged, normalize(title), search)
+	_, err = tx.Exec(ctx, `UPDATE tracks SET metadata=$2,sort_key=$3,search_text=$4 WHERE id=$1`, id, merged, browseSortKey(title), search)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 		}
 		for _, name := range names(field) {
 			artistID := importID("artist", normalize(name))
-			if _, err = tx.Exec(ctx, "INSERT INTO artists(id,name,sort_key,search_text) VALUES($1,$2,$3,$3) ON CONFLICT DO NOTHING", artistID, name, normalize(name)); err != nil {
+			if _, err = tx.Exec(ctx, "INSERT INTO artists(id,name,sort_key,search_text) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", artistID, name, browseSortKey(name), normalize(name)); err != nil {
 				return nil, err
 			}
 			if _, err = tx.Exec(ctx, "INSERT INTO track_artists(track_id,artist_id,role) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id, artistID, role); err != nil {

@@ -109,3 +109,47 @@ CREATE TABLE IF NOT EXISTS podcast_queue_prefs (
     user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
     preferences jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS migration_commits (
+    job_id text PRIMARY KEY,
+    kind text NOT NULL,
+    committed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS track_edit_history (
+    id text PRIMARY KEY,
+    track_id text NOT NULL,
+    library_id text NOT NULL,
+    actor_id text NOT NULL,
+    action text NOT NULL,
+    before_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    after_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS track_edit_history_track_idx ON track_edit_history(track_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS album_edit_history (
+    id text PRIMARY KEY,
+    album_id text NOT NULL,
+    library_id text NOT NULL,
+    actor_id text NOT NULL,
+    action text NOT NULL,
+    before_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    after_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    cover_data bytea,
+    cover_media_type text,
+    note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS album_edit_history_album_idx ON album_edit_history(album_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS lyrics_alignment_jobs (
+    id text PRIMARY KEY,
+    track_id text NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    actor_id text NOT NULL,
+    status text NOT NULL DEFAULT 'queued',
+    model text NOT NULL DEFAULT 'native-heuristic',
+    source_text text NOT NULL DEFAULT '',
+    result jsonb NOT NULL DEFAULT '{}'::jsonb,
+    error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS lyrics_alignment_jobs_track_idx ON lyrics_alignment_jobs(track_id, created_at DESC);

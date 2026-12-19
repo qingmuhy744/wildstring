@@ -404,13 +404,28 @@ func (s *server) performBookMigration(r *http.Request, library, job, oldRoot, ne
 		}
 		item.published = true
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE book_libraries SET managed_root=$2,storage_mode=$3,version=version+1 WHERE id=$1 AND version=$4`, library, newRoot, targetMode, version)
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		rollback()
+		return err
+	}
+	result, err := tx.Exec(r.Context(), `UPDATE book_libraries SET managed_root=$2,storage_mode=$3,version=version+1 WHERE id=$1 AND version=$4`, library, newRoot, targetMode, version)
 	if err != nil || result.RowsAffected() != 1 {
+		_ = tx.Rollback(r.Context())
 		rollback()
 		if err != nil {
 			return err
 		}
 		return failure(409, "library_version_conflict")
+	}
+	if _, err := tx.Exec(r.Context(), `INSERT INTO migration_commits(job_id,kind) VALUES($1,'book') ON CONFLICT(job_id) DO NOTHING`, job); err != nil {
+		_ = tx.Rollback(r.Context())
+		rollback()
+		return err
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		rollback()
+		return err
 	}
 	if !sameRoot {
 		for _, item := range files {
@@ -464,13 +479,14 @@ func (s *server) recoverBookMigrations(ctx context.Context) error {
 		}
 		var root, mode string
 		var version int
-		err = s.db.QueryRow(ctx, `SELECT managed_root,storage_mode,version FROM book_libraries WHERE id=$1`, job.library).Scan(&root, &mode, &version)
+		var guardCommitted bool
+		err = s.db.QueryRow(ctx, `SELECT l.managed_root,l.storage_mode,l.version,EXISTS(SELECT 1 FROM migration_commits mc WHERE mc.job_id=$2 AND mc.kind='book') FROM book_libraries l WHERE l.id=$1`, job.library, job.id).Scan(&root, &mode, &version, &guardCommitted)
 		if err != nil {
 			closeTarget()
 			closeOld()
 			return err
 		}
-		committed := root == job.recovery.NewRoot && mode == job.recovery.TargetMode && version == job.recovery.Version+1
+		committed := guardCommitted || (root == job.recovery.NewRoot && mode == job.recovery.TargetMode && version >= job.recovery.Version+1)
 		for i := len(job.recovery.Files) - 1; i >= 0; i-- {
 			file := job.recovery.Files[i]
 			if committed {

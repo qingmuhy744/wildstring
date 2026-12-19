@@ -8,15 +8,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	xdraw "golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 type sourceType struct {
@@ -295,6 +303,105 @@ func (s *server) lyrics(w http.ResponseWriter, r *http.Request, u user) error {
 	return nil
 }
 
+const maxCoverMemCacheEntries = 256
+
+type coverMemCache struct {
+	mu      sync.RWMutex
+	entries map[string][]byte
+	order   []string
+}
+
+var globalCoverCache = &coverMemCache{entries: make(map[string][]byte)}
+
+func (c *coverMemCache) get(key string) ([]byte, bool) {
+	c.mu.RLock()
+	data, ok := c.entries[key]
+	c.mu.RUnlock()
+	return data, ok
+}
+
+func (c *coverMemCache) set(key string, data []byte) {
+	if len(data) > 2<<20 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; exists {
+		c.entries[key] = data
+		return
+	}
+	if len(c.order) >= maxCoverMemCacheEntries {
+		evict := c.order[0]
+		c.order = c.order[1:]
+		delete(c.entries, evict)
+	}
+	c.entries[key] = data
+	c.order = append(c.order, key)
+}
+
+// resizeCoverPureGo decodes JPEG/PNG/WebP and resizes with CatmullRom in pure Go.
+func resizeCoverPureGo(original []byte, maxDim int) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(original))
+	if err != nil {
+		return nil, err
+	}
+	bounds := img.Bounds()
+	srcW, srcH := bounds.Dx(), bounds.Dy()
+	if srcW <= 0 || srcH <= 0 {
+		return nil, errors.New("invalid image dimensions")
+	}
+	dstW, dstH := srcW, srcH
+	if srcW > maxDim || srcH > maxDim {
+		if srcW >= srcH {
+			dstW = maxDim
+			dstH = max(1, (srcH*maxDim+srcW/2)/srcW)
+		} else {
+			dstH = maxDim
+			dstW = max(1, (srcW*maxDim+srcH/2)/srcH)
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, bounds, xdraw.Over, nil)
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 85}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func coverSourceValue(metadata json.RawMessage, coverPath string) string {
+	var meta struct {
+		CoverSource string `json:"cover_source"`
+	}
+	if json.Unmarshal(metadata, &meta) == nil && meta.CoverSource != "" {
+		return meta.CoverSource
+	}
+	switch {
+	case strings.HasPrefix(coverPath, "provider-covers/") || strings.Contains(coverPath, "override"):
+		return "override"
+	case strings.Contains(coverPath, "sidecar") || strings.Contains(coverPath, "folder.") || strings.Contains(coverPath, "cover."):
+		return "sidecar"
+	default:
+		return "embedded"
+	}
+}
+
+func coverETagMatch(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" {
+		return false
+	}
+	if strings.TrimSpace(ifNoneMatch) == "*" {
+		return true
+	}
+	for _, candidate := range strings.Split(ifNoneMatch, ",") {
+		c := strings.TrimSpace(candidate)
+		if c == etag || strings.TrimPrefix(c, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 	t, err := findTrack(r.Context(), s.db, []any{u.ID, u.Profile, ""}, r.PathValue("track"))
 	if err != nil {
@@ -335,30 +442,57 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
 		return failure(404, "cover_not_found")
 	}
-	original, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
-	if err != nil || !validMusicCover(original) {
-		return failure(404, "cover_not_found")
+
+	sourceHash := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%d", *t.CoverPath, info.Size(), info.ModTime().UnixNano(), size)))
+	cacheKey := hex.EncodeToString(sourceHash[:16])
+
+	data, ok := globalCoverCache.get(cacheKey)
+	if !ok && s.media != nil {
+		diskPath := filepath.Join(s.media.Name(), "cache", "covers", cacheKey+".jpg")
+		if cached, readErr := os.ReadFile(diskPath); readErr == nil && len(cached) > 0 && len(cached) <= 8<<20 {
+			data = cached
+			ok = true
+			globalCoverCache.set(cacheKey, data)
+		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease", size, size)
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", filter, "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1")
-	cmd.Stdin = bytes.NewReader(original)
-	data, err := cmd.Output()
-	if err != nil || len(data) == 0 || len(data) > 8<<20 {
-		return failure(404, "cover_not_found")
+	if !ok {
+		original, readErr := io.ReadAll(io.LimitReader(f, (8<<20)+1))
+		if readErr != nil || !validMusicCover(original) {
+			return failure(404, "cover_not_found")
+		}
+		data, err = resizeCoverPureGo(original, size)
+		if err != nil || len(data) == 0 || len(data) > 8<<20 {
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease", size, size)
+			cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", filter, "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1")
+			cmd.Stdin = bytes.NewReader(original)
+			data, err = cmd.Output()
+			if err != nil || len(data) == 0 || len(data) > 8<<20 {
+				return failure(404, "cover_not_found")
+			}
+		}
+		globalCoverCache.set(cacheKey, data)
+		if s.media != nil {
+			cacheDir := filepath.Join(s.media.Name(), "cache", "covers")
+			if os.MkdirAll(cacheDir, 0700) == nil {
+				_ = os.WriteFile(filepath.Join(cacheDir, cacheKey+".jpg"), data, 0600)
+			}
+		}
 	}
+
 	digest := sha256.Sum256(data)
+	etag := `"` + hex.EncodeToString(digest[:]) + `"`
+	coverSource := coverSourceValue(t.Metadata, *t.CoverPath)
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("ETag", `"`+hex.EncodeToString(digest[:])+`"`)
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("Vary", "Cookie, Authorization, X-Wildstring-Library")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	var meta struct {
-		CoverSource string `json:"cover_source"`
-	}
-	if json.Unmarshal(t.Metadata, &meta) == nil && meta.CoverSource != "" {
-		w.Header().Set("X-Wildstring-Cover-Source", meta.CoverSource)
+	w.Header().Set("X-Wildstring-Cover-Source", coverSource)
+	if coverETagMatch(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return nil
 	}
 	http.ServeContent(w, r, "cover.jpg", info.ModTime(), bytes.NewReader(data))
 	return nil

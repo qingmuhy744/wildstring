@@ -1,0 +1,37 @@
+ARG GO_IMAGE=golang:1.27.5-bookworm
+ARG NODE_IMAGE=node:22-bookworm-slim
+
+FROM ${GO_IMAGE} AS service
+WORKDIR /src
+COPY backend-go/go.mod backend-go/go.sum ./
+RUN go mod download
+COPY backend-go/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/wildstring-go .
+
+FROM ${NODE_IMAGE} AS web
+WORKDIR /web
+COPY frontend/web/package.json frontend/web/package-lock.json ./
+RUN npm ci
+COPY frontend/web/ ./
+RUN npm run build
+
+FROM debian:bookworm-slim AS runtime
+ENV WILDSTRING_ENVIRONMENT=production \
+    WILDSTRING_GO_ADDR=0.0.0.0:8000 \
+    WILDSTRING_DATA_DIR=/data \
+    WILDSTRING_GO_MEDIA_DIR=/data/media \
+    WILDSTRING_WEB_DIR=/app/web
+WORKDIR /app
+RUN apt-get update --error-on=any \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg libchromaprint-tools poppler-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 wildstring \
+    && useradd --uid 10001 --gid wildstring --no-create-home wildstring \
+    && install -d -m 0700 -o wildstring -g wildstring /data /data/media /data/tmp
+COPY --from=service /out/wildstring-go /usr/local/bin/wildstring-go
+COPY --from=web /web/dist /app/web
+USER 10001:10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=6s --start-period=10s --retries=3 \
+    CMD ["/usr/local/bin/wildstring-go", "healthcheck", "--url", "http://127.0.0.1:8000/health/ready"]
+ENTRYPOINT ["wildstring-go"]

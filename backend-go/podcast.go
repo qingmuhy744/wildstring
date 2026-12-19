@@ -174,6 +174,19 @@ func (s *server) podcastSection(w http.ResponseWriter, r *http.Request, u user) 
 	if r.PathValue("section") == "storage" {
 		return s.podcastStorage(w, r, u)
 	}
+	if r.PathValue("section") == "people" {
+		r.SetPathValue("podcast_id", r.PathValue("show"))
+		return s.listPodcastPeople(w, r, u)
+	}
+	if r.PathValue("section") == "episode-selection" {
+		return s.podcastEpisodeSelection(w, r, u)
+	}
+	if r.PathValue("section") == "episodes" {
+		return s.podcastEpisodesList(w, r, u)
+	}
+	if r.PathValue("section") == "playback" {
+		return s.podcastPlaybackSummary(w, r, u)
+	}
 	return failure(404, "route_not_found")
 }
 

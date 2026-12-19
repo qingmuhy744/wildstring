@@ -34,11 +34,11 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 		number, frequency                                                                   int
 	}
 	fixtures := []fixture{
-		{"demo-01", "demo-public", "晨间电台", "demo-lin", "林声", "城市采样", "demo-city", "chen jian dian tai", "lin sheng", "cheng shi cai yang", 1, 220},
-		{"demo-02", "demo-public", "雨中漫步", "demo-lin", "林声", "城市采样", "demo-city", "yu zhong man bu", "lin sheng", "cheng shi cai yang", 2, 262},
-		{"demo-03", "demo-public", "Blue Hour", "demo-river", "River Ensemble", "Night Windows", "demo-night", "blue hour", "river ensemble", "night windows", 1, 294},
-		{"demo-04", "demo-public", "Window Lights", "demo-river", "River Ensemble", "Night Windows", "demo-night", "window lights", "river ensemble", "night windows", 2, 330},
-		{"demo-05", "demo-private", "After Midnight", "demo-river", "River Ensemble", "Owner Sessions", "demo-owner", "after midnight", "river ensemble", "owner sessions", 1, 392},
+		{"demo-01", "demo-public", "晨间电台", "demo-lin", "林声", "城市采样", "demo-city", browseSortKey("晨间电台"), browseSortKey("林声"), browseSortKey("城市采样"), 1, 220},
+		{"demo-02", "demo-public", "雨中漫步", "demo-lin", "林声", "城市采样", "demo-city", browseSortKey("雨中漫步"), browseSortKey("林声"), browseSortKey("城市采样"), 2, 262},
+		{"demo-03", "demo-public", "Blue Hour", "demo-river", "River Ensemble", "Night Windows", "demo-night", browseSortKey("Blue Hour"), browseSortKey("River Ensemble"), browseSortKey("Night Windows"), 1, 294},
+		{"demo-04", "demo-public", "Window Lights", "demo-river", "River Ensemble", "Night Windows", "demo-night", browseSortKey("Window Lights"), browseSortKey("River Ensemble"), browseSortKey("Night Windows"), 2, 330},
+		{"demo-05", "demo-private", "After Midnight", "demo-river", "River Ensemble", "Owner Sessions", "demo-owner", browseSortKey("After Midnight"), browseSortKey("River Ensemble"), browseSortKey("Owner Sessions"), 1, 392},
 	}
 	for _, track := range fixtures {
 		path := filepath.Join(media, track.id+".mp3")

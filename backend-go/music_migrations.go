@@ -244,7 +244,7 @@ func (s *server) startMusicMigration(w http.ResponseWriter, r *http.Request, lib
 	for _, f := range files {
 		state["total_bytes"] = state["total_bytes"].(int64) + f.size
 	}
-	reservation := "migration-" + job
+	reservation := "migration-" + job + "-" + fmt.Sprintf("%x", time.Now().UnixNano())
 	_, err = s.db.Exec(ctx, `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,status,started_at) SELECT $1,$2,id,'migration',false,'running',now() FROM users WHERE profile='owner' AND enabled ORDER BY id LIMIT 1`, reservation, library)
 	if err != nil {
 		return failure(409, "library_task_busy")
@@ -575,6 +575,9 @@ func (s *server) performMusicMigration(ctx context.Context, library, job, oldRoo
 		}
 	}
 	if err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO migration_commits(job_id,kind) VALUES($1,'music') ON CONFLICT(job_id) DO NOTHING`, job)
+	}
+	if err == nil {
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
@@ -636,13 +639,14 @@ func (s *server) recoverMusicMigrations(ctx context.Context) error {
 		}
 		var root, mode string
 		var version int
-		err = s.db.QueryRow(ctx, `SELECT coalesce(st.managed_root,''),coalesce(st.mode,'copy'),l.version FROM libraries l LEFT JOIN music_library_storage st ON st.library_id=l.id WHERE l.id=$1`, job.library).Scan(&root, &mode, &version)
+		var guardCommitted bool
+		err = s.db.QueryRow(ctx, `SELECT coalesce(st.managed_root,''),coalesce(st.mode,'copy'),l.version,EXISTS(SELECT 1 FROM migration_commits mc WHERE mc.job_id=$2 AND mc.kind='music') FROM libraries l LEFT JOIN music_library_storage st ON st.library_id=l.id WHERE l.id=$1`, job.library, job.id).Scan(&root, &mode, &version, &guardCommitted)
 		if err != nil {
 			closeTarget()
 			closeOld()
 			return err
 		}
-		committed := root == job.recovery.NewRoot && mode == job.recovery.TargetMode && version == job.recovery.Version+1
+		committed := guardCommitted || (root == job.recovery.NewRoot && mode == job.recovery.TargetMode && version >= job.recovery.Version+1)
 		for i := len(job.recovery.Files) - 1; i >= 0; i-- {
 			f := job.recovery.Files[i]
 			if committed {

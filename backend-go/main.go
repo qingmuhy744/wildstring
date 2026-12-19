@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -39,7 +40,8 @@ var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema 
 	agentSchema + agentMCPSchema + agentOAuthSchema + agentModelSchema + agentDraftSchema + agentRunSchema +
 	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
 	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
-	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema
+	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema +
+	mainParitySchema
 
 type server struct {
 	db                *pgxpool.Pool
@@ -61,14 +63,75 @@ func environment(name, fallback string) string {
 	return fallback
 }
 
+func runHealthcheck(args []string) error {
+	target := "http://127.0.0.1:8000/health/ready"
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--url" && i+1 < len(args) {
+			target = args[i+1]
+			i++
+		} else if strings.HasPrefix(args[i], "--url=") {
+			target = strings.TrimPrefix(args[i], "--url=")
+		} else {
+			return fmt.Errorf("unknown healthcheck argument: %s", args[i])
+		}
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(target)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck returned status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func resolveListenAddr() string {
+	if addr := os.Getenv("WILDSTRING_GO_ADDR"); addr != "" {
+		return addr
+	}
+	host := os.Getenv("WILDSTRING_HOST")
+	port := os.Getenv("WILDSTRING_PORT")
+	if host != "" || port != "" {
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		if port == "" {
+			port = "8000"
+		}
+		return host + ":" + port
+	}
+	return "127.0.0.1:18791"
+}
+
 func run() error {
+	if len(os.Args) >= 2 && os.Args[1] == "healthcheck" {
+		return runHealthcheck(os.Args[2:])
+	}
+	dataDir := os.Getenv("WILDSTRING_DATA_DIR")
+	if dataDir != "" {
+		tmpDir := filepath.Join(dataDir, "tmp")
+		if err := os.MkdirAll(tmpDir, 0700); err == nil {
+			_ = os.Setenv("TMPDIR", tmpDir)
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	dsn := os.Getenv("WILDSTRING_POSTGRES_DSN")
 	if dsn == "" && os.Getenv("PGHOST") == "" {
 		return errors.New("configure PostgreSQL with WILDSTRING_POSTGRES_DSN or PGHOST")
 	}
-	db, err := pgxpool.New(ctx, dsn)
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return errors.New("invalid PostgreSQL connection configuration")
+	}
+	poolCfg.MaxConns = 24
+	poolCfg.MinConns = 4
+	if serverTimingEnabled() {
+		poolCfg.ConnConfig.Tracer = timingQueryTracer{}
+	}
+	db, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return errors.New("invalid PostgreSQL connection configuration")
 	}
@@ -78,7 +141,14 @@ func run() error {
 	if _, err := db.Exec(setup, applicationSchema); err != nil {
 		return fmt.Errorf("initialize PostgreSQL: %w", err)
 	}
-	mediaDir := environment("WILDSTRING_GO_MEDIA_DIR", "media")
+	if err := runMigrations(setup, db); err != nil {
+		return fmt.Errorf("run schema migrations: %w", err)
+	}
+	defaultMedia := "media"
+	if dataDir != "" {
+		defaultMedia = filepath.Join(dataDir, "media")
+	}
+	mediaDir := environment("WILDSTRING_GO_MEDIA_DIR", defaultMedia)
 	if len(os.Args) == 2 && os.Args[1] == "seed-preview" {
 		return seedPreview(setup, db, mediaDir)
 	}
@@ -86,7 +156,7 @@ func run() error {
 		return importMusic(ctx, db, mediaDir, os.Args[2], os.Args[3])
 	}
 	if len(os.Args) != 1 {
-		return errors.New("usage: wildstring-go [seed-preview | import-music LIBRARY SOURCE]")
+		return errors.New("usage: wildstring-go [healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE]")
 	}
 	if err := os.MkdirAll(mediaDir, 0700); err != nil {
 		return err
@@ -133,7 +203,7 @@ func run() error {
 		}
 	}
 	httpServer := &http.Server{
-		Addr:    environment("WILDSTRING_GO_ADDR", "127.0.0.1:18791"),
+		Addr:    resolveListenAddr(),
 		Handler: s.handler(webDir), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 75 * time.Second,
 	}
 	go func() {
@@ -142,22 +212,34 @@ func run() error {
 		defer done()
 		_ = httpServer.Shutdown(shutdown)
 	}()
-	go s.runPodcastJobs(ctx)
-	go s.runPodcastRefresh(ctx)
-	go s.processPodcastCleanup(ctx)
-	go s.runPodcastBackfill(ctx)
-	go s.runPluginLyricJobs(ctx)
-	go s.runMusicJobs(ctx)
-	go s.runBookWatches(ctx)
-	go s.runProviders(ctx)
-	go s.runLyricScans(ctx)
-	go s.runAgentScheduler(ctx)
-	go s.runAgentDeliveries(ctx)
-	go s.runAssistantRetention(ctx)
-	log.Printf("WildString Go preview listening on %s", httpServer.Addr)
+	var wg sync.WaitGroup
+	startWorker := func(fn func(context.Context)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn(ctx)
+		}()
+	}
+	startWorker(s.runPodcastJobs)
+	startWorker(s.runPodcastRefresh)
+	startWorker(s.processPodcastCleanup)
+	startWorker(s.runPodcastBackfill)
+	startWorker(s.runPluginLyricJobs)
+	startWorker(s.runMusicJobs)
+	startWorker(s.runBookWatches)
+	startWorker(s.runProviders)
+	startWorker(s.runLyricScans)
+	startWorker(s.runAgentScheduler)
+	startWorker(s.runAgentDeliveries)
+	startWorker(s.runAssistantRetention)
+	log.Printf("WildString Go server listening on %s", httpServer.Addr)
 	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		stop()
+		wg.Wait()
 		return err
 	}
+	stop()
+	wg.Wait()
 	return nil
 }
 
@@ -209,6 +291,7 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/tracks", s.protected(s.tracks))
 	mux.HandleFunc("GET /api/v1/tracks/{track}", s.protected(s.track))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/stream", s.protected(s.stream))
+	mux.HandleFunc("HEAD /api/v1/tracks/{track}/stream", s.protected(s.stream))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/playback", s.protected(s.playback))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/lyrics", s.protected(s.lyrics))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/cover", s.protected(s.cover))
@@ -263,6 +346,9 @@ func (s *server) handler(webDir string) http.Handler {
 	s.registerAgentReview(mux)
 	s.registerAgentCoverDrafts(mux)
 	s.registerLyricScans(mux)
+	s.registerEditHistory(mux)
+	s.registerLyricsAlignment(mux)
+	s.registerMainParity(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, failure(404, "route_not_found"))
 	})
@@ -270,7 +356,7 @@ func (s *server) handler(webDir string) http.Handler {
 		http.ServeFile(w, r, webDir+"/index.html")
 	})
 	mux.Handle("/", http.FileServer(http.Dir(webDir)))
-	return s.diagnosticHandler(s.requestSecurity(mux))
+	return withServerTiming(s.diagnosticHandler(s.requestSecurity(mux)))
 }
 
 type apiError struct {

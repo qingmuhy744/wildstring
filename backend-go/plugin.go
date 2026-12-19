@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -39,6 +38,7 @@ type pluginManifest struct {
 	Name             string   `json:"name"`
 	Version          string   `json:"version"`
 	APIVersion       int      `json:"api_version"`
+	Runtime          string   `json:"runtime,omitempty"`
 	Entrypoint       string   `json:"entrypoint"`
 	Upstream         string   `json:"upstream"`
 	License          string   `json:"license"`
@@ -121,12 +121,34 @@ func readPluginArchive(data []byte) (pluginManifest, []*zip.File, error) {
 			}
 		}
 	}
-	module, _, _ := strings.Cut(manifest.Entrypoint, ":")
-	entryIsDir, exists := names[module+".py"]
-	if manifest.APIVersion != 2 || !pluginIDPattern.MatchString(manifest.ID) || !pluginEntryPattern.MatchString(manifest.Entrypoint) ||
-		!pluginVersionPattern.MatchString(manifest.Version) || !semver.IsValid("v"+manifest.Version) || !exists || entryIsDir ||
+	// Reject legacy Python v2 plugins explicitly.
+	if manifest.APIVersion == 2 || strings.HasSuffix(manifest.Entrypoint, ".py") || pluginEntryPattern.MatchString(manifest.Entrypoint) {
+		if manifest.APIVersion == 2 || manifest.Runtime == "python" {
+			return manifest, nil, failure(422, "python_plugin_runtime_removed")
+		}
+	}
+	if manifest.APIVersion != 3 || !pluginIDPattern.MatchString(manifest.ID) ||
+		!pluginVersionPattern.MatchString(manifest.Version) || !semver.IsValid("v"+manifest.Version) ||
 		strings.TrimSpace(manifest.Name) == "" || len([]rune(manifest.Name)) > 100 {
 		return manifest, nil, failure(422, "source_plugin_invalid_manifest")
+	}
+	rt := strings.ToLower(strings.TrimSpace(manifest.Runtime))
+	if rt == "" {
+		if strings.HasSuffix(strings.ToLower(manifest.Entrypoint), ".wasm") {
+			rt = "wasm"
+		} else {
+			rt = "native"
+		}
+		manifest.Runtime = rt
+	}
+	if rt != "wasm" && rt != "native" && rt != "builtin" {
+		return manifest, nil, failure(422, "source_plugin_invalid_manifest")
+	}
+	if rt != "builtin" {
+		entryIsDir, exists := names[manifest.Entrypoint]
+		if manifest.Entrypoint == "" || !exists || entryIsDir {
+			return manifest, nil, failure(422, "source_plugin_invalid_manifest")
+		}
 	}
 	seen := map[string]bool{}
 	for _, field := range manifest.Settings {
@@ -184,13 +206,13 @@ func (s *server) pluginSecrets(p pluginConfig) (map[string]string, error) {
 	return value, json.Unmarshal(raw, &value)
 }
 
-func pluginExecutable() (string, error) {
-	return exec.LookPath(environment("WILDSTRING_GO_PLUGIN_PYTHON", "python3"))
-}
-
 func pluginAvailable(p pluginManifest) bool {
-	if _, err := pluginExecutable(); err != nil {
+	if p.APIVersion == 2 || p.Runtime == "python" {
 		return false
+	}
+	if p.Runtime == "builtin" {
+		_, ok := lookupNativePlugin(p.ID)
+		return ok
 	}
 	for _, program := range p.RequiresPrograms {
 		if _, err := exec.LookPath(program); err != nil {
@@ -497,109 +519,56 @@ func (s *server) deletePlugin(w http.ResponseWriter, r *http.Request, u user) er
 }
 
 func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, value any) (json.RawMessage, error) {
-	python, err := pluginExecutable()
-	if err != nil {
-		return nil, failure(409, "source_plugin_dependency_missing")
+	if p.Manifest.APIVersion == 2 || p.Manifest.Runtime == "python" {
+		return nil, failure(422, "python_plugin_runtime_removed")
 	}
 	secrets, err := s.pluginSecrets(p)
 	if err != nil {
 		return nil, err
 	}
-	reader, err := zip.NewReader(bytes.NewReader(p.Package), int64(len(p.Package)))
-	if err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp("", "wildstring-plugin-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	for _, file := range reader.File {
-		target := filepath.Join(dir, filepath.FromSlash(file.Name))
-		if file.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0700); err != nil {
-				return nil, err
-			}
-			continue
+	if p.Manifest.Runtime == "builtin" {
+		handler, ok := lookupNativePlugin(p.Manifest.ID)
+		if !ok {
+			return nil, failure(404, "source_plugin_not_found")
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return nil, err
-		}
-		input, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-		content, err := io.ReadAll(io.LimitReader(input, int64(file.UncompressedSize64)+1))
-		input.Close()
-		if err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(target, content, 0600); err != nil {
-			return nil, err
-		}
+		return handler(ctx, method, value, p.Config, secrets)
 	}
 	state := "plugin-state/" + p.Manifest.ID
 	if err := s.media.MkdirAll(state, 0700); err != nil {
 		return nil, err
 	}
+	stateDir := filepath.Join(s.media.Name(), state)
 	options, ok := ctx.Value(pluginRateKey{}).(pluginRateOptions)
 	if !ok {
 		options = pluginRateOptions{interactive: true, interval: 800 * time.Millisecond}
 	}
-	ctx, cancel := context.WithTimeout(ctx, max(50*time.Second, 30*time.Second+options.interval*6))
-	defer cancel()
-	pacing, stop, err := s.pluginPacingSocket(ctx, dir, p.Manifest.ID, options)
-	if err != nil {
-		return nil, err
-	}
-	defer stop()
+	timeout := max(50*time.Second, 30*time.Second+options.interval*6)
 	settings, credentials, _, err := s.loadProviders(ctx, s.db, false)
 	if err != nil {
 		return nil, err
 	}
-	policy := object{"socket": pacing, "batch_id": options.batch, "interval_seconds": options.interval.Seconds()}
-	payload := object{"path": dir, "entrypoint": p.Manifest.Entrypoint, "method": method, "value": value,
-		"config": p.Config, "secrets": secrets, "proxy_mode": settings.ProxyMode, "proxy_url": credentials.ProxyURL,
-		"directory": filepath.Join(s.media.Name(), state), "cooldown_rate": policy}
-	if p.Manifest.RequestPacing {
-		payload["rate"] = policy
+	payload := object{
+		"entrypoint": p.Manifest.Entrypoint,
+		"method":     method,
+		"value":      value,
+		"config":     p.Config,
+		"secrets":    secrets,
+		"proxy_mode": settings.ProxyMode,
+		"proxy_url":  credentials.ProxyURL,
+		"directory":  stateDir,
 	}
 	request, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, python, "-m", "wildstring.plugin_worker")
-	cmd.Stdin = bytes.NewReader(request)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PYTHONPATH=" + environment("WILDSTRING_GO_PLUGIN_PYTHONPATH", os.Getenv("PYTHONPATH")),
-		"PYTHONUTF8=1", "TMPDIR=" + dir, "HOME=" + filepath.Join(s.media.Name(), state)}
-	if settings.ProxyMode == "environment" {
-		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
-			if value, exists := os.LookupEnv(name); exists {
-				cmd.Env = append(cmd.Env, name+"="+value)
-			}
+	if p.Manifest.Runtime == "wasm" || strings.HasSuffix(strings.ToLower(p.Manifest.Entrypoint), ".wasm") {
+		wasmBytes, err := readArchiveEntry(p.Package, p.Manifest.Entrypoint)
+		if err != nil {
+			return nil, err
 		}
+		return callWasmPlugin(ctx, wasmBytes, request, timeout)
 	}
-	output, err := cmd.Output()
-	if ctx.Err() != nil {
-		return nil, failure(502, "source_plugin_timeout")
-	}
-	if err != nil {
-		return nil, failure(502, "source_plugin_worker_failed")
-	}
-	var result struct {
-		Error string          `json:"error"`
-		Value json.RawMessage `json:"value"`
-	}
-	if len(output) > 2<<20 || json.Unmarshal(output, &result) != nil {
-		return nil, failure(502, "source_plugin_invalid_response")
-	}
-	if result.Error != "" {
-		if !pluginErrorPattern.MatchString(result.Error) && result.Error != "lyric_scan_paused" {
-			result.Error = "source_plugin_worker_failed"
-		}
-		return nil, failure(502, result.Error)
-	}
-	return result.Value, nil
+	return callNativeBinaryPlugin(ctx, p, request, stateDir, settings.ProxyMode, timeout)
 }
 
 func (s *server) testPlugin(w http.ResponseWriter, r *http.Request, u user) error {

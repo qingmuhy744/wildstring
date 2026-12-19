@@ -312,7 +312,7 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		return nil
 	}
 	metadata := object{
-		"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": normalize(album),
+		"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": browseSortKey(album),
 		"artists": artistNames, "album_artists": albumArtists, "artist_credit": artist, "album_artist_credit": albumArtist,
 		"track_number": number("track"), "disc_number": number("disc"), "track_total": nil, "disc_total": nil,
 		"duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000,
@@ -358,7 +358,7 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
 		size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
 		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`,
-		id, library, relative, finalInfo.Size(), finalInfo.ModTime().UnixNano(), normalize(title),
+		id, library, relative, finalInfo.Size(), finalInfo.ModTime().UnixNano(), browseSortKey(title),
 		normalize(strings.Join(searchTerms, " ")), metadata, lyrics, coverPath, sourceDigest)
 	if err != nil {
 		return err
@@ -373,7 +373,7 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		names, _ := metadata[field].([]string)
 		for _, name := range names {
 			artistID := importID("artist", normalize(name))
-			if _, err := tx.Exec(ctx, `INSERT INTO artists VALUES($1,$2,$3,$3) ON CONFLICT DO NOTHING`, artistID, name, normalize(name)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO artists VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, artistID, name, browseSortKey(name), normalize(name)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO track_artists VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, id, artistID, role); err != nil {

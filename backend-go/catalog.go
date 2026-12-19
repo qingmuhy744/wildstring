@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/text/cases"
@@ -27,6 +26,9 @@ const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_i
 
 func selectedLibrary(r *http.Request) string {
 	id := r.Header.Get("X-Wildstring-Library")
+	if id == "" {
+		id = r.URL.Query().Get("library_id")
+	}
 	if id == "all" {
 		return ""
 	}
@@ -126,22 +128,23 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 	var listing string
 	switch kind {
 	case "tracks":
-		listing = `SELECT id,sort_key,` + trackJSON + ` AS document,
+		listing = `SELECT id,sort_key,metadata,library_id,loved,
 			play_count,listened_ms,last_played_at,(metadata->>'duration_ms')::bigint AS duration_ms,
 			(metadata->>'disc_number')::int AS disc,(metadata->>'track_number')::int AS number,
 			metadata->>'added_at' AS added_at
 			FROM matched WHERE strpos(search_text,$4)>0`
 	case "albums":
 		listing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
-			jsonb_build_object('id',metadata->>'album_id','title',min(metadata->>'album'),
+			jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
 			'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
 			'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
 			'cover_track_id',(array_agg(id ORDER BY (metadata->>'has_cover')::boolean DESC NULLS LAST,id))[1]) AS document,
 			sum(play_count) AS play_count,sum(listened_ms) AS listened_ms,max(last_played_at) AS last_played_at,
 			sum((metadata->>'duration_ms')::bigint) AS duration_ms,count(*) AS track_count,
 			max(metadata->>'added_at') AS added_at,max(metadata->>'release_date') AS release_date
-			FROM matched WHERE coalesce(metadata->>'album_id','')<>'' AND metadata->>'album' IS NOT NULL AND strpos(search_text,$4)>0
-			GROUP BY metadata->>'album_id'`
+			FROM matched WHERE coalesce(metadata->>'album_id','')<>'' AND metadata->>'album' IS NOT NULL
+			GROUP BY metadata->>'album_id'
+			HAVING $4='' OR bool_or(strpos(search_text,$4)>0)`
 	case "artists":
 		listing = `SELECT a.id,a.sort_key,jsonb_build_object('id',a.id,'name',a.name,
 			'track_count',count(*),'album_count',count(DISTINCT nullif(v.metadata->>'album_id','')),
@@ -218,10 +221,19 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 	}
 	var total int
 	var items []json.RawMessage
-	err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`), numbered AS (
-		SELECT document,row_number() OVER(ORDER BY `+order+`) AS position FROM listed
-	) SELECT (SELECT count(*) FROM listed),coalesce(jsonb_agg(document ORDER BY position),'[]'::jsonb)
-	FROM numbered WHERE position>$10 AND position<=$10::bigint+$11::bigint`, append(args, offset, limit)...).Scan(&total, &items)
+	if kind == "tracks" {
+		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`), paged AS (
+			SELECT id,library_id,metadata,loved,play_count,listened_ms,last_played_at,
+				row_number() OVER(ORDER BY `+order+`) AS position
+			FROM listed
+		) SELECT (SELECT count(*) FROM listed),coalesce(jsonb_agg(`+trackJSON+` ORDER BY position),'[]'::jsonb)
+		FROM paged WHERE position>$10 AND position<=$10::bigint+$11::bigint`, append(args, offset, limit)...).Scan(&total, &items)
+	} else {
+		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`), numbered AS (
+			SELECT document,row_number() OVER(ORDER BY `+order+`) AS position FROM listed
+		) SELECT (SELECT count(*) FROM listed),coalesce(jsonb_agg(document ORDER BY position),'[]'::jsonb)
+		FROM numbered WHERE position>$10 AND position<=$10::bigint+$11::bigint`, append(args, offset, limit)...).Scan(&total, &items)
+	}
 	if err != nil {
 		return err
 	}
@@ -323,28 +335,17 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 		Offset *int   `json:"offset"`
 		Count  int    `json:"count"`
 	}
-	groups := []group{{Key: "0–9"}}
-	for letter := 'A'; letter <= 'Z'; letter++ {
-		groups = append(groups, group{Key: string(letter)})
+	groups := make([]group, len(browseKeys))
+	for i, k := range browseKeys {
+		groups[i] = group{Key: k}
 	}
-	groups = append(groups, group{Key: "#"})
 	total := 0
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
 			return err
 		}
-		bucket := 27
-		for _, ch := range key {
-			ch = unicode.ToUpper(ch)
-			switch {
-			case ch >= '0' && ch <= '9':
-				bucket = 0
-			case ch >= 'A' && ch <= 'Z':
-				bucket = int(ch-'A') + 1
-			}
-			break
-		}
+		bucket := browseBucketIndex(key)
 		if groups[bucket].Offset == nil {
 			start := total
 			groups[bucket].Offset = &start

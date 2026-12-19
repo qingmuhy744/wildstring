@@ -5,11 +5,71 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dhowden/tag"
 )
 
 type musicAudioTags struct {
 	probe  map[string]string
 	native map[string][]string
+}
+
+func readDhowdenTags(file io.ReaderAt) map[string][]string {
+	if file == nil {
+		return nil
+	}
+	rs, ok := file.(io.ReadSeeker)
+	if !ok {
+		return nil
+	}
+	pos, _ := rs.Seek(0, io.SeekCurrent)
+	defer func() { _, _ = rs.Seek(pos, io.SeekStart) }()
+	_, _ = rs.Seek(0, io.SeekStart)
+	m, err := tag.ReadFrom(rs)
+	if err != nil || m == nil {
+		return nil
+	}
+	out := map[string][]string{}
+	add := func(k, v string) {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			out[k] = append(out[k], v)
+		}
+	}
+	add("title", m.Title())
+	add("artist", m.Artist())
+	add("album", m.Album())
+	add("album_artist", m.AlbumArtist())
+	add("composer", m.Composer())
+	add("genre", m.Genre())
+	add("comment", m.Comment())
+	if y := m.Year(); y > 0 {
+		add("date", strconv.Itoa(y))
+	}
+	if tr, total := m.Track(); tr > 0 {
+		add("track", strconv.Itoa(tr))
+		if total > 0 {
+			add("tracktotal", strconv.Itoa(total))
+		}
+	}
+	if d, total := m.Disc(); d > 0 {
+		add("disc", strconv.Itoa(d))
+		if total > 0 {
+			add("disctotal", strconv.Itoa(total))
+		}
+	}
+	for rawKey, rawVal := range m.Raw() {
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		switch v := rawVal.(type) {
+		case string:
+			add(key, v)
+		case []string:
+			for _, item := range v {
+				add(key, item)
+			}
+		}
+	}
+	return out
 }
 
 func readMusicAudioTags(file io.ReaderAt, format string, probe map[string]string) musicAudioTags {
@@ -22,6 +82,11 @@ func readMusicAudioTags(file io.ReaderAt, format string, probe map[string]string
 		tags.native = flacMusicTags(file)
 	case "mp3":
 		tags.native = id3MusicTags(file)
+	case "m4a", "ogg", "opus":
+		tags.native = readDhowdenTags(file)
+	}
+	if len(tags.native) == 0 && file != nil {
+		tags.native = readDhowdenTags(file)
 	}
 	for key, values := range tags.native {
 		tags.native[key] = uniqueMusicTagValues(values)

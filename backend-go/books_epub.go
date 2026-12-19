@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const maxBookBlocksPerChapter = 200_000
+
 func parseBookXHTML(data []byte) (bookChapter, error) {
 	return parseBookXHTMLWithAssets(data, func(string) (*string, error) { return nil, nil })
 }
@@ -28,6 +30,7 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 	bold, italic, code := 0, 0, 0
 	var content strings.Builder
 	runs := []object{}
+	var blockLimitErr error
 	appendText := func(value string) {
 		if value == "" {
 			return
@@ -71,6 +74,10 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 				chapter.Title = text
 				chapter.Level = 3
 			}
+			if len(chapter.Blocks) >= maxBookBlocksPerChapter {
+				blockLimitErr = failure(422, "epub_too_large")
+				return
+			}
 			chapter.Blocks = append(chapter.Blocks, bookBlock{BlockIndex: len(chapter.Blocks), Tag: tag, Runs: runs, Text: text, CharLen: utf8.RuneCountInString(text)})
 		}
 		content.Reset()
@@ -112,6 +119,9 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 						if blockDepth > 0 {
 							flush()
 						}
+						if len(chapter.Blocks) >= maxBookBlocksPerChapter {
+							return chapter, failure(422, "epub_too_large")
+						}
 						chapter.Blocks = append(chapter.Blocks, bookBlock{BlockIndex: len(chapter.Blocks), Tag: "img", Runs: []object{}, ImageKey: key})
 					}
 				}
@@ -152,6 +162,9 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 			name := strings.ToLower(t.Name.Local)
 			if blockDepth == depth {
 				flush()
+				if blockLimitErr != nil {
+					return chapter, blockLimitErr
+				}
 				blockDepth = 0
 			} else if blockDepth > 0 {
 				switch name {

@@ -561,12 +561,18 @@ func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string
 	chapters := []bookChapter{}
 	assets := map[string][]byte{}
 	assetKeys := map[string]string{}
+	parsedDocs := map[string]bool{}
+	totalBlocks := 0
 	for _, ref := range p.Spine {
-		doc, err := read(entries[ref.IDRef])
+		docPath := entries[ref.IDRef]
+		if docPath == "" || parsedDocs[docPath] {
+			continue
+		}
+		parsedDocs[docPath] = true
+		doc, err := read(docPath)
 		if err != nil {
 			return "", nil, nil, nil, err
 		}
-		docPath := entries[ref.IDRef]
 		resolver := func(raw string) (*string, error) {
 			reference, e := url.Parse(raw)
 			if e != nil || reference.IsAbs() || reference.Host != "" || reference.RawQuery != "" || strings.HasPrefix(reference.Path, "/") || strings.Contains(reference.Path, "\\") {
@@ -602,6 +608,10 @@ func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string
 		chapter, err := parseBookXHTMLWithAssets(doc, resolver)
 		if err != nil {
 			return "", nil, nil, nil, err
+		}
+		totalBlocks += len(chapter.Blocks)
+		if totalBlocks > maxBookBlocksPerChapter {
+			return "", nil, nil, nil, failure(422, "epub_too_large")
 		}
 		if chapter.Title == "" {
 			chapter.Title = fmt.Sprintf("第 %d 段", len(chapters)+1)

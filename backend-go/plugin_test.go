@@ -60,11 +60,25 @@ class Plugin:
 }
 
 func TestPluginArchiveValidation(t *testing.T) {
-	if manifest, _, err := readPluginArchive(pluginFixture(t, "1.0.0", "")); err != nil || manifest.APIVersion != 2 {
-		t.Fatalf("unexpected manifest: %+v, %v", manifest, err)
+	if _, _, err := readPluginArchive(pluginFixture(t, "1.0.0", "")); err == nil || err.Error() != "python_plugin_runtime_removed" {
+		t.Fatalf("expected python_plugin_runtime_removed for legacy v2 plugin, got %v", err)
 	}
 	if _, _, err := readPluginArchive(pluginFixture(t, "1.0.0", "../elsewhere")); err == nil {
 		t.Fatal("unsafe archive was accepted")
+	}
+	wasmZip := makeZipArchive(t, map[string][]byte{
+		"manifest.json": []byte(`{"id":"mock-wasm","name":"Mock WASM","version":"1.0.0","api_version":3,"runtime":"wasm","entrypoint":"adapter.wasm"}`),
+		"adapter.wasm":  []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00},
+	})
+	if manifest, _, err := readPluginArchive(wasmZip); err != nil || manifest.APIVersion != 3 || manifest.Runtime != "wasm" {
+		t.Fatalf("unexpected v3 wasm manifest: %+v, %v", manifest, err)
+	}
+	nativeZip := makeZipArchive(t, map[string][]byte{
+		"manifest.json": []byte(`{"id":"mock-native","name":"Mock Native","version":"1.0.0","api_version":3,"runtime":"native","entrypoint":"bin/adapter"}`),
+		"bin/adapter":   []byte("#!/bin/sh\necho '{}'\n"),
+	})
+	if manifest, _, err := readPluginArchive(nativeZip); err != nil || manifest.APIVersion != 3 || manifest.Runtime != "native" {
+		t.Fatalf("unexpected v3 native manifest: %+v, %v", manifest, err)
 	}
 }
 
