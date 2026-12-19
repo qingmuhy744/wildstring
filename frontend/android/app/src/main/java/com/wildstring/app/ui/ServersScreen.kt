@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -112,7 +114,14 @@ import kotlinx.coroutines.withContext
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth().testTag("server-name"), label = { Text(stringResource(R.string.server_name_optional)) }, singleLine = true, enabled = !busy)
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("server-url"), label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, enabled = !busy)
-            Row { Checkbox(local, { local = it }, enabled = !busy, modifier = Modifier.testTag("server-local-http")); Text(stringResource(R.string.server_allow_http)) }
+            Row(
+                Modifier.fillMaxWidth().testTag("server-local-http")
+                    .toggleable(local, enabled = !busy, role = Role.Checkbox, onValueChange = { local = it }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(local, onCheckedChange = null, enabled = !busy, modifier = Modifier.size(48.dp))
+                Text(stringResource(R.string.server_allow_http))
+            }
             if (server != null) Text(stringResource(R.string.server_address_change_hint), style = MaterialTheme.typography.bodySmall)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

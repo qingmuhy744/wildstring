@@ -53,7 +53,8 @@ class MultiServerUiTest {
     }
     @Test fun switchingKeepsEachLoginAndLogoutOnlyClearsTheSelectedServer() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
-        compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("light") }
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance(theme) }
         compose.waitUntil(10000) { !vm.state.value.connected }
         val aRequests = ConcurrentLinkedQueue<RecordedRequest>(); val bRequests = ConcurrentLinkedQueue<RecordedRequest>()
         val revoked = AtomicBoolean(false)
@@ -99,7 +100,17 @@ class MultiServerUiTest {
                 compose.onNodeWithTag("server-add").performClick()
                 compose.onNodeWithTag("server-name").performTextReplacement("卧室服务")
                 compose.onNodeWithTag("server-url").performTextReplacement(b.url("/").toString())
-                compose.onNodeWithTag("server-local-http").performClick()
+                val http = compose.onNodeWithTag("server-local-http").performScrollTo().assertIsOff()
+                val label = compose.onNodeWithText(uiString(R.string.server_allow_http), useUnmergedTree = true)
+                assertEquals(
+                    "HTTP label should be centered beside the checkbox",
+                    http.fetchSemanticsNode().boundsInRoot.center.y,
+                    label.fetchSemanticsNode().boundsInRoot.center.y,
+                    1f,
+                )
+                label.performTouchInput { click() }
+                http.assertIsOn()
+                auditShot("server-add")
                 compose.onNodeWithTag("server-save").performClick()
                 compose.waitUntil(10000) { vm.repository.session.servers.value.any { it.name == "卧室服务" } }
                 val bId = vm.repository.session.servers.value.first { it.name == "卧室服务" }.id
@@ -141,6 +152,8 @@ class MultiServerUiTest {
                 assertTrue(bRequests.filter { it.requestUrl!!.encodedPath.endsWith("/albums") }.all { it.getHeader("Cookie")?.contains("wildstring_session=second") == true })
                 manager()
                 serverAction("server-edit-$bId")
+                http.assertIsOn()
+                auditShot("server-edit")
                 compose.onNodeWithTag("server-name").performTextReplacement("客厅服务")
                 compose.onNodeWithTag("server-save").performClick()
                 compose.waitUntil(10000) { vm.repository.session.servers.value.any { it.name == "客厅服务" } }
