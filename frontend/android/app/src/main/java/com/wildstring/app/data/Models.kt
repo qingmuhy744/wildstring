@@ -38,7 +38,17 @@ data class ServerBuild(
     @SerializedName("commit_time") val commitTime: String? = null,
     val dirty: Boolean? = null,
 )
-data class AuthStatus(val configured: Boolean, val authenticated: Boolean, val user: Account? = null, val version: String? = null, val server: ServerInfo? = null, val build: ServerBuild? = null)
+data class AuthStatus(
+    val configured: Boolean = false,
+    val authenticated: Boolean = false,
+    val user: Account? = null,
+    val version: String? = null,
+    val server: ServerInfo? = null,
+    val build: ServerBuild? = null,
+    val capabilities: List<String> = emptyList(),
+) {
+    val supportsRichMetadataFilters: Boolean get() = authenticated && "rich_metadata_filters" in capabilities
+}
 data class PasswordChange(@SerializedName("current_password") val currentPassword: String, @SerializedName("new_password") val newPassword: String)
 data class LoginRequest(val username: String, val password: String)
 data class Track(
@@ -53,7 +63,25 @@ data class Track(
     @SerializedName("disc_number") val discNumber: Int? = null,
     val podcast: PodcastTrackInfo? = null,
     @SerializedName("library_id") val libraryId: String? = null,
+    @SerializedName("artist_credit") val artistCredit: String = "",
+    @SerializedName("album_artist_credit") val albumArtistCredit: String = "",
+    val composers: List<String> = emptyList(),
+    val lyricists: List<String> = emptyList(),
+    val arrangers: List<String> = emptyList(),
+    val vocalists: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    @SerializedName("release_date") val releaseDate: String? = null,
+    @SerializedName("original_date") val originalDate: String? = null,
+    val label: String = "",
+    @SerializedName("catalog_number") val catalogNumber: String = "",
+    val description: String = "",
+    val bookClip: BookCastClip? = null,
 ) {
+    // Gson uses this constructor for cached and network tracks with absent fields.
+    @androidx.annotation.Keep
+    private constructor() : this("", "", emptyList(), null, 0)
+
     val artist: String get() = artists.joinToString(" / ").ifBlank { AppLanguage.string(R.string.model_artist_unknown) }
     val podcastEpisodeId: String? get() = podcastEpisodeId(id)
     val isPodcast: Boolean get() = podcastEpisodeId != null
@@ -71,7 +99,14 @@ data class Track(
 data class PodcastTrackInfo(val podcastId: String, val coverUrl: String = "", val resumePositionMs: Long = 0L)
 data class Album(val id: String, val title: String, val artists: List<String>,
     @SerializedName("track_count") val trackCount: Int,
-    @SerializedName("cover_track_id") val coverTrackId: String?)
+    @SerializedName("cover_track_id") val coverTrackId: String?,
+    @SerializedName("release_date") val releaseDate: String? = null,
+    val label: String? = null, val genres: List<String>? = null,
+    val description: String? = null, @SerializedName("metadata_version") val metadataVersion: Long = 0,
+) {
+    val metadataLine: String get() = listOfNotNull(releaseDate?.take(4), label, genres?.joinToString(" / "))
+        .filter { it.isNotBlank() }.joinToString(" · ")
+}
 data class Artist(val id: String, val name: String, @SerializedName("track_count") val trackCount: Int,
     @SerializedName("cover_track_id") val coverTrackId: String?)
 data class Playlist(val id: String, val name: String, val kind: String, val version: Int,
@@ -122,7 +157,20 @@ data class SharedPlayback(val version: Int = 0, @SerializedName("device_id") val
     @SerializedName("playback_state") val playbackState: String = "unknown",
     @SerializedName("paused_at") val pausedAt: String? = null,
     @SerializedName("handoff_supported") val handoffSupported: Boolean = false,
-    @SerializedName("handoff_eligible") val handoffEligible: Boolean = false)
+    @SerializedName("handoff_eligible") val handoffEligible: Boolean = false,
+    @SerializedName("long_form") val longForm: LongFormHandoff? = null)
+data class LongFormHandoff(
+    val kind: String,
+    @SerializedName("content_id") val contentId: String,
+    @SerializedName("device_id") val deviceId: String,
+    @SerializedName("paused_at") val pausedAt: String,
+    val version: Long,
+    val title: String, val subtitle: String,
+    @SerializedName("position_ms") val positionMs: Long,
+    val source: String? = null,
+    @SerializedName("chapter_index") val chapterIndex: Int? = null,
+    @SerializedName("playback_rate") val playbackRate: Float = 1f,
+)
 data class RecommendationItem(val track: Track, val reason: String = "",
     @SerializedName("source_ids") val sourceIds: List<String>? = emptyList())
 data class RecommendationSourceStatus(val id: String = "", val status: String = "", val matched: Int = 0,
@@ -212,13 +260,7 @@ data class MusicLibrarySource(val id: String, val root: String)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
     val version: Int = 1,
     val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null)
-data class MusicLibraryCreate(val name: String, @SerializedName("source_roots") val sourceRoots: List<String>)
-data class MusicLibraryInput(val name: String, @SerializedName("source_roots") val sourceRoots: List<String>,
-    val version: Int, val enabled: Boolean = true)
-data class LibraryAccess(val version: Int, @SerializedName("library_ids") val libraryIds: List<String>)
 data class AccountList(val items: List<Account>)
-data class MusicLibraryJob(val kind: String, val full: Boolean = false,
-    @SerializedName("source_id") val sourceId: String = "all", val path: String = ".")
 data class PodcastFollow(val followed: Boolean)
 data class PodcastDownloadSettings(val version: Int = 1,
     @SerializedName("download_policy") val downloadPolicy: String = "none",
@@ -257,6 +299,7 @@ data class PodcastEpisode(
     @SerializedName("resource_automatic") val resourceAutomatic: Boolean = false,
     @SerializedName("resource_playback_cached") val resourcePlaybackCached: Boolean = false,
     @SerializedName("download_status") val downloadStatus: String = "none",
+    @SerializedName(value = "mime_type", alternate = ["audio_mime_type", "content_type"]) val mimeType: String? = null,
 ) {
     val isFavorite: Boolean get() = loved || favorite
     val resumePositionMs: Long get() = if (completed) 0L else positionSeconds.coerceAtLeast(0).toLong() * 1000L
@@ -268,7 +311,15 @@ data class PodcastEpisode(
         album = podcast.title,
         durationMs = durationSeconds.toLong() * 1000L,
         hasCover = podcastArtworkUrl(podcast.coverUrl) != null,
-        format = "mp3",
+        format = when (mimeType?.substringBefore(';')?.trim()?.lowercase()) {
+            "audio/mp4", "audio/m4a", "audio/x-m4a" -> "m4a"
+            "audio/aac", "audio/aacp", "audio/vnd.dlna.adts" -> "aac"
+            "audio/ogg", "application/ogg" -> "ogg"
+            "audio/flac", "audio/x-flac" -> "flac"
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            else -> audioUrl.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+                .takeIf { it in setOf("m4a", "mp4", "aac", "ogg", "oga", "opus", "flac", "wav") } ?: "mp3"
+        },
         status = "available",
         podcast = PodcastTrackInfo(podcast.id, podcastArtworkUrl(podcast.coverUrl).orEmpty(), resumePositionMs),
     )

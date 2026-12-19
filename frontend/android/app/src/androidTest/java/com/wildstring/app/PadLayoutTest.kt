@@ -131,6 +131,7 @@ class PadLayoutTest {
                         path.startsWith("/source/") -> MockResponse().setResponseCode(503)
                         path == "/api/v1/podcasts/show-0/cover" -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
                         path.endsWith("/cover") -> MockResponse().setResponseCode(502)
+                        path.endsWith("/agent/connections") -> json("""{"items":[{"id":"test","name":"测试","model":"test","enabled":true}],"total":1}""")
                         path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"pad-user","username":"pad","profile":"listener"}}""")
                         path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=pad; Path=/; Max-Age=3600")
                         path.endsWith("/tracks") -> when (request.requestUrl!!.queryParameter("q")) {
@@ -154,6 +155,24 @@ class PadLayoutTest {
                             ) }
                             json("""{"podcast":${shows[id]},"episodes":${gson.toJson(episodes)}}""")
                         }
+                        path.endsWith("/books") -> page(
+                            """{"id":"pad-book","title":"江畔","authors":["林川"],"library_id":"library","has_ebook":true,
+                                "has_audiobook":true,"resume_kind":"listening",
+                                "reading_progress":{"chapter_title":"旧桥","spine_index":0,"updated_at":1},
+                                "listening_progress":{"chapter_title":"渡口","chapter_index":1,"updated_at":2}}""", 1,
+                        )
+                        path.endsWith("/book-libraries") -> page("""{"id":"library","name":"文集","storage_mode":"copy"}""", 1)
+                        path.endsWith("/pad-book/ebook/manifest") -> json(
+                            """{"sha256":"pad-book","chapters":[{"spine_index":0,"title":"旧桥"},{"spine_index":1,"title":"渡口"}]}""",
+                        )
+                        path.endsWith("/pad-book/ebook/chapters/0") -> json(
+                            """{"title":"旧桥","blocks":[{"block_index":0,"tag":"p","text":"第一班船从桥下经过。"}]}""",
+                        )
+                        path.endsWith("/pad-book/ebook/chapters/1") -> json(
+                            """{"title":"渡口","blocks":[{"block_index":0,"tag":"p","text":"渡口的灯渐渐亮了。"}]}""",
+                        )
+                        path.endsWith("/pad-book/reading-progress") -> json("""{"version":1}""")
+                        path.endsWith("/pad-book/annotations") || path.endsWith("/pad-book/bookmarks") -> page("", 0)
                         path.endsWith("/catalog-settings") -> json("""{"can_add":false,"version":1}""")
                         path.endsWith("/podcasts/queue/preferences") -> json("""{"version":1,"global":{"action":"off","limit":0},"shows":{}}""")
                         path.endsWith("/podcasts/queue") -> json("""{"version":1,"items":[]}""")
@@ -169,6 +188,60 @@ class PadLayoutTest {
         }
         override fun close() { catalogGate.countDown(); searchGate.countDown(); server.close() }
     }
+    @Test fun pinnedBookPanelKeepsTheReaderInteractiveAndLineWidthStable() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            compose.runOnIdle { vm.settings.orientation("auto") }
+            window(1200, 800)
+            val baseUrl = fixture.server.url("/").toString()
+            val login = compose.runOnIdle { vm.connect(baseUrl, "pad", "synthetic-password", true) }
+            compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+            compose.onNodeWithTag("nav-books").performClick()
+            val resume = compose.onNodeWithTag("book-card-resume-pad-book-secondary")
+            compose.waitUntil(10_000) { resume.isDisplayed() }
+            resume.performClick()
+            val first = compose.onNodeWithText("第一班船从桥下经过。")
+            compose.waitUntil(10_000) { first.isDisplayed() }
+            compose.onNodeWithText(uiString(R.string.books_align_read)).performClick()
+            compose.waitUntil(10_000) { compose.onNodeWithText("渡口的灯渐渐亮了。").isDisplayed() }
+            compose.onNodeWithText(uiString(R.string.books_align_return)).performClick()
+            compose.waitUntil(10_000) { first.isDisplayed() }
+            compose.onNodeWithText(uiString(R.string.books_align_return)).assertDoesNotExist()
+            val stage = compose.onNodeWithTag("book-reader-stage")
+            val initialWidth = stage.fetchSemanticsNode().size.width
+            compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+            val pin = compose.onNodeWithTag("book-reader-pin")
+            val panel = compose.onNodeWithTag("book-reader-panel")
+            pin.assertIsOff().performClick()
+            pin.assertIsOn()
+            assertEquals(initialWidth, stage.fetchSemanticsNode().size.width)
+            assertTrue(stage.getBoundsInRoot().right <= panel.getBoundsInRoot().left)
+            compose.onNodeWithText("渡口").performClick()
+            compose.waitUntil(10_000) { compose.onNodeWithText("渡口的灯渐渐亮了。").isDisplayed() }
+            panel.assertIsDisplayed()
+            compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
+            compose.onNode(hasText("旧桥") and hasClickAction()).performClick()
+            compose.waitUntil(10_000) { first.isDisplayed() }
+            panel.assertIsDisplayed()
+            compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performTouchInput { click() }
+            compose.onNodeWithText(uiString(R.string.books_notes)).performClick()
+            compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.books_no_notes)).isDisplayed() }
+            pin.assertIsOn()
+            compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performTouchInput { click() }
+            compose.onNodeWithText(uiString(R.string.books_search)).performClick()
+            compose.onNodeWithText(uiString(R.string.books_search_hint)).assertIsDisplayed()
+            pin.assertIsOn().performClick()
+            pin.assertIsOff()
+            compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+            panel.assertDoesNotExist()
+            first.assertIsDisplayed()
+            assertEquals(initialWidth, stage.fetchSemanticsNode().size.width)
+        } finally {
+            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.orientation("auto") }
+            window(390, 844)
+        } }
+    }
+
     @Test fun tabletSongColumnsNavigateToArtistAndAlbum() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
         Fixture().use { fixture -> try {
@@ -331,8 +404,13 @@ class PadLayoutTest {
             compose.onNodeWithTag("nav-assistant").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("agent-chat-input").fetchSemanticsNodes().isNotEmpty() }
             // The workspace's initial load keeps History disabled; a click before it finishes is ignored.
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.agent_ws_history), substring = false).performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            val toolbar = compose.onNodeWithTag("assistant-toolbar").getUnclippedBoundsInRoot()
+            val model = compose.onNodeWithTag("assistant-model").getUnclippedBoundsInRoot()
+            assertTrue(model.right - model.left >= 96.dp)
+            assertEquals(48f, (toolbar.bottom - toolbar.top).value, 1f)
+            auditShot("assistant-phone-no-model")
+            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_history)).performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-open-history-one").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history-open-history-one").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("历史消息 0", substring = true).fetchSemanticsNodes().isNotEmpty() }

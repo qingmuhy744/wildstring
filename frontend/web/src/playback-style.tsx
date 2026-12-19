@@ -4,8 +4,15 @@ import {
   readPreference,
   writePreference,
 } from './user-preferences';
-import { useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
-import { artist, time, type Track } from './api';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MutableRefObject,
+} from 'react';
+import { artist, type Track } from './api';
 import { Cover } from './cover';
 import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition, type PlaybackPosition } from './playback-state';
@@ -87,10 +94,22 @@ export function PlaybackStyleControl() {
   );
 }
 
+const TURN_MS = 20_000;
+
+function TapePacks({ source, duration }: { source: PlaybackPosition; duration: number }) {
+  const position = usePlaybackPosition(source);
+  const progress = duration > 0 ? Math.max(0, Math.min(position / duration, 1)) : 0;
+  return (
+    <>
+      <span className="tape-pack tape-left" style={{ width: `${38 - progress * 13}%` }} />
+      <span className="tape-pack tape-right" style={{ width: `${25 + progress * 13}%` }} />
+    </>
+  );
+}
+
 export function PlaybackVisual({
   track,
   style,
-  podcast = false,
   playing,
   progressSource,
   active,
@@ -101,7 +120,6 @@ export function PlaybackVisual({
 }: {
   track: Track;
   style: PlaybackStyle;
-  podcast?: boolean;
   playing: boolean;
   progressSource: PlaybackPosition;
   active: boolean;
@@ -112,7 +130,8 @@ export function PlaybackVisual({
 }) {
   const { t } = useTranslation();
   const root = useRef<HTMLDivElement>(null);
-  const [motion, setMotion] = useState(false);
+  const [motionAllowed, setMotionAllowed] = useState(false);
+  const moving = playing && style !== 'cover' && motionAllowed;
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     setSettled(false);
@@ -121,64 +140,38 @@ export function PlaybackVisual({
   }, [track.id]);
   useEffect(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    let frame = 0;
-    let last = 0;
-    const draw = () => root.current?.style.setProperty('--spin', `${phase.current}deg`);
-    const tick = (now: number) => {
-      if (last) phase.current = (phase.current + Math.min(now - last, 64) * 0.018) % 360;
-      last = now;
-      draw();
-      frame = requestAnimationFrame(tick);
-    };
-    const update = () => {
-      cancelAnimationFrame(frame);
-      last = 0;
-      const active =
-        playing && (podcast || style !== 'cover') && !document.hidden && !reduced.matches;
-      setMotion(active);
-      draw();
-      if (active) frame = requestAnimationFrame(tick);
-    };
+    const update = () => setMotionAllowed(!document.hidden && !reduced.matches);
     update();
     document.addEventListener('visibilitychange', update);
     reduced.addEventListener('change', update);
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', update);
       reduced.removeEventListener('change', update);
     };
-  }, [playing, podcast, style, phase]);
-  const position = usePlaybackPosition(progressSource, active);
-  const progress = duration > 0 ? Math.max(0, Math.min(position / duration, 1)) : 0;
+  }, []);
+  useLayoutEffect(() => {
+    // CSS owns every frame. Carry the angle across pauses, style changes and remounts.
+    root.current!.style.setProperty('--spin', `${phase.current}turn`);
+    if (!moving) return;
+    const started = Number(document.timeline.currentTime);
+    return () => {
+      // Two disc turns are a whole number of turns for both cassette hubs.
+      phase.current =
+        (phase.current + (Number(document.timeline.currentTime) - started) / TURN_MS) % 2;
+    };
+  }, [moving, style, phase]);
   return (
     <div
       ref={root}
-      className={`playback-visual visual-${podcast ? 'radio' : style}`}
-      data-style={podcast ? 'radio' : style}
-      data-moving={motion}
+      className={`playback-visual visual-${style}`}
+      data-style={style}
+      data-moving={moving}
       data-engaged={playing && settled}
-      role={podcast ? 'button' : 'img'}
+      role="img"
       tabIndex={0}
-      aria-label={podcast ? t('playbackStyle.podcastCoverAria') : t('playbackStyle.trackCoverAria')}
-      data-help={podcast ? t('playbackStyle.podcastCoverHelp') : t('playbackStyle.trackCoverHelp')}
-      style={
-        {
-          '--left-pack': `${38 - progress * 13}%`,
-          '--right-pack': `${25 + progress * 13}%`,
-          '--radio-progress': progress,
-        } as CSSProperties
-      }
-      onClick={(event) => {
-        if (!podcast) return;
-        event.stopPropagation();
-        onPreview();
-      }}
-      onContextMenu={(event) => {
-        if (!podcast) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onPreview();
-      }}
+      aria-label={t('playbackStyle.trackCoverAria')}
+      data-help={t('playbackStyle.trackCoverHelp')}
+      style={{ '--turn-duration': `${TURN_MS}ms` } as CSSProperties}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -187,77 +180,40 @@ export function PlaybackVisual({
         }
       }}
     >
-      {podcast ? (
-        <span className="radio-shell" data-live={playing ? 'true' : 'false'} aria-hidden="true">
-          <span className="radio-antenna" />
-          <span className="radio-top-label">WILDSTRING FM</span>
-          <span className="radio-display">
-            <Cover
-              trackId={track.id}
-              title={track.album || track.title}
-              size={320}
-              className="radio-cover"
-              source={track.cover_url}
-              onImage={onImage}
-            />
-            <span className="radio-display-copy">
-              <strong>{playing ? t('playbackStyle.onAir') : t('playbackStyle.standby')}</strong>
-              <span>{track.album || t('playbackStyle.podcastFallback')}</span>
-              <small className="radio-display-duration">
-                {duration > 0 ? `${time(position)} / ${time(duration)}` : '--:--'}
-              </small>
-            </span>
-          </span>
-          <span className="radio-speaker">
-            <span className="radio-meter" />
-            <span className="radio-meter" />
-            <span className="radio-meter" />
-            <span className="radio-meter" />
-            <span className="radio-meter" />
-          </span>
-          <span className="radio-tuning">
-            <span className="radio-dial" />
-            <span className="radio-frequency">88 · 94 · 101 · 108</span>
-          </span>
-          <span className="radio-status-light" />
+      <span className="cassette-case" aria-hidden="true">
+        <span className="cassette-paper">
+          <span className="cassette-brand">撒野 / WILDSTRING</span>
+          <strong>{track.title}</strong>
+          <span className="cassette-artist">{artist(track)}</span>
         </span>
-      ) : (
-        <>
-          <span className="cassette-case" aria-hidden="true">
-            <span className="cassette-paper">
-              <span className="cassette-brand">撒野 / WILDSTRING</span>
-              <strong>{track.title}</strong>
-              <span className="cassette-artist">{artist(track)}</span>
-            </span>
-            <span className="tape-window">
-              <span className="tape-pack tape-left" />
-              <span className="tape-pack tape-right" />
-              <span className="tape-guide" />
-              <span className="tape-hub tape-left" />
-              <span className="tape-hub tape-right" />
-            </span>
-            <span className="cassette-apron" />
-            {[0, 1, 2, 3].map((index) => (
-              <span key={index} className={`cassette-screw screw-${index}`} />
-            ))}
-          </span>
-          <span className="visual-platter">
-            <Cover
-              trackId={track.id}
-              title={track.album || track.title}
-              size={768}
-              className="fullscreen-cover"
-              source={track.cover_url}
-              onImage={onImage}
-            />
-          </span>
-          <span className="record-sheen" aria-hidden="true" />
-          <span className="tonearm" aria-hidden="true">
-            <span className="tonearm-pivot" />
-            <span className="tonearm-head" />
-          </span>
-        </>
-      )}
+        <span className="tape-window">
+          {active && style === 'cassette' && (
+            <TapePacks source={progressSource} duration={duration} />
+          )}
+          <span className="tape-guide" />
+          <span className="tape-hub tape-left" />
+          <span className="tape-hub tape-right" />
+        </span>
+        <span className="cassette-apron" />
+        {[0, 1, 2, 3].map((index) => (
+          <span key={index} className={`cassette-screw screw-${index}`} />
+        ))}
+      </span>
+      <span className="visual-platter">
+        <Cover
+          trackId={track.id}
+          title={track.album || track.title}
+          size={768}
+          className="fullscreen-cover"
+          source={track.cover_url}
+          onImage={onImage}
+        />
+      </span>
+      <span className="record-sheen" aria-hidden="true" />
+      <span className="tonearm" aria-hidden="true">
+        <span className="tonearm-pivot" />
+        <span className="tonearm-head" />
+      </span>
     </div>
   );
 }

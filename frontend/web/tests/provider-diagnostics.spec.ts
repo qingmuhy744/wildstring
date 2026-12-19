@@ -348,3 +348,34 @@ test('处理中可以关窗，任务记录和核对结果说明具体失败原�
   await expect(review).toContainText('TLS 连接提前断开');
   expect(posts).toBe(1);
 });
+
+test('Last.fm 网络检测区分密钥所属账号的 Pro 限制与普通 403', async ({ page }) => {
+  await login(page);
+  let code = 'lastfm_error_33';
+  await page.route('**/api/v1/manage/providers/network-test', (route) =>
+    route.fulfill({
+      json: {
+        proxy_mode: 'direct',
+        items: [
+          {
+            provider: 'lastfm',
+            status: 'error',
+            elapsed_ms: 28,
+            code,
+            http_status: 403,
+            via_proxy: false,
+          },
+        ],
+      },
+    }),
+  );
+  await settings(page);
+  const panel = page.getByRole('region', { name: '联网来源网络检测', exact: true });
+  const check = panel.getByRole('button', { name: '检测网络', exact: true });
+  await check.click();
+  await expect(panel).toContainText('API Key 的账号订阅 Pro');
+  code = 'provider_http_error';
+  await check.click();
+  await expect(panel).toContainText('来源拒绝访问');
+  await expect(panel).not.toContainText('账号订阅 Pro');
+});

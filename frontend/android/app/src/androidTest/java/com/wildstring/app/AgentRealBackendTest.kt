@@ -15,12 +15,12 @@ import org.junit.Test
 /** Only runs against the explicitly supplied disposable synthetic server, never the user's library. */
 class AgentRealBackendTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
-    @Test fun realApiDraftApprovalIdempotentApplyLocalAssistantInspectionAndInbox() {
+    @Test fun realApiDraftApprovalIdempotentApplyAssistantInspectionAndInbox() {
         val endpoint = InstrumentationRegistry.getArguments().getString("realBackend")
         assumeTrue("Pass realBackend for the disposable synthetic instance", endpoint != null)
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
-        compose.runOnIdle { vm.repository.session.invalidate(); vm.connect(endpoint!!, "admin", "disposable-browser-test-password", true) }
-        compose.waitUntil(20_000) { vm.state.value.connected && !vm.state.value.connecting }
+        val login = compose.runOnIdle { vm.repository.session.invalidate(); vm.connect(endpoint!!, "admin", "disposable-browser-test-password", true) }
+        compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.connecting }
         var conversationId: String? = null; var playlistId: String? = null
         try { runBlocking {
             val agent = vm.agent
@@ -41,11 +41,12 @@ class AgentRealBackendTest {
             assertEquals(playlistId, repeated.getAsJsonObject("result").text("playlist_id"))
             val playlist = vm.repository.api().playlist(vm.repository.url("api", "v1", "playlists", playlistId!!))
             assertEquals(2, playlist.trackCount)
-            val conversation = agent.request("conversations", "POST", jsonBody("title" to "Android 本地助手测试", "connection_id" to null))
+            val model = agent.all("connections").first { it.flag("enabled") }.text("id")
+            val conversation = agent.request("conversations", "POST", jsonBody("title" to "Android 助手测试", "connection_id" to model))
             conversationId = conversation.text("id")
-            val answer = agent.request("conversations/$conversationId/messages", "POST", jsonBody("content" to "测试曲", "connection_id" to null, "max_calls" to 2))
+            val answer = agent.request("conversations/$conversationId/messages", "POST", jsonBody("content" to "测试曲", "connection_id" to model, "max_calls" to 2))
             assertTrue(answer.objects("messages").any { it.text("role") == "assistant" && it.text("content").isNotBlank() })
-            assertEquals("local_fallback", answer.objects("runs").last().text("status"))
+            assertEquals("succeeded", answer.objects("runs").last().text("status"))
             val task = agent.request("tasks", "POST", jsonBody("max_tracks" to 2, "max_calls" to 0, "use_ai" to false))
             var latest = task
             repeat(100) {

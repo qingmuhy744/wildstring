@@ -21,7 +21,8 @@ class PodcastPendingOrderTest {
     }
 
     @Test fun equalTimestampsKeepTheirInputOrder() {
-        val ordered = orderPendingRows(listOf(row("a", "2026-11-09T10:00:00+00:00"), row("b", "2026-11-09T10:00:00+00:00")))
-        assertEquals(listOf("a", "b"), ordered.map { it.episodeId })
+        val sameTime = "2026-11-09T10:00:00+00:00"
+        val ordered = orderPendingRows(listOf(row("b", sameTime), row("a", sameTime)))
+        assertEquals(listOf("b", "a"), ordered.map { it.episodeId })
     }
 }

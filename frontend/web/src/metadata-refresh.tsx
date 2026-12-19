@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnostics';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 
 export type RefreshTarget = { scope: 'track' | 'album' | 'library'; id?: string; label: string };
 interface RefreshBatch {
@@ -63,15 +64,7 @@ export function MetadataRefreshDialog({
       progress.current?.closest('.scroll-dialog-body')?.scrollTo(0, 0);
     }
   }, [done]);
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const node = dialog.current;
-    node?.showModal();
-    return () => {
-      node?.close();
-      previous?.focus({ preventScroll: true });
-    };
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     if (!batchId) return;
     const controller = new AbortController();
@@ -182,7 +175,7 @@ export function MetadataRefreshDialog({
       <div className="scroll-dialog-body">
         <p>{target.label}</p>
         {!done ? (
-          <fieldset disabled={busy}>
+          <fieldset className="settings-section-card" disabled={busy}>
             <label>
               {t('metadataRefresh.updateMode')}
               <select value={mode} onChange={(e) => setMode(e.target.value)}>

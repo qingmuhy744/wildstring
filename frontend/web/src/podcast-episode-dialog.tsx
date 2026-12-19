@@ -1,13 +1,17 @@
-import { useEffect, useRef } from 'react';
+import { PodcastTranscript, useEpisodeTranscript } from './podcast-transcript';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { Icon } from './icons';
-import { renderPodcastDescription } from './podcast-description';
+import { renderPodcastDescription, useEpisodeDescription } from './podcast-description';
+import type { EpisodeFavorites } from './podcast-favorites';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import './podcast-episode-dialog.css';
 
 export function PodcastEpisodeDialog({
   episode,
+  initialTranscript,
   podcast,
   date,
   duration,
@@ -15,9 +19,10 @@ export function PodcastEpisodeDialog({
   onPlay,
   onQueue,
   onSave,
-  onToggleFavorite,
+  favorites,
 }: {
   episode: PodcastEpisode;
+  initialTranscript: boolean;
   podcast: PodcastSummary;
   date: string;
   duration: string;
@@ -25,23 +30,21 @@ export function PodcastEpisodeDialog({
   onPlay: () => void;
   onQueue: (next: boolean) => void;
   onSave: () => void;
-  onToggleFavorite?: () => void;
+  favorites: EpisodeFavorites;
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const node = dialog.current;
-    node?.showModal();
-    return () => {
-      node?.close();
-      previous?.focus({ preventScroll: true });
-    };
-  }, []);
+  const [transcript, setTranscript] = useState(initialTranscript);
+  const { description, status } = useEpisodeDescription(
+    transcript ? null : episode.id,
+    episode.description_truncated ? undefined : (episode.description ?? ''),
+  );
+  const session = useEpisodeTranscript(transcript ? episode.id : null);
+  useEffect(() => openModalDialog(dialog.current), []);
   const extension = new URL(episode.audio_url).pathname.match(
     /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i,
   )?.[1];
-  const isFavorited = Boolean(episode.favorite || episode.favorited || episode.loved);
+  const isFavorited = favorites.isFavorite(episode);
   return (
     <dialog
       ref={dialog}
@@ -84,17 +87,34 @@ export function PodcastEpisodeDialog({
       </header>
       <section
         className="episode-dialog-description"
-        aria-label={t('podcastEpisodeDialog.descriptionAriaLabel')}
+        aria-label={t(
+          transcript ? 'podcastStage.transcript' : 'podcastEpisodeDialog.descriptionAriaLabel',
+        )}
         tabIndex={0}
       >
-        <h3>{t('podcastEpisodeDialog.descriptionHeading')}</h3>
-        {renderPodcastDescription(episode.description) || (
-          <p>{t('podcastEpisodeDialog.noDescription')}</p>
+        <div className="episode-dialog-views">
+          <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}>
+            {t('podcastEpisodeDialog.descriptionHeading')}
+          </button>
+          <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}>
+            {t('podcastStage.transcript')}
+          </button>
+        </div>
+        {transcript ? (
+          <PodcastTranscript
+            session={session}
+            segments={session.remote?.transcript?.segments ?? null}
+          />
+        ) : (
+          status ||
+          renderPodcastDescription(description ?? '') || (
+            <p>{t('podcastEpisodeDialog.noDescription')}</p>
+          )
         )}
       </section>
       <footer className="episode-dialog-footer">
         <div className="episode-dialog-playback">
-          <button type="button" className="primary" onClick={onPlay}>
+          <button type="button" className={transcript ? undefined : 'primary'} onClick={onPlay}>
             <Icon name="play" />
             {t('podcastEpisodeDialog.playEpisode')}
           </button>
@@ -118,24 +138,23 @@ export function PodcastEpisodeDialog({
               ? t('podcastEpisodeDialog.downloadExtension', { extension: extension.toUpperCase() })
               : t('podcastEpisodeDialog.downloadAudio')}
           </a>
-          <span>{t('podcastEpisodeDialog.saveToDevice')}</span>
-          {onToggleFavorite && (
-            <button
-              type="button"
-              className={`episode-favorite-btn${isFavorited ? ' active' : ''}`}
-              onClick={onToggleFavorite}
-              title={
-                isFavorited
-                  ? t('podcastEpisodeDialog.unfavoriteTooltip')
-                  : t('podcastEpisodeDialog.favoriteTooltip')
-              }
-            >
-              <Icon name="heart" />
-              {isFavorited
-                ? t('podcastEpisodeDialog.unfavorite')
-                : t('podcastEpisodeDialog.favorite')}
-            </button>
-          )}
+          <button
+            type="button"
+            aria-pressed={isFavorited}
+            className={`episode-favorite-btn${isFavorited ? ' active' : ''}`}
+            disabled={favorites.pending.has(episode.id)}
+            onClick={() => void favorites.toggle(episode.id, isFavorited)}
+            title={
+              isFavorited
+                ? t('podcastEpisodeDialog.unfavoriteTooltip')
+                : t('podcastEpisodeDialog.favoriteTooltip')
+            }
+          >
+            <Icon name="heart" />
+            {isFavorited
+              ? t('podcastEpisodeDialog.unfavorite')
+              : t('podcastEpisodeDialog.favorite')}
+          </button>
           <button type="button" className="episode-save-btn" onClick={onSave}>
             {episode.resource_saved
               ? t('podcastEpisodeDialog.unsaveResource')

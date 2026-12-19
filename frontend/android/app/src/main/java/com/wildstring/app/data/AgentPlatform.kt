@@ -32,10 +32,23 @@ internal fun jsonBody(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject
 } }
 internal fun jsonStrings(values: List<String>) = JsonArray().apply { values.forEach(::add) }
 
-class AgentApiException(val status: Int, val code: String, val traceId: String?) : IOException(agentError(status, code, traceId))
+class AgentApiException(val status: Int, val code: String, traceId: String?) : IOException(agentError(status, code)) {
+    val traceId = diagnosticId(traceId)
+}
 internal fun diagnosticId(value: String?): String? = value?.takeIf { it.matches(Regex("[a-fA-F0-9]{16,64}")) }
-internal fun agentError(status: Int, code: String, traceId: String?): String {
-    val description = when {
+internal fun parseAgentErrorCode(raw: String?): String = raw?.takeIf { it.isNotBlank() }?.let { body ->
+    runCatching {
+        val detail = JsonParser.parseString(body).asJsonObject.get("detail") ?: return@runCatching ""
+        when {
+            detail.isJsonObject -> detail.asJsonObject.text("code")
+            detail.isJsonPrimitive -> detail.asString
+            else -> ""
+        }
+    }.getOrDefault("")
+}.orEmpty()
+internal fun agentError(status: Int, code: String): String {
+    return when {
+        code == "album_metadata_version_conflict" -> AppLanguage.string(R.string.album_conflict)
         code == "podcast_subscriptions_disabled" -> AppLanguage.string(R.string.agent_plat_err_podcast_subscriptions_disabled)
         code == "podcast_not_found" -> AppLanguage.string(R.string.agent_plat_err_podcast_not_found)
         code == "podcast_publisher_not_found" -> AppLanguage.string(R.string.agent_plat_err_podcast_publisher_not_found)
@@ -70,6 +83,12 @@ internal fun agentError(status: Int, code: String, traceId: String?): String {
         code == "cover_candidate_changed" -> AppLanguage.string(R.string.agent_plat_err_cover_candidate_changed)
         code == "cover_snapshot_unavailable" -> AppLanguage.string(R.string.agent_plat_err_cover_snapshot_unavailable)
         code == "metadata_version_conflict" -> AppLanguage.string(R.string.agent_plat_err_metadata_version_conflict)
+        code == "draft_revert_conflict" -> AppLanguage.string(R.string.agent_plat_err_draft_revert_conflict)
+        code == "draft_not_revertible" -> AppLanguage.string(R.string.agent_plat_err_draft_not_revertible)
+        code == "draft_already_reverted" -> AppLanguage.string(R.string.agent_plat_err_draft_already_reverted)
+        code == "draft_not_applied" -> AppLanguage.string(R.string.agent_plat_err_draft_not_applied)
+        code == "lyrics_file_changed" -> AppLanguage.string(R.string.agent_plat_err_lyrics_file_changed)
+        code == "draft_revert_session_required" -> AppLanguage.string(R.string.agent_plat_err_draft_revert_session_required)
         code == "ai_output_limit" -> AppLanguage.string(R.string.agent_plat_err_ai_output_limit)
         code == "ai_content_filtered" -> AppLanguage.string(R.string.agent_plat_err_ai_content_filtered)
         code == "ai_response_failed" -> AppLanguage.string(R.string.agent_plat_err_ai_response_failed)
@@ -88,7 +107,6 @@ internal fun agentError(status: Int, code: String, traceId: String?): String {
         status == 422 || status == 400 -> AppLanguage.string(R.string.agent_plat_err_validation_failed)
         else -> AppLanguage.string(R.string.agent_plat_err_generic, status)
     }
-    return description + diagnosticId(traceId)?.let { "\n" + AppLanguage.string(R.string.agent_plat_diagnostic_id, it) }.orEmpty()
 }
 
 internal fun inspectionStage(stage: String, status: String): String = when (stage) {
@@ -102,10 +120,13 @@ internal fun inspectionStage(stage: String, status: String): String = when (stag
 
 data class AgentInboxState(val owner: String? = null, val items: List<JsonObject> = emptyList(), val unread: Int = 0,
     val highWatermark: Long = 0, val cursor: String? = null, val loading: Boolean = false,
-    val supported: Boolean? = null, val error: String? = null)
+    val supported: Boolean? = null, val error: String? = null, val diagnostic: String? = null)
 
 /** Inbox reads never change read state. A cursor belongs to one selected server and account. */
-class AgentPlatform(private val repository: Repository) {
+class AgentPlatform(
+    private val repository: Repository,
+    private val onDraftReverted: suspend (owner: String?, draft: JsonObject) -> Unit = { _, _ -> },
+) {
     private val inboxMutable = MutableStateFlow(AgentInboxState())
     val inbox = inboxMutable.asStateFlow()
     private val syncLock = Mutex()
@@ -126,8 +147,8 @@ class AgentPlatform(private val repository: Repository) {
         }
         requireOwner(owner)
         if (!response.isSuccessful) {
-            val code = response.errorBody()?.use { runCatching { JsonParser.parseString(it.string()).asJsonObject.text("detail") }.getOrDefault("") }.orEmpty()
-            throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
+            val code = response.errorBody()?.use { parseAgentErrorCode(it.string()) }.orEmpty()
+            throw AgentApiException(response.code(), code, response.headers()["X-Wildstring-Trace-Id"])
         }
         return response.body() ?: JsonObject()
     }
@@ -146,7 +167,7 @@ class AgentPlatform(private val repository: Repository) {
         val owner = repository.session.cacheScope() ?: return@withLock
         if (inboxMutable.value.owner != owner) reset()
         val previous = inboxMutable.value
-        inboxMutable.value = previous.copy(loading = true, error = null)
+        inboxMutable.value = previous.copy(loading = true, error = null, diagnostic = null)
         try {
             try { syncInbox(owner, full = force || previous.cursor == null) }
             catch (error: AgentApiException) { if (error.status != 410) throw error; syncInbox(owner, full = true) }
@@ -154,7 +175,7 @@ class AgentPlatform(private val repository: Repository) {
         catch (error: Exception) {
             if (owner == repository.session.cacheScope()) inboxMutable.value = inboxMutable.value.copy(loading = false,
                 supported = if (error is AgentApiException && error.status == 404) false else inboxMutable.value.supported,
-                error = if (error is AgentApiException) error.message else friendlyError(error))
+                error = friendlyError(error), diagnostic = error.diagnosticForDisplay())
         } finally { if (owner == repository.session.cacheScope()) inboxMutable.value = inboxMutable.value.copy(loading = false) }
     }
     private suspend fun syncInbox(owner: String, full: Boolean) {
@@ -193,6 +214,20 @@ class AgentPlatform(private val repository: Repository) {
         request("notifications/read-all", "POST", jsonBody("high_watermark" to snapshot))
         refreshInbox()
     }
+    suspend fun revertDraft(draftId: String, version: Long): JsonObject {
+        val owner = repository.session.cacheScope()
+        val result = request("drafts/$draftId/revert", "POST", jsonBody("version" to version))
+        onDraftReverted(owner, result)
+        refreshInbox(force = true)
+        return result
+    }
+}
+
+internal fun revertedCreatedPlaylistId(draft: JsonObject): String? {
+    if (draft.text("kind") != "playlist") return null
+    val payload = draft.objectOrNull("payload") ?: return null
+    if (payload.text("playlist_id").isNotBlank()) return null
+    return draft.objectOrNull("result")?.text("playlist_id")?.takeIf(String::isNotBlank)
 }
 
 internal fun mergeInbox(existing: List<JsonObject>, changes: List<JsonObject>): List<JsonObject> {

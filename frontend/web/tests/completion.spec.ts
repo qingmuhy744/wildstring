@@ -86,13 +86,15 @@ test('短列表收齐跨页歌曲，读取失败或列表变化保留已有播�
   const before = await audio(page);
   fail = true;
   await page.getByRole('button', { name: '播放 跨页曲目 2', exact: true }).click();
-  await expect(page.locator('.toast')).toContainText('请求未完成');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('请求未完成');
   expect((await persisted(page)).tracks.length).toBe(57);
   expect((await audio(page)).source).toBe(before.source);
   fail = false;
   huge = true;
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
-  await expect(page.locator('.toast')).toContainText('曲库内容已变化');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
+    '曲库内容已变化',
+  );
   expect((await audio(page)).source).toBe(before.source);
 });
 
@@ -213,6 +215,7 @@ test('完整离线下载、断网刷新静态壳、Blob播放、删除及退出�
   await login(page);
   await downloadFirst(page);
   expect(await downloads(page)).toBe(1);
+  await section(page, '个人设置');
   await offline(context, page);
   await page.getByRole('button', { name: '离线播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source.startsWith('blob:')).toBe(true);

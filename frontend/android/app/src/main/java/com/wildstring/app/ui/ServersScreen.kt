@@ -25,11 +25,31 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.data.ServerConfiguration
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.ServerRouteManager.RouteProbe
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable internal fun ServersScreen(vm: MusicViewModel, dismiss: () -> Unit) {
-    val servers by vm.repository.session.servers.collectAsStateWithLifecycle()
+    val session = vm.repository.session
+    val servers by session.servers.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
+    val activeId = session.activeServerId
+    // Inactive accounts can only change by switching servers or replacing their URL.
+    val inactive = remember(servers, activeId) { servers.filter { it.id != activeId }.map { it.id to it.url } }
+    val usernames by key(session, inactive) {
+        produceState<Map<String, String>>(emptyMap()) {
+            value = withContext(Dispatchers.IO) {
+                buildMap {
+                    for ((id, _) in inactive) if (session.hasSession(id)) {
+                        put(id, session.accountFor(id)?.username.orEmpty())
+                    }
+                }
+            }
+        }
+    }
+    val activeSignedIn = remember(session, activeId, state.serverSelection, state.connected, state.account) {
+        activeId != null && session.hasSession(activeId)
+    }
     var editing by remember { mutableStateOf<ServerConfiguration?>(null) }
     var adding by remember { mutableStateOf(false) }
     var showRoutes by remember { mutableStateOf(false) }
@@ -54,12 +74,14 @@ import kotlinx.coroutines.launch
                     item { Text(stringResource(R.string.server_switch_hint), style = MaterialTheme.typography.bodySmall) }
                     if (servers.isEmpty()) item { Text(stringResource(R.string.servers_empty), Modifier.padding(vertical = 24.dp)) }
                     items(servers, key = { it.id }) { server ->
-                        val active = server.id == vm.repository.session.activeServerId
+                        val active = server.id == activeId
+                        val signedIn = if (active) activeSignedIn else server.id in usernames
+                        val username = if (active) state.account?.username else usernames[server.id]
                         ElevatedCard(Modifier.fillMaxWidth().testTag("server-${server.id}")) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(server.label, style = MaterialTheme.typography.titleMedium)
                                 if (server.name.isNotBlank()) Text(server.url, style = MaterialTheme.typography.bodySmall)
-                                Text((if (active) stringResource(R.string.server_current_prefix) else "") + (if (vm.repository.session.hasSession(server.id)) stringResource(R.string.server_saved_signin) + vm.repository.session.accountFor(server.id)?.username?.let { " · $it" }.orEmpty() else stringResource(R.string.server_not_signed_in)) + (if (active && state.serverVersion != null) stringResource(R.string.about_server_version, state.serverVersion.orEmpty()) else ""), style = MaterialTheme.typography.bodySmall)
+                                Text((if (active) stringResource(R.string.server_current_prefix) else "") + (if (signedIn) stringResource(R.string.server_saved_signin) + username?.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty() else stringResource(R.string.server_not_signed_in)) + (if (active && state.serverVersion != null) stringResource(R.string.about_server_version, state.serverVersion.orEmpty()) else ""), style = MaterialTheme.typography.bodySmall)
                                 if (active && state.connected) TextButton({ showRoutes = true }) { Text(stringResource(R.string.srv_scr_routes_and_failover)) }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Row { IconButton({ editing = server }, Modifier.testTag("server-edit-${server.id}")) { Icon(Icons.Default.Edit, stringResource(R.string.edit_named, server.label)) }

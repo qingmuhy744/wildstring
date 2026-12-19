@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import type { MusicLibrary } from './music-libraries';
 
 type Access = { version: number; library_ids: string[] };
@@ -24,11 +25,7 @@ export function UserLibraryAccessDialog({
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const endpoint = `/libraries/access/${encodeURIComponent(user.id)}`;
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);

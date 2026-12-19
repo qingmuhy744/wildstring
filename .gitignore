@@ -37,3 +37,10 @@ local.properties
 *.keystore
 *.apk
 *.aab
+
+# Manual benchmark reports and disposable fixtures
+/benchmarks/results/
+/benchmarks/fixture-*/
+
+# Cast bridge Rust build artifacts
+cast-bridge/target/

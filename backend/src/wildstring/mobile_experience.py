@@ -17,7 +17,7 @@ from wildstring.recommendations import (
 )
 
 
-def experience_router(repository, auth, providers, platform=None):
+def experience_router(repository, auth, providers, platform=None, *, events):
     def private_response(response: Response):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Vary"] = "Cookie"
@@ -34,12 +34,12 @@ def experience_router(repository, auth, providers, platform=None):
     mutation = [Depends(auth.require_client)]
 
     @router.get("/playback/state")
-    def playback_get(repository: current):
-        return get_state(repository)
+    def playback_get(repository: current, user: Annotated[dict, Depends(auth.require_session)]):
+        return get_state(repository, user)
 
     @router.put("/playback/state", dependencies=mutation)
     def playback_put(body: PlaybackState, repository: current):
-        return put_state(repository, body)
+        return put_state(repository, body, events=events)
 
     @router.get("/recommendations/preferences")
     def preferences_get(repository: current):

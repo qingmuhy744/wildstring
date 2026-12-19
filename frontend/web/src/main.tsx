@@ -1,9 +1,11 @@
+import { MotionConfig } from 'motion/react';
 import { StrictMode, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
 import i18n, { applyLanguagePreference } from './i18n';
 import { api, type User } from './api';
 import { Brand } from './brand';
+import { ModelConnectionsProvider } from './model-connection';
 import { Library } from './library';
 import { OAuthAuthorize } from './oauth-authorize';
 import { ThemeControl } from './theme';
@@ -15,12 +17,14 @@ import './browse.css';
 import './podcasts.css';
 import './podcast-player.css';
 import './settings.css';
+import './cast.css';
 
 type AuthStatus = {
   configured: boolean;
   authenticated: boolean;
   user?: User;
   version?: string;
+  capabilities?: string[];
 };
 
 function Login({
@@ -87,7 +91,6 @@ function Login({
           <h2 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h2>
           {configured ? (
             <form onSubmit={submit}>
-              <p className="muted">{t('login.subtitle')}</p>
               {notice && <p role="status">{notice}</p>}
               <label>
                 {t('login.username')}
@@ -232,7 +235,14 @@ function App() {
           await clearOfflineAccount();
           setNotice(i18n.t('session.statusChanged'));
           setAuth({ ...status, authenticated: false });
-        } else applyLanguagePreference(status.user?.language);
+        } else {
+          applyLanguagePreference(status.user?.language);
+          setAuth((value) =>
+            value?.authenticated && value.user?.id === status.user?.id
+              ? { ...value, capabilities: status.capabilities }
+              : value,
+          );
+        }
       } catch {
         /* network outages do not revoke offline access */
       }
@@ -298,24 +308,42 @@ function App() {
           if (offlineUser() && offlineUser()?.id !== user.id) await clearOfflineAccount();
           localStorage.removeItem('wildstring:offline-signed-out');
           setOfflineAccount(user);
-          setAuth({ configured: true, authenticated: true, user });
+          const status = await api<AuthStatus>('/auth/status', { timeoutMs: 8000 }).catch(
+            () => null,
+          );
+          setAuth({
+            configured: true,
+            authenticated: true,
+            user,
+            capabilities: status?.capabilities,
+          });
         }}
       />
     );
   if (isOAuthAuthorize) return <OAuthAuthorize user={auth.user!} onSwitchAccount={handleLogout} />;
-  return <Library key={auth.user!.id} user={auth.user!} onLogout={handleLogout} />;
+  return (
+    <ModelConnectionsProvider key={auth.user!.id}>
+      <Library
+        user={auth.user!}
+        richMetadataFilters={auth.capabilities?.includes('rich_metadata_filters') ?? false}
+        onLogout={handleLogout}
+      />
+    </ModelConnectionsProvider>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <DesktopHelpProvider>
-      <App />
-    </DesktopHelpProvider>
+    <MotionConfig reducedMotion="user">
+      <DesktopHelpProvider>
+        <App />
+      </DesktopHelpProvider>
+    </MotionConfig>
   </StrictMode>,
 );
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+    void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
   });
 }

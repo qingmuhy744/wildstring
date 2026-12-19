@@ -21,7 +21,6 @@ from test_source_plugins import package
 
 from wildstring.agent_platform import AgentPlatform
 from wildstring.agent_schema import migrate_draft_revert
-from wildstring.database import SCHEMA_VERSION
 from wildstring.library.artwork import CoverSelections
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.lyric_edits import LyricsEditor, LyricsUpdate
@@ -78,7 +77,7 @@ def test_schema_70_to_71_migration_idempotent(tmp_path):
         )
         migrate_draft_revert(conn)
         migrate_draft_revert(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 71
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 71
         cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_drafts)")}
         assert {"revert_values", "reverted_at"} <= cols
 
@@ -308,6 +307,12 @@ def test_revert_metadata_batch_and_linked_cover_child_draft(
         child_after = api.get(BASE + f"/drafts/{cover['id']}", headers=HEADERS).json()
         assert child_after["status"] == "reverted"
         assert child_after["reverted_at"] is not None
+        album_id = api.get("/api/v1/albums").json()["items"][0]["id"]
+        history = api.get(f"/api/v1/manage/albums/{album_id}/history?kind=cover").json()["items"]
+        assert [e["source"] for e in history] == ["agent_revert", "agent_draft"]
+        assert all(
+            e["source_ref"] == parent["id"] and e["summary"]["tracks_updated"] == 2 for e in history
+        )
         editor = MetadataEditor(service.repository)
         for item in items:
             assert editor.read(item["id"])["overrides"] == {}
@@ -416,7 +421,7 @@ def test_revert_cover_absent_present_and_missing_snapshot(
             )
 
 
-def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
+def test_revert_lyrics_existed_false_true_file_changed_and_mcp_revert(
     settings, authenticated_client, monkeypatch
 ):
     monkeypatch.setattr(Providers, "start", lambda self: None)
@@ -499,12 +504,35 @@ def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
             "lyr-b",
         )
 
-        # MCP cannot revert lyrics drafts (403 draft_revert_session_required)
-        mcp_res = tool(api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]})
-        assert (
-            mcp_res.status_code == 403
-            and mcp_res.json()["detail"] == "draft_revert_session_required"
+        # MCP allows reverting single-track lyrics within 7 days
+        assert da["mcp_revertible"] is True
+        old_stamp = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+        with service.database.connect(write=True) as db:
+            snap_raw, orig_updated = db.execute(
+                "SELECT revert_values, updated_at FROM agent_drafts WHERE id=?", (da["id"],)
+            ).fetchone()
+            snap = json.loads(snap_raw)
+            orig_applied = snap["applied_at"]
+            snap["applied_at"] = old_stamp
+            db.execute(
+                "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
+                (json.dumps(snap), old_stamp, da["id"]),
+            )
+        expired_draft = result(api, token, "get_draft", {"draft_id": da["id"]})
+        assert expired_draft["revertible"] is True and expired_draft["mcp_revertible"] is False
+        mcp_expired = tool(
+            api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]}
         )
+        assert (
+            mcp_expired.status_code == 409
+            and mcp_expired.json()["detail"] == "draft_revert_window_expired"
+        )
+        with service.database.connect(write=True) as db:
+            snap["applied_at"] = orig_applied
+            db.execute(
+                "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
+                (json.dumps(snap), orig_updated, da["id"]),
+            )
 
         # Session revert on B restores prior user text & bumps version
         rev_b = api.post(
@@ -517,9 +545,16 @@ def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
         assert b_after["override"] == "[00:01.00]Original B"
         assert b_after["version"] == 4
 
-        # Modifying underlying audio lyrics triggers 409 lyrics_file_changed
+        # Modifying underlying audio lyrics triggers 409 lyrics_file_changed on both MCP and session revert
         put_lyrics(path_a, "[00:05.00]Modified source file")
         scan_library(settings)
+        mcp_file_changed = tool(
+            api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]}
+        )
+        assert (
+            mcp_file_changed.status_code == 409
+            and mcp_file_changed.json()["detail"] == "lyrics_file_changed"
+        )
         file_changed = api.post(
             BASE + f"/drafts/{da['id']}/revert",
             headers=HEADERS,
@@ -560,19 +595,18 @@ def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
             ),
             "lyr-c",
         )
-        rev_c = api.post(
-            BASE + f"/drafts/{dc['id']}/revert",
-            headers=HEADERS,
-            json={"version": dc["version"]},
+        mcp_rev_c = tool(
+            api, token, "revert_draft", {"draft_id": dc["id"], "version": dc["version"]}
         )
-        assert rev_c.status_code == 200, rev_c.text
+        assert mcp_rev_c.status_code == 200, mcp_rev_c.text
+        rev_c_data = mcp_rev_c.json()["result"]
+        assert rev_c_data["status"] == "reverted"
+        assert rev_c_data["revertible"] is False and rev_c_data["mcp_revertible"] is False
         c_after = le.read(tc["id"])
         assert c_after["version"] == 3
         assert c_after["override"] is None
-        assert (
-            result(api, token, "get_lyrics_quality", {"track_id": tc["id"]})["quality"]["level"]
-            == 0
-        )
+        c_quality = result(api, token, "get_lyrics_quality", {"track_id": tc["id"]})
+        assert c_quality["quality"]["level"] == 0
         assert path_c.exists()
 
 
@@ -1255,9 +1289,9 @@ def test_uploaded_cover_and_sidecar_retention_through_revert(
         assert up.status_code == 200, up.text
         orig_sha = up.json()["image_sha256"]
         artwork_dir = settings.data_dir / "artwork"
-        # Sidecar export already cleaned up the uploaded blob in central artwork/.
+        # Simulate a legacy upload whose only remaining copy is the portable sidecar.
         assert (settings.library_dir / "Artist/Album/.wildstring/cover.jpg").is_file()
-        assert not (artwork_dir / orig_sha).exists()
+        (artwork_dir / orig_sha).unlink()
 
         providers = api.app.state.providers
         assert enable(api, auto_new=False).status_code == 200
@@ -1317,6 +1351,10 @@ def test_uploaded_cover_and_sidecar_retention_through_revert(
             ).fetchone()
             assert row["filename"] == orig_sha
             assert row["source_url"] == "upload"
+
+        history = api.get(f"/api/v1/manage/albums/{album_id}/history?kind=cover").json()["items"]
+        assert [e["source"] for e in history] == ["agent_revert", "agent_draft", "manual"]
+        assert history[0]["source_ref"] == history[1]["source_ref"] == applied_cover["id"]
 
         # Case 2: metadata_batch with linked cover replacing uploaded/sidecar cover
         providers.enqueue([track["id"]])
@@ -1815,9 +1853,10 @@ class Plugin:
         )
         assert batch_draft["status"] == "pending"
         assert batch_draft["preview_digest"]
-        assert batch_draft["before"]["count"] == 2
-        assert len(batch_draft["before"]["items"]) == 2
-        assert batch_draft["before"]["items"][1]["candidate_lines"]
+        full_batch = result(api, token, "get_draft", {"draft_id": batch_draft["id"]})
+        assert full_batch["before"]["count"] == 2
+        assert len(full_batch["before"]["items"]) == 2
+        assert full_batch["before"]["items"][1]["candidate_lines"]
 
         # Accept without preview_digest is rejected (409 draft_preview_required)
         no_preview = api.post(

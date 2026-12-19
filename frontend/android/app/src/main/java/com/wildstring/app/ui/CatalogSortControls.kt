@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -27,7 +28,11 @@ import com.wildstring.app.data.*
         TextButton({ expanded = true }, Modifier.heightIn(min = 48.dp).testTag("catalog-sort").semantics {
             stateDescription = if (state.order == "asc") resources.getString(R.string.sort_ascending) else resources.getString(R.string.sort_descending)
         }, colors = ButtonDefaults.textButtonColors(contentColor = if (state.kind == "albums") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
-            contentPadding = PaddingValues(horizontal = 6.dp)) {
+            contentPadding = if (state.kind == "albums") PaddingValues(0.dp) else PaddingValues(horizontal = 6.dp)) {
+            if (state.kind == "albums") {
+                Icon(Icons.Default.SwapVert, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+            }
             Text(stringResource(catalogSortLabel(state.sort, context)), modifier = Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Default.ArrowDropDown, null)

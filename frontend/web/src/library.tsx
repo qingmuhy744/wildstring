@@ -1,3 +1,9 @@
+import { PlaylistReorder } from './playlist-reorder';
+import { CommandSearch } from './command-search';
+import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
+import { castHint } from './cast-output';
+import { AnimatePresence } from 'motion/react';
+import { Toaster, toast } from 'sonner';
 import { trackUnavailableReason } from './api';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
@@ -15,6 +21,7 @@ import {
   useState,
   type FormEvent,
   type SetStateAction,
+  Fragment,
 } from 'react';
 import {
   api,
@@ -37,7 +44,9 @@ import { AccountAvatar } from './avatar';
 import { Cover } from './cover';
 import { useFavorites } from './favorites';
 import { NowPlaying } from './now-playing';
-import { PlayerBar, usePlayer } from './player';
+import { TrackInfoDialog, type TrackFilter } from './track-info-dialog';
+import { PlayerBar, usePlayer, useSystemMediaSession } from './player';
+import { useCast } from './cast';
 import { PlaylistEditor } from './playlist-editor';
 import { PlaylistMenu } from './playlist-menu';
 import { AlbumEditor } from './album-editor';
@@ -45,8 +54,10 @@ import { AlbumMenu } from './album-menu';
 import { PlaybackSync } from './playback-sync';
 import { PodcastProgressDialog } from './podcast-progress-dialog';
 import { QueuePanel } from './queue-panel';
-import { Management, type ManagementTab } from './management';
+import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
+import { useModelConnections } from './model-connection';
+import { useSidebarGroups } from './sidebar-preferences';
 import { PersonalSettings, type PersonalSection } from './personal-settings';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { MetadataEditor } from './metadata-editor';
@@ -54,10 +65,9 @@ import { MetadataRefreshDialog, type RefreshTarget } from './metadata-refresh';
 import { MetadataReviewDialog } from './metadata-review';
 import { LyricScanDialog } from './lyric-scans';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
-import { PodcastsPage } from './podcasts';
+
 import { resetWorkspaceDetail } from './workspace-history';
-import { Bookshelf, readingBookId } from './bookshelf';
-import { BookAudioElement, useBookAudioSession, type Book } from './book-reader';
+import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
 import { TrackList } from './track-list';
 import type { TrackBlockMeasurements } from './track-window';
@@ -72,7 +82,12 @@ import type { TrackOperations } from './track-actions';
 import { Discover } from './discover';
 import { OfflinePanel } from './offline-panel';
 import { Notifications, useNotifications } from './notifications';
-import type { NotificationAction } from './agent-api';
+import type {
+  AssistantContext,
+  ReaderChat,
+  DraftReviewScope,
+  NotificationAction,
+} from './agent-api';
 import './workspace.css';
 import { followPlaylist, followedPlaylists, useOfflinePlaylistSync } from './offline-playlists';
 import {
@@ -83,6 +98,15 @@ import {
 } from './playback-state';
 import { saveDownloads, usingOfflineAccess } from './offline';
 
+const Bookshelf = lazy(() =>
+  import('./bookshelf').then((module) => ({ default: module.Bookshelf })),
+);
+const PodcastsPage = lazy(() =>
+  import('./podcasts').then((module) => ({ default: module.PodcastsPage })),
+);
+const Management = lazy(() =>
+  import('./management').then((module) => ({ default: module.Management })),
+);
 const Assistant = lazy(() =>
   import('./assistant').then((module) => ({ default: module.Assistant })),
 );
@@ -195,7 +219,9 @@ type CatalogLocation = {
   accountOpen: boolean;
   album: Album | null;
   selectedArtist: Artist | null;
+  artistLibraryId: string | undefined;
   artistRole: string;
+  trackFilters?: Partial<Record<TrackFilter, string>>;
   artistView: 'tracks' | 'albums';
   playlist: Playlist | null;
   query: string;
@@ -226,7 +252,67 @@ function fitCollectionMenu(menu: HTMLDetailsElement | null) {
   panel.style.translate = `${fitted - left}px`;
 }
 
-export function Library({ onLogout, user }: { onLogout: () => Promise<void>; user: User }) {
+function normalizeArtistName(name: string) {
+  return (
+    name
+      .normalize('NFKC')
+      // Fold one code point at a time so lowercasing cannot introduce a contextual final sigma.
+      .replace(/[^ı]/gu, (character) =>
+        character === 'ẞ' ? 'ss' : character.toUpperCase().toLowerCase(),
+      )
+      .trim()
+      .replace(/\s+/g, ' ')
+  );
+}
+
+function AlbumDescription({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const node = paragraph.current!;
+    function measure() {
+      node.classList.add('clamped');
+      const clipped = node.scrollHeight > node.clientHeight + 1;
+      node.classList.toggle('clamped', !expanded);
+      setOverflow(clipped);
+      if (!clipped) setExpanded(false);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+  return (
+    <div className="album-description">
+      <p id="album-description" ref={paragraph} className={expanded ? '' : 'clamped'}>
+        {text}
+      </p>
+      {overflow && (
+        <button
+          type="button"
+          className="text-button"
+          aria-controls="album-description"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? 'albumEditor.collapse' : 'albumEditor.expand')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Library({
+  onLogout,
+  user,
+  richMetadataFilters,
+}: {
+  onLogout: () => Promise<void>;
+  user: User;
+  richMetadataFilters: boolean;
+}) {
   const { t } = useTranslation();
   const collectionMenu = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => fitCollectionMenu(collectionMenu.current));
@@ -240,15 +326,29 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   const profile = currentUser.profile;
   const canManage = profile !== 'listener';
   const canImport = profile === 'owner' || profile === 'librarian';
-  const [accountOpen, setAccountOpen] = useState(() =>
-    ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || ''),
+  const offlineStart = usingOfflineAccess() || !navigator.onLine;
+  const [manageOpen, setManageOpen] = useState(
+    () =>
+      !offlineStart &&
+      ((canManage && new URLSearchParams(window.location.search).get('manage') === '1') ||
+        (user.profile === 'owner' && hasDriveCallback())),
+  );
+  const requestedSettings =
+    new URLSearchParams(location.search).get('view') === 'assistant-settings';
+  const [accountOpen, setAccountOpen] = useState(
+    () =>
+      !offlineStart &&
+      !manageOpen &&
+      (requestedSettings ||
+        ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || '')),
   );
   const [settingsLocation, setSettingsLocation] = useState<{
     section: PersonalSection | null;
     assistantTab?: AssistantSettingsTab;
   }>(() => ({
-    section:
-      readPreference('wildstring:active_view') === 'devices'
+    section: requestedSettings
+      ? 'assistant'
+      : readPreference('wildstring:active_view') === 'devices'
         ? 'downloads'
         : readPreference('wildstring:active_view') === 'assistant-settings'
           ? 'assistant'
@@ -282,9 +382,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setNotificationsOpen(false);
     window.scrollTo(0, 0);
   }
+  const connections = useModelConnections();
+  const hasAI = connections.models.length > 0;
   const [view, setView] = useState<View>(() => {
+    if (offlineStart) return 'offline';
     if (readingBookId()) return 'books';
     const workspace = new URLSearchParams(location.search).get('view');
+    if (requestedSettings) return 'tracks';
     if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
     try {
       const saved = readPreference('wildstring:active_view');
@@ -297,8 +401,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     } catch {
       // 忽略
     }
-    return navigator.onLine && !usingOfflineAccess() ? 'tracks' : 'offline';
+    return 'tracks';
   });
+  useEffect(() => {
+    if (view === 'assistant' && !connections.loading && !hasAI) setView('tracks');
+  }, [view, connections.loading, hasAI]);
   const specialView = [
     'discover',
     'podcasts',
@@ -325,7 +432,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       setNotificationsOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
       event.preventDefault();
       setNotificationsOpen(false);
       notificationTriggerRef.current?.focus();
@@ -348,6 +455,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     type: 'metadata-center';
     batchId?: string;
   } | null>(null);
+  const [reviewScope, setReviewScope] = useState<DraftReviewScope>();
+  function openDrafts(scope?: DraftReviewScope) {
+    openOrganize('drafts', {}, 'pending');
+    setReviewScope(scope);
+  }
   function openAgentItem(kind: 'drafts' | 'tasks', id: string) {
     setOrganizeDraftsFilter(undefined);
     setSelectedAgentItem({ kind, id });
@@ -383,9 +495,6 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       navigationRequest.current?.abort();
     },
     [],
-  );
-  const [manageOpen, setManageOpen] = useState(
-    () => user.profile === 'owner' && hasDriveCallback(),
   );
   const [managementTab, setManagementTab] = useState<ManagementTab>(() =>
     hasDriveCallback() ? 'libraries' : 'home',
@@ -434,14 +543,32 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   }, [refreshLibrary, view, manageOpen, profile]);
   const [album, setAlbum] = useState<Album | null>(null);
   const [albumLoading, setAlbumLoading] = useState(false);
+  useEffect(() => {
+    if (!album || albumLoading || album.description !== undefined) return;
+    const controller = new AbortController();
+    void api<Album>(`/albums/${encodeURIComponent(album.id)}?include_unavailable=true`, {
+      signal: controller.signal,
+    })
+      .then((detail) => {
+        if (!controller.signal.aborted)
+          setAlbum({ ...detail, description: detail.description ?? '' });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNotice(t('library.albumGone'));
+      });
+    return () => controller.abort();
+  }, [album, albumLoading, t]);
   const [lyricScanAlbum, setLyricScanAlbum] = useState<string | null>(null);
   const [lyricScanBatch, setLyricScanBatch] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const [artistLibraryId, setArtistLibraryId] = useState<string>();
   const [artistRole, setArtistRole] = useState('');
   const [artistView, setArtistView] = useState<'tracks' | 'albums'>('tracks');
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
   const playlistPending = useRef(new Set<string>());
   const mutationEpoch = useRef(0);
+  const [draggedTrack, setDraggedTrack] = useState<Track | null>(null);
+  const [dropTarget, setDropTarget] = useState('');
   const [catalog, setCatalog] = useState<Playlist[]>([]);
   const [collectionsLoading, setCollectionsLoading] = useState(true);
   const [collectionRevision, setCollectionRevision] = useState(0);
@@ -456,7 +583,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   useEffect(() => {
     if (lyricsOpen) setNotificationsOpen(false);
   }, [lyricsOpen]);
-  const [notice, setNotice] = useState('');
+  const setNotice = useCallback((message: string) => {
+    if (message) toast(<span role="status">{message}</span>);
+  }, []);
   const [navigation, setNavigation] = useState<CatalogLocation[]>([]);
   const [editor, setEditor] = useState<{ initial: Playlist | null; track: Track | null } | null>(
     null,
@@ -467,6 +596,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   const closePlaylistMenu = useCallback(() => setPlaylistMenu(null), []);
   const [albumMenu, setAlbumMenu] = useState<{ item: Album; x: number; y: number } | null>(null);
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null);
+  const [viewingTrackInfo, setViewingTrackInfo] = useState<Track | null>(null);
+  const [trackFilters, setTrackFilters] = useState<Partial<Record<TrackFilter, string>>>({});
+  const hasTrackFilter = Object.keys(trackFilters).length > 0;
   const [viewingFileTrack, setViewingFileTrack] = useState<Track | null>(null);
   const closeAlbumMenu = useCallback(() => setAlbumMenu(null), []);
   useOfflinePlaylistSync(currentUser.id);
@@ -474,13 +606,27 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     [bulkBusy, setBulkBusy] = useState(false);
   const closePlayer = useCallback(() => setLyricsOpen(false), []);
   const player = usePlayer(currentUser.id),
-    favorites = useFavorites(revision, setNotice);
+    cast = useCast(currentUser.id, player);
+  const favorites = useFavorites(revision, setNotice, player.current?.id);
   const bookAudio = useBookAudioSession({
+    activeBookId: player.activeBookId,
+    setActiveBookId: player.setActiveBookId,
+    onNotice: setNotice,
+    cast,
     activeElsewhere: player.wantsPlayback || player.playing,
-    onPlay: () => player.pause(),
+    onPlay: () => {
+      if (player.wantsPlayback || player.playing || player.pendingPlay()) player.pause();
+    },
     userId: currentUser.id,
     volume: player.volume,
   });
+  useSystemMediaSession(player, bookAudio);
+  useEffect(() => {
+    if (bookAudio.book) {
+      setQueueOpen(false);
+      setLyricsOpen(false);
+    }
+  }, [bookAudio.book]);
   const favoritesPlaylist = catalog.find((item) => item.kind === 'favorites');
   const activePlaylist = view === 'favorites' ? favoritesPlaylist : playlist;
   const artistGrid = view === 'artists' && !selectedArtist;
@@ -531,7 +677,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       query,
       album?.id,
       selectedArtist?.id,
+      artistLibraryId,
       artistRole,
+      trackFilters,
       activePlaylist?.id,
       statsSort,
       catalogSort.order,
@@ -609,11 +757,16 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     parameters.set('sort', catalogSort.sort);
     parameters.set('order', catalogSort.order);
   }
+  if (kind === 'tracks') {
+    for (const [key, value] of Object.entries(trackFilters)) parameters.set(key, value);
+  }
   const browseSource = `${browsePath}?${parameters}`;
-  const browseIdentity = `${revision}|${view}|${browseSource}|${activePlaylist?.version || 0}|${playlistGrid ? collectionRevision : 0}|${liveRules ? favorites.change : 0}`;
+  const browseLibraryId = selectedArtist ? artistLibraryId : undefined;
+  const browseIdentity = `${browseLibraryId ?? ''}|${revision}|${view}|${browseSource}|${activePlaylist?.version || 0}|${playlistGrid ? collectionRevision : 0}|${liveRules ? favorites.change : 0}`;
   const browse = useContinuousBrowse<Track | Album | Artist | Playlist>({
     identity: browseIdentity,
     path: browseSource,
+    libraryId: browseLibraryId,
     enabled: !specialView && !(view === 'favorites' && !activePlaylist),
   });
   const visible = browse.page;
@@ -653,9 +806,15 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (!indexEnabled) return;
     const controller = new AbortController();
     const indexParameters = new URLSearchParams({ kind, q: query, include_unavailable: 'true' });
+    if (kind === 'tracks') {
+      for (const [key, value] of Object.entries(trackFilters)) indexParameters.set(key, value);
+    }
     if (selectedArtist) indexParameters.set('artist_id', selectedArtist.id);
     if (view === 'artists' && artistRole) indexParameters.set('role', artistRole);
-    api<BrowseIndex>(`/browse-index?${indexParameters}`, { signal: controller.signal })
+    api<BrowseIndex>(`/browse-index?${indexParameters}`, {
+      signal: controller.signal,
+      headers: browseLibraryId ? { 'X-Wildstring-Library': browseLibraryId } : undefined,
+    })
       .then((index) => {
         if (!controller.signal.aborted) setBrowseIndex({ identity: browseIdentity, index });
       })
@@ -663,7 +822,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         if (!controller.signal.aborted) setIndexError(true);
       });
     return () => controller.abort();
-  }, [browseIdentity, indexEnabled, indexRevision]);
+  }, [browseIdentity, browseLibraryId, indexEnabled, indexRevision]);
   const listRoot = useRef<HTMLDivElement>(null);
   const listEnd = useRef<HTMLDivElement>(null);
   const trackMeasurements = useRef<TrackBlockMeasurements>(new Map());
@@ -750,11 +909,6 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     return () => observer.disconnect();
   }, [browseIdentity, visible, browse.busy, browse.error]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 2500);
-    return () => clearTimeout(timer);
-  }, [notice]);
   function catalogLocation(): CatalogLocation {
     return {
       entryId: catalogEntry.current?.id,
@@ -763,7 +917,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       accountOpen,
       album,
       selectedArtist,
+      artistLibraryId,
       artistRole,
+      trackFilters,
       artistView,
       playlist,
       query,
@@ -783,6 +939,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   if (accountOpen) catalogRoute.set('settings', '1');
   if (album) catalogRoute.set('album', album.id);
   if (selectedArtist) catalogRoute.set('artist', selectedArtist.id);
+  if (view === 'artists' && artistRole) catalogRoute.set('role', artistRole);
+  for (const [key, value] of Object.entries(trackFilters)) catalogRoute.set(key, value);
   if (playlist) catalogRoute.set('playlist', playlist.id);
   if (query) catalogRoute.set('q', query);
   const catalogPath = `/?${catalogRoute}`;
@@ -796,7 +954,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   }
   useLayoutEffect(() => {
     const existing = window.history.state?.catalog;
-    if (!catalogEntry.current && existing?.userId === user.id) {
+    if (!catalogEntry.current && !offlineStart && existing?.userId === user.id) {
       catalogEntry.current = existing;
       restoringCatalog.current = true;
       restoreLocation(existing.location);
@@ -879,7 +1037,10 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setAlbumLoading(false);
     setAlbum(previous.album);
     setSelectedArtist(previous.selectedArtist);
+    setArtistLibraryId(previous.artistLibraryId);
     setArtistRole(previous.artistRole);
+    setTrackFilters(previous.trackFilters ?? {});
+    setViewingTrackInfo(null);
     setArtistView(previous.artistView);
     setPlaylist(previous.playlist);
     setQuery(previous.query);
@@ -912,11 +1073,20 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setNavigation((items) => items.slice(0, -1));
     restoreLocation(previous);
   }
-  function clearSearch() {
+  function clearQuery() {
     navigationRequest.current?.abort();
     setDraft('');
     setQuery('');
     setError('');
+  }
+  function clearSearch() {
+    clearQuery();
+    setTrackFilters({});
+  }
+  const [context, setContext] = useState<AssistantContext>();
+  function ask(context: AssistantContext) {
+    switchView('assistant');
+    setContext(context);
   }
   function switchView(target: View, resetHistory = true) {
     if (target === 'notifications') {
@@ -948,10 +1118,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setManageOpen(false);
     if (resetHistory) setNavigation([]);
     window.scrollTo(0, 0);
+    setContext(undefined);
+    setReviewScope(undefined);
     setView(target);
     setAlbumLoading(false);
     setAlbum(null);
     setSelectedArtist(null);
+    setArtistLibraryId(undefined);
     setPlaylist(null);
     clearSearch();
   }
@@ -960,8 +1133,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       const match = /^#agent\/(drafts|tasks)\/([A-Za-z0-9_-]{1,128})$/.exec(location.hash);
       if (!match) return;
       const kind = match[1] as 'drafts' | 'tasks';
-      setSelectedAgentItem({ kind, id: match[2] });
-      switchView(kind);
+      openAgentItem(kind, match[2]);
     };
     openLink();
     window.addEventListener('hashchange', openLink);
@@ -972,41 +1144,60 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setAlbum(null);
     clearSearch();
   }
-  function openArtist(item: Artist) {
+  function openArtist(item: Artist, libraryId?: string) {
     rememberLocation();
     switchView('artists', false);
     setSelectedArtist(item);
+    setArtistLibraryId(libraryId);
     setArtistView('tracks');
   }
-  async function openArtistName(name: string) {
-    const query = name.trim();
+  function openTrackFilter(filter: TrackFilter, value: string) {
+    rememberLocation();
+    switchView('tracks', false);
+    setTrackFilters({ [filter]: value });
+    setRevision((value) => value + 1);
+    setLyricsOpen(false);
+    setQueueOpen(false);
+  }
+  async function openArtistName(name: string, role = '', libraryId?: string) {
+    const query = richMetadataFilters ? name : name.trim();
     if (!query) return;
     navigationRequest.current?.abort();
+    if ([...query].length > (richMetadataFilters ? 1024 : 256)) {
+      setNotice(t('library.artistNotFound', { name: query }));
+      return;
+    }
     const controller = new AbortController();
     navigationRequest.current = controller;
     setNotice(t('library.openingArtist', { name: query }));
     try {
-      const result = await api<ArtistPage>(
-        `/artists?q=${encodeURIComponent(query)}&limit=20&offset=0`,
-        { signal: controller.signal },
-      );
-      if (controller.signal.aborted) return;
-      const item =
-        result.items.find((candidate) => candidate.name === query) ||
-        result.items.find(
-          (candidate) =>
-            candidate.name.localeCompare(query, undefined, { sensitivity: 'base' }) === 0,
-        ) ||
-        (result.items.length === 1 ? result.items[0] : undefined);
+      const params = new URLSearchParams({ q: query, limit: '20', offset: '0' });
+      if (role) params.set('role', role);
+      if (richMetadataFilters) params.set('exact', 'true');
+      const normalized = richMetadataFilters ? '' : normalizeArtistName(query);
+      let item: Artist | undefined;
+      let offset = 0;
+      while (true) {
+        params.set('offset', String(offset));
+        const result = await api<ArtistPage>(`/artists?${params}`, {
+          signal: controller.signal,
+          headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+        });
+        if (controller.signal.aborted) return;
+        item = richMetadataFilters
+          ? result.items[0]
+          : result.items.find((candidate) => normalizeArtistName(candidate.name) === normalized);
+        offset += result.items.length;
+        if (richMetadataFilters || item || !result.items.length || offset >= result.total) break;
+      }
       if (!item) {
         setNotice(t('library.artistNotFound', { name: query }));
         return;
       }
-      openArtist(item);
-      setArtistRole('');
+      openArtist(item, libraryId);
+      setArtistRole(role);
       setLyricsOpen(false);
       setQueueOpen(false);
-      setNotice('');
     } catch (error) {
       if (!controller.signal.aborted) {
         setNotice(error instanceof ApiError ? error.message : t('library.artistOpenFailed'));
@@ -1015,12 +1206,25 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       if (navigationRequest.current === controller) navigationRequest.current = null;
     }
   }
+  function openPlayerTrackInfo(track: Track) {
+    setViewingTrackInfo(track);
+    if (track.label !== undefined || usingOfflineAccess() || !navigator.onLine) return;
+    void api<Track>(`/tracks/${encodeURIComponent(track.id)}`)
+      .then((full) => {
+        player.refreshTrack(full);
+        setViewingTrackInfo((current) => (current === track ? full : current));
+      })
+      .catch(() => {
+        // The dialog can still display the queue's basic metadata.
+      });
+  }
   function openPlaylist(item: Playlist) {
     rememberLocation();
     window.scrollTo(0, 0);
     setView(item.kind === 'favorites' ? 'favorites' : 'playlists');
     setPlaylist(item.kind === 'favorites' ? null : item);
     setSelectedArtist(null);
+    setArtistLibraryId(undefined);
     setAlbumLoading(false);
     setAlbum(null);
     clearSearch();
@@ -1176,7 +1380,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       const { offset, count } = musicWindow(total, selected);
       let collection: Track[];
       if (download) {
-        collection = await collectTracks(source, controller.signal);
+        collection = await collectTracks(source, controller.signal, browseLibraryId);
       } else if (
         page &&
         source === browseSource &&
@@ -1185,7 +1389,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       ) {
         collection = page.items.slice(offset - page.offset, offset - page.offset + count);
       } else {
-        collection = await catalogMusicWindow(source, total, selected, controller.signal);
+        collection = await catalogMusicWindow(
+          source,
+          total,
+          selected,
+          controller.signal,
+          browseLibraryId,
+        );
       }
       if (target && total > MUSIC_QUEUE_LIMIT && collection[0]?.id !== target.id)
         throw new Error(t('library.trackRemovedFromCollection'));
@@ -1232,6 +1442,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     onCreate: (track) => setEditor({ initial: null, track }),
     onEdit: canManage ? setEditingTrack : undefined,
     onFileInfo: setViewingFileTrack,
+    onAsk: hasAI
+      ? (track) =>
+          ask({ kind: 'track', title: track.title, id: track.id, by: track.artists.join(' / ') })
+      : undefined,
+    onTrackInfo: setViewingTrackInfo,
     onRefresh: canImport
       ? (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title })
       : undefined,
@@ -1242,6 +1457,49 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         }
       : {}),
   };
+  const [panel, setPanel] = useState<'search' | 'help' | null>(null);
+  function playNext(track: Track) {
+    if (player.playNext(track)) setNotice(t('trackActions.playNextNotice', { title: track.title }));
+    else setNotice(t('trackActions.queueFull'));
+  }
+  const volumeHintAnchor = () =>
+    document.querySelector('.book-reader-layout[open]') ||
+    document.querySelector('.fullscreen-player .volume input') ||
+    document.querySelector('.player .volume input') ||
+    document.body;
+  useShortcuts(
+    listRoot,
+    setPanel,
+    (id) => {
+      const track = page?.items.find((item) => item.id === id);
+      if (track) playNext(track);
+    },
+    {
+      adjust: (deltaPercent) => {
+        if (cast.activeTargetId) {
+          if (!cast.activeDevice?.capabilities.can_set_volume) {
+            castHint(volumeHintAnchor(), t('cast.noVolume'));
+            return;
+          }
+          const current = cast.activeState?.volume ?? 25;
+          void cast.setRemoteVolume(Math.max(0, Math.min(100, Math.round(current + deltaPercent))));
+          return;
+        }
+        player.stepVolume(deltaPercent);
+      },
+      toggleMute: () => {
+        if (cast.activeTargetId) {
+          if (!cast.activeDevice?.capabilities.can_mute) {
+            castHint(volumeHintAnchor(), t('cast.noMute'));
+            return;
+          }
+          void cast.setRemoteMute(!cast.activeState?.muted);
+          return;
+        }
+        player.toggleMute();
+      },
+    },
+  );
   async function saveEditor(list: Playlist) {
     let selected = list;
     if (editor?.track && list.kind === 'manual') {
@@ -1292,6 +1550,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       setBulkBusy(false);
     }
   }
+  const playingTrack = bookAudio.book
+    ? null
+    : cast.activeTargetId
+      ? cast.activeTrack
+      : player.current;
   const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
   const collectionCount = t(`collection.count.${kind}`, {
     count: visible?.total ?? 0,
@@ -1306,8 +1569,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       : view === 'tracks'
         ? t('collection.tracks')
         : t(`views.${view}`));
+  const albumMeta = [album?.release_date?.slice(0, 4), album?.label, album?.genres?.join(' / ')]
+    .filter(Boolean)
+    .join(' · ');
   const subtitle = album
-    ? `${selectedArtist?.name || album.artists.join(' / ') || t('library.unknownArtist')} · ${time(album.duration_ms / 1000)}`
+    ? `${selectedArtist?.name || album.artists.join(' / ') || t('library.unknownArtist')} · ${collectionCount} · ${time(album.duration_ms / 1000)}`
     : selectedArtist
       ? t('library.artistSubtitle', {
           albums: selectedArtist.album_count,
@@ -1338,6 +1604,25 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setFocusPodcastId(id);
     switchView('podcasts');
   }
+  const renderAssistant = (reader?: ReaderChat) => (
+    <Assistant
+      onOpenDrafts={openDrafts}
+      initialContext={reader ? undefined : context}
+      reader={reader}
+      play={(tracks) => player.start(tracks, 0)}
+      append={(tracks) =>
+        setNotice(player.addToQueue(tracks) ? t('companion.queued') : t('trackActions.queueFull'))
+      }
+      next={playNext}
+      onApplied={() => {
+        refreshLibrary();
+        setCollectionRevision((v) => v + 1);
+        void inbox.refresh();
+      }}
+      onDraft={(id) => openAgentItem('drafts', id)}
+    />
+  );
+  const sidebarGroups = useSidebarGroups();
   const nav = (target: View) => (
     <button
       key={target}
@@ -1360,40 +1645,116 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
   return (
     <>
+      {panel === 'help' && <ShortcutHelp close={() => setPanel(null)} />}
+      {panel === 'search' && (
+        <CommandSearch
+          close={() => setPanel(null)}
+          operations={operations}
+          play={(track) => player.start([track], 0)}
+          next={playNext}
+          openCollection={(result) => {
+            setLyricsOpen(false);
+            setQueueOpen(false);
+            if (result.group === 'artists') openArtist(result.item);
+            else if (result.group === 'albums') {
+              rememberLocation();
+              switchView('albums', false);
+              setAlbum(result.item);
+            } else {
+              setManageOpen(false);
+              setAccountOpen(false);
+              openPlaylist(result.item);
+            }
+          }}
+        />
+      )}
       <div className="app-shell" inert={lyricsOpen} aria-hidden={lyricsOpen || undefined}>
         <aside className="sidebar">
           <Brand onClick={() => switchView('discover')} />
-          <nav aria-label={t('nav.main')} className="sidebar-navigation">
-            <p className="sidebar-group-label">{t('nav.discoverGroup')}</p>
-            {(['discover', 'podcasts', 'books'] as const).map(nav)}
-            <p className="sidebar-group-label">{t('nav.workspace')}</p>
-            {nav('assistant')}
-            <button
-              className={`nav-button ${organizing && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
-              aria-current={organizing && !manageOpen && !accountOpen ? 'page' : undefined}
-              onClick={() => openOrganize('drafts')}
+          <button
+            className="nav-button command-trigger"
+            onClick={() => setPanel('search')}
+            aria-keyshortcuts="Control+k Meta+k"
+          >
+            <span className="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" />
+              </svg>
+            </span>
+            <span className="nav-label">{t('commands.search')}</span>
+            <kbd>{searchKey}</kbd>
+          </button>
+          {draggedTrack && (
+            <nav
+              className="sidebar-navigation playlist-targets"
+              aria-label={t('trackActions.addToPlaylist')}
             >
-              <span className="nav-icon" aria-hidden="true">
-                <Icon name={viewIcons.tasks} />
-              </span>
-              <span className="nav-label">{t('nav.organize')}</span>
-            </button>
-            <p className="sidebar-group-label">{t('nav.library')}</p>
-            {(
-              [
-                'tracks',
-                'albums',
-                'artists',
-                'playlists',
-                'favorites',
-                'listening',
-                'offline',
-              ] as const
-            ).map(nav)}
+              <p className="sidebar-group-label">{t('trackActions.addToPlaylist')}</p>
+              {operations.playlists.map((list) => (
+                <button
+                  key={list.id}
+                  className="nav-button"
+                  data-drop={dropTarget === list.id}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                    setDropTarget(list.id);
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                      setDropTarget('');
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDraggedTrack(null);
+                    setDropTarget('');
+                    void addToPlaylist(draggedTrack, list);
+                  }}
+                >
+                  <Icon name="playlist" />
+                  <span className="ellipsis">{list.name}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+          <nav aria-label={t('nav.main')} className="sidebar-navigation" hidden={!!draggedTrack}>
+            {sidebarGroups.map(({ name, items }) => {
+              const visible = items.filter(
+                (item) => item.visible && (hasAI || item.id !== 'assistant'),
+              );
+              return (
+                visible.length > 0 && (
+                  <Fragment key={name}>
+                    <p className="sidebar-group-label">{t('nav.' + name)}</p>
+                    {visible.map(({ id }) =>
+                      id === 'organize' ? (
+                        <button
+                          key={id}
+                          className={`nav-button ${organizing && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
+                          aria-current={
+                            organizing && !manageOpen && !accountOpen ? 'page' : undefined
+                          }
+                          onClick={() => openOrganize('drafts')}
+                        >
+                          <span className="nav-icon" aria-hidden="true">
+                            <Icon name={viewIcons.tasks} />
+                          </span>
+                          <span className="nav-label">{t('nav.organize')}</span>
+                        </button>
+                      ) : (
+                        nav(id)
+                      ),
+                    )}
+                  </Fragment>
+                )
+              );
+            })}
           </nav>
           <div className="sidebar-bottom">
             {canManage && (
               <button
+                aria-current={manageOpen ? 'page' : undefined}
                 className={`nav-button manage-entry ${manageOpen ? 'nav-current' : ''}`}
                 onClick={() => openManagement()}
               >
@@ -1404,6 +1765,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               </button>
             )}
             <button
+              aria-current={accountOpen ? 'page' : undefined}
               className={`nav-button account-entry ${accountOpen ? 'nav-current' : ''}`}
               onClick={() => openPersonalSettings()}
             >
@@ -1412,60 +1774,90 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               </span>
               <span className="nav-label">{t('nav.account')}</span>
             </button>
+            <button
+              type="button"
+              className="nav-button shortcut-help-entry"
+              onClick={() => setPanel('help')}
+              aria-keyshortcuts="Shift+Slash"
+            >
+              <span className="nav-icon" aria-hidden="true">
+                <Icon name="keyboard" />
+              </span>
+              <span className="nav-label">{t('commands.shortcutsNav')}</span>
+              <kbd>?</kbd>
+            </button>
             <div className="sidebar-bottom-actions">
               <ThemeToggleCompact />
-              <button className="text-button logout-link" onClick={logout} title={t('nav.logout')}>
+              <button
+                className="text-button logout-link"
+                aria-label={t('nav.logout')}
+                onClick={logout}
+                title={t('nav.logout')}
+              >
                 {t('nav.logoutArrow')}
               </button>
             </div>
           </div>
         </aside>
         {manageOpen && (
-          <Management
-            onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
-            key={
-              ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
-                ? selectedLibrary()
-                : 'instance-management'
+          <Suspense
+            fallback={
+              <p role="status" className="workspace-empty">
+                {t('library.openingWorkspace')}
+              </p>
             }
-            initialTab={managementTab}
-            onTabChanged={(tab) => {
-              setManagementTab(tab);
-              setManagementAction(null);
-            }}
-            revision={revision}
-            onBack={closeSettingsWorkspace}
-            onEdit={setEditingTrack}
-            onChanged={refreshLibrary}
-            onRefresh={() =>
-              setMetadataRefresh({ scope: 'library', label: t('library.entireLibrary') })
-            }
-            onOpenConnections={openModelConnections}
-            onViewPodcast={openPodcastShow}
-            onOpenMusicLibrary={(id) => {
-              setFocusPodcastId(null);
-              selectLibrary(id);
-              switchView('tracks');
-            }}
-            onOpenBookLibrary={(id) => {
-              setFocusPodcastId(null);
-              setBookLibraryTarget((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
-              switchView('books');
-            }}
-            profile={profile}
-            initialAction={managementAction}
-          />
+          >
+            <Management
+              onOpenDrafts={openDrafts}
+              key={
+                ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
+                  ? selectedLibrary()
+                  : 'instance-management'
+              }
+              initialTab={managementTab}
+              onTabChanged={(tab) => {
+                setManagementTab(tab);
+                setManagementAction(null);
+              }}
+              revision={revision}
+              onBack={closeSettingsWorkspace}
+              onEdit={setEditingTrack}
+              onChanged={refreshLibrary}
+              onRefresh={() =>
+                setMetadataRefresh({ scope: 'library', label: t('library.entireLibrary') })
+              }
+              onOpenConnections={openModelConnections}
+              onViewPodcast={openPodcastShow}
+              onOpenMusicLibrary={(id) => {
+                setFocusPodcastId(null);
+                selectLibrary(id);
+                switchView('tracks');
+              }}
+              onOpenBookLibrary={(id) => {
+                setFocusPodcastId(null);
+                setBookLibraryTarget((previous) => ({
+                  id,
+                  revision: (previous?.revision ?? 0) + 1,
+                }));
+                switchView('books');
+              }}
+              profile={profile}
+              initialAction={managementAction}
+            />
+          </Suspense>
         )}
         {accountOpen && (
           <PersonalSettings
             key={connectionSettingsRevision}
             user={currentUser}
             player={player}
+            cast={cast}
             initialSection={settingsLocation.section}
             initialAssistantTab={settingsLocation.assistantTab}
             onUserChange={setCurrentUser}
             onBack={closeSettingsWorkspace}
             onPodcasts={() => switchView('podcasts')}
+            onOpenShortcuts={() => setPanel('help')}
           />
         )}
         <main
@@ -1498,6 +1890,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               {(Object.keys(labels) as View[])
                 .filter(
                   (target) =>
+                    (hasAI || target !== 'assistant') &&
                     !['devices', 'assistant-settings', 'intake', 'tasks', 'notifications'].includes(
                       target,
                     ),
@@ -1566,6 +1959,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 </button>
                 {notificationsOpen && (
                   <Notifications
+                    onOpenDrafts={openDrafts}
                     inbox={inbox}
                     onOpen={openNotificationAction}
                     onChanged={() => {
@@ -1590,21 +1984,21 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             )}
           </header>
           <BookAudioElement session={bookAudio} />
-          {view === 'discover' && (
-            <Discover
-              owner={profile === 'owner'}
-              onOpenMusicLibraries={() => openManagement('libraries')}
-              playlists={operations.playlists}
-              onOpenAlbum={operations.onOpenAlbum!}
-              player={player}
-              favorites={favorites}
-              onConnections={openModelConnections}
-              onSaved={(list) => {
-                setCollectionRevision((v) => v + 1);
-                setNotice(t('library.savedName', { name: list.name }));
-              }}
-            />
-          )}
+          <Discover
+            key={JSON.stringify([currentUser.id, selectedLibrary()])}
+            active={view === 'discover'}
+            owner={profile === 'owner'}
+            onOpenMusicLibraries={() => openManagement('libraries')}
+            playlists={operations.playlists}
+            onOpenAlbum={operations.onOpenAlbum!}
+            player={player}
+            favorites={favorites}
+            onConnections={openModelConnections}
+            onSaved={(list) => {
+              setCollectionRevision((v) => v + 1);
+              setNotice(t('library.savedName', { name: list.name }));
+            }}
+          />
           {view === 'offline' && (
             <OfflinePanel
               player={player}
@@ -1621,7 +2015,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           >
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
-                onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
+                onAsk={hasAI ? ask : undefined}
+                renderAssistant={renderAssistant}
+                onOpenDrafts={openDrafts}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
                 owner={currentUser.profile === 'owner'}
@@ -1640,15 +2036,19 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             )}
             {(view === 'podcasts' || !!focusPodcastId) && (
               <PodcastsPage
+                favorites={favorites.episodes}
                 userId={currentUser.id}
                 onNotice={setNotice}
                 canEditPublishers={canManage}
                 canManageSources={canImport}
                 canManageResources={currentUser.profile === 'owner'}
+                currentPodcastId={playingTrack?.podcast_id}
                 currentEpisodeId={
-                  player.current?.podcast_id ? player.current.id.replace(/^podcast_ep_/, '') : null
+                  playingTrack?.podcast_id ? playingTrack.id.replace(/^podcast_ep_/, '') : null
                 }
-                isPlayingPodcast={Boolean(player.current?.podcast_id && player.playing)}
+                isPlayingPodcast={Boolean(
+                  playingTrack?.podcast_id && (cast.activeTargetId ? cast.playing : player.playing),
+                )}
                 queuedEpisodeIds={player.podcastQueueItems.map((item) => item.episode_id)}
                 focusPodcastId={focusPodcastId}
                 onFocusHandled={() => {
@@ -1658,27 +2058,16 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                   if (next) return player.playNext(track);
                   return player.enqueue(track);
                 }}
-                onPlayTrack={(track, restart) => {
-                  void player.playPodcastEpisode(track, true, restart);
-                  setNotice(t('library.playingPodcast', { title: track.title }));
-                }}
-                onPlayQueue={() => {
-                  void player.playPodcastQueue();
-                }}
-                onPlayQueuedEpisode={(episodeId) => {
-                  void player.playPodcastQueue(episodeId);
-                }}
+                onPlayTrack={(track, restart) =>
+                  void player.playPodcastEpisode(track, true, restart)
+                }
+                onPlayQueue={player.playPodcastQueue}
                 onRemoveQueuedEpisode={(id) => {
                   player.removePodcastQueueEpisode(id);
                 }}
               />
             )}
-            {view === 'assistant' && (
-              <Assistant
-                onDraft={(id) => openAgentItem('drafts', id)}
-                onConnections={openModelConnections}
-              />
-            )}
+            {view === 'assistant' && hasAI && renderAssistant()}
             {organizing && (
               <div className="workspace-page">
                 <header className="workspace-heading organize-heading">
@@ -1699,6 +2088,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 </nav>
                 {view === 'drafts' || (view === 'intake' && !canImport) ? (
                   <Drafts
+                    reviewScope={reviewScope}
+                    onExitScope={() => openDrafts()}
+                    onGenerated={(draft) => openAgentItem('drafts', draft.id)}
                     user={currentUser}
                     selectedId={
                       selectedAgentItem?.kind === 'drafts' ? selectedAgentItem.id : undefined
@@ -1739,7 +2131,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           <div hidden={specialView}>
             {!specialView && !isMusicOverview && (
               <section
-                className={`collection-heading ${album || selectedArtist ? 'album-heading' : ''}`}
+                className={`collection-heading ${album ? 'album-detail' : ''} ${album || selectedArtist ? 'album-heading' : ''}`}
               >
                 <div className="collection-heading-main">
                   <div>
@@ -1763,6 +2155,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                     )}
                     <h1>{title}</h1>
                     {subtitle && <p className="muted">{subtitle}</p>}
+                    {albumMeta && <p className="muted album-meta">{albumMeta}</p>}
                   </div>
                   {headingCover && (
                     <Cover
@@ -1774,7 +2167,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                     />
                   )}
                 </div>
-                <div className="collection-stat">{collectionCount}</div>
+                {!album && <div className="collection-stat">{collectionCount}</div>}
+                {album?.description && <AlbumDescription key={album.id} text={album.description} />}
               </section>
             )}
             {view === 'listening' && (
@@ -1795,6 +2189,33 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                   <strong>{stats?.favorites ?? 0}</strong>
                   <span>{t('library.favoriteTracks')}</span>
                 </div>
+              </div>
+            )}
+            {hasTrackFilter && (
+              <div className="track-filter-bar">
+                {(['tag', 'genre', 'label'] as const).map((key) => {
+                  const value = trackFilters[key];
+                  if (!value) return null;
+                  const label = t(`trackInfo.filters.${key}`, { value });
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className="track-info-chip"
+                      aria-label={t('trackInfo.removeFilter', { label })}
+                      onClick={() => {
+                        captureCatalogScroll();
+                        setTrackFilters((current) => {
+                          const next = { ...current };
+                          delete next[key];
+                          return next;
+                        });
+                      }}
+                    >
+                      {label} <Icon name="close" />
+                    </button>
+                  );
+                })}
               </div>
             )}
             <div className="library-toolbar">
@@ -1828,6 +2249,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                       onChange={(e) => {
                         setArtistRole(e.target.value);
                         setSelectedArtist(null);
+                        setArtistLibraryId(undefined);
                         setAlbum(null);
                       }}
                     >
@@ -1859,6 +2281,28 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                             : activePlaylist
                               ? t('library.playPlaylist')
                               : t('library.playAll')}
+                  </button>
+                )}
+                {hasAI && (album || activePlaylist) && (
+                  <button
+                    onClick={() =>
+                      ask(
+                        album
+                          ? {
+                              kind: 'album',
+                              title: album.title,
+                              id: album.id,
+                              by: album.artists.join(' / '),
+                            }
+                          : {
+                              kind: 'playlist',
+                              id: activePlaylist!.id,
+                              title: activePlaylist!.name,
+                            },
+                      )
+                    }
+                  >
+                    {t('companion.ask')}
                   </button>
                 )}
                 {kind === 'tracks' && (
@@ -1917,6 +2361,18 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                             {t('library.refreshAlbumMetadata')}
                           </button>
                         )}
+                        {activePlaylist && activePlaylist.kind !== 'favorites' && (
+                          <button
+                            className="danger-text"
+                            onClick={(event) => {
+                              closeCollectionMenu(event.currentTarget);
+                              void deletePlaylist();
+                            }}
+                          >
+                            <Icon name="remove" />
+                            {t('library.deletePlaylist')}
+                          </button>
+                        )}
                       </div>
                     </details>
                   </>
@@ -1929,15 +2385,22 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                     {t('library.newPlaylist')}
                   </button>
                 )}
+                {activePlaylist?.kind === 'manual' && (
+                  <PlaylistReorder
+                    key={activePlaylist.id}
+                    playlist={activePlaylist}
+                    filtered={!!query || !!draft.trim() || Object.keys(trackFilters).length > 0}
+                    updated={(list) => {
+                      mutationEpoch.current++;
+                      updateList(list);
+                      setNotice(t('order.saved'));
+                    }}
+                  />
+                )}
                 {activePlaylist && activePlaylist.kind !== 'favorites' && (
-                  <>
-                    <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
-                      {t('library.editPlaylist')}
-                    </button>
-                    <button className="text-button" onClick={() => void deletePlaylist()}>
-                      {t('library.deletePlaylist')}
-                    </button>
-                  </>
+                  <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
+                    {t('library.editPlaylist')}
+                  </button>
                 )}
                 {sortable && (
                   <CatalogSortControl
@@ -1947,7 +2410,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                   />
                 )}
                 {query && !album && (
-                  <button className="text-button" onClick={clearSearch}>
+                  <button className="text-button" onClick={clearQuery}>
                     {t('library.clearSearch')}
                   </button>
                 )}
@@ -1990,7 +2453,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                       </select>
                     </label>
                     <button disabled={!bulkTarget || bulkBusy} onClick={() => void bulkAdd()}>
-                      {bulkBusy ? t('library.adding') : t('library.addLoaded')}
+                      {bulkBusy
+                        ? t('library.adding')
+                        : t('library.addLoaded', { count: page.items.length })}
                     </button>
                   </div>
                 </details>
@@ -2002,7 +2467,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 <button
                   onClick={() => {
                     setError('');
-                    browse.retry();
+                    if (view === 'favorites' && !activePlaylist)
+                      setCollectionRevision((value) => value + 1);
+                    else browse.retry();
                   }}
                 >
                   {t('library.reconnect')}
@@ -2020,7 +2487,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               <div className="empty">
                 <span className="empty-symbol">≋</span>
                 <h2>
-                  {query
+                  {query || hasTrackFilter
                     ? kind === 'artists'
                       ? t('library.noMatchArtists')
                       : kind === 'albums'
@@ -2040,23 +2507,26 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                               ? t('library.emptyArtists')
                               : t('library.emptyLibrary')}
                 </h2>
-                <p>
-                  {query
-                    ? t('library.noMatchHint')
-                    : activePlaylist?.kind === 'favorites'
-                      ? t('library.favoritesHint')
-                      : activePlaylist?.kind === 'smart'
-                        ? t('library.smartHint')
-                        : activePlaylist
-                          ? t('library.playlistHint')
-                          : view === 'listening'
-                            ? t('library.listeningHint')
-                            : t('library.libraryHint')}
-                </p>
+                {!hasTrackFilter && (
+                  <p>
+                    {query
+                      ? t('library.noMatchHint')
+                      : activePlaylist?.kind === 'favorites'
+                        ? t('library.favoritesHint')
+                        : activePlaylist?.kind === 'smart'
+                          ? t('library.smartHint')
+                          : activePlaylist
+                            ? t('library.playlistHint')
+                            : view === 'listening'
+                              ? t('library.listeningHint')
+                              : t('library.libraryHint')}
+                  </p>
+                )}
               </div>
             ) : (
               <div
                 ref={listRoot}
+                tabIndex={-1}
                 className={`continuous-content ${indexEnabled ? 'has-alphabet' : ''}`}
                 data-testid="continuous-list"
               >
@@ -2155,6 +2625,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                         data-browse-id={item.id}
                         onContextMenu={(event) => {
                           event.preventDefault();
+                          event.currentTarget
+                            .querySelector<HTMLButtonElement>('.album-card-action')
+                            ?.focus({ preventScroll: true });
                           setAlbumMenu({ item, x: event.clientX, y: event.clientY });
                         }}
                       >
@@ -2203,7 +2676,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                                   <button
                                     type="button"
                                     className="album-artist-link"
-                                    onClick={() => void openArtistName(name)}
+                                    onClick={() => void openArtistName(name, '', browseLibraryId)}
                                   >
                                     {name}
                                   </button>
@@ -2217,6 +2690,10 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 ) : (
                   page && (
                     <TrackList
+                      onTrackDrag={(track) => {
+                        setDraggedTrack(track);
+                        setDropTarget('');
+                      }}
                       page={page}
                       player={player}
                       onNotice={setNotice}
@@ -2225,7 +2702,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                       measurements={trackMeasurements.current}
                       anchorID={prependAnchor.current?.id}
                       onPlay={(track) => void completeCollection(track)}
-                      onOpenArtist={(name) => void openArtistName(name)}
+                      onOpenArtist={(name, track) =>
+                        void openArtistName(name, '', track.library_id)
+                      }
                       showStats={view === 'listening'}
                       statsSort={statsSort}
                       albumTracks={!!album}
@@ -2271,20 +2750,30 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         {queueOpen && (
           <button
             className="queue-dismiss-scrim"
+            tabIndex={-1}
             aria-label={t('library.closeQueueAria')}
             onClick={() => setQueueOpen(false)}
           />
         )}
-        {queueOpen && (
-          <QueuePanel player={player} onClose={() => setQueueOpen(false)} onNotice={setNotice} />
-        )}
+        <AnimatePresence>
+          {queueOpen && (
+            <QueuePanel
+              player={player}
+              cast={cast}
+              onClose={() => setQueueOpen(false)}
+              onNotice={setNotice}
+            />
+          )}
+        </AnimatePresence>
         <PlayerBar
           onOpenPodcast={openPodcastShow}
           player={player}
+          cast={cast}
           queueOpen={queueOpen}
           onQueue={() => {
             setQueueOpen(!queueOpen);
             setLyricsOpen(false);
+            setNotificationsOpen(false);
           }}
           onLyrics={() => {
             setLyricsOpen(!lyricsOpen);
@@ -2292,7 +2781,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           }}
           lyricsOpen={lyricsOpen}
           favorites={favorites}
-          onOpenArtist={(name) => void openArtistName(name)}
+          onOpenArtist={(name, track) => void openArtistName(name, '', track.library_id)}
           onOpenAlbum={(track) => void openTrackAlbum(track)}
           bookAudio={bookAudio}
           onOpenBook={(book) => {
@@ -2301,24 +2790,30 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             switchView('books');
           }}
         />
-        {notice && !lyricsOpen && (
-          <p className="toast" role="status">
-            {notice}
-          </p>
-        )}
       </div>
-      {(lyricsOpen || navigation.some((location) => location.playerOpen)) && (
-        <NowPlaying
-          onOpenPodcast={openPodcastShow}
-          active={lyricsOpen}
-          player={player}
-          onClose={closePlayer}
-          favorites={favorites}
-          onOpenAlbum={(track) => void openTrackAlbum(track)}
-          onOpenArtist={(name) => void openArtistName(name)}
-          statusMessage={notice}
-        />
-      )}
+      <Toaster
+        position={lyricsOpen ? 'top-center' : cast.activeTargetId ? 'top-right' : 'bottom-center'}
+        visibleToasts={1}
+        duration={2600}
+        offset={{ top: lyricsOpen ? 12 : 94, bottom: 132 }}
+        mobileOffset={{ top: lyricsOpen ? 12 : 100, bottom: 192 }}
+        toastOptions={{ className: 'feedback-toast' }}
+      />
+      <AnimatePresence>
+        {(lyricsOpen || navigation.some((location) => location.playerOpen)) && (
+          <NowPlaying
+            onOpenPodcast={openPodcastShow}
+            active={lyricsOpen}
+            player={player}
+            cast={cast}
+            onClose={closePlayer}
+            favorites={favorites}
+            onOpenAlbum={(track) => void openTrackAlbum(track)}
+            onOpenArtist={(name, track) => void openArtistName(name, '', track.library_id)}
+            onTrackInfo={openPlayerTrackInfo}
+          />
+        )}
+      </AnimatePresence>
       {lyricScanAlbum && (
         <LyricScanDialog
           albumId={lyricScanAlbum}
@@ -2350,7 +2845,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           }}
         />
       )}
-      <PlaybackSync player={player} userId={currentUser.id} />
+      <PlaybackSync player={player} bookAudio={bookAudio} userId={currentUser.id} />
       <PodcastProgressDialog player={player} />
       {playlistMenu && (
         <PlaylistMenu
@@ -2420,7 +2915,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             const targetId = savedAlbumId || editingAlbum.id;
             if (album && (album.id === editingAlbum.id || album.id === targetId)) {
               try {
-                const updated = await api<Album>(`/albums/${encodeURIComponent(targetId)}`);
+                const updated = await api<Album>(
+                  `/albums/${encodeURIComponent(targetId)}?include_unavailable=true`,
+                );
                 setAlbum(updated);
               } catch {
                 // ignore
@@ -2450,6 +2947,32 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           }}
         />
       )}
+      {viewingTrackInfo && (
+        <TrackInfoDialog
+          track={viewingTrackInfo}
+          onClose={() => setViewingTrackInfo(null)}
+          onFilter={(filter, value) => {
+            setViewingTrackInfo(null);
+            openTrackFilter(filter, value);
+          }}
+          onArtist={(name, role) => {
+            setViewingTrackInfo(null);
+            void openArtistName(name, role, viewingTrackInfo.library_id);
+          }}
+          onAlbum={() => {
+            setViewingTrackInfo(null);
+            void openTrackAlbum(viewingTrackInfo);
+          }}
+          onEdit={
+            canManage
+              ? () => {
+                  setViewingTrackInfo(null);
+                  setEditingTrack(viewingTrackInfo);
+                }
+              : undefined
+          }
+        />
+      )}
       {editingTrack && (
         <MetadataEditor
           track={editingTrack}
@@ -2460,6 +2983,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             player.refreshTrack(updated);
             setAlbum(null);
             setSelectedArtist(null);
+            setArtistLibraryId(undefined);
             refreshLibrary();
             setNotice(t('library.trackInfoSaved'));
           }}

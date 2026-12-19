@@ -19,6 +19,7 @@ from wildstring import get_app_version
 from wildstring.agent_platform import AgentPlatform
 from wildstring.auth import Auth
 from wildstring.books.router import router as books_router
+from wildstring.cast_hub import CastHub
 from wildstring.catalog_gaps import catalog_gaps_router
 from wildstring.config import Settings
 from wildstring.database import Database
@@ -41,7 +42,9 @@ from wildstring.podcast_search import PodcastSearch
 from wildstring.podcasts import PodcastManager, podcast_router
 from wildstring.providers import Providers
 from wildstring.request_privacy import CallbackPrivacy, install_callback_filter
+from wildstring.retention import retention_router
 from wildstring.server_settings import ConnectionSecurity, ServerSettings
+from wildstring.server_timing import ServerTiming
 from wildstring.site_access import HostAllowlist, SiteAccess
 from wildstring.storage.service import RemoteStorage
 
@@ -117,6 +120,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     podcast_identity_backfill = IdentityBackfill(podcasts, podcast_search)
     mcp = HTTPMCP(platform)
     mcp_oauth = MCPOAuth(database, auth, platform, server_settings)
+    cast_hub = CastHub(database, auth, repository, podcast_manager=podcasts)
+    auth.on_sessions_changed = cast_hub.events.sessions_changed
+    from wildstring import compute
+    from wildstring.podcast_transcription import PodcastTranscriptionService
+
+    podcast_transcription = PodcastTranscriptionService(
+        database,
+        podcasts,
+        events=cast_hub.events,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -153,12 +166,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with mcp.run():
                 yield
         finally:
+            await cast_hub.shutdown()
             await asyncio.to_thread(podcasts.stop)
             await asyncio.to_thread(platform.stop)
             await asyncio.to_thread(providers.stop)
             await asyncio.to_thread(management.stop)
             await asyncio.to_thread(transcoding.stop)
             await asyncio.to_thread(diagnostics.stop)
+            database.close()
 
     development = current.environment != "production"
     app = FastAPI(
@@ -230,6 +245,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             auth,
             transcoding,
             podcasts=podcasts,
+            events=cast_hub.events,
             search_gate=podcast_search.gate,
             allow_fake_ip=current.podcast_allow_fake_ip,
         )
@@ -249,20 +265,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(listening_router(repository, auth, providers))
     app.include_router(playlist_router(playlists, auth))
     app.include_router(management_router(management, auth))
-    app.include_router(experience_router(repository, auth, providers, platform))
+    app.include_router(
+        experience_router(repository, auth, providers, platform, events=cast_hub.events)
+    )
     app.include_router(podcasts.resources.router(auth))
+    app.include_router(podcast_transcription.router(auth))
+    app.include_router(compute.router(podcast_transcription, auth))
     app.include_router(artwork_router(podcasts, auth))
     app.include_router(
         podcast_router(
             podcasts,
             auth,
             search=podcast_search,
+            events=cast_hub.events,
             identity_backfill=podcast_identity_backfill,
         )
     )
     app.include_router(catalog_gaps_router(database, auth))
 
     app.include_router(diagnostics_router(diagnostics, auth, database))
+    app.include_router(retention_router(database, auth))
+    app.state.cast_hub = cast_hub
+    app.include_router(cast_hub.router())
 
     @app.get("/oauth/authorize", include_in_schema=False)
     def oauth_authorize_page():
@@ -285,6 +309,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(HostAllowlist, access=access)
     app.add_middleware(CallbackPrivacy)
     app.add_middleware(RequestTrace, diagnostics=diagnostics)
+    if os.environ.get("WILDSTRING_SERVER_TIMING") == "1":
+        app.add_middleware(ServerTiming)
 
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=current.trusted_proxies)
 

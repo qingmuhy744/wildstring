@@ -17,6 +17,14 @@ make dev-web
 
 API 默认监听 `127.0.0.1:18780`，Web 开发服务器默认监听 `127.0.0.1:18781`。`make setup` 创建本地配置与运行目录、安装锁定依赖和 Git hooks，不覆盖已有配置。模型密钥不要放在会下发浏览器的 `VITE_` 变量中。
 
+### 有声书试用
+
+在 Paseo 的 Scripts 中启动 `audiobook-preview`，或运行 `make audiobook-preview`。服务仅绑定回环地址，优先使用 Paseo 分配的端口。首次打开进入《寄往海边的信》，可从底栏右侧打开章节列表。访问 `/?view=tracks&trial=book` 可重新载入试听书。
+
+在左栏「试用身份」选择听众、资料编辑员或曲库管理员，切换会刷新当前页面，先保存正在编辑的内容。三种角色共用模拟书目，保留各自的进度与批注。同一实例中选用同一身份的访客共享这个试用账号的服务端记录。只有后两种角色能使用「编辑书籍」。管理中心分类按身份显示。曲库管理员可见音乐库与导入、播客、书架、任务与诊断。侧栏隐藏偏好不改变管理权限。试用实例不提供所有者身份，管理接口和外部模型调用不在试用范围内。试用账号没有模型连接，助手和「问 AI」入口隐藏。阅读器仍支持搜索、划线和批注。请只使用合成示例。
+
+每次启动构建 Web 并生成独立临时书库、测试曲目与播客，停止后丢弃记录。安装 `espeak-ng` 和 FFmpeg 可生成中文报章音频，复用本地合成缓存，缺少工具和缓存时使用仓库测试音频。《寄往海边的信》包含成对的电子书与有声书，模拟逐字稿按文字长度分配时间，仅供界面和交互验证。从该书点击「问 AI 助手」可选择预置批注。听众有两条，资料编辑员每章一条，曲库管理员每章两条，包括只划线的摘录。可用「灯塔」搜索后跨章勾选，再用「只看已选」复核。另一本《撒野漫游指南》用于核对没有批注的状态。该服务只用于私有开发环境，不加载真实媒体配置，不替代 `local-test`。
+
 ## 导入与扫描
 
 全新空实例默认以 0 个音乐库冷启动：如需管理音乐，请在网页「管理中心 → 音乐库与导入 → 存储与曲库」新建音乐库（或通过 `make local-env-*` 写入）；在 `.env` 将 `WILDSTRING_MUSIC_DIR` 指向只读导入源会作为目录选择器快捷入口，且与保存数据库、托管副本的 `WILDSTRING_DATA_DIR` 保持分离，导入不会移动或修改源文件。
@@ -38,9 +46,19 @@ make test-affected-desktop # 受影响的后端与 Web 桌面用例
 make ci                   # 全量后端、Web 与构建检查
 ```
 
-原生端、容器和发布验收按 `AGENTS.md` §3 选择对应命令。Web 浏览器测试以 Playwright `desktop` 项目为主，`mobile` 项目只运行窄屏布局、MCP OAuth 授权和基础播放的兜底冒烟。浏览器测试使用隔离数据库与合成曲库，不读取个人音乐或运行数据；失败产物写入已忽略的 `artifacts/`。
+转写节点的测试素材、单卡测量步骤和分批结果见[Worker 首轮基准](research/worker-benchmark-round1.md)。调优和运行参数见[节点本地配置](../contracts/compute.md#节点本地配置)。
+
+运行 `make bench-web` 可在独立的 Chromium 合成曲库中测量收起播放条、黑胶、暂停、播客电平、长逐字稿和后台听书时的长列表。每个场景输出一行 JSON，记录采样时长、主线程和脚本耗时、样式、布局、长任务、请求及 DOM 规模。比较同机多次运行的中位数，耗时和回调数不能代替真机功耗。服务端并发压测仍使用 `make bench`。
+
+原生端、容器和发布验收按 `AGENTS.md` §3 选择对应命令。Web 浏览器测试以 Playwright `desktop` 项目为主，`mobile` 项目只运行登录与 MCP OAuth 2.1 授权的兜底冒烟（`mcp-oauth.spec.ts`）。浏览器测试使用隔离数据库与合成曲库，不读取个人音乐或运行数据；失败产物写入已忽略的 `artifacts/`。
 
 修改依赖后同步对应锁文件：Python 使用 `uv lock --project backend`，Web 在 `frontend/web` 更新 npm 锁文件，Android 使用 `make android-locks`。Gradle 跨平台校验的补充步骤见 `AGENTS.md` §4。
+
+手动性能基准的镜像配置、指标口径和命令见 [WildString 手动性能基准](../benchmarks/README.md)。
+
+### 后端请求耗时
+
+启动服务时设定 `WILDSTRING_SERVER_TIMING=1`，HTTP 响应会包含 `Server-Timing`。`db` 为请求中的 SQLite 操作耗时，`app` 为其余耗时，`total` 计至响应头发出。流式响应的后续传输时间不计入。默认关闭。
 
 ### 本地 AI 测试
 
@@ -164,9 +182,24 @@ make docker-down
 
 容器内使用 `make docker-import`、`make docker-scan` 和 `make docker-admin` 导入、扫描及设置管理员。使用已发布镜像时，在 `.env` 将 `WILDSTRING_IMAGE` 设为实际发布标签，再运行 `make docker-pull`；版本与发布状态见 `docs/releases/`。
 
+### Docker 增量拉取
+
+Release 用同一仓库的 `buildcache` 标签保存跨版本 BuildKit 缓存，包含中间构建阶段。该标签仅供构建使用。部署仍选择发布版本，升级前保留本地上一版镜像。首次填充缓存、缓存不可用或基础依赖更新时，下载量可能增加。
+
+[Dockerfile](../deploy/Dockerfile) 按多架构摘要固定 Python、Node 和 uv。合入上游修复时更新相应摘要，核对 amd64 和 arm64。Python 基础镜像更新会重新安装系统包。单独刷新系统包可用 `docker buildx build --no-cache-filter runtime-base -f deploy/Dockerfile .`，仅在本地构建不会替换发布缓存。
+
+Release 任务摘要按架构比较上一发布版与本次推送摘要。也可只读查询两个版本的压缩层增量，命令不会下载镜像内容。
+
+```sh
+make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring PREVIOUS=v0.9.0-alpha.30 CURRENT=v0.9.0-alpha.31
+```
+
+仅应用变更却超过目标时，检查发布日志中 `importing cache manifest`、`runtime-base` 和 `dependencies` 的命中情况。清单计算不含配置、网络重试或代理流量。读取失败时查看任务日志，不能将缺失数据当作零增量。
+
 ## 代理、备份与 TLS
 
 - 构建代理使用 `.env` 中的 `DOCKER_HTTP_PROXY` 与 `DOCKER_HTTPS_PROXY`，地址必须能从 Docker 构建环境访问，不要使用容器内的 `127.0.0.1` 指向宿主机代理。
 - 播客 RSS、封面和音频默认只连接公网地址。fake-ip DNS 与显式放行开关的边界见 [远程播客访问](../contracts/storage-and-podcast-resources.md#远程播客访问)。
 - SQLite 使用 WAL。备份须使用 SQLite backup API 获取一致快照，不能在运行时只复制主数据库文件而遗漏 WAL。当前 schema 以 `backend/src/wildstring/database.py` 的 `SCHEMA_VERSION` 为准，旧版本不能自动降级打开较新数据库。
+- 过期草案、扫描流水、通知、编辑版本和孤立封面由服务端定期清理。所有者可在管理中心「服务器状态」预览及执行，详见[历史记录与空间清理](../contracts/history-retention.md)。
 - TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段，不要额外启用 Uvicorn 的代理头处理。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。

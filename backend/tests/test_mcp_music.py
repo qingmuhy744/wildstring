@@ -71,6 +71,8 @@ def test_new_permissions_settings_validation_and_read_only_source(
         track = api.get("/api/v1/tracks").json()["items"][0]
         info = result(api, token, "get_lyrics_quality", {"track_id": track["id"]})
         assert info["quality"]["level"] == 0 and info["version"] >= 1
+        assert info["lines"] == [] and info["omitted_middle_lines"] == 0
+        assert info["quality"]["timeline_monotonic"] is None
         gain = result(api, token, "get_gain_settings")
         changed = result(
             api, token, "set_gain_settings", gain | {"mode": "album", "preamp_db": -2.0}
@@ -168,7 +170,10 @@ def test_intake_proposal_requires_human_approval_and_rejects_stale_version(
                 },
             },
         )
-        assert draft["before"]["source_path"] == path.name
+        assert (
+            result(api, token, "get_draft", {"draft_id": draft["id"]})["before"]["source_path"]
+            == path.name
+        )
         args = {
             "draft_id": draft["id"],
             "version": draft["version"],
@@ -233,7 +238,8 @@ def test_exact_lyric_candidate_draft_preserves_bilingual_word_timing(
                 },
             },
         )
-        assert draft["before"]["candidate_quality"]["bilingual"]
+        full_lyrics = result(api, token, "get_draft", {"draft_id": draft["id"]})
+        assert full_lyrics["before"]["candidate_quality"]["bilingual"]
         args = {
             "draft_id": draft["id"],
             "version": draft["version"],
@@ -252,15 +258,16 @@ def test_exact_lyric_candidate_draft_preserves_bilingual_word_timing(
         playing = api.get("/api/v1/tracks/" + track["id"] + "/lyrics").json()
         assert playing["lines"][0]["translation"] == "Synthetic translation"
         assert playing["lines"][0]["words"][1]["start_ms"] == 1750
-        assert (
-            result(api, token, "get_lyrics_quality", {"track_id": track["id"]})["quality"]["level"]
-            == 5
-        )
+        info = result(api, token, "get_lyrics_quality", {"track_id": track["id"]})
+        assert info["quality"]["level"] == 5
+        assert not info["truncated"] and info["omitted_middle_lines"] == 0
+        assert len(info["lines"]) == len(playing["lines"])
+        assert info["lines"][0]["translation"] == "Synthetic translation"
         stale = tool(
             api,
             token,
             "create_draft",
-            {"kind": "lyrics", "title": "Stale", "payload": draft["payload"]},
+            {"kind": "lyrics", "title": "Stale", "payload": full_lyrics["payload"]},
         )
         assert stale.status_code == 409
         config = result(api, token, "get_lyric_scan_settings")

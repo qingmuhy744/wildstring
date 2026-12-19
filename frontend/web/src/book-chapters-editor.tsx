@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
-import type { AudioChapter, AudioManifest } from './book-reader';
+import { openModalDialog } from './modal-dialog';
+import type { AudioChapter, AudioManifest } from './book-session';
 import './book-chapters-editor.css';
 
 type ChapterFields = Pick<AudioChapter, 'title' | 'section_title' | 'hidden'>;
@@ -36,9 +37,7 @@ export function BookChaptersEditor({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const prefix = `/books/${bookId}/audiobook`;
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   const query = search.trim().toLocaleLowerCase();
   const chapters = manifest.chapters.map((chapter) => ({
@@ -410,6 +409,7 @@ export function BookChaptersEditor({
                   <p role="status">{t('bookshelf.resetChaptersConfirm')}</p>
                   <button
                     type="button"
+                    className="danger"
                     disabled={pending || drafts.size > 0}
                     onClick={() =>
                       void save('/chapters/reset-from-tracks', 'POST', undefined, true)

@@ -200,9 +200,8 @@ def test_proxied_stream_never_redirects_on_upstream_failure(manager, failure, co
         assert error.value.headers == {"Content-Range": "bytes */100"}
 
 
-def test_stream_route_returns_502_for_proxy_and_keeps_legacy_redirect(
-    settings, authenticated_client
-):
+@pytest.mark.parametrize("query", ["", "?proxy=0", "?proxy=1&network=wifi"])
+def test_stream_route_returns_502_without_redirect(settings, authenticated_client, query):
     with authenticated_client(settings) as client:
         with Database(settings.data_dir).connect(write=True) as conn:
             conn.execute(
@@ -218,16 +217,12 @@ def test_stream_route_returns_502_for_proxy_and_keeps_legacy_redirect(
         opener = MagicMock()
         opener.open.side_effect = urllib.error.URLError("unreachable")
         with patch("wildstring.podcasts.podcast_opener", return_value=opener):
-            proxied = client.get(
-                "/api/v1/podcasts/episodes/ep-net/stream?proxy=1&network=wifi",
-                follow_redirects=False,
+            response = client.get(
+                "/api/v1/podcasts/episodes/ep-net/stream" + query, follow_redirects=False
             )
-            legacy = client.get("/api/v1/podcasts/episodes/ep-net/stream", follow_redirects=False)
-    assert proxied.status_code == 502
-    assert proxied.json()["detail"] == "podcast_audio_upstream_failed"
-    assert "location" not in proxied.headers
-    assert legacy.status_code == 307
-    assert legacy.headers["location"] == "https://cdn.example.test/a.mp3"
+    assert response.status_code == 502
+    assert response.json()["detail"] == "podcast_audio_upstream_failed"
+    assert "location" not in response.headers
 
 
 def test_parse_feed_rejects_xml_entity_expansion():

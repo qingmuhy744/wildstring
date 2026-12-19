@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import os
-import re
 from collections import defaultdict
 from contextlib import nullcontext, suppress
 from pathlib import Path
@@ -16,35 +15,43 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 from wildstring.books.ebooks import normalized_image
-from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
+from wildstring.library import album_metadata
+from wildstring.library.artwork import CoverChoice, CoverStore
+from wildstring.library.artwork_references import cleanup_artwork
+from wildstring.library.assets import TrackAssets
 from wildstring.library.edits import Overrides, apply_effective
 from wildstring.library.fs import open_source
 from wildstring.library.import_files import digest, target_directory
-from wildstring.library.lyric_edits import LyricsText, lyric_text
-from wildstring.library.lyrics import MAX_TEXT_BYTES, parse_lyrics
+from wildstring.library.lyrics import MAX_TEXT_BYTES, lyric_text, validate_lyrics_text
 from wildstring.library.metadata import normalize
-from wildstring.library.online_lyrics import (
-    build_portable_lyric_bundle,
-    display_lyrics,
-    normalize_bundle,
-    selected_lyrics,
-)
+from wildstring.library.online_lyrics import build_portable_lyric_bundle, selected_lyrics
 from wildstring.library.repository import LibraryRepository
+from wildstring.library.sidecar_io import (
+    _SHA256_RE,
+    BOOK,
+    DIRECTORY,
+    LYRIC_BUNDLE,
+    MARKUP,
+    MAX_COVER_BYTES,
+    MAX_LYRIC_BUNDLE,
+    MAX_MANIFEST,
+    MUSIC,
+    _bundle_has_markup,
+    _parse_lyric_bundle_bytes,
+    _validate_image_bytes,
+    album_folder,
+    clean_text,
+    find_track_entry,
+    read_album_description,
+    read_asset,
+    read_manifest,
+    verified_cover_bytes,
+)
+from wildstring.library.sidecar_io import (
+    _track_sha256 as _read_track_sha256,
+)
 from wildstring.library.tag_fields import DETAIL_DEFAULTS
 
-DIRECTORY = ".wildstring"
-MUSIC = "wildstring.sidecar.music.v1"
-BOOK = "wildstring.sidecar.book.v1"
-LYRIC_BUNDLE = "wildstring.sidecar.lyrics.v1"
-MAX_MANIFEST = 2 * 1024 * 1024
-MAX_LYRIC_BUNDLE = 2 * 1024 * 1024
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_TRACK_COVER_RE = re.compile(r"^covers/[0-9a-f]{64}\.jpg$")
-MARKUP = re.compile(
-    r"<\s*(?:/\s*)?(?:script|iframe|object|embed|svg|style|link|meta|html|body|form|input)\b|javascript:",
-    re.I,
-)
-ABSOLUTE_PATH = re.compile(r"^(?:/[A-Za-z0-9._~-]+/|[A-Za-z]:[\\/]|\\\\[^\\]+\\)")
 BOOK_TEXT = (
     "title",
     "sort_title",
@@ -94,25 +101,6 @@ _STRING_LIST_FIELDS = {
 _INT_FIELDS = {"track_number", "disc_number", "track_total", "disc_total"}
 
 
-def clean_text(value):
-    return (
-        isinstance(value, str)
-        and len(value) <= 16000
-        and "\x00" not in value
-        and not MARKUP.search(value)
-        and not ABSOLUTE_PATH.search(value)
-    )
-
-
-def read_asset(root, relative, limit):
-    try:
-        with open_source(root, relative) as stream:
-            value = stream.read(limit + 1)
-            return value if len(value) <= limit else None
-    except OSError:
-        return None
-
-
 def write_asset(root, relative, payload):
     temp_name = f".wildstring-asset-{uuid4().hex}"
     with target_directory(root, relative) as descriptor:
@@ -158,33 +146,6 @@ def remove_sidecar_dir(root: Path, folder: Path) -> None:
         sidecar.rmdir()
 
 
-def read_manifest(root, folder, schema):
-    data = read_asset(root, folder / DIRECTORY / "manifest.json", MAX_MANIFEST)
-    if data is None:
-        return None
-    try:
-        manifest = json.loads(data)
-    except (ValueError, RecursionError):
-        return None
-    return manifest if isinstance(manifest, dict) and manifest.get("schema") == schema else None
-
-
-def _validate_image_bytes(payload: bytes) -> bytes | None:
-    if not payload or len(payload) > MAX_COVER_BYTES:
-        return None
-    try:
-        with Image.open(io.BytesIO(payload)) as original:
-            if (
-                original.format not in {"JPEG", "PNG", "WEBP"}
-                or original.width * original.height > 24_000_000
-            ):
-                return None
-            original.load()
-        return payload
-    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
-        return None
-
-
 def ensure_jpeg_cover(payload: bytes) -> bytes | None:
     if not _validate_image_bytes(payload):
         return None
@@ -206,24 +167,6 @@ def ensure_jpeg_cover(payload: bytes) -> bytes | None:
         return normalized_image(payload)
     except (OSError, ValueError):
         return None
-
-
-def verified_cover_bytes(
-    root: Path, folder: Path, rel_name: str, expected_sha: str, *, reencode: bool
-) -> bytes | None:
-    if rel_name != "cover.jpg" and not _TRACK_COVER_RE.fullmatch(rel_name):
-        return None
-    if not isinstance(expected_sha, str) or not _SHA256_RE.fullmatch(expected_sha):
-        return None
-    payload = read_asset(root, folder / DIRECTORY / rel_name, MAX_COVER_BYTES)
-    if payload is None or hashlib.sha256(payload).hexdigest() != expected_sha:
-        return None
-    if reencode:
-        try:
-            return normalized_image(payload)
-        except (OSError, ValueError):
-            return None
-    return _validate_image_bytes(payload)
 
 
 def cover_asset(root, folder, manifest):
@@ -250,14 +193,6 @@ def commit_manifest(root, folder, manifest, cover):
         stat = os.fstat(stream.fileno())
         return stat.st_mtime_ns, hashlib.sha256(data).hexdigest()
     return None, hashlib.sha256(data).hexdigest()
-
-
-def album_folder(relative):
-    return (
-        relative.parent.parent
-        if re.fullmatch(r"(?:CD|Disc)\s*\d+", relative.parent.name, re.I)
-        else relative.parent
-    )
 
 
 def _clean_external_ids(value) -> dict | None:
@@ -320,36 +255,16 @@ def _track_sha256(
     mtime_ns: int | None = None,
     cached_sha: str | None = None,
 ) -> str:
-    with open_source(root, relative) as stream:
-        before = os.fstat(stream.fileno())
-        if (
-            isinstance(cached_sha, str)
-            and _SHA256_RE.fullmatch(cached_sha)
-            and size_bytes == before.st_size
-            and mtime_ns == before.st_mtime_ns
-        ):
-            return cached_sha
-        media_hash = digest(stream)
-        after = os.fstat(stream.fileno())
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-            raise OSError("source_changed_while_hashing")
-    if track_id:
-        with database.connect(write=True) as db:
-            db.execute(
-                "UPDATE tracks SET sha256=? WHERE id=? AND size_bytes=? AND mtime_ns=?",
-                (media_hash, track_id, after.st_size, after.st_mtime_ns),
-            )
-    return media_hash
-
-
-def _bundle_has_markup(value) -> bool:
-    if isinstance(value, str):
-        return bool(MARKUP.search(value))
-    if isinstance(value, list):
-        return any(_bundle_has_markup(item) for item in value)
-    if isinstance(value, dict):
-        return any(_bundle_has_markup(k) or _bundle_has_markup(v) for k, v in value.items())
-    return False
+    return _read_track_sha256(
+        database,
+        root,
+        track_id,
+        relative,
+        size_bytes,
+        mtime_ns,
+        cached_sha,
+        hash_fn=digest,
+    )
 
 
 def _bundle_has_rich_data(bundle: dict) -> bool:
@@ -361,117 +276,6 @@ def _bundle_has_rich_data(bundle: dict) -> bool:
         line.get("end_ms") is not None or bool(line.get("words"))
         for line in bundle.get("lines", [])
     )
-
-
-def _parse_lyric_bundle_bytes(data: bytes) -> dict | None:
-    if len(data) > MAX_LYRIC_BUNDLE:
-        return None
-    try:
-        raw = json.loads(data)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(raw, dict) or raw.get("schema") != LYRIC_BUNDLE:
-        return None
-    if _bundle_has_markup(raw):
-        return None
-    candidate_input = {key: raw[key] for key in ("kind", "format", "lines", "layers") if key in raw}
-    try:
-        validated = normalize_bundle({"normalized": candidate_input}, "wildstring-sidecar")
-    except ValueError:
-        return None
-    result = {
-        "schema": LYRIC_BUNDLE,
-        "kind": validated["kind"],
-        "format": validated.get("format", "lrc"),
-        "source": validated["source"],
-        "lines": validated["lines"],
-    }
-    if validated.get("layers"):
-        result["layers"] = validated["layers"]
-    for extra_key, limit in (("source_id", 256), ("source_url", 1024)):
-        val = raw.get(extra_key)
-        if clean_text(val) and len(val) <= limit:
-            result[extra_key] = val
-    return result
-
-
-def read_music_sidecar_lyrics(
-    database,
-    root: Path,
-    track_id: str | None,
-    relative: Path,
-    size_bytes: int,
-    mtime_ns: int,
-    cached_sha: str | None,
-) -> dict | None:
-    folder = album_folder(relative)
-    manifest = read_manifest(root, folder, MUSIC)
-    if manifest is None or not isinstance(manifest.get("tracks"), list):
-        return None
-    try:
-        media_hash = _track_sha256(
-            database, root, track_id, relative, size_bytes, mtime_ns, cached_sha
-        )
-    except OSError:
-        return None
-    entry = next(
-        (
-            item
-            for item in manifest["tracks"]
-            if isinstance(item, dict) and item.get("sha256") == media_hash
-        ),
-        None,
-    )
-    if entry is None:
-        return None
-    bundle_rel = Path("lyrics") / f"{media_hash}.json"
-    if entry.get("lyric_bundle_file") == bundle_rel.as_posix():
-        raw_bundle = read_asset(root, folder / DIRECTORY / bundle_rel, MAX_LYRIC_BUNDLE)
-        if raw_bundle is not None:
-            bundle = _parse_lyric_bundle_bytes(raw_bundle)
-            if bundle is not None:
-                return display_lyrics(bundle)
-    lrc_rel = Path("lyrics") / f"{media_hash}.lrc"
-    if entry.get("lyric_file") == lrc_rel.as_posix():
-        raw_lrc = read_asset(root, folder / DIRECTORY / lrc_rel, MAX_TEXT_BYTES)
-        if raw_lrc is not None:
-            with suppress(UnicodeDecodeError, ValidationError):
-                decoded = raw_lrc.decode("utf-8")
-                if not MARKUP.search(decoded):
-                    valid_text = LyricsText(text=decoded).text
-                    if valid_text is not None:
-                        return parse_lyrics(valid_text, "wildstring-sidecar")
-    return None
-
-
-def _cleanup_artwork_blobs(
-    database, candidate_keys: set[str], exported_track_ids: set[str]
-) -> None:
-    for key in candidate_keys:
-        if not _SHA256_RE.fullmatch(key):
-            continue
-        with database.connect(scoped=False) as db:
-            rows = db.execute(
-                "SELECT track_id, source_url FROM artwork_choices WHERE filename=?",
-                (key,),
-            ).fetchall()
-            if any(
-                row["track_id"] not in exported_track_ids
-                or row["source_url"] not in {"upload", "wildstring-sidecar"}
-                for row in rows
-            ):
-                continue
-            pending = db.execute(
-                "SELECT 1 FROM agent_drafts WHERE ("
-                "(kind='cover' AND status IN ('pending','approved','preview') AND json_extract(payload, '$.image_sha256')=?) "
-                "OR (kind='metadata_batch' AND status IN ('pending','approved','preview') AND json_extract(payload, '$.cover_snapshot.image_sha256')=?) "
-                "OR (kind IN ('cover','metadata_batch') AND status='applied' AND revert_values IS NOT NULL AND instr(revert_values, ?) > 0)"
-                ") LIMIT 1",
-                (key, key, key),
-            ).fetchone()
-            if pending is not None:
-                continue
-        _unlink_asset(database.path.parent, Path("artwork") / key)
 
 
 def _export_track_cover(
@@ -514,7 +318,7 @@ def _export_track_cover(
 def export_music(database, root, library_id, folders=None, *, previous_hashes=None):
     with database.connect(scoped=False) as db:
         rows = db.execute(
-            """SELECT t.id,t.path,t.size_bytes,t.mtime_ns,t.sha256,
+            """SELECT t.id,t.path,t.size_bytes,t.mtime_ns,t.sha256,t.album_id,
                       t.title,t.artists,t.album,t.album_artists,t.track_number,
                       t.disc_number,t.extra,m.observed,m.overrides,
                       ll.text AS lyric,ll.selected_candidate,ll.portable_bundle,
@@ -525,11 +329,14 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                WHERE t.library_id=? AND t.status='available' ORDER BY t.path""",
             (library_id,),
         ).fetchall()
-    albums = defaultdict(list)
-    for row in rows:
-        folder = album_folder(Path(row["path"]))
-        if folders is None or folder in folders:
-            albums[folder].append(row)
+        albums = defaultdict(list)
+        for row in rows:
+            folder = album_folder(Path(row["path"]))
+            if folders is None or folder in folders:
+                albums[folder].append(row)
+        descriptions = album_metadata.read_many(
+            db, library_id, {row["album_id"] for tracks in albums.values() for row in tracks}
+        )
     assets = TrackAssets(LibraryRepository(database, root, fixed=True))
     published = 0
     cleanup_artwork_keys: set[str] = set()
@@ -537,10 +344,11 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
     empty_folders = [folder for folder in (folders or ()) if not albums.get(folder)]
     for folder, tracks in albums.items():
         values = []
+        groups = {}
         keep_lyrics: set[str] = set()
         keep_covers: set[str] = set()
         album_locks: set[str] = set()
-        track_covers: list[tuple[dict, str, bytes | None, bool, str | None]] = []
+        track_covers: list[tuple[dict, str, bytes | None, bool]] = []
         for row in tracks:
             try:
                 media_hash = _track_sha256(
@@ -566,6 +374,10 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
             }
             entry = portable_values(effective)
             entry["sha256"] = media_hash
+            key = row["album_id"]
+            if key in descriptions and clean_text(descriptions[key]["description"]):
+                entry["album_key"] = key
+                groups[key] = {"description": descriptions[key]["description"]}
             locked = sorted(set(override_dict) & set(entry))
             entry["locked_fields"] = locked
             album_locks.update(key for key in locked if key in {"album", "album_artists"})
@@ -620,24 +432,22 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                 empty_folders,
                 (previous_hashes or {}).get(row["path"], ()),
             )
-            track_covers.append((entry, media_hash, cover_bytes, is_custom, cleanup_key))
+            if is_custom and cover_bytes:
+                exported_track_ids.add(row["id"])
+                if cleanup_key:
+                    cleanup_artwork_keys.add(cleanup_key)
+            track_covers.append((entry, media_hash, cover_bytes, is_custom))
             values.append(entry)
 
         _cleanup_stale_subdir(root, folder, "lyrics", keep_lyrics)
         if values:
             album_cover = next(
-                (cb for _, _, cb, is_custom, _ in track_covers if is_custom and cb),
-                next((cb for _, _, cb, _, _ in track_covers if cb), None),
+                (cb for _, _, cb, is_custom in track_covers if is_custom and cb),
+                next((cb for _, _, cb, _ in track_covers if cb), None),
             )
             album_cover_sha = hashlib.sha256(album_cover).hexdigest() if album_cover else None
-            for idx, (entry, media_hash, cover_bytes, is_custom, cleanup_key) in enumerate(
-                track_covers
-            ):
-                row_id = tracks[idx]["id"]
+            for entry, media_hash, cover_bytes, is_custom in track_covers:
                 if is_custom and cover_bytes:
-                    exported_track_ids.add(row_id)
-                    if cleanup_key:
-                        cleanup_artwork_keys.add(cleanup_key)
                     track_sha = hashlib.sha256(cover_bytes).hexdigest()
                     if track_sha != album_cover_sha:
                         cov_rel = Path("covers") / f"{media_hash}.jpg"
@@ -647,6 +457,8 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                         keep_covers.add(cov_rel.as_posix())
             _cleanup_stale_subdir(root, folder, "covers", keep_covers)
             manifest: dict = {"schema": MUSIC, "tracks": values}
+            if groups:
+                manifest["album_metadata"] = groups
             if clean_text(values[0].get("album")):
                 manifest["album"] = values[0]["album"]
             if values[0].get("album_artists"):
@@ -664,8 +476,7 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                 "DELETE FROM music_sidecar_states WHERE library_id=? AND folder=?",
                 (library_id, folder.as_posix()),
             )
-    if cleanup_artwork_keys:
-        _cleanup_artwork_blobs(database, cleanup_artwork_keys, exported_track_ids)
+    cleanup_artwork(database, cleanup_artwork_keys, exported_tracks=exported_track_ids)
     return published
 
 
@@ -677,14 +488,7 @@ def read_music_sidecar_fields(
         manifest = read_manifest(source_root, folder, MUSIC)
         if manifest is None or not isinstance(manifest.get("tracks"), list):
             continue
-        entry = next(
-            (
-                item
-                for item in manifest["tracks"]
-                if isinstance(item, dict) and item.get("sha256") == media_hash
-            ),
-            None,
-        )
+        entry = find_track_entry(manifest["tracks"], media_hash)
         if entry is None:
             continue
         fields = portable_values(entry)
@@ -717,10 +521,10 @@ def _extract_sidecar_lyrics(source_root: Path, folder: Path, entry: dict, media_
     if entry.get("lyric_file") == lyrics_file.as_posix():
         data = read_asset(source_root, folder / DIRECTORY / lyrics_file, MAX_TEXT_BYTES)
         if data is not None:
-            with suppress(UnicodeDecodeError, ValidationError):
+            with suppress(UnicodeDecodeError, ValueError):
                 decoded = data.decode("utf-8")
                 if not MARKUP.search(decoded):
-                    lyric = LyricsText(text=decoded).text
+                    lyric = validate_lyrics_text(decoded)
     bundle_file = Path("lyrics") / f"{media_hash}.json"
     if entry.get("lyric_bundle_file") == bundle_file.as_posix():
         raw_bundle = read_asset(source_root, folder / DIRECTORY / bundle_file, MAX_LYRIC_BUNDLE)
@@ -757,6 +561,7 @@ def restore_music_track(
     folder,
     *,
     sync_unlocked: bool = False,
+    origins=None,
 ):
     manifest = read_manifest(source_root, folder, MUSIC)
     if manifest is None or not isinstance(manifest.get("tracks"), list):
@@ -782,14 +587,7 @@ def restore_music_track(
         )
     except OSError:
         return False
-    entry = next(
-        (
-            item
-            for item in manifest["tracks"]
-            if isinstance(item, dict) and item.get("sha256") == media_hash
-        ),
-        None,
-    )
+    entry = find_track_entry(manifest["tracks"], media_hash)
     if entry is None:
         return False
     fields = portable_values(entry)
@@ -804,19 +602,18 @@ def restore_music_track(
         source_root, folder, manifest, entry, media_hash, reencode=external_source
     )
     bundle_json = json.dumps(bundle, ensure_ascii=False) if bundle is not None else None
-    has_local_cover = None
-    if not jpeg and sync_unlocked:
-        assets = TrackAssets(LibraryRepository(database, library_root, fixed=True))
-        with suppress(HTTPException):
-            has_local_cover = 1 if assets.local_cover(row["id"], 96) is not None else 0
-    if jpeg and external_source:
-        key = hashlib.sha256(jpeg).hexdigest()
-        write_asset(database.path.parent, Path("artwork") / key, jpeg)
+    covers = CoverStore(LibraryRepository(database, library_root, fixed=True))
+    key = hashlib.sha256(jpeg).hexdigest() if jpeg else None
+
+    from wildstring.library.edit_history import (
+        record_metadata_change,
+        write_lyrics,
+    )
 
     with database.connect(write=True) as db:
         db.execute("BEGIN IMMEDIATE")
         latest = db.execute(
-            "SELECT m.overrides FROM track_metadata m WHERE m.track_id=?",
+            "SELECT m.version, m.overrides FROM track_metadata m WHERE m.track_id=?",
             (row["id"],),
         ).fetchone()
         if latest is None:
@@ -829,67 +626,81 @@ def restore_music_track(
                 "UPDATE track_metadata SET overrides=?,version=version+1 WHERE track_id=?",
                 (json.dumps(effective, ensure_ascii=False), row["id"]),
             )
-            apply_effective(db, row["id"])
+            record_metadata_change(
+                db,
+                library_id=library_id,
+                track_id=row["id"],
+                user_id="system",
+                source="sidecar",
+                before_overrides=overrides,
+                after_overrides=effective,
+                before_version=latest["version"],
+                after_version=latest["version"] + 1,
+            )
+            apply_effective(db, row["id"], origins=origins)
+
+        description = read_album_description(manifest, entry)
+        if description is not None:
+            album_id = db.execute(
+                "SELECT album_id FROM tracks WHERE id=?", (row["id"],)
+            ).fetchone()[0]
+            if not album_metadata.read(db, library_id, album_id)["version"]:
+                album_metadata.save(
+                    db, library_id, album_id, description, 0, user_id="system", source="sidecar"
+                )
 
         locked_row = db.execute(
             "SELECT locked FROM lyric_locks WHERE track_id=?", (row["id"],)
         ).fetchone()
         existing_lyric = db.execute(
-            "SELECT text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
+            "SELECT version, text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
             (row["id"],),
         ).fetchone()
+        has_sidecar = lyric is not None or bundle_json is not None
         if existing_lyric is None:
-            if lyric is not None or bundle_json is not None:
-                db.execute(
-                    "INSERT INTO track_lyrics(track_id,text,portable_bundle) VALUES (?,?,?)",
-                    (row["id"], lyric, bundle_json),
-                )
-        elif sync_unlocked and not (locked_row and locked_row[0]):
-            if lyric is not None or bundle_json is not None:
-                if (existing_lyric["text"], existing_lyric["portable_bundle"]) != (
-                    lyric,
-                    bundle_json,
-                ):
-                    db.execute(
-                        "UPDATE track_lyrics SET text=?,portable_bundle=?,selected_candidate=NULL,version=version+1 "
-                        "WHERE track_id=?",
-                        (lyric, bundle_json, row["id"]),
-                    )
-            elif existing_lyric["selected_candidate"] is None and (
-                existing_lyric["text"] is not None or existing_lyric["portable_bundle"] is not None
-            ):
-                db.execute(
-                    "UPDATE track_lyrics SET text=NULL,portable_bundle=NULL,version=version+1 WHERE track_id=?",
-                    (row["id"],),
-                )
+            update_lyrics = has_sidecar
+        else:
+            update_lyrics = (
+                sync_unlocked
+                and not (locked_row and locked_row[0])
+                and (has_sidecar or existing_lyric["selected_candidate"] is None)
+                and (existing_lyric["text"], existing_lyric["portable_bundle"])
+                != (lyric, bundle_json)
+            )
+        if update_lyrics:
+            write_lyrics(
+                db,
+                library_id=library_id,
+                track_id=row["id"],
+                user_id="system",
+                source="sidecar",
+                previous=existing_lyric,
+                version=(existing_lyric["version"] if existing_lyric else 1) + 1,
+                text=lyric,
+                portable_bundle=bundle_json,
+            )
 
         existing_art = db.execute(
             "SELECT filename, source_url FROM artwork_choices WHERE track_id=?",
             (row["id"],),
         ).fetchone()
-        if jpeg:
-            key = hashlib.sha256(jpeg).hexdigest()
-            if existing_art is None:
-                db.execute(
-                    """INSERT INTO artwork_choices(track_id,filename,source_url,mode)
-                       VALUES (?,?,'wildstring-sidecar','chosen')""",
-                    (row["id"], key),
-                )
-                db.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (row["id"],))
-            elif (
-                sync_unlocked
-                and existing_art["source_url"] == "wildstring-sidecar"
-                and existing_art["filename"] != key
-            ):
-                db.execute(
-                    "UPDATE artwork_choices SET filename=?,version=version+1 WHERE track_id=?",
-                    (key, row["id"]),
-                )
-                db.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (row["id"],))
-        elif sync_unlocked and existing_art and existing_art["source_url"] == "wildstring-sidecar":
-            db.execute("DELETE FROM artwork_choices WHERE track_id=?", (row["id"],))
-            db.execute(
-                "UPDATE tracks SET has_cover=? WHERE id=?", (has_local_cover or 0, row["id"])
+        if (existing_art is None and key) or (
+            existing_art
+            and sync_unlocked
+            and existing_art["source_url"] == "wildstring-sidecar"
+            and existing_art["filename"] != key
+        ):
+            if key:
+                write_asset(database.path.parent, Path("artwork") / key, jpeg)
+                choice = CoverChoice(key, "wildstring-sidecar")
+            else:
+                choice = covers.local_choice(row["id"])
+            covers.apply(
+                db,
+                {row["id"]: choice},
+                user_id="system",
+                source="sidecar",
+                metadata_changed={row["id"]} if effective != overrides else (),
             )
 
     if external_source:
@@ -941,33 +752,24 @@ def save_sidecar_state(database, library_id: str, folder: Path, mtime_ns: int, s
 
 
 def clear_removed_sidecar(database, root: Path, library_id: str, folder: Path) -> None:
-    assets = TrackAssets(LibraryRepository(database, root, fixed=True))
-    with database.connect(scoped=False) as db:
-        tracks = db.execute(
-            """SELECT t.id, t.path, a.source_url FROM tracks t
-               LEFT JOIN artwork_choices a ON a.track_id=t.id
-               WHERE t.library_id=? AND t.status='available'""",
-            (library_id,),
-        ).fetchall()
-    folder_tracks = [row for row in tracks if album_folder(Path(row["path"])) == folder]
-    has_local: dict[str, int] = {}
-    for row in folder_tracks:
-        if row["source_url"] == "wildstring-sidecar":
-            has_local[row["id"]] = 0
-            with suppress(HTTPException):
-                has_local[row["id"]] = 1 if assets.local_cover(row["id"], 96) is not None else 0
+    covers = CoverStore(LibraryRepository(database, root, fixed=True))
     with database.connect(write=True) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             "DELETE FROM music_sidecar_states WHERE library_id=? AND folder=?",
             (library_id, folder.as_posix()),
         )
-        for tid, local_flag in has_local.items():
-            db.execute(
-                "DELETE FROM artwork_choices WHERE track_id=? AND source_url='wildstring-sidecar'",
-                (tid,),
-            )
-            db.execute("UPDATE tracks SET has_cover=? WHERE id=?", (local_flag, tid))
+        tracks = db.execute(
+            """SELECT t.id,t.path FROM tracks t JOIN artwork_choices a ON a.track_id=t.id
+               WHERE t.library_id=? AND t.status='available' AND a.source_url='wildstring-sidecar'""",
+            (library_id,),
+        )
+        choices = {
+            row["id"]: covers.local_choice(row["id"])
+            for row in tracks
+            if album_folder(Path(row["path"])) == folder
+        }
+        covers.apply(db, choices, user_id="system", source="sidecar")
 
 
 def export_books(database, root, library_id, book_id=None, *, connection=None):
@@ -1181,11 +983,13 @@ def refresh_music_track(repository, track_id):
 
 def refresh_music_tracks(repository, track_ids):
     folders = defaultdict(set)
-    for track_id in track_ids:
-        source = repository.source(track_id)
-        if source is not None:
-            root = Path(source["library_root"])
-            folders[(root, source["library_id"])].add(album_folder(Path(source["path"])))
+    with repository.database.connect() as db:
+        for row in db.execute(
+            """SELECT l.root,t.library_id,t.path FROM tracks t JOIN libraries l ON l.id=t.library_id
+               WHERE library_visible(t.library_id) AND t.id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(list(track_ids)),),
+        ):
+            folders[(Path(row["root"]), row["library_id"])].add(album_folder(Path(row["path"])))
     if not folders:
         return
     lock = FileLock(repository.database.path.parent / "library-scan.lock", timeout=2)

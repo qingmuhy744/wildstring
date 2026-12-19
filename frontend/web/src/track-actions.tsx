@@ -11,6 +11,8 @@ export interface TrackOperations {
   onAdd: (track: Track, playlist: Playlist) => Promise<void>;
   onCreate: (track: Track) => void;
   onOpenAlbum?: (track: Track) => void;
+  onAsk?: (track: Track) => void;
+  onTrackInfo?: (track: Track) => void;
   onEdit?: (track: Track) => void;
   onRefresh?: (track: Track) => void;
   onDownload?: (track: Track) => void;
@@ -85,6 +87,28 @@ export function TrackActions({
                 <Icon name="album" />
                 <span>{t('trackActions.viewAlbum')}</span>
                 <Icon name="chevron" className="menu-chevron" />
+              </button>
+            )}
+            {operations.onAsk && (
+              <button
+                onClick={() => {
+                  hide();
+                  operations.onAsk?.(track);
+                }}
+              >
+                <Icon name="assistant" />
+                <span>{t('companion.ask')}</span>
+              </button>
+            )}
+            {operations.onTrackInfo && (
+              <button
+                onClick={() => {
+                  hide();
+                  operations.onTrackInfo?.(track);
+                }}
+              >
+                <Icon name="info" />
+                <span>{t('trackInfo.title')}</span>
               </button>
             )}
             {operations.onEdit && (

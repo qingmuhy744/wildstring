@@ -32,12 +32,16 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private fun externalSourceLabels(): Map<String, String> = linkedMapOf(
+    "apple_music_charts" to AppLanguage.string(R.string.recommendation_source_apple_music),
     "lastfm_similar" to AppLanguage.string(R.string.ext_music_src_lastfm_similar),
     "lastfm_charts" to AppLanguage.string(R.string.ext_music_src_lastfm_charts),
     "lastfm_tags" to AppLanguage.string(R.string.ext_music_src_lastfm_tags),
     "lastfm_artists" to AppLanguage.string(R.string.ext_music_src_lastfm_artists)
 )
 private fun localizeExternalSummary(summary: String): String = when (summary) {
+    "Apple Music 中国大陆榜" -> AppLanguage.string(R.string.rec_apple_cn)
+    "Apple Music 香港榜" -> AppLanguage.string(R.string.rec_apple_hk)
+    "Apple Music 台湾榜" -> AppLanguage.string(R.string.rec_apple_tw)
     "Last.fm 歌曲相似关系" -> AppLanguage.string(R.string.ext_music_src_lastfm_similar)
     "Last.fm 公共热门榜" -> AppLanguage.string(R.string.ext_music_src_lastfm_charts)
     "Last.fm 标签热门歌曲" -> AppLanguage.string(R.string.ext_music_src_lastfm_tags)
@@ -51,7 +55,7 @@ private fun localizeExternalReason(reason: String): String {
 }
 private fun musicDate(value: String?): String? = value?.let { runCatching { DateTimeFormatter.ofPattern(AppLanguage.string(R.string.ext_music_date_format), java.util.Locale.getDefault()).withZone(ZoneId.systemDefault()).format(Instant.parse(it)) }.getOrNull() }
 internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
-    runCatching { val uri = java.net.URI(it); uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null }.getOrDefault(false)
+    runCatching { val uri = java.net.URI(it); uri.scheme == "https" && uri.host in setOf("music.apple.com", "last.fm", "www.last.fm") && uri.userInfo == null }.getOrDefault(false)
 }
 
 @Composable internal fun ExternalMusicPanel(vm: MusicViewModel, back: (() -> Unit)? = null) {
@@ -75,18 +79,22 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     LazyColumn(Modifier.fillMaxSize().testTag("external-music"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             back?.let { TextButton(it) { Text(stringResource(R.string.ext_music_back_daily_rec)) } }
+            if (back != null) Text(stringResource(R.string.discover_new_music), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.ext_music_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton({ action.message = null; settings = true }, enabled = preferences != null, modifier = Modifier.testTag("external-music-settings")) { Icon(Icons.Default.Tune, stringResource(R.string.ext_music_settings_icon)) }
-            }
-            Text(stringResource(R.string.ext_music_description), style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ scope.launch { action.run { result = vm.repository.agentApi().refreshExternalMusic() } } }, enabled = !action.busy && preferences?.externalEnabled == true) { Text(if (action.busy) stringResource(R.string.ext_music_discovering) else stringResource(R.string.ext_music_refresh_batch)) }
                 FilterChip(wantedOnly, { wantedOnly = !wantedOnly }, label = { Text(stringResource(R.string.ext_music_want_to_listen)) })
+                Spacer(Modifier.weight(1f))
+                IconButton({ action.message = null; settings = true }, enabled = preferences != null, modifier = Modifier.testTag("external-music-settings")) {
+                    Icon(Icons.Default.Tune, stringResource(R.string.ext_music_settings_icon))
+                }
             }
             ActionStatus(action)
             result?.let { page ->
-                musicDate(page.generatedAt)?.let { Text(stringResource(R.string.ext_music_updated_at, it) + if (page.cached) stringResource(R.string.ext_music_cached_suffix) else "", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
+                musicDate(page.generatedAt)?.let {
+                    val updated = stringResource(R.string.ext_music_updated_at, it)
+                    val label = if (page.cached) "$updated · ${stringResource(R.string.ext_music_cached_suffix)}" else updated
+                    Text(label, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                }
                 musicDate(page.nextRefreshAt)?.let { Text(stringResource(R.string.ext_music_next_update, it), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
                 if (page.stale) Text(stringResource(R.string.ext_music_stale_hint), style = MaterialTheme.typography.bodySmall)
                 page.sourceStatus.filter { it.status != "disabled" }.forEach { source -> Text("${externalSourceLabels()[source.id] ?: recommendationSource(source.id)} · ${if (source.status == "ok") stringResource(R.string.ext_music_source_ok, source.candidateCount, source.matched) else if (source.status == "empty") stringResource(R.string.ext_music_source_empty) else stringResource(R.string.ext_music_source_unavailable)}", style = MaterialTheme.typography.bodySmall) }
@@ -175,10 +183,15 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
             Text(stringResource(R.string.ext_music_refresh_interval_title), style = MaterialTheme.typography.titleSmall)
             Text(stringResource(R.string.ext_music_refresh_interval_hint), style = MaterialTheme.typography.bodySmall)
             SimpleRecommendationChoice(listOf("0" to stringResource(R.string.ext_music_interval_manual), "1" to stringResource(R.string.ext_music_interval_daily), "3" to stringResource(R.string.ext_music_interval_3d), "7" to stringResource(R.string.ext_music_interval_7d), "14" to stringResource(R.string.ext_music_interval_14d), "30" to stringResource(R.string.ext_music_interval_30d)), value.externalRefreshDays.toString()) { value = value.copy(externalRefreshDays = it.toInt()) }
-            externalSourceLabels().forEach { (id, name) -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(id in value.externalSources, { checked -> value = value.copy(externalSources = if (checked) (value.externalSources + id).distinct() else value.externalSources - id) })
-                Text(name)
-            } }
+            Text(stringResource(R.string.rec_apple_hint), style = MaterialTheme.typography.bodySmall)
+            externalSourceLabels().forEach { (id, name) ->
+                val checked = id in value.externalSources
+                val toggle = { next: Boolean -> value = value.copy(externalSources = if (next) (value.externalSources + id).distinct() else value.externalSources - id) }
+                Row(Modifier.fillMaxWidth().clickable { toggle(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked, toggle, Modifier.testTag("external-source-$id"))
+                    Text(name, Modifier.weight(1f))
+                }
+            }
             if ("lastfm_tags" in value.externalSources) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.ext_music_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(value.externalUseAi, { value = value.copy(externalUseAi = it) }); Text(stringResource(R.string.ext_music_ai_curate_label)) }
             if (value.externalUseAi) {

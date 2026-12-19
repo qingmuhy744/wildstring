@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, NetworkError } from './api';
@@ -71,10 +72,10 @@ export function LibrarySwitcher({
     window.addEventListener('wildstring:library-changed', changed);
     window.addEventListener('wildstring:library-access-changed', load);
     window.addEventListener('wildstring:libraries-updated', load);
-    const interval = window.setInterval(() => void load(), 30_000);
+    const interval = visibleInterval(() => void load(), 30_000);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      interval?.();
       window.removeEventListener('focus', load);
       window.removeEventListener('wildstring:library-changed', changed);
       window.removeEventListener('wildstring:library-access-changed', load);
@@ -508,7 +509,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                 rows={4}
                 disabled={formLocked}
               />
-              <fieldset disabled={formLocked}>
+              <fieldset className="watch-folders" disabled={formLocked}>
                 <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
                 {parsedSources.map((root, index) => (
                   <label className="music-library-grant-option" key={`${root}:${index}`}>

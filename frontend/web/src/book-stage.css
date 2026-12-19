@@ -1,0 +1,303 @@
+dialog.book-stage[open] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: clamp(16px, 3vw, 48px);
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100dvh;
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--text);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 20px;
+  overflow: hidden;
+}
+.book-stage header,
+.book-stage-actions,
+.book-stage nav,
+.book-stage-list label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.book-stage header {
+  justify-content: space-between;
+  color: var(--muted);
+}
+.book-stage .collapse-player {
+  color: var(--muted);
+  background: transparent;
+}
+.book-stage .collapse-player:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.book-stage-layout {
+  width: min(100%, 1320px);
+  margin-inline: auto;
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+  gap: clamp(24px, 5vw, 88px);
+}
+.book-stage-left,
+.book-stage-sheet {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 18px;
+}
+.book-stage-left {
+  align-items: center;
+  justify-content: safe center;
+  text-align: center;
+}
+.book-stage-left h2 {
+  font: 600 clamp(20px, 2vw, 32px) / 1.4 var(--font-display);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.book-stage-left p {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+.book-stage-art {
+  height: clamp(132px, 40vh, 430px);
+  aspect-ratio: 0.71;
+  min-height: 120px;
+  max-width: 75%;
+  border-radius: 4px 10px 10px 4px;
+  position: relative;
+  overflow: hidden;
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 15%);
+  display: grid;
+  place-items: center;
+}
+.book-stage-art::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 4%;
+  width: 2px;
+  background: rgb(0 0 0 / 12%);
+}
+.book-stage-art img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.book-stage-art span {
+  font: 600 clamp(18px, 2vw, 32px)/1.6 var(--font-display);
+  padding: 12%;
+  overflow-wrap: anywhere;
+}
+.book-stage .book-audio {
+  background: none;
+  border: 0;
+  padding: 0;
+  justify-content: center;
+  width: 100%;
+  gap: 14px;
+}
+.book-stage .book-audio-timeline {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+.book-stage .book-audio-transport-buttons,
+.book-stage .book-audio-bar-options {
+  justify-content: center;
+}
+.book-stage .book-audio-bar-options {
+  font-size: 13px;
+  color: var(--muted);
+}
+.book-stage .book-audio-transport-buttons button {
+  border-radius: 99px;
+  padding-inline: 18px;
+}
+.book-stage-sheet {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: clamp(16px, 2vw, 36px);
+  border-radius: 16px;
+}
+.book-stage nav {
+  border-bottom: 1px solid var(--border);
+  gap: 18px;
+}
+.book-stage nav button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  padding-inline: 4px;
+  border-bottom: 2px solid transparent;
+}
+.book-stage nav button[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: 650;
+  border-bottom-color: var(--accent);
+}
+.book-stage nav button:hover {
+  color: var(--accent-text);
+}
+.book-stage-sheet > p {
+  color: var(--muted);
+  margin: 0;
+}
+.book-stage-list,
+.book-recap,
+.book-follow-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.book-stage-list label {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.book-stage-list label:hover {
+  background: var(--bg-hover);
+}
+.book-stage-actions select {
+  max-width: min(100%, 22em);
+}
+.book-stage-actions span[role] {
+  font-size: 13px;
+  color: var(--muted);
+}
+.book-stage-sheet progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.book-stage .book-follow {
+  align-self: flex-start;
+}
+.book-follow-body button,
+.book-follow-body p {
+  font: 400 18px/1.9 var(--font-display);
+  white-space: pre-wrap;
+  text-align: left;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  width: 100%;
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.book-follow-body time {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-inline-size: 4.5ch;
+  font: 400 13px var(--font-sans);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.book-follow-body button[aria-current='time'] {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.book-follow-body button:hover:enabled {
+  background: var(--bg-hover);
+}
+@media (max-width: 760px) {
+  .book-stage-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .book-stage-left {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    text-align: left;
+    gap: 10px;
+    max-height: 43vh;
+    flex: none;
+  }
+  .book-stage .book-stage-art {
+    width: 50px;
+    height: 68px;
+    min-height: 0;
+    max-width: none;
+  }
+  .book-stage-art span {
+    font-size: 12px;
+  }
+  .book-stage-left .book-audio {
+    grid-column: 1/-1;
+  }
+  .book-stage-left .book-audio-bar-options {
+    display: none;
+  }
+  .book-stage-sheet {
+    flex: 1;
+  }
+}
+
+.book-recap {
+  overflow-wrap: anywhere;
+}
+.book-recap .model-connection-choice {
+  min-width: 0;
+  max-width: 100%;
+}
+.book-recap > small {
+  display: block;
+  margin: 8px 0 16px;
+}
+.book-recap-source {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 12px 8px;
+  text-align: start;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  line-height: 1.65;
+  font-weight: 400;
+}
+.book-recap-source:hover:enabled {
+  background: var(--bg-hover);
+}
+.book-recap time {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.book-recap-source span {
+  flex: 1 1 240px;
+}
+
+.book-recap .book-stage-actions input {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+.book-recap-answer {
+  white-space: pre-line;
+  line-height: 1.75;
+}
+.book-recap summary {
+  color: var(--accent-text);
+  cursor: pointer;
+  padding-block: 12px;
+  font-size: 14px;
+}

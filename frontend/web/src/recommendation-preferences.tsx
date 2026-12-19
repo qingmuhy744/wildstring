@@ -46,7 +46,7 @@ export function RecommendationPreferencesForm({
     onChange({
       ...value,
       [key]: next,
-      ...(!external ? { use_lastfm: next.includes('lastfm_similar') } : {}),
+      ...(!external ? { use_lastfm: next.some((source) => source.startsWith('lastfm_')) } : {}),
     });
   }
   return (
@@ -125,6 +125,22 @@ export function RecommendationPreferencesForm({
               <p className="muted">{t('recommendations.preferences.timeHint')}</p>
             </fieldset>
             <fieldset className="recommendation-source-group">
+              <legend>{t('recommendations.preferences.onlineLegend')}</legend>
+              <p className="muted">{t('recommendations.preferences.onlineHint')}</p>
+              <div className="workspace-check-grid">
+                {['apple_music_charts', 'listenbrainz_artists'].map((id) => (
+                  <label className="workspace-check" key={id}>
+                    <input
+                      type="checkbox"
+                      checked={sources.includes(id)}
+                      onChange={(event) => toggle(id, event.target.checked)}
+                    />
+                    {recommendationSourceName(t, id)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset className="recommendation-source-group">
               <legend>{t('recommendations.preferences.lastfmLegend')}</legend>
               <div className="workspace-check-grid">
                 {['lastfm_similar', 'lastfm_charts', 'lastfm_tags'].map((id) => (
@@ -175,24 +191,28 @@ export function RecommendationPreferencesForm({
               {value.external_enabled && (
                 <>
                   <div className="workspace-check-grid">
-                    {['lastfm_charts', 'lastfm_tags', 'lastfm_artists', 'lastfm_similar'].map(
-                      (id) => (
-                        <label className="workspace-check" key={id}>
-                          <input
-                            type="checkbox"
-                            checked={(
-                              value.external_sources || [
-                                'lastfm_charts',
-                                'lastfm_tags',
-                                'lastfm_artists',
-                              ]
-                            ).includes(id)}
-                            onChange={(event) => toggle(id, event.target.checked, true)}
-                          />
-                          {recommendationSourceName(t, id)}
-                        </label>
-                      ),
-                    )}
+                    {[
+                      'apple_music_charts',
+                      'lastfm_charts',
+                      'lastfm_tags',
+                      'lastfm_artists',
+                      'lastfm_similar',
+                    ].map((id) => (
+                      <label className="workspace-check" key={id}>
+                        <input
+                          type="checkbox"
+                          checked={(
+                            value.external_sources || [
+                              'lastfm_charts',
+                              'lastfm_tags',
+                              'lastfm_artists',
+                            ]
+                          ).includes(id)}
+                          onChange={(event) => toggle(id, event.target.checked, true)}
+                        />
+                        {recommendationSourceName(t, id)}
+                      </label>
+                    ))}
                   </div>
                   <div className="recommendation-settings-grid">
                     <label>
@@ -282,6 +302,9 @@ export function RecommendationSources({
 }) {
   const { t } = useTranslation();
   if (!items?.length && !warnings?.length && !degraded) return null;
+  const proRequired =
+    items?.some((item) => item.error_code === 'lastfm_error_33') ||
+    warnings?.some((warning) => warning.code === 'lastfm_error_33');
   return (
     <details className="recommendation-provenance">
       <summary>
@@ -289,13 +312,19 @@ export function RecommendationSources({
           ? t('recommendations.provenance.degradedSummary')
           : t('recommendations.provenance.summary')}
       </summary>
-      {degraded && <p className="muted">{t('recommendations.provenance.degradedNote')}</p>}
+      {proRequired ? (
+        <p className="muted">{t('providerDiagnostics.reasonLastfmError33')}</p>
+      ) : (
+        degraded && <p className="muted">{t('recommendations.provenance.degradedNote')}</p>
+      )}
       <ul>
         {items?.map((item) => (
           <li key={item.id}>
             <strong>{recommendationSourceName(t, item.id)}</strong>
             <span>
-              {t(`recommendations.states.${item.status}`, { defaultValue: item.status })}
+              {item.error_code === 'lastfm_error_33'
+                ? t('recommendations.states.proRequired')
+                : t(`recommendations.states.${item.status}`, { defaultValue: item.status })}
               {item.matched > 0
                 ? t('recommendations.provenance.matched', { count: item.matched })
                 : ''}
@@ -310,18 +339,25 @@ export function RecommendationSources({
           </li>
         ))}
       </ul>
-      {warnings?.map((warning, index) => (
-        <p className="muted" key={index}>
-          {t('recommendations.provenance.warning', {
-            source: recommendationSourceName(t, warning.source),
-            message: t(`recommendations.warnings.${recommendationWarningKey(warning.code)}`),
-          })}
-        </p>
-      ))}
+      {warnings
+        ?.filter((warning) => warning.code !== 'lastfm_error_33')
+        .map((warning, index) => (
+          <p className="muted" key={index}>
+            {t('recommendations.provenance.warning', {
+              source: recommendationSourceName(t, warning.source),
+              message: t(`recommendations.warnings.${recommendationWarningKey(warning.code)}`),
+            })}
+          </p>
+        ))}
     </details>
   );
 }
 export function recommendationWarningKey(code: string) {
+  if (code === 'provider_disabled') return 'providerDisabled';
+  if (code === 'musicbrainz_disabled') return 'musicbrainzDisabled';
+  if (code === 'musicbrainz_no_match') return 'artistUnknown';
+  if (code === 'listenbrainz_empty_seed') return 'noArtist';
+  if (code === 'source_call_budget_exhausted') return 'sourceBudget';
   if (code.includes('budget')) return 'budget';
   if (code.includes('disabled') || code.includes('not_configured')) return 'disabled';
   if (code.includes('no_match') || code.includes('empty')) return 'noMatch';

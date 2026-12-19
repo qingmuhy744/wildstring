@@ -1,10 +1,14 @@
+import type { Player } from './player';
+import { Menu } from '@base-ui/react/menu';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, type Track } from './api';
-import type { PodcastEpisode, PodcastSummary } from './podcasts';
-import { podcastEpisodeToTrack } from './podcast-track';
+import { api } from './api';
+import { Icon } from './icons';
+import { DesktopDialog } from './shortcuts';
+import type { PodcastSummary } from './podcasts';
 import {
   getPodcastQueue,
+  readQueueEpisodes,
   getQueuePreferences,
   isQueueConflict,
   normalizeDeliveryAction,
@@ -64,9 +68,15 @@ function ActionSelect({
   );
 }
 
-export function PodcastDeliverySelect({ showId }: { showId: string }) {
+export function PodcastFollowMenu({
+  showId,
+  onAutoDownload,
+}: {
+  showId: string;
+  onAutoDownload: () => void;
+}) {
   const { t } = useTranslation();
-  const [action, setAction] = useState<NewEpisodeAction>('queue_last');
+  const [action, setAction] = useState<NewEpisodeAction | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -78,7 +88,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
       .then((prefs) => {
         if (controller.signal.aborted) return;
         const show = prefs.shows[showId];
-        setAction(normalizeDeliveryAction(show?.action ?? prefs.default_action));
+        setAction(show?.action ?? prefs.default_action);
         setStatus('ready');
       })
       .catch(() => {
@@ -88,7 +98,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
   }, [showId, reloadKey]);
 
   async function save(nextAction: NewEpisodeAction) {
-    if (saving) return;
+    if (saving || nextAction === action) return;
     const previous = action;
     setSaving(true);
     setAction(nextAction);
@@ -104,20 +114,59 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
   }
 
   return (
-    <div className="podcast-delivery" aria-busy={status === 'loading' || saving}>
-      {status === 'loading' ? (
-        <p role="status">{t('podcastInbox.readingDelivery')}</p>
-      ) : (
-        <ActionSelect
-          label={t('podcastInbox.deliveryLabel')}
-          value={action}
-          disabled={saving}
-          onChange={(value) => void save(value)}
-        />
-      )}
+    <>
+      <Menu.Root modal={false}>
+        <Menu.Trigger
+          className="podcast-follow-btn"
+          aria-busy={status === 'loading' || saving}
+          disabled={status === 'loading'}
+        >
+          {action === 'queue_last'
+            ? t('podcastInbox.followingLast')
+            : action === 'queue_next'
+              ? t('podcastInbox.followingNext')
+              : t('podcastInbox.followedStatus')}
+          <Icon name="down" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner
+            className="menu-positioner"
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+          >
+            <Menu.Popup
+              className="row-action-menu podcast-follow-menu"
+              aria-label={t('podcastInbox.followedStatus')}
+            >
+              {action && (
+                <Menu.RadioGroup
+                  aria-label={t('podcastInbox.deliveryLabel')}
+                  value={action}
+                  onValueChange={save}
+                  disabled={saving}
+                >
+                  <div className="podcast-rule-heading">{t('podcastInbox.deliveryLabel')}</div>
+                  {ACTION_KEYS.map((item) => (
+                    <Menu.RadioItem key={item.value} value={item.value} closeOnClick>
+                      {item.value === 'ignore'
+                        ? t('podcastInbox.followOnly')
+                        : t(`podcastInbox.${item.key}`)}
+                      <Menu.RadioItemIndicator aria-hidden="true">✓</Menu.RadioItemIndicator>
+                    </Menu.RadioItem>
+                  ))}
+                </Menu.RadioGroup>
+              )}
+              <Menu.Item nativeButton render={<button type="button" />} onClick={onAutoDownload}>
+                {t('podcasts.autoDownload')}
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
       {status === 'error' && (
-        <p className="podcast-settings-error" role="alert">
-          {t('podcastInbox.saveDeliveryFailed')}
+        <p className="podcast-settings-error podcast-rule-error" role="alert">
+          {action ? t('podcastInbox.saveDeliveryFailed') : t('podcastInbox.readDeliveryFailed')}
           <button
             type="button"
             disabled={saving}
@@ -127,63 +176,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
           </button>
         </p>
       )}
-    </div>
-  );
-}
-
-export function PodcastQueueDefaults() {
-  const { t } = useTranslation();
-  const [action, setAction] = useState<NewEpisodeAction>('queue_last');
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [reloadKey, setReloadKey] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setStatus('loading');
-    void getQueuePreferences()
-      .then((prefs) => {
-        if (controller.signal.aborted) return;
-        setAction(normalizeDeliveryAction(prefs.default_action));
-        setStatus('ready');
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus('error');
-      });
-    return () => controller.abort();
-  }, [reloadKey]);
-
-  async function save(nextAction: NewEpisodeAction) {
-    const previous = action;
-    setAction(nextAction);
-    try {
-      await saveQueueDefaults(nextAction);
-      setStatus('ready');
-    } catch {
-      setAction(previous);
-      setStatus('error');
-    }
-  }
-
-  return (
-    <div className="podcast-settings-section podcast-queue-defaults">
-      {status === 'loading' ? (
-        <p role="status">{t('podcastInbox.readingDelivery')}</p>
-      ) : (
-        <ActionSelect
-          label={t('podcastInbox.defaultDeliveryLabel')}
-          value={action}
-          onChange={(value) => void save(value)}
-        />
-      )}
-      {status === 'error' && (
-        <p className="podcast-settings-error" role="alert">
-          {t('podcastInbox.readDeliveryFailed')}
-          <button type="button" onClick={() => setReloadKey((value) => value + 1)}>
-            {t('podcastInbox.retry')}
-          </button>
-        </p>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -193,26 +186,17 @@ interface UnifiedPendingRow {
   origin: 'manual' | 'rule';
   title: string;
   showTitle?: string;
-  episode?: PodcastEpisode;
-  show?: PodcastSummary;
+  playable: boolean;
 }
 
 export function PodcastInboxDialog({
   onClose,
   onBrowse,
-  onQueueTrack,
-  onPlayTrack,
   onPlayQueue,
-  onPlayQueuedEpisode,
 }: {
   onClose: () => void;
   onBrowse: () => void;
-  onQueueTrack: (track: Track, next: boolean) => void | boolean | Promise<unknown>;
-  onPlayTrack?: (track: Track) => void | Promise<unknown>;
-  onPlayQueue?: () => void | Promise<unknown>;
-  /** Starts the synced queue at this episode. */
-  onPlayQueuedEpisode?: (episodeId: string) => void | Promise<unknown>;
-  onRemoveQueuedEpisode?: (episodeId: string) => void;
+  onPlayQueue: Player['playPodcastQueue'];
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<'episodes' | 'rules'>('episodes');
@@ -252,46 +236,21 @@ export function PodcastInboxDialog({
           () => ({ ok: false as const }),
         ),
       ]);
-      const followed = followedResult.ok ? followedResult.value : [];
-      const podcastCache = new Map<string, Promise<PodcastSummary>>();
-      for (const show of followed) {
-        podcastCache.set(show.id, Promise.resolve(show));
-      }
-      const fetchShow = (podcastId: string) => {
-        const cached = podcastCache.get(podcastId);
-        if (cached) return cached;
-        const request = api<{ podcast: PodcastSummary }>(
-          `/podcasts/${encodeURIComponent(podcastId)}`,
-        ).then((detail) => detail.podcast);
-        podcastCache.set(podcastId, request);
-        return request;
-      };
-      const resolvedQueue = await Promise.all(
-        remoteQueue.items.map(async (item): Promise<UnifiedPendingRow> => {
-          try {
-            const episode = await api<PodcastEpisode>(
-              `/podcasts/episodes/${encodeURIComponent(item.episode_id)}`,
-            );
-            const show = await fetchShow(episode.podcast_id);
-            return {
-              episode_id: item.episode_id,
-              addedAt: item.added_at ?? '',
-              origin: item.origin,
-              title: episode.title,
-              showTitle: show.title,
-              episode,
-              show,
-            };
-          } catch {
-            return {
-              episode_id: item.episode_id,
-              addedAt: item.added_at ?? '',
-              origin: item.origin,
-              title: t('podcastInbox.unreadableEpisode'),
-            };
-          }
-        }),
-      );
+      const followed = followedResult.ok
+        ? followedResult.value.filter((show) => show.followed)
+        : [];
+      const episodes = await readQueueEpisodes(remoteQueue.items);
+      const resolvedQueue = remoteQueue.items.map((item): UnifiedPendingRow => {
+        const episode = episodes.get(item.episode_id);
+        return {
+          episode_id: item.episode_id,
+          addedAt: item.added_at ?? '',
+          origin: item.origin,
+          title: episode?.title ?? t('podcastInbox.unreadableEpisode'),
+          showTitle: episode?.podcast_title,
+          playable: !!episode,
+        };
+      });
       if (generation !== loadGeneration.current) return;
       setRows(resolvedQueue);
       setQueueVersion(remoteQueue.version);
@@ -299,21 +258,15 @@ export function PodcastInboxDialog({
       setConflict(null);
       if (prefsResult.ok && followedResult.ok) {
         const prefs = prefsResult.value;
-        const nextShowActions: Record<string, NewEpisodeAction> = {};
-        for (const show of followed) {
-          nextShowActions[show.id] = normalizeDeliveryAction(
-            prefs.shows?.[show.id]?.action ?? prefs.default_action,
-          );
-        }
-        for (const [id, pref] of Object.entries(prefs.shows || {})) {
-          nextShowActions[id] = normalizeDeliveryAction(pref.action);
-        }
-        const sortedShows = [...followed].sort((a, b) =>
-          Boolean(a.followed) === Boolean(b.followed) ? 0 : a.followed ? -1 : 1,
+        const ignored = (show: PodcastSummary) =>
+          Number((prefs.shows[show.id]?.action ?? prefs.default_action) === 'ignore');
+        setFollowedShows(followed.sort((a, b) => ignored(a) - ignored(b)));
+        setDefaultAction(prefs.default_action);
+        setShowActions(
+          Object.fromEntries(
+            followed.map(({ id }) => [id, prefs.shows[id]?.action ?? prefs.default_action]),
+          ),
         );
-        setFollowedShows(sortedShows);
-        setDefaultAction(normalizeDeliveryAction(prefs.default_action));
-        setShowActions(nextShowActions);
         setPrefsError(false);
       } else {
         setFollowedShows([]);
@@ -337,23 +290,20 @@ export function PodcastInboxDialog({
     return () => window.removeEventListener('wildstring:podcast-queue-saved', synced);
   }, []);
 
-  async function playRow(item: UnifiedPendingRow) {
-    if (!item.episode || !item.show) {
-      setProblem(t('podcastInbox.unreadableEpisodeHelp'));
-      return;
+  const [starting, setStarting] = useState<string | null>(null);
+  async function playPending(episodeId?: string) {
+    setStarting(episodeId ?? 'all');
+    setProblem('');
+    try {
+      const result = await onPlayQueue(episodeId);
+      if (result === 'started') onClose();
+      if (result === 'empty') setProblem(t('podcastInbox.noPlayableEpisodes'));
+      if (result === 'failed') setProblem(t('podcastInbox.queueReadFailed'));
+    } catch {
+      setProblem(t(episodeId ? 'podcastInbox.playEpisodeFailed' : 'podcastInbox.playQueueFailed'));
+    } finally {
+      setStarting(null);
     }
-    if (onPlayQueuedEpisode) {
-      await Promise.resolve(onPlayQueuedEpisode(item.episode_id));
-      onClose();
-      return;
-    }
-    const track = podcastEpisodeToTrack(item.episode, item.show);
-    if (onPlayTrack) {
-      await Promise.resolve(onPlayTrack(track));
-    } else {
-      await Promise.resolve(onQueueTrack(track, true));
-    }
-    onClose();
   }
 
   function serializeQueueRows(list: UnifiedPendingRow[]) {
@@ -461,25 +411,16 @@ export function PodcastInboxDialog({
     setProblem(t('podcastInbox.localOrderRetained'));
   }
 
-  async function playAllPending() {
-    const playable = rows.filter((entry) => entry.episode && entry.show);
-    if (!playable.length) {
-      setProblem(t('podcastInbox.noPlayableEpisodes'));
-      return;
-    }
+  async function updateDefaultDelivery(nextAction: NewEpisodeAction) {
+    setSavingShow(true);
+    setProblem('');
     try {
-      if (onPlayQueue) {
-        await Promise.resolve(onPlayQueue());
-        onClose();
-        return;
-      }
-      const first = playable[0];
-      if (onPlayTrack && first.episode && first.show) {
-        await Promise.resolve(onPlayTrack(podcastEpisodeToTrack(first.episode, first.show)));
-        onClose();
-      }
+      await saveQueueDefaults(nextAction, followedShows);
+      setDefaultAction(nextAction);
     } catch {
-      setProblem(t('podcastInbox.playQueueFailed'));
+      setProblem(t('podcastInbox.saveDefaultFailed'));
+    } finally {
+      setSavingShow(false);
     }
   }
 
@@ -523,7 +464,7 @@ export function PodcastInboxDialog({
     });
     setBulkBusy(false);
     if (failed.length) setProblem(t('podcastInbox.bulkDeliveryFailed', { count: failed.length }));
-    else setSelectedShows([]);
+    setSelectedShows(failed);
   }
 
   function toggleShowSelection(showId: string) {
@@ -532,34 +473,25 @@ export function PodcastInboxDialog({
     );
   }
 
-  const playableCount = rows.filter((item) => item.episode && item.show).length;
-  const sortedRuleShows = [...followedShows].sort((a, b) => {
-    const actionA = showActions[a.id] ?? defaultAction;
-    const actionB = showActions[b.id] ?? defaultAction;
-    const activeA = actionA !== 'ignore' ? 0 : 1;
-    const activeB = actionB !== 'ignore' ? 0 : 1;
-    if (activeA !== activeB) return activeA - activeB;
-    return Boolean(a.followed) === Boolean(b.followed) ? 0 : a.followed ? -1 : 1;
-  });
+  const playableCount = rows.filter((item) => item.playable).length;
 
   return (
-    <div className="podcasts-modal-backdrop" onClick={onClose}>
-      <div
-        className="podcasts-modal podcast-inbox"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="podcast-inbox-title"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <DesktopDialog
+      className="podcast-inbox-dialog"
+      title={t('podcastInbox.inboxTitle')}
+      close={onClose}
+    >
+      <div className="podcasts-modal podcast-inbox">
         <div className="podcast-inbox-header">
-          <h3 id="podcast-inbox-title">{t('podcastInbox.inboxTitle')}</h3>
+          <h3>{t('podcastInbox.inboxTitle')}</h3>
           {status === 'ready' && playableCount > 0 && (
             <button
               type="button"
               className="podcasts-action-btn primary"
-              onClick={() => void playAllPending()}
+              disabled={starting !== null}
+              onClick={() => void playPending()}
             >
-              {t('podcastInbox.playAll')}
+              {t(starting === 'all' ? 'podcastInbox.preparing' : 'podcastInbox.playAll')}
             </button>
           )}
         </div>
@@ -717,17 +649,18 @@ export function PodcastInboxDialog({
                         ↓
                       </button>
                     </span>
-                    {item.episode && item.show && (
+                    {item.playable && (
                       <button
                         type="button"
                         className="podcasts-action-btn"
-                        onClick={() =>
-                          void playRow(item).catch(() =>
-                            setProblem(t('podcastInbox.playEpisodeFailed')),
-                          )
-                        }
+                        disabled={starting !== null}
+                        onClick={() => void playPending(item.episode_id)}
                       >
-                        {t('podcastInbox.play')}
+                        {t(
+                          starting === item.episode_id
+                            ? 'podcastInbox.preparing'
+                            : 'podcastInbox.play',
+                        )}
                       </button>
                     )}
                     <button
@@ -749,6 +682,16 @@ export function PodcastInboxDialog({
             className="podcast-inbox-section"
             aria-label={t('podcastInbox.autoQueueSectionAria')}
           >
+            {!prefsError && (
+              <div className="podcast-queue-defaults">
+                <ActionSelect
+                  label={t('podcastInbox.defaultDeliveryLabel')}
+                  value={defaultAction}
+                  disabled={bulkBusy || savingShow}
+                  onChange={(value) => void updateDefaultDelivery(value)}
+                />
+              </div>
+            )}
             {prefsError ? (
               <div className="podcast-inbox-rules-error" role="alert">
                 <p>{t('podcastInbox.readDeliveryFailed')}</p>
@@ -756,9 +699,9 @@ export function PodcastInboxDialog({
                   {t('podcastInbox.retry')}
                 </button>
               </div>
-            ) : sortedRuleShows.length === 0 ? (
+            ) : followedShows.length === 0 ? (
               <div className="podcasts-empty" role="status">
-                <p>{t('podcastInbox.emptyInbox')}</p>
+                <p>{t('podcastInbox.noFollowedShows')}</p>
                 <button type="button" className="podcasts-action-btn" onClick={onBrowse}>
                   {t('podcastInbox.browseShows')}
                 </button>
@@ -769,49 +712,59 @@ export function PodcastInboxDialog({
                   <label className="podcast-inbox-select-all">
                     <input
                       type="checkbox"
+                      disabled={bulkBusy}
+                      ref={(input) => {
+                        if (input)
+                          input.indeterminate =
+                            selectedShows.length > 0 && selectedShows.length < followedShows.length;
+                      }}
                       checked={
-                        selectedShows.length > 0 && selectedShows.length === sortedRuleShows.length
+                        selectedShows.length > 0 && selectedShows.length === followedShows.length
                       }
                       onChange={(event) =>
                         setSelectedShows(
-                          event.target.checked ? sortedRuleShows.map((show) => show.id) : [],
+                          event.target.checked ? followedShows.map((show) => show.id) : [],
                         )
                       }
                     />
                     {t('podcastInbox.selectAllShows')}
                   </label>
                   {selectedShows.length > 0 && (
-                    <div className="podcast-inbox-bulk-actions" role="group">
-                      <span className="podcast-inbox-bulk-count">
-                        {t('podcastInbox.selectedShows', { count: selectedShows.length })}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={bulkBusy || savingShow}
-                        onClick={() => void updateSelectedDelivery('queue_last')}
+                    <>
+                      <div className="podcast-inbox-bulk-actions">
+                        <span className="podcast-inbox-bulk-count">
+                          {t('podcastInbox.selectedShows', { count: selectedShows.length })}
+                        </span>
+                        <button
+                          type="button"
+                          className="podcast-inbox-bulk-clear"
+                          disabled={bulkBusy || savingShow}
+                          onClick={() => setSelectedShows([])}
+                        >
+                          {t('podcastInbox.clearSelection')}
+                        </button>
+                      </div>
+                      <div
+                        className="podcast-inbox-bulk-actions"
+                        role="group"
+                        style={{ flexBasis: '100%' }}
                       >
-                        {t('podcastInbox.actionQueueLast')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={bulkBusy || savingShow}
-                        onClick={() => void updateSelectedDelivery('ignore')}
-                      >
-                        {t('podcastInbox.actionIgnore')}
-                      </button>
-                      <button
-                        type="button"
-                        className="podcast-inbox-bulk-clear"
-                        disabled={bulkBusy || savingShow}
-                        onClick={() => setSelectedShows([])}
-                      >
-                        {t('podcastInbox.clearSelection')}
-                      </button>
-                    </div>
+                        {ACTION_KEYS.map(({ value, key }) => (
+                          <button
+                            key={value}
+                            type="button"
+                            disabled={bulkBusy || savingShow}
+                            onClick={() => void updateSelectedDelivery(value)}
+                          >
+                            {t(`podcastInbox.${key}`)}
+                          </button>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </div>
                 <ul className="podcast-inbox-list">
-                  {sortedRuleShows.map((show) => {
+                  {followedShows.map((show) => {
                     const currentAction = showActions[show.id] ?? defaultAction;
                     const selected = selectedShows.includes(show.id);
                     return (
@@ -823,6 +776,7 @@ export function PodcastInboxDialog({
                           type="checkbox"
                           className="podcast-inbox-select"
                           checked={selected}
+                          disabled={bulkBusy}
                           aria-label={t('podcastInbox.selectShowAria', { title: show.title })}
                           onChange={() => toggleShowSelection(show.id)}
                         />
@@ -847,10 +801,10 @@ export function PodcastInboxDialog({
             )}
           </section>
         )}
-        <button type="button" className="modal-cancel-btn" onClick={onClose}>
+        <button type="button" className="modal-cancel-btn" data-initial-focus onClick={onClose}>
           {t('podcastInbox.close')}
         </button>
       </div>
-    </div>
+    </DesktopDialog>
   );
 }

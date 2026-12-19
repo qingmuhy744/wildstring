@@ -9,7 +9,54 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wildstring.library.assets import TrackAssets
-from wildstring.library.lyrics import MAX_LINES, MAX_TEXT_BYTES, META, TIMESTAMP, parse_lyrics
+from wildstring.library.lyrics import MAX_TEXT_BYTES, lyric_text, parse_lyrics, validate_lyrics_text
+
+# Only send the sung part to an aligner or review client. A local LRC may
+# carry its translations inside the same row, separated by newlines.
+_CREDIT = re.compile(
+    r"^(?:(?:作?词|作?曲|编曲|制作|出品|监制|录音|混音|母带|和声|合声|和音|配唱|"
+    r"电?吉他|木吉他|电?贝斯|贝司|爵士?鼓|鼓手?|弦乐|键盘|钢琴|笛|箫|琵琶|古筝|二胡|唢呐|"
+    r"打击乐|采样|合成器|企划|统筹|发行|版权|宣发|视觉|封面|文案|演唱|原唱|翻唱|人声|声乐|"
+    r"OP|SP|Lyrics?|Composed|Arranged|Producer|Produced|Mixed|Mastered|Recorded|"
+    r"Vocal|Music|Bass|Guitar|Drums?)[^:：]{0,48}[:：]|"
+    r"[\[(【]?\s*(?:hook|verse|chorus|bridge|intro|outro|pre-?chorus|interlude|solo)"
+    r"\s*(?:\d+\s*)?(?:[\])】]\s*)?[:：]?$|纯音乐[，,\s]*请欣赏$|instrumental$)",
+    re.IGNORECASE,
+)
+
+
+def lyric_digest(value) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def lyrics_snapshot(effective: dict) -> tuple[str, list[dict]]:
+    digest = lyric_digest(effective)
+    lines = []
+    for index, line in enumerate(effective["lines"]):
+        text = line["text"].partition("\n")[0].strip()
+        lines.append(
+            {
+                "line_id": f"{digest[:16]}-{index + 1}",
+                "text": text,
+                "time_ms": line["time_ms"],
+                "sung": any(c.isalpha() for c in text)
+                and not _CREDIT.match(text)
+                and not any(
+                    marker in text for marker in ("工作室", "录音棚", "Copyright", "版权所有")
+                ),
+            }
+        )
+    return digest, lines
+
+
+def portable_lyrics(effective: dict) -> dict:
+    from wildstring.library.online_lyrics import build_portable_lyric_bundle
+
+    return build_portable_lyric_bundle(
+        effective, source_id=effective.get("source_id"), source_url=effective.get("source_url")
+    )
 
 
 class LyricsText(BaseModel):
@@ -18,44 +65,13 @@ class LyricsText(BaseModel):
 
     @model_validator(mode="after")
     def bounded_lyrics(self):
-        if self.text is None:
-            return self
-        try:
-            size = len(self.text.encode("utf-8"))
-        except UnicodeError:
-            raise ValueError("Invalid lyric encoding") from None
-        self.text = self.text.replace("\r\n", "\n").replace("\r", "\n")
-        lines = self.text.splitlines()
-        if size > MAX_TEXT_BYTES or len(lines) > MAX_LINES or "\x00" in self.text:
-            raise ValueError("Lyrics exceed limits or contain null bytes")
-        timestamps = list(TIMESTAMP.finditer(self.text))
-        if len(timestamps) > MAX_LINES:
-            raise ValueError("Too many timed lines")
-        for line in lines:
-            line = line.strip().lstrip("\ufeff")
-            if re.match(r"^\[\d+:", line) and not TIMESTAMP.search(line):
-                raise ValueError("Invalid lyric timestamp")
-            if timestamps and line and not TIMESTAMP.search(line) and not META.fullmatch(line):
-                raise ValueError("Each lyric line must have a timestamp")
+        self.text = validate_lyrics_text(self.text)
         return self
 
 
 class LyricsUpdate(LyricsText):
     version: int = Field(ge=1, strict=True)
     file_version: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-def lyric_text(lyrics):
-    lines = []
-    for line in lyrics["lines"]:
-        timestamp = line["time_ms"]
-        prefix = ""
-        if timestamp is not None:
-            minutes, rest = divmod(timestamp, 60_000)
-            seconds, milliseconds = divmod(rest, 1000)
-            prefix = f"[{minutes:02}:{seconds:02}.{milliseconds:03}]"
-        lines.extend(prefix + text for text in line["text"].split("\n"))
-    return "\n".join(lines)
 
 
 class LyricsEditor:
@@ -103,6 +119,7 @@ class LyricsEditor:
             "observed": observed,
             "observed_text": lyric_text(observed),
             "effective": effective,
+            "source_digest": lyric_digest(effective),
             "text": override if override is not None else lyric_text(effective),
         }
 
@@ -110,7 +127,9 @@ class LyricsEditor:
         observed, _ = self.observed(track_id)
         return parse_lyrics(body.text, "user") if body.text is not None else observed
 
-    def save(self, track_id, body):
+    def save(self, track_id, body, *, user_id="admin", source="manual", source_ref=None):
+        from wildstring.library.edit_history import write_lyrics
+
         with self.repository.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             _, signature = self.observed(track_id)
@@ -133,17 +152,20 @@ class LyricsEditor:
             if body.text is not None and not keep_candidate and row and row["portable_bundle"]:
                 with suppress(ValueError, KeyError, TypeError):
                     existing_bundle = json.loads(row["portable_bundle"])
-                    if lyric_text(existing_bundle) == body.text:
+                    if body.text == row["text"] or lyric_text(existing_bundle) == body.text:
                         keep_bundle = True
 
-            cand_val = row["selected_candidate"] if (keep_candidate and row) else None
-            bundle_val = (
-                row["portable_bundle"] if ((keep_candidate or keep_bundle) and row) else None
-            )
-            connection.execute(
-                "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) VALUES (?,?,?,?,?) "
-                "ON CONFLICT(track_id) DO UPDATE SET text=excluded.text,version=excluded.version,"
-                "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
-                (track_id, body.text, body.version + 1, cand_val, bundle_val),
+            write_lyrics(
+                connection,
+                library_id=self.repository.library_id(connection=connection),
+                track_id=track_id,
+                user_id=user_id,
+                source=source,
+                source_ref=source_ref,
+                previous=row,
+                version=body.version + 1,
+                text=body.text,
+                selected_candidate=row["selected_candidate"] if keep_candidate else None,
+                portable_bundle=row["portable_bundle"] if keep_candidate or keep_bundle else None,
             )
         return self.read(track_id)

@@ -90,6 +90,18 @@ class PodcastProgressTest {
         assertEquals(0L, podcastResumePosition(null, null, null))
     }
 
+    @Test fun resumePositionPreservesExplicitZeroOverStaleMetadataFallback() {
+        val zeroRemote = EpisodeProgress("episode", version = 4, sessionId = "session-one", deviceId = "device-A", sequence = 2, positionSeconds = 0)
+        val zeroLocal = EpisodeCheckpoint(
+            zeroRemote,
+            PodcastProgressUpdate("session-one", "device-A", 4, 2, 0, 1800, "seek"),
+        )
+        assertEquals(0L, podcastResumePosition(zeroRemote, zeroLocal, 0L, metadataFallbackMs = 45_000L))
+        assertEquals(0L, podcastResumePosition(zeroRemote, zeroLocal, null, metadataFallbackMs = 45_000L))
+        assertEquals(0L, podcastResumePosition(null, null, 0L, metadataFallbackMs = 45_000L))
+        assertEquals(45_000L, podcastResumePosition(null, null, null, metadataFallbackMs = 45_000L))
+    }
+
     @Test fun askModeOnlyPromptsWhenADialogCanBeShown() {
         assertTrue(podcastShouldAskPosition("ask", null, automatic = false, restart = false, positionMs = 1_200_000, hosted = true))
         assertFalse(podcastShouldAskPosition("ask", null, automatic = false, restart = false, positionMs = 1_200_000, hosted = false))

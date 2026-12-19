@@ -84,13 +84,14 @@ export class PodcastProgressStore {
   private prefix: string;
   private device: string;
   private active: { id: string; session: string } | null = null;
-  private sending = new Map<string, { promise: Promise<void> }>();
+  private sending = new Map<string, { record: EpisodeCheckpoint | null; promise: Promise<void> }>();
   private controller = new AbortController();
   private lastSent = new Map<string, number>();
   private volatile = new Map<string, EpisodeCheckpoint>();
   constructor(
     private user: string,
     private changed: (id: string, problem?: string) => void = () => {},
+    private handoffSource?: () => string,
   ) {
     this.prefix = `wildstring:podcast-progress:${user}:`;
     const key = `wildstring:device:${user}`;
@@ -156,6 +157,13 @@ export class PodcastProgressStore {
         'Content-Type': 'application/json',
         'X-Wildstring-Client': 'web',
         'X-Wildstring-Account': this.user,
+        ...(body &&
+        this.handoffSource &&
+        this.isActive(id) &&
+        navigator.onLine &&
+        !this.read(id)?.offline_start
+          ? { 'X-Wildstring-Handoff': this.handoffSource() }
+          : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -182,7 +190,7 @@ export class PodcastProgressStore {
       return { remote: local?.remote || emptyProgress(id), local, online: false };
     }
   }
-  async begin(
+  begin(
     id: string,
     remote: EpisodeProgress,
     position: number,
@@ -227,6 +235,7 @@ export class PodcastProgressStore {
     });
     this.active = { id, session };
     this.lastSent.set(id, Date.now());
+    return session;
   }
   waitingForPermission(id: string) {
     return this.isActive(id) && this.read(id)?.permission_pending === true;
@@ -239,10 +248,14 @@ export class PodcastProgressStore {
   }
   async finish(id: string) {
     const session = this.active?.id === id ? this.active.session : null;
-    if (!session || this.conflicted(id)) return false;
+    const ending = this.read(id);
+    if (!session || ending?.event !== 'ended' || ending.conflict) return false;
     let timer: ReturnType<typeof setTimeout>;
+    // A forced ending checkpoint may already be in flight. Wait for its
+    // result instead of immediately repeating a rejected completion.
+    const sending = this.sending.get(id);
     await Promise.race([
-      this.flush(id),
+      sending?.record === ending ? sending.promise : this.flush(id),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, 1500);
       }),
@@ -254,11 +267,12 @@ export class PodcastProgressStore {
       record?.session_id === session &&
       !record.conflict &&
       record.remote.session_id === session &&
-      record.remote.sequence >= record.sequence &&
+      record.sequence === ending.sequence &&
+      record.remote.sequence === ending.sequence &&
       record.remote.completed
     );
   }
-  async takeOver(id: string) {
+  takeOver(id: string) {
     const record = this.read(id);
     if (!record || !this.conflicted(id)) return;
     const session = eventId();
@@ -273,7 +287,8 @@ export class PodcastProgressStore {
       dirty: true,
       conflict: false,
     });
-    await this.flush(id);
+    void this.flush(id);
+    return session;
   }
   checkpoint(
     id: string,
@@ -292,6 +307,18 @@ export class PodcastProgressStore {
       return;
     if (!Number.isFinite(position) || position < 0) return;
     const seconds = Math.floor(position);
+    // An earlier checkpoint can still own the upload slot when playback resumes.
+    // Coalesce heartbeats into the queued play until that play has been sent.
+    const sending = this.sending.get(id);
+    if (
+      event === 'progress' &&
+      !force &&
+      record.event === 'play' &&
+      record.dirty &&
+      sending &&
+      sending.record !== record
+    )
+      event = 'play';
     if (
       record.event === 'ended' &&
       seconds === record.position_seconds &&
@@ -321,7 +348,7 @@ export class PodcastProgressStore {
       await previous.promise;
       return this.flush(id);
     }
-    const entry = { promise: this.send(id) };
+    const entry = { record: this.read(id), promise: this.send(id) };
     this.sending.set(id, entry);
     try {
       await entry.promise;
@@ -430,13 +457,7 @@ export class PodcastProgressStore {
   }
 }
 
-export async function setEpisodeCompleted(
-  user: string,
-  id: string,
-  durationSeconds: number,
-  completed: boolean,
-): Promise<EpisodeProgress> {
-  const prefix = `wildstring:podcast-progress:${user}:`;
+export function progressDeviceId(user: string) {
   const deviceKey = `wildstring:device:${user}`;
   let device = eventId();
   try {
@@ -445,6 +466,16 @@ export async function setEpisodeCompleted(
   } catch {
     /* Playback remains available when storage is disabled. */
   }
+  return device;
+}
+
+export async function setEpisodeCompleted(
+  user: string,
+  id: string,
+  durationSeconds: number,
+  completed: boolean,
+): Promise<EpisodeProgress> {
+  const device = progressDeviceId(user);
   const currentResp = await fetch(`/api/v1/podcasts/episodes/${encodeURIComponent(id)}/progress`, {
     method: 'GET',
     credentials: 'same-origin',
@@ -480,18 +511,24 @@ export async function setEpisodeCompleted(
   });
   if (!saveResp.ok) throw new Error(`progress_${saveResp.status}`);
   const saved: EpisodeProgress = await saveResp.json();
+  storeManualProgress(user, saved);
+  window.dispatchEvent(new CustomEvent('wildstring:podcast-progress-updated', { detail: saved }));
+  return saved;
+}
+
+export function storeManualProgress(user: string, saved: EpisodeProgress) {
   try {
     localStorage.setItem(
-      prefix + id,
+      `wildstring:podcast-progress:${user}:${saved.episode_id}`,
       JSON.stringify({
         remote: saved,
-        session_id: sessionId,
+        session_id: saved.session_id,
         base_version: saved.version,
         sequence: 1,
         position_seconds: saved.position_seconds,
         duration_seconds: saved.duration_seconds,
-        event,
-        intent: completed ? 'resume' : 'restart',
+        event: saved.completed ? 'ended' : 'stop',
+        intent: saved.completed ? 'resume' : 'restart',
         dirty: false,
         conflict: false,
       } satisfies EpisodeCheckpoint),
@@ -499,7 +536,5 @@ export async function setEpisodeCompleted(
   } catch {
     /* Ignore local storage errors. */
   }
-  window.dispatchEvent(new CustomEvent('wildstring:podcast-progress-updated', { detail: saved }));
   window.dispatchEvent(new CustomEvent('wildstring:podcast-progress-manual', { detail: saved }));
-  return saved;
 }

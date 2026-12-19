@@ -288,3 +288,82 @@ test('在虚拟列表中跨标签页切换小大中，保留首个完整可见�
     loadedThrough,
   );
 });
+
+test('曲目资料仅滚动正文，关闭最后一个模态窗口后恢复原位滚动', async ({ page }) => {
+  await login(page);
+  await page.evaluate(() => window.scrollTo(0, 120));
+  const trigger = page
+    .locator('.track-row')
+    .nth(5)
+    .getByRole('button', { name: /^歌曲操作 / });
+  await trigger.focus();
+  const before = await trigger.boundingBox();
+  const y = await page.evaluate(() => scrollY);
+  expect(y).toBeGreaterThan(0);
+  await trigger.click();
+  await page.getByRole('button', { name: '曲目资料', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '曲目资料', exact: true });
+  const body = dialog.locator('.scroll-dialog-body');
+  await expect(dialog).toBeVisible();
+  expect(await trigger.boundingBox()).toEqual(before);
+
+  async function wheelLocked(delta: number) {
+    const top = await body.evaluate((el) => el.scrollTop);
+    await page.mouse.wheel(0, delta);
+    // Wait for the compositor to deliver the scroll before asserting no movement.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(await page.evaluate(() => scrollY)).toBe(y);
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(top);
+  }
+
+  expect(await body.evaluate((el) => el.scrollHeight === el.clientHeight)).toBe(true);
+  for (const target of [
+    body,
+    dialog.locator('header'),
+    dialog.getByRole('button', { name: '关闭曲目资料' }),
+    dialog.locator('footer'),
+  ]) {
+    await target.hover();
+    await wheelLocked(160);
+  }
+  await page.mouse.move(12, 12);
+  await wheelLocked(160);
+
+  // Expand the same fixture without changing the user's library.
+  await body.evaluate((el) => {
+    const description = document.createElement('p');
+    description.textContent = '很长的曲目介绍。'.repeat(600);
+    el.append(description);
+  });
+  await body.hover();
+  await page.mouse.wheel(0, 160);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  for (const delta of [160, -160]) {
+    await body.evaluate((el, down) => (el.scrollTop = down ? el.scrollHeight : 0), delta > 0);
+    await wheelLocked(delta);
+  }
+
+  await dialog.evaluate((el) => {
+    const child = document.createElement('dialog');
+    el.append(child);
+    child.showModal();
+  });
+  await page.mouse.move(12, 12);
+  await wheelLocked(160);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('dialog:modal')).toHaveCount(1);
+  await wheelLocked(160);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+  await page.mouse.move(600, 300);
+  await page.mouse.wheel(0, 160);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y);
+});

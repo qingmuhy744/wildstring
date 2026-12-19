@@ -265,3 +265,53 @@ test('播放中滚动停止后自动恢复跟随，暂停不恢复，按钮可�
   await follow.click();
   await expect(follow).toBeDisabled();
 });
+
+test('逐行歌词按时间切行，逐字高亮随播放、缓冲、隐藏和跳播更新', async ({ page }) => {
+  const lines = [
+    { time_ms: 0, text: '序曲' },
+    { time_ms: 3000, text: '渐强', words: [{ start_ms: 3000, end_ms: 6000, text: '渐强' }] },
+    { time_ms: 6500, text: '尾声' },
+  ];
+  await page.route('**/api/v1/tracks/*/lyrics', (route) =>
+    route.fulfill({ json: { kind: 'synced', source: 'fixture', lines } }),
+  );
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '全屏播放', exact: true });
+  const active = dialog.locator('.lyric-line[aria-current=true]');
+  const word = active.locator('.lyric-word');
+  const seek = dialog.locator('.timeline input');
+  await expect(active).toHaveText('序曲');
+  // A scheduled line change must work even between sparse media updates.
+  await seek.fill('2.5');
+  await page.evaluate(() => {
+    document.addEventListener('timeupdate', (event) => event.stopPropagation(), true);
+  });
+  await expect(word).toHaveText('渐强');
+  const fill = () => word.evaluate((el) => el.style.backgroundImage);
+  const first = await fill();
+  await expect.poll(fill).not.toBe(first);
+  await page.locator('audio').evaluate((el) => el.dispatchEvent(new Event('waiting')));
+  await expect(dialog.locator('.playback-visual')).toHaveAttribute('data-moving', 'false');
+  const buffered = await fill();
+  await page.waitForTimeout(120);
+  expect(await fill()).toBe(buffered);
+  await page.locator('audio').evaluate((el) => el.dispatchEvent(new Event('playing')));
+  await expect.poll(fill).not.toBe(buffered);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await seek.fill('7');
+  await expect(active).toHaveText('渐强');
+  await page.evaluate(() => {
+    delete (document as unknown as { hidden?: boolean }).hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(active).toHaveText('尾声');
+  await expect(word).toHaveCount(0);
+  await dialog.getByRole('button', { name: '暂停', exact: true }).click();
+  await seek.fill('1');
+  await expect(active).toHaveText('序曲');
+});

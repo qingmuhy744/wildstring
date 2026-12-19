@@ -23,13 +23,16 @@ async function reset(page: Page) {
 async function open(page: Page, id: string, title: string) {
   const loaded = page.waitForResponse(
     (response) =>
-      response.url().endsWith(`/api/v1/podcasts/${id}`) && response.request().method() === 'GET',
+      new URL(response.url()).pathname === `/api/v1/podcasts/${id}/episodes` &&
+      response.request().method() === 'GET',
   );
   await page.locator('.podcast-card').filter({ hasText: title }).click();
   const response = await loaded;
   expect(response.ok()).toBe(true);
   await response.finished();
-  await expect(page.locator('.podcast-meta-card h3')).toHaveText(title);
+  await expect(page.locator('.podcast-meta-card').getByRole('heading', { level: 1 })).toHaveText(
+    title,
+  );
   await expect(page.locator('.podcasts-loading')).toHaveCount(0);
 }
 
@@ -66,6 +69,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name, exact: true }).click();
   await expect(page.locator('.podcast-card')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: `出品方：${name}`, exact: true })).toHaveCount(0);
   await expect(page.locator('.podcast-card').filter({ hasText: '未确认归属节目测试' })).toHaveCount(
     0,
   );
@@ -77,7 +81,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await page.screenshot({ path: `../../artifacts/publisher-${theme}-${info.project.name}.png` });
   }
-  const detailUrl = '**/api/v1/podcasts/publisher-second';
+  const detailUrl = '**/api/v1/podcasts/publisher-second/episodes?*';
   await page.route(detailUrl, () => {});
   const detailRequested = page.waitForRequest(detailUrl);
   await page.locator('.podcast-card').filter({ hasText: '同出品方节目测试' }).click();

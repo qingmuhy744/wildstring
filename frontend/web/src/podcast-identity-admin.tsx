@@ -165,7 +165,10 @@ export function PodcastIdentityAdmin() {
   return (
     <section className="management-card" aria-label={t('podcastIdentityAdmin.cardTitle')}>
       <h2>{t('podcastIdentityAdmin.cardTitle')}</h2>
-      <p className="muted">{t('podcastIdentityAdmin.description')}</p>
+      <details>
+        <summary>{t('podcastIdentityAdmin.backfillRules')}</summary>
+        <p className="muted">{t('podcastIdentityAdmin.description')}</p>
+      </details>
       {status && (
         <p>
           {t('podcastIdentityAdmin.statusSummary', {

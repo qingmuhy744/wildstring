@@ -3,6 +3,8 @@ package com.wildstring.app
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -11,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonParser
 import com.wildstring.app.data.AppSettings
 import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.ui.PodcastDownloadQueueDialog
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -27,6 +30,7 @@ class SettingsExperienceTest {
 
     private class Fixture : AutoCloseable {
         val server = MockWebServer()
+        val queuePolls = java.util.concurrent.atomic.AtomicInteger()
         @Volatile var language = "en"
         private fun account() = """{"id":"settings-user","username":"settings-test","profile":"owner","language":"$language","enabled":true,"version":1}"""
         init {
@@ -36,10 +40,15 @@ class SettingsExperienceTest {
                     fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
                     return when {
                         path.endsWith("/auth/login") -> json(account()).setHeader("Set-Cookie", "wildstring_session=settings-test; Path=/; Max-Age=3600; HttpOnly")
+                        path.endsWith("/agent/connections") -> json("""{"items":[{"id":"test","name":"测试","model":"test","enabled":true}],"total":1}""")
                         path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":true,"user":${account()},"version":"0.8.2","build":{"build_number":91,"commit_sha":"0123456789abcdef0123456789abcdef01234567","commit_time":"2026-11-07T02:00:00Z","dirty":true}}""")
                         path.endsWith("/auth/preferences") -> {
                             language = JsonParser.parseString(request.body.readUtf8()).asJsonObject.get("language").asString
                             json(account())
+                        }
+                        path.endsWith("/podcasts/downloads/queue") -> {
+                            queuePolls.incrementAndGet()
+                            json("{}")
                         }
                         path.endsWith("/auth/logout") -> MockResponse().setResponseCode(204)
                         path.endsWith("/albums") -> json("""{"items":[{"id":"settings-album","title":"中文专辑名","artists":["测试艺人"],"track_count":1}],"total":1,"limit":50,"offset":0}""")
@@ -85,6 +94,26 @@ class SettingsExperienceTest {
         screenshot.recycle()
     }
 
+    @Test fun downloadPollingStopsAndResumesWithTheScreen() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle {
+                    compose.activity.setContent { MaterialTheme { PodcastDownloadQueueDialog(vm) {} } }
+                }
+                compose.onNodeWithTag("podcast-download-queue-dialog").assertIsDisplayed()
+                compose.waitUntil(10_000) { fixture.queuePolls.get() > 0 }
+                val scenario = compose.activityRule.scenario
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                val stoppedAt = fixture.queuePolls.get()
+                compose.mainClock.advanceTimeBy(4_500)
+                assertEquals(stoppedAt, fixture.queuePolls.get())
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                compose.waitUntil(10_000) { fixture.queuePolls.get() > stoppedAt }
+            } finally { runBlocking { vm.logout().join() } }
+        }
+    }
+
     @Test fun aboutShowsAndCopiesBuildIdentity() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
@@ -125,7 +154,11 @@ class SettingsExperienceTest {
                 compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
                 compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
                 compose.onNodeWithTag("agent-tab-drafts").assertDoesNotExist()
-                capture("assistant-preferences-en.png")
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("settings-assistant-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("system") }
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("nav-assistant").performClick()

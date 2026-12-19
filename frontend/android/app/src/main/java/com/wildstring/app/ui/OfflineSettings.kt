@@ -3,6 +3,12 @@ package com.wildstring.app.ui
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -21,7 +27,8 @@ import kotlinx.coroutines.sync.withLock
 
 @Composable internal fun downloadQualityLabel(bitrate: Int) = if (bitrate == 0) stringResource(R.string.quality_original) else "AAC $bitrate kbps"
 
-@Composable internal fun OfflineSettings(vm: MusicViewModel) {
+@Composable internal fun OfflineSettings(vm: MusicViewModel, notifications: @Composable () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val downloads = vm.repository.downloads
     var quality by remember { mutableIntStateOf(downloads.bitrate) }
     var wifi by remember { mutableStateOf(downloads.wifiOnly) }
@@ -33,48 +40,71 @@ import kotlinx.coroutines.sync.withLock
     LaunchedEffect(downloads) { selected = withContext(Dispatchers.IO) { downloads.followedPlaylists() } }
     val status by vm.offlineSyncStatus.collectAsStateWithLifecycle()
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.download_quality), Modifier.weight(1f))
-        Box {
-            TextButton({ menu = true }) { Text(downloadQualityLabel(quality)) }
-            DropdownMenu(menu, { menu = false }) {
-                PlaybackRequest.bitrates.forEach { rate -> DropdownMenuItem(text = { Text(downloadQualityLabel(rate)) },
-                    onClick = { downloads.bitrate = rate; quality = rate; menu = false }) }
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.download_wifi_only), Modifier.weight(1f))
-        Switch(wifi, { wifi = it; downloads.wifiOnly = it; scope.launch { action.run { vm.syncOfflinePlaylists() } } })
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.playlist_auto_count, selected.orEmpty().size), Modifier.weight(1f))
-        TextButton({ choosing = true; scope.launch { action.run { playlists = vm.allPlaylists() } } }, enabled = selected != null) { Text(stringResource(R.string.playlist_choose)) }
-    }
-    Text(stringResource(R.string.offline_auto_hint), style = MaterialTheme.typography.bodySmall)
-    if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
-    ActionStatus(action)
-    if (!selected.isNullOrEmpty()) TextButton({ scope.launch { action.run { vm.syncOfflinePlaylists() } } }, enabled = !action.busy) { Text(stringResource(R.string.playlist_check_now)) }
-    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(stringResource(R.string.playlist_auto_download)) }, text = {
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            if (playlists == null) Text(if (action.busy) stringResource(R.string.playlist_loading) else stringResource(R.string.playlist_loading_failed))
-            playlists?.forEach { playlist ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(playlist.id in selected.orEmpty(), { enabled ->
-                        val owner = vm.repository.session.cacheScope() ?: return@Checkbox
-                        scope.launch {
-                            selectionLock.withLock {
-                                val updated = withContext(Dispatchers.IO) {
-                                    downloads.followPlaylist(playlist.id, enabled, owner)
-                                    downloads.followedPlaylists()
-                                }
-                                if (owner == vm.repository.session.cacheScope()) selected = updated
-                            }
-                        }
-                    })
-                    Column(Modifier.weight(1f)) { Text(playlist.name); Text(stringResource(R.string.track_count, playlist.trackCount), style = MaterialTheme.typography.bodySmall) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("offline-settings")
+            .clickable { expanded = !expanded }.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(if (expanded) R.string.download_settings_collapse else R.string.download_settings_expand),
+                    style = MaterialTheme.typography.titleSmall)
+                if (!expanded) {
+                    val network = stringResource(if (wifi) R.string.download_wifi_only else R.string.offline_any_network)
+                    val count = selected?.let { stringResource(R.string.offline_playlist_count, it.size) }
+                    Text(listOfNotNull(downloadQualityLabel(quality), network, count).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = muted)
                 }
             }
+            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = muted)
         }
-    }, confirmButton = { TextButton({ choosing = false; scope.launch { action.run { vm.syncOfflinePlaylists() } } }) { Text(stringResource(R.string.done)) } })
+        if (expanded) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.download_quality), Modifier.weight(1f))
+                Box {
+                    TextButton({ menu = true }) { Text(downloadQualityLabel(quality), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) }
+                    DropdownMenu(menu, { menu = false }) {
+                        PlaybackRequest.bitrates.forEach { rate -> DropdownMenuItem(text = { Text(downloadQualityLabel(rate)) },
+                            onClick = { downloads.bitrate = rate; quality = rate; menu = false }) }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.download_wifi_only), Modifier.weight(1f))
+                Switch(wifi, { wifi = it; downloads.wifiOnly = it; scope.launch { action.run { vm.syncOfflinePlaylists() } } })
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.playlist_auto_count, selected.orEmpty().size), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                TextButton({ choosing = true; scope.launch { action.run { playlists = vm.allPlaylists() } } }, enabled = selected != null) { Text(stringResource(R.string.playlist_choose)) }
+            }
+            Text(stringResource(R.string.offline_auto_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+            ActionStatus(action)
+            if (!selected.isNullOrEmpty()) TextButton({ scope.launch { action.run { vm.syncOfflinePlaylists() } } }, enabled = !action.busy) { Text(stringResource(R.string.playlist_check_now)) }
+            if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(stringResource(R.string.playlist_auto_download)) }, text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    if (playlists == null) Text(if (action.busy) stringResource(R.string.playlist_loading) else stringResource(R.string.playlist_loading_failed))
+                    playlists?.forEach { playlist ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(playlist.id in selected.orEmpty(), { enabled ->
+                                val owner = vm.repository.session.cacheScope() ?: return@Checkbox
+                                scope.launch {
+                                    selectionLock.withLock {
+                                        val updated = withContext(Dispatchers.IO) {
+                                            downloads.followPlaylist(playlist.id, enabled, owner)
+                                            downloads.followedPlaylists()
+                                        }
+                                        if (owner == vm.repository.session.cacheScope()) selected = updated
+                                    }
+                                }
+                            })
+                            Column(Modifier.weight(1f)) { Text(playlist.name); Text(stringResource(R.string.track_count, playlist.trackCount), style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton({ choosing = false; scope.launch { action.run { vm.syncOfflinePlaylists() } } }) { Text(stringResource(R.string.done)) } })
+            Text(stringResource(R.string.offline_keep_hint), style = MaterialTheme.typography.bodySmall, color = muted)
+            notifications()
+        }
+    }
 }

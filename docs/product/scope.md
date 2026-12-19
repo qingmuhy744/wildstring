@@ -1,16 +1,26 @@
 # 产品范围
 
-更新日期：2026-12-10。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
+更新日期：2026-12-19。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）；当前预发布 0.9.0-alpha.9 使用数据库 schema 71（[发布说明](../releases/v0.9.0-alpha.9.md)），纳入电台书架、便携存储与侧车、MCP OAuth 2.1 与增强工具集、Google Drive 原生远端存储及 Gemini 原生协议，并补齐导入治理、章节与书目批量管理、AI 书目草案、书库修复、全站编辑冲突恢复、Android 更新频道与未登录更新、零默认音乐库、流式助手、书架系列折叠／连播与批量 AI 整理、书库级系列规则与规则草案、草案通知结算、原子化草案撤销与一键撤回、增量歌单与批量歌词／同专辑封面整理，以及全端自动构建号与构建追溯。代码的 schema 版本以 `SCHEMA_VERSION` 为准，正式与预发布状态以 GitHub Releases 为准。schema 53 起曲库拼音排序键写在曲目和人物上，浏览不再在查询里逐行计算。**0.8.12 及更早的客户端与 0.8.13 及更新的服务器不兼容**（`/podcasts/inbox` 已在 0.8.13 移除），须使用 0.8.13 或更新的客户端。schema 52 起每个用户只有一份有序待播列表：原稍后听按加入时间接到队尾后删除，新集动作是 `ignore` / `queue_last` / `queue_next`，从节目点播放顺着节目，从待播点播放顺着列表。见[播客待播列表](../../contracts/podcast-queue.md)。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-rc.3 使用服务端 SQLite schema 86、Android Room v3（[发布说明](../releases/v0.9.1-rc.3.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。助手和阅读、听书问答需要已启用的模型连接。EPUB 和 TXT 支持跨段选取、批注和本机排版偏好。PDF 按原版页阅读，Android 平板可用手写笔标注，手机和 Web 可查看本人笔迹。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
+- Schema 85 为本地有声书扩展章节转写及独立书库授权。Web 支持[原文匹配与逐字稿跟读](../../contracts/bookshelf.md#有声书跟读)、播客查找、按说话人筛选和专注阅读。Web、Android 复用账号事件核对接续。使用 [Worker v0.1.2](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.2) 的节点可分别接受播客、有声书、补声纹与歌词任务，批量播客和授权有声书共用一个预取槽。
+- Schema 84 记录可撤销的同节目自动归名。管理者可在 Web [节目人物](../../contracts/podcast-people.md)中核对候选和发现常驻声音。Web 节目页支持跨页多选和批量生成逐字稿。可在站内核对说话人、校准歌词并确认逐行修订。实例所有者可查看转写节点的负载与生效策略。SQLite schema 82 引入共享队列，83 保存最新节点采样。配套 [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0) 使用[节点协议 V1](../../contracts/compute.md)。
+- Web 播客按范围分页，支持预生成逐字稿、平滑跟读和拖动预览。schema 81 记录逐字稿版本与审校状态，外部 MCP 的逐字稿草案可按账号授权自动应用并撤回，详见[草案契约](../../contracts/agent-platform.md)。Web 与 Android 可选用 [Apple Music 地区榜单和 ListenBrainz 相似艺人](../../contracts/recommendations.md)。
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
 - 播客暂停恢复在 Web、Android、macOS、iOS 统一：主动恢复有界读取最新书签，自动音频恢复保留本机位置，失权或结束未确认时不自动改待播／开后继。规则与实际验收见[单集进度契约](../../contracts/podcast-progress.md)及[0.8.20 说明](../releases/v0.8.20.md)。
 
 - Schema 67–71 依次增加书目元数据与锁定字段独立版本（`metadata_version`）、零默认音乐库（移除 `libraries.is_default`）、助手运行流式步骤记录（`agent_runs.steps`）、书库级系列规则与书目系列来源保护（`series_origin`），以及草案撤销状态与私有回滚快照（`reverted` / `reverted_at` / `revert_values`）；个人进度与标注继续独立同步。接口见[书架契约](../../contracts/bookshelf.md)与[智能体平台契约](../../contracts/agent-platform.md)。
+- Schema 72–75 依次增加 Cast Hub 的个人投放节点（`cast_nodes`）、按账号区分的草案创建幂等键（`creation_key`）、已有标签的搜索索引回填，以及不可变的草案创建请求指纹（`creation_fingerprint`）。[草案创建](../../contracts/agent-platform.md)重试按初次请求比对，后续编辑不改变新草案的指纹。
+- Schema 76 新增独立专辑简介表 `album_metadata`（按库与派生专辑 ID 存储并维护乐观锁版本），专辑列表与详情统一聚合发行日期、厂牌、流派与标签，便携侧车 `.wildstring/manifest.json` 同步携带专辑简介，MCP 与工作台新增可撤销的 `album_metadata` 草案。详见[曲库接口](../../contracts/library-api.md)、[曲库管理](../../contracts/library-management.md)、[便携侧车](../../contracts/wildstring-sidecar.md)与[智能体平台契约](../../contracts/agent-platform.md)。
+- Web 与 Android 可配对个人 Cast Bridge，在本机和 DLNA／AirPlay 2 音箱间切换音乐、播客与有声书输出，并针对小爱 S12 等 DLNA 渲染器补齐发现、暂停恢复与结束确认。Android 也支持局域网 DLNA 直连。播客投放核对设备定位，初始定位失败时 Android 保留原断点。投放核需从源码构建，独立安装包、容器分发与修复后的实机复测仍在[投放桥 Phase 5](../plans/cast-bridge.md) 范围内。协议见[投放桥契约](../../contracts/cast-bridge.md)。
+- 富元数据第一阶段支持从曲目资料（Android「歌曲详情」）按标签、流派、厂牌筛选播放，按作词、作曲、编曲、演唱等角色浏览作品，并扩展曲目检索与智能歌单规则。见[曲库接口](../../contracts/library-api.md)和[个人曲库契约](../../contracts/personal-library.md)。
+
+- Schema 78 新增长音频暂停事件。Schema 80 增加播客转写节点、任务和单集逐字稿。代码中的 Schema 82 统一[转写与歌词任务](../../contracts/compute.md)。Schema 83 增加转写节点的最新负载采样，实例所有者可在管理中心查看[节点负载](../../contracts/compute.md#节点负载)。Web 支持单集多选、批次控制、[跨集人物确认](../../contracts/podcast-people.md)与[歌词时间校准](../../contracts/lyrics-editing.md)。外部 MCP 凭据须单独获得歌词审阅授权，修订经站内人工确认后才生效。
+- Schema 79 为电子书和有声书分别保存账号级章节记录。旧数据只迁移可确认的断点，详见[书架契约](../../contracts/bookshelf.md#个人状态与同步)。
 
 ## 定位
 
@@ -22,7 +32,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.9](../releases/v0.9.0-alpha.9.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.34](../releases/v0.9.0-alpha.34.md) 发布说明。
 
 ## 首版范围与验收
 
@@ -55,7 +65,9 @@
 
 ## 后置能力
 
-Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写回原文件标签、音频内容向量、模型训练、网盘挂载、复杂多镜像 CUE/DSD、独占硬件输出、车载、OpenSubsonic、多用户协作歌单与远程播放控制仍属后置能力。Web 与 Android 客户端、多库与个人播客关注、MCP 受控工具与整理草案已按批次交付（见 `docs/releases/`）；原生 macOS 与 iOS 客户端曾按批次交付，现因维护精力与 Apple Developer Program（ADP）注册门槛暂时归档（见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。外部信息自动匹配与可恢复批量目录整理另行验证，文件标签写回仍须作为显式操作且只针对托管副本。
+[阅读助手防剧透与人物回顾](../plans/reader-spoiler-guard.md)已支持按阅读位置检索前文和查看带出处的人物卡。Web 和 Android 可按章内播放位置回顾有声书逐字稿，MCP 可经单独授权[匹配合集并参考原文校对](../../contracts/agent-platform.md#有声书逐字稿校对)。隐性剧透、跨作品准确性和二次复核保留为后续评估项。
+
+Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写回原文件标签、音频内容向量、模型训练、网盘挂载、复杂多镜像 CUE/DSD、独占硬件输出、车载、OpenSubsonic、多用户协作歌单与将 Web 或 Android 客户端用作远程受控播放端仍属后置能力。Web 与 Android 客户端、多库与个人播客关注、MCP 受控工具与整理草案已按批次交付（见 `docs/releases/`）；原生 macOS 与 iOS 客户端曾按批次交付，现因维护精力与 Apple Developer Program（ADP）注册门槛暂时归档（见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。外部信息自动匹配与可恢复批量目录整理另行验证，文件标签写回仍须作为显式操作且只针对托管副本。
 
 第三方来源的覆盖率和使用条件后续单独核验，不直接把原始讨论里的接口变成首版依赖。
 

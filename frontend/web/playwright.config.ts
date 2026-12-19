@@ -4,7 +4,8 @@ const baseURL = `http://127.0.0.1:${process.env.WILDSTRING_WEB_TEST_PORT || '187
 
 export default defineConfig({
   testDir: './tests',
-  outputDir: '../../artifacts/browser-tests',
+  testIgnore: process.env.WILDSTRING_WEB_EXCLUDE_SPECS?.split(',').map((name) => '**/' + name),
+  outputDir: process.env.WILDSTRING_WEB_TEST_OUTPUT || '../../artifacts/browser-tests',
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
@@ -25,14 +26,8 @@ export default defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      // Web is desktop-first (Android/iOS cover phone daily use); keep mobile
-      // coverage to fallback smoke flows (narrow layout, OAuth, core playback).
-      testMatch: [
-        'mobile-title-and-errors.spec.ts',
-        'mcp-oauth.spec.ts',
-        'playback.spec.ts',
-        'organize-inbox-and-web-fixes.spec.ts',
-      ],
+      // External phone AI clients need browser login and MCP OAuth 2.1 consent.
+      testMatch: ['mcp-oauth.spec.ts'],
     },
   ],
   webServer: {

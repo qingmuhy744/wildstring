@@ -180,8 +180,12 @@ class NativePlaybackTest {
         } finally { executor.shutdownNow() }
     }
 
-    private fun capture(name: String, resized: Boolean = false, style: String? = null) {
+    private fun capture(name: String, resized: Boolean = false, style: String? = null, dark: Boolean? = null) {
         stage("capture begin $name")
+        if (dark != null) {
+            val tag = if (dark) "appearance-dark" else "appearance-light"
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
             ?: checkNotNull(context.getExternalFilesDir(null))
@@ -216,7 +220,11 @@ class NativePlaybackTest {
                     else red in 15..65 && green in 20..75 && blue in 10..60
                 }
             }
-            val fresh = resizedFrame && styleFrame
+            // The cassette paper is light in both themes. Also check the surrounding deck.
+            val frameReady = dark == null || android.graphics.Color.red(
+                image.getPixel(image.width - 20, image.height / 2),
+            ).let { if (dark) it in 9..110 else it >= 160 }
+            val fresh = resizedFrame && styleFrame && frameReady
             if (fresh) {
                 file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 image.recycle()
@@ -272,10 +280,24 @@ class NativePlaybackTest {
         }
     }
 
+    private fun checkPlayerActions() {
+        val header = compose.onNodeWithTag("music-player-header").getBoundsInRoot()
+        val collapse = compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).getBoundsInRoot()
+        val output = compose.onNodeWithTag("player-cast-button").getBoundsInRoot()
+        val sleep = compose.onNodeWithTag("music-sleep-timer").getBoundsInRoot()
+        val more = compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).getBoundsInRoot()
+        assertTrue(collapse.right <= output.left && output.right <= sleep.left && sleep.right <= more.left)
+        assertTrue(collapse.left >= header.left && more.right <= header.right)
+        compose.onNodeWithTag("music-sleep-timer").performClick()
+        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertIsDisplayed()
+        compose.onNodeWithText(uiString(R.string.close)).performClick()
+    }
+
     /** Signs in, plays the fixture track, then pauses on the phone player (lyrics hidden). */
     @Test fun loginCookieStreamingAndFullscreenLyrics() = withPlayback("lyrics") { session ->
         val vm = session.vm
         val player = session.player
+        checkPlayerActions()
         val progress = compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label))
         progress.seekPlaybackTo(4500L)
         compose.waitUntil(10_000) { compose.runOnIdle { player.currentPosition == 4500L } }
@@ -334,6 +356,7 @@ class NativePlaybackTest {
             shellForTest("wm density 160"); shellForTest("wm size 1600x1000")
             waitForConfigurationTag("player-tablet")
             compose.onNodeWithTag("player-visual-stage-tablet").assertIsDisplayed()
+            checkPlayerActions()
             capture("tablet-player.png", resized = true)
             for (style in listOf("vinyl", "cassette")) {
                 compose.runOnIdle { vm.settings.playbackStyle(style) }
@@ -353,9 +376,9 @@ class NativePlaybackTest {
             compose.runOnIdle { vm.settings.playbackStyle("cassette") }
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("cassette-deck").fetchSemanticsNodes().isNotEmpty() }
             compose.runOnIdle { vm.settings.appearance("light") }
-            capture("cassette-tablet-landscape-light.png", resized = true, style = "cassette")
+            capture("cassette-tablet-landscape-light.png", resized = true, style = "cassette", dark = false)
             compose.runOnIdle { vm.settings.appearance("dark") }
-            capture("cassette-tablet-landscape-dark.png", resized = true, style = "cassette")
+            capture("cassette-tablet-landscape-dark.png", resized = true, style = "cassette", dark = true)
 
             // Portrait keeps the cassette on top with a lyric frame below it.
             shellForTest("wm size 1000x1600")
@@ -363,9 +386,9 @@ class NativePlaybackTest {
             waitForAndroidWindow("portrait tablet")
             compose.onNodeWithTag("player-tablet").assertIsDisplayed()
             compose.onNodeWithTag("cassette-deck").assertDoesNotExist()
-            capture("cassette-tablet-portrait-dark.png", resized = true, style = "cassette")
+            capture("cassette-tablet-portrait-dark.png", resized = true, style = "cassette", dark = true)
             compose.runOnIdle { vm.settings.appearance("light") }
-            capture("cassette-tablet-portrait-light.png", resized = true, style = "cassette")
+            capture("cassette-tablet-portrait-light.png", resized = true, style = "cassette", dark = false)
             compose.runOnIdle { vm.settings.appearance("system"); vm.settings.playbackStyle("cover") }
         } finally { resetToPhoneBaseline() }
         waitForConfigurationTag("player-phone")
@@ -562,6 +585,17 @@ class NativePlaybackTest {
         assertTrue(compose.runOnIdle { player.isPlaying })
         assertTrue("Reordering must retain playback position", compose.runOnIdle { player.currentPosition } >= queuePosition)
         compose.waitUntil(10_000) { runBlocking { vm.repository.database.queue().entries().map { it.entryId } } == vm.state.value.queue.map { it.entryId } }
+        fun assertQueueOrder() {
+            var previousTop = -1f
+            for ((index, row) in vm.state.value.queue.withIndex()) {
+                val item = compose.onNodeWithTag("queue-row-${row.entryId}")
+                val top = item.fetchSemanticsNode().boundsInRoot.top
+                assertTrue("Queue rows must follow playback order", top > previousTop)
+                previousTop = top
+                if (row.entryId != playingEntry) item.assert(hasAnyDescendant(hasText((index + 1).toString())))
+            }
+        }
+        assertQueueOrder()
         capture("phone-queue.png")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         waitForActivityWindow()
@@ -578,6 +612,7 @@ class NativePlaybackTest {
             dragEntry(playingEntry, originalOrder[1])
             compose.waitUntil(10_000) { vm.state.value.queue.first().entryId == playingEntry }
             assertEquals(playingEntry, compose.runOnIdle { player.currentMediaItem!!.mediaId })
+            assertQueueOrder()
             capture("tablet-queue.png", resized = true)
             compose.onNodeWithContentDescription(uiString(R.string.play_queue)).performClick()
         } catch (failure: Throwable) {
@@ -650,7 +685,7 @@ class NativePlaybackTest {
             assertEquals("UI actions should not trigger audio rebuffering: ${playbackEvents.toList()}", 0, buffers.get())
             assertEquals("UI actions should not cause AudioTrack underruns", underrunsBefore, vm.playbackHealth.audioUnderruns.get())
         } finally {
-            compose.runOnIdle { player.removeListener(listener); player.pause() }
+            runCatching { onAndroidMainUntil(5_000) { player.removeListener(listener); player.pause() } }
         }
     }
 

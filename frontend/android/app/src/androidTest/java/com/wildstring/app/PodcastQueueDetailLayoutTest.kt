@@ -175,6 +175,8 @@ class PodcastQueueDetailLayoutTest {
             }
             compose.onNodeWithTag("nav-podcast").performClick()
             compose.waitUntil(30_000) { compose.onAllNodesWithTag("podcast-show-show-0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.podcast_queue_unified_title)).assertIsDisplayed()
+            compose.onNodeWithTag("podcast-queue-source").assertDoesNotExist()
             compose.onNodeWithTag("podcast-show-show-0").performClick()
             compose.waitUntil(30_000) { compose.onAllNodesWithTag("podcast-episodes").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(30_000) { vm.podcastBrowser.state.value.details["show-0"]?.episodes?.size == 3 }

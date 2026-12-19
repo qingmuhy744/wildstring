@@ -4,11 +4,11 @@
   max-height: min(820px, calc(100dvh - 40px));
   padding: 0;
   border: 1px solid var(--podcast-line);
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--podcast-panel);
   color: var(--podcast-ink);
-  box-shadow: 0 24px 80px rgb(15 17 13 / 24%);
-  overflow: hidden;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .podcast-episode-dialog[open] {
@@ -17,28 +17,23 @@
 }
 
 .podcast-episode-dialog::backdrop {
-  background: rgb(20 22 17 / 48%);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--text) 32%, transparent);
 }
 
 .episode-dialog-header {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
   flex-shrink: 0;
-  padding: 28px 28px 22px;
+  padding: 24px 24px 18px;
   border-bottom: 1px solid var(--podcast-line);
-}
-
-.episode-dialog-header > .dialog-close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
 }
 
 .episode-dialog-identity {
   display: flex;
   align-items: flex-start;
   gap: 16px;
-  padding-right: 28px;
 }
 
 .episode-dialog-cover {
@@ -72,6 +67,7 @@
 
 .episode-dialog-heading {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .episode-dialog-programme {
@@ -83,21 +79,21 @@
 
 .episode-dialog-heading h2 {
   margin: 6px 0 0;
-  font-size: clamp(1.15rem, 2.2vw, 1.55rem);
-  font-weight: 650;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
 }
 
 .episode-dialog-meta {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  margin-top: 18px;
   color: var(--podcast-subtle);
-  font-size: 0.78rem;
+  font-size: 12px;
 }
 
 .episode-dialog-availability {
@@ -109,19 +105,104 @@
 .episode-dialog-description {
   min-height: 80px;
   overflow: auto;
-  padding: 22px 28px 28px;
+  margin: 4px;
+  padding: 16px 20px;
   color: var(--podcast-subtle);
   font-size: 0.92rem;
   line-height: 1.8;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
   scrollbar-gutter: stable;
 }
 
-.episode-dialog-description h3 {
-  margin: 0 0 12px;
+.podcast-episode-dialog :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.episode-dialog-views {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--podcast-line);
+}
+.episode-dialog-views button {
+  min-height: 36px;
+  padding: 4px 2px 8px;
+  background: transparent;
+  color: var(--podcast-subtle);
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.episode-dialog-views button[aria-pressed='true'] {
   color: var(--podcast-ink);
-  font-size: 0.82rem;
   font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.episode-dialog-description .episode-transcript {
+  --paper-ink: var(--podcast-ink);
+  --paper-muted: var(--podcast-subtle);
+  --paper: var(--podcast-panel);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.episode-dialog-description .transcript-toolbar {
+  position: static;
+  padding: 0;
+}
+.episode-dialog-description .episode-transcript .transcript-help {
+  margin: 0;
+  flex: 1 1 220px;
+  order: -1;
+}
+.episode-dialog-description .episode-transcript [role='alert'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  order: -1;
+}
+.episode-dialog-description .transcript-toolbar .primary {
+  border-radius: 999px;
+  padding-inline: 16px;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.episode-dialog-description .transcript-toolbar:empty {
+  display: none;
+}
+.episode-dialog-description .transcript-toolbar .primary:enabled:hover {
+  background: var(--accent-hover);
+}
+.episode-reading-lines {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.episode-reading-lines li {
+  display: grid;
+  grid-template-columns: minmax(7ch, auto) minmax(0, 1fr);
+  gap: 2px 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--podcast-line);
+}
+.episode-reading-lines time {
+  font-size: 13px;
+  color: var(--podcast-subtle);
+}
+.episode-reading-lines span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.episode-reading-lines p {
+  grid-column: 2;
+  white-space: pre-wrap;
 }
 
 .episode-dialog-description p {
@@ -142,7 +223,7 @@
   display: grid;
   gap: 16px;
   flex-shrink: 0;
-  padding: 18px 28px 22px;
+  padding: 18px 24px 22px;
   border-top: 1px solid var(--podcast-line);
   background: var(--podcast-panel-raised);
 }
@@ -160,7 +241,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--podcast-line);
   border-radius: 8px;
@@ -170,6 +251,8 @@
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .episode-dialog-footer :is(button, a):hover {
@@ -178,18 +261,19 @@
 }
 
 .episode-dialog-footer .primary {
+  border-radius: 999px;
+  padding-inline: 16px;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
 }
 
 .episode-dialog-footer .primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--podcast-ink));
+  background: var(--accent-hover);
 }
 
-.episode-dialog-files > span {
-  color: var(--podcast-subtle);
-  font-size: 0.75rem;
+.episode-dialog-footer .primary .ui-icon {
+  transform: translateX(1px);
 }
 
 .episode-dialog-files > .episode-save-btn {
@@ -216,25 +300,16 @@
   background: var(--accent-container);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 700px) {
   .episode-dialog-header {
-    padding: 22px 18px 18px;
-  }
-
-  .episode-dialog-identity {
-    display: grid;
-    grid-template-columns: 48px minmax(0, 1fr);
-    align-items: center;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
     gap: 12px;
-    padding-right: 0;
+    padding: 18px;
   }
 
+  .episode-dialog-identity,
   .episode-dialog-heading {
     display: contents;
-  }
-
-  .episode-dialog-programme {
-    padding-right: 32px;
   }
 
   .episode-dialog-heading h2 {
@@ -242,14 +317,21 @@
     margin-top: 0;
   }
 
+  .episode-dialog-header > .dialog-close {
+    grid-area: 1 / 3;
+  }
+
+  .episode-dialog-programme {
+    align-self: center;
+  }
+
   .episode-dialog-cover {
-    flex-basis: 48px;
     height: 48px;
     border-radius: 9px;
   }
 
   .episode-dialog-description {
-    padding: 18px;
+    padding: 14px;
   }
 
   .episode-dialog-footer {
@@ -257,31 +339,10 @@
     padding: 16px 14px;
   }
 
-  .episode-dialog-playback {
-    flex-wrap: nowrap;
-    gap: 6px;
-  }
-
   .episode-dialog-playback button {
-    flex: 1;
+    flex: 1 0 auto;
     gap: 5px;
     padding: 8px 6px;
     font-size: 0.76rem;
-    white-space: nowrap;
-  }
-
-  .episode-dialog-files > span {
-    display: none;
-  }
-}
-
-@media (max-width: 380px) {
-  .episode-dialog-playback {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .episode-dialog-playback .primary {
-    grid-column: 1 / -1;
   }
 }

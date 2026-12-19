@@ -33,6 +33,7 @@ jobs:
       dirty: ${{ steps.identity.outputs.dirty }}
       run_android_emulator: ${{ steps.scope.outputs.run_android_emulator }}
       run_ci_verify: ${{ steps.scope.outputs.run_ci_verify }}
+      previous_release: ${{ steps.scope.outputs.previous_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,8 +262,20 @@ jobs:
             WILDSTRING_COMMIT_SHA=${{ needs.source.outputs.commit_sha }}
             WILDSTRING_COMMIT_TIME=${{ needs.source.outputs.commit_time }}
             WILDSTRING_DIRTY=${{ needs.source.outputs.dirty }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # One registry cache across release tags, including intermediate dependency stages.
+          cache-from: type=registry,ref=${{ steps.image.outputs.name }}:buildcache
+          cache-to: type=registry,ref=${{ steps.image.outputs.name }}:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
+      - name: Estimate incremental Docker downloads
+        if: needs.source.outputs.previous_release != ''
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          PREVIOUS: ${{ needs.source.outputs.previous_release }}
+          CURRENT: ${{ steps.container.outputs.digest }}
+        run: |
+          if ! make docker-delta >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning::Unable to compare Docker manifests with the previous release"
+            echo "Docker 增量未知，请检查镜像清单读取日志。" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Publish the complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

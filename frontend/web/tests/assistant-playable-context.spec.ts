@@ -1,0 +1,483 @@
+import { mockAssistantModel, readingModel } from './helpers';
+import { expect, type Page } from '@playwright/test';
+import { test, login, section } from './helpers';
+import { evidence } from './alpha20-evidence';
+
+async function chat(page: Page, ids: string[]) {
+  const sent: string[] = [];
+  const chat = { id: 'companion', title: '夜行', messages: [], runs: [] };
+  await page.route('**/api/v1/agent/conversations', (r) => r.fulfill({ json: chat }));
+  await page.route('**/api/v1/agent/conversations/companion', (r) => r.fulfill({ json: chat }));
+  await page.route('**/api/v1/agent/conversations/companion/messages', (r) => {
+    sent.push(r.request().postDataJSON().content);
+    return r.fulfill({
+      json: {
+        ...chat,
+        messages: [
+          {
+            id: 'reply',
+            role: 'assistant',
+            run_id: 'run',
+            content: ids.length ? '为你整理了这份歌单。' : 'track_ids: ["fake-song"]',
+            created_at: new Date().toISOString(),
+          },
+        ],
+        runs: [{ id: 'run', status: 'succeeded', draft_ids: ids, tool_calls: [] }],
+      },
+    });
+  });
+  return sent;
+}
+const input = (page: Page) => page.getByRole('textbox', { name: '给助手的消息' });
+for (const patch of [false, true])
+  test(
+    patch ? '增量只试听新增，失权不阻断，冲突后重读' : '新建歌单可折叠、播放、接队和保存',
+    async ({ page }) => {
+      await mockAssistantModel(page);
+      await login(page);
+      const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
+      const ids = Array.from({ length: 6 }, (_, i) => tracks[i % tracks.length].id);
+      const draft = {
+        id: 'mix',
+        kind: 'playlist',
+        status: 'pending',
+        title: '沿着海岸听到天亮',
+        version: 4,
+        preview_digest: 'checked',
+        before: { name: '夜行' },
+        payload: patch
+          ? {
+              operation: 'patch',
+              playlist_id: 'night',
+              add_track_ids: [ids[0], 'denied', ids[1]],
+              remove_track_ids: ['old'],
+            }
+          : { track_ids: ids, name: '海岸' },
+        evidence: [{ source: '曲库', summary: '最近收藏的作品' }],
+      };
+      const writes: Record<string, unknown>[] = [];
+      await chat(page, ['mix']);
+      await page.route('**/api/v1/agent/drafts/mix', (r) => r.fulfill({ json: draft }));
+      await page.route('**/api/v1/tracks/denied', (r) =>
+        r.fulfill({ status: 403, json: { detail: 'permission_required' } }),
+      );
+      await page.route('**/api/v1/agent/drafts/mix/accept', (r) => {
+        writes.push(r.request().postDataJSON());
+        if (patch && writes.length === 1)
+          return r.fulfill({ status: 409, json: { detail: 'draft_version_conflict' } });
+        return r.fulfill({
+          json: { ...draft, status: 'applied', result: { playlist_id: 'night' } },
+        });
+      });
+      await section(page, '助手');
+      await input(page).fill('整理一份歌单');
+      await input(page).press('Control+Enter');
+      const card = page.locator('.reply-draft');
+      const button = (name: string) => card.getByRole('button', { name, exact: true });
+      await expect(button(patch ? '试听新增' : '播放全部')).toBeVisible();
+      if (patch) {
+        await expect(card).toContainText('+3 首加入 / -1 首移除');
+        await expect(card).toContainText('无权访问或不可用');
+        await expect(card.locator('.reply-track')).toHaveCount(3);
+      } else {
+        await expect(card.locator('.reply-track')).toHaveCount(5);
+        await button('查看其余 1 首').click();
+        await expect(card.locator('.reply-track')).toHaveCount(6);
+        await button('收起').click();
+      }
+      await evidence(page, patch ? 'playlist-patch' : 'playlist-full');
+      await button(patch ? '试听新增' : '播放全部').click();
+      await button('接到队尾').click();
+      await expect(page.getByText('已接到队尾', { exact: true }).first()).toBeVisible();
+      await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+      await expect(page.locator('.queue-panel li')).toHaveCount(patch ? 4 : 12);
+      await page.keyboard.press('Escape');
+      const save = button(patch ? '接受更改' : '保存为歌单');
+      await save.click();
+      if (patch) {
+        await expect(card.getByRole('alert')).toContainText('版本已变化');
+        await button('重新加载').click();
+        await save.click();
+      }
+      await expect(card).toContainText('已保存');
+      expect(writes.at(-1)).toMatchObject({
+        version: 4,
+        preview_digest: 'checked',
+        idempotency_key: expect.any(String),
+      });
+    },
+  );
+
+test('歌曲上下文只填空输入，移除后纯文本不产生播放动作', async ({ page }) => {
+  await mockAssistantModel(page);
+  await login(page);
+  const sent = await chat(page, []);
+  await section(page, '全部歌曲');
+  await page
+    .getByRole('button', { name: /^歌曲操作 / })
+    .first()
+    .click();
+  await page.getByRole('button', { name: '问 AI 助手' }).click();
+  await expect(page.getByRole('button', { name: '移除上下文' })).toBeVisible();
+  await evidence(page, 'music-context');
+  await page.getByText('推荐相似曲目', { exact: true }).click();
+  await expect(input(page)).toHaveValue('推荐相似曲目');
+  await expect(page.getByText('介绍这首歌的风格', { exact: true })).toBeDisabled();
+  expect(sent).toHaveLength(0);
+  await page.getByRole('button', { name: '移除上下文' }).click();
+  await input(page).press('Control+Enter');
+  await expect(page.locator('article.assistant')).toContainText('fake-song');
+  expect(sent).toEqual(['推荐相似曲目']);
+  await expect(page.locator('article.assistant button')).toHaveCount(0);
+});
+test('阅读器只附带当次选段，书籍助手只发送确认的批注', async ({ page }) => {
+  await mockAssistantModel(page);
+  await login(page);
+  const sent = await chat(page, []);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '阅读测试' + Date.now() },
+    })
+  ).json();
+  try {
+    const { id } = await (
+      await page.request.post('/api/v1/books/upload', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '海边来信.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('第一章\n秘密正文。\n海上的月亮。'),
+          },
+        },
+      })
+    ).json();
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-reader');
+    const chatSide = reader.getByRole('complementary', { name: '问 AI 助手' });
+    const excerpt = reader.getByRole('article').getByText('海上的月亮。', { exact: true });
+    const toggle = reader.getByRole('button', { name: '阅读助手' });
+    const pin = chatSide.getByRole('button', { name: '固定到右侧' });
+    const positions = () => Promise.all([toggle.boundingBox(), excerpt.boundingBox()]);
+    await expect(excerpt).toBeVisible();
+    const original = await positions();
+    await excerpt.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selected = window.getSelection()!;
+      selected.removeAllRanges();
+      selected.addRange(range);
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await reader.getByRole('button', { name: '问 AI', exact: true }).click();
+    await expect(input(page)).toBeFocused();
+    expect(await positions()).toEqual(original);
+    await chatSide.getByRole('button', { name: '解释这段话' }).click();
+    await page.keyboard.press('Escape');
+    await expect(chatSide).not.toBeVisible();
+    expect(await positions()).toEqual(original);
+    await toggle.click();
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+    const [tools, text] = await positions();
+    const panel = (await chatSide.boundingBox())!;
+    expect(tools!.x).toBeLessThan(original[0]!.x);
+    expect(text!.x + text!.width).toBeLessThanOrEqual(panel.x);
+    await pin.click();
+    expect(await positions()).toEqual(original);
+    await expect(input(page)).toHaveValue('解释这段话');
+    expect(sent).toHaveLength(0);
+    const request = page.waitForRequest('**/api/v1/agent/conversations/companion/messages');
+    await input(page).press('Control+Enter');
+    await expect.poll(() => sent.length).toBe(1);
+    const body = (await request).postDataJSON();
+    expect(body.reader).toMatchObject({
+      book_id: id,
+      mode: 'safe',
+      start: { char_offset: 0 },
+      end: { char_offset: 6 },
+    });
+    expect(sent[0]).toBe('解释这段话');
+    expect(sent[0]).not.toMatch(/秘密正文/);
+    await input(page).fill('再简短些');
+    await input(page).press('Control+Enter');
+    await expect.poll(() => sent[1]).toBe('再简短些');
+    sent.length = 0;
+    await page.goto('/');
+    await page.route('**/api/v1/books/' + id + '/annotations', (r) =>
+      r.fulfill({
+        json: {
+          items: [
+            { id: 'one', spine_index: 0, note: '潮声与归途', selected_text: '未选择的原文' },
+            { id: 'two', spine_index: 1, note: '私密批注', selected_text: '信封' },
+            { id: 'three', spine_index: 1, selected_text: '海风吹起船帆' },
+          ],
+        },
+      }),
+    );
+    await section(page, '书架');
+    await page.getByLabel('书库', { exact: true }).selectOption(library_id);
+    await page
+      .locator('.bookshelf-grid')
+      .getByRole('button', { name: /海边来信/ })
+      .click();
+    const choose = page.getByRole('button', { name: '选择批注', exact: true });
+    await expect(choose).toHaveCount(0);
+    await page.getByRole('button', { name: /问 AI 助手/ }).click();
+    await choose.click();
+    const dialog = page.getByRole('dialog', { name: '选择批注' });
+    const search = dialog.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    await search.fill('原文');
+    await dialog.getByLabel('潮声与归途').check();
+    await search.fill('');
+    await dialog.getByRole('combobox').selectOption('1');
+    await expect(dialog.getByLabel('潮声与归途')).toHaveCount(0);
+    await dialog.getByLabel('海风吹起船帆').check();
+    await dialog.getByRole('button', { name: '只看已选' }).click();
+    await expect(dialog.getByRole('checkbox')).toHaveCount(2);
+    await expect(dialog.getByLabel('潮声与归途')).toBeChecked();
+    await dialog.getByRole('button', { name: '完成' }).click();
+    await choose.click();
+    await dialog.getByRole('button', { name: '清空选择' }).click();
+    await page.keyboard.press('Escape');
+    await expect(choose).toBeFocused();
+    await expect(
+      page.getByRole('button', { name: '移除上下文' }).filter({ hasText: '海边来信' }),
+    ).toContainText('已选 2 条批注');
+    await evidence(page, 'book-context');
+    await input(page).fill('问'.repeat(8000));
+    await input(page).press('Control+Enter');
+    await expect(page.getByRole('alert').filter({ hasText: '超过' })).toBeVisible();
+    await input(page).clear();
+    await page.getByText('整理选中批注', { exact: true }).click();
+    expect(sent).toHaveLength(0);
+    await input(page).press('Control+Enter');
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toContain('潮声与归途');
+    expect(sent[0]).toContain('海风吹起船帆');
+    expect(sent[0]).not.toMatch(/秘密正文|私密批注|未选择的原文/);
+    expect(sent[0]).not.toContain(id);
+    await expect(choose).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
+  } finally {
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
+  }
+});
+
+test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async ({ page }) => {
+  await mockAssistantModel(page);
+  await login(page);
+  const sent = await chat(page, []);
+  await section(page, '专辑');
+  await page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true }).click();
+  await page.getByRole('button', { name: '问 AI 助手' }).click();
+  await page.getByText('检查专辑缺漏', { exact: true }).click();
+  await input(page).press('Control+Enter');
+  await expect(page.locator('article.assistant')).toContainText('fake-song');
+  expect(sent[0]).toContain('专辑《合成测试专辑》');
+  await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
+  await section(page, '歌单');
+  await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+  await page.getByRole('button', { name: '问 AI 助手' }).click();
+  await input(page).fill('还没写完');
+  await expect(page.getByText('顺延这份歌单', { exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
+  await expect(input(page)).toHaveValue('还没写完');
+  expect(sent).toHaveLength(1);
+});
+test('草案失权与重试，纯移除不提供试听，切换会话取消在途请求', async ({ page }) => {
+  await mockAssistantModel(page);
+  await login(page);
+  await chat(page, ['retry']);
+  let attempt = 0;
+  await page.route('**/api/v1/agent/drafts/retry', (r) => {
+    attempt++;
+    if (attempt === 1) return r.fulfill({ status: 403, json: { detail: 'permission_required' } });
+    return r.fulfill({
+      json: {
+        id: 'retry',
+        kind: 'playlist',
+        title: '修订歌单',
+        status: 'pending',
+        version: 2,
+        payload: { operation: 'patch', playlist_id: 'evening', remove_track_ids: ['old'] },
+        before: { name: '夜行' },
+        evidence: [],
+      },
+    });
+  });
+  await section(page, '助手');
+  await input(page).fill('清理歌单');
+  await input(page).press('Control+Enter');
+  const card = page.locator('.reply-draft');
+  await expect(card.getByRole('alert')).toContainText('没有访问权限');
+  await card.getByText('重新加载').click();
+  await expect(card).toContainText('+0 首加入 / -1 首移除');
+  await expect(card.getByRole('button', { name: /播放|队尾|试听/ })).toHaveCount(0);
+  await expect(card.getByText('接受更改')).toBeEnabled();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/agent/drafts/retry', async (r) => {
+    await gate;
+    await r.fulfill({ status: 404, json: { detail: 'draft_not_found' } });
+  });
+  await input(page).fill('重新检查');
+  const requested = page.waitForRequest('**/api/v1/agent/drafts/retry');
+  await input(page).press('Control+Enter');
+  const req = await requested;
+  const aborted = page.waitForEvent('requestfailed', (r) => r === req);
+  try {
+    await page.getByRole('button', { name: '新对话', exact: true }).click();
+    await aborted;
+    await expect(card).toHaveCount(0);
+  } finally {
+    release();
+  }
+});
+
+test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨论需确认', async ({ page }, info) => {
+  await login(page);
+  const removeModel = await readingModel(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '前文测试' + Date.now() },
+    })
+  ).json();
+  try {
+    const { id } = await (
+      await page.request.post('/api/v1/books/upload', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '风铃巷.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(
+              '第一章 码头\n海宁坐船到了车站。\n第二章 信件\n刚才海宁解释了不该提前出现的真相。',
+            ),
+          },
+        },
+      })
+    ).json();
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-reader');
+    const panel = reader.getByRole('complementary', { name: '问 AI 助手' });
+    await reader.getByRole('button', { name: '下一章', exact: true }).click();
+    const line = reader.getByRole('article').getByText(/刚才海宁/);
+    await expect(line).toBeVisible();
+    await line.evaluate((node) => {
+      const selection = getSelection()!;
+      const range = document.createRange();
+      range.setStart(node.firstChild!, 2);
+      range.setEnd(node.firstChild!, 4);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await reader.getByRole('button', { name: '问 AI', exact: true }).click();
+    const mode = panel.getByRole('combobox', { name: '讨论范围' });
+    await expect(mode).toHaveValue('safe');
+    await expect(panel).toContainText('截至第 2 章');
+    await expect(panel.getByText('人物关系', { exact: true })).toBeVisible();
+    const shot = async (name: string) => {
+      for (const dark of [false, true]) {
+        if (
+          (await reader.evaluate((node) => node.classList.contains('book-reader-dark'))) !== dark
+        ) {
+          await reader.getByRole('button', { name: '阅读助手' }).click();
+          await reader.getByRole('button', { name: '排版', exact: true }).click();
+          await reader.getByRole('button', { name: '深色纸张' }).click();
+          await reader
+            .getByRole('group', { name: '排版' })
+            .getByRole('button', { name: '关闭' })
+            .click();
+          await reader.getByRole('button', { name: '阅读助手' }).click();
+        }
+        expect(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBeTruthy();
+        await panel.screenshot({
+          path: info.outputPath(name + (dark ? '-dark' : '-light') + '.png'),
+          animations: 'disabled',
+        });
+      }
+    };
+    await shot('reader-guard');
+    await expect(mode.locator('option[value=source]')).toHaveCount(0);
+    await panel.getByText('之前做过什么？', { exact: true }).click();
+    await input(page).press('Control+Enter');
+    const reply = panel.locator('.workspace-message.assistant');
+    await expect(reply).toContainText('海宁坐船到了车站');
+    await expect(reply).not.toContainText('不该提前出现');
+    for (const width of [1360, 960]) {
+      await page.setViewportSize({ width, height: 810 });
+      await shot('reader-evidence-' + width);
+    }
+    await panel.getByRole('button', { name: /\[1\].*第 1 章/ }).click();
+    await expect(reader.getByRole('article')).toContainText('海宁坐船到了车站');
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await expect(mode).toBeVisible();
+    await expect(reply).toHaveCount(0);
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await reader.getByRole('button', { name: '返回刚才的位置' }).click();
+    await expect(line).toBeVisible();
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await input(page).fill('完全没有出现的名字');
+    await input(page).press('Control+Enter');
+    await expect(reply.last()).toContainText('还没找到相符的原文');
+    await input(page).fill('别丢我的草稿');
+    page.once('dialog', (d) => d.dismiss());
+    await mode.selectOption('full');
+    await expect(mode).toHaveValue('safe');
+    page.once('dialog', (d) => d.accept());
+    await mode.selectOption('full');
+    await expect(mode).toHaveValue('full');
+    await expect(reply).toHaveCount(0);
+    await expect(input(page)).toHaveValue('别丢我的草稿');
+    await input(page).fill('');
+    await mode.selectOption('safe');
+    await page.route('**/api/v1/agent/conversations/*/messages', async (route) => {
+      const { reader: scope } = route.request().postDataJSON();
+      expect(scope.card).toBe(true);
+      expect(scope.subject).toBe('海宁');
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), accept: 'application/json' },
+      });
+      const conversation = await response.json();
+      conversation.messages.at(-1).card = {
+        identity: [{ text: '乘船来的旅客', source: 1 }],
+        events: [{ text: '海宁坐船抵达车站。', source: 1 }],
+      };
+      await route.fulfill({ json: conversation });
+    });
+    await line.evaluate((node) => {
+      const range = document.createRange();
+      range.setStart(node.firstChild!, 2);
+      range.setEnd(node.firstChild!, 4);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await reader.getByRole('button', { name: '问 AI', exact: true }).click();
+    await panel.getByText('人物关系', { exact: true }).click();
+    await input(page).press('Control+Enter');
+    await expect(panel.getByText(/乘船来的旅客/)).toBeVisible();
+    await shot('reader-card');
+    await panel
+      .getByRole('button', { name: /\[1\].*第 1 章/ })
+      .first()
+      .click();
+    await expect(reader.getByRole('article')).toContainText('海宁坐船到了车站');
+  } finally {
+    await removeModel();
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
+  }
+});

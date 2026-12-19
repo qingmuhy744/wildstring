@@ -100,6 +100,16 @@ class NativeNavigationTest {
                         compose.runOnIdle { vm.settings.appearance(theme) }
                         compose.onNodeWithTag("discovery-page").performScrollToIndex(0)
                         capture("discovery-$name-$theme.png")
+                        if (name == "phone") {
+                            compose.onNodeWithTag("nav-library").performClick()
+                            val open = compose.onNodeWithTag("music-open-search")
+                            open.assertIsDisplayed().assertContentDescriptionEquals(uiString(R.string.search_music))
+                            capture("music-$theme.png")
+                            open.performClick()
+                            compose.onNodeWithTag("catalog-search").assertIsDisplayed().assertIsFocused()
+                            capture("search-$theme.png")
+                            compose.onNodeWithTag("catalog-search").performImeAction()
+                        }
                     }
                 }
                 compose.runOnIdle { vm.settings.appearance("light") }
@@ -397,6 +407,11 @@ class NativeNavigationTest {
                 capture("reference-phone-discovery-player.png")
                 compose.onNodeWithTag("mini-player-queue").performClick()
                 compose.onNodeWithTag("playback-queue").assertIsDisplayed()
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("queue-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("light") }
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
                 compose.onNodeWithTag("mini-player").assertIsDisplayed()

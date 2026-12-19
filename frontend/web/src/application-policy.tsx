@@ -2,7 +2,7 @@ import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { errorText, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
+import { errorFeedback, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
 
 type Policy = {
   mode: 'manual' | 'automatic';
@@ -13,11 +13,14 @@ type Policy = {
 const labelKeys: Record<string, string> = {
   playlist: 'applicationPolicy.typePlaylist',
   metadata: 'applicationPolicy.typeMetadata',
+  album_metadata: 'albumEditor.fieldDescription',
   metadata_batch: 'applicationPolicy.typeMetadataBatch',
   cover: 'applicationPolicy.typeCover',
   lyrics: 'applicationPolicy.typeLyrics',
   intake: 'applicationPolicy.typeIntake',
   book_curation: 'applicationPolicy.typeBookCuration',
+  book_transcript_review: 'bookStage.review',
+  podcast_transcript_review: 'transcriptReview.title',
 };
 
 export function ApplicationPolicySettings() {
@@ -25,7 +28,7 @@ export function ApplicationPolicySettings() {
   const resource = useWorkspaceResource<Policy>('/agent/application-policy');
   const [form, setForm] = useState<Policy | null>(null);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (resource.value) setForm(resource.value);
@@ -44,7 +47,7 @@ export function ApplicationPolicySettings() {
       setForm(saved);
       setNotice(t('applicationPolicy.savedNotice'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -97,16 +100,18 @@ export function ApplicationPolicySettings() {
             ))}
           </fieldset>
           <p className="muted">{t('applicationPolicy.safetyHint')}</p>
-          <button
-            className="primary"
-            disabled={busy || (form.mode === 'automatic' && !form.kinds.length)}
-            onClick={() => void save()}
-          >
-            {busy ? t('applicationPolicy.saving') : t('applicationPolicy.savePolicy')}
-          </button>
-          <button disabled={busy} onClick={() => void resource.reload()}>
-            {t('applicationPolicy.reloadPolicy')}
-          </button>
+          <div className="workspace-actions">
+            <button
+              className="primary"
+              disabled={busy || (form.mode === 'automatic' && !form.kinds.length)}
+              onClick={() => void save()}
+            >
+              {busy ? t('applicationPolicy.saving') : t('applicationPolicy.savePolicy')}
+            </button>
+            <button disabled={busy} onClick={() => void resource.reload()}>
+              {t('applicationPolicy.reloadPolicy')}
+            </button>
+          </div>
         </>
       ) : (
         <button disabled={resource.loading} onClick={() => void resource.reload()}>

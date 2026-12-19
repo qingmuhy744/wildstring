@@ -36,14 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -58,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,19 +65,23 @@ import kotlin.math.roundToInt
 import com.wildstring.app.data.friendlyError
 import kotlinx.coroutines.CancellationException
 
+private enum class PodcastPage { Cover, Notes, Transcript }
+
 private enum class PodcastTransportIcon { Buffering, Pause, Play }
 
 @Composable
 internal fun PodcastPlayerScreen(
     vm: MusicViewModel, state: MusicState, wide: Boolean, dragEnabled: Boolean,
     onBack: () -> Unit, onDismiss: () -> Unit, onDragOffset: (Float, Boolean) -> Unit,
-    onQueue: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {},
+    onQueue: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}, onCast: (() -> Unit)? = null,
 ) {
     val track = state.current ?: return
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
     val sleep by vm.sleep.state.collectAsStateWithLifecycle()
-    var article by rememberSaveable(track.id) { mutableStateOf(false) }
+    var page by rememberSaveable(track.id) { mutableStateOf(PodcastPage.Cover) }
+    val article = page != PodcastPage.Cover
+    val transcript = page == PodcastPage.Transcript
     var preview by rememberSaveable(track.id) { mutableStateOf(false) }
     var episode by remember(track.id, state.serverSelection) { mutableStateOf<PodcastEpisode?>(null) }
     var loading by remember(track.id) { mutableStateOf(true) }
@@ -102,129 +103,181 @@ internal fun PodcastPlayerScreen(
     val feedback = LocalTactileFeedback.current
     val thresholdTick = { feedback(TactileKind.Tap) }
     val swipeModifier = Modifier.dismissPlayerSwipe(dragEnabled, onDismiss, onDragOffset, thresholdTick)
-    val dismissScroll = rememberPodcastDismissScroll(dragEnabled, onDismiss, onDragOffset, thresholdTick)
+    val dismissScroll = rememberPlayerDismissScroll(dragEnabled, onDismiss, onDragOffset, thresholdTick)
     Box(Modifier.fillMaxSize().testTag("podcast-player").nestedScroll(dismissScroll)) {
         ArtworkBackdrop(vm, track)
         Column(
             Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = if (wide) 24.dp else 20.dp),
+                .padding(horizontal = if (wide) 24.dp else 0.dp),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp)
-                    .testTag("podcast-player-header")
-                    .then(swipeModifier),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Equal-weight slots on both sides centre the pill exactly, whatever their contents.
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
-                        Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
-                    }
+            val favorite: @Composable () -> Unit = {
+                val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
+                val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
+                val favoriteOverrides by vm.podcastFavoriteOverrides.collectAsStateWithLifecycle()
+                val episodeId = track.podcastEpisodeId
+                val loved = episodeId != null && (
+                    favoriteOverrides[episodeId] ?: (episodeId in favoriteIds || episode?.isFavorite == true)
+                )
+                if (episodeId != null) Box(Modifier.testTag("podcast-episode-favorite")) {
+                    FavoriteControl(
+                        loved = loved,
+                        pending = episodeId in pendingFavorites,
+                        click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
+                    )
                 }
-                // Wide screens keep the pill hidden; the left and right weight(1f) slots centre nothing there.
-                if (!wide) Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+            }
+            val tabs: @Composable () -> Unit = {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ) {
                     Row(
                         modifier = Modifier.padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        PodcastModeTab(
+                        if (!wide) PlayerModeTab(
                             selected = !article,
                             label = stringResource(R.string.pod_player_tab_cover),
                             tag = "podcast-cover-tab",
-                            onClick = tactile { article = false },
+                            onClick = tactile { page = PodcastPage.Cover },
                         )
-                        PodcastModeTab(
-                            selected = article,
+                        PlayerModeTab(
+                            selected = !transcript && (article || wide),
                             label = stringResource(R.string.pod_player_tab_article),
                             tag = "podcast-article-tab",
-                            onClick = tactile { article = true },
+                            onClick = tactile { page = PodcastPage.Notes },
                         )
-                    }
-                }
-                // Favourite and sleep timer are one group, pushed to the right.
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
-                    val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
-                    val favoriteOverrides by vm.podcastFavoriteOverrides.collectAsStateWithLifecycle()
-                    val episodeId = track.podcastEpisodeId
-                    val loved = episodeId != null && (
-                        favoriteOverrides[episodeId] ?: (episodeId in favoriteIds || episode?.isFavorite == true)
-                    )
-                    if (episodeId != null) {
-                        FavoriteControl(
-                            loved = loved,
-                            pending = episodeId in pendingFavorites,
-                            click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
-                        )
-                    }
-                    IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
-                        Icon(
-                            Icons.Default.Bedtime,
-                            stringResource(R.string.pod_player_sleep_timer),
-                            tint = if (sleep.deadline != null || sleep.entryId != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        PlayerModeTab(
+                            selected = transcript,
+                            label = stringResource(R.string.pod_player_tab_transcript),
+                            tag = "podcast-transcript-tab",
+                            onClick = tactile { page = PodcastPage.Transcript },
                         )
                     }
                 }
             }
+            val navigation: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
+                        Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
+                    }
+                    if (onCast != null) CastHeaderButton(vm, onCast)
+                }
+            }
+            val timer: @Composable () -> Unit = {
+                IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
+                    Icon(
+                        Icons.Default.Bedtime,
+                        stringResource(R.string.pod_player_sleep_timer),
+                        tint = if (sleep.deadline != null || sleep.entryId != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    )
+                }
+            }
+            if (!wide) Layout(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    .testTag("podcast-player-header").then(swipeModifier),
+                content = {
+                    navigation()
+                    tabs()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Reserve one slot so the centered tabs never move when the heart changes host.
+                        Box(Modifier.size(48.dp)) { if (article) favorite() }
+                        timer()
+                    }
+                },
+            ) { children, constraints ->
+                // Use the safe area before wrapping. Keep the centre fixed when the heart appears.
+                val (start, tabs, end) = children.map { it.measure(constraints.copy(minWidth = 0)) }
+                val width = constraints.maxWidth
+                val room = (width - tabs.width) / 2 - maxOf(start.width, end.width)
+                val stacked = room < 0
+                val inset = if (stacked) 20.dp.roundToPx() else room.coerceAtMost(20.dp.roundToPx())
+                val actionsHeight = maxOf(start.height, end.height)
+                val height = if (stacked) actionsHeight + tabs.height else maxOf(actionsHeight, tabs.height)
+                layout(width, height) {
+                    val rowHeight = if (stacked) actionsHeight else height
+                    start.placeRelative(inset, (rowHeight - start.height) / 2)
+                    end.placeRelative(width - inset - end.width, (rowHeight - end.height) / 2)
+                    tabs.placeRelative((width - tabs.width) / 2, if (stacked) rowHeight else (height - tabs.height) / 2)
+                }
+            }
             val articlePane: @Composable () -> Unit = {
-Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Surface(
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Surface(
                         Modifier
                             .fillMaxHeight()
                             .then(if (wide) Modifier.widthIn(max = 760.dp).fillMaxWidth() else Modifier.fillMaxWidth())
                             .testTag("podcast-article-surface"),
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = .94f),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .verticalScroll(articleScroll, overscrollEffect = null)
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
-                                .testTag("podcast-article"),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                track.title,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                PodcastShowName(
-                                    name = (track.album ?: track.artist).ifBlank { stringResource(R.string.pod_player_fallback_album) },
-                                    onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    tag = "podcast-player-article-show",
-                                )
-                                episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
-                                    Text(
-                                        formatShortPubDate(pub),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                        Column(Modifier.fillMaxSize()) {
+                            if (wide) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).then(swipeModifier),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    tabs()
+                                    episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
+                                        Text(formatShortPubDate(pub), style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
-                            HorizontalDivider()
-                            val description = episode?.description.orEmpty()
-                            if (description.isNotBlank()) PodcastArticleText(description, Modifier.fillMaxWidth(), duration) { vm.seek(it) }
-                            else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
-                            else if (error == null) Text(stringResource(R.string.pod_player_no_article), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            error?.let { message ->
-                                Text(if (episode != null) stringResource(R.string.pod_player_saved_article) else message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton({ reload++ }) { Text(stringResource(R.string.pod_player_reload)) }
+                            if (transcript) {
+                                val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
+                                key(owner, track.id) {
+                                    PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide)
+                                }
+                            } else PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
+                                if (!wide) {
+                                    Text(
+                                        track.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        PodcastShowName(
+                                            name = (track.album ?: track.artist).ifBlank { stringResource(R.string.pod_player_fallback_album) },
+                                            onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            tag = "podcast-player-article-show",
+                                        )
+                                        episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
+                                            Text(
+                                                formatShortPubDate(pub),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                }
+                                val description = episode?.description.orEmpty()
+                                if (description.isNotBlank()) {
+                                    val cast = vm.cast.state.collectAsStateWithLifecycle()
+                                    val local = vm.position.collectAsStateWithLifecycle()
+                                    PodcastArticleText(
+                                        description, body, duration,
+                                        positionMs = { cast.value.activeState?.positionMs ?: local.value },
+                                        onSectionBounds = onSectionBounds,
+                                        onSeek = vm::seek,
+                                    )
+                                } else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
+                                else if (error == null) Text(stringResource(R.string.pod_player_no_article), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                error?.let { message ->
+                                    Text(if (episode != null) stringResource(R.string.pod_player_saved_article) else message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton({ reload++ }) { Text(stringResource(R.string.pod_player_reload)) }
+                                }
                             }
                         }
                     }
@@ -252,54 +305,60 @@ Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(20.dp))
                                 .combinedClickable(
-                                    onClick = tactile { article = true },
+                                    onClick = tactile { page = PodcastPage.Notes },
                                     onLongClick = { preview = true },
                                 ),
                         )
                         Spacer(Modifier.height(18.dp))
-                        Text(
-                            track.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth().testTag("podcast-player-title"),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        val showName = track.album?.takeIf { it.isNotBlank() }
-                        val authorName = track.artist.takeIf { it.isNotBlank() && it != track.album }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            if (showName != null) {
-                                PodcastShowName(
-                                    name = showName,
-                                    onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    tag = "podcast-player-show",
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            }
-                            if (showName != null && authorName != null) {
-                                Text(" · ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (authorName != null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    authorName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            } else if (showName == null) {
-                                Text(
-                                    track.artist,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    track.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.fillMaxWidth().testTag("podcast-player-title"),
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Spacer(Modifier.height(6.dp))
+                                val showName = track.album?.takeIf { it.isNotBlank() }
+                                val authorName = track.artist.takeIf { it.isNotBlank() && it != track.album }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (showName != null) {
+                                        PodcastShowName(
+                                            name = showName,
+                                            onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            tag = "podcast-player-show",
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                    if (showName != null && authorName != null) {
+                                        Text(" · ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (authorName != null) {
+                                        Text(
+                                            authorName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    } else if (showName == null) {
+                                        Text(
+                                            track.artist,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
+                            Box(Modifier.size(48.dp)) { if (wide || !article) favorite() }
                         }
                     }
                 }
@@ -328,30 +387,31 @@ Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     )
                 }
             }
-            val tabSwipeModifier = Modifier.podcastTabSwipe(
+            val tabSwipeModifier = Modifier.playerTabSwipe(
                 enabled = !wide,
-                article = article,
-                onSwitchToArticle = { article = true; feedback(TactileKind.Tap) },
-                onSwitchToCover = { article = false; feedback(TactileKind.Tap) },
+                page = page.ordinal, lastPage = PodcastPage.entries.lastIndex,
+                onSwitch = { page = PodcastPage.entries[it]; feedback(TactileKind.Tap) },
             )
             if (wide) Row(
                 Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                // Wide screens never trade reading space for control size: cover + full controls beside the article.
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) { coverPane() }
-                    PodcastPlayerControls(
-                        vm, state, duration, onQueue, compact = false, motionAllowed = motionAllowed,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
-                    )
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        PlayerColumnHeader(Modifier.testTag("podcast-player-header").then(swipeModifier), navigation) { timer() }
+                        Box(Modifier.weight(1f).widthIn(max = PlayerColumnMaxWidth).fillMaxWidth()) { coverPane() }
+                        PodcastPlayerControls(
+                            vm, state, duration, onQueue, onCast, compact = false, motionAllowed = motionAllowed,
+                            modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
+                        )
+                    }
                 }
                 Box(Modifier.weight(1.25f).fillMaxHeight()) { articlePane() }
             } else {
-                content(Modifier.weight(1f).fillMaxWidth().then(tabSwipeModifier))
+                content(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).then(tabSwipeModifier))
                 PodcastPlayerControls(
-                    vm, state, duration, onQueue, compact = article, motionAllowed = motionAllowed,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp).then(swipeModifier),
+                    vm, state, duration, onQueue, onCast, compact = article, motionAllowed = motionAllowed,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 6.dp).then(swipeModifier),
                 )
             }
         }
@@ -449,16 +509,13 @@ private fun PodcastShowName(
     )
 }
 
-/**
- * Horizontal swipe switches only between Cover and Article (never into AI Notes),
- * while ignoring touches near screen edges so Android's system back gesture stays untouched.
- */
-private fun Modifier.podcastTabSwipe(
+/** Leave edge gestures to Android and move one tab per horizontal swipe. */
+internal fun Modifier.playerTabSwipe(
     enabled: Boolean,
-    article: Boolean,
-    onSwitchToArticle: () -> Unit,
-    onSwitchToCover: () -> Unit,
-): Modifier = if (!enabled) this else pointerInput(article) {
+    page: Int,
+    lastPage: Int,
+    onSwitch: (Int) -> Unit,
+): Modifier = if (!enabled) this else pointerInput(page) {
     val edgeGuardPx = 28.dp.toPx()
     val thresholdPx = 56.dp.toPx()
     var distance = 0f
@@ -470,16 +527,16 @@ private fun Modifier.podcastTabSwipe(
         },
         onHorizontalDrag = { change, amount ->
             if (!active) return@detectHorizontalDragGestures
-            // Only accumulate drags in the valid direction: left on Cover -> Article, right on Article -> Cover.
-            if ((!article && distance + amount <= 0f) || (article && distance + amount >= 0f)) {
+            val next = distance + amount
+            if ((next <= 0f && page < lastPage) || (next >= 0f && page > 0)) {
                 distance += amount
                 change.consume()
             }
         },
         onDragEnd = {
             if (active) {
-                if (!article && distance <= -thresholdPx) onSwitchToArticle()
-                else if (article && distance >= thresholdPx) onSwitchToCover()
+                if (distance <= -thresholdPx) onSwitch(page + 1)
+                else if (distance >= thresholdPx) onSwitch(page - 1)
             }
             active = false
             distance = 0f
@@ -492,30 +549,29 @@ private fun Modifier.podcastTabSwipe(
 }
 
 @Composable
-private fun PodcastModeTab(
+internal fun PlayerModeTab(
     selected: Boolean,
     label: String,
     tag: String,
-    muted: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.surface.copy(alpha = 0.92f) else Color.Transparent
+    val bg = if (selected) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
     val fg = when {
         selected -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Box(
         modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(15.dp))
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
             .background(bg)
             .clickable(onClick = onClick)
             .semantics {
                 role = Role.Tab
                 this.selected = selected
             }
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-            .testTag(tag),
+            .testTag(tag)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -528,49 +584,51 @@ private fun PodcastModeTab(
     }
 }
 
-/** Let the article scroll first; only a downward pull past its top moves the player. */
 @Composable
-private fun rememberPodcastDismissScroll(
-    enabled: Boolean, onDismiss: () -> Unit, onDragOffset: (Float, Boolean) -> Unit,
-    onThresholdCrossed: () -> Unit,
-): NestedScrollConnection {
-    val threshold = with(LocalDensity.current) { 52.dp.toPx() }
-    val flingDistance = with(LocalDensity.current) { 16.dp.toPx() }
-    val flingVelocity = with(LocalDensity.current) { PlayerFlingVelocity.toPx() }
-    val dismiss by rememberUpdatedState(onDismiss)
-    val dragOffset by rememberUpdatedState(onDragOffset)
-    val thresholdCrossed by rememberUpdatedState(onThresholdCrossed)
-    return remember(enabled, threshold, flingDistance, flingVelocity) {
-        object : NestedScrollConnection {
-            private var distance = 0f
-            private var crossed = false
-
-            private fun drag(amount: Float): Offset {
-                val previous = distance
-                distance = (distance + amount).coerceAtLeast(0f)
-                dragOffset(distance, distance > 0f)
-                if (distance >= threshold && !crossed) {
-                    crossed = true
-                    thresholdCrossed()
-                }
-                return Offset(0f, distance - previous)
+private fun PodcastSeekSection(
+    vm: MusicViewModel,
+    duration: Long,
+    remotePosition: Long?,
+    casting: Boolean,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val buffered by vm.buffered.collectAsStateWithLifecycle()
+    val position = remotePosition ?: localPosition
+    val feedback = LocalTactileFeedback.current
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    PlaybackSlider(
+        value = scrub ?: position.coerceAtMost(duration).toFloat(),
+        bufferedValue = if (casting) 0f else buffered.toFloat(),
+        onValueChange = { scrub = it },
+        onValueChangeFinished = {
+            scrub?.let {
+                feedback(TactileKind.Tap)
+                vm.seek(it.toLong())
             }
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-                if (enabled && source == NestedScrollSource.UserInput && distance > 0f) drag(available.y) else Offset.Zero
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-                if (enabled && source == NestedScrollSource.UserInput && available.y > 0f) drag(available.y) else Offset.Zero
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val active = distance > 0f
-                val shouldDismiss = distance >= threshold || (distance >= flingDistance && available.y >= flingVelocity)
-                distance = 0f
-                crossed = false
-                if (shouldDismiss) dismiss() else if (active) dragOffset(0f, false)
-                return if (active) Velocity(0f, available.y) else Velocity.Zero
-            }
-        }
+            scrub = null
+        },
+        valueRange = 0f..duration.coerceAtLeast(0).toFloat(),
+        enabled = duration > 0,
+    )
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            formatPodcastTime(scrub?.toLong() ?: position),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+        )
+        actions()
+        Text(
+            formatPodcastTime(duration),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+        )
     }
 }
 
@@ -580,23 +638,25 @@ private fun PodcastPlayerControls(
     state: MusicState,
     duration: Long,
     onQueue: () -> Unit,
+    onCast: (() -> Unit)?,
     compact: Boolean,
     motionAllowed: Boolean,
     modifier: Modifier,
 ) {
-    val position by vm.position.collectAsStateWithLifecycle()
-    val buffered by vm.buffered.collectAsStateWithLifecycle()
+    val cast by vm.cast.state.collectAsStateWithLifecycle()
+    fun position() = vm.cast.state.value.activeState?.positionMs ?: vm.position.value
     val progressConflict by vm.podcastProgress.conflict.collectAsStateWithLifecycle()
     val progressMessage by vm.podcastProgress.message.collectAsStateWithLifecycle()
     // The inline line repeats the page notice, so opening the player takes it off the page behind.
     LaunchedEffect(progressMessage) { if (progressMessage != null) vm.podcastProgress.clearPageNotice() }
-    val feedback = LocalTactileFeedback.current
-    var scrub by remember { mutableStateOf<Float?>(null) }
-    var speedMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    fun speedLabel(rate: Float) = rate.toString().removeSuffix(".0") + "×"
+    var speedMenu by remember(cast.isCasting) { mutableStateOf(false) }
     var speed by remember(vm.controller) { mutableFloatStateOf(vm.controller?.playbackParameters?.speed ?: 1f) }
-    val playActionLabel = stringResource(if (state.playing || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
+    val playActionLabel = stringResource(if (state.playing || (cast.isCasting && state.buffering) || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
+    val buffering = state.buffering || cast.waitingForDirectStart
     val playbackStateLabel = stringResource(when {
-        state.buffering -> R.string.playback_buffering
+        buffering -> R.string.playback_buffering
         state.playing -> R.string.playback_playing
         else -> R.string.playback_paused
     })
@@ -619,17 +679,31 @@ private fun PodcastPlayerControls(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.podcast_gain_title)) },
                     trailingIcon = { Text(gainText, fontFamily = FontFamily.Monospace) },
+                    modifier = Modifier.alpha(if (cast.isCasting) 0.68f else 1f),
                     enabled = podcastId != null,
-                    onClick = tactile { moreMenu = false; gainDialog = true },
+                    onClick = tactile {
+                        moreMenu = false
+                        if (cast.isCasting) android.widget.Toast.makeText(context, R.string.cast_podcast_gain, android.widget.Toast.LENGTH_SHORT).show()
+                        else gainDialog = true
+                    },
                 )
                 if (compact) {
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.podcast_previous_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(-1) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.podcast_next_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(1) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.pod_player_queue_label)) }, onClick = tactile { moreMenu = false; onQueue() })
-                    listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                    if (cast.isCasting) {
                         DropdownMenuItem(
-                            text = { Text("${rate}×", color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
+                            modifier = Modifier.alpha(0.68f),
+                            text = { Text("1×") },
+                            onClick = tactile {
+                                moreMenu = false
+                                android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    } else listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                        DropdownMenuItem(
+                            text = { Text(speedLabel(rate), color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
                             onClick = tactile { vm.controller?.setPlaybackSpeed(rate); speed = rate; moreMenu = false },
                         )
                     }
@@ -653,7 +727,7 @@ private fun PodcastPlayerControls(
                     steps = 11,
                     modifier = Modifier.testTag("podcast-gain-slider").semantics { contentDescription = gainLabel; stateDescription = gainText },
                 )
-                Text(stringResource(R.string.podcast_gain_distortion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (gainDb > 0) Text(stringResource(R.string.podcast_gain_distortion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(tactile { gainDialog = false }) { Text(stringResource(R.string.done)) } },
@@ -668,31 +742,7 @@ private fun PodcastPlayerControls(
     val moreShown by animateFloatAsState(if (compact) 1f else 0f, fade, label = "podcast-more-control")
     run {
         Column(modifier.fillMaxWidth().testTag(if (compact) "podcast-controls-compact" else "podcast-controls-full")) {
-            PlaybackSlider(
-                value = scrub ?: position.coerceAtMost(duration).toFloat(),
-                bufferedValue = buffered.toFloat(),
-                onValueChange = { scrub = it },
-                onValueChangeFinished = {
-                    scrub?.let {
-                        feedback(TactileKind.Tap)
-                        vm.seek(it.toLong())
-                    }
-                    scrub = null
-                },
-                valueRange = 0f..duration.coerceAtLeast(0).toFloat(),
-                enabled = duration > 0,
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    formatPodcastTime(scrub?.toLong() ?: position),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
+            PodcastSeekSection(vm, duration, cast.activeState?.positionMs, cast.isCasting) {
                 // Size both axes with the same curve as everything else in the control area: the
                 // 48dp "more" button would otherwise keep this row tall until the exit finishes
                 // and then drop it in one frame, taking the reading surface with it.
@@ -706,25 +756,30 @@ private fun PodcastPlayerControls(
                 ) {
                     Box {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = tactile { speedMenu = true }),
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button, onClick = tactile {
+                                    if (cast.isCasting) android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
+                                    else speedMenu = true
+                                })
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("podcast-speed"),
                         ) {
                             Text(
-                                text = "${speed}×",
+                                text = speedLabel(if (cast.isCasting) 1f else speed),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (speed != 1f) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                color = if (!cast.isCasting && speed != 1f) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.wrapContentSize().padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
                         DropdownMenu(speedMenu, { speedMenu = false }) {
                             listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 DropdownMenuItem(
-                                    text = { Text("${rate}×") },
+                                    text = { Text(speedLabel(rate)) },
                                     onClick = tactile {
                                         vm.controller?.setPlaybackSpeed(rate)
                                         speed = rate
@@ -734,40 +789,11 @@ private fun PodcastPlayerControls(
                             }
                         }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = tactile(onQueue)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.QueueMusic,
-                                contentDescription = stringResource(R.string.pod_player_queue_desc),
-                                modifier = Modifier.size(15.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.pod_player_queue_label),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
+                    IconButton(tactile(onQueue), Modifier.size(48.dp).testTag("podcast-next-queue")) {
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.pod_player_queue_label))
                     }
                     moreButton()
                 } }
-                Text(
-                    formatPodcastTime(duration),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
             }
             PresenceRow(Modifier.fillMaxWidth().padding(top = rowGap)) {
                 // Items that come and go carry a 0..1 presence on the shared 240ms curve, and the row
@@ -780,12 +806,14 @@ private fun PodcastPlayerControls(
                 }
                 PlaybackSkipButton(
                     rewind = true,
-                    onClick = tactile { vm.seek((position - 15_000).coerceAtLeast(0)) },
+                    onClick = tactile { vm.seek((position() - 15_000).coerceAtLeast(0)) },
                     modifier = Modifier.testTag("podcast-rewind"),
                     arrowSize = skipArrow,
                 )
                 FilledIconButton(
                     onClick = tactile(vm::toggle),
+                    enabled = !cast.waitingForDirectStart,
+                    colors = playbackButtonColors(),
                     modifier = Modifier.size(playButton).testTag("podcast-play-pause")
                         .semantics {
                             contentDescription = playActionLabel
@@ -794,7 +822,7 @@ private fun PodcastPlayerControls(
                     shape = CircleShape,
                 ) {
                     val iconState = when {
-                        state.buffering -> PodcastTransportIcon.Buffering
+                        buffering -> PodcastTransportIcon.Buffering
                         state.playing -> PodcastTransportIcon.Pause
                         else -> PodcastTransportIcon.Play
                     }
@@ -829,7 +857,7 @@ private fun PodcastPlayerControls(
                 }
                 PlaybackSkipButton(
                     rewind = false,
-                    onClick = tactile { vm.seek((position + 30_000).let { if (duration > 0) it.coerceAtMost(duration) else it }) },
+                    onClick = tactile { vm.seek((position() + 30_000).let { if (duration > 0) it.coerceAtMost(duration) else it }) },
                     modifier = Modifier.testTag("podcast-forward"),
                     arrowSize = skipArrow,
                 )
@@ -841,6 +869,11 @@ private fun PodcastPlayerControls(
                 if (moreShown > 0f) Box(Modifier.presence(moreShown)) { moreButton() }
             }
             Column(Modifier.fillMaxWidth()) {
+            if (cast.isCasting && onCast != null) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CastDevicePill(cast, "podcast-cast-status", onCast)
+                }
+            }
             if (progressConflict || progressMessage != null) {
                 Surface(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("podcast-progress-notice"), shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant) {

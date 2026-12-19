@@ -1,10 +1,10 @@
-状态：草案
+状态：已确认
 
 # 播客人物识别、声纹归档与异地逐字稿转写方案
 
-实现边界：下文 API、表结构和直连音频策略均为提案，不是现有能力（当前 Android 音频路由见 [0.8.12 说明](../releases/v0.8.12.md)）。音频转写与声纹原型已在本地 `MOSS-Transcribe-Diarize/runs/podcast-pipeline/` 完成《声东击西》#406、#407 实测验证。
+已实现单集与批量转写、人工审校和跨集人物确认。Web 和 Android 可读取服务端稿件并跟读。Web 支持按组试听、修正身份、主动登记声音样本和跨集回填。协议与授权见[任务契约](../../contracts/compute.md)、[声音确认](../../contracts/podcast-people.md)和[审校草案](../../contracts/agent-platform.md)。服务端与独立节点同步更新，沿用协议 V1。
 
----
+下文保留部署背景、原型记录和后续设想。尚待评估的能力包括跨年份与未知人物的识别质量、Show Notes 提取、词表建议、新集自动转写规则和人物检索。自动归名和自动改词不在当前实施范围。
 
 ## 1. 背景与核心约束
 
@@ -130,21 +130,9 @@ Worker 接收音频与 `hotwords` 后，在本地依次执行：
    - **簇质心向量（`cluster_embeddings`）**：对每个 `(chunk_index, local_speaker)` 筛选时长 `>= 0.7s` 的最长前 12 个片段，按时长加权平均并 L2 归一化，得到 192 维向量。
    - **Cue 单句种子向量（`cue_seeds`）**：用正则扫描转写文本中的自我介绍（`我是X`、`我叫X`）与他介（`这位是X` → 60 秒内下一位不同说话人），**仅截取触发线索的那一句音频**提取独立的 192 维声纹向量，防止局部簇混入他人声音污染种子。
 
-### 3.3 第三步：NAS 端声纹归档、同音字回正与后处理
-NAS 收到 Worker 回传的 JSON 后，在毫秒级内完成拼装：
-1. **跨期已知人物声纹匹配（`registry`）**：
-   - 将每个簇的 192 维向量与 NAS `podcast_people` 表中已保存的声纹向量计算余弦点积（`np.dot`）。
-   - 若某主播/常驻嘉宾（如徐涛）在往期已注册声纹，且余弦得分 `>= 0.75`，直接命中绑定。
-2. **新人物 Cue 播种与「Show Notes 同音字回正」**：
-   - 对 Worker 提取出的 `cue_seeds`（如 ASR 文本写为 `"吴承汉"`、`"雅贤"`），与第一步从 Show Notes 提取的官方人物名单（`["徐涛", "吴承瀚", "雅娴"]`）进行**拼音/编辑距离比对**；
-   - 拼音一致或高相似时，自动将姓名修正为 Show Notes 的标准汉字写法（`"吴承瀚"`、`"雅娴"`），并用该种子向量按余弦 `>= 0.60` 传播至全集其余切片。
-   - 低于 `0.60` 的簇标记为 `unknown`（未知说话人），保留其 `chunk:Sxx` 标识供前端一键认领。
-3. **确定性词表替换 + 可选云端 API 最小编辑（`edits`）**：
-   - 先执行确定性 `glossary` 替换、被修正人名的全文替换，以及确定性口吃去重（如连续叠词 `趁着趁着→趁着`、`在在→在`）。
-   - 若开启「云端 API 语义精校」，分批调用 NAS 配置的 API 大模型，仅允许返回 `{id, edits: [{old, new}]}` 最小替换对，并保留安全护栏（受保护词表禁止改写、禁止句末续写、禁止删除连词/否定词、数字必须一致）。
-   - 生成的修改记录保存 `before / after / stage`（`glossary` 或 `llm`），被拦截的修改存入 `rejected_edits` 供核对页查看。
+### 3.3 服务端人物与审校
 
----
+单集本地线索采用相同模型、维度及不同人名前两名的分差筛选。跨集归名只提供有证据的候选，管理者试听后选定。自我介绍、节目信息和词表可供人工核对，不能独立授权入库或覆盖原文。后续研究按同一节目、跨节目及无注册样本三类评估误认、漏认和覆盖率。
 
 ## 4. 跨平台 Worker 适配方案（Ubuntu / Windows / macOS）
 
@@ -172,76 +160,15 @@ NAS 收到 Worker 回传的 JSON 后，在毫秒级内完成拼装：
 
 ---
 
-## 5. 数据库表结构与 API 契约设计（NAS 服务端）
+## 5. 后续接口设想
 
-### 5.1 新增数据库表（SQLite）
-
-#### 1. `podcast_people`（跨节目播客人物与声纹库）
-| 字段 | 类型 | 说明 |
-| :--- | :--- | :--- |
-| `id` | `TEXT PRIMARY KEY` | 人物唯一 ID |
-| `name` | `TEXT NOT NULL` | 标准展示名（如 `徐涛`、`吴承瀚`） |
-| `aliases_json` | `TEXT NOT NULL DEFAULT '[]'` | 别名/英文名/常见 ASR 同音错字（如 `["吴承汉"]`） |
-| `bio` | `TEXT NOT NULL DEFAULT ''` | 人物简介 |
-| `avatar_url` | `TEXT NOT NULL DEFAULT ''` | 头像地址（可选） |
-| `voiceprint_json` | `TEXT` | 192 维 L2 归一化 ECAPA 声纹质心向量 JSON |
-| `voiceprint_samples` | `INTEGER NOT NULL DEFAULT 0` | 已累积声纹样本数（支持跨期滑动平均更新） |
-| `source` | `TEXT NOT NULL DEFAULT 'ai'` | `rss` / `ai` / `manual`（人工确认后重跑不覆盖） |
-| `version` | `INTEGER NOT NULL DEFAULT 1` | 乐观锁版本号 |
-| `created_at` / `updated_at` | `TEXT NOT NULL` | ISO 时间戳 |
-
-#### 2. `podcast_episode_people`（单集出场人物关联）
-| 字段 | 类型 | 说明 |
-| :--- | :--- | :--- |
-| `episode_id` | `TEXT NOT NULL` | 关联 `podcast_episodes.id` |
-| `person_id` | `TEXT NOT NULL` | 关联 `podcast_people.id` |
-| `role` | `TEXT NOT NULL` | `host`（主播）/ `cohost`（常驻）/ `guest`（嘉宾）/ `mentioned`（提及） |
-| `segment_count` | `INTEGER NOT NULL DEFAULT 0` | 发言段数（仅文本识别时为 0） |
-| `talk_duration_sec` | `REAL NOT NULL DEFAULT 0` | 发言总时长（秒） |
-| `confidence` | `REAL NOT NULL DEFAULT 1.0` | 匹配得分（声纹余弦值或规则置信度） |
-| `source` | `TEXT NOT NULL` | `rss` / `show_notes` / `cue` / `voiceprint` / `manual` |
-
-#### 3. `podcast_episode_insights`（单集内容导读、词表与逐字稿元数据）
-| 字段 | 类型 | 说明 |
-| :--- | :--- | :--- |
-| `episode_id` | `TEXT PRIMARY KEY` | 关联 `podcast_episodes.id` |
-| `summary` | `TEXT NOT NULL DEFAULT ''` | 单集核心看点摘要 |
-| `topics_json` | `TEXT NOT NULL DEFAULT '[]'` | 话题标签列表 |
-| `chapters_json` | `TEXT NOT NULL DEFAULT '[]'` | 章节时间轴 `[{start_sec, title, summary, source}]` |
-| `glossary_json` | `TEXT NOT NULL DEFAULT '{}'` | 本期专名词表与热词 |
-| `mentioned_tracks_json` | `TEXT NOT NULL DEFAULT '[]'` | 提及的本服真实音乐 `track_id` 及时间点 |
-| `transcript_status` | `TEXT NOT NULL DEFAULT 'none'` | `none` / `queued` / `running` / `completed` / `failed` |
-| `transcript_path` | `TEXT` | 托管目录下结构化逐字稿 JSON 文件路径（含分段、修改记录、未分配簇声纹） |
-| `updated_at` | `TEXT NOT NULL` | 更新时间 |
-
-#### 4. `podcast_transcription_jobs`（异地 Worker 转写任务表）
-| 字段 | 类型 | 说明 |
-| :--- | :--- | :--- |
-| `id` | `TEXT PRIMARY KEY` | 任务 ID |
-| `episode_id` | `TEXT NOT NULL UNIQUE` | 目标单集 ID |
-| `status` | `TEXT NOT NULL` | `queued` / `running` / `completed` / `failed` / `cancelled` |
-| `worker_name` | `TEXT` | 认领任务的节点名（如 `company-pc`、`macbook-m1pro`） |
-| `progress_chunk` | `INTEGER DEFAULT 0` | 当前已完成切片数 |
-| `total_chunks` | `INTEGER DEFAULT 0` | 总切片数 |
-| `error_detail` | `TEXT` | 失败原因 |
-| `lease_expires_at` | `TEXT` | 租约过期时间（Worker 断线超时后自动回到 `queued`） |
-| `created_at` / `updated_at` | `TEXT NOT NULL` | 时间戳 |
-
-### 5.2 核心 API 契约
-
-1. **Worker 专用接口（使用独立受限的 Worker Token 鉴权，不复用浏览器会话）**：
-   - `POST /api/v1/podcasts/transcription-jobs/claim`：认领一个 `queued` 任务，返回 `episode_id`、`source_audio_url`（公网 CDN）、`nas_audio_url`（NAS 兜底下载流）、`hotwords` 与建议切片参数。
-   - `POST /api/v1/podcasts/transcription-jobs/{job_id}/progress`：续期租约并上报 `{chunk, total_chunks, elapsed_sec}`。
-   - `POST /api/v1/podcasts/transcription-jobs/{job_id}/complete`：上传 `{segments, cluster_embeddings, cue_seeds, metrics}`，触发 NAS 端声纹匹配、词表替换与入库。
-2. **客户端消费与核对接口（遵守 `podcast_access.py` 个人可见性隔离）**：
-   - `GET /api/v1/podcasts/episodes/{episode_id}/insights`：获取单集人物、章节、摘要、逐字稿及校对差异。
-   - `POST /api/v1/podcasts/episodes/{episode_id}/transcribe`：将该单集加入转写队列。
-   - `PUT /api/v1/podcasts/episodes/{episode_id}/speaker-clusters`：将某未知说话人簇（如 `3:S02`）手动绑定到某人物，并可选将其向量并入 `podcast_people` 声纹库。
-   - `GET /api/v1/podcasts/people` & `GET /api/v1/podcasts/people/{person_id}`：浏览人物列表及某位主播/嘉宾跨节目参与的所有单集（「串台追踪」）。
-
----
+已落地的接口和数据库结构以[任务契约](../../contracts/compute.md)和[人物契约](../../contracts/podcast-people.md)为准。后续再评估单集导读、词表和人物检索的存储与授权。新增 MCP 工具前单独进行准入评审。
 
 ## 6. 客户端与 AI 助手体验设计（吸收 `demo-407.html` 原型）
+
+已实施范围为 Web 与 Android 播放页的「简介 / 逐字稿」入口。Android 窄屏另有封面标签，宽屏保留封面与阅读并排。逐字稿页提供去重后的 RSS 时间轴和本地打开 MOSS 文件的入口。时间列、说话人、原文、当前句高亮与跟读使用服务端逐字稿或本机选择的分段数据，详见[单集播放契约](../../contracts/podcast-progress.md)。跨集人物归档、识别与内容理解仍属后续范围。
+
+接入单集转写接口后，逐字稿按时间排序，每段显示起止时间、说话人和原文。无法确认姓名时使用本集内稳定的「说话人 1」等名称。跟随播放高亮，手动滚动后暂停跟随并提供「回到当前」操作。点按段落跳到起点，投放设备不支持定位时保留阅读并停用跳转。分别显示未生成、排队、处理中、加载失败及权限不足，仅在具备权限和转写能力时显示生成或重试操作。生成过程中仍可阅读简介。
 
 1. **单集详情页增强（Web / Android / iOS / macOS）**：
    - **出场人物栏**：展示 `主播 · 徐涛`、`嘉宾 · 吴承瀚` 等胶囊，附带发言占比；点击人物胶囊可筛选只看 TA 的发言，或进入该人物的跨节目档案页。
@@ -251,20 +178,11 @@ NAS 收到 Worker 回传的 JSON 后，在毫秒级内完成拼装：
      - 支持关键词搜索、按说话人过滤 Chips、`词表 / AI校对` 徽章展示及「显示校对前原文」开关；
      - 网页端提供轻量复核入口：对 `未知` 说话人点一下即可指定名字并注册声纹；对拦截的可疑修改可一键采纳或退回。
 2. **AI 助手与 MCP 工具联动**：
-   - 新增受控工具 `search_podcast_by_person_or_topic`、`get_podcast_episode_transcript`：
+   - 按人物与主题检索属于后续设计。按集分页审校使用已落地的 `get_podcast_transcript`。
    - 支持自然语言指令，例如：*“找一下吴承瀚做客的那期播客”*、*“把《声东击西》第 407 期里聊到脑机接口的那几段找出来”*。
 
 ---
 
-## 7. 分阶段落地路线图
+## 7. 后续顺序
 
-- **阶段一：数据底座与已有实验成果直接上屏（最小闭环）**
-  - 新增 `podcast_people`、`podcast_episode_people`、`podcast_episode_insights` 表与查询 API；
-  - 支持直接导入你在 `MOSS-Transcribe-Diarize/runs/podcast-pipeline/` 已经跑好的 #406、#407 产物；
-  - 在 Web 单集详情页上线「人物胶囊 + 按说话人筛选 + 逐句跟随跳转 + 原文/校对对比」。
-- **阶段二：Show Notes 第一轨自动提取 + 跨节目人物串台页**
-  - 接入 RSS 入库/刷新时的 Show Notes 规则与云端 API 提取，自动生成单集人物、章节与 `glossary` 词表；
-  - 上线「播客人物」聚合页与声纹手动认领/合并功能。
-- **阶段三：三端通用 `mtd-worker` 与异地队列打通**
-  - 完成 `MOSS-Transcribe-Diarize` 的 `mps`（M1 Pro）与 Windows 兼容改造，封装 `mtd-worker`；
-  - 打通「上海电脑从公网 CDN 拉音频（NAS 收藏兜底）→ 本地跑 MOSS+ECAPA → 回传无锡 NAS 自动命名入库」全流程。
+先用独立标注样本评估跨集识别。再评估 Show Notes 词表辅助审校、按人检索和新集自动转写。节点的观测与调优见[独立草案](worker-load-and-tuning.md)。

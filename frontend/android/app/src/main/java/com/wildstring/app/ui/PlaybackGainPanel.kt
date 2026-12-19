@@ -32,7 +32,6 @@ import kotlinx.coroutines.launch
     LaunchedEffect(scanning, track.id) { while (record?.getAsJsonObject("analysis")?.text("status") in listOf("queued", "running")) { delay(2000); load(false); vm.settings.gainChanged() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(track.title, style = MaterialTheme.typography.titleLarge)
-        Text(stringResource(R.string.gain_panel_description))
         ResearchChoice(stringResource(R.string.gain_panel_mode_title), mode, listOf("off" to stringResource(R.string.gain_panel_mode_off), "track" to stringResource(R.string.gain_panel_mode_track), "album" to stringResource(R.string.gain_panel_mode_album)), enabled = record != null && !action.busy) { selected ->
             if (selected != mode) scope.launch { action.run {
                 val settings = record!!.getAsJsonObject("settings").deepCopy().apply { addProperty("mode", selected) }
@@ -43,12 +42,9 @@ import kotlinx.coroutines.launch
                 load(false)
             } }
         }
-        Text(stringResource(R.string.gain_panel_auto_save_hint), style = MaterialTheme.typography.bodySmall)
         ActionStatus(action)
-        Text(stringResource(R.string.gain_panel_fallback_hint), style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(preamp, { preamp = it }, label = { Text(stringResource(R.string.gain_panel_preamp_label)) }, singleLine = true, enabled = record != null && !action.busy)
         Row { Text(stringResource(R.string.gain_panel_prevent_clipping), Modifier.weight(1f)); Switch(prevent, { prevent = it }, enabled = record != null && !action.busy) }
-        Text(stringResource(R.string.gain_panel_prevent_clipping_hint), style = MaterialTheme.typography.bodySmall)
         TextButton({ scope.launch { action.run {
             val settings = record!!.getAsJsonObject("settings")
             vm.repository.feature("playback/gain-settings", "PUT", jsonBody("version" to settings.number("version"), "mode" to mode, "preamp_db" to preamp.toDouble(), "prevent_clipping" to prevent))
@@ -58,7 +54,13 @@ import kotlinx.coroutines.launch
             val value = if (target == "album") albumGain else trackGain
             val label = if (target == "album") stringResource(R.string.gain_panel_album_gain_label) else stringResource(R.string.gain_panel_track_gain_label)
             val available = record != null && (target == "track" || record!!.text("album_id").isNotEmpty())
-            OutlinedTextField(value, { if (target == "album") albumGain = it else trackGain = it }, label = { Text(label) }, enabled = available && !action.busy, singleLine = true)
+            val fallback = target == "album" && mode == "album" && record != null &&
+                record?.objectOrNull("tags")?.get("album_gain")?.isJsonPrimitive != true
+            OutlinedTextField(
+                value, { if (target == "album") albumGain = it else trackGain = it },
+                label = { Text(label) }, enabled = available && !action.busy, singleLine = true,
+                supportingText = if (fallback) ({ Text(stringResource(R.string.gain_panel_fallback_hint)) }) else null,
+            )
             Row {
                 TextButton({ scope.launch { action.run {
                     vm.repository.feature("tracks/${track.id}/playback-gain", "PUT", jsonBody("scope" to target, "version" to record!!.getAsJsonObject(target).number("version"), "gain_db" to value.toDouble()))

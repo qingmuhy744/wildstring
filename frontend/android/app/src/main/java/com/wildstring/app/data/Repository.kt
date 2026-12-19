@@ -1,6 +1,8 @@
 package com.wildstring.app.data
 
 import android.content.Context
+import android.icu.lang.UCharacter
+import android.icu.text.Normalizer2
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.wildstring.app.AppLanguage
@@ -33,10 +35,17 @@ const val DISCOVERY_CACHE_TTL = 3600_000L
 data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.repo_tab_discover),
     val query: String = "", val offset: Int = 0, val collection: String? = null, val collectionId: String? = null,
     val playlist: Playlist? = null, val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val order: String = "asc",
-    val libraryId: String = "all") {
+    val libraryId: String = "all", val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null, val artistLibraryId: String? = null) {
     val indexed: Boolean get() = kind in listOf("tracks", "albums", "artists") && sort in listOf("title", "name") && order == "asc" &&
         collection != "playlists" && collection != "albums" && albumFilter == null
-    val key: String get() = Gson().toJson(listOf(tab, kind, query, offset, collection, collectionId, role, sort, albumFilter, order, libraryId))
+    val key: String get() {
+        val base = listOf(tab, kind, query, offset, collection, collectionId, role, sort, albumFilter, order, libraryId)
+        val filters = listOf(tagFilter, genreFilter, labelFilter)
+        val scoped = if (artistLibraryId == null) base else base + artistLibraryId
+        return Gson().toJson(if (filters.all { it.isNullOrBlank() }) scoped else scoped + filters)
+    }
+
+    fun withoutMetadataFilters() = copy(tagFilter = null, genreFilter = null, labelFilter = null)
 }
 data class CatalogPage(val tracks: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(), val playlists: List<Playlist> = emptyList(), val total: Int = 0, val discs: List<DiscSummary>? = null,
@@ -58,12 +67,18 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     private val bookPrefs = context.getSharedPreferences("bookshelf-prefs", Context.MODE_PRIVATE)
     internal val bookProgressSaved = kotlinx.coroutines.flow.MutableSharedFlow<SavedBookProgress>(extraBufferCapacity = 1)
     val bookSyncConflict = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    // The book service and the cast controller hand off the same listening session, including its 409 lock.
+    private var listeningSession: Pair<String, BookSync>? = null
+    internal fun listeningSync(token: String, create: () -> BookSync): BookSync {
+        listeningSession?.takeIf { it.first == token }?.let { return it.second }
+        return create().also { listeningSession = token to it }
+    }
     fun bookDeviceId(): String = bookPrefs.getString("device_id", null)
         ?: java.util.UUID.randomUUID().toString().also { bookPrefs.edit().putString("device_id", it).apply() }
     suspend fun clearBookshelfStorage() {
         withContext(Dispatchers.IO) {
             database.books().clearEverything()
-            java.io.File(context.filesDir, "book_cache").deleteRecursively()
+            java.io.File(context.filesDir, "book_cache").deleteCacheTree()
         }
         bookSyncConflict.value = null
     }
@@ -76,7 +91,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     @Volatile private var libraryAccessFingerprint = ""
     @Volatile private var fingerprintOwner: String? = null
     private fun libraryInterceptor(owner: String, selection: String) = okhttp3.Interceptor { chain ->
-        val response = chain.proceed(chain.request().newBuilder().header("X-Wildstring-Library", selection).build())
+        val request = chain.request()
+        val response = chain.proceed(if (request.header("X-Wildstring-Library") == null) {
+            request.newBuilder().header("X-Wildstring-Library", selection).build()
+        } else request)
         if (owner == session.cacheScope()) response.header("X-Wildstring-Library-Access")?.let { fingerprint ->
             synchronized(this) {
                 if (fingerprintOwner == owner && libraryAccessFingerprint.isNotEmpty() && libraryAccessFingerprint != fingerprint) accessChanges.tryEmit(Unit)
@@ -163,6 +181,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     fun podcastDirectoryArtwork(item: PodcastDirectoryResult): String? = item.catalogPodcastId?.let { podcastArtwork(it) }
         ?: item.artworkKey?.let { url("api", "v1", "podcasts", "directory-cover", it) }
+    fun bookArtwork(id: String): String? = session.endpoint?.let { url(it, "api", "v1", "books", id, "cover") }
     fun podcastArtwork(id: String): String = url("api", "v1", "podcasts", id, "cover")
     fun cover(id: String, endpoint: HttpUrl = requireEndpoint()): String = knownTracks[id]?.podcast?.let {
         url(endpoint, "api", "v1", "podcasts", it.podcastId, "cover")
@@ -265,23 +284,48 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     suspend fun cachedPodcastDetail(id: String): PodcastDetail? = saved("podcast:$id", PodcastDetail::class.java)
     suspend fun cachedPodcastEpisode(id: String): PodcastEpisode? = saved("podcast-episode:$id", PodcastEpisode::class.java)
+    suspend fun albumDetail(id: String): Album = api().albumDetail(url("api", "v1", "albums", id))
+
+    suspend fun saveAlbumDescription(album: Album, description: String): Album {
+        val result = api().objectPut(url("api", "v1", "manage", "metadata", "albums"), jsonBody(
+            "album_id" to album.id,
+            "album_description" to description,
+            "album_metadata_version" to album.metadataVersion,
+        ))
+        return albumDetail(result.text("album_id").ifBlank { album.id })
+    }
+
     /** Daily picks depend on the selected library, so each library keeps its own cached batch. */
     suspend fun daily(refresh: Boolean = false): DailyRecommendations {
         val owner = session.cacheScope(); requireProfile(owner)
         val library = selectedLibraryId
-        val key = "recommendations:daily:$library"
+        val key = "catalog:recommendations:daily:$library"
+        val revision = cache.catalogRevision
         return agentApi().run { if (refresh) refreshDaily() else daily() }.also { daily ->
             requireProfile(owner)
             if (selectedLibraryId != library) throw CancellationException(AppLanguage.string(R.string.repo_library_or_permission_changed))
-            save(key, daily, owner)
+            save(key, daily, owner, revision)
         }
     }
-    suspend fun cachedDaily(): DailyRecommendations? = saved("recommendations:daily:$selectedLibraryId", DailyRecommendations::class.java)
+    suspend fun cachedDaily(): DailyRecommendations? = saved("catalog:recommendations:daily:$selectedLibraryId", DailyRecommendations::class.java)
     suspend fun podcastEpisode(id: String): PodcastEpisode {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastEpisode(id).also { episode ->
             requireProfile(owner); save("podcast-episode:$id", episode, owner)
         }
+    }
+    suspend fun podcastTranscript(id: String): EpisodeTranscriptResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().podcastTranscript(id, RequestOwner(owner)).also { requireProfile(owner) }
+    }
+    suspend fun startPodcastTranscription(id: String, force: Boolean = false): EpisodeTranscriptResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().startPodcastTranscription(id, StartTranscriptionRequest(force = force), RequestOwner(owner))
+            .also { requireProfile(owner) }
+    }
+    suspend fun cancelPodcastTranscription(id: String): EpisodeTranscriptResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().cancelPodcastTranscription(id, RequestOwner(owner)).also { requireProfile(owner) }
     }
     suspend fun rememberPodcastEpisode(episode: PodcastEpisode, podcast: PodcastSummary): Track {
         val owner = session.cacheScope(); requireProfile(owner)
@@ -469,7 +513,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
                     database.queue().clear()
                     cache.clear(owner)
                     database.books().clearEverything()
-                    java.io.File(context.filesDir, "book_cache").deleteRecursively()
+                    java.io.File(context.filesDir, "book_cache").deleteCacheTree()
                     bookSyncConflict.value = null
                 }
             }
@@ -506,7 +550,31 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         if (owner != session.cacheScope() || base != session.endpoint) throw CancellationException(AppLanguage.string(R.string.repo_session_changed))
         if (!response.isSuccessful) throw HttpException(response)
     }
-    suspend fun tracks(query: String = "", offset: Int = 0, collection: String? = null, collectionId: String? = null, recent: Boolean = false, role: String = "artist", sort: String = if (recent) "last_played_at" else "title", limit: Int = 50, albumFilter: String? = null, order: String? = null): Page<Track> {
+    suspend fun findArtist(name: String, role: String, trackLibraryId: String?, supportsRichMetadataFilters: Boolean): Artist? {
+        val limit = if (supportsRichMetadataFilters) 1024 else 256
+        if (name.codePointCount(0, name.length) > limit) return null
+        val owner = session.cacheScope()
+        val libraryId = trackLibraryId?.takeIf(String::isNotBlank)
+        val nfkc = Normalizer2.getNFKCInstance()
+        val whitespace = Regex("[\\p{javaWhitespace}\\p{javaSpaceChar}\\u0085]+")
+        fun normalized(value: String) = UCharacter.foldCase(nfkc.normalize(value), true)
+            .split(whitespace)
+            .filter(String::isNotEmpty).joinToString(" ")
+        val exact = true.takeIf { supportsRichMetadataFilters }
+        val normalizedName = if (exact == null) normalized(name) else null
+        var offset = 0
+        while (true) {
+            val page = api().artists(name, limit = 20, offset = offset, role = role, libraryId = libraryId, exact = exact)
+            requireProfile(owner)
+            if (exact == true) return page.items.firstOrNull()
+            page.items.firstOrNull { normalized(it.name) == normalizedName }?.let { return it }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) return null
+        }
+    }
+
+    suspend fun tracks(query: String = "", offset: Int = 0, collection: String? = null, collectionId: String? = null, recent: Boolean = false, role: String = "artist", sort: String = if (recent) "last_played_at" else "title", limit: Int = 50, albumFilter: String? = null, order: String? = null,
+        tagFilter: String? = null, genreFilter: String? = null, labelFilter: String? = null, libraryId: String? = null): Page<Track> {
         val profile = session.cacheScope()
         val snapshot = favoriteClock.get()
         val resource = if (collection != null && collectionId != null) url("api", "v1", collection, collectionId, "tracks") else url("api", "v1", "tracks")
@@ -516,7 +584,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             if (recent) addQueryParameter("played_only", "true")
             if (collection == "artists") { addQueryParameter("role", role); if (albumFilter != null) addQueryParameter("album_id", albumFilter) }
         }.build().toString()
-        return api().tracks(target, query, limit = limit, offset = offset).let { page -> requireProfile(profile); page.copy(items = page.items.map { rememberTrack(it, snapshot) }) }
+        return api().tracks(target, query, limit = limit, offset = offset,
+            tag = tagFilter?.takeIf(String::isNotBlank), genre = genreFilter?.takeIf(String::isNotBlank),
+            label = labelFilter?.takeIf(String::isNotBlank), libraryId = libraryId).let { page -> requireProfile(profile); page.copy(items = page.items.map { rememberTrack(it, snapshot) }) }
     }
     private fun requireProfile(profile: String?) { if (profile == null || session.cacheScope() != profile) throw CancellationException(AppLanguage.string(R.string.repo_session_changed)) }
     private suspend fun <T> saved(key: String, type: Class<T>): T? {
@@ -544,7 +614,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
                 val error = gson.fromJson(it.string(), com.google.gson.JsonObject::class.java)
                 error.objectOrNull("detail")?.text("code") ?: error.text("detail")
             }.getOrDefault("") }.orEmpty()
-            throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
+            throw AgentApiException(response.code(), code, response.headers()["X-Wildstring-Trace-Id"])
         }
         return response.body() ?: com.google.gson.JsonObject()
     }
@@ -555,7 +625,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         requireProfile(owner)
         if (!response.isSuccessful) {
             val code = response.errorBody()?.use { runCatching { gson.fromJson(it.string(), com.google.gson.JsonObject::class.java).text("detail") }.getOrDefault("") }.orEmpty()
-            throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
+            throw AgentApiException(response.code(), code, response.headers()["X-Wildstring-Trace-Id"])
         }
     }
     suspend fun cachedCatalog(query: CatalogQuery): CatalogPage? = saved("catalog:${query.key}", CatalogPage::class.java)?.let { it.copy(tracks = it.tracks.map { track -> rememberTrack(track) }) }
@@ -576,10 +646,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
                 val albumPage = albums.await()
                 CatalogPage(albums = albumPage.items, tracks = recent.await().items, addedTracks = added.await().items, total = albumPage.total)
             }
-            "albums" -> (if (query.collection == "artists" && query.collectionId != null) api().artistAlbums(url("api", "v1", "artists", query.collectionId, "albums"), query.query, offset = query.offset, role = query.role, sort = query.sort, order = query.order) else api().albums(query.query, offset = query.offset, sort = query.sort, order = query.order)).checked(query).let { CatalogPage(albums = it.items, total = it.total) }
+            "albums" -> (if (query.collection == "artists" && query.collectionId != null) api().artistAlbums(url("api", "v1", "artists", query.collectionId, "albums"), query.query, offset = query.offset, role = query.role, sort = query.sort, order = query.order, libraryId = query.artistLibraryId) else api().albums(query.query, offset = query.offset, sort = query.sort, order = query.order)).checked(query).let { CatalogPage(albums = it.items, total = it.total) }
             "artists" -> api().artists(query.query, offset = query.offset, role = query.role).checked(query).let { CatalogPage(artists = it.items, total = it.total) }
             "playlists" -> api().playlists(limit = 50, offset = query.offset).checked(query).let { CatalogPage(playlists = it.items, total = it.total) }
-            else -> tracks(query.query, query.offset, query.collection, query.collectionId, query.kind == "recent", query.role, query.sort, albumFilter = query.albumFilter, order = query.order).checked(query).let { CatalogPage(tracks = it.items, total = it.total, discs = it.discs) }
+            else -> playbackPage(query, query.offset, CATALOG_PAGE_SIZE).checked(query).let { CatalogPage(tracks = it.items, total = it.total, discs = it.discs) }
         }
         requireProfile(profile)
         if (query.libraryId != selectedLibraryId) throw CancellationException(AppLanguage.string(R.string.repo_library_switched))
@@ -594,7 +664,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         if (!query.indexed) return null
         val owner = session.cacheScope()
         val result = api().browseIndex(query.kind, query.query,
-            query.collectionId.takeIf { query.collection == "artists" }, query.role.takeIf { query.collection == "artists" || query.kind == "artists" }, query.albumFilter)
+            query.collectionId.takeIf { query.collection == "artists" }, query.role.takeIf { query.collection == "artists" || query.kind == "artists" }, query.albumFilter,
+            tag = query.tagFilter?.takeIf(String::isNotBlank), genre = query.genreFilter?.takeIf(String::isNotBlank),
+            label = query.labelFilter?.takeIf(String::isNotBlank), libraryId = query.artistLibraryId)
         requireProfile(owner)
         if (query.libraryId != selectedLibraryId) throw CancellationException(AppLanguage.string(R.string.repo_library_switched))
         // An older server or incomplete response must not create fabricated positions.
@@ -605,7 +677,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     suspend fun playbackPage(query: CatalogQuery, offset: Int, limit: Int) =
         tracks(query.query, offset, query.collection, query.collectionId, query.kind == "recent",
-            query.role, query.sort, limit, query.albumFilter, query.order)
+            query.role, query.sort, limit, query.albumFilter, query.order, query.tagFilter, query.genreFilter, query.labelFilter, query.artistLibraryId)
 
     /** Build the complete snapshot before touching playback. Any failed page preserves the old queue. */
     suspend fun collectionTracks(query: CatalogQuery): List<Track> {
@@ -630,6 +702,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         return result.values.toList()
     }
     suspend fun cachedTrack(id: String): Track? = saved("track:$id", Track::class.java)?.let { rememberTrack(it) }
+    // A playlist preview must check access online even when a download exists.
+    suspend fun previewTrack(id: String): Track = api().track(url("api", "v1", "tracks", id))
+
     suspend fun track(id: String): Track {
         val profile = session.cacheScope()
         val snapshot = favoriteClock.get()
@@ -654,7 +729,12 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     suspend fun cachedLyrics(id: String): Lyrics? = saved("lyrics:$id", Lyrics::class.java)
     suspend fun lyrics(id: String): Lyrics {
         val profile = session.cacheScope()
-        return api().lyrics(url("api", "v1", "tracks", id, "lyrics")).also { requireProfile(profile); save("lyrics:$id", it, profile); requireProfile(profile) }
+        val revision = cache.catalogRevision
+        return api().lyrics(url("api", "v1", "tracks", id, "lyrics")).also {
+            requireProfile(profile)
+            save("lyrics:$id", it, profile, revision)
+            requireProfile(profile)
+        }
     }
     suspend fun favorite(track: Track): Track {
         val profile = session.cacheScope()
@@ -686,7 +766,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         settings.bindAccount(session.activeServerId, session.account?.id)
         withContext(Dispatchers.IO) {
             database.books().clearEverything()
-            java.io.File(context.filesDir, "book_cache").deleteRecursively()
+            java.io.File(context.filesDir, "book_cache").deleteCacheTree()
             bookSyncConflict.value = null
             val isolated = client.newBuilder().apply { interceptors().clear(); networkInterceptors().clear() }
                 .cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false).build()
@@ -704,27 +784,92 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         clearDiscoveryCache()
     }
 
+    suspend fun castNodes(): List<CastNode> {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().castNodes(RequestOwner(owner!!)).also { requireProfile(owner) }.items
+    }
+
+    suspend fun createCastNode(name: String): CreateCastNodeResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().createCastNode(CreateCastNodeRequest(name), RequestOwner(owner!!)).also { requireProfile(owner) }
+    }
+
+    suspend fun revokeCastNode(id: String) {
+        val owner = session.cacheScope(); requireProfile(owner)
+        val response = api().revokeCastNode(id, RequestOwner(owner!!))
+        requireProfile(owner)
+        if (!response.isSuccessful) throw HttpException(response)
+    }
+
+    suspend fun castSnapshot(): CastSnapshot {
+        val owner = session.cacheScope(); requireProfile(owner)
+        val snapshot = try {
+            api().castSnapshot(RequestOwner(owner!!))
+        } catch (error: HttpException) {
+            if (error.code() != 404) throw error
+            // Servers predating Cast Hub still support playback and direct LAN output.
+            CastSnapshot()
+        }
+        requireProfile(owner)
+        return snapshot
+    }
+
+    suspend fun sendCastCommand(body: CastCommandRequest): CastCommandResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().sendCastCommand(body, RequestOwner(owner!!)).also { requireProfile(owner) }
+    }
+
 }
 internal fun extractHttpErrorDetail(error: HttpException): String? {
     val source = error.response()?.errorBody()?.source() ?: return null
     return runCatching { source.peek().readUtf8() }.getOrNull()
 }
 
+internal fun HttpException.isAlbumMetadataConflict(): Boolean {
+    if (code() != 409) return false
+    val body = extractHttpErrorDetail(this) ?: return false
+    val detail = runCatching { com.google.gson.JsonParser.parseString(body).asJsonObject["detail"] }.getOrNull()
+    return detail?.isJsonPrimitive == true && detail.asString == "album_metadata_version_conflict"
+}
+
 internal fun HttpException.isBookMetadataConflict(): Boolean =
     code() == 409 && extractHttpErrorDetail(this)?.contains("book_metadata_version_conflict") == true
 
-fun friendlyError(error: Throwable): String = (when (error) {
+internal fun isExpectedFailure(code: String): Boolean =
+    code.endsWith("_conflict") || code.endsWith("_required") || code.endsWith("_forbidden") ||
+        code.endsWith("_budget_exhausted") || code in setOf(
+            "forbidden", "unauthorized", "permission_denied", "invalid_input", "conversation_busy",
+            "ai_content_filtered", "ai_output_limit", "memory_limit_reached",
+        )
+
+internal fun Throwable.diagnosticForDisplay(): String? = when (this) {
+    is AgentApiException -> traceId?.takeIf { (status >= 500 || status == 408) && !isExpectedFailure(code) }
+    is HttpException -> if (code() >= 500 || code() == 408) {
+        diagnosticId(response()?.headers()?.get("X-Wildstring-Trace-Id"))?.takeUnless {
+            isExpectedFailure(parseAgentErrorCode(extractHttpErrorDetail(this)))
+        }
+    } else null
+    else -> null
+}
+
+fun friendlyError(error: Throwable): String = when (error) {
     is AgentApiException -> error.message ?: AppLanguage.string(R.string.repo_operation_incomplete)
     is HttpException -> {
         val detail = extractHttpErrorDetail(error)
         when (error.code()) {
             400 -> when {
                 detail?.contains("current_password_incorrect") == true -> AppLanguage.string(R.string.repo_current_password_incorrect)
+                detail?.contains("invalid_cast_node_name") == true -> AppLanguage.string(R.string.cast_err_invalid_name)
+                detail?.contains("invalid_cast_command") == true -> AppLanguage.string(R.string.cast_err_command_failed)
                 else -> AppLanguage.string(R.string.repo_access_rejected)
             }
             422 -> when {
                 detail?.contains("remote_url_fake_ip") == true ->
                     AppLanguage.string(R.string.repo_fake_ip_dns_hint)
+                detail?.contains("invalid_cast_node_name") == true ->
+                    AppLanguage.string(R.string.cast_err_invalid_name)
+                detail?.contains("invalid_cast_command") == true ->
+                    AppLanguage.string(R.string.cast_err_command_failed)
                 else -> AppLanguage.string(R.string.repo_invalid_input_server)
             }
             401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
@@ -732,25 +877,41 @@ fun friendlyError(error: Throwable): String = (when (error) {
                 when {
                     detail?.contains("https_required") == true -> R.string.repo_https_only
                     detail?.contains("book_upload_library_required") == true -> R.string.books_upload_library_required
-                    else -> R.string.repo_server_forbidden
+                    else -> R.string.agent_plat_err_status_403
                 },
             )
-            404 -> AppLanguage.string(R.string.repo_not_found)
+            404 -> when {
+                detail?.contains("cast_device_not_found") == true -> AppLanguage.string(R.string.cast_err_device_not_found)
+                else -> AppLanguage.string(R.string.repo_not_found)
+            }
             409 -> {
                 AppLanguage.string(
                     when {
+                        detail?.contains("recommendation_generation_in_progress") == true -> R.string.daily_generating
+                        detail?.contains("album_metadata_version_conflict") == true -> R.string.album_conflict
                         detail?.contains("book_metadata_version_conflict") == true -> R.string.books_metadata_version_conflict
                         detail?.contains("scan_busy") == true -> R.string.books_scan_busy
                         detail?.contains("library_migration_busy") == true -> R.string.books_migration_busy
+                        detail?.contains("cast_node_offline") == true -> R.string.cast_err_node_offline
                         else -> R.string.repo_content_changed
                     },
                 )
             }
             429 -> AppLanguage.string(R.string.repo_rate_limited)
+            502 -> if (detail?.contains("cast_command_failed") == true) {
+                AppLanguage.string(R.string.cast_err_command_failed)
+            } else {
+                AppLanguage.string(R.string.repo_request_failed_code, error.code())
+            }
             503 -> AppLanguage.string(
                 if (detail?.contains("owner_setup_required") == true)
                     R.string.repo_server_unavailable_init_admin else R.string.repo_server_unavailable,
             )
+            504 -> if (detail?.contains("cast_command_timeout") == true) {
+                AppLanguage.string(R.string.cast_err_command_timeout)
+            } else {
+                AppLanguage.string(R.string.repo_request_failed_code, error.code())
+            }
             else -> AppLanguage.string(R.string.repo_request_failed_code, error.code())
         }
     }
@@ -758,4 +919,4 @@ fun friendlyError(error: Throwable): String = (when (error) {
     is IllegalArgumentException -> error.message ?: AppLanguage.string(R.string.repo_invalid_input)
     is IOException -> AppLanguage.string(R.string.repo_connection_failed)
     else -> AppLanguage.string(R.string.repo_operation_incomplete)
-}) + (if (error is HttpException) diagnosticId(error.response()?.headers()?.get("X-Wildstring-Trace-Id"))?.let { "\n" + AppLanguage.string(R.string.repo_diagnostic_id, it) }.orEmpty() else "")
+}

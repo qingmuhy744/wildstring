@@ -1,7 +1,10 @@
 package com.wildstring.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
+import com.wildstring.app.ui.QueueDragState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +46,37 @@ class QueueReorderTest {
         val viewport = compose.onNodeWithTag("playback-queue").fetchSemanticsNode().boundsInRoot
         val handle = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         return handle.center - viewport.topLeft
+    }
+    @Test fun stationaryDragReusesPositionsAndCrossingsOnlyReindexMovedRows() {
+        val data = List(5_000) { "row-$it" }
+        val list = LazyListState()
+        var reads = 0
+        val drag = QueueDragState(list) { key: String -> reads++; key }
+        compose.setContent {
+            LazyColumn(Modifier.size(240.dp, 360.dp), state = list) {
+                item("heading") { Spacer(Modifier.height(24.dp)) }
+                items(data.size, key = { data[it] }, contentType = { "row" }) {
+                    Spacer(Modifier.height(50.dp))
+                }
+            }
+        }
+        compose.runOnIdle {
+            val visible = list.layoutInfo.visibleItemsInfo
+            val first = visible[1]
+            val y = first.offset + first.size / 2f
+            assertTrue(drag.start(data.first(), data, y))
+            assertEquals(data.size, reads)
+            repeat(60) { drag.move(y + 1) }
+            assertEquals(data.size, reads)
+            drag.move(y + 2 * first.size)
+            assertEquals(2, drag.destinationOf(data.first()))
+            drag.move(y + 4 * first.size)
+            assertEquals(4, drag.destinationOf(data.first()))
+            assertTrue(reads <= data.size + 6)
+            drag.cancel()
+            assertEquals(-1, drag.destinationOf(data.first()))
+            assertNull(drag.order)
+        }
     }
     @Test fun handleMovesOneEntryOnDropAndCancelKeepsOrder() {
         show()
@@ -194,19 +228,17 @@ class QueueReorderTest {
         val start = point("queue-handle-entry-0")
         val bounds = queue.fetchSemanticsNode().boundsInRoot
         queue.performTouchInput { down(start); moveTo(Offset(start.x, bounds.height - 4f), delayMillis = 400) }
-        compose.waitUntil(8_000) {
-            runCatching { compose.onNodeWithTag("queue-handle-entry-9").assertIsDisplayed() }.isSuccess
-        }
+        // Intermediate rows can scroll past between two samples. The last row stays visible.
+        compose.waitUntil(8_000) { compose.onNodeWithTag("queue-handle-entry-15").isDisplayed() }
         queue.performTouchInput { up() }
         compose.runOnIdle {
             assertEquals(1, moves.size)
-            assertTrue("Holding the edge should move past the original viewport", moves.single().second >= 7)
+            assertTrue("Holding the edge should move past the original viewport", moves.single().second >= 12)
             assertEquals(16, rows.value.map { it.entryId }.toSet().size)
             assertEquals(0, plays)
         }
-        // Auto-scroll can continue between the visibility check and release. Bring the
-        // next handle into view explicitly before testing an external queue change.
-        compose.onNodeWithTag("queue-handle-entry-9").performScrollTo().assertIsDisplayed()
+        queue.performScrollToIndex(rows.value.indexOfFirst { it.entryId == "entry-9" })
+        compose.onNodeWithTag("queue-handle-entry-9").assertIsDisplayed()
         val next = point("queue-handle-entry-9")
         queue.performTouchInput { down(next); moveBy(Offset(0f, -40f), delayMillis = 100) }
         compose.runOnIdle { rows.value = rows.value.dropLast(1) }

@@ -1,5 +1,13 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, login, podcastCatalog, personalSettings, section, test } from './helpers';
+import {
+  audio,
+  captureThemes,
+  login,
+  podcastCatalog,
+  personalSettings,
+  section,
+  test,
+} from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Use make test-podcast-web.');
 const path = '/api/v1/podcasts/episodes/radio-6/progress';
@@ -41,15 +49,34 @@ async function local(page: Page) {
   });
 }
 
-test('主动恢复接续另一设备更新的较小位置', async ({ page }) => {
+test('原位和同秒书签不重复定位，跨秒回退先定位再播放', async ({ page }) => {
   await login(page);
   await otherDevice(page, 7);
   await episodes(page);
   await start(page);
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(7.3);
+  const media = page.locator('audio');
+  await media.evaluate((element: HTMLAudioElement) => {
+    element.dataset.events = '';
+    for (const name of ['seeking', 'seeked', 'play']) {
+      element.addEventListener(name, () => (element.dataset.events += name + ' '));
+    }
+  });
+  for (const remote of [false, true]) {
+    await page.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect.poll(async () => (await local(page))?.dirty).toBe(false);
+    const paused = (await audio(page)).time;
+    if (remote) await otherDevice(page, Math.floor(paused));
+    await page.getByRole('button', { name: '播放', exact: true }).click();
+    await expect(media).toHaveAttribute('data-events', 'play ');
+    expect((await audio(page)).time).toBeGreaterThanOrEqual(paused);
+    await media.evaluate((element) => (element.dataset.events = ''));
+  }
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   await expect.poll(async () => (await local(page))?.dirty).toBe(false);
   const remote = await otherDevice(page, 2);
   await page.getByRole('button', { name: '播放', exact: true }).click();
+  await expect(media).toHaveAttribute('data-events', 'seeking seeked play ');
   await expect.poll(async () => (await audio(page)).time).toBeLessThan(5);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
   await expect.poll(async () => (await state(page)).session_id).not.toBe(remote.session_id);
@@ -163,38 +190,45 @@ for (const status of [503, 401, 403, 404]) {
   });
 }
 
-test('浏览器拒绝播放时不上传，重新授权沿用已选位置而不重新读取', async ({ page }) => {
-  await login(page);
-  await otherDevice(page, 7);
-  await episodes(page);
-  let reads = 0,
-    writes = 0;
-  page.on('request', (request) => {
-    if (request.url().endsWith(path)) {
-      if (request.method() === 'GET') reads++;
-      if (request.method() === 'PUT') writes++;
+for (const action of ['播放', '重试']) {
+  test(`浏览器拒绝播放时不上传，${action}沿用已选位置而不重新读取`, async ({ page }, info) => {
+    await login(page);
+    await otherDevice(page, 7);
+    await episodes(page);
+    let reads = 0,
+      writes = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith(path)) {
+        if (request.method() === 'GET') reads++;
+        if (request.method() === 'PUT') writes++;
+      }
+    });
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        HTMLMediaElement.prototype.play = play;
+        return Promise.reject(new DOMException('Test autoplay denied', 'NotAllowedError'));
+      };
+    });
+    await page.locator('.episode-play-btn').first().click();
+    await expect(page.getByRole('alert')).toContainText('请点击播放继续。');
+    await expect(page.getByRole('button', { name: '播放', exact: true })).toBeVisible();
+    expect((await audio(page)).paused).toBe(true);
+    expect(writes).toBe(0);
+    if (action === '重试') {
+      await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+      await captureThemes(page, page.getByRole('alert'), info, 'podcast-retry');
     }
+    const record = await local(page);
+    await page.getByRole('button', { name: action, exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(7);
+    expect(reads).toBe(1);
+    expect((await local(page)).session_id).toBe(record.session_id);
+    await expect.poll(() => writes).toBeGreaterThan(0);
   });
-  await page.evaluate(() => {
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () {
-      HTMLMediaElement.prototype.play = play;
-      return Promise.reject(new DOMException('Test autoplay denied', 'NotAllowedError'));
-    };
-  });
-  await page.locator('.episode-play-btn').first().click();
-  await expect(page.getByRole('alert')).toContainText('请点击播放继续。');
-  await expect(page.getByRole('button', { name: '播放', exact: true })).toBeVisible();
-  expect((await audio(page)).paused).toBe(true);
-  expect(writes).toBe(0);
-  const record = await local(page);
-  await page.getByRole('button', { name: '播放', exact: true }).click();
-  await expect.poll(async () => (await audio(page)).paused).toBe(false);
-  await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(7);
-  expect(reads).toBe(1);
-  expect((await local(page)).session_id).toBe(record.session_id);
-  await expect.poll(() => writes).toBeGreaterThan(0);
-});
+}
 
 test('恢复已听完保持暂停，明确定位后回听仍保留已听完', async ({ page }) => {
   await login(page);
@@ -380,7 +414,16 @@ test('播放中定时保存、暂停和主动倒退立即同步，不污染音�
   expect(rewind.completed).toBe(false);
   await expect(page.locator('.podcast-episode-row').first()).toContainText('已听至 0:02');
   expect(musicWrites).toEqual([]);
-  expect(await (await page.request.get('/api/v1/playback/state')).json()).toEqual(music);
+  const { long_form, ...snapshot } = await (
+    await page.request.get('/api/v1/playback/state')
+  ).json();
+  expect(snapshot).toEqual(music);
+  expect(long_form).toMatchObject({
+    kind: 'podcast',
+    content_id: 'radio-6',
+    position_ms: 2000,
+    version: rewind.version,
+  });
 });
 
 test('历史离线记录发生冲突时丢弃并按服务器进度重新播放', async ({ page }) => {
@@ -453,8 +496,23 @@ test('配置为询问模式时，开始收听弹窗询问并接续', async ({ pa
   expect((await audio(page)).paused).toBe(true);
   expect(await state(page)).toEqual(saved);
   await episodes(page);
-  await page.locator('.episode-play-btn').first().click();
+  const trigger = page.getByRole('button', { name: '待播列表', exact: true });
+  await trigger.click();
+  const inbox = page.getByRole('dialog', { name: '待播列表' });
+  const play = inbox
+    .getByRole('listitem')
+    .filter({ hasText: '第 6 集：给午后的一封声音来信' })
+    .getByRole('button', { name: '播放', exact: true });
+  await play.click();
   const dialog = page.getByRole('dialog', { name: '播客单集进度' });
+  await expect(dialog).toContainText('继续收听这集？');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(play).toBeEnabled();
+  expect(await state(page)).toEqual(saved);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await page.locator('.episode-play-btn').first().click();
   await expect(dialog).toContainText('继续收听这集？');
   await dialog.getByRole('button', { name: '继续 0:07', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(7);
@@ -941,13 +999,13 @@ test('续听界面桌面与手机浅深主题视觉证据', async ({ page }, inf
   await otherDevice(page, 8);
   await page.getByRole('slider', { name: '播放进度', exact: true }).fill('2');
   await expect(page.getByRole('button', { name: '用本机进度' })).toBeVisible();
-  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toHaveCount(0);
   await shot('conflict');
   await page.getByRole('button', { name: '用本机进度' }).click();
   await expect(page.getByRole('button', { name: '用本机进度' })).toHaveCount(0);
   await personalSettings(page, 'downloads');
   await expect(page.getByLabel('播客单集接续')).toHaveValue('ask');
-  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toHaveCount(0);
   await shot('settings');
   await page.route('**/podcasts/resume-mode', (route) =>
     route.request().method() === 'PUT' ? route.fulfill({ status: 500 }) : route.continue(),
@@ -1085,7 +1143,11 @@ test('切回标签页刷新节目并限制 30 秒内重复请求', async ({ page
   await episodes(page);
   let requests = 0;
   page.on('request', (req) => {
-    if (req.method() === 'GET' && req.url().endsWith('/api/v1/podcasts/radio-test')) requests++;
+    if (
+      req.method() === 'GET' &&
+      new URL(req.url()).pathname === '/api/v1/podcasts/radio-test/episodes'
+    )
+      requests++;
   });
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForTimeout(250);
@@ -1136,4 +1198,47 @@ test('冲突后标记已听完显式接管，后续拖动仍保留完成状态',
   await expect.poll(async () => (await state(page)).position_seconds).toBe(3);
   expect((await state(page)).session_id).toBe(marked.session_id);
   expect((await state(page)).completed).toBe(true);
+});
+
+test('节目暂停跨设备载入只读，主动播放后接手并发布新暂停', async ({ page }, info) => {
+  const ready = page.waitForResponse((r) => r.url().endsWith('/api/v1/events') && r.ok());
+  await login(page, { automaticSync: true });
+  await ready;
+  const old = await state(page);
+  const remote = await page.request.put(path, {
+    headers: { 'X-Wildstring-Client': 'web', 'X-Wildstring-Handoff': 'show' },
+    data: {
+      session_id: crypto.randomUUID(),
+      device_id: 'phone',
+      base_version: old.version,
+      sequence: 1,
+      position_seconds: 4,
+      duration_seconds: 25,
+      event: 'pause',
+      intent: 'restart',
+    },
+  });
+  expect(remote.ok()).toBeTruthy();
+  const pause = await remote.json();
+  const notice = page.getByRole('region', { name: '跨设备接续', exact: true });
+  await expect(notice).toContainText('午后广播测试');
+  await expect(notice).toContainText('0:04');
+  await captureThemes(page, notice, info, 'episode-handoff');
+  await notice.getByRole('button', { name: '载入进度' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(4, 1);
+  expect((await audio(page)).paused).toBe(true);
+  expect((await state(page)).version).toBe(pause.version);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('button', { name: '播放', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await expect.poll(async () => (await state(page)).session_id).not.toBe(pause.session_id);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await expect
+    .poll(async () => (await (await page.request.get('/api/v1/playback/state')).json()).long_form)
+    .toMatchObject({
+      kind: 'podcast',
+      source: 'show',
+      device_id: await page.evaluate(() => localStorage.getItem('wildstring:device:admin')),
+    });
 });

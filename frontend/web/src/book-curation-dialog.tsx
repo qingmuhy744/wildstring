@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentConnection, AgentDraft, BookCurationRun } from './agent-api';
 import { api, ApiError, eventId } from './api';
+import { openModalDialog } from './modal-dialog';
 import { BookCurationDraftPreview } from './book-curation-draft';
 import { connectionLabel, useModelConnections } from './model-connection';
 import { notifyInboxChanged } from './notifications';
@@ -18,11 +19,10 @@ export function BookCurationAction({
   onConnections: () => void;
 }) {
   const { t } = useTranslation();
-  const { items, loading, error, unsupported } = useModelConnections();
+  const { models } = useModelConnections();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const enabled = items.filter((item) => item.enabled);
-  if (loading || error || unsupported || !enabled.length) return null;
+  if (!models.length) return null;
 
   return (
     <>
@@ -32,7 +32,7 @@ export function BookCurationAction({
       {open && (
         <BookCurationDialog
           bookId={bookId}
-          connections={enabled}
+          connections={models}
           onClose={() => {
             setOpen(false);
             requestAnimationFrame(() => trigger.current?.focus());
@@ -73,8 +73,11 @@ function BookCurationDialog({
   const draft = run?.draft;
 
   useEffect(() => {
-    dialog.current?.showModal();
-    return () => request.current?.abort();
+    const closeDialog = openModalDialog(dialog.current, { restoreFocus: false });
+    return () => {
+      request.current?.abort();
+      closeDialog();
+    };
   }, []);
   useEffect(() => {
     if (draft) previewHeading.current?.focus();

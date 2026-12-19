@@ -28,6 +28,11 @@ def test_catalog_gaps_api(settings: Settings, authenticated_client):
         assert 0 <= data["coverage_percent"] <= 100
         assert len(data["missing"]) > 0 or len(data["matched"]) > 0
         assert "许嵩" in data["summary"]
+        assert "内置代表作参考" in data["summary"]
+        assert all("排行" not in track["reason"] for track in data["missing"])
+        for name in ("周杰", "许嵩翻唱乐队", "万能青年旅店"):
+            response = client.post("/api/v1/ai/catalog-gaps", json={"artist": name})
+            assert response.json()["total_target"] == 0
 
         unknown = client.post(
             "/api/v1/ai/catalog-gaps",

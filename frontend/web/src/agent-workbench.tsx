@@ -3,8 +3,11 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
 import { Icon } from './icons';
+import { LyricsAlignment } from './lyrics-alignment';
 import {
   CurationDraftPreview,
+  TranscriptDraftPreview,
+  LyricsRevisionPreview,
   DraftEvidence,
   LyricLinesDiff,
   lyricQualityLabel,
@@ -16,6 +19,7 @@ import { api, ApiError, errorCodeMessage, eventId, type User, type Track } from 
 import type {
   AgentConnection,
   AgentDraft,
+  DraftReviewScope,
   AgentPage,
   AgentSchedule,
   AgentTask,
@@ -23,7 +27,8 @@ import type {
 } from './agent-api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
+  batchRevertMessage,
   formatRevertError,
   localDate,
   RefreshWorkspace,
@@ -101,7 +106,9 @@ function DraftDetail({
   onUpdated,
   onApplied,
   onGenerated,
+  onDefer,
 }: {
+  onDefer?: () => void;
   draft: AgentDraft;
   user: User;
   onUpdated: (
@@ -114,9 +121,10 @@ function DraftDetail({
   const { t } = useTranslation();
   const fields = Object.fromEntries(Object.entries(fieldKeys).map(([k, key]) => [k, t(key)]));
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [ruleStale, setRuleStale] = useState(false),
     [editing, setEditing] = useState(false),
+    [aligning, setAligning] = useState(false),
     [confirmRevert, setConfirmRevert] = useState(false),
     [coverReady, setCoverReady] = useState(false),
     [name, setName] = useState(draft.title),
@@ -143,6 +151,7 @@ function DraftDetail({
     );
     setRuleStale(false);
     setEditing(false);
+    setAligning(false);
     setConfirmRevert(false);
     setCoverReady(false);
     setError('');
@@ -158,6 +167,10 @@ function DraftDetail({
         body: JSON.stringify({ version: draft.version }),
       });
       setConfirmRevert(false);
+      if (draft.kind === 'lyrics_revision')
+        window.dispatchEvent(
+          new CustomEvent('wildstring:lyrics-updated', { detail: draft.payload.track_id }),
+        );
       onApplied();
       notifyInboxChanged();
       await onUpdated(result, 'revert');
@@ -201,12 +214,22 @@ function DraftDetail({
           if (!controller.signal.aborted) setTracks(items);
         })
         .catch((reason) => {
-          if (!controller.signal.aborted) setError(errorText(reason));
+          if (!controller.signal.aborted) setError(errorFeedback(reason));
         });
     }
     return () => controller.abort();
   }, [draft.id, draft.version]);
-  async function action(kind: 'accept' | 'reject' | 'edit') {
+  async function aligned() {
+    onApplied();
+    notifyInboxChanged();
+    try {
+      const saved = await api<AgentDraft>(`/agent/drafts/${draft.id}`);
+      await onUpdated(saved, 'accept');
+    } catch (reason) {
+      setError(errorFeedback(reason));
+    }
+  }
+  async function action(kind: 'accept' | 'reject' | 'edit' | 'approve') {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -252,7 +275,7 @@ function DraftDetail({
           method: kind === 'edit' ? 'PATCH' : 'POST',
           body: JSON.stringify({
             version: draft.version,
-            ...(kind === 'accept' && draft.preview_digest
+            ...((kind === 'accept' || kind === 'approve') && draft.preview_digest
               ? { preview_digest: draft.preview_digest }
               : {}),
             ...(kind === 'accept' ? { idempotency_key: idempotency.current } : {}),
@@ -265,9 +288,14 @@ function DraftDetail({
           }),
         },
       );
-      if (result.status === 'applied') onApplied();
-      else notifyInboxChanged();
-      await onUpdated(result, kind);
+      if (result.status === 'applied') {
+        if (draft.kind === 'lyrics_revision')
+          window.dispatchEvent(
+            new CustomEvent('wildstring:lyrics-updated', { detail: draft.payload.track_id }),
+          );
+        onApplied();
+      } else notifyInboxChanged();
+      await onUpdated(result, kind === 'approve' ? 'edit' : kind);
     } catch (reason) {
       if (
         draft.kind === 'book_rule' &&
@@ -276,7 +304,7 @@ function DraftDetail({
       ) {
         setRuleStale(true);
         setError(errorCodeMessage(reason.code));
-      } else setError(errorText(reason));
+      } else setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -288,10 +316,13 @@ function DraftDetail({
     (ruleStale && draft.status !== 'rejected' && draft.status !== 'reverted') ||
     (draft.kind === 'book_rule' && draft.result?.reason === 'book_rule_preview_stale');
   const permitted =
-    (draft.kind === 'book_rule' && ruleManager) ||
+    ((draft.kind === 'book_rule' || draft.kind === 'podcast_transcript_review') && ruleManager) ||
     draft.kind === 'playlist' ||
     user.profile === 'owner' ||
-    (bookCuration && user.profile !== 'listener');
+    ((bookCuration ||
+      draft.kind === 'book_transcript_review' ||
+      draft.kind === 'lyrics_revision') &&
+      user.profile !== 'listener');
   return (
     <article
       className={bookCuration ? 'workspace-card book-curation-workbench' : 'workspace-card'}
@@ -308,23 +339,31 @@ function DraftDetail({
                 intake: t('agentWorkbench.kindIntake'),
                 lyrics: t('agentWorkbench.kindLyrics'),
                 lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
+                lyrics_revision: t('lyricsRevision.title'),
+                book_transcript_review: t('bookStage.review'),
+                podcast_transcript_review: t('transcriptReview.title'),
                 cover: t('agentWorkbench.kindCover'),
+                album_metadata: t('agentWorkbench.kindAlbumMetadata'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
                 book_rule: t('agentWorkbench.kindBookRule'),
                 book_curation: t('agentWorkbench.kindBookCuration'),
                 book_curation_batch: t('bookCurationBatch.kind'),
               }[draft.kind]
-            }{' '}
-            {t('agentWorkbench.draftMeta', {
-              version: draft.version,
-              date: localDate(draft.updated_at),
-            })}
+            }
           </small>
         </div>
         <StateBadge state={draft.status} />
       </div>
+      {draft.kind === 'album_metadata' && (
+        <div className="draft-album-target">
+          <strong>
+            {t('agentWorkbench.targetAlbum')} {format(draft.before?.album_title)}
+          </strong>
+          {format(draft.before?.artists) && <div>{format(draft.before?.artists)}</div>}
+        </div>
+      )}
       <WorkspaceNotice error={error} />
-      {(!bookCuration || draft.status !== 'pending') && (
+      {draft.status !== 'pending' && (
         <p className="muted">
           {draft.status === 'applied'
             ? draft.result?.application_mode === 'automatic'
@@ -342,7 +381,7 @@ function DraftDetail({
                   )
                 : draft.status === 'approved'
                   ? t('agentWorkbench.statusApproved')
-                  : t('agentWorkbench.statusPending')}
+                  : null}
         </p>
       )}
       {bookCuration &&
@@ -497,6 +536,10 @@ function DraftDetail({
             </ol>
           </>
         )
+      ) : draft.kind === 'lyrics_revision' ? (
+        <LyricsRevisionPreview draft={draft} />
+      ) : draft.kind === 'book_transcript_review' || draft.kind === 'podcast_transcript_review' ? (
+        <TranscriptDraftPreview draft={draft} />
       ) : draft.kind === 'book_rule' ? (
         <BookRuleDraftPreview draft={draft} />
       ) : draft.kind === 'book_curation_batch' ? (
@@ -542,8 +585,15 @@ function DraftDetail({
           />
           <p className="muted">{t('agentWorkbench.lyricsNote')}</p>
         </div>
+      ) : draft.kind === 'album_metadata' ? (
+        <dl className="draft-description">
+          <dt>{t('agentWorkbench.tableCurrent')}</dt>
+          <dd>{format(draft.before?.description) || t('agentWorkbench.emptyValue')}</dd>
+          <dt>{t('agentWorkbench.tableSuggested')}</dt>
+          <dd>{format(draft.payload.description) || t('agentWorkbench.emptyValue')}</dd>
+        </dl>
       ) : (
-        <table className="workspace-diff">
+        <table className="workspace-diff" data-kind={draft.kind}>
           <thead>
             <tr>
               <th>{t('agentWorkbench.tableField')}</th>
@@ -588,7 +638,22 @@ function DraftDetail({
         </p>
       )}
       {!bookCuration && draft.kind !== 'book_rule' && <DraftEvidence evidence={draft.evidence} />}
-      <DiagnosticId id={draft.trace_id} />
+      {draft.kind === 'lyrics_revision' &&
+        draft.status === 'approved' &&
+        permitted &&
+        draft.preview_digest && (
+          <LyricsAlignment
+            key={`alignment:${draft.id}`}
+            trackId={String(draft.payload.track_id)}
+            revision={{
+              draft_id: draft.id,
+              draft_version: draft.version,
+              preview_digest: draft.preview_digest,
+            }}
+            onOpen={setAligning}
+            onApplied={() => void aligned()}
+          />
+        )}
       {needsRuleRefresh && permitted && (
         <div className="workspace-actions">
           <button disabled={busy} onClick={() => void action('edit')}>
@@ -598,11 +663,11 @@ function DraftDetail({
             disabled={busy || draft.status === 'rejected'}
             onClick={() => void action('reject')}
           >
-            {t('agentWorkbench.rejectDraft')}
+            {t(onDefer ? 'review.reject' : 'agentWorkbench.rejectDraft')}
           </button>
         </div>
       )}
-      {!needsRuleRefresh && (draft.status === 'pending' || draft.status === 'approved') && (
+      {!aligning && !needsRuleRefresh && actionable(draft) && (
         <div className="workspace-actions">
           {editing ? (
             <>
@@ -615,19 +680,6 @@ function DraftDetail({
             </>
           ) : (
             <>
-              {draft.kind !== 'book_rule' && (
-                <button
-                  disabled={
-                    busy ||
-                    !permitted ||
-                    bookCuration ||
-                    ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
-                  }
-                  onClick={() => setEditing(true)}
-                >
-                  {t('agentWorkbench.editDraft')}
-                </button>
-              )}
               <button
                 className="primary"
                 disabled={
@@ -637,23 +689,57 @@ function DraftDetail({
                 }
                 onClick={() => void action('accept')}
               >
-                {busy ? t('agentWorkbench.applying') : t('agentWorkbench.acceptAndApply')}
+                {busy
+                  ? t('agentWorkbench.applying')
+                  : draft.kind === 'lyrics_revision'
+                    ? t('lyricsRevision.apply')
+                    : t(onDefer ? 'review.accept' : 'agentWorkbench.acceptAndApply')}
               </button>
-              <button
-                disabled={busy || ((bookCuration || draft.kind === 'book_rule') && !permitted)}
-                onClick={() => void action('reject')}
-              >
-                {t('agentWorkbench.rejectDraft')}
+              {draft.kind === 'lyrics_revision' && draft.status === 'pending' && (
+                <button disabled={busy || !permitted} onClick={() => void action('approve')}>
+                  {t('lyricsAlignment.revise')}
+                </button>
+              )}
+              {draft.kind !== 'book_rule' &&
+                draft.kind !== 'lyrics_revision' &&
+                draft.kind !== 'album_metadata' &&
+                draft.kind !== 'book_transcript_review' &&
+                draft.kind !== 'podcast_transcript_review' && (
+                  <button
+                    disabled={
+                      busy ||
+                      !permitted ||
+                      bookCuration ||
+                      ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
+                    }
+                    onClick={() => setEditing(true)}
+                  >
+                    {t('agentWorkbench.editDraft')}
+                  </button>
+                )}
+              {onDefer && (
+                <button disabled={busy} onClick={onDefer}>
+                  {t('review.skip')}
+                </button>
+              )}
+              <button disabled={busy || !permitted} onClick={() => void action('reject')}>
+                {t(onDefer ? 'review.reject' : 'agentWorkbench.rejectDraft')}
               </button>
             </>
           )}
         </div>
       )}
-      {!permitted && (
-        <p className="muted">
-          {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.adminRequiredNote')}
-        </p>
+      {onDefer && needsRuleRefresh && actionable(draft) && (
+        <button disabled={busy} onClick={onDefer}>
+          {t('review.skip')}
+        </button>
       )}
+      {!permitted &&
+        (draft.status === 'pending' || draft.status === 'approved' || draft.revertible) && (
+          <p role="alert">
+            {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.adminRequiredNote')}
+          </p>
+        )}
       {Boolean(draft.result?.automatic_error) && (
         <p role="alert">
           {t('agentWorkbench.autoError', {
@@ -666,23 +752,26 @@ function DraftDetail({
           {t('agentWorkbench.resultPrefix')}
           {draft.result.playlist_id
             ? t('agentWorkbench.resultPlaylistSaved')
-            : draft.result.book_id || draft.result.book_ids
-              ? t('bookCuration.updated')
-              : draft.result.track_id ||
-                  (Array.isArray(draft.result.track_ids) && draft.result.track_ids.length > 0)
-                ? t('agentWorkbench.resultTrackUpdated')
-                : t('agentWorkbench.resultRecorded')}
+            : draft.kind === 'album_metadata'
+              ? t('library.albumSaved')
+              : draft.result.book_id || draft.result.book_ids
+                ? t('bookCuration.updated')
+                : draft.result.track_id ||
+                    (Array.isArray(draft.result.track_ids) && draft.result.track_ids.length > 0)
+                  ? t('agentWorkbench.resultTrackUpdated')
+                  : t('agentWorkbench.resultRecorded')}
         </p>
       )}
       {draft.status === 'applied' &&
         permitted &&
         (draft.revertible ? (
-          ['metadata_batch', 'lyrics_batch'].includes(draft.kind) && confirmRevert ? (
+          batchRevertMessage(draft.kind, t) && confirmRevert ? (
             <div className="workspace-confirm">
               <p>
-                {draft.kind === 'lyrics_batch'
-                  ? t('agentWorkbench.revertConfirmLyricsBatch')
-                  : t('agentWorkbench.revertConfirmBatch')}
+                {draft.title} ·{' '}
+                {Array.isArray(draft.payload.items) &&
+                  t('agentWorkbench.revertScope', { count: draft.payload.items.length })}{' '}
+                {batchRevertMessage(draft.kind, t)}
               </p>
               <div className="workspace-actions">
                 <button
@@ -704,9 +793,7 @@ function DraftDetail({
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  ['metadata_batch', 'lyrics_batch'].includes(draft.kind)
-                    ? setConfirmRevert(true)
-                    : void revert()
+                  batchRevertMessage(draft.kind, t) ? setConfirmRevert(true) : void revert()
                 }
               >
                 {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revert')}
@@ -716,26 +803,235 @@ function DraftDetail({
         ) : (
           <p className="muted">{t('agentWorkbench.statusNotRevertible')}</p>
         ))}
+      <details key={draft.id} className="draft-technical">
+        <summary>{t('agentWorkbench.technicalDetails')}</summary>
+        <p>
+          {t('agentWorkbench.draftMeta', {
+            version: draft.version,
+            date: localDate(draft.updated_at),
+          })}
+        </p>
+        {draft.kind === 'album_metadata' && (
+          <code>{format(draft.before?.album_id || draft.payload.album_id)}</code>
+        )}
+        {Boolean(draft.result?.automatic_error) && (
+          <DiagnosticId id={draft.trace_id} code={String(draft.result?.automatic_error)} />
+        )}
+      </details>
     </article>
   );
 }
-export function Drafts({
-  user,
-  selectedId,
-  initialFilter,
-  onChanged,
-}: {
+type DraftProps = {
   user: User;
   selectedId?: string;
   initialFilter?: 'pending' | 'history';
   onChanged: () => void;
+};
+
+export function Drafts({
+  reviewScope,
+  onExitScope,
+  onGenerated,
+  ...props
+}: DraftProps & {
+  reviewScope?: DraftReviewScope;
+  onExitScope: () => void;
+  onGenerated: (draft: AgentDraft) => void;
 }) {
+  const ids = reviewScope?.draftIds;
+  if (!ids?.length) return <GlobalDrafts {...props} />;
+  return (
+    <TaskDrafts
+      key={JSON.stringify(ids)}
+      scope={reviewScope!}
+      ids={ids}
+      user={props.user}
+      onChanged={props.onChanged}
+      exit={onExitScope}
+      onGenerated={onGenerated}
+    />
+  );
+}
+
+function actionable(draft: AgentDraft) {
+  return draft.status === 'pending' || draft.status === 'approved';
+}
+
+function TaskDrafts({
+  scope,
+  ids,
+  user,
+  onChanged,
+  exit,
+  onGenerated,
+}: {
+  scope: DraftReviewScope;
+  ids: string[];
+  user: User;
+  onChanged: () => void;
+  exit: () => void;
+  onGenerated: (draft: AgentDraft) => void;
+}) {
+  const { t } = useTranslation();
+  const [drafts, setDrafts] = useState<AgentDraft[]>([]);
+  const [failures, setFailures] = useState<{ index: number; missing: boolean }[]>([]);
+  const [held, setHeld] = useState<string[]>([]);
+  const [selected, select] = useState<string>();
+  const [all, showAll] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [revision, reload] = useState(0);
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    void Promise.allSettled(
+      ids.map((id) => api<AgentDraft>('/agent/drafts/' + encodeURIComponent(id), { signal })),
+    ).then((results) => {
+      if (signal.aborted) return;
+      const loaded = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      setDrafts(loaded);
+      setFailures(
+        results.flatMap((r, i) =>
+          r.status === 'rejected'
+            ? [
+                {
+                  index: i + 1,
+                  missing: r.reason instanceof ApiError && [403, 404].includes(r.reason.status),
+                },
+              ]
+            : [],
+        ),
+      );
+      setHeld((current) =>
+        current.filter((id) => loaded.some((d) => d.id === id && actionable(d))),
+      );
+      select(undefined);
+      setLoading(false);
+    });
+    return () => controller.abort();
+  }, [ids, revision]);
+  const pending = drafts.filter((d) => actionable(d) && !held.includes(d.id));
+  const current = drafts.find((d) => d.id === selected) ?? pending[0];
+  const done = drafts.filter((d) => !actionable(d)).length;
+  const summary = !current;
+  const count = t('review.counts', { done, held: held.length });
+  function advance(remaining: AgentDraft[]) {
+    const index = ids.indexOf(current.id);
+    const next = remaining.find((d) => ids.indexOf(d.id) > index) ?? remaining[0];
+    select(next?.id);
+    showAll(false);
+    top.current?.scrollIntoView({ block: 'nearest' });
+  }
+  function updated(value: AgentDraft) {
+    const archived = value.result?.superseded_draft_ids;
+    const superseded = Array.isArray(archived) ? archived : [];
+    setDrafts(
+      drafts.map((d) =>
+        d.id === value.id
+          ? value
+          : superseded.includes(d.id)
+            ? { ...d, status: 'rejected', result: { superseded_by: value.id } }
+            : d,
+      ),
+    );
+    if (actionable(value)) return;
+    setHeld(held.filter((id) => id !== value.id && !superseded.includes(id)));
+    advance(pending.filter((d) => d.id !== value.id && !superseded.includes(d.id)));
+  }
+  if (loading) return <p role="status">{t('common.loading')}</p>;
+  return (
+    <section className="task-review" aria-label={t('review.scope')}>
+      <header ref={top} className="workspace-card">
+        <div className="workspace-card-head">
+          <h2>{scope.title || t('review.scope')}</h2>
+          <button onClick={exit}>{t('review.all')}</button>
+        </div>
+        {scope.summary && <p>{scope.summary}</p>}
+        {summary && <h3>{t('review.summary')}</h3>}
+        <div className="companion-actions tnum" role="status">
+          {current && (
+            <strong>
+              {t('review.progress', { index: ids.indexOf(current.id) + 1, n: ids.length })}
+            </strong>
+          )}
+          <span>{count}</span>
+          {summary && !!held.length && (
+            <button
+              className="primary"
+              onClick={() => {
+                setHeld([]);
+                showAll(false);
+              }}
+            >
+              {t('review.resume')}
+            </button>
+          )}
+          {!summary && (
+            <button
+              aria-expanded={all}
+              onClick={() => {
+                showAll(!all);
+                if (all) select(undefined);
+              }}
+            >
+              {t(all ? (pending.length ? 'review.pending' : 'review.summary') : 'review.show')}
+            </button>
+          )}
+          <button onClick={() => reload(revision + 1)}>{t('review.refresh')}</button>
+        </div>
+        {failures.map((f) => (
+          <p role="alert" key={f.index}>
+            {t(f.missing ? 'review.missing' : 'review.failed', { index: f.index })}
+          </p>
+        ))}
+        {(all || summary) && (
+          <div className="task-members">
+            {drafts.map((d) => (
+              <button
+                key={d.id}
+                aria-pressed={d.id === current?.id}
+                onClick={() => {
+                  select(d.id);
+                  showAll(true);
+                }}
+              >
+                {d.title}{' '}
+                {held.includes(d.id) ? (
+                  <span className="workspace-badge state-pending">{t('review.deferred')}</span>
+                ) : (
+                  <StateBadge state={d.status} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+      {current && (
+        <DraftDetail
+          key={current.id}
+          draft={current}
+          user={user}
+          onApplied={onChanged}
+          onUpdated={updated}
+          onGenerated={onGenerated}
+          onDefer={() => {
+            setHeld([...new Set([...held, current.id])]);
+            advance(pending.filter((d) => d.id !== current.id));
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps) {
   const { t } = useTranslation();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [filter, setFilter] = useState<string>(initialFilter || 'pending'),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<AgentDraft | null>(null),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [queueNotice, setQueueNotice] = useState(''),
     [queueBusy, setQueueBusy] = useState(false);
   const queueSeq = useRef(0);
@@ -786,7 +1082,7 @@ export function Drafts({
     api<AgentPage<AgentDraft>>(
       `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
     );
-  const canReview = user.profile === 'owner' || user.profile === 'librarian';
+  const canReview = user.profile === 'owner';
   const metadata = useWorkspaceResource<{ total: number }>(
     canReview && filter === 'pending' ? '/agent/metadata-review/albums?limit=1' : null,
   );
@@ -812,7 +1108,7 @@ export function Drafts({
         setSelected(fetched);
       })
       .catch((reason) => {
-        if (!c.signal.aborted) setError(errorText(reason));
+        if (!c.signal.aborted) setError(errorFeedback(reason));
       });
     return () => c.abort();
   }, [selectedId]);
@@ -912,7 +1208,7 @@ export function Drafts({
       if (!mountedRef.current || seq !== queueSeq.current) return;
       setSelected(updated);
       setQueueNotice('');
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       if (mountedRef.current) setQueueBusy(false);
     }
@@ -920,6 +1216,45 @@ export function Drafts({
   return (
     <section aria-label={t('agentWorkbench.pageAriaLabel')}>
       <div className="workspace-actions organize-toolbar">
+        {selected && (
+          <div className="draft-detail-nav">
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                ++queueSeq.current;
+                pendingEdgeSelection.current = null;
+                setQueueNotice('');
+                setQueueBusy(false);
+                setSelected(null);
+              }}
+            >
+              {t('agentWorkbench.backToList')}
+            </button>
+            {selectedIndex >= 0 && total > 1 && (
+              <div className="draft-detail-nav-controls">
+                <span className="draft-queue-position">
+                  {offset + selectedIndex + 1} / {total}
+                </span>
+                <button
+                  type="button"
+                  disabled={queueBusy || (offset === 0 && selectedIndex === 0)}
+                  onClick={() => stepDraft(-1)}
+                >
+                  {t('agentWorkbench.prevDraft')}
+                </button>
+                <button
+                  type="button"
+                  disabled={queueBusy || offset + selectedIndex + 1 >= total}
+                  onClick={() => stepDraft(1)}
+                >
+                  {t('agentWorkbench.nextDraft')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           className="text-button"
           onClick={() => {
@@ -979,42 +1314,6 @@ export function Drafts({
       )}
       {selected && (
         <>
-          <div className="draft-detail-nav">
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                ++queueSeq.current;
-                pendingEdgeSelection.current = null;
-                setQueueNotice('');
-                setQueueBusy(false);
-                setSelected(null);
-              }}
-            >
-              {t('agentWorkbench.backToList')}
-            </button>
-            {selectedIndex >= 0 && total > 0 && (
-              <div className="draft-detail-nav-controls">
-                <span className="draft-queue-position">
-                  {offset + selectedIndex + 1} / {total}
-                </span>
-                <button
-                  type="button"
-                  disabled={queueBusy || (offset === 0 && selectedIndex === 0)}
-                  onClick={() => stepDraft(-1)}
-                >
-                  {t('agentWorkbench.prevDraft')}
-                </button>
-                <button
-                  type="button"
-                  disabled={queueBusy || offset + selectedIndex + 1 >= total}
-                  onClick={() => stepDraft(1)}
-                >
-                  {t('agentWorkbench.nextDraft')}
-                </button>
-              </div>
-            )}
-          </div>
           {queueNotice && <WorkspaceNotice notice={queueNotice} />}
           <DraftDetail
             key={selected.id}
@@ -1058,7 +1357,11 @@ export function Drafts({
                       intake: t('agentWorkbench.kindIntakeShort'),
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
+                      lyrics_revision: t('lyricsRevision.title'),
+                      book_transcript_review: t('bookStage.review'),
+                      podcast_transcript_review: t('transcriptReview.title'),
                       cover: t('agentWorkbench.kindCoverShort'),
+                      album_metadata: t('albumEditor.fieldDescription'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
                       book_rule: t('agentWorkbench.kindBookRuleShort'),
                       book_curation: t('agentWorkbench.kindBookCurationShort'),
@@ -1301,7 +1604,7 @@ export function AgentTasks({
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<string | null>(selectedId || null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [maxTracks, setMaxTracks] = useState(500),
     [useAI, setUseAI] = useState(false),
@@ -1358,7 +1661,7 @@ export function AgentTasks({
       await Promise.all([tasks.reload(), schedules.reload(), detail.reload()]);
       return true;
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
       return false;
     } finally {
       setBusy(false);
@@ -1688,7 +1991,7 @@ export function AgentTasks({
                   )}
                   {item.error_code && <p role="status">{errorCodeMessage(item.error_code)}</p>}
                   {(item.error_code || item.counts.failed > 0) && (
-                    <DiagnosticId id={item.trace_id} />
+                    <DiagnosticId id={item.trace_id} code={item.error_code} />
                   )}
                   <div className="workspace-actions">
                     {['queued', 'running', 'retry_wait'].includes(item.status) && (
@@ -1820,9 +2123,9 @@ export function AgentTasks({
                       setUseAI(Boolean(schedule.parameters.use_ai));
                       setMaxCalls(Number(schedule.parameters.max_calls) || 4);
                       setConnection(String(schedule.parameters.connection_id || ''));
-                      document
-                        .getElementById('inspection-form')
-                        ?.scrollIntoView({ behavior: 'smooth' });
+                      const form = document.getElementById('inspection-form');
+                      form?.querySelector('input')?.focus({ preventScroll: true });
+                      form?.scrollIntoView({ behavior: 'instant' });
                     }}
                   >
                     {t('agentWorkbench.editSchedule')}

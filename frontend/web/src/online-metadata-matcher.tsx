@@ -1,3 +1,4 @@
+import { useSingleTrackSources, type SourceOption } from './single-track-sources';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
@@ -29,12 +30,6 @@ export interface MetadataSuggestionItem {
   };
 }
 
-interface SourceOption {
-  id: string;
-  name: string;
-  kind?: string;
-}
-
 interface ProviderResponse {
   suggestions: MetadataSuggestionItem[];
   jobs: Array<{ id: string; status: string; updated_at?: number }>;
@@ -62,32 +57,16 @@ export function OnlineMetadataMatcher({
   const [suggestions, setSuggestions] = useState<MetadataSuggestionItem[]>([]);
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [availableSources, setAvailableSources] = useState<SourceOption[]>([]);
-  const [selectedSources, setSelectedSources] = useState<string[] | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const searchGeneration = useRef(0);
 
-  const filteredSelection = selectedSources
-    ? selectedSources.filter((id) => availableSources.some((source) => source.id === id))
-    : null;
-  const activeSelection =
-    filteredSelection &&
-    filteredSelection.length > 0 &&
-    filteredSelection.length < availableSources.length
-      ? filteredSelection
-      : null;
-
-  function toggleSource(id: string) {
-    if (!activeSelection) {
-      setSelectedSources([id]);
-      return;
-    }
-    const next = activeSelection.includes(id)
-      ? activeSelection.filter((item) => item !== id)
-      : [...activeSelection, id];
-    setSelectedSources(next.length === 0 || next.length >= availableSources.length ? null : next);
-  }
-
+  const { activeSelection, sourceSelector } = useSingleTrackSources(availableSources, {
+    disabled: searching,
+    className: 'matcher-source-chips',
+    label: t('onlineMetadataMatcher.sourceSelectorAria'),
+    allLabel: t('onlineMetadataMatcher.allSources'),
+  });
   const applyResponse = (res: ProviderResponse) => {
     setSuggestions(res.suggestions || []);
     setProviderNames(res.provider_names || {});
@@ -230,33 +209,7 @@ export function OnlineMetadataMatcher({
                 />
               </label>
             </div>
-            {availableSources.length >= 2 && (
-              <div
-                className="matcher-source-chips"
-                role="group"
-                aria-label={t('onlineMetadataMatcher.sourceSelectorAria')}
-              >
-                <button
-                  type="button"
-                  disabled={searching}
-                  aria-pressed={activeSelection === null}
-                  onClick={() => setSelectedSources(null)}
-                >
-                  {t('onlineMetadataMatcher.allSources')}
-                </button>
-                {availableSources.map((source) => (
-                  <button
-                    key={source.id}
-                    type="button"
-                    disabled={searching}
-                    aria-pressed={activeSelection !== null && activeSelection.includes(source.id)}
-                    onClick={() => toggleSource(source.id)}
-                  >
-                    {source.name}
-                  </button>
-                ))}
-              </div>
-            )}
+            {sourceSelector}
             <button
               type="button"
               className="primary-button"

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   RefreshWorkspace,
   useWorkspaceResource,
@@ -74,7 +74,7 @@ export function SystemDiagnostics() {
     [cursor, setCursor] = useState(''),
     [pages, setPages] = useState<LogEvent[]>([]),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [debugModule, setDebugModule] = useState('outbound'),
     [minutes, setMinutes] = useState(5);
@@ -97,7 +97,7 @@ export function SystemDiagnostics() {
       setLogSettings(null);
       setNotice(t('diagnostics.settingsSaved'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -119,7 +119,7 @@ export function SystemDiagnostics() {
       void status.reload();
       void logs.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -141,7 +141,7 @@ export function SystemDiagnostics() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice(t('systemDiagnostics.bundleDownloaded'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -169,23 +169,27 @@ export function SystemDiagnostics() {
       />
       {!status.unsupported && (
         <>
-          <div className="workspace-card">
-            <h2>{t('systemDiagnostics.statusTitle')}</h2>
+          <div className="workspace-inline">
+            <strong>{t('systemDiagnostics.statusTitle')}</strong>
             {status.value && (
-              <p className="muted">
+              <span className="muted">
                 {t('systemDiagnostics.statusLine', {
                   version: status.value.version,
                   schemaVersion: status.value.schema_version,
                   days: status.value.logging.retention_days,
                   limit: Math.round(status.value.logging.max_bytes / 1048576),
                 })}
-              </p>
+              </span>
             )}
             {(status.value?.logging.degraded || logs.value?.degraded) && (
               <p role="alert" className="error">
                 {t('systemDiagnostics.storageDegraded')}
               </p>
             )}
+          </div>
+          <section className="workspace-card" aria-labelledby="logging-heading">
+            <h2 id="logging-heading">{t('diagnostics.settings')}</h2>
+            <p className="muted">{t('diagnostics.settingsHint')}</p>
             <form
               className="workspace-form"
               onSubmit={(e) => {
@@ -193,8 +197,6 @@ export function SystemDiagnostics() {
                 void saveLogSettings();
               }}
             >
-              <h3>{t('diagnostics.settings')}</h3>
-              <p className="muted">{t('diagnostics.settingsHint')}</p>
               <label>
                 {t('diagnostics.minimumLevel')}
                 <select
@@ -210,22 +212,32 @@ export function SystemDiagnostics() {
                   <option value="ERROR">{t('diagnostics.levelError')}</option>
                 </select>
               </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={configured.capture_stack}
-                  disabled={busy || !status.value}
-                  onChange={(e) =>
-                    setLogSettings({ ...configured, capture_stack: e.target.checked })
-                  }
-                />
-                {t('diagnostics.captureStack')}
-              </label>
-              <p className="muted">{t('diagnostics.stackHint')}</p>
-              <button type="submit" disabled={busy || !status.value || !logSettings}>
-                {t('diagnostics.saveSettings')}
-              </button>
+              <div>
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    aria-describedby="logging-stack-hint"
+                    checked={configured.capture_stack}
+                    disabled={busy || !status.value}
+                    onChange={(e) =>
+                      setLogSettings({ ...configured, capture_stack: e.target.checked })
+                    }
+                  />
+                  {t('diagnostics.captureStack')}
+                </label>
+                <small className="muted" id="logging-stack-hint">
+                  {t('diagnostics.stackHint')}
+                </small>
+              </div>
+              <div className="span-all workspace-actions">
+                <button type="submit" disabled={busy || !status.value || !logSettings}>
+                  {t('diagnostics.saveSettings')}
+                </button>
+              </div>
             </form>
+          </section>
+          <section className="workspace-card" aria-labelledby="log-query-heading">
+            <h2 id="log-query-heading">{t('systemDiagnostics.queryHeading')}</h2>
             <form
               className="workspace-form"
               onSubmit={(e) => {
@@ -290,7 +302,7 @@ export function SystemDiagnostics() {
                 </button>
               </div>
             </form>
-          </div>
+          </section>
           <div className="workspace-card" aria-label={t('systemDiagnostics.eventsListAria')}>
             {displayed.map((item) => (
               <article className="workspace-row" key={item.id}>
@@ -306,7 +318,7 @@ export function SystemDiagnostics() {
                     {item.http_status ? ` · HTTP ${item.http_status}` : ''}
                     {item.elapsed_ms != null ? ` · ${item.elapsed_ms} ms` : ''}
                   </small>
-                  <DiagnosticId id={item.trace_id} />
+                  <DiagnosticId expanded id={item.trace_id} />
                   {item.task_id && (
                     <small>{t('systemDiagnostics.taskPrefix', { taskId: item.task_id })}</small>
                   )}

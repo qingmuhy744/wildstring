@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { login, section, test } from './helpers';
+import { captureExperience, login, section, test } from './helpers';
 
 const SHOTS_DIR = process.env.DRAFT_REVERT_SHOTS_DIR || '';
 const TRACE_HEX_BATCH = 'b'.repeat(32);
@@ -24,7 +24,7 @@ async function maybeShot(page: Page, target: Locator | null, name: string) {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 }
 
-test('通知中心支持按运行分组一键撤销全部、单条撤销与 409 冲突提示', async ({ page }) => {
+test('通知中心支持按运行分组撤销本组、单条撤销与 409 冲突提示', async ({ page }) => {
   await page.setViewportSize({ width: 1360, height: 900 });
   const now = '2026-10-19T08:00:00Z';
   let version = 10;
@@ -194,13 +194,13 @@ test('通知中心支持按运行分组一键撤销全部、单条撤销与 409 
   await expect(panel.getByRole('heading', { name: '已应用 2 项整理', exact: true })).toBeVisible();
   await expect(panel).toContainText('整理《夜航船》专辑年份');
   await expect(panel).toContainText('创建《深夜整理》歌单');
-  await expect(panel.getByRole('button', { name: '撤销全部', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: '撤销本组 2 份', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: '撤销', exact: true })).toHaveCount(1);
 
   await maybeShot(page, panel, 'notifications-grouped-1360');
 
-  await panel.getByRole('button', { name: '撤销全部', exact: true }).click();
-  await expect(panel).toContainText('将按逆序整批撤销这 2 项已应用整理');
+  await panel.getByRole('button', { name: '撤销本组 2 份', exact: true }).click();
+  await expect(panel).toContainText('仅逆序撤销本组 2 份');
   expect(batchPosts).toHaveLength(0);
   await maybeShot(page, panel, 'notifications-confirm-1360');
 
@@ -212,11 +212,33 @@ test('通知中心支持按运行分组一键撤销全部、单条撤销与 409 
   await panel.getByRole('button', { name: '确认撤销', exact: true }).click();
   await expect(panel.locator('.workspace-notice')).toContainText('已整批撤销 2 项整理');
   expect(batchPosts).toEqual([{ draft_ids: ['draft-b1', 'draft-b2'] }]);
-  await expect(panel.getByRole('button', { name: '撤销全部', exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: '撤销本组 2 份', exact: true })).toHaveCount(0);
 
+  notices = notices.map((n) => ({
+    ...n,
+    summary: '整理《晴天》专辑歌词',
+    draft_kind: 'lyrics_batch',
+    version: ++version,
+  }));
+  await page.reload();
+  await section(page, '通知中心');
+  await panel.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(panel).toContainText('将整批恢复为应用前的歌词状态');
+  await captureExperience(page, 'lyrics-revert');
+  await panel.getByRole('button', { name: '取消', exact: true }).click();
+  expect(singlePosts).toHaveLength(0);
+  notices = notices.map((n) => ({
+    ...n,
+    summary: '修正《晴天》演职员',
+    draft_kind: 'metadata',
+    version: ++version,
+  }));
+  await page.reload();
+  await section(page, '通知中心');
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('涉及 1 项冲突。');
-  await expect(panel.getByRole('alert')).toContainText(TRACE_HEX_CONFLICT);
+  await expect(panel.getByRole('alert')).not.toContainText(TRACE_HEX_CONFLICT);
+  await expect(panel.getByRole('alert').getByRole('button')).toHaveCount(0);
   await maybeShot(page, panel, 'notifications-conflict-1360');
 
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
@@ -360,6 +382,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
 
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
   await expect(detail.getByRole('alert')).toContainText('涉及 2 项冲突。');
+  await expect(detail.getByRole('alert')).not.toContainText(TRACE_HEX_CONFLICT);
   await maybeShot(page, detail, 'draft-conflict-1360');
 
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
@@ -372,6 +395,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   await page.getByRole('button', { name: '查看草案 统一《叶惠美》专辑艺人', exact: true }).click();
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
   await expect(detail).toContainText('将整批恢复为应用前的资料（含连带封面）');
+  await captureExperience(page, 'draft-revert');
   await maybeShot(page, null, 'draft-batch-confirm-1360');
 
   await detail.getByRole('button', { name: '确认撤销', exact: true }).click();

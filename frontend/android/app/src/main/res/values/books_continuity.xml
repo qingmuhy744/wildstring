@@ -1,0 +1,15 @@
+<resources>
+    <string name="books_read_to">Read to %1$s</string>
+    <string name="books_listened_to">Listened to %1$s</string>
+    <string name="books_read_again">Read again</string>
+    <string name="books_listen_again">Listen again</string>
+    <string name="books_align_listen">Listen from the matching chapter</string>
+    <string name="books_align_read">Read from the matching chapter</string>
+    <string name="books_align_nearby">Try a nearby chapter</string>
+    <string name="books_align_ratio">Jump to about %1$d%%</string>
+    <string name="books_align_return">Return to original position</string>
+    <string name="books_jump_destination">Jumped to %1$s</string>
+    <string name="books_jump_return">Back to previous position</string>
+    <string name="books_pin_panel">Pin panel</string>
+    <string name="books_unpin_panel">Unpin panel</string>
+</resources>

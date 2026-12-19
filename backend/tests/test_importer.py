@@ -555,3 +555,27 @@ def test_hardlink_to_copy_insufficient_storage_rejected(
         )
         assert res.status_code == 422
         assert res.json()["detail"] == "insufficient_storage"
+
+
+def test_import_reuses_verified_metadata_for_album_neighbors(settings, monkeypatch):
+    from wildstring.library import intake
+
+    for n in range(4):
+        path = source(settings, f"{n}.flac", title=f"曲目 {n}")
+        tags = FLAC(path)
+        del tags["albumartist"]
+        tags["artist"] = "同一个艺人"
+        tags.save()
+    calls = []
+    read = intake.read_metadata
+
+    def counted(stream, path):
+        calls.append(path.name)
+        return read(stream, path)
+
+    monkeypatch.setattr(intake, "read_metadata", counted)
+    monkeypatch.setattr(importer, "read_metadata", counted)
+    report = import_music(settings)
+    assert report["counts"]["copied"] == 4
+    assert report["scan"]["counts"]["added"] == 4
+    assert sorted(calls) == ["0.flac", "1.flac", "2.flac", "3.flac"]

@@ -4,6 +4,294 @@
 
 ## [未发布]
 
+## [0.9.1-rc.3]
+
+- 书架支持扫描和上传 PDF。Web 和 Android 可翻页、缩放、按页码跳转并接续阅读。
+- Android 平板支持用手写笔写字、标记和擦除，提供撤销与重做。笔迹按账号和文件版本保存，手机与 Web 只读查看，原件保持不变。
+- Android 歌曲详情将更多操作移到标题栏。宽屏音乐、播客和听书的收起与投放按钮移至左侧安全边距。
+- 修复歌词修订获批后校准面板偶发重复显示的问题。
+- 服务端数据库升级到 schema 86。升级步骤和试用限制见 [RC3 发布说明](docs/releases/v0.9.1-rc.3.md)。
+
+## [0.9.1-rc.2]
+
+- **升级提示**：请同步升级服务端、Web 与 Android。助手和「问 AI」需要已启用的模型连接。移除助手本地关键词检索回退和阅读问答的 `source` 模式。未配置时仍可在设置中管理连接，正常使用搜索、推荐与播放。
+- Android 听书在封面、逐字稿和问答间横滑，逐字稿隐藏匿名说话人编号与结束时间。修复 DLNA 投放时手机媒体卡片缺少书封的问题。
+- Android 手机阅读目录从底部打开。手动选章直接更新阅读位置，临时跳转仍可返回。缓存近期章节以加快回看。
+- Web 和 Android 听书可回顾最近五分钟或直接提问，展开出处即可回听。通用助手可核对有声书的逐字稿覆盖数。
+- 版本说明、验证和限制见 [v0.9.1-rc.2](docs/releases/v0.9.1-rc.2.md)。
+
+## [0.9.1-rc.1]
+
+- 修复已有逐字稿时手动配对书目失败的问题。配对或拆分后，转写任务和校对结果随音频保留，可按原任务撤销校对。
+- Android 长按电子书选段可查看前文摘录，选择模型后可追问并回看人物卡出处。未选段时从阅读工具栏按当前阅读断点回顾。平板支持把面板固定到右侧。
+- Android 听书可切换本章或整本进度，跨章定位跳过隐藏章节。支持按章生成、跟读逐字稿，查看前情和跳回原声。生成任务需要已获书库授权的节点。
+
+- 阅读器可按身份、关系和经历生成带原文出处的人物卡。有声书播放器新增「前情回顾」，支持从逐字稿片段跳回原声、返回原来的播放位置。
+- MCP 可在单独授权「读取电子书原文」后对照合集、按章分页查看原文并校订有声书逐字稿。校对支持版本检查和撤销，不改变书目关联。
+
+- Web 阅读器默认按当前位置限制问答，选中人名可回顾经历和关系。可切换到原文摘录或单独开启全书讨论，支持跳回出处再返回。
+- Web 和 Android 的普通错误提示不再附带诊断编号。助手等功能遇到服务故障时可按需复制编号，管理中心的诊断日志仍显示完整编号。曲库管理员打开「待确认」时不再请求仅实例所有者可见的专辑建议。
+- Web 阅读器选中文字后可点击「问 AI」。默认浮窗保持正文和工具栏原位，点击「固定」可切换为左右分栏。切换选段保留当前对话，收起再打开也能接着写。
+- Web 书架将更多按钮与书名对齐，章节和时间单独显示。书籍详情从「编辑书籍」打开弹窗，重新扫描和删除合并至详情顶部的「…」。从「问 AI 助手」选择个人批注时，可搜索笔记和划线、按章节筛选、跨章勾选并复核。没有批注时隐藏入口。隔离试用库提供听众、资料编辑员和曲库管理员三个身份。
+
+- Web 修复刷新后旧播客定位打断听书接续、定位失败却从头起播并覆盖原断点的问题。有声书迷你播放器和音乐、播客一样在右侧显示列表与数量，刷新后可恢复上次听书。统一全屏播放器的收起按钮，并在有声书接管播放时刷新系统媒体信息，等待定位时可通过系统暂停命令取消播放。
+- 有声书详情、全屏目录和底栏列表统一章节样式，避免重复显示章号。打开播放器目录时定位到当前章，搜索栏固定在列表上方。底栏目录改为按需弹出。详情显示整本进度，底栏与全屏可切换本章或整本并跨章拖动。无系列名或卷序时隐藏系列连播。
+- Web 个人设置中的侧栏导航支持显隐、组内排序及恢复默认，按当前浏览器及账号独立保存。书架批量选择和操作按组排布。
+- Worker v0.1.2 可预取已排队的有声书章节。播客与有声书共用一个预取槽，按节点能力与书库授权领取。
+- 验证范围包含隔离书库的 WebKit、Chromium 播放与模拟媒体命令。macOS 独立网页应用的系统卡片及实体耳机仍需实机核验。
+
+## [0.9.1-alpha.9]
+
+- 管理中心独立显示算力节点。配套 Worker v0.1.1 支持按设备选择播客、有声书、补声纹和歌词校准任务。新增评书单人演播模式。
+- Web 与 Android 通过现有账号 SSE 通知核对接续，保留 HTTP 回退。Web 播客逐字稿支持搜索、按说话人筛选与专注阅读，单集收藏固定于底部。
+- 有声书可手动选择配对原文章节、重新匹配或强制转写。播客与有声书校对草案可分别授权自动应用和撤销。
+- Web 和 Android 播客续播保留同秒暂停点。Web 需要换位置时先定位再出声，保留跨设备书签检查。
+- Web 播客播放器精简报头和页脚，逐字稿与简介时间轴可并排阅读，等待转写时显示阶段与分片进度。
+- Web 有声书播放器支持章节目录、逐字稿和配对原文跟读。可单章或批量转写本地书库音频，MCP 文字校对遵循账号草稿策略。SQLite schema 85 为章节任务增加独立书库授权，需要支持章节的 V1 节点。
+
+## [0.9.1-alpha.8]
+
+- 新逐字稿可按本节目已登记声音自动归名，支持纠错、撤销并排除。Web 节目人物页汇总出场记录、待确认分组、常驻声音和自动归名，历史回填须人工确认。
+- 修复同一显卡的两种显存读数反复重置转写速度、下一集预处理时误报暂挂的问题。节点详情显示统计集数和近期倍率，移除曲库授权旁的启动参数提示。
+- SQLite schema 84 增加自动归名分数。Worker 协议 V1 和 Android Room v3 保持不变。
+
+## [0.9.1-alpha.7]
+
+- 播客下载线程在服务停止时立即结束空闲等待，重试退避和慢速下载间隔也支持唤醒。交互下载继续优先，同优先级按加入顺序处理。
+- 配套转写节点 Worker v0.1.0 提供独立安装包。与 alpha.6 共用协议 V1，服务端数据库沿用 schema 83。
+- Web 回归按测试环境去重，Android 设备测试可单独重试失败方法。上传临时目录改在实际容器中检查。
+
+## [0.9.1-alpha.6]
+
+- Web 管理中心的转写节点页支持查看排队、插队与预取状态，显示近期转写速度、阶段耗时、硬件采样、节点本地调优偏好、生效策略和人声缓存开关。SQLite schema 83 只保存每个节点的最新采样。
+- 转写节点和服务端沿用 Worker 协议 V1，需同步更新。未发送协议头的节点会收到 HTTP 426。SQLite 迁移至 schema 82，保留已有逐字稿和任务。Web 可暂停批量派发、取消等待项或重试失败项。音乐库需按节点单独授权。
+- Web 逐字稿支持试听、拆分与合并说话人，确认身份后可选择记住声音、预览跨集候选并撤销回填。补声纹保留校订稿和人工归名。
+- Web 歌词编辑支持整体平移或交给节点校时，临时单曲可选分片后优先、整集后执行或指定节点。MCP 可在单独授权后提出逐行文字修订，站内试听并确认后应用，可从历史恢复。
+- Web 播客节目页支持跨页多选，可批量加入待播、生成逐字稿、切换收听与收藏状态、保存到服务器或取消个人保存。转写前可核对集数和总时长，已有稿件和任务会自动跳过。
+
+## [0.9.1-alpha.5]
+
+- Web 进度条拖动时本地预览，松手定位一次。AAC 换源时不再发送临时暂停给其他设备。
+- 大型播客按范围分页，搜索覆盖完整简介，播放队列不再重复读取全节目简介。逐字稿逐段平滑跟读，手动浏览时暂停跟随。
+- Web 与 Android 可单独启用 Apple Music 三地榜单及 ListenBrainz 相似艺人，保留 Last.fm 和本地推荐。
+- 支持外部 MCP 分页读取有权访问的逐字稿、提交局部校订草案。人工确认后应用，可撤销。SQLite 升级至 schema 81。
+- Web 找歌输入时保持面板展开，清空后可以继续输入。推荐依据和数据源检测在收到 Last.fm 错误 33 时明确提示 API Key 所属账号需要 Pro。
+- Web 播客单集列表和详情可在播放前生成、取消或阅读逐字稿。统一搜索、排序和筛选控件高度，修复悬停时播放图标难以辨认的问题。
+
+## [0.9.1-alpha.2]
+
+- 播客支持独立转写节点和单集任务队列。Web 与 Android 可查看服务端逐字稿、发起或取消任务，并按说话人和时间码跟读。升级前请阅读[发布说明](docs/releases/v0.9.1-alpha.2.md)，备份后迁移到 SQLite schema 80。
+- Web 听书时减少无关列表更新，长播客列表分块渲染。音乐暂停后减少重复存档与上报。隐藏页面停止界面轮询，书架、播客与管理页面按需加载。桌面应用更新复用未改变的静态资源。
+- Web 在同一账号和曲库内切页保留找歌候选、顺序与歌单名称。保存曲目失败可重试。改善播放滑杆、黑胶阴影和已听完单集的文字对比度。
+- Web 全屏播放减少黑胶和磁带旋转时的主线程工作。逐行歌词按时间点切换，逐字高亮仅在对应片段播放时连续更新，页面隐藏后停止绘制。
+- Web 全屏播放键的加载环按整像素对齐，播放和暂停图标保持原尺寸。
+- Web 打开模态弹窗后，滚动标题栏、底部按钮或遮罩时背景保持原位。长正文可独立滚动，关闭最后一层弹窗后恢复页面滚动。
+
+## [0.9.0-alpha.34]
+
+- Android 可从专辑页、歌曲列表和播放器的 ⓘ 查看详情，复制完整名称。点开长标题或简介时，曲目列表保持原位。
+- Web 找歌生成歌单后可在列表上方改名、试听和保存。长列表独立滚动，悬停或聚焦歌曲可调整顺序，更多菜单可移除歌曲。
+- Web 支持音量键盘精细调节与全局快捷键（`Shift + ↑/↓`、`Option/Alt + ↑/↓`、`M` 静音），点击音量滑杆即可聚焦并用方向键或滚轮微调；侧栏底部与「关于撒野」新增键盘快捷键入口。同步优化深色首帧标题栏配色并按需申请持久化离线存储。
+- Web 统一弹窗初始聚焦规则与浅深色弹窗配色：打开设置与详情类弹窗不再默认选中右上角关闭按钮或画多余焦点框，关闭后把焦点还回原触发控件；统一全站复选框主题色、下拉箭头间距、浅色弹窗底色与柔和背景遮罩，并分段整理响度均衡弹窗卡片。
+- Web 全局界面梳理与规范对齐：同步更新 [设计规范](DESIGN.md)，修复全站 `<select>` 下拉箭头与浅色任务状态对比度，统一设置与管理分区卡片、多段设置弹窗子卡片、吸底操作栏与按钮语义层级。详见[发布说明](docs/releases/v0.9.0-alpha.34.md)。
+
+## [0.9.0-alpha.33]
+
+- Web 和 Android 分章同步阅读和收听进度。Android 支持按章补传离线断点。旧书只显示能确认的记录。
+- Android 为继续阅读、继续听、选择章节和添加书签等操作增加触感。恢复有声书播放器下滑收起，将「问 AI 助手」移入书籍详情的更多菜单。
+- Android 直连 DLNA 音箱时检查播放进度是否前进，停滞时自动重试一次。Web 和 Android 改进跨设备接续，避免切换输出时产生多余提示。
+- Docker 发布跨版本复用构建缓存，按架构比较镜像层。服务端 SQLite 升至 schema 79，升级前请备份。详见[发布说明](docs/releases/v0.9.0-alpha.33.md)。
+
+## [0.9.0-alpha.31]
+
+- Android 电子书可以跨行、跨段拖选，在同一页或滚动视口里复制、划线、写批注。保存时分别记录起止段落和原文位置。
+- Web 与 Android 改进章节标题和正文排版，支持调整首行缩进、行距、段距、字体、字号及阅读宽度，按账号在本机保存。详见[发布说明](docs/releases/v0.9.0-alpha.31.md)。
+
+## [0.9.0-alpha.30]
+
+- 桌面 Chrome 和 macOS Safari 可将撒野作为独立窗口启动。个人设置中的「关于撒野」提供安装入口或指引。断网启动时优先打开离线音乐。
+- Web 听书将章节、书名和控制操作交给系统媒体控件。Android 分开听书与音乐／播客通知，避免暂停回报覆盖正在播放的章节。
+- DLNA 播客投放核对实际定位，Android 在音箱从头播放时保护原断点。实体音箱仍待验证。
+- Android 手机播客顶栏优先单行排列，保留各控件的触控范围。详见[发布说明](docs/releases/v0.9.0-alpha.30.md)。
+
+## [0.9.0-alpha.29]
+
+本次合并发布三个开发批次，升级路径从 [alpha.26](docs/releases/v0.9.0-alpha.26.md) 直接到 [alpha.29](docs/releases/v0.9.0-alpha.29.md)。服务端 SQLite 升至 schema 78，Android Room 保持 v3。
+
+### alpha.27 · 播放与交互
+
+- Web 改进音量调节、推荐反馈、播客时长、收藏、待播规则、弹窗焦点、搜索和错误重试。Android 优化专辑标题、歌词切换和播放器收起。
+- 管理中心调整诊断和歌曲读取，助手切换会话时按新会话恢复模型连接。
+
+### alpha.28 · Android 性能
+
+- 减少歌词同步、队列拖动、卡带绘制和阅读分页的重复计算，避免重复请求插图尺寸和页面组合期间同步解密账号。
+
+### alpha.29 · 播放器、跨设备接续与逐字稿
+
+- Android 统一三类媒体的收起、投放与定时入口，听书跳转和播客同序。平板把单集收藏放在标题旁，阅读切换放入右栏。
+
+- Web 和 Android 支持播客与有声书的暂停接续。两端可从本机打开 MOSS 逐字稿，按时间和说话人跟读。未接入自动识别服务。
+
+## [0.9.0-alpha.26]
+
+### Added
+
+- Web 支持比较和恢复曲目资料、歌词、专辑简介及封面。所有者可在管理中心预览并执行[历史清理](contracts/history-retention.md)。服务端 SQLite 升至 schema 77，旧 `metadata_history` 表不迁移，升级前请备份。
+- MCP `get_lyrics_quality` 提供首尾歌词样本、全曲时间戳覆盖率和时间顺序检查。
+
+### Changed
+
+- 单集音频接口统一由服务端返回文件或代理源站，移除省略 `proxy=1` 时的 307 跳转，保留原有播放缓存策略。
+- Android 优化有声书章节入口和编辑菜单，投放时在系统媒体会话中显示章节信息，改善双语歌词的层级与换行稳定性。
+
+## [0.9.0-alpha.25]
+
+### Changed
+
+- **MCP 协议边界懒加载兼容与单曲歌词 7 天可逆对齐** · 在 stdio `mcp_bridge` 与 Streamable HTTP `/mcp` 两条传输通道的协议边界，针对 `inputSchema` 声明顶层 `object` 或 `array`（且不含 `string`）的参数自动解码单层 JSON 编码字符串（上限 128 KiB），并在客户端包装层把嵌套参数损坏为 `bool`/`null` 时补充提示，不改动公开 `inputSchema`、字符串字段或 REST `/drafts` 严格校验；同步将单曲 `lyrics` 草案纳入 `MCP_REVERTIBLE_KINDS`（7 天可逆并保留 `409 lyrics_file_changed` 校验）以对称匹配账号自动应用授权，批量 `lyrics_batch` 继续保留为人工确认与站内撤销（见[Agent 平台与 MCP 契约](contracts/agent-platform.md)）。
+
+### Fixed
+
+- **Web 助手步骤边框、快捷指令与通知队列联动，以及 Android 书架筛选胶囊与政策译名** · 移除 Web 助手浅色主题 `.assistant-steps-toggle` 紧缩灰框并统一内边距与悬停表面，打开通知队列条目时自动收起通知浮层，全局 `Cmd/Ctrl + K` 补充 `e.code === 'KeyK'` 兜底（兼容非拉丁或异常布局事件）；补全 Android 整理策略 `book_curation`（`书目整理` / `Book curation`）显示标签，并将书架 `ShelfFilter` 与 `StaticShelfFilter` 统一到 `BookChoicePill`（48dp 高度、1dp 描边、8dp 行距及长名称省略保护）；同步移除 `scripts/install_audio_deps.sh` 中导致 Ubuntu 26.04 runner 依赖破损的缓存 `.deb` `dpkg -i` 强制解包回退路径。
+
+## [0.9.0-alpha.24]
+
+### Changed
+
+- **全端 UI/UX 规范审计与可读性提升（Web & Android）** · 本版纯属前端视觉交互优化与设计规范文档对齐，零后端逻辑、接口契约或数据库变更（服务端 SQLite 保持 schema `76`、Android Room 保持 `v3`，与 `0.9.0-alpha.23` 服务端完全兼容）：Web 全屏播放器与无封面氛围回退统一暖碳令牌，播客清理危险/下载/存储按钮统一浅深主题高对比度令牌，全局 `:focus-visible` 统一 `2px` 轮廓与经典 `15px` 滚动条底部播放栏（保留 `112px`）右缘对齐，队列抽屉去除重阴影并改用 `44px` 矢量关闭按钮，播客详情与单集弹窗、VU 刻度及电台排版精简对齐，补齐投屏设置三态与命令搜索单 Tab 键鼠流；Android 补全播客单集／播放器、投屏节点、队列与伴读次级按钮 `>= 48dp` 触控目标并强化「曲目资料」可点行反馈，磁带手写墨色统一暖棕 `#4A3B2E`、无封面氛围底层改用暖碳／暖纸中性表面，调整节目筛选胶囊序并突出珊瑚色可听计数；同步在 `DESIGN.md` 统一中文品牌「撒野」、底部播放栏 `112px` 及 Web 收音机 VU／节目操作区尺寸。
+
+### Fixed
+
+- **Web 与 Android 对比度、布局避让与队列排序细节** · 修复 Web 全屏开启时 Toast 与歌词控件或广播刊头重叠、播客搜索框聚焦扩宽挤推操作区、原始 ISO 日期显示及投屏弹层键盘焦点丢失/未回焦问题；修复 Android 已听完剧集整行透明降读（文本对比度达浅色 `5.17–5.3:1`／深色 `6.8–7.05:1`）、「封面｜文章」未选中分段低对比度（浅色 `4.81–4.83:1`／深色 `5.34–5.39:1`）、播客文章内边距／末行裁切与 `3dp` 强调竖线行边界指示、`CastNodesSettings` 软键盘遮挡、`CastOutputSheet` 音量区裁切、`QueuePanel` 拖拽重排跳号及平板手势导航栏间距，并修正 `NativePlaybackTest` 平板暗色磁带截图主题同步时机。
+
+## [0.9.0-alpha.23]
+
+### Added
+
+- **全栈有声书 DLNA 与 Cast Bridge 投放** · 新增 `book_ch_<book_id>_<chapter_index>` 队列 ID 约定与可选 `stream_path`／`clip_start_ms`／`clip_end_ms` 字段；后端放行 Cast 节点令牌按账号 `books:read` 与书库授权访问有声书音频流和封面；Rust `cast-core`／`cast-dlna`／`cast-airplay2` 支持多章单文件 M4B 章界切片与客户端托管结束；Android（局域网 DLNA 直连优先本地已下载音轨 + Cast Bridge）与 Web 均在有声书播放器接入输出设备切换、章节交接、`listening-progress` 同步与 `409` 冲突提示、隐藏章跳过、系列自动连播及与音乐／播客抢占接管时的干净脱离（见[书架契约](contracts/bookshelf.md)与[投放桥契约](contracts/cast-bridge.md)）。
+
+### Changed
+
+- **全仓常驻提示清理与受限控件按需反馈** · 移除 Android 与 Web 播客／有声书投放界面常驻原速长句及全屏顶栏限制说明，改用紧凑设备胶囊与视觉置淡的 `1×` 点按轻提示；补齐播客增益、不支持跳转／音量／静音及含播客队列分享按钮的置淡态与按需轻提示；精简收听排行、库外推荐、发现页、播放队列、增益面板、播客缓存／去重回填、上传区与设置页的冗余引导段落，保留全部真实加载、空态、错误、权限、同步冲突与危险确认；Android Web 管理占位页与设置入口补齐打开网页与复制链接；按确认口径保留 Web 播客舞台复古广播报头并简化无简介空态为「这一集没有简介。」，保留登录页左侧品牌黑胶区并移除表单重复副标题，同步修正 Android 库外推荐缓存时间分隔空格。
+
+### Fixed
+
+- **DLNA 暂停后恢复从头（0:00）起播与慢设备就绪重寻址** · 修复 Android 直连 `DirectDlnaController` 与 Rust `cast-dlna` 在面对小爱音箱 S12 等暂停后跌回 `STOPPED` 或发送零位置回报的渲染器时丢失断点的问题：暂停前采样正位置、屏蔽暂停与过渡态零位置清零、快速恢复前主动探测传输状态并在裸 `Play` 静默回零时自动补回定位，按轮次独立就绪窗口等待 `PLAYING` 并在探针不可用或超时后仍尝试 `Seek` 及预算内重试；同步收口 `next`／`previous` 对单章有声书的拦截并补充双端确定性回归测试（见[投放桥契约](contracts/cast-bridge.md)）。
+
+## [0.9.0-alpha.22]
+
+### Added
+
+- **播客播放来源区分、全屏原生输出切换与文章时间码跟随（P1-05）** · Web 播客舞台、队列面板及 Android 播客队列与迷你播放器区分「顺着待播列表播放」／「顺着《节目》播放」并统一「接下来播放／待播列表」命名；Web 全屏播放器底部控制栏接入原生输出设备切换入口；Web 播客手记与 Android 播客文章高亮当前时间码章节并在滚离视口时提供按需「回到当前段落」跳转，同步规范 Android 节目标记与详情排版间距（见[播客待播列表契约](contracts/podcast-queue.md)与[投放桥契约](contracts/cast-bridge.md)）。
+- **双载体书架接续、对齐返跳与 Pad 阅读器增强（P1-06）** · Web 与 Android 书架卡片展示读听双进度与双载体续看／续听入口；跨载体对齐区分章节精确匹配、序号相近与比例估算文案并过滤隐藏章节；目录、书签、批注、全文搜索与对齐跳转后支持一次性返回原位置；Web 手动双载体配对候选展示作者、载体格式、章数／时长、演播者与同名短后缀消歧并完善笔记权限／错误样式与来源复选框配色；Android Pad 宽屏支持固定功能侧栏并联动调整正文宽度，Phone 正文边距调为 `28dp` 并完善悬浮选区工具栏安全边距（见[书架契约](contracts/bookshelf.md)）。
+
+## [0.9.0-alpha.21]
+
+### Added
+
+- **AI 音乐伙伴、内联歌单试听与可移除内容上下文（P1-03）** · 承接并发布 Web 与 Android 助手内联可试听歌单草案卡片（逐曲在线核验可用性与权限、`add_track_ids` 增量预览、5 首折叠展开、单曲/整卡试听、接到队尾、就地保存及 `409` 版本冲突重载），纯文本伪造曲目 ID 不渲染卡片；支持从歌曲、专辑、歌单及书架携带可移除「正在讨论…」上下文胶囊与体裁快捷提示进入助手（Web 书架仅携带用户主动勾选的批注，不附正文或未选批注），Android 提供显式选用在播曲目/播客芯片（见[个人曲库契约](contracts/personal-library.md)、[智能体平台契约](contracts/agent-platform.md)与[书架契约](contracts/bookshelf.md)）。
+- **任务作用域连续审阅、分组通知与 Android 网页接续（P1-04）** · 承接并发布 Web 限定于单轮助手、书目批整理与规则扫描 `draftIds` 的连续审阅视图（首选「接受并继续」、跳过/暂留、拒绝并继续、审阅总结、恢复暂留、`403/404` 提示与全站切换）；Web 通知中心支持展开分组全成员、直达本组连续审阅及明确作用域的「撤销本组 N 份」二次确认，按钮尺寸与单条操作对齐；Android 六类复杂草案弹窗底部提供「在网页端审阅」与「复制网页链接」（自动按激活服务地址拼接 `#agent/drafts/{id}`）。
+
+### Fixed
+
+- **Android 专辑／歌单「问 AI 助手」紧凑工具栏收敛** · 修复 [Release #49116039202](https://github.com/qingmuhy744/wildstring/actions/runs/49116039202) 在 `verify_android / emulator (2)` 暴露的 `ContinuousCatalogTest.compactAlbumAndNestedNavigationReturnToPlayerWithLyrics` 回归：移除 `AlbumDetailHeader` 下方单独占行的文字按钮，改置入 `CatalogToolbar` 内的 `catalog-ask-assistant`（`AutoAwesome`）图标按钮并计入工具栏宽度预算，恢复紧凑专辑页至少 4 行完整可见曲目（实测 5 行）。
+
+## [0.9.0-alpha.20]
+
+- 已创建标签 `v0.9.0-alpha.20`。[Release #49116039202](https://github.com/qingmuhy744/wildstring/actions/runs/49116039202) 在 `verify_android / emulator (2)` 暴露了 `ContinuousCatalogTest.compactAlbumAndNestedNavigationReturnToPlayerWithLyrics` 因专辑／歌单「问 AI 助手」单独占行压缩首屏可见曲目行数的回归，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.21](docs/releases/v0.9.0-alpha.21.md) 承接。
+
+## [0.9.0-alpha.19]
+
+### Added
+
+- **桌面全局命令搜索、快捷键体系与 Android 音乐页搜索入口（P1-01）** · 承接并发布 Web 侧栏入口与 `Cmd/Ctrl + K` 全局命令搜索面板、全局 `Space` / `J / K` / `Enter` / `Shift + Enter` / `?` 快捷键体系，以及 Android 音乐页顶栏直达搜索入口并自动聚焦搜索框（见[个人曲库契约](contracts/personal-library.md)与[曲库接口](contracts/library-api.md)）。
+- **Web 播放队列拖拽重排、拖放入单与普通歌单完整排序（P1-02）** · 承接并发布 Web 本机播放队列手柄拖拽与 `ArrowUp/ArrowDown` 调序、歌曲列表拖入侧栏普通歌单，以及普通歌单全量分页「整理顺序」弹窗（多选/`Shift` 连选、批移、`409` 冲突与 `403` 提示）。
+
+### Fixed
+
+- **Android 歌词视口事件驱动调度与逐字重组隔离** · 修复 `LyricViewport` 播放期间无条件每 `16ms` 驱动 wall-clock 状态导致纯文本／行级歌词及低速模拟器持续重组并触发 `ComposeNotIdleException` 的问题：改为按纯文本、行切换与逐字 `words` 区间事件计算休眠间隔，仅在开启动态效果且高亮行逐字推进时按 `16ms` 刷新；用 `derivedStateOf` 隔离当前高亮行计算并将逐字着色抽至叶组件 `LyricLineText`，同时将 `NativePlaybackTest.appearanceControlsDuringPlaybackDoNotRebuffer` 清理改为 `onAndroidMainUntil`。
+
+## [0.9.0-alpha.18]
+
+- 已创建标签 `v0.9.0-alpha.18`。[Release #49097435813](https://github.com/qingmuhy744/wildstring/actions/runs/49097435813) 在 `verify_android / emulator (1)` 暴露了 `NativePlaybackTest` 因 `LyricViewport` 播放期无条件每 `16ms` 重组触发 `ComposeNotIdleException`，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.19](docs/releases/v0.9.0-alpha.19.md) 承接。
+
+## [0.9.0-alpha.17]
+
+### Changed
+
+- **Web 移动端策略收口、测试夹具统一与全仓冗余精简** · 按「桌面端（含窄窗口回流）使用 Web、手机日常使用 Android 原生端」的定位，将 Web `390px` 手机验收范围收口至登录与外部浏览器打开的 MCP OAuth 2.1 授权（更新 `AGENTS.md`、`DESIGN.md`、`docs/development.md` 与 `contracts/dark-theme.md`），并把 Playwright `mobile` 项目限定至 `mcp-oauth.spec.ts`；将 Playwright 特殊夹具映射统一至 `scripts/web_suites.py`；清理退出入口的旧播客播放器界面、失效 CSS、未引用符号与 152 组未用 Android 双语文案，将 Web 播客待播弹窗统一收敛为 `PodcastInboxDialog`，并对后端、Web、Android 与构建脚本局部重复逻辑完成去重（55 个文件净减少 2,156 行）。
+- **Web 侧栏、草案详情、菜单键盘交互与播客等待播统一** · 收紧较低桌面高度下的侧栏导航行距并保持主题与退出操作同排；仅一条草案时隐藏翻页控制，草案详情优先展示当前值、建议值与来源依据并将版本、时间和跟踪编号折叠进「查看技术详情」，`album_metadata` 使用对照描述并明确只读账号禁用拒绝按钮；Web 与 Android 助手示例提示改为仅填入输入框并保护已有草稿；专辑菜单、歌单右键菜单与悬浮播放队列统一支持初始聚焦、方向键、`Escape` 关闭与回焦，900px 窄屏打开队列时隐藏重叠通知铃铛；Web 批量加入歌单展示已加载曲目数量与目标歌单名；Web 全端统一「待播列表」文案。
+- **Android 离线摘要分层** · 离线保存卡片按已暂停、下载中、失败分别汇总计数并支持 `0 MiB` / `B` / `KiB` / `MiB` 精确显示，区分暂停续传与失败重试图标，空态提供「浏览音乐」入口直达曲库。
+
+### Fixed
+
+- **AI 曲库查漏诚实性、批量撤销确认与电子书阅读边界** · 移除未识别艺人默认查询「许嵩」及「全网排行」误导描述，后端改为规范化署名精确匹配内置代表作参考，Android 仅在识别到单一内置参考艺人时附加 `/api/v1/ai/catalog-gaps` 查询并补齐加载态、零参考、失败重试、`401/403` 拒绝与播放失败反馈（见[智能体平台契约](contracts/agent-platform.md)）；Web 通知中心单条撤销与草案详情统一对 `metadata_batch` 和 `lyrics_batch` 要求二次确认；Web 与 Android 电子书阅读器改为按可读正文顺序计数并保留原始 `spine_index` 锚点，分离目录、正文、进度、笔记/书签与搜索的加载、空态、权限拒绝与重试/删除保留反馈（见[书架契约](contracts/bookshelf.md)）。
+- **播客投放时间码能力校验、待播起播反馈与 761px 顶栏对齐** · Web 播客文章页遵循投放设备 `capabilities.can_seek`，不支持定位时禁用时间码跳转并提示设备限制；点击播放待播列表时进入准备态并等待实际读取、解析与播放器接管结果再处理关闭或报错；修复 761px 宽下播客页头按钮折行与纵向错位（标题及顶栏按钮相对通知铃铛中心偏差均归零）（见[播客待播契约](contracts/podcast-queue.md)）。
+- **Android 发布检查助手示例断言修复** · 修复 `RecommendationExperienceTest.assistantEntryUsesCurrentMobileWorkspace` 对 Wave 2 调整前旧示例提示文本的硬编码断言，改为读取资源 `R.string.agent_ws_assistant_title` 与 `R.string.agent_ws_prompt_example_1`，并同步收口 `podcast-favorite-challenge.spec.ts` Toast 断言与夹具状态重置。
+
+## [0.9.0-alpha.16]
+
+- 已创建标签 `v0.9.0-alpha.16`。[Release #49079211757](https://github.com/qingmuhy744/wildstring/actions/runs/49079211757) 暴露了 Android `RecommendationExperienceTest.assistantEntryUsesCurrentMobileWorkspace` 仍断言 Wave 2 更新前的旧提示词示例「把我很久没听的收藏整理成歌单」，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.17](docs/releases/v0.9.0-alpha.17.md) 承接。
+
+## [0.9.0-alpha.15]
+
+### Added
+
+- **独立专辑简介、聚合资料与 MCP 草案（Schema 75 → 76）** · 服务端新增 `album_metadata` 表按库与派生专辑 ID 独立维护专辑简介及乐观锁版本；专辑列表、艺人专辑列表与单张专辑详情（`GET /api/v1/albums/{album_id}`）批量聚合发行日期、厂牌、流派与标签，详情额外返回简介与版本。管理端 `GET/PUT /api/v1/manage/metadata/albums` 支持独立保存简介、改名／重扫全员同向安全迁移与原 ID 版本水位线保留；音乐 `.wildstring/manifest.json` 新增 `album_metadata` 与 `tracks[].album_key` 支持无损携带与防覆盖恢复；MCP 与整理工作台新增可原子撤销的 `album_metadata` 草案与独立自动应用授权（见[曲库接口](contracts/library-api.md)、[曲库管理](contracts/library-management.md)、[便携侧车](contracts/wildstring-sidecar.md)、[智能体平台契约](contracts/agent-platform.md)）。
+- **跨端播客投屏与混排队列** · Cast Hub 与纯 Rust `cast-bridge` 识别 `podcast_ep_<episode_id>`，支持音乐与播客混排队列、按节点所属账号校验播客目录权限、代理拉流（优先已保存音频并透传 `Range`）及同源相对路径封面校验；Web、Android 及 Android 直连 DLNA 接入播客队列投屏与进度续播，独立静态安装包与容器分发仍待 [Phase 5](docs/plans/cast-bridge.md)（见[投放桥契约](contracts/cast-bridge.md)）。
+- **电子书分组目录目标与完读定位** · 电子书 `manifest` 逐章返回 `is_group`、`target_spine_index` 与顶层 `last_readable_spine_index`，自动识别纯标题分组并指向之后首个可读正文，保留原始 `spine_index` 以兼容历史进度、搜索、书签与批注锚点，完读门槛忽略尾部空页与纯分组标题（见[书架契约](contracts/bookshelf.md)）。
+- **Android 共享播放器转场与 Cover AGSL 氛围背景** · 引入 `SharedTransitionLayout` 在 MiniPlayer 与全屏播放器间连续展开封面与标题并保持目录组合槽与滚动位置固定；Cover 皮肤在 Android 13+ 新增 AGSL `RuntimeShader` 低饱和慢流封面背景（暂停、后台或减少动态效果立即停帧，Android 12 及以下静态回退，Vinyl 与 Cassette 禁用）。
+
+### Changed
+
+- **Web 界面动效、组件原语与高频渲染隔离** · 引入 `@base-ui/react`（行菜单与播客菜单）、`motion`（接入 `MotionConfig reducedMotion="user"` 与统一浮层弹簧／透明动效）和 `sonner`（状态 Toast）；将专辑头部收紧并支持两行折叠简介，播放进度条与歌词高亮改为局部订阅更新以隔离页面与列表重渲染。
+- **Android 音乐弹窗、目录导航、离线与助手顶栏打磨** · 重排曲目资料、歌曲操作与播放器／专辑操作弹窗，共享封面与标题层级并分离目录操作与皮肤／播放控制；统一音乐「专辑 / 歌曲 / 艺人」顶部工具栏与左缘并左对齐专辑排序，曲目行去掉右侧静态均衡器与错位左竖条、保留左侧动态波形与高亮底色；字母索引条移除水波纹并新增高斯波浪微浮与 API 34+ 棘轮触感；离线保存页重排为三个分组卡片，收紧 AI 助手 390dp 顶栏并统一书架搜索／上传高度与等宽三栏章节底栏（参数见[视觉规范](DESIGN.md)）。
+
+### Fixed
+
+- **小爱／DLNA 恢复、AirPlay 2 容错与投放并发竞态闭环** · DLNA 发现新增 `upnp:rootdevice` 与 `ssdp:all` 探针、按服务类型前缀兼容版本并优先局域网接口避开 VPN 网卡，起播读回真实音量与静音状态；针对小爱 S12 等设备暂停后上报 `STOPPED`／`NO_MEDIA_PRESENT` 保留租约与非零位置，恢复或 `Play` 超时／失败时快速重装当前流并定位；观测到回拖时重置结尾水位线避免误判自然结束，播客或混排边界自然结束上报 `stop_reason="ended"` 经进度确认后再显式切集。服务端 Cast Hub 按设备串行化命令并丢弃已停止的待发 `play_queue`，AirPlay 2 在持续 RTP 发送失败时及时报错；Web、Android 与直连 DLNA 补齐在途切歌、定位、停止、删队、重排、旧服务端 `404` 兼容与并发抢占竞态修复。
+- **电子书选词高亮与每日推荐刷新体验** · 修复并加固 Android 电子书阅读器长按选词、句柄拖拽与高亮批注保留；Web 与 Android 清理每日推荐生成并发 `409 recommendation_generation_in_progress` 冲突提示（Web 改用可消除 Toast 并在载入后自动关闭，Android 将日推状态提升至 ViewModel 跨页面保活并恢复下拉刷新）；修复 Web 窄侧栏底部按钮文字异常换行，以及 `RowMenu` 关闭退出过渡结束时若焦点已移至新弹窗或相邻菜单仍被 `finalFocus` 抢回焦点的竞态。
+- **Android 队列编辑代次、Cover 动效、后台同步提示与登录竞态修复** · 从 `MusicViewModel.localPlaybackEpoch` 移除 `+ cast.queueEditRevision` 并拆出独立的 `sharedHandoffEpoch` 供跨设备接续 `checkSharedPlayback()`、`acceptHandoff()` 与 `resumeShared()` 校验，既避免 `addToQueue()` 结束触发 `cast.onQueueEdited()` 误使并发 `playCollection()` 失效，也防止在途入队完成时被自动或手动接续覆盖；修复 `PodcastProgress.flush()` 后台上报成功后误清空并发播放读取失败或已完播提示的问题并加固 `CastPodcastRegressionTest` 并发同步；为 Cover AGSL 仪器测试补充系统动画缩放控制与 `0.0` 减动效停帧校验，并在多处仪器测试等待 `vm.connect()` 返回的 `Job` 完成以消除会话竞态。
+
+## [0.9.0-alpha.14]
+
+- 已创建标签 `v0.9.0-alpha.14`。[Release #49052698102](https://github.com/qingmuhy744/wildstring/actions/runs/49052698102) 暴露了 `MusicViewModel.enqueueTracks` 队列编辑递增 `cast.queueEditRevision` 误伤并发 `playCollection()`、`RecommendationExperienceTest` 在 CI `disable-animations: true` 下未启用系统动画即断言 Cover AGSL 时钟，以及部分仪器测试未等待 `vm.connect()` 完成导致的首次尝试竞态，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.15](docs/releases/v0.9.0-alpha.15.md) 承接。
+
+## [0.9.0-alpha.13]
+
+- **音乐投放（PR #275 / #278）** · 在 Web 或 Android 设置中配对个人 Cast Bridge，即可从「播放输出」切换本机与 DLNA／AirPlay 2 音箱，控制播放、进度和远程音量。Android 还可直连局域网 DLNA 音箱。纯 Rust 投放核随源码提供，含 OpenWrt 启动脚本和说明，静态安装包与独立 Docker 镜像仍待 [Phase 5](docs/plans/cast-bridge.md)。
+- **富元数据第一阶段（PR #279 / #280 及后续修复）** · Web 与 Android 的「曲目资料」展示目录编号、简介和分角色署名。可按标签、流派、厂牌筛选播放，或从署名查看对应角色的作品。关键词搜索覆盖已有标签，HTTP 与 MCP 检索及智能歌单规则同步扩展。修复跨库同名人物跳转、Web 清空搜索时丢失筛选条件和 Android 切换歌单编辑模式时丢失规则的问题。
+- **MCP 与书目整理（PR #276 / #282–#293 / #295）** · 改善并发调用，精简草案返回，新增 [MCP 工具准入规范](docs/architecture/mcp-design.md)，支持 `list_metadata_values`、批量共享字段 `shared_overrides` 和 `create_draft` 幂等重试。单书及批量整理隐藏本地路径，审批时复核当前书库权限。
+- **Android 草案通知（PR #277 / #283 / #285）** · 可在通知中心查看已处理变更摘要，确认后撤销单条可撤销草案。撤销后刷新受影响的曲库、歌单、歌词和封面。复杂编辑与批量撤回仍在 Web 操作。
+- **播放稳定性与代码扫描（PR #281–#293 / #295）** · 修复投放交接时重复曲目错位、过期快照恢复离线音箱、清空队列后旧状态重新出现等问题。加固 AirPlay 2 起播与 DLNA 缓存、直连控制，隔离 Android 系统媒体控制与本地有声书播放。恢复 Web 浅色侧栏对比度和下拉箭头，清理 Python、Kotlin 的 CodeQL 告警。
+- **Android 投放、播客测试与缓存清理（PR #297）** · 修复 `CastSessionPlayer` 在 Media3 进入 `STATE_IDLE` 时仍报告 `isLoading` 导致的崩溃。`PodcastPresentationTest` 改用 `CountDownLatch` 控制文章响应时机。`ClientCache`、`OfflineDownloads`、`Repository` 与测试夹具统一使用 `deleteCacheTree()`，容忍并发清理时目录消失，且不跟随目录符号链接。
+
+## [0.9.0-alpha.12]
+
+- 已创建标签 `v0.9.0-alpha.12`。[Release #48925953147](https://github.com/qingmuhy744/wildstring/actions/runs/48925953147) 暴露了 `CastSessionPlayer` 崩溃、`PodcastPresentationTest` 时序竞态、`ClientCache.prune()` 并发清理异常及 `emulator (0)` 关机超时，未发布安装包或镜像。本批变更由 [0.9.0-alpha.13](docs/releases/v0.9.0-alpha.13.md) 承接。
+
+## [0.9.0-alpha.11]
+
+- **修复全库巡检与摘要的 SQLite 64 位整数溢出（PR #273）**：将 `library_fingerprint()` 中直接对纳秒时间戳 `t.mtime_ns` 求和（导致 6 首及以上可用曲目必然触发 `integer overflow`）拆分为 `max`/`min` 与按 `10^9` 基数分段的有界整数求和，保留 1 纳秒及整秒变更缓存失效敏感度，并补充单元与 MCP 端到端回归测试。
+
+## [0.9.0-alpha.10]
+
+- **SQLite 后端性能优化与多进程冷启加固（PR #270 / #271）**：
+  - 引入按路径复用的有界只读 SQLite 连接池（`sqlite_reads.py`）与连接级 `PRAGMA data_version` 缓存，合并 `HostAllowlist` / `ConnectionSecurity` / `LibraryAccess` 请求期查库；
+  - 消除曲目、专辑、拼音索引与草案列表中的逐行 Python UDF，剪除无 `artist_id` 时的 `artist_credits` CTE 物化并将封面子查询与 `user_track_state` 关联下推至分页之后，专辑成员水化由 N+1 合并为单次批量查询；
+  - 为封面接口增加 `singleflight` 缓存与零读盘早 `304`，有界小 Range（`<= 256 KiB`）单次读取直出，音乐导入复用邻轨标签与待发布摘要，并新增默认关闭的 `WILDSTRING_SERVER_TIMING=1` 诊断头；
+  - 将通知列表 4 处重复 `agent_drafts` 子查询合并为单次 `LEFT JOIN`，消除批量歌词与封面应用/撤回在 `BEGIN IMMEDIATE` 写锁内的重复 `mutagen`/原图/SHA-256 校验，歌单 `patch` 改用纯 SQL 替代 5,000 轨完整水化，巡检指纹接入 `PRAGMA data_version` 缓存与 `singleflight`，并为 `Database.initialize()` 补充跨进程 `fcntl.flock` 锁。
+- **标准化手动 `k6` 性能基准套件（PR #270）**：新增仅手动触发的 `make bench` / `make bench-compare` 与 `benchmarks/` 套件，支持同资源预算下对比 SQLite 与 PostgreSQL 镜像的语义门禁、吞吐/尾延迟、`Server-Timing` 与容器 `cgroup v2` 净内存/CPU。
+- **全库审计高优先级缺陷修复（PR #268）**：
+  - 曲目文件整理（`file_reorganizer.py`）在移动磁盘文件前检查数据库 `(library_id, path)` 占位（含 `missing` 曲目），写库失败时回滚已移动的音频、侧车文件与空目录；
+  - Web 播客待播队列（`podcast-inbox.tsx` / `podcast-remote.ts`）遇到 `409` 版本冲突时保留本地列表与版本号，提供三选一解决提示并禁用冲突态拖拽与移除；同时修复自动入队规则加载失败时误填 `auto_limit: 3` 与修改入队动作覆盖自定义上限的问题；
+  - Docker（`Dockerfile` / `compose.yaml` / `main.py`）将上传与临时文件缓冲迁至 `/data/.tmp`，并在小容量 `/tmp` 环境下自动回落到数据盘；
+  - 网易云／酷狗 Node 数据源插件等待 `stdout` 完全刷出后再退出，服务端将截断 JSON 归类为 `source_plugin_invalid_response` 而非误报源鉴权失败；
+  - Android 书架离线同步（`Books.kt`）在拉取成功但提交本地进度遇到网络异常、5xx 或 `409` 冲突时保留本地未同步进度与冲突态；
+  - 书目整理草案（`book_curation` / `book_curation_batch`）列表与详情补齐当前书库权限校验；后台取消任务的过期租约恢复直接落定为 `cancelled`，无可见音乐库时拦截保存定时巡检；修复 `scripts/test_affected.py` 吞掉 Git 错误的问题，并使容器健康自检 `smokecheck.py` 兼容 `HostAllowlist`。
+- **测试代码扫描清理（PR #266）**：修复 `test_mcp_enhance.py` 中 `lyrics_present` spy 调用计数以消除 CodeQL 告警。
+
 ## [0.9.0-alpha.9]
 
 - **草案原子撤销与一键撤回体系（PR #260）**：服务端升至 schema 71，为 `agent_drafts` 引入 `reverted` 终态、`reverted_at` 与仅服务端可读的 `revert_values` 回滚快照；新增单条撤销（`POST /api/v1/agent/drafts/{id}/revert`）、同事务原子批量撤销（`POST /api/v1/agent/drafts/revert-batch`）与受限 MCP 工具 `revert_draft`（校验 `drafts:apply`、管理员权限、限时窗口与 `MCP_REVERTIBLE_KINDS` 白名单）；Web 通知中心与整理工作台接入一键撤销、批量合并撤销（按 `trace_id` 聚合）及结构化 `409` 冲突提示，并在自动应用模式下默认进入整理历史视图；Android 草案详情同步补齐撤销展示与操作入口。

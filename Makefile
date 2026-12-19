@@ -45,10 +45,24 @@ ANDROID_TEST_BACKEND ?=
 DEV_WEB_HOST ?= 127.0.0.1
 DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJECT)" -f deploy/compose.yaml
 
-.PHONY: help env setup sync dev dev-web android-design scan import-music admin check hooks-check lint format format-check security test build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-scan docker-import docker-admin docker-test fingerprint-check
+.PHONY: help env setup sync dev dev-web android-design scan import-music admin check hooks-check lint format format-check security test build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-delta docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-scan docker-import docker-admin docker-test fingerprint-check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+BENCH_SIZE ?= small
+BENCH_TARGETS ?= python-1w=wildstring:dev
+export BENCH_SIZE BENCH_TARGETS BENCH_OUT BENCH_COMPARE BENCH_CACHE BENCH_TRACKS BENCH_SECONDS BENCH_RATE
+export K6_BIN K6_IMAGE BENCH_POSTGRES_IMAGE
+
+.PHONY: bench bench-compare bench-web
+bench-web: build-web ## Measure Web playback and large lists with an isolated Chromium fixture
+	cd frontend/web && WILDSTRING_TEST_PODCAST=1 WILDSTRING_TEST_BOOKSHELF=1 npm exec -- playwright test --config=playwright.bench.ts --project=desktop
+bench: ## Run the isolated k6 benchmark manually
+	$(RUN) python benchmarks/run.py
+
+bench-compare: ## Render BENCH_COMPARE JSON reports as Markdown
+	$(PYTHON) benchmarks/compare.py
 
 env: ## Create local .env and directories without overwriting settings
 	$(PYTHON) scripts/setup.py
@@ -223,16 +237,19 @@ test-affected: ## Detect stale test assertions and run backend/Web tests affecte
 test-affected-desktop: ## Fast local run of affected backend tests and desktop Playwright specs
 	$(RUN) python scripts/test_affected.py --fail-on-stale --run --desktop-only
 
-test-web: build-web ## Run the desktop suite and mobile fallback smoke tests with an isolated fixture library
-	npm --prefix frontend/web run test $(if $(WEB_TEST_ARGS),-- $(WEB_TEST_ARGS))
+test-web: build-web ## Run default desktop and mobile smoke specs (special fixtures have separate targets)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
-.PHONY: test-podcast-web
+.PHONY: test-podcast-web test-gdrive-web
+test-gdrive-web: build-web ## Verify Google Drive storage with the isolated fixture
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
+
 .PHONY: test-podcast-publishers test-publisher-web
 test-podcast-publishers: ## Verify shared podcast publisher assignments and account isolation
 	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_podcast_publishers.py backend/tests/test_podcasts.py backend/tests/test_podcast_progress.py
 
 test-publisher-web: build-web ## Verify publisher confirmation, correction and browsing on desktop
-	WILDSTRING_TEST_PODCAST=1 WILDSTRING_TEST_PUBLISHERS=1 npm --prefix frontend/web run test -- podcast-publishers.spec.ts $(WEB_TEST_ARGS)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 .PHONY: test-storage test-multiple-libraries test-libraries-web
 test-storage: ## Verify safe managed-directory migrations and personal podcast resource collection
@@ -242,22 +259,25 @@ test-multiple-libraries: ## Verify grants, cross-library playlists, personal fol
 	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_multiple_libraries.py backend/tests/test_storage_resources.py backend/tests/test_podcast_follows.py backend/tests/test_podcast_progress.py backend/tests/test_podcast_user_settings.py
 
 test-libraries-web: build-web ## Verify library selection, owner configuration, grants and personal podcast follows
-	WILDSTRING_TEST_LIBRARIES=1 WILDSTRING_TEST_PODCAST=1 npm --prefix frontend/web run test -- music-libraries.spec.ts $(WEB_TEST_ARGS)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 test-podcast-web: build-web ## Verify radio playback, episode downloads, directory search, OPML and identity management
-	WILDSTRING_TEST_PODCAST=1 npm --prefix frontend/web run test -- podcast-continuation.spec.ts podcast-player.spec.ts podcast-presentation.spec.ts podcast-episode.spec.ts podcast-progress.spec.ts personal-settings.spec.ts podcast-search.spec.ts podcast-search-settings.spec.ts podcast-opml.spec.ts podcast-identity-admin.spec.ts ui-design-standards.spec.ts organize-inbox-and-web-fixes.spec.ts $(WEB_TEST_ARGS)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 test-large-web: build-web ## Verify real API pagination and continuous playback with 257 album tracks
-	WILDSTRING_TEST_LARGE_LIBRARY=1 npm --prefix frontend/web run test -- multipage-real.spec.ts $(WEB_TEST_ARGS)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 test-browse-web: build-web ## Verify continuous browsing, pinyin jumps and compact album rows against a real API
-	WILDSTRING_TEST_BROWSE_LIBRARY=1 npm --prefix frontend/web run test -- browse-real.spec.ts $(WEB_TEST_ARGS)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 test-catalog-web: build-web ## Verify sorting, remembered preferences and continuous multi-disc playback
-	WILDSTRING_TEST_DISC_LIBRARY=1 npm --prefix frontend/web run test -- catalog-sort-real.spec.ts $(WEB_TEST_ARGS)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 test-transcoding-web: build-web ## Verify real AAC playback and seeking (requires FFmpeg)
-	@if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then WILDSTRING_TEST_TRANSCODING=1 npm --prefix frontend/web run test -- transcoding.spec.ts $(WEB_TEST_ARGS); else echo "AAC browser tests skipped: install FFmpeg or run on CI."; fi
+	@if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then $(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS); else echo "AAC browser tests skipped: install FFmpeg or run on CI."; fi
+
+audiobook-preview: build-web ## Run an isolated listener-only audiobook demo for Paseo
+	$(RUN) python scripts/serve_audiobook_preview.py
 
 web-test-server: ## Internal: serve a disposable library for browser tests
 	$(RUN) python scripts/serve_web_tests.py
@@ -303,7 +323,7 @@ dependency-audit: ## Audit complete Web and provider npm lockfiles, including bu
 	$(PYTHON) scripts/audit_web_dependencies.py
 	npm --prefix plugins/node-runtime audit --audit-level=low
 
-ci: check source-plugins dependency-audit test test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
+ci: check source-plugins dependency-audit test test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
 	$(UV) lock --check --project backend
 
 health: ## Check the locally configured API readiness
@@ -314,6 +334,9 @@ docker-config: env ## Validate resolved Compose configuration
 
 docker-build: env ## Build backend image with the React Web UI
 	$(DOCKER) build
+
+docker-delta: ## Compare compressed layers (IMAGE=repository PREVIOUS=tag CURRENT=tag-or-digest)
+	@$(PYTHON) scripts/docker_delta.py "$(IMAGE)" "$(PREVIOUS)" "$(CURRENT)"
 
 docker-up: docker-build ## Build and start the local container; wait for health
 	$(DOCKER) up -d --no-build --wait --wait-timeout 60

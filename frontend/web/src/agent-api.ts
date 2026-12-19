@@ -1,3 +1,55 @@
+export interface ReaderPosition {
+  spine_index: number;
+  block_index: number;
+  char_offset: number;
+}
+export type ReaderMode = 'safe' | 'full';
+export interface ReaderScope {
+  card?: boolean;
+  book_id: string;
+  sha256: string;
+  revision: string;
+  mode: ReaderMode;
+  end: ReaderPosition;
+  start?: ReaderPosition;
+  subject?: string;
+}
+export interface ReaderQuote {
+  start: ReaderPosition;
+  end: ReaderPosition;
+  chapter: string;
+  text: string;
+}
+export interface ReaderChat {
+  book_id: string;
+  edition?: { sha256: string; revision: string };
+  spine: number;
+  visibleEnd?: ReaderPosition;
+  currentEnd: () => ReaderPosition | undefined;
+  chapterNumber: (spine: number) => number;
+  jump: (point: ReaderPosition) => void;
+  pinned: boolean;
+  togglePin: () => void;
+  quote?: ReaderQuote;
+  clearQuote: () => void;
+  close: () => void;
+}
+export interface DraftReviewScope {
+  draftIds?: string[];
+  title?: string;
+  summary?: string;
+  traceId?: string;
+}
+export type OpenDrafts = (scope?: DraftReviewScope) => void;
+export interface AssistantContext {
+  kind: 'track' | 'album' | 'playlist' | 'book';
+  title: string;
+  by?: string;
+  id?: string;
+  ebookId?: string;
+  chapterTitles?: Record<number, string>;
+  notes?: { id: string; text: string }[];
+}
 export interface AgentPage<T> {
   items: T[];
   total: number;
@@ -17,7 +69,11 @@ export interface AgentDraft {
     | 'intake'
     | 'lyrics'
     | 'lyrics_batch'
+    | 'lyrics_revision'
+    | 'book_transcript_review'
+    | 'podcast_transcript_review'
     | 'cover'
+    | 'album_metadata'
     | 'metadata_batch'
     | 'book_curation'
     | 'book_curation_batch'
@@ -155,6 +211,11 @@ export interface AgentConnection {
   read_only?: boolean;
 }
 export interface ConversationMessage {
+  reader?: ReaderScope;
+  passages?: ReaderPosition[];
+  card?: Partial<
+    Record<'identity' | 'relationships' | 'events', { text: string; source: number }[]>
+  >;
   partial?: boolean;
   sources?: {
     id: string;

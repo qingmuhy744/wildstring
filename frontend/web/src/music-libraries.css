@@ -8,11 +8,11 @@
 .music-library-switcher select {
   width: 100%;
   min-width: 0;
-  padding: 0.65rem;
+  padding: 0.65rem 36px 0.65rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 0.6rem;
   color: var(--text);
-  background: var(--surface-input);
+  background-color: var(--surface-input);
 }
 .music-library-switcher-management {
   display: flex;
@@ -53,7 +53,10 @@
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   color: var(--text);
-  background: var(--surface-input);
+  background-color: var(--surface-input);
+}
+.music-library-manager select {
+  padding-right: 36px;
 }
 .library-management-header,
 .library-read-error {
@@ -269,7 +272,7 @@
   overscroll-behavior: contain;
 }
 .server-folder-picker::backdrop {
-  background: #0009;
+  background: var(--modal-backdrop);
   backdrop-filter: blur(4px);
 }
 .server-folder-picker h2 {
@@ -468,7 +471,7 @@
 .music-library-switcher-browse select {
   width: auto;
   max-width: 180px;
-  padding: 8px 10px;
+  padding: 8px 36px 8px 10px;
 }
 .music-access-empty {
   color: var(--muted);
@@ -574,11 +577,6 @@
   white-space: normal;
 }
 
-.music-library-manager select.book-migration-mode {
-  appearance: auto;
-  background-image: none;
-}
-
 .book-library-section > button.danger {
   min-block-size: 44px;
 }
@@ -606,4 +604,12 @@
 
 .management-empty-state > p {
   margin: 0;
+}
+
+fieldset.watch-folders {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
 }

@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
+import anyio
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
@@ -47,14 +48,18 @@ Create drafts for changes. Read get_application_policy: manual mode requires a
 human to accept the concrete draft in Web/Android; automatic mode applies only
 user-authorized kinds with drafts:apply scope. Check returned status and
 result.automatic_error; never claim pending drafts were applied. Eligible
-non-lyric drafts applied within 7 days can be reverted atomically via revert_draft.
-Tools cannot change the user's policy.
+applied drafts (excluding batch lyrics) within 7 days can be reverted atomically
+via revert_draft. Structured object/array tool arguments also accept a JSON-encoded
+string when a client wrapper cannot pass nested JSON. Tools cannot change the
+user's policy.
 Never invent approval flags, IDs, metadata, or audio properties. Shared metadata needs
 an administrator; personal objects and notifications belong to the current user.
 Use bounded pagination or submit_inspection(scope='library') for full-library checks.
 Diagnostics use trace IDs, never secrets or raw URLs.
 No model API is required for MCP tools. A tool does not implicitly call AI.
 """
+
+MAX_MCP_JSON_STRING_BYTES = 128 * 1024
 
 
 @functools.lru_cache(maxsize=1)
@@ -90,6 +95,162 @@ class BridgeError(Exception):
         self.conflicts = conflicts
 
 
+def _collect_schema_types(
+    node: object,
+    defs: dict[str, object],
+    *,
+    seen_refs: frozenset[str] = frozenset(),
+) -> set[str]:
+    if not isinstance(node, dict):
+        return set()
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/") and ref not in seen_refs:
+        target = defs.get(ref.removeprefix("#/$defs/"))
+        if target is not None:
+            return _collect_schema_types(target, defs, seen_refs=seen_refs | {ref})
+    found: set[str] = set()
+    raw_type = node.get("type")
+    if isinstance(raw_type, str):
+        found.add(raw_type)
+    elif isinstance(raw_type, list):
+        found.update(item for item in raw_type if isinstance(item, str))
+    for keyword in ("anyOf", "oneOf", "allOf"):
+        branches = node.get(keyword)
+        if isinstance(branches, list):
+            for branch in branches:
+                found.update(_collect_schema_types(branch, defs, seen_refs=seen_refs))
+    return found
+
+
+def _expected_structured_kind(prop_schema: object, defs: dict[str, object]) -> str | None:
+    types = _collect_schema_types(prop_schema, defs) - {"null"}
+    if types == {"object"}:
+        return "object"
+    if types == {"array"}:
+        return "array"
+    return None
+
+
+def _is_lazy_corrupted_value(raw_value: object) -> bool:
+    return (
+        raw_value is None
+        or isinstance(raw_value, bool)
+        or (
+            isinstance(raw_value, list)
+            and any(item is None or isinstance(item, bool) for item in raw_value)
+        )
+    )
+
+
+def decode_mcp_arguments(schema: object, arguments: object) -> object:
+    """Decode single-layer JSON strings for object/array schema parameters."""
+    if not isinstance(arguments, dict) or not isinstance(schema, dict):
+        return arguments
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return arguments
+    defs = schema.get("$defs")
+    defs_map = defs if isinstance(defs, dict) else {}
+    decoded = dict(arguments)
+    issues: list[dict[str, str]] = []
+    for key, value in arguments.items():
+        if not isinstance(value, str):
+            continue
+        prop_schema = properties.get(key)
+        expected = (
+            _expected_structured_kind(prop_schema, defs_map) if prop_schema is not None else None
+        )
+        if expected not in {"object", "array"}:
+            continue
+        if len(value.encode("utf-8")) > MAX_MCP_JSON_STRING_BYTES:
+            issues.append(
+                {
+                    "field": key,
+                    "type": f"{expected}_type",
+                    "message": (
+                        f"Input should be a valid {expected} or a JSON-encoded {expected} "
+                        "string within bounds"
+                    ),
+                }
+            )
+            continue
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):
+            issues.append(
+                {
+                    "field": key,
+                    "type": f"{expected}_type",
+                    "message": f"Input should be a valid {expected} or a JSON-encoded {expected} string",
+                }
+            )
+            continue
+        if (expected == "object" and not isinstance(parsed, dict)) or (
+            expected == "array" and not isinstance(parsed, list)
+        ):
+            issues.append(
+                {
+                    "field": key,
+                    "type": f"{expected}_type",
+                    "message": f"Input should be a valid {expected} or a JSON-encoded {expected} string",
+                }
+            )
+            continue
+        decoded[key] = parsed
+    if issues:
+        raise BridgeError("agent_invalid_input", issues=issues)
+    return decoded
+
+
+def augment_lazy_wrapper_error(
+    error: BridgeError, schema: object, arguments: object
+) -> BridgeError:
+    """Clarify JSON-encoded string fallback when lazy client wrappers corrupt objects/arrays."""
+    if (
+        str(error) != "agent_invalid_input"
+        or not error.issues
+        or not isinstance(schema, dict)
+        or not isinstance(arguments, dict)
+    ):
+        return error
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return error
+    defs = schema.get("$defs")
+    defs_map = defs if isinstance(defs, dict) else {}
+    suffix = " (lazy MCP wrappers may pass a JSON-encoded string)"
+    updated: list[dict] = []
+    changed = False
+    for issue in error.issues:
+        if not isinstance(issue, dict):
+            updated.append(issue)
+            continue
+        top_field = str(issue.get("field") or "").split(".", 1)[0]
+        prop_schema = properties.get(top_field)
+        expected = (
+            _expected_structured_kind(prop_schema, defs_map) if prop_schema is not None else None
+        )
+        if (
+            expected is not None
+            and top_field in arguments
+            and _is_lazy_corrupted_value(arguments[top_field])
+        ):
+            copy = dict(issue)
+            message = str(copy.get("message") or "Invalid input")
+            if "JSON-encoded" not in message:
+                if len(message) + len(suffix) <= 160:
+                    copy["message"] = message + suffix
+                else:
+                    copy["message"] = f"Input should be a valid {expected}{suffix}"[:160]
+            updated.append(copy)
+            changed = True
+        else:
+            updated.append(issue)
+    if not changed:
+        return error
+    return BridgeError(str(error), issues=updated, conflicts=error.conflicts)
+
+
 class BridgeProtocol(ABC):
     """Transport-independent SDK handlers; credentials belong to each transport."""
 
@@ -104,9 +265,26 @@ class BridgeProtocol(ABC):
             raise BridgeError("invalid_tool_catalog")
         return tools
 
+    def call_tool_sync(self, name, arguments, context=None):
+        catalog = self.catalog(context)
+        matching = (
+            next((item for item in catalog if item["name"] == name), None)
+            if re.fullmatch(r"[a-z_]{1,80}", name)
+            else None
+        )
+        if matching is None:
+            raise BridgeError("unknown_or_forbidden_tool")
+        schema = matching.get("inputSchema", matching.get("input_schema", {}))
+        raw_args = {} if arguments is None else arguments
+        decoded = decode_mcp_arguments(schema, raw_args)
+        try:
+            return self.request("/tools/" + name, decoded, context)
+        except BridgeError as error:
+            raise augment_lazy_wrapper_error(error, schema, raw_args) from None
+
     def server(self):
         async def list_tools(_context, _params):
-            catalog = await asyncio.to_thread(self.catalog, _context)
+            catalog = await anyio.to_thread.run_sync(self.catalog, _context)
             return ListToolsResult(
                 tools=[
                     Tool(
@@ -135,13 +313,8 @@ class BridgeProtocol(ABC):
 
         async def call_tool(_context, params):
             try:
-                catalog = await asyncio.to_thread(self.catalog, _context)
-                if not re.fullmatch(r"[a-z_]{1,80}", params.name) or not any(
-                    item["name"] == params.name for item in catalog
-                ):
-                    raise BridgeError("unknown_or_forbidden_tool")
-                result = await asyncio.to_thread(
-                    self.request, "/tools/" + params.name, params.arguments or {}, _context
+                result = await anyio.to_thread.run_sync(
+                    self.call_tool_sync, params.name, params.arguments or {}, _context
                 )
                 content = []
                 if params.name == "get_cover_preview":
@@ -211,7 +384,7 @@ class BridgeProtocol(ABC):
                         role="user",
                         content=TextContent(
                             type="text",
-                            text="Inspect my library for missing metadata, numbering conflicts, same-title versions, near-identical album splits and possible split multi-disc releases. Read get_application_policy first; use get_inspection_rules and paginated inspect_library (prefer only_issues=true) for targeted checks, or submit_inspection(scope='library') for full-library scans. Use get_album_tracks and get_album_release_lock for versioned batches, and get_cover_candidates/get_cover_preview before a cover draft. Respect an existing release lock: report a conflict and create a reviewable draft rather than applying a different release. Create evidence-based drafts, inspect returned status and result.automatic_error (automatic policy only applies authorized kinds; manual mode waits for in-app approval), and remember eligible non-lyric drafts applied within 7 days can be reverted via revert_draft. "
+                            text="Inspect my library for missing metadata, numbering conflicts, same-title versions, near-identical album splits and possible split multi-disc releases. Read get_application_policy first; use get_inspection_rules and paginated inspect_library (prefer only_issues=true) for targeted checks, or submit_inspection(scope='library') for full-library scans. Use get_album_tracks and get_album_release_lock for versioned batches, and get_cover_candidates/get_cover_preview before a cover draft. Respect an existing release lock: report a conflict and create a reviewable draft rather than applying a different release. Create evidence-based drafts, inspect returned status and result.automatic_error (automatic policy only applies authorized kinds; manual mode waits for in-app approval), and remember eligible applied drafts (excluding batch lyrics) within 7 days can be reverted via revert_draft. "
                             + USAGE,
                         ),
                     )

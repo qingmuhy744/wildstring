@@ -294,6 +294,19 @@ export function pauseDownload(id: string) {
       if (record?.state === 'queued') return write({ ...record, state: 'paused' });
     });
 }
+let persistenceRequested = false;
+async function ensurePersistentStorage() {
+  if (persistenceRequested) return;
+  persistenceRequested = true;
+  try {
+    if (!(await navigator.storage?.persisted?.())) {
+      await navigator.storage?.persist?.();
+    }
+  } catch {
+    /* Unsupported or denied storage persistence must not block downloads. */
+  }
+}
+
 let scheduling: Promise<void> = Promise.resolve();
 export function saveDownloads(tracks: Track[], automatic = false): Promise<void> {
   const epoch = generation,
@@ -307,6 +320,7 @@ export function saveDownloads(tracks: Track[], automatic = false): Promise<void>
 }
 async function queueDownloads(tracks: Track[], automatic: boolean) {
   if (!account) throw new Error(i18n.t('offlineStore.loginRequired'));
+  void ensurePersistentStorage();
   const epoch = generation,
     user = account;
   const before = await offlineTracks();

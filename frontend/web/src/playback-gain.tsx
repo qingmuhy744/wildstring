@@ -2,6 +2,8 @@ import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
+import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 
 export type GainRecord = {
   track_id: string;
@@ -126,7 +128,8 @@ export function GainControls({ trackId }: { trackId?: string }) {
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (!open) return;
+    return openModalDialog(dialog.current);
   }, [open]);
   const [record, setRecord] = useState<GainRecord | null>(null);
   const [busy, setBusy] = useState(false),
@@ -182,81 +185,79 @@ export function GainControls({ trackId }: { trackId?: string }) {
               <h2>{t('playbackGain.dialogTitle')}</h2>
               <p className="muted">{t('playbackGain.dialogDescription')}</p>
             </div>
-            <button
-              type="button"
-              className="icon-button"
+            <DialogCloseButton
               aria-label={t('playbackGain.close')}
-              tabIndex={-1}
               onClick={() => setOpen(false)}
-            >
-              ×
-            </button>
+            />
           </div>
           <div className="scroll-dialog-body">
             <p role="status">{message}</p>
             {record && (
               <fieldset disabled={busy}>
-                <label>
-                  <HelpLabel hint="replayGain">{t('playbackGain.autoReplayGain')}</HelpLabel>
-                  <select
-                    value={record.settings.mode}
-                    onChange={(e) =>
-                      setRecord({
-                        ...record,
-                        settings: { ...record.settings, mode: e.target.value },
-                      })
+                <div className="gain-section-card">
+                  <label>
+                    <HelpLabel hint="replayGain">{t('playbackGain.autoReplayGain')}</HelpLabel>
+                    <select
+                      value={record.settings.mode}
+                      onChange={(e) =>
+                        setRecord({
+                          ...record,
+                          settings: { ...record.settings, mode: e.target.value },
+                        })
+                      }
+                    >
+                      <option value="off">{t('playbackGain.off')}</option>
+                      <option value="track">{t('playbackGain.trackGain')}</option>
+                      <option value="album">{t('playbackGain.albumGain')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    <HelpLabel hint="gainPreamp">{t('playbackGain.gainPreamp')}</HelpLabel>
+                    <input
+                      type="number"
+                      min="-12"
+                      max="12"
+                      step="0.5"
+                      value={record.settings.preamp_db}
+                      onChange={(e) =>
+                        setRecord({
+                          ...record,
+                          settings: { ...record.settings, preamp_db: Number(e.target.value) },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={record.settings.prevent_clipping}
+                      onChange={(e) =>
+                        setRecord({
+                          ...record,
+                          settings: { ...record.settings, prevent_clipping: e.target.checked },
+                        })
+                      }
+                    />
+                    <HelpLabel hint="clipping">{t('playbackGain.preventClipping')}</HelpLabel>
+                  </label>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      void run(
+                        () =>
+                          api('/playback/gain-settings', {
+                            method: 'PUT',
+                            body: JSON.stringify(record.settings),
+                          }),
+                        t('playbackGain.eqSaved'),
+                      )
                     }
                   >
-                    <option value="off">{t('playbackGain.off')}</option>
-                    <option value="track">{t('playbackGain.trackGain')}</option>
-                    <option value="album">{t('playbackGain.albumGain')}</option>
-                  </select>
-                </label>
-                <label>
-                  <HelpLabel hint="gainPreamp">{t('playbackGain.gainPreamp')}</HelpLabel>
-                  <input
-                    type="number"
-                    min="-12"
-                    max="12"
-                    step="0.5"
-                    value={record.settings.preamp_db}
-                    onChange={(e) =>
-                      setRecord({
-                        ...record,
-                        settings: { ...record.settings, preamp_db: Number(e.target.value) },
-                      })
-                    }
-                  />
-                </label>
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={record.settings.prevent_clipping}
-                    onChange={(e) =>
-                      setRecord({
-                        ...record,
-                        settings: { ...record.settings, prevent_clipping: e.target.checked },
-                      })
-                    }
-                  />
-                  <HelpLabel hint="clipping">{t('playbackGain.preventClipping')}</HelpLabel>
-                </label>
-                <button
-                  onClick={() =>
-                    void run(
-                      () =>
-                        api('/playback/gain-settings', {
-                          method: 'PUT',
-                          body: JSON.stringify(record.settings),
-                        }),
-                      t('playbackGain.eqSaved'),
-                    )
-                  }
-                >
-                  {t('playbackGain.saveEq')}
-                </button>
+                    {t('playbackGain.saveEq')}
+                  </button>
+                </div>
                 {(['album', 'track'] as const).map((scope) => (
-                  <div key={scope}>
+                  <div key={scope} className="gain-section-card">
                     <label>
                       <HelpLabel hint={scope === 'album' ? 'albumGain' : 'trackGain'}>
                         {scope === 'album'
@@ -283,48 +284,51 @@ export function GainControls({ trackId }: { trackId?: string }) {
                         }
                       />
                     </label>
-                    <button
-                      disabled={scope === 'album' && !record.album_id}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            api(`/tracks/${trackId}/playback-gain`, {
-                              method: 'PUT',
-                              body: JSON.stringify({ scope, ...record[scope] }),
-                            }),
-                          t('playbackGain.manualGainSaved'),
-                        )
-                      }
-                    >
-                      {scope === 'album'
-                        ? t('playbackGain.saveAlbumGain')
-                        : t('playbackGain.saveTrackGain')}
-                    </button>
-                    <button
-                      disabled={scope === 'album' && !record.album_id}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            api(`/tracks/${trackId}/playback-gain`, {
-                              method: 'PUT',
-                              body: JSON.stringify({
-                                scope,
-                                version: record[scope].version,
-                                gain_db: 0,
+                    <div className="gain-actions">
+                      <button
+                        disabled={scope === 'album' && !record.album_id}
+                        onClick={() =>
+                          void run(
+                            () =>
+                              api(`/tracks/${trackId}/playback-gain`, {
+                                method: 'PUT',
+                                body: JSON.stringify({ scope, ...record[scope] }),
                               }),
-                            }),
-                          t('playbackGain.resetNotice'),
-                        )
-                      }
-                    >
-                      {scope === 'album'
-                        ? t('playbackGain.resetAlbum')
-                        : t('playbackGain.resetTrack')}
-                    </button>
+                            t('playbackGain.manualGainSaved'),
+                          )
+                        }
+                      >
+                        {scope === 'album'
+                          ? t('playbackGain.saveAlbumGain')
+                          : t('playbackGain.saveTrackGain')}
+                      </button>
+                      <button
+                        className="gain-secondary-action"
+                        disabled={scope === 'album' && !record.album_id}
+                        onClick={() =>
+                          void run(
+                            () =>
+                              api(`/tracks/${trackId}/playback-gain`, {
+                                method: 'PUT',
+                                body: JSON.stringify({
+                                  scope,
+                                  version: record[scope].version,
+                                  gain_db: 0,
+                                }),
+                              }),
+                            t('playbackGain.resetNotice'),
+                          )
+                        }
+                      >
+                        {scope === 'album'
+                          ? t('playbackGain.resetAlbum')
+                          : t('playbackGain.resetTrack')}
+                      </button>
+                    </div>
                   </div>
                 ))}
-                <p>
-                  <HelpText hint="gainResult">
+                <p className="gain-stats-row">
+                  <HelpText hint="gainResult" className="gain-stats-pill">
                     {t('playbackGain.gainStats', {
                       requested: record.requested_db.toFixed(1),
                       applied: record.applied_db.toFixed(1),

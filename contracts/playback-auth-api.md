@@ -12,7 +12,7 @@
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
-| GET | `/api/v1/auth/status` | 返回 `configured`、`authenticated`、`version` 和可选 `build`（构建号 `build_number`、完整 `commit_sha`、UTC `commit_time`、`dirty`），已登录时增加 `user`，响应不缓存 |
+| GET | `/api/v1/auth/status` | 返回 `configured`、`authenticated`、`version` 和可选 `build`（构建号 `build_number`、完整 `commit_sha`、UTC `commit_time`、`dirty`），已登录时增加 `user` 和 `capabilities: ["rich_metadata_filters"]`，响应不缓存 |
 | POST | `/api/v1/auth/login` | JSON `{username, password}`；成功 200 并设置 Cookie；错误密码 401，限流 429，未初始化 503 |
 | POST | `/api/v1/auth/logout` | 撤销当前会话、清 Cookie，返回 204；可重复调用 |
 

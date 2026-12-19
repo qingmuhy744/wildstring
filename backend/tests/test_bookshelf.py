@@ -1357,6 +1357,8 @@ def test_audiobook_prepend_track_remaps_progress_bookmarks_and_manual_scan_lock(
         assert progress["chapter_index"] == 1
         assert progress["chapter_position_ms"] == 400
         assert progress["book_position_ms"] == chapters[1]["start_book_ms"] + 400
+        visits = owner.get(f"/api/v1/books/{book_id}/chapter-progress").json()["listening"]
+        assert set(visits) == {"1"} and visits["1"]["position_ms"] == 400
 
         marks = owner.get(f"/api/v1/books/{book_id}/bookmarks").json()["items"]
         assert len(marks) == 1
@@ -3826,3 +3828,310 @@ def test_top_level_disc_directory_under_source_root_stays_separate(
             assert (
                 api.post(f"/api/v1/books/{book['id']}/rescan", headers=HEADERS).status_code == 200
             )
+
+
+@pytest.mark.parametrize("kind", ["txt", "epub"])
+def test_group_targets_preserve_anchors_and_finish_before_tail(
+    settings, authenticated_client, kind
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from test_assets import image
+
+    if kind == "txt":
+        payload = "前置段\n第一季\n第一卷\n第一章\n正文\n第二卷\n卷首语\n第三季\n第三卷".encode()
+        mime = "text/plain"
+    else:
+        pages = [
+            '<img src="cover.png"/>',
+            "<h1>第一季</h1>",
+            "<h2>第一卷</h2>",
+            "<h1>第一章</h1><p>正文</p>",
+            "<h1>第二卷</h1><blockquote>卷首语</blockquote>",
+            "<h1>第三季</h1>",
+            "<h2>第三卷</h2>",
+        ]
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr(
+                "META-INF/container.xml",
+                '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+            )
+            archive.writestr("cover.png", image())
+            manifest = "".join(
+                f'<item id="c{i}" href="{i}.xhtml" media-type="application/xhtml+xml"/>'
+                for i in range(len(pages))
+            )
+            spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(pages)))
+            archive.writestr(
+                "book.opf",
+                f"<package><metadata><title>Group</title></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>",
+            )
+            for i, page in enumerate(pages):
+                archive.writestr(f"{i}.xhtml", f"<html><body>{page}</body></html>")
+        mime = "application/epub+zip"
+        payload = buf.getvalue()
+    with authenticated_client(settings) as api:
+        lib = create_library(api, "Group")
+        up = api.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": lib["id"]},
+            files={"file": (f"group.{kind}", payload, mime)},
+        )
+        assert up.status_code == 201, up.text
+        base = f"/api/v1/books/{up.json()['id']}"
+        manifest = api.get(base + "/ebook/manifest").json()
+        chapters = manifest["chapters"]
+        assert [c["spine_index"] for c in chapters] == list(range(7))
+        assert [c["is_group"] for c in chapters] == [False, True, True, False, False, False, False]
+        assert [c["target_spine_index"] for c in chapters] == [None, 3, 3, None, None, None, None]
+        assert manifest["last_readable_spine_index"] == 4
+        if kind == "epub":
+            assert chapters[0]["title"] == "封面"
+        else:
+            assert chapters[0]["level"] == 0
+        assert api.get(base + "/ebook/chapters/1").json()["blocks"][0]["text"] == "第一季"
+        assert (
+            api.get(base + "/ebook/search", params={"q": "卷首语"}).json()["items"][0][
+                "spine_index"
+            ]
+            == 4
+        )
+        for i in (0, 1):
+            result = api.put(
+                base + "/reading-progress",
+                headers=HEADERS,
+                json={
+                    "session_id": "group-read-session",
+                    "device_id": "reader",
+                    "sequence": i + 1,
+                    "base_version": i,
+                    "spine_index": 4,
+                    "block_index": i,
+                    "char_offset": 0,
+                    "completed": True,
+                },
+            )
+            assert result.status_code == 200, result.text
+            assert result.json()["completed"] == bool(i)
+
+
+def test_audiobook_pause_uses_visible_checkpoint(settings, authenticated_client, tmp_path):
+    import shutil
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "audio"
+    source.mkdir()
+    shutil.copyfile(fixture, source / "Story.mp3")
+    with authenticated_client(settings) as client:
+        library = create_library(client, "Handoff", source_roots=[str(source)])
+        client.post(
+            f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS
+        ).raise_for_status()
+        book = client.get("/api/v1/books").json()["items"][0]
+        path = f"/api/v1/books/{book['id']}/listening-progress"
+
+        def save(sequence, event):
+            response = client.put(
+                path,
+                headers=HEADERS | {"X-Wildstring-Handoff": event},
+                json={
+                    "session_id": "audio-session-0001",
+                    "device_id": "reader",
+                    "base_version": 0,
+                    "sequence": sequence,
+                    "chapter_index": 0,
+                    "chapter_position_ms": 500,
+                    "playback_rate": 1.5,
+                },
+            )
+            assert response.status_code == 200
+            return client.get("/api/v1/playback/state").json().get("long_form")
+
+        assert not save(1, "playing")
+        pause = save(2, "paused")
+        assert pause["kind"] == "audiobook" and pause["content_id"] == book["id"]
+        assert pause["chapter_index"] == 0 and pause["position_ms"] == 500
+        assert pause["playback_rate"] == 1.5
+        assert save(3, "seek")["paused_at"] == pause["paused_at"]
+        assert not save(4, "playing")
+        assert save(5, "paused")
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute("UPDATE book_audiobook_chapters SET hidden=1 WHERE book_id=?", (book["id"],))
+        assert "long_form" not in client.get("/api/v1/playback/state").json()
+
+
+def test_chapter_progress_is_personal_sparse_and_versioned(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    root = tmp_path / "books"
+    folder = root / "Chapters"
+    folder.mkdir(parents=True)
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    for n in range(3):
+        shutil.copyfile(fixture, folder / f"{n + 1:02}.mp3")
+    with authenticated_client(settings) as client:
+        library = create_library(client, "History", source_roots=[str(root)], default_access="all")
+        client.post(
+            f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS
+        ).raise_for_status()
+        audio = client.get("/api/v1/books").json()["items"][0]
+        prefix = f"/api/v1/books/{audio['id']}"
+        history = prefix + "/chapter-progress"
+        duration = client.get(prefix + "/audiobook").json()["chapters"][0]["duration_ms"]
+
+        def write(chapter, position, sequence, device="phone", base=0):
+            return client.put(
+                prefix + "/listening-progress",
+                headers=HEADERS,
+                json={
+                    "session_id": "chapter-session-0000-" + device,
+                    "device_id": device,
+                    "base_version": base,
+                    "sequence": sequence,
+                    "chapter_index": chapter,
+                    "chapter_position_ms": position,
+                },
+            )
+
+        assert client.get(history).json() == {"reading": {}, "listening": {}, "incomplete": []}
+        write(0, duration, 1).raise_for_status()
+        write(2, 2500, 2).raise_for_status()
+        write(1, 1000, 1).raise_for_status()
+        conflict = write(1, 1000, 1, "other")
+        assert conflict.status_code == 409
+        rows = client.get(history).json()["listening"]
+        assert set(rows) == {"0", "2"} and rows["0"]["completed"]
+        assert rows["2"]["position_ms"] == 2500 and not rows["2"]["completed"]
+        reader, _ = listener(client, [])
+        assert reader.get(history).json()["listening"] == {}
+        write(2, 1100, 1, "web", 2).raise_for_status()
+        assert client.get(history).json()["listening"]["2"]["position_ms"] == 1100
+        client.delete(prefix + "/progress?kind=listening", headers=HEADERS).raise_for_status()
+        assert not client.get(history).json()["listening"]
+        upload = client.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": library["id"]},
+            files={
+                "file": (
+                    "reader.txt",
+                    "第一章\n甲乙丙丁\n第二章\n春夏秋冬\n第三章\n天南海北".encode(),
+                    "text/plain",
+                )
+            },
+        )
+        upload.raise_for_status()
+        book = upload.json()["id"]
+        path = f"/api/v1/books/{book}"
+
+        def read(index, offset, seq):
+            client.put(
+                path + "/reading-progress",
+                headers=HEADERS,
+                json={
+                    "session_id": "chapter-session-ebook",
+                    "device_id": "phone",
+                    "base_version": 0,
+                    "sequence": seq,
+                    "spine_index": index,
+                    "block_index": 1,
+                    "char_offset": offset,
+                },
+            ).raise_for_status()
+
+        read(0, 4, 1)
+        read(2, 2, 2)
+        reading = client.get(path + "/chapter-progress").json()["reading"]
+        assert set(reading) == {"0", "2"} and reading["0"]["completed"]
+        assert reading["2"]["char_offset"] == 2 and 0 < reading["2"]["fraction"] < 1
+        assert not reading["2"]["completed"]
+        read(0, 1, 3)
+        assert client.get(path + "/chapter-progress").json()["reading"]["0"]["completed"]
+        client.delete(path + "/progress", headers=HEADERS).raise_for_status()
+        client.post(path + "/progress/complete", headers=HEADERS).raise_for_status()
+        assert not client.get(path + "/chapter-progress").json()["reading"]
+        write(2, 1200, 1, "legacy").raise_for_status()
+    db = Database(settings.data_dir)
+    with db.connect(write=True) as connection:
+        connection.executescript(
+            "DROP TABLE book_listening_history; DROP TABLE book_reading_history; PRAGMA user_version=78;"
+        )
+    db.initialize()
+    with authenticated_client(settings) as client:
+        migrated = client.get(history).json()
+        assert migrated["incomplete"] == ["listening"]
+        rows = migrated["listening"]
+        assert set(rows) == {"2"} and rows["2"]["position_ms"] == 1200
+        manual = client.get(path + "/chapter-progress").json()
+        assert not manual["reading"] and manual["incomplete"] == ["reading"]
+        write(0, 500, 2, "legacy", 1).raise_for_status()
+        assert client.get(history).json()["incomplete"] == ["listening"]
+        client.delete(prefix + "/progress", headers=HEADERS).raise_for_status()
+        assert not client.get(history).json()["incomplete"]
+
+
+def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "pdf"
+    source.mkdir()
+    path = source / "pages.pdf"
+    Image.new("RGB", (240, 320), "white").save(
+        path, save_all=True, append_images=[Image.new("RGB", (400, 200), "blue")]
+    )
+    with authenticated_client(settings) as owner:
+        library = create_library(owner, "Pages", source_roots=[str(source)], default_access="all")
+        scan = owner.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS)
+        assert scan.json()["added_books"] == 1, scan.text
+        book = owner.get("/api/v1/books").json()["items"][0]
+        root = f"/api/v1/books/{book['id']}"
+        manifest = owner.get(root + "/ebook/manifest").json()
+        assert manifest["format"] == "pdf" and len(manifest["chapters"]) == 2
+        pdf = root + "/ebook/pdf/" + manifest["sha256"]
+        assert owner.get(pdf + "/1/page.jpg").content.startswith(b"\xff\xd8")
+        assert owner.get(pdf + "/2/page.jpg").status_code == 404
+        progress = owner.put(
+            root + "/reading-progress",
+            headers=HEADERS,
+            json={
+                "session_id": "abcdefghijklmnop",
+                "device_id": "tablet",
+                "sequence": 1,
+                "base_version": 0,
+                "spine_index": 0,
+                "block_index": 0,
+                "char_offset": 0,
+                "reading_mode": "paginated",
+            },
+        )
+        assert progress.json()["overall_ratio"] == 0.5, progress.text
+        ink = pdf + "/0/ink"
+        body = {"version": 0, "strokes": [{"tool": "pen", "points": [[0.25, 0.75], [1, 0]]}]}
+        assert owner.put(ink, json=body, headers=HEADERS).json() == {"version": 1}
+        assert owner.put(ink, json=body, headers=HEADERS).status_code == 409
+        assert owner.get(ink).json() == body | {"version": 1}
+        reader, _ = listener(owner, [])
+        assert reader.get(ink).json() == {"version": 0, "strokes": []}
+        assert reader.get(pdf + "/0/page.jpg").status_code == 200
+        assert (
+            owner.put(
+                ink,
+                json={"version": 1, "strokes": [{"tool": "marker", "points": [[-1, 2]]}]},
+                headers=HEADERS,
+            ).status_code
+            == 422
+        )
+        assert owner.get(root + "/ebook/download").content == path.read_bytes()
+        for payload, expected in [(b"%PDF-broken", 422), (path.read_bytes(), 201)]:
+            uploaded = owner.post(
+                "/api/v1/books/upload",
+                headers=HEADERS,
+                files={"file": ("book.pdf", payload, "application/pdf")},
+            )
+            assert uploaded.status_code == expected, uploaded.text

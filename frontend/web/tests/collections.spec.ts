@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audio, login, section } from './helpers';
+import { audio, captureExperience, captureThemes, login, section } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function tracks(page: Page) {
@@ -64,6 +64,32 @@ test('艺人入口、歌曲与专辑交集、播放和手机布局', async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('我喜欢重连分别恢复歌单目录和歌曲分页', async ({ page }, info) => {
+  let lists = 0,
+    pages = 0;
+  await page.route('**/api/v1/playlists?include_unavailable=true&*', (r) =>
+    ++lists === 1 ? r.fulfill({ status: 503, json: { detail: 'unavailable' } }) : r.continue(),
+  );
+  await page.route('**/api/v1/playlists/*/tracks?*', (r) =>
+    ++pages === 1 ? r.fulfill({ status: 503, json: { detail: 'unavailable' } }) : r.continue(),
+  );
+  await login(page);
+  await tab(page, '我喜欢');
+  const retry = page.getByRole('button', { name: '重新连接', exact: true });
+  await expect(retry).toBeVisible();
+  expect([lists, pages]).toEqual([1, 0]);
+  await captureThemes(page, page.locator('.empty[role="alert"]'), info, 'favorite-error');
+  await retry.click();
+  await expect.poll(() => [lists, pages]).toEqual([2, 1]);
+  await retry.click();
+  await expect(page.getByRole('heading', { name: '♥ 我喜欢', exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(
+    page.getByText('喜欢的歌，留在这里。').or(page.getByRole('table', { name: '歌曲列表' })),
+  ).toBeVisible();
+  expect([lists, pages]).toEqual([2, 2]);
+});
+
 test('默认我喜欢歌单、心形状态与刷新后持久化', async ({ page }) => {
   await login(page);
   const target = (await tracks(page)).find((track) => track.title === '晴天测试曲')!;
@@ -83,6 +109,7 @@ test('默认我喜欢歌单、心形状态与刷新后持久化', async ({ page 
   await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
   await expect(page.getByRole('heading', { name: '♥ 我喜欢', exact: true })).toBeVisible();
   await expect(page.getByRole('table')).toContainText('晴天测试曲');
+  await page.getByLabel('集合更多操作').press('Enter');
   await expect(page.getByRole('button', { name: '删除歌单', exact: true })).toHaveCount(0);
   await page.reload();
   await tab(page, '歌曲');
@@ -104,18 +131,35 @@ test('普通歌单创建、单曲与整页加入、排序移除和持久化', as
     const editor = await create(page, prefix);
     await editor.getByRole('button', { name: '保存歌单', exact: true }).click();
     await expect(page.getByRole('heading', { name: prefix, exact: true })).toBeVisible();
+    const more = page.getByLabel('集合更多操作');
+    const remove = page.getByRole('button', { name: '删除歌单', exact: true });
+    await expect(remove).toHaveCount(0);
+    await more.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(remove).toBeFocused();
+    await captureThemes(page, page.locator('.collection-menu > div'), info, 'playlist-actions');
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.keyboard.press('Enter');
+    await expect(more).toBeFocused();
+    await expect(remove).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: prefix, exact: true })).toBeVisible();
     await tab(page, '歌曲');
     await expect(page.locator('.track-popover button')).toHaveCount(0);
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).press('Enter');
     await page
       .getByLabel('将 晴天测试曲 加入歌单', { exact: true })
       .selectOption({ label: prefix });
-    await expect(page.locator('.toast')).toContainText(`已加入：${prefix}`);
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
+      `已加入：${prefix}`,
+    );
     await expect(page.locator('.track-popover button')).toHaveCount(0);
     await page.getByText('批量加入歌单', { exact: true }).click();
     await page.getByLabel('已加载歌曲加入歌单', { exact: true }).selectOption({ label: prefix });
-    await page.getByRole('button', { name: '加入已加载', exact: true }).click();
-    await expect(page.locator('.toast')).toContainText('已加载歌曲已加入');
+    await captureExperience(page, 'bulk-add');
+    await page.getByRole('button', { name: '加入已加载的 2 首', exact: true }).click();
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
+      `已加入《${prefix}》`,
+    );
     await tab(page, '歌单');
     await page.getByRole('button', { name: `打开歌单 ${prefix}`, exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
@@ -123,7 +167,9 @@ test('普通歌单创建、单曲与整页加入、排序移除和持久化', as
     await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
     await page.getByRole('button', { name: '歌单中上移', exact: true }).click();
     await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('夜晚测试曲');
-    await expect(page.locator('.toast')).toContainText('已调整歌单顺序');
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
+      '已调整歌单顺序',
+    );
     await page.reload();
     await tab(page, '歌曲');
     await expect(page.getByRole('table')).toBeVisible();
@@ -196,6 +242,7 @@ test('下一首插入、队列上移下移保持当前播放', async ({ page }) 
   const queue = page.getByRole('complementary', { name: '播放队列', exact: true });
   await expect(queue.getByRole('listitem')).toHaveCount(3);
   await expect(queue.getByRole('listitem').nth(1)).toContainText('夜晚测试曲');
+  await captureExperience(page, 'music-queue');
   await expect(queue.getByRole('button', { name: /上移队列|下移队列/ })).toHaveCount(6);
   await expect(queue.getByRole('button', { name: '上移队列第 1 首', exact: true })).toBeDisabled();
   await expect(queue.getByRole('button', { name: '下移队列第 3 首', exact: true })).toBeDisabled();

@@ -831,7 +831,7 @@ class LyricScans:
                     (time.time(), item["job_id"]),
                 )
 
-    def apply(self, identity, item_ids):
+    def apply(self, identity, item_ids, *, user_id="admin"):
         output = []
         with self.database.connect() as db:
             self.batch(identity, db)
@@ -854,19 +854,24 @@ class LyricScans:
                     item["candidate_id"],
                     LyricChoice(version=baseline["version"], file_version=baseline["file_version"]),
                     scan_item=item_id,
+                    user_id=user_id,
+                    source="lyric_scan",
+                    source_ref=item_id,
                 )
                 output.append({"id": item_id, "status": "applied"})
             except HTTPException as error:
                 output.append({"id": item_id, "status": "conflict", "error": str(error.detail)})
         return {"items": output}
 
-    def restore(self, item_id):
+    def restore(self, item_id, *, user_id="admin"):
+        from wildstring.library.edit_history import write_lyrics
+
         with self.database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             item = db.execute("SELECT * FROM lyric_scan_items WHERE id=?", (item_id,)).fetchone()
             if not item:
                 raise HTTPException(404, "lyric_scan_item_not_found")
-            self.batch(item["batch_id"], db)
+            batch = self.batch(item["batch_id"], db)
             row = db.execute(
                 "SELECT * FROM track_lyrics WHERE track_id=?", (item["track_id"],)
             ).fetchone()
@@ -878,16 +883,20 @@ class LyricScans:
             )
             if file_version != json.loads(item["baseline"])["file_version"]:
                 raise HTTPException(409, "lyrics_version_conflict")
-            db.execute(
-                "UPDATE track_lyrics SET text=?,selected_candidate=?,portable_bundle=?,version=version+1 WHERE track_id=?",
-                (
-                    previous["text"],
-                    json.dumps(previous["selected_candidate"])
-                    if previous["selected_candidate"]
-                    else None,
-                    previous.get("portable_bundle"),
-                    item["track_id"],
-                ),
+            write_lyrics(
+                db,
+                library_id=batch["library_id"],
+                track_id=item["track_id"],
+                user_id=user_id,
+                source="scan_restore",
+                source_ref=item_id,
+                previous=row,
+                version=row["version"] + 1,
+                text=previous["text"],
+                selected_candidate=json.dumps(previous["selected_candidate"])
+                if previous["selected_candidate"]
+                else None,
+                portable_bundle=previous.get("portable_bundle"),
             )
             db.execute(
                 "UPDATE lyric_scan_items SET status='restored',updated_at=? WHERE id=?",
@@ -952,11 +961,11 @@ class LyricScans:
 
         @router.post("/lyric-scans/{identity}/apply", dependencies=mutation)
         def apply(identity: str, body: ScanApply, user=admin):
-            return self.apply(identity, body.item_ids)
+            return self.apply(identity, body.item_ids, user_id=user["id"])
 
         @router.post("/lyric-scan-items/{identity}/restore", dependencies=mutation)
         def restore(identity: str, user=admin):
-            return self.restore(identity)
+            return self.restore(identity, user_id=user["id"])
 
         @router.get("/tracks/{track_id}/lyric-lock")
         def read_lock(track_id: str, user=admin):

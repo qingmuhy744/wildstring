@@ -6,9 +6,10 @@ import sqlite3
 from fastapi import HTTPException
 from pydantic import Field
 
-from wildstring.agent_common import digest, encoded
-from wildstring.agent_models import Apply, DraftCreate, Evidence, Input
+from wildstring.agent_common import digest, encoded, validate
+from wildstring.agent_models import AlbumMetadataPayload, Apply, DraftCreate, Evidence, Input
 from wildstring.agent_sources import evidence_url
+from wildstring.library import album_metadata
 from wildstring.metadata_matching import candidate_matches
 
 
@@ -69,6 +70,23 @@ class ReviewAccept(Input):
 
 
 class Review:
+    def review_album_metadata(self, repository, payload):
+        body = validate(AlbumMetadataPayload, payload)
+        album = repository.album(body.album_id)
+        if album is None or album["library_id"] != self.library_id:
+            raise HTTPException(404, "album_not_found")
+        if album["metadata_version"] != body.metadata_version:
+            raise HTTPException(409, "album_metadata_version_conflict")
+        return body.model_dump() | {
+            "description": album_metadata.normalize_description(body.description)
+        }, {
+            "album_id": album["id"],
+            "album_title": album["title"],
+            "artists": album["artists"],
+            "description": album["description"],
+            "metadata_version": album["metadata_version"],
+        }
+
     def review_albums(self, actor, limit=100, offset=0):
         actor.require("library:manage", admin=True)
         library_id = self.library_id

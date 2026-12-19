@@ -34,6 +34,9 @@ import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import com.wildstring.app.MainActivity
+import com.wildstring.app.cast.CastCoordinator
+import com.wildstring.app.cast.CastUiState
+import com.wildstring.app.cast.DirectDlnaController
 import com.wildstring.app.data.*
 import java.io.IOException
 import java.util.UUID
@@ -74,6 +77,117 @@ fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().
             }).build()).build()
 }
 
+internal data class CastPodcastCheckpoint(
+    val episodeId: String, val positionMs: Long, val durationMs: Long, val event: String, val sessionId: String?,
+    val force: Boolean = event != "progress",
+)
+
+/** A device snapshot is passive unless this client sent the queue. Ignore buffering and missing reports. */
+internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckpoint> {
+    var previous: CastPodcastCheckpoint? = null
+    var lastFlushedStopId = 0L
+    collect { cast ->
+        val flush = cast.pendingStopProgressFlush
+        if (flush != null && flush.id != lastFlushedStopId) {
+            lastFlushedStopId = flush.id
+            emit(
+                CastPodcastCheckpoint(
+                    episodeId = flush.episodeId,
+                    positionMs = flush.positionMs,
+                    durationMs = flush.durationMs,
+                    event = "progress",
+                    sessionId = flush.sessionId,
+                    force = true,
+                ),
+            )
+            if (previous?.episodeId == flush.episodeId && previous?.sessionId == flush.sessionId) {
+                previous = null
+            }
+        }
+        val queue = cast.activeQueue
+        val report = cast.activeState
+        if (report?.error == DirectDlnaController.PODCAST_RESUME_STALLED) {
+            // Even a "progress" flush would invalidate the last real pause on the server.
+            previous = null
+            return@collect
+        }
+        if (queue != null && report?.state !in listOf("playing", "paused", "stopped", "error")) return@collect
+        val track = queue?.tracks?.getOrNull(queue.index)
+        val id = track?.podcastEpisodeId
+        val last = previous
+        val current = if (id != null && report != null && report.trackId == track.id) {
+            val duration = report.durationMs?.takeIf { it > 0L } ?: track.durationMs
+            val ended = report.state == "stopped" && report.stopReason == "ended"
+            val position = if (ended && duration > 0L) duration else report.positionMs
+            val explicitSeekZero = position == 0L && cast.explicitSeekMs == 0L
+            val confirmedZero = explicitSeekZero || (position == 0L && cast.confirmedZeroTrackId == report.trackId)
+            when {
+                ended && position > 0L -> CastPodcastCheckpoint(id, position, duration, "ended", cast.podcastSessionId, force = true)
+                report.state == "stopped" || report.state == "error" -> null
+                cast.unreachedPodcastBookmarkMs != null -> null
+                // A renderer's initial 0:00 is not a user rewind.
+                position == 0L && !confirmedZero -> return@collect
+                else -> CastPodcastCheckpoint(
+                    id,
+                    position,
+                    duration,
+                    when {
+                        report.state == "paused" -> "pause"
+                        explicitSeekZero -> "seek"
+                        else -> "progress"
+                    },
+                    cast.podcastSessionId,
+                    force = report.state == "paused" || explicitSeekZero,
+                )
+            }
+        } else null
+        if (current == null && cast.stopPending && last != null && last.event != "ended" &&
+            report?.state == "stopped" && report.stopReason != "ended" &&
+            (report.trackId == null || podcastEpisodeId(report.trackId) == last.episodeId) &&
+            cast.podcastSessionId == last.sessionId
+        ) {
+            val stopped = report.takeIf { podcastEpisodeId(it.trackId) == last.episodeId }
+            val updatedPosition = stopped?.positionMs?.takeIf { it > 0L } ?: last.positionMs
+            val updatedDuration = stopped?.durationMs?.takeIf { it > 0L } ?: last.durationMs
+            if (updatedPosition != last.positionMs || updatedDuration != last.durationMs) {
+                previous = last.copy(positionMs = updatedPosition, durationMs = updatedDuration)
+            }
+            return@collect
+        }
+        if (last == current) return@collect
+        previous = current
+        if (last != null && last.event != "ended" && last.episodeId != current?.episodeId) {
+            val stopped = report?.takeIf {
+                (it.state == "stopped" || it.state == "error") && podcastEpisodeId(it.trackId) == last.episodeId
+            }
+            val position = stopped?.positionMs?.takeIf { it > 0L } ?: last.positionMs
+            val duration = stopped?.durationMs?.takeIf { it > 0L } ?: last.durationMs
+            val explicitStop = !cast.stopPending && cast.explicitStop &&
+                report?.state == "stopped" && report.stopReason != "ended" &&
+                (report.trackId == null || podcastEpisodeId(report.trackId) == last.episodeId)
+            emit(last.copy(
+                positionMs = position,
+                durationMs = duration,
+                event = if (explicitStop) "stop" else "progress",
+                force = true,
+            ))
+        }
+        if (current == null) return@collect
+        val pausedSeek = last?.episodeId == current.episodeId && last.event == "pause" && current.event == "pause" &&
+            last.positionMs != current.positionMs
+        emit(if (pausedSeek) current.copy(event = "seek", force = true) else current)
+    }
+}
+
+internal fun SleepTimer.pauseIfDue(now: Long, player: Player, cast: CastCoordinator?) {
+    val timer = state.value
+    val localEnd = timer.entryId != null && cast?.state?.value?.isCasting != true && player.playbackState == Player.STATE_ENDED
+    if (!timer.expired(now) && !localEnd) return
+    cast?.pauseRemote()
+    player.pause()
+    cancel()
+}
+
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
 class PlaybackService : MediaSessionService() {
@@ -85,6 +199,7 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var podcastProgress: PodcastProgress
     @Inject lateinit var sleep: SleepTimer
     @Inject lateinit var settings: AppSettings
+    @Inject lateinit var castSession: CastSessionBinding
     private lateinit var player: AbsolutePlayer
     private lateinit var engine: ExoPlayer
     private val gainProcessor = GainAudioProcessor()
@@ -101,12 +216,14 @@ class PlaybackService : MediaSessionService() {
     private var resumeSeekMs: Long? = null
     private var podcastGeneration = 0L
     private val consumedPodcastIntents = mutableSetOf<String>()
+    private fun Bundle.podcastHandoff() = sharing.handoffHeader(if (getBoolean("podcast_queue_context")) "queue" else "show")
     private fun checkpointPodcast(event: String, force: Boolean = false) {
-        if (restoring || preparingPodcast || applyingPodcast) return
+        if (restoring || preparingPodcast || applyingPodcast || castSession.coordinator.value?.state?.value?.isCasting == true) return
         val item = player.currentMediaItem ?: return
         if (item.mediaId != progressEntry || item.mediaMetadata.extras?.getString("profile") != repository.session.cacheScope()) return
-        val id = podcastEpisodeId(item.mediaMetadata.extras?.getString("track_id")) ?: return
-        podcastProgress.checkpoint(id, player.currentPosition, player.duration, event, force)
+        val extras = item.mediaMetadata.extras ?: return
+        val id = podcastEpisodeId(extras.getString("track_id")) ?: return
+        podcastProgress.checkpoint(id, player.currentPosition, player.duration, event, force, extras.podcastHandoff())
     }
     private fun preparePodcast(automatic: Boolean = false, requestedMs: Long? = null, autoplay: Boolean = true,
         start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT) {
@@ -129,24 +246,35 @@ class PlaybackService : MediaSessionService() {
         engine.pause()
         val explicitIntent = consumedPodcastIntents.add(item.mediaId) && extras.containsKey("podcast_requested_position")
         val explicit = requestedMs ?: if (explicitIntent) extras.getLong("podcast_requested_position") else null
-        val fallback = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L }
-            ?: extras.getLong("podcast_fallback_position", 0L).takeIf { it > 0L }
+        val restoredFallback = if (extras.getBoolean("podcast_restored_entry") && extras.containsKey("podcast_fallback_position")) {
+            extras.getLong("podcast_fallback_position").coerceAtLeast(0L)
+        } else null
+        val fallback = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L } ?: restoredFallback
+        val metadataFallback = if (restoredFallback == null) {
+            extras.getLong("podcast_fallback_position", 0L).takeIf { it > 0L }
+        } else null
         podcastStart = scope.launch {
             var completed = false
             var completedAutoplay = false
             try {
                 val automaticNext = podcastProgress.consumeAutomaticNext(id)
                 val preparation = podcastProgress.prepare(id, item.mediaMetadata.title?.toString().orEmpty(), extras.getLong("duration_ms"), explicit, automatic || automaticNext, fallback, explicitRestart = explicitIntent && explicit == 0L,
-                    start = if (automatic || automaticNext) PodcastStart.AUTOMATIC else start) ?: return@launch
+                    start = if (automatic || automaticNext) PodcastStart.AUTOMATIC else start,
+                    metadataFallbackMs = metadataFallback, handoff = extras.podcastHandoff()) ?: return@launch
                 if (owner != repository.session.cacheScope() || player.currentMediaItem?.mediaId != item.mediaId) return@launch
                 if (preparation == PodcastPreparation.Completed) {
                     completed = true
-                    completedAutoplay = pendingPodcastAutoplay && start != PodcastStart.RESUME
+                    completedAutoplay = pendingPodcastAutoplay && start != PodcastStart.RESUME && start != PodcastStart.HANDOFF
                 } else {
                     applyingPodcast = true
                     // Podcast streams use the original timeline. The controller-facing wrapper
                     // can omit SEEK until the source is ready; ExoPlayer retains an early seek.
-                    engine.seekTo((preparation as PodcastPreparation.Play).positionMs)
+                    val target = (preparation as PodcastPreparation.Play).positionMs
+                    // The server stores whole seconds. Keep the decoder position for a local resume.
+                    val sameSecond = start == PodcastStart.RESUME && !automaticNext && explicit == null &&
+                        progressEntry == item.mediaId && restoredPodcastEntry == null &&
+                        engine.playbackState == Player.STATE_READY && engine.currentPosition / 1000 == target / 1000
+                    if (!sameSecond) engine.seekTo(target)
                     progressEntry = item.mediaId
                     restoredPodcastEntry = null
                     resumeSeekMs = null
@@ -158,6 +286,49 @@ class PlaybackService : MediaSessionService() {
             if (completed) {
                 if (completedAutoplay) advancePodcast(completedRead = true) else podcastProgress.completed()
             }
+        }
+    }
+
+    private suspend fun observeCastPodcast(coordinator: CastCoordinator) {
+        coordinator.state.castPodcastCheckpoints().collect { report ->
+            val id = report.episodeId
+            if (report.sessionId == null || podcastProgress.sessionId(id) != report.sessionId) return@collect
+            val item = player.currentMediaItem
+            if (item != null && podcastEpisodeId(item.mediaMetadata.extras?.getString("track_id")) == id) {
+                // Consume the initial selection once without writing remote positions to resumeSeekMs.
+                consumedPodcastIntents.add(item.mediaId)
+                restoredPodcastEntry = item.mediaId
+            }
+            if (report.event != "ended") {
+                podcastProgress.checkpoint(id, report.positionMs, report.durationMs, report.event, force = report.force)
+                return@collect
+            }
+            val revision = coordinator.queueRevision
+            val target = coordinator.state.value.activeTarget?.targetKey
+            fun stillEnded(): Boolean {
+                val state = coordinator.state.value
+                return coordinator.queueRevision == revision && state.activeTarget?.targetKey == target &&
+                    state.activeState?.state == "stopped" && state.activeState.stopReason == "ended" &&
+                    podcastEpisodeId(state.activeState.trackId) == id && podcastProgress.sessionId(id) == report.sessionId
+            }
+            val activeEntryId = coordinator.state.value.activeQueue?.let { it.entryIds.getOrNull(it.index) } ?: item?.mediaId
+            val timer = sleep.state.value
+            val stopAfter = timer.expired(SystemClock.elapsedRealtime()) || (timer.entryId != null && timer.entryId == activeEntryId)
+            if (stopAfter) sleep.cancel()
+            try {
+                if (!podcastProgress.finish(id, report.positionMs, report.durationMs) || !stillEnded()) return@collect
+                removeFinishedEpisode(id, ::stillEnded)
+                if (!stopAfter && stillEnded()) coordinator.step(1, automatic = true)
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { podcastProgress.syncProblem() }
+        }
+    }
+
+    private suspend fun removeFinishedEpisode(id: String, stillCurrent: () -> Boolean) {
+        val queue = repository.podcastQueue()
+        if (stillCurrent() && queue.items.any { it.episodeId == id }) {
+            repository.replacePodcastQueue(queue.version, podcastProgress.deviceId(), podcastQueueRemoveEpisode(queue.items, id))
+            podcastProgress.queueChanged()
         }
     }
 
@@ -177,13 +348,11 @@ class PlaybackService : MediaSessionService() {
         podcastAdvance = scope.launch {
             try {
                 if (!completedRead) {
-                    if (!podcastProgress.finish(id, player.currentPosition, player.duration)) return@launch
+                    if (!podcastProgress.finish(id, player.currentPosition, player.duration, extras.podcastHandoff())) return@launch
                     if (owner != repository.session.cacheScope() || player.currentMediaItem?.mediaId != item.mediaId) return@launch
                     try {
-                        val queue = repository.podcastQueue()
-                        if (queue.items.any { it.episodeId == id }) {
-                            repository.replacePodcastQueue(queue.version, podcastProgress.deviceId(), podcastQueueRemoveEpisode(queue.items, id))
-                            podcastProgress.queueChanged()
+                        removeFinishedEpisode(id) {
+                            owner == repository.session.cacheScope() && player.currentMediaItem?.mediaId == item.mediaId
                         }
                     } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { podcastProgress.syncProblem() }
@@ -288,6 +457,12 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
         player = AbsolutePlayer(engine, resolver)
+        player.onProgrammaticRestore = { entryId ->
+            restoredPodcastEntry = entryId
+            resumeSeekMs = null
+            consumedPodcastIntents.add(entryId)
+        }
+        castSession.handsetPlayer = player
         player.onPlayWhenReadyRequested = { playWhenReady ->
             val item = player.currentMediaItem
             val podcast = podcastEpisodeId(item?.mediaMetadata?.extras?.getString("track_id")) != null
@@ -314,7 +489,19 @@ class PlaybackService : MediaSessionService() {
             override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) { health.audioUnderruns.incrementAndGet() }
         })
         val activity = PendingIntent.getActivity(this, 0, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(activity)
+        fun MediaSession.ControllerInfo.isHandsetController() =
+            uid == Process.myUid() && connectionHints.getBoolean(LOCAL_MUSIC_CONTROLLER)
+        val sessionPlayer = CastSessionPlayer(player, castSession, isSystemRequest = {
+            session?.controllerForCurrentRequest?.isHandsetController() == false
+        }, bookArtwork = repository::bookArtwork, trackById = repository.knownTracks::get)
+        fun MediaSession.ControllerInfo.systemCommands(): Player.Commands {
+            sessionPlayer.remoteCommands()?.let { return it }
+            val base = if (isTrusted) MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                else MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS
+            return if (uid == Process.myUid()) base else base.buildUpon()
+                .remove(Player.COMMAND_SET_MEDIA_ITEM).remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).build()
+        }
+        session = MediaSession.Builder(this, sessionPlayer).setSessionActivity(activity)
             .setBitmapLoader(AuthenticatedBitmapLoader(repository, executor))
             .setCallback(object : MediaSession.Callback {
                 override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
@@ -324,18 +511,42 @@ class PlaybackService : MediaSessionService() {
                     else com.google.common.util.concurrent.Futures.immediateFailedFuture(SecurityException(AppLanguage.string(R.string.pb_svc_server_or_account_changed)))
                 }
                 override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> {
-                    val result = if (controller.uid == Process.myUid()) {
-                        MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-                    } else if (!controller.isTrusted) {
+                    val result = if (controller.uid != Process.myUid() && !controller.isTrusted) {
                         MediaSession.ConnectionResult.reject()
                     } else {
-                        val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
-                            .remove(Player.COMMAND_SET_MEDIA_ITEM).remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).build()
-                        MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).setAvailablePlayerCommands(commands).build()
+                        val accepted = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                        if (!controller.isHandsetController()) accepted.setAvailablePlayerCommands(controller.systemCommands())
+                        accepted.build()
                     }
                     return com.google.common.util.concurrent.Futures.immediateFuture(result)
                 }
             }).build()
+        scope.launch {
+            castSession.coordinator.collectLatest { coordinator -> coordinator?.let { observeCastPodcast(it) } }
+        }
+        var lastRemoteCommands: Player.Commands? = null
+        fun refreshSystemCommands() {
+            val remote = sessionPlayer.remoteCommands()
+            if (remote == lastRemoteCommands) return
+            lastRemoteCommands = remote
+            val activeSession = session ?: return
+            activeSession.connectedControllers.filterNot { it.isHandsetController() }.forEach { controller ->
+                val commands = if (controller.isTrusted) MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    else MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_COMMANDS
+                activeSession.setAvailableCommands(controller, commands, controller.systemCommands())
+            }
+        }
+        scope.launch {
+            castSession.coordinator.collectLatest { coordinator ->
+                if (coordinator == null) {
+                    sessionPlayer.updateCastState(com.wildstring.app.cast.CastUiState())
+                    refreshSystemCommands()
+                } else coordinator.state.collect {
+                    sessionPlayer.updateCastState(it)
+                    refreshSystemCommands()
+                }
+            }
+        }
         val platform = android.media.session.MediaController(this, checkNotNull(session).platformToken)
         health.diagnostics = {
             val metadata = platform.metadata
@@ -356,6 +567,11 @@ class PlaybackService : MediaSessionService() {
                 engine.duration.takeIf { it >= 0 }, engine.isCurrentMediaItemLive, engine.isCurrentMediaItemSeekable)
         }
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    refreshSystemCommands()
+                }
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 if (error.errorCode in listOf(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
                     val address = repository.session.activeRouteUrl
@@ -381,9 +597,15 @@ class PlaybackService : MediaSessionService() {
                     podcastGeneration++; podcastStart?.cancel(); preparingPodcast = false; preparingPodcastEntry = null
                     if (!restoring) pendingPodcastAutoplay = false
                     applyingPodcast = false; progressEntry = null; resumeSeekMs = null
-                    restoredPodcastEntry = restoredPodcastEntry?.takeIf { it == mediaItem?.mediaId }
+                    restoredPodcastEntry = when {
+                        mediaItem?.mediaMetadata?.extras?.getBoolean("podcast_restored_entry") == true -> mediaItem.mediaId
+                        else -> restoredPodcastEntry?.takeIf { it == mediaItem?.mediaId }
+                    }
                 }
-                if (podcastEpisodeId(mediaItem?.mediaMetadata?.extras?.getString("track_id")) == null) podcastProgress.leave()
+                if (castSession.coordinator.value?.state?.value?.isCasting != true &&
+                    podcastEpisodeId(mediaItem?.mediaMetadata?.extras?.getString("track_id")) == null) {
+                    podcastProgress.leave()
+                }
                 listeningEntry = mediaItem?.mediaId
                 report()
                 clock = ListeningClock(); sentMs = 0; listeningId = UUID.randomUUID().toString(); listeningStarted = System.currentTimeMillis() / 1000.0
@@ -423,14 +645,18 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 val oldItem = oldPosition.mediaItem
-                if (!restoring && !preparingPodcast && !applyingPodcast && oldItem?.mediaId == progressEntry) {
+                if (!restoring && !preparingPodcast && !applyingPodcast && oldItem?.mediaId == progressEntry &&
+                    newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("podcast_restored_entry") != true &&
+                    castSession.coordinator.value?.state?.value?.isCasting != true) {
                     val oldExtras = oldItem?.mediaMetadata?.extras
-                    if (oldExtras?.getString("profile") == repository.session.cacheScope()) podcastEpisodeId(oldExtras?.getString("track_id"))?.let { id ->
+                    if (oldExtras != null && oldExtras.getString("profile") == repository.session.cacheScope()) podcastEpisodeId(oldExtras.getString("track_id"))?.let { id ->
                         if (oldItem?.mediaId != newPosition.mediaItem?.mediaId) podcastProgress.checkpoint(id, oldPosition.positionMs,
-                            oldExtras?.getLong("duration_ms") ?: 0, if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) "ended" else "stop", true)
+                            oldExtras.getLong("duration_ms"), if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) "ended" else "stop", true, oldExtras.podcastHandoff())
                     }
                 }
-                if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId && !applyingPodcast && !restoring) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId &&
+                    !applyingPodcast && !restoring && !player.suppressUserSeek &&
+                    castSession.coordinator.value?.state?.value?.isCasting != true) {
                     if (!player.playWhenReady || preparingPodcast) resumeSeekMs = newPosition.positionMs
                     if (!preparingPodcast && player.currentMediaItem?.mediaId == progressEntry && podcastEpisodeId(player.currentMediaItem?.mediaMetadata?.extras?.getString("track_id"))?.let(podcastProgress::owns) == true) checkpointPodcast("seek", true)
                     else if (preparingPodcast || player.playWhenReady) preparePodcast(requestedMs = newPosition.positionMs,
@@ -455,10 +681,7 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             while (isActive) {
                 delay(500)
-                val timer = sleep.state.value
-                if (timer.expired(SystemClock.elapsedRealtime()) || (timer.entryId != null && player.playbackState == Player.STATE_ENDED)) {
-                    player.pause(); sleep.cancel()
-                }
+                sleep.pauseIfDue(SystemClock.elapsedRealtime(), player, castSession.coordinator.value)
             }
         }
         scope.launch { resolver.changes.collect { player.refreshResolution() } }
@@ -651,6 +874,7 @@ class PlaybackService : MediaSessionService() {
         checkpointPodcast(if (player.playbackState == Player.STATE_ENDED) "ended" else "stop", true)
         scope.cancel()
         health.diagnostics = null
+        castSession.handsetPlayer = null
         session?.release(); session = null
         player.release(); executor.shutdown()
         super.onDestroy()

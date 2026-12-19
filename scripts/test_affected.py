@@ -22,43 +22,45 @@ import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
+from web_suites import SUITES
+
 ROOT = Path(__file__).resolve().parent.parent
 WEB_TESTS_DIR = ROOT / "frontend/web/tests"
 BACKEND_TESTS_DIR = ROOT / "backend/tests"
 
-# Special Playwright environment groups mirroring Makefile targets
-SPECIAL_WEB_ENVS: dict[str, dict[str, str]] = {
-    "podcast-publishers.spec.ts": {
-        "WILDSTRING_TEST_PODCAST": "1",
-        "WILDSTRING_TEST_PUBLISHERS": "1",
-    },
-    "music-libraries.spec.ts": {
-        "WILDSTRING_TEST_LIBRARIES": "1",
-        "WILDSTRING_TEST_PODCAST": "1",
-    },
-    "podcast-continuation.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "organize-inbox-and-web-fixes.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-player.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-presentation.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "ui-design-standards.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-episode.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-favorite-challenge.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-progress.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "personal-settings.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-search.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-search-settings.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-opml.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-identity-admin.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "radio-click.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "multipage-real.spec.ts": {"WILDSTRING_TEST_LARGE_LIBRARY": "1"},
-    "browse-real.spec.ts": {"WILDSTRING_TEST_BROWSE_LIBRARY": "1"},
-    "catalog-sort-real.spec.ts": {"WILDSTRING_TEST_DISC_LIBRARY": "1"},
-    "transcoding.spec.ts": {"WILDSTRING_TEST_TRANSCODING": "1"},
-    "gdrive-storage.spec.ts": {"WILDSTRING_TEST_GDRIVE": "1"},
-}
+SPECIAL_WEB_ENVS = {spec: env for env, specs in SUITES.values() for spec in specs}
 
 # Mapping from Web source file stems to primary Playwright specs
 WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
+    "queue-panel": [
+        "queue-playlist-reorder.spec.ts",
+        "collections.spec.ts",
+        "player-focus.spec.ts",
+    ],
+    "reorder-handle": ["queue-playlist-reorder.spec.ts", "collections.spec.ts"],
+    "playlist-reorder": [
+        "queue-playlist-reorder.spec.ts",
+        "collections.spec.ts",
+        "multipage-real.spec.ts",
+    ],
+    "track-list": ["queue-playlist-reorder.spec.ts", "song-album.spec.ts"],
+    "command-search": ["command-search-shortcuts.spec.ts", "collections.spec.ts", "i18n.spec.ts"],
+    "shortcuts": [
+        "command-search-shortcuts.spec.ts",
+        "player-focus.spec.ts",
+        "bilingual-lyrics.spec.ts",
+        "lyric-gestures.spec.ts",
+        "metadata-review.spec.ts",
+        "bookshelf.spec.ts",
+        "desktop-help.spec.ts",
+    ],
+    "row-menu": [
+        "agent-platform.spec.ts",
+        "library-lifecycle.spec.ts",
+        "recommendations-unified.spec.ts",
+        "podcast-player.spec.ts",
+        "podcast-favorite-challenge.spec.ts",
+    ],
     "style": ["ui-design-standards.spec.ts", "player-focus.spec.ts"],
     "browse": ["ui-design-standards.spec.ts"],
     "settings": ["ui-design-standards.spec.ts"],
@@ -89,6 +91,8 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "podcast-search.spec.ts",
     ],
     "library": [
+        "task-scoped-draft-review.spec.ts",
+        "assistant-playable-context.spec.ts",
         "collections.spec.ts",
         "song-album.spec.ts",
         "browse-real.spec.ts",
@@ -103,31 +107,60 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "import-folder-dialog": ["import-folder.spec.ts"],
     "folder-picker": ["music-libraries.spec.ts", "bookshelf.spec.ts"],
     "user-library-access": ["music-libraries.spec.ts"],
+    "single-track-sources": ["source-selection.spec.ts"],
     "metadata-editor": [
         "management.spec.ts",
         "metadata-refresh.spec.ts",
         "source-selection.spec.ts",
     ],
     "discover": ["recommendations-unified.spec.ts", "podcast-search.spec.ts"],
-    "assistant": ["agent-platform.spec.ts", "agent-real.spec.ts", "assistant-research.spec.ts"],
+    "agent-api": ["assistant-playable-context.spec.ts", "task-scoped-draft-review.spec.ts"],
+    "track-actions": ["assistant-playable-context.spec.ts"],
+    "assistant-playlist": ["assistant-playable-context.spec.ts"],
+    "assistant": [
+        "task-scoped-draft-review.spec.ts",
+        "assistant-playable-context.spec.ts",
+        "agent-platform.spec.ts",
+        "agent-real.spec.ts",
+        "assistant-research.spec.ts",
+    ],
     "assistant-settings": ["agent-platform.spec.ts", "assistant-research.spec.ts"],
     "agent-workbench": [
+        "task-scoped-draft-review.spec.ts",
         "bookshelf-rules-rsi.spec.ts",
         "workbenches.spec.ts",
         "mcp-drafts.spec.ts",
         "curation.spec.ts",
     ],
-    "notifications": ["agent-platform.spec.ts", "workbenches.spec.ts"],
+    "notifications": [
+        "task-scoped-draft-review.spec.ts",
+        "agent-platform.spec.ts",
+        "workbenches.spec.ts",
+    ],
     "playback-sync": ["playback-sync.spec.ts", "podcast-continuation.spec.ts"],
     "system-diagnostics": ["provider-diagnostics.spec.ts", "management.spec.ts"],
-    "podcasts": ["podcast-presentation.spec.ts", "ui-design-standards.spec.ts"],
+    "podcasts": [
+        "podcast-presentation.spec.ts",
+        "podcast-episode.spec.ts",
+        "ui-design-standards.spec.ts",
+    ],
+    "podcast-episode-dialog": ["podcast-episode.spec.ts"],
+    "podcast-transcript": ["podcast-episode.spec.ts", "podcast-player.spec.ts"],
+    "podcast-stage": ["podcast-player.spec.ts"],
     "podcast-player": ["podcast-player.spec.ts", "ui-design-standards.spec.ts"],
-    "bookshelf": ["bookshelf.spec.ts", "bookshelf-series-ai.spec.ts"],
-    "book-curation-batch": ["bookshelf-series-ai.spec.ts"],
+    "bookshelf": [
+        "task-scoped-draft-review.spec.ts",
+        "assistant-playable-context.spec.ts",
+        "bookshelf.spec.ts",
+        "bookshelf-series-ai.spec.ts",
+    ],
+    "book-curation-batch": ["task-scoped-draft-review.spec.ts", "bookshelf-series-ai.spec.ts"],
     "book-curation-draft": ["book-curation.spec.ts", "bookshelf-series-ai.spec.ts"],
     "book-reader": ["bookshelf.spec.ts"],
+    "book-session": ["bookshelf.spec.ts", "playback-sync.spec.ts", "cast-output.spec.ts"],
     "book-library-rules": ["bookshelf-rules-rsi.spec.ts"],
     "book-libraries-admin": [
+        "task-scoped-draft-review.spec.ts",
         "bookshelf-rules-rsi.spec.ts",
         "bookshelf.spec.ts",
         "bookshelf-series-ai.spec.ts",
@@ -296,7 +329,10 @@ def resolve_affected_tests(
         "scripts/package_release.py": ["test_release_packaging.py", "test_release_verify_scope.py"],
         "scripts/package_android.py": ["test_release_packaging.py"],
         "scripts/release_verify_scope.py": ["test_release_verify_scope.py"],
+        "scripts/docker_delta.py": ["test_docker_delta.py"],
+        "deploy/Dockerfile": ["test_docker_delta.py"],
         ".github/workflows/release.yml": [
+            "test_docker_delta.py",
             "test_release_packaging.py",
             "test_release_verify_scope.py",
         ],

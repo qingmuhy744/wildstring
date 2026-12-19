@@ -1,3 +1,5 @@
+import { visibleInterval } from './visible-interval';
+import type { OpenDrafts } from './agent-api';
 import { DriveAccounts, type DriveBinding } from './remote-storage';
 import { MusicUploader } from './music-uploader';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
@@ -13,7 +15,7 @@ import { TranscodingSettings } from './transcoding-settings';
 import { ServerSettings } from './server-settings';
 import { HostSettings } from './host-settings';
 import { useEffect, useRef, useState } from 'react';
-import { api, type Track, type TrackPage, type User } from './api';
+import { api, ApiError, type Track, type TrackPage, type User } from './api';
 import { Pagination } from './track-list';
 import { IntakePanel } from './intake-panel';
 import { MetadataJobs } from './metadata-tasks';
@@ -26,6 +28,7 @@ import { PodcastIdentityAdmin } from './podcast-identity-admin';
 import { PodcastProgrammesAdmin } from './podcast-programmes-admin';
 import { PodcastSearchSettings } from './podcast-search-settings';
 import { PodcastCatalogSettings } from './podcast-catalog-settings';
+import { TranscriptionWorkerSettings } from './transcription-worker-settings';
 import { useTranslation } from 'react-i18next';
 import { useWorkspaceResource } from './workspace-ui';
 
@@ -118,6 +121,92 @@ function bytes(value: number | null) {
   if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
   return `${(value / 1024 ** 3).toFixed(1)} GB`;
 }
+type CleanupReport = {
+  preview: boolean;
+  counts: Record<string, number>;
+  artwork_bytes: number;
+};
+
+function HistoryCleanup() {
+  const { t } = useTranslation();
+  const [report, setReport] = useState<CleanupReport>();
+  const [busy, setBusy] = useState<'preview' | 'cleanup'>();
+  const [error, setError] = useState('');
+  const empty = report && Object.values(report.counts).every((count) => !count);
+
+  async function run(preview: boolean) {
+    if (!preview && !window.confirm(t('historyCleanup.confirm'))) return;
+    setBusy(preview ? 'preview' : 'cleanup');
+    setError('');
+    try {
+      setReport(
+        await api<CleanupReport>('/manage/history/cleanup', {
+          method: 'POST',
+          body: JSON.stringify({ preview }),
+        }),
+      );
+    } catch (reason) {
+      setReport(undefined);
+      setError(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return (
+    <section className="management-card history-cleanup" aria-label={t('historyCleanup.title')}>
+      <h2>{t('historyCleanup.title')}</h2>
+      <p className="muted">{t('historyCleanup.note')}</p>
+      {report && !busy && (
+        <>
+          <p role="status">
+            {t(
+              !report.preview
+                ? 'historyCleanup.done'
+                : empty
+                  ? 'historyCleanup.empty'
+                  : 'historyCleanup.previewed',
+            )}
+          </p>
+          {!empty && (
+            <dl>
+              {Object.entries(report.counts).map(([category, count]) => (
+                <div key={category}>
+                  <dt>{t(`historyCleanup.items.${category}`)}</dt>
+                  <dd>
+                    {count.toLocaleString()}
+                    {category === 'artwork' && ` · ${bytes(report.artwork_bytes)}`}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      )}
+      {busy && (
+        <p role="status">
+          {t(busy === 'preview' ? 'historyCleanup.previewing' : 'historyCleanup.cleaning')}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="history-cleanup-actions">
+        <button disabled={!!busy} onClick={() => void run(true)}>
+          {t('historyCleanup.preview')}
+        </button>
+        {report?.preview && !empty && (
+          <button className="danger-text" disabled={!!busy} onClick={() => void run(false)}>
+            {t('historyCleanup.execute')}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function timestamp(value: string | null) {
   return value ? new Date(value).toLocaleString() : '—';
 }
@@ -206,6 +295,7 @@ export type ManagementTab =
   | 'search'
   | 'identity'
   | 'resources'
+  | 'transcription'
   | 'downloads'
   | 'book-libraries'
   | 'book-metadata'
@@ -240,7 +330,7 @@ export function Management({
   onViewPodcast: (podcastId: string) => void;
   onOpenMusicLibrary: (id: string) => void;
   onOpenBookLibrary: (id: string) => void;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
   profile: User['profile'];
   initialAction?: { type: 'metadata-center'; batchId?: string } | null;
   initialTab?: ManagementTab;
@@ -266,10 +356,10 @@ export function Management({
         })
         .catch(() => undefined);
     void load();
-    const timer = setInterval(load, downloadPending > 0 ? 5000 : 12000);
+    const timer = visibleInterval(load, downloadPending > 0 ? 5000 : 12000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      timer?.();
     };
   }, [canPodcastAdmin, downloadPending]);
   function setTab(value: ManagementTab) {
@@ -292,7 +382,9 @@ export function Management({
   const finished = useRef<string | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null),
     [jobs, setJobs] = useState<Jobs | null>(null),
-    [tracks, setTracks] = useState<TrackPage | null>(null);
+    [tracks, setTracks] = useState<TrackPage | null>(null),
+    [trackError, setTrackError] = useState<'failed' | 'denied' | null>(null),
+    [trackAttempt, setTrackAttempt] = useState(0);
   const [jobOffset, setJobOffset] = useState(0),
     [offset, setOffset] = useState(0),
     [draft, setDraft] = useState(''),
@@ -347,25 +439,26 @@ export function Management({
   }, [overview?.preferences.name]);
   useEffect(() => {
     if (!['overview', 'jobs', 'intake'].includes(tab)) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) setTick((v) => v + 1);
-    }, 2000);
-    return () => clearInterval(timer);
+    return visibleInterval(() => setTick((v) => v + 1), 2000);
   }, [tab]);
   useEffect(() => {
     const controller = new AbortController();
     if (tab === 'tracks') {
       setTracks(null);
+      setTrackError(null);
       api<TrackPage>(`/tracks?q=${encodeURIComponent(query)}&limit=25&offset=${offset}`, {
         signal: controller.signal,
       })
         .then(setTracks)
         .catch((reason) => {
-          if (!controller.signal.aborted) setError(reason.message);
+          if (!controller.signal.aborted)
+            setTrackError(
+              reason instanceof ApiError && reason.status === 403 ? 'denied' : 'failed',
+            );
         });
     }
     return () => controller.abort();
-  }, [tab, query, offset, revision]);
+  }, [tab, query, offset, revision, trackAttempt]);
   async function start(kind: 'import' | 'scan') {
     setBusy(true);
     setError('');
@@ -461,6 +554,13 @@ export function Management({
     ...(canOwner
       ? [
           {
+            id: 'workers',
+            label: t('management.tabTranscription'),
+            description: t('management.groupWorkersDescription'),
+            icon: 'compute' as const,
+            tabs: [{ id: 'transcription' as const, label: t('management.tabTranscription') }],
+          },
+          {
             id: 'sources',
             label: t('management.groupSources'),
             description: t('management.groupSourcesDescription'),
@@ -526,7 +626,7 @@ export function Management({
         onSelect={(id) => setTab(id ? groups.find((item) => item.id === id)!.tabs[0].id : 'home')}
         onBack={onBack}
       >
-        {group && (
+        {group && group.id !== 'workers' && (
           <nav className="settings-tabs" aria-label={t('management.categoryNav')}>
             {group.tabs.map((item) => (
               <button key={item.id} aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>
@@ -551,6 +651,7 @@ export function Management({
         {tab === 'search' && canPodcastAdmin && <PodcastSearchSettings />}
         {tab === 'identity' && canPodcastAdmin && <PodcastIdentityAdmin />}
         {tab === 'resources' && canOwner && <PodcastResourceManager />}
+        {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
         {tab === 'downloads' && canPodcastAdmin && <PodcastDownloadManager />}
         {tab === 'book-libraries' && canImport && (
           <BookLibraryManager
@@ -656,14 +757,14 @@ export function Management({
                         <section className="management-card">
                           <h2>{overview.preferences.name}</h2>
                           {canOwner && (
-                            <>
+                            <div className="button-row">
                               <button onClick={onRefresh}>
                                 {t('management.refreshLibraryMetadata')}
                               </button>
                               <button onClick={() => setReviewOpen(true)}>
                                 {t('management.batchMetadataReview')}
                               </button>
-                            </>
+                            </div>
                           )}
                           {overview.storage_backend === 'gdrive' ? (
                             <p className="muted">
@@ -845,6 +946,22 @@ export function Management({
                               unit={t('management.unitTracks')}
                             />
                           </>
+                        ) : trackError ? (
+                          <p role="alert" className="error">
+                            {t(
+                              trackError === 'denied'
+                                ? 'errors.permission_required'
+                                : 'management.tracksLoadFailed',
+                            )}
+                            {trackError !== 'denied' && (
+                              <button
+                                className="text-button"
+                                onClick={() => setTrackAttempt((n) => n + 1)}
+                              >
+                                {t('management.reload')}
+                              </button>
+                            )}
+                          </p>
                         ) : (
                           <p role="status">{t('management.loadingTracks')}</p>
                         )}
@@ -987,6 +1104,7 @@ export function Management({
                         {t('management.deployNotePeriod')}
                       </p>
                     </section>
+                    <HistoryCleanup />
                   </>
                 )}
               </>

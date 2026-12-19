@@ -8,10 +8,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+
+internal fun File.pruneCacheScopes(keep: Set<String>) {
+    listFiles()?.forEach { if (it.name !in keep) it.deleteCacheTree() }
+}
 
 @Singleton
 class ClientCache @Inject constructor(@ApplicationContext context: Context, private val session: SessionStore, private val settings: AppSettings) {
@@ -24,6 +30,8 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
         private set
     private fun scopedKey(profile: String, key: String) = if (key.startsWith("catalog:")) "$profile:$catalogRevision:$key" else "$profile:$key"
     private var owner: String? = null
+    private val mutableCoverRevisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val coverRevisions = mutableCoverRevisions.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     init {
         // Preserve the old single-server cache keys and original ownership token.
@@ -35,7 +43,7 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
                     old.listFiles()?.forEach { it.renameTo(File(target, it.name)) }
                     prefs.edit().putLong("revision:$previous", prefs.getLong("catalog_revision", 0)).apply()
                 }
-                old.deleteRecursively()
+                old.deleteCacheTree()
             }
         }
         scope.launch { session.profiles.collectLatest { synchronized(this@ClientCache) { ensureOwner() } } }
@@ -44,7 +52,8 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     }
     private fun prune() {
         val keep = session.retainedStorageScopes()
-        listOf(metadataRoot, artworkRoot).forEach { root -> root.listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() } }
+        metadataRoot.pruneCacheScopes(keep)
+        artworkRoot.pruneCacheScopes(keep)
     }
     @Synchronized private fun ensureOwner(): String? {
         val current = session.storageScope()
@@ -79,6 +88,23 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     }
     @Synchronized fun invalidateCatalog(expected: String? = session.cacheScope()) {
         session.withStorageScope(expected) { ensureOwner(); catalogRevision++; prefs.edit().putLong("revision:$owner", catalogRevision).apply() }
+    }
+    @Synchronized fun invalidateLyrics(trackIds: Set<String>, expected: String?) {
+        session.withStorageScope(expected) { storage ->
+            ensureOwner()
+            trackIds.forEach { metadata.remove(scopedKey(storage, "lyrics:$it")) }
+        }
+    }
+    @Synchronized fun invalidateCovers(urls: Set<String>, expected: String?) {
+        session.withStorageScope(expected) { storage ->
+            ensureOwner()
+            val revisions = mutableCoverRevisions.value.toMutableMap()
+            for (url in urls) {
+                artwork.remove(scopedKey(storage, url))
+                revisions[url] = (revisions[url] ?: 0L) + 1
+            }
+            mutableCoverRevisions.value = revisions
+        }
     }
     @Synchronized fun trim() {
         session.withStorageScope(session.cacheScope()) { ensureOwner(); metadata.trim(settings.state.value.metadataMb * 1024L * 1024); artwork.trim(settings.state.value.artworkMb * 1024L * 1024) }

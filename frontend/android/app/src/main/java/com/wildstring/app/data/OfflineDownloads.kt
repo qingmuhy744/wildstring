@@ -99,7 +99,7 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
     private fun directory(profile: String) = File(root, UUID.nameUUIDFromBytes(profile.toByteArray()).toString())
     private fun prune() {
         val keep = session.retainedStorageScopes().map { directory(it).name }.toSet()
-        root.listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+        root.pruneCacheScopes(keep)
     }
     @Synchronized private fun ensureOwner(): String? {
         val snapshot = session.storageState()
@@ -179,7 +179,9 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
         } ?: entry }
         val fresh = tracks.distinctBy { it.id }.filter { it.id !in previous }
         val targetBitrate = if (fresh.isEmpty()) 0 else bitrate
-        val next = updated + fresh.map { OfflineEntry(it, bitrate = targetBitrate, automatic = automatic) }
+        val next = updated + fresh.map {
+            OfflineEntry(it, bitrate = if (it.bookClip != null) 0 else targetBitrate, automatic = automatic)
+        }
         if (next != mutable.value) {
             mutable.value = next
             persist()
@@ -331,7 +333,8 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
             val part = filename(id, true, profile)
             try {
                 val base = session.endpoint ?: throw IOException(AppLanguage.string(R.string.off_dl_connection_expired))
-                val original = base.newBuilder().addPathSegments("api/v1/tracks").addPathSegment(id).addPathSegment("stream").build()
+                val original = entry.track.bookClip?.streamUrl(base)
+                    ?: base.newBuilder().addPathSegments("api/v1/tracks").addPathSegment(id).addPathSegment("stream").build()
                 val target = PlaybackRequest.url(original.toString(), entry.bitrate)
                 synchronized(this@OfflineDownloads) {
                     updateCurrent(progress, profile, epoch, setOf("queued"))

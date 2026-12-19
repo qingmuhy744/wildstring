@@ -1,5 +1,8 @@
 """Agent contracts shared by routes and service mixins, without platform imports."""
 
+from __future__ import annotations
+
+import functools
 import hashlib
 import json
 from dataclasses import dataclass
@@ -9,7 +12,11 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from wildstring.agent_diagnostics import DEFINITIONS as DIAGNOSTIC_TOOLS
-from wildstring.agent_models import SCOPES
+from wildstring.agent_models import SCOPES, AgentInputError, input_error
+from wildstring.library.tag_fields import ROLE_FIELDS
+
+TRACK_FILTER_LENGTHS = {"tag": 128, "genre": 128, "label": 256}
+TRACK_SEARCH_ROLES = ("artist", "album_artist", *ROLE_FIELDS)
 
 
 def encoded(value):
@@ -24,28 +31,13 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-class AgentInputError(HTTPException):
-    def __init__(self, failure: ValidationError):
-        super().__init__(422, "agent_invalid_input")
-        self.issues = [
-            {
-                "field": ".".join(str(part) for part in issue["loc"])[:120] or "$",
-                "type": issue["type"],
-                "message": issue["msg"][:160],
-            }
-            for issue in failure.errors(
-                include_url=False, include_input=False, include_context=False
-            )[:8]
-        ]
-
-
 def validate(model, value):
     try:
         return model.model_validate(value)
     except ValidationError as failure:
         raise AgentInputError(failure) from None
-    except (TypeError, ValueError):
-        raise HTTPException(422, "agent_invalid_input") from None
+    except (TypeError, ValueError) as failure:
+        raise input_error("$", "value_error", str(failure) or "Invalid input") from None
 
 
 @dataclass(frozen=True)
@@ -65,7 +57,7 @@ class Actor:
 
 TOOLS = {
     "search_tracks": (
-        "搜索真实曲库歌曲，支持关键字及 album_id、artist_id、missing_cover、missing_release_date 筛选",
+        "搜索真实曲库歌曲，支持关键字及 album_id、artist_id、tag、genre、label、role、missing_cover、missing_release_date 筛选",
         "library:read",
         True,
         {
@@ -73,6 +65,8 @@ TOOLS = {
             "limit": "integer",
             "offset": "integer",
             "album_id": "string",
+            **dict.fromkeys(TRACK_FILTER_LENGTHS, "string"),
+            "role": "string",
             "artist_id": "string",
             "missing_cover": "boolean",
             "missing_release_date": "boolean",
@@ -116,17 +110,29 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；playlist 增量修改可传 operation='patch'；lyrics_batch 基于 lyric_scan 且固定待站内人工确认；cover 支持 suggestion_id 或同专辑 source_track_id 复用）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
+        "先读 get_application_policy。草案可用 idempotency_key 同参重试。默认仅返回摘要，完整差异用 get_draft。自动应用需用户授权与 drafts:apply，以 status 为准。lyrics_revision 需 lyrics:review 和人工确认。podcast_transcript_review 需 library:manage。有声书校对先用 get_book_detail 指定 transcript_chapter，按段提交 book_transcript_review。参考原文时带 reference_book_id 和 reference_revision。审校须 evidence，无 HTTPS 来源省略 url。",
         "drafts:write",
         False,
-        {"kind": "string", "title": "string", "payload": "object", "evidence": "array"},
+        {
+            "kind": "string",
+            "title": "string",
+            "payload": "object",
+            "evidence": "array",
+            "idempotency_key": "string",
+            "summary": "boolean",
+        },
     ),
     "get_draft": ("读取本人草案", "drafts:write", True, {"draft_id": "string"}),
     "apply_draft": (
-        "应用已在站内批准的草案，或按用户当前自动整理授权应用待确认草案；仍校验版本和权限",
+        "应用已在站内批准的草案，或按用户当前自动整理授权应用待确认草案；仍校验版本和权限；默认 summary=true 返回精简结果（传 summary=false 返回完整草案）",
         "drafts:apply",
         False,
-        {"draft_id": "string", "version": "integer", "idempotency_key": "string"},
+        {
+            "draft_id": "string",
+            "version": "integer",
+            "idempotency_key": "string",
+            "summary": "boolean",
+        },
     ),
     "submit_inspection": (
         "提交持久巡检，默认本地规则（支持 scope=recent|library）；显式开启AI并选择连接和预算时会调用模型并可能计费，结果按用户的整理授权审核或应用",
@@ -177,6 +183,7 @@ LIBRARY_TARGET_REQUIRED = frozenset(
         "search_albums",
         "search_artists",
         "get_library_summary",
+        "list_metadata_values",
         "get_personal_library",
         "inspect_library",
         "submit_inspection",
@@ -192,23 +199,26 @@ LIBRARY_TARGET_REQUIRED = frozenset(
 )
 
 
-def tool_definitions():
-    from wildstring.agent_tool_schemas import describe
+REQUIRED_TOOL_FIELDS: dict[str, tuple[str, ...]] = {
+    "get_track": ("track_id",),
+    "get_metadata_suggestions": ("track_id",),
+    "request_metadata_refresh": ("track_ids",),
+    "get_draft": ("draft_id",),
+    "apply_draft": ("draft_id", "version", "idempotency_key"),
+    "create_draft": ("kind", "title", "payload"),
+    "cancel_task": ("task_id",),
+    "get_personal_library": ("kind",),
+    "get_operation_trace": ("trace_id",),
+    "get_task_diagnostics": ("task_id",),
+}
 
-    required = {
-        "get_track": ["track_id"],
-        "get_metadata_suggestions": ["track_id"],
-        "request_metadata_refresh": ["track_ids"],
-        "get_draft": ["draft_id"],
-        "apply_draft": ["draft_id", "version", "idempotency_key"],
-        "create_draft": ["kind", "title", "payload"],
-        "cancel_task": ["task_id"],
-        "get_personal_library": ["kind"],
-        "get_operation_trace": ["trace_id"],
-        "get_task_diagnostics": ["task_id"],
-    }
+
+@functools.lru_cache(maxsize=1)
+def _cached_tool_definitions() -> tuple[dict, ...]:
     from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
     from wildstring.agent_music_models import DEFINITIONS as MUSIC_TOOLS
+    from wildstring.agent_podcast_review import DEFINITIONS as PODCAST_TOOLS
+    from wildstring.agent_tool_schemas import compact_schema, describe
 
     definitions = [
         {
@@ -233,7 +243,7 @@ def tool_definitions():
                         }
                         for key, value in properties.items()
                     },
-                    "required": required.get(name, []),
+                    "required": list(REQUIRED_TOOL_FIELDS.get(name, ())),
                     "additionalProperties": False,
                 },
             ),
@@ -256,13 +266,29 @@ def tool_definitions():
             "maxLength": 128,
             "description": "可选的音乐库 ID；只影响按音乐库执行的工具。",
         }
-    return definitions + [
-        {
-            "name": name,
-            "description": desc,
-            "scope": scope,
-            "read_only": readonly,
-            "input_schema": model.model_json_schema(),
-        }
-        for name, (desc, scope, readonly, model) in BOOK_TOOLS.items()
-    ]
+    return tuple(
+        definitions
+        + [
+            {
+                "name": name,
+                "description": desc,
+                "scope": scope,
+                "read_only": readonly,
+                "input_schema": compact_schema(model),
+            }
+            for name, (desc, scope, readonly, model) in (BOOK_TOOLS | PODCAST_TOOLS).items()
+        ]
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _tool_definitions_by_name() -> dict[str, dict]:
+    return {tool["name"]: tool for tool in _cached_tool_definitions()}
+
+
+def tool_definitions():
+    return list(_cached_tool_definitions())
+
+
+def tool_definition(name: str) -> dict | None:
+    return _tool_definitions_by_name().get(name)

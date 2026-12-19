@@ -33,6 +33,7 @@ class CatalogToolbarLayoutTest {
     @get:Rule val compose = createComposeRule()
     private val state = mutableStateOf(MusicState(kind = "tracks", sort = "name", total = 28))
     private var played = 0
+    private var downloaded = 0
 
     private fun show(width: Int, scale: Float = 1f) {
         var expectedPixels = 0
@@ -48,7 +49,7 @@ class CatalogToolbarLayoutTest {
                         Surface(Modifier.width(width.dp).testTag("toolbar-preview")) {
                             CatalogToolbar(state.value, play = { played++ }, sort = { state.value = state.value.copy(sort = it) },
                                 reverse = { state.value = state.value.copy(order = if (state.value.order == "asc") "desc" else "asc") },
-                                multi = {}, download = {}, edit = {}, order = {}, delete = {})
+                                multi = {}, download = { downloaded++ }, edit = {}, order = {}, delete = {})
                         }
                     }
                 }
@@ -72,8 +73,10 @@ class CatalogToolbarLayoutTest {
 
     private fun assertControlsInsideToolbar() {
         val parent = compose.onNodeWithTag("catalog-toolbar").getUnclippedBoundsInRoot()
-        val tags = listOf("catalog-play-all", "catalog-count", "catalog-sort") +
-            listOfNotNull("catalog-more".takeIf { state.value.collection != null })
+        val tags = listOf("catalog-play-all", "catalog-sort") +
+            listOfNotNull("catalog-count".takeUnless { state.value.collection == "albums" }) +
+            listOfNotNull("album-download".takeIf { state.value.collection == "albums" },
+                "catalog-more".takeIf { state.value.collection != null && state.value.collection != "albums" })
         for (tag in tags) {
             val node = compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue("$tag left edge", node.left >= parent.left)
@@ -115,6 +118,17 @@ class CatalogToolbarLayoutTest {
         compose.onNodeWithTag("catalog-more").assertDoesNotExist()
     }
 
+    @Test fun indexedPhoneUsesOne48dpRowWith16dpLeadingInset() {
+        show(390 - 48)
+        assertCountIsComplete()
+        assertControlsInsideToolbar()
+        val preview = compose.onNodeWithTag("toolbar-preview").fetchSemanticsNode().boundsInRoot
+        val toolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+        val unit = preview.width / (390 - 48)
+        assertEquals(48 * unit, preview.height, 1f)
+        assertEquals(16 * unit, toolbar.left - preview.left, 1f)
+    }
+
     @Test fun veryNarrowViewportUsesSecondRowRatherThanClippingCount() {
         show(240)
         assertCountIsComplete(); assertControlsInsideToolbar()
@@ -143,7 +157,12 @@ class CatalogToolbarLayoutTest {
     @Test fun standardPhoneAlbumPreservesSingleRowAndSongSpace() {
         state.value = state.value.copy(collection = "albums", sort = "track_number")
         show(411)
-        assertCountIsComplete(); assertControlsInsideToolbar()
+        compose.onNodeWithTag("catalog-count").assertDoesNotExist()
+        compose.onNodeWithTag("catalog-more").assertDoesNotExist()
+        compose.onNodeWithTag("album-download").performClick()
+        assertEquals(1, downloaded)
+        assertEquals(0, played)
+        assertControlsInsideToolbar()
         val play = compose.onNodeWithTag("catalog-play-all").getUnclippedBoundsInRoot()
         val sort = compose.onNodeWithTag("catalog-sort").getUnclippedBoundsInRoot()
         assertTrue(kotlin.math.abs((play.top.value + play.bottom.value - sort.top.value - sort.bottom.value) / 2) <= 1f)

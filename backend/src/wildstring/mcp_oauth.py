@@ -64,10 +64,6 @@ def server_origin(request: Request) -> str:
     return f"{scheme}://{netloc}{root_path}"
 
 
-def mcp_resource_uri(request: Request) -> str:
-    return f"{server_origin(request)}/mcp"
-
-
 def protected_resource_metadata_url(request: Request) -> str:
     return f"{server_origin(request)}/.well-known/oauth-protected-resource/mcp"
 
@@ -511,7 +507,11 @@ class MCPOAuth:
             "resource": normalized_resource,
             "requested_scopes": requested_scopes,
             "allowed_scopes": allowed,
-            "default_scopes": effective_default,
+            "default_scopes": [
+                scope
+                for scope in effective_default
+                if scope not in {"lyrics:review", "books:review", "books:text"}
+            ],
             "user": {
                 "id": user["id"],
                 "username": user["username"],

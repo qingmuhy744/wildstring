@@ -1,6 +1,8 @@
 """Tests for server-side podcast subscription, auto-updater, and REST API."""
 
 import socket
+from io import BytesIO
+from itertools import product
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -307,13 +309,28 @@ def test_podcast_full_lifecycle(settings: Settings, authenticated_client, monkey
             podcast_id = podcast["id"]
             ep1_id = ep1["id"]
 
-            # 3. Stream redirect
-            stream_res = client.get(
-                f"/api/v1/podcasts/episodes/{ep1_id}/stream",
-                follow_redirects=False,
-            )
-            assert stream_res.status_code == 307
-            assert stream_res.headers["location"] == "https://example.com/audio/ep1.mp3"
+            # 3. Legacy proxy parameters do not change how playback is served.
+            stream = f"/api/v1/podcasts/episodes/{ep1_id}/stream"
+            for method, query in product(("GET", "HEAD"), ("", "?proxy=0", "?proxy=1")):
+                audio = BytesIO(b"2345")
+                audio.status = 206
+                audio.headers = {"Content-Range": "bytes 2-5/10", "Content-Length": "4"}
+                with patch.object(mock_opener, "open", return_value=audio) as open_audio:
+                    response = client.request(
+                        method,
+                        stream + query,
+                        headers={"Range": "bytes=2-5"},
+                        follow_redirects=False,
+                    )
+                assert response.status_code == 206
+                assert "location" not in response.headers
+                assert response.headers["content-range"] == "bytes 2-5/10"
+                assert response.headers["content-length"] == "4"
+                assert response.content == (b"2345" if method == "GET" else b"")
+                request = open_audio.call_args.args[0]
+                assert request.full_url == ep1["audio_url"]
+                assert request.get_header("Range") == "bytes=2-5"
+                assert audio.closed
 
             # 4. Update playback progress
             prog_res = client.put(
@@ -373,11 +390,14 @@ def test_podcast_full_lifecycle(settings: Settings, authenticated_client, monkey
             assert update_settings_res.json()["podcast"]["max_retries"] == 4
             assert update_settings_res.json()["podcast"]["retry_backoff_base"] == 10
 
-            cached_stream_res = client.get(
-                f"/api/v1/podcasts/episodes/{ep1_id}/stream?proxy=0&cache=1&network=unknown",
-                follow_redirects=False,
-            )
-            assert cached_stream_res.status_code == 307
+            audio = BytesIO(b"episode")
+            audio.headers = {"Content-Type": "audio/mpeg"}
+            with patch.object(mock_opener, "open", return_value=audio):
+                cached_stream_res = client.get(
+                    stream + "?proxy=0&cache=1&network=unknown", follow_redirects=False
+                )
+            assert cached_stream_res.status_code == 200
+            assert cached_stream_res.content == b"episode"
 
             # 7.1.1 Trigger all episode downloads and keep the Web contract explicit
             download_all_res = client.post(

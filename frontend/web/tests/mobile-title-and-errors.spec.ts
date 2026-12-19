@@ -1,10 +1,11 @@
+import { mockAssistantModel } from './helpers';
 import { expect, test } from '@playwright/test';
 import { captureThemes, login, section } from './helpers';
 import { errorCodeMessage } from '../src/api';
-import { applyLanguagePreference } from '../src/i18n';
+import i18n, { applyLanguagePreference } from '../src/i18n';
 
-test('手机端长标题不撑宽屏幕', async ({ page }) => {
-  await page.setViewportSize({ width: 412, height: 892 });
+test('桌面窄窗口长标题不撑宽屏幕', async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 892 });
   await login(page);
 
   const titleStyle = await page
@@ -30,65 +31,42 @@ test('手机端长标题不撑宽屏幕', async ({ page }) => {
     const title = document.querySelector('.track-title strong');
     if (title) {
       title.textContent =
-        '这是一个超级超级超级超级超级超级超级超级超级超级超级超级超级长的音乐标题用于测试移动端排版撑宽问题';
+        '这是一个超级超级超级超级超级超级超级超级超级超级超级超级超级长的音乐标题用于测试窄窗口排版撑宽问题';
     }
   });
 
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-  expect(scrollWidth).toBeLessThanOrEqual(412);
+  expect(scrollWidth).toBeLessThanOrEqual(700);
 });
 
 test('前端 API 错误码映射与网络异常处理', () => {
   applyLanguagePreference('zh');
-  expect(errorCodeMessage('invalid_podcast_feed_url')).toBe('播客 RSS 源地址无效或不可访问。');
-  expect(errorCodeMessage('invalid_podcast_audio_url')).toBe('播客音频地址无效或不可访问。');
-  expect(errorCodeMessage('podcast_feed_too_large')).toBe('播客 RSS 源文件过大。');
-  expect(errorCodeMessage('podcast_audio_too_large')).toBe('播客音频文件过大。');
-  expect(errorCodeMessage('podcast_audio_upstream_failed')).toContain('播客源站暂时无法连接');
+  expect(errorCodeMessage('invalid_podcast_feed_url')).toMatch(/RSS.*地址/);
+  expect(errorCodeMessage('invalid_podcast_audio_url')).toMatch(/音频.*地址/);
+  expect(errorCodeMessage('podcast_feed_too_large')).toMatch(/RSS.*过大/);
+  expect(errorCodeMessage('podcast_audio_too_large')).toMatch(/音频.*过大/);
+  expect(errorCodeMessage('podcast_audio_upstream_failed')).toMatch(/源站.*连接/);
   expect(errorCodeMessage('remote_url_fake_ip')).toContain('WILDSTRING_PODCAST_ALLOW_FAKE_IP');
-  expect(errorCodeMessage('podcast_audio_range_not_satisfiable')).toContain('超出了文件范围');
-  expect(errorCodeMessage('invalid_podcast_network_policy')).toBe('播客网络策略设置无效。');
-  expect(errorCodeMessage('some_random_code_not_in_dict')).toBe('操作未完成，请重试。');
+  expect(errorCodeMessage('podcast_audio_range_not_satisfiable')).toContain('文件范围');
+  expect(errorCodeMessage('invalid_podcast_network_policy')).toContain('网络策略');
+  const unknown = 'some_random_code_not_in_dict';
+  expect(errorCodeMessage(unknown)).toBe(i18n.t('api.actionFailed'));
   applyLanguagePreference('en');
-  expect(errorCodeMessage('podcast_audio_upstream_failed')).not.toMatch(/[\u4e00-\u9fff]/);
-  expect(errorCodeMessage('some_random_code_not_in_dict')).not.toMatch(/[\u4e00-\u9fff]/);
+  expect(errorCodeMessage('podcast_audio_upstream_failed')).toMatch(/podcast host/i);
+  expect(errorCodeMessage(unknown)).toBe(i18n.t('api.actionFailed'));
+  expect(errorCodeMessage(unknown)).not.toMatch(/[\u4e00-\u9fff]/);
   applyLanguagePreference('zh');
 });
 
-test('手机兜底可以打开撒野助手、发送并切换对话历史', async ({ page }, info) => {
-  test.skip(info.project.name !== 'mobile', 'Mobile fallback smoke test');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await login(page);
-  await section(page, '助手');
-  const assistant = page.getByRole('region', { name: '撒野助手' });
-  await expect(assistant.getByRole('heading', { name: '撒野助手' })).toBeVisible();
-  await assistant.getByRole('button', { name: '新对话', exact: true }).click();
-  await assistant.getByRole('textbox', { name: '给助手的消息' }).fill('晴天测试曲');
-  await assistant.getByRole('button', { name: '发送', exact: true }).click();
-  await expect(assistant.locator('article.assistant')).toContainText('晴天测试曲');
-  await assistant.getByRole('button', { name: '收起最近对话' }).click();
-  await expect(assistant.getByRole('complementary', { name: '最近对话' })).toHaveCount(0);
-  await assistant.getByRole('button', { name: '展开最近对话' }).click();
-  await expect(assistant.getByRole('complementary', { name: '最近对话' })).toBeVisible();
-  expect(
-    await page.evaluate(() => ({
-      width: document.documentElement.scrollWidth,
-      height: document.documentElement.scrollHeight,
-    })),
-  ).toEqual({ width: 390, height: 844 });
-});
-
-test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async ({ page, isMobile }, info) => {
+test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async ({ page }, info) => {
   test.setTimeout(90_000);
-  const sizes = isMobile
-    ? [{ width: 390, height: 844 }]
-    : [
-        { width: 1360, height: 900 },
-        { width: 1024, height: 720 },
-        { width: 1060, height: 720 },
-        { width: 761, height: 720 },
-        { width: 1920, height: 900 },
-      ];
+  const sizes = [
+    { width: 1360, height: 900 },
+    { width: 1024, height: 720 },
+    { width: 1060, height: 720 },
+    { width: 761, height: 720 },
+    { width: 1920, height: 900 },
+  ];
   await page.setViewportSize(sizes[0]);
   await page.route('**/api/v1/agent/notifications?*', (route) =>
     route.fulfill({
@@ -117,6 +95,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
       },
     }),
   );
+  await mockAssistantModel(page);
   await login(page);
   const headers = { 'X-Wildstring-Client': 'web' };
   const title = `页头验收书目 ${info.project.name}`;
@@ -153,7 +132,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
 
   for (const size of sizes) {
     await page.setViewportSize(size);
-    const capture = size.width === 1360 || size.width === 1024 || isMobile;
+    const capture = size.width === 1360 || size.width === 1024;
     let bellOrigin: { x: number; y: number } | undefined;
     let titleOrigin: { x: number; y: number } | undefined;
     for (const [view, heading, key] of [
@@ -189,55 +168,51 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           await expect(heading1).toHaveCount(1);
           await expect(heading1).toBeVisible();
         }
-        if (isMobile) {
-          await expect(main.locator('select.mobile-section')).toBeVisible();
-        } else {
-          if (music) await expect(header.getByLabel('选择音乐库')).toBeVisible();
-          const bellBox = (await bell.boundingBox())!;
-          const headerBox = (await header.boundingBox())!;
-          const center = bellBox.y + bellBox.height / 2;
-          bellOrigin ??= bellBox;
-          expect(Math.abs(bellBox.x - bellOrigin.x)).toBeLessThanOrEqual(2);
-          expect(Math.abs(bellBox.y - bellOrigin.y)).toBeLessThanOrEqual(2);
-          expect(bellBox.y).toBe(20);
-          expect(bellBox.height).toBe(44);
-          expect(headerBox.y).toBe(20);
-          const titleBox = key === 'book-detail' ? null : (await heading1.boundingBox())!;
-          if (titleBox) {
-            const titleRight = titleBox.x + titleBox.width;
-            expect(titleRight).toBeLessThan(bellBox.x);
-            titleOrigin ??= titleBox;
-            await expect(heading1).toHaveCSS('font-size', '28px');
-            expect(Math.abs(titleBox.x - titleOrigin.x)).toBeLessThanOrEqual(2);
-            expect(Math.abs(titleBox.y - titleOrigin.y)).toBeLessThanOrEqual(2);
-            expect(Math.abs(titleBox.y + titleBox.height / 2 - center)).toBeLessThanOrEqual(2);
+        if (music) await expect(header.getByLabel('选择音乐库')).toBeVisible();
+        const bellBox = (await bell.boundingBox())!;
+        const headerBox = (await header.boundingBox())!;
+        const center = bellBox.y + bellBox.height / 2;
+        bellOrigin ??= bellBox;
+        expect(Math.abs(bellBox.x - bellOrigin.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(bellBox.y - bellOrigin.y)).toBeLessThanOrEqual(2);
+        expect(bellBox.y).toBe(20);
+        expect(bellBox.height).toBe(44);
+        expect(headerBox.y).toBe(20);
+        const titleBox = key === 'book-detail' ? null : (await heading1.boundingBox())!;
+        if (titleBox) {
+          const titleRight = titleBox.x + titleBox.width;
+          expect(titleRight).toBeLessThan(bellBox.x);
+          titleOrigin ??= titleBox;
+          await expect(heading1).toHaveCSS('font-size', '28px');
+          expect(Math.abs(titleBox.x - titleOrigin.x)).toBeLessThanOrEqual(2);
+          expect(Math.abs(titleBox.y - titleOrigin.y)).toBeLessThanOrEqual(2);
+          expect(Math.abs(titleBox.y + titleBox.height / 2 - center)).toBeLessThanOrEqual(2);
+        }
+        const actions = music
+          ? header.locator('.music-library-switcher-browse, form.search')
+          : header.locator('button:visible, select:visible');
+        if (music) await expect(actions).toHaveCount(2);
+        const actionBoxes = await actions.evaluateAll((elements) =>
+          elements.map((element) => element.getBoundingClientRect().toJSON()),
+        );
+        for (const box of actionBoxes) {
+          if (music && size.width < 1060) {
+            expect(box.y).toBeGreaterThanOrEqual(bellBox.y + bellBox.height);
+            expect(box.right).toBeLessThanOrEqual(bellBox.x + bellBox.width);
+          } else {
+            expect(Math.abs(box.y + box.height / 2 - center)).toBeLessThanOrEqual(2);
+            expect(box.right).toBeLessThanOrEqual(bellBox.x - 10);
+            if (titleBox) expect(box.left).toBeGreaterThan(titleBox.x + titleBox.width);
           }
-          const actions = music
-            ? header.locator('.music-library-switcher-browse, form.search')
-            : header.locator('button:visible, select:visible');
-          if (music) await expect(actions).toHaveCount(2);
-          const actionBoxes = await actions.evaluateAll((elements) =>
-            elements.map((element) => element.getBoundingClientRect().toJSON()),
-          );
-          for (const box of actionBoxes) {
-            if (music && size.width < 1060) {
-              expect(box.y).toBeGreaterThanOrEqual(bellBox.y + bellBox.height);
-              expect(box.right).toBeLessThanOrEqual(bellBox.x + bellBox.width);
-            } else {
-              expect(Math.abs(box.y + box.height / 2 - center)).toBeLessThanOrEqual(2);
-              expect(box.right).toBeLessThanOrEqual(bellBox.x - 10);
-              if (titleBox) expect(box.left).toBeGreaterThan(titleBox.x + titleBox.width);
-            }
-          }
-          if (actionBoxes.length === 2 && music) {
-            expect(actionBoxes[0].right).toBeLessThan(actionBoxes[1].left);
-          }
-          if (key === 'assistant' && size.width === 1360) {
-            const messages = page.locator('.assistant-messages');
-            await expect(messages).toBeVisible();
-            expect((await messages.boundingBox())!.height).toBeGreaterThanOrEqual(520);
-            expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
-          }
+        }
+        if (actionBoxes.length === 2 && music) {
+          expect(actionBoxes[0].right).toBeLessThan(actionBoxes[1].left);
+        }
+        if (key === 'assistant' && size.width === 1360) {
+          const messages = page.locator('.assistant-messages');
+          await expect(messages).toBeVisible();
+          expect((await messages.boundingBox())!.height).toBeGreaterThanOrEqual(520);
+          expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
           size.width,

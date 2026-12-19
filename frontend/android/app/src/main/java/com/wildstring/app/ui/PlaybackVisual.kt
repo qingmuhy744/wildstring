@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -35,6 +36,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -138,7 +141,7 @@ internal val playbackStyles: List<Pair<String, String>>
                             drawCircle(Color(0xFFC8BFB2).copy(alpha = .10f), radius - .5.dp.toPx(), style = Stroke(.75.dp.toPx()))
                         }
                         Cover(vm, track.coverId, track.title,
-                            Modifier.align(Alignment.Center).fillMaxSize(.44f).clip(CircleShape))
+                            Modifier.align(Alignment.Center).playerElement("cover").fillMaxSize(.44f).clip(CircleShape))
                     }
                     // Fixed room light: two point-symmetric soft wedges (DESIGN.md §6.7), never rotated with the platter.
                     Canvas(Modifier.offset(side * .05f, side * .08f).size(side * .88f).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
@@ -184,7 +187,7 @@ internal val playbackStyles: List<Pair<String, String>>
                                 Spacer(Modifier.height(side * .01f))
                                 Box(Modifier.fillMaxWidth().height(1.dp).background(rule))
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    val ink = Color(0xFF3C4A6B)
+                                    val ink = Color(0xFF4A3B2E)
                                     Text(cassetteLabelNote(track), fontFamily = CassetteHandwriting, fontSize = noteSize, color = ink, maxLines = 1)
                                     // The note is short; the artist fills the rest of the line. A missing artist stays blank rather than reading "unknown".
                                     if (track.artist.isNotBlank()) Text(track.artist, Modifier.weight(1f).padding(start = side * .02f), fontSize = noteSize * .85f, color = ink,
@@ -194,10 +197,10 @@ internal val playbackStyles: List<Pair<String, String>>
                             }
                         }
                     }
-                    Cover(vm, track.coverId, track.title, Modifier.offset(side * .09f, side * .28f).size(side * .13f), keepPrevious = true)
-                    TapeWindow(vm, phase, duration.takeIf { it > 0 } ?: track.durationMs, track.id, Modifier.offset(side * .15f, side * .488f).width(side * .7f).height(side * .198f))
+                    Cover(vm, track.coverId, track.title, Modifier.offset(side * .09f, side * .28f).playerElement("cover").size(side * .13f), keepPrevious = true)
+                    TapeWindow(vm, phase, duration.takeIf { it > 0 } ?: track.durationMs, track.id, motionAllowed, Modifier.offset(side * .15f, side * .488f).width(side * .7f).height(side * .198f))
                 }
-                else -> Cover(vm, track.coverId, track.title, Modifier.size(side), keepPrevious = true)
+                else -> Cover(vm, track.coverId, track.title, Modifier.playerElement("cover").size(side), keepPrevious = true)
             }
         }
     }
@@ -258,34 +261,35 @@ private const val PackMax = .46f
 /** Mean pack radius, used as the reference for reel speed. */
 private const val PackMean = .388f
 
-/** Supply pack shrinks as the take-up pack grows, with the total tape area conserved (so the change is slow at first, quick at the end). */
-internal fun tapePackRadii(progress: Float): Pair<Float, Float> {
-    val p = progress.coerceIn(0f, 1f)
-    val extra = PackMax * PackMax - PackMin * PackMin
-    return kotlin.math.sqrt(PackMin * PackMin + extra * (1f - p)) to kotlin.math.sqrt(PackMin * PackMin + extra * p)
-}
+/** A reel's tape area, and thus radius squared, grows linearly with its share of the tape. */
+internal fun tapePackRadius(fraction: Float): Float =
+    kotlin.math.sqrt(PackMin * PackMin + (PackMax * PackMax - PackMin * PackMin) * fraction.coerceIn(0f, 1f))
 
-@Composable private fun TapeWindow(vm: MusicViewModel, phase: PlaybackRotation, duration: Long, trackId: String, modifier: Modifier) {
+@Composable private fun TapeWindow(
+    vm: MusicViewModel, phase: PlaybackRotation, duration: Long, trackId: String, motion: Boolean, modifier: Modifier,
+) {
     val position by vm.position.collectAsStateWithLifecycle()
     val target = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     // Position ticks arrive in steps; easing between them keeps the pack growing smoothly, and a seek visibly winds the tape.
-    val progress by animateFloatAsState(target, tween(if (playbackMotionAllowed()) 700 else 0, easing = LinearEasing), label = "tape-progress")
-    val radii by rememberUpdatedState(tapePackRadii(progress))
+    val progress by animateFloatAsState(target, tween(if (motion) 700 else 0, easing = LinearEasing), label = "tape-progress")
     // Tape moves at a constant speed, so a small pack spins faster than a large one. Angles are accumulated, not derived
     // from the shared phase, so a changing radius never makes a reel jump.
     var spinSupply by remember { mutableFloatStateOf(0f) }
     var spinTakeUp by remember { mutableFloatStateOf(0f) }
+    fun rotateReels(step: Float) {
+        val p = progress
+        spinSupply = (spinSupply + step * PackMean / tapePackRadius(1f - p)) % 360f
+        spinTakeUp = (spinTakeUp + step * PackMean / tapePackRadius(p)) % 360f
+    }
     LaunchedEffect(phase) {
         var previous = phase.angle
         snapshotFlow { phase.angle }.collect { angle ->
             val step = ((angle - previous) % 360f + 360f) % 360f
             previous = angle
-            spinSupply = (spinSupply + step * 2.8f * PackMean / radii.first) % 360f
-            spinTakeUp = (spinTakeUp + step * 2.8f * PackMean / radii.second) % 360f
+            rotateReels(step * 2.8f)
         }
     }
     // A seek winds the reels: a burst of extra spin, forward or reversed, that eases out while the packs change size.
-    val motion = playbackMotionAllowed()
     val wind = remember { Animatable(0f) }
     LaunchedEffect(trackId, motion) {
         if (!motion) return@LaunchedEffect
@@ -305,81 +309,93 @@ internal fun tapePackRadii(progress: Float): Pair<Float, Float> {
                     val tick = System.nanoTime()
                     val extra = value * 1.1f * ((tick - frame) / 1_000_000f)
                     frame = tick
-                    spinSupply = (spinSupply + extra * PackMean / radii.first) % 360f
-                    spinTakeUp = (spinTakeUp + extra * PackMean / radii.second) % 360f
+                    rotateReels(extra)
                 }
             }
         }
     }
-    Canvas(modifier.clip(RoundedCornerShape(14.dp))) {
-        val w = size.width; val h = size.height
-        drawRect(Brush.verticalGradient(listOf(Color(0xFF1B2415), Color(0xFF0B1007))))
+    Spacer(modifier.clip(RoundedCornerShape(14.dp)).drawWithCache {
+        val w = size.width
+        val h = size.height
         val centres = listOf(Offset(w * .27f, h * .5f), Offset(w * .73f, h * .5f))
-        val packs = listOf(radii.first * h, radii.second * h)
-        // Tape stretched between the packs: the outer tangents of the circles, so the angle follows the radii. The tape's centre line
-        // sits half a tape width outside each pack so its inner edge meets the pack exactly, and a short fading arc hugs the pack
-        // to show the outer layer peeling off into the straight run instead of butting against the rim.
-        val tapeWidth = 2.6.dp.toPx()
-        val half = tapeWidth / 2
-        val track = packs.map { it + half }
         val span = centres[1].x - centres[0].x
-        val nx = ((track[0] - track[1]) / span).coerceIn(-.95f, .95f)
-        val ny = kotlin.math.sqrt(1f - nx * nx)
-        listOf(-1f, 1f).forEach { side ->
-            val normal = Offset(nx, side * ny)
-            val from = centres[0] + normal * track[0]
-            val to = centres[1] + normal * track[1]
-            drawLine(Color.Black.copy(alpha = .30f), from + Offset(0f, 1.6.dp.toPx()), to + Offset(0f, 1.6.dp.toPx()), tapeWidth + .6.dp.toPx())
-            drawLine(Color(0xFF5A4630), from, to, tapeWidth)
-            // The sheen fades out at both ends, so it never starts abruptly where the tape leaves a pack.
-            drawLine(Brush.linearGradient(0f to Color.Transparent, .18f to Color(0xFFC9A877).copy(alpha = .5f), .82f to Color(0xFFC9A877).copy(alpha = .5f), 1f to Color.Transparent,
-                start = from, end = to), from + Offset(0f, -.7.dp.toPx()), to + Offset(0f, -.7.dp.toPx()), .9.dp.toPx())
-            val tangentAngle = Math.toDegrees(kotlin.math.atan2(normal.y, normal.x).toDouble()).toFloat()
-            centres.indices.forEach { i ->
-                // Wrap on the side away from the other pack. A single sweep-gradient stroke fades continuously from solid at the
-                // tangent point to clear 50 degrees on, so there are no segment seams or steps.
-                val awayFirst = (i == 0 && side < 0) || (i == 1 && side > 0)
-                val wrap = 50f
-                val solid = 8f
-                val tape = Color(0xFF5A4630)
-                // Sweep-gradient positions must lie in 0..1, so use the tangent angle normalised to 0..360 (upper tangents are negative).
-                val at = (tangentAngle + 360f) % 360f
-                val brush = if (awayFirst) Brush.sweepGradient(
-                    (at - wrap) / 360f to tape.copy(alpha = 0f),
-                    (at - solid) / 360f to tape,
-                    (at + 1f) / 360f to tape, center = centres[i],
-                ) else Brush.sweepGradient(
-                    (at - 1f) / 360f to tape,
-                    (at + solid) / 360f to tape,
-                    (at + wrap) / 360f to tape.copy(alpha = 0f), center = centres[i],
-                )
-                drawArc(brush, if (awayFirst) tangentAngle - wrap else tangentAngle, wrap, false,
-                    topLeft = centres[i] - Offset(track[i], track[i]), size = Size(track[i] * 2, track[i] * 2), style = Stroke(tapeWidth))
+        val tapeWidth = 2.6.dp.toPx()
+        val tapeStroke = Stroke(tapeWidth)
+        val ringStroke = Stroke(.6.dp.toPx())
+        val rimStroke = Stroke(1.dp.toPx())
+        val hubStroke = Stroke(.8.dp.toPx())
+        val bevelStroke = Stroke(3.dp.toPx())
+        val tape = Color(0xFF5A4630)
+        val base = Brush.verticalGradient(listOf(Color(0xFF1B2415), Color(0xFF0B1007)))
+        val shadow = Brush.verticalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Transparent), endY = h * .3f)
+        val bevel = Brush.linearGradient(listOf(Color.Black.copy(alpha = .7f), Color.Transparent, Color(0xFFC4CCB2).copy(alpha = .45f)), end = Offset(w, h))
+        val glint = Color(0xFFC9A877).copy(alpha = .5f)
+        val sheen = Brush.linearGradient(0f to Color.Transparent, .18f to glint, .82f to glint, 1f to Color.Transparent,
+            start = Offset.Zero, end = Offset(span, 0f))
+        // Rotate each cached arc from 180° to the tangent, keeping all colour stops away from the seam.
+        val wrap = 50f
+        val before = centres.map { Brush.sweepGradient(
+            (180f - wrap) / 360f to Color.Transparent, 172f / 360f to tape, 181f / 360f to tape, center = it,
+        ) }
+        val after = centres.map { Brush.sweepGradient(
+            179f / 360f to tape, 188f / 360f to tape, (180f + wrap) / 360f to Color.Transparent, center = it,
+        ) }
+        val reel = centres.map { Brush.radialGradient(listOf(Color(0xFF5C4733), Color(0xFF2B2015)),
+            it - Offset(h * .3f, h * .3f), h * 1.7f) }
+        onDrawBehind {
+            drawRect(base)
+            val p = progress
+            val supply = tapePackRadius(1f - p)
+            val takeUp = tapePackRadius(p)
+            val left = supply * h + tapeWidth / 2
+            val right = takeUp * h + tapeWidth / 2
+            // Outer tangents move with both reels, including when seeking backwards.
+            val nx = ((left - right) / span).coerceIn(-.95f, .95f)
+            val ny = kotlin.math.sqrt(1f - nx * nx)
+            repeat(2) { side ->
+                val normal = Offset(nx, if (side == 0) -ny else ny)
+                val from = centres[0] + normal * left
+                val to = centres[1] + normal * right
+                val drop = Offset(0f, 1.6.dp.toPx())
+                drawLine(Color.Black.copy(alpha = .30f), from + drop, to + drop, tapeWidth + .6.dp.toPx())
+                drawLine(tape, from, to, tapeWidth)
+                val angle = Math.toDegrees(kotlin.math.atan2(normal.y, normal.x).toDouble()).toFloat()
+                translate(from.x, from.y - .7.dp.toPx()) {
+                    rotate(if (side == 0) angle + 90f else angle - 90f, Offset.Zero) {
+                        scale(ny, 1f, Offset.Zero) { drawLine(sheen, Offset.Zero, Offset(span, 0f), .9.dp.toPx()) }
+                    }
+                }
+                repeat(2) { i ->
+                    val radius = if (i == 0) left else right
+                    val awayFirst = i == side
+                    rotate(angle - 180f, centres[i]) {
+                        drawArc(if (awayFirst) before[i] else after[i], if (awayFirst) 180f - wrap else 180f, wrap, false,
+                            topLeft = centres[i] - Offset(radius, radius), size = Size(radius * 2, radius * 2), style = tapeStroke)
+                    }
+                }
             }
-        }
-        centres.forEachIndexed { index, center ->
-            val pack = packs[index]
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF5C4733), Color(0xFF2B2015)), center - Offset(pack * .3f, pack * .3f), pack * 1.7f), pack, center)
-            // Winding rings follow the pack, so a thicker pack shows more tape layers.
-            repeat(8) { ring -> drawCircle(Color(0xFF1A140D).copy(alpha = .55f), pack * (.50f + ring * .06f), center, style = Stroke(.6.dp.toPx())) }
-            drawCircle(Color(0xFFC49A6A).copy(alpha = .28f), pack, center, style = Stroke(1.dp.toPx()))
-            val hub = h * .25f
-            val plastic = Color(0xFFE8E4D4)
-            rotate(if (index == 0) spinSupply else spinTakeUp, center) {
-                // A real hub is a clear ring with six teeth pointing inward and an open centre.
-                drawCircle(plastic, hub, center)
-                drawCircle(Color(0xFF0E1409), hub * .70f, center)
-                repeat(6) { tooth -> rotate(tooth * 60f, center) {
-                    drawRect(plastic, center + Offset(hub * .42f, -hub * .06f), Size(hub * .32f, hub * .12f))
-                } }
+            repeat(2) { i ->
+                val center = centres[i]
+                val fraction = if (i == 0) supply else takeUp
+                val pack = fraction * h
+                scale(fraction, center) { drawCircle(reel[i], h, center) }
+                repeat(8) { ring -> drawCircle(Color(0xFF1A140D).copy(alpha = .55f), pack * (.50f + ring * .06f), center, style = ringStroke) }
+                drawCircle(Color(0xFFC49A6A).copy(alpha = .28f), pack, center, style = rimStroke)
+                val hub = h * .25f
+                val plastic = Color(0xFFE8E4D4)
+                rotate(if (i == 0) spinSupply else spinTakeUp, center) {
+                    drawCircle(plastic, hub, center)
+                    drawCircle(Color(0xFF0E1409), hub * .70f, center)
+                    repeat(6) { tooth -> rotate(tooth * 60f, center) {
+                        drawRect(plastic, center + Offset(hub * .42f, -hub * .06f), Size(hub * .32f, hub * .12f))
+                    } }
+                }
+                drawCircle(Color(0xFF8E8A78), hub, center, style = hubStroke)
             }
-            drawCircle(Color(0xFF8E8A78), hub, center, style = Stroke(.8.dp.toPx()))
+            drawRect(shadow)
+            drawRoundRect(bevel, cornerRadius = CornerRadius(14.dp.toPx()), style = bevelStroke)
         }
-        // Recessed acetate window: inner shadow along the top, bevel dark top-left and lit bottom-right.
-        drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Transparent), endY = h * .3f))
-        drawRoundRect(Brush.linearGradient(listOf(Color.Black.copy(alpha = .7f), Color.Transparent, Color(0xFFC4CCB2).copy(alpha = .45f)), end = Offset(w, h)),
-            cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(3.dp.toPx()))
-    }
+    })
 }
 
 /** Sweep stops start at 3 o'clock and run clockwise; wedges sit at 45° (lower right) and 225° (upper left). */

@@ -308,11 +308,22 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
     data: { version: latestPolicy.version, allow_user_subscriptions: false },
   });
   await page.reload();
-  await expect(page.getByRole('button', { name: '取消关注', exact: true })).toBeVisible();
+  const showActions = page.getByRole('button', { name: '午后广播测试的节目操作', exact: true });
+  await showActions.click();
+  const unfollow = page.getByRole('menuitem', { name: '取消关注', exact: true });
+  await expect(unfollow).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '我的关注', exact: true }).click();
   await expect(page.locator('.podcast-card')).toHaveCount(1);
   await expect(page.getByRole('button', { name: '+ 添加节目', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '下载管理', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '探索播客', exact: true }).click();
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  await expect(page.getByRole('button', { name: '导入 OPML' })).toHaveCount(0);
+  await page.locator('.podcasts-more-trigger').click();
+  await expect(page.getByRole('menuitem', { name: '导出 OPML' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '我的关注', exact: true }).click();
   const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   const id = detail.episodes[0].id;
   expect(
@@ -331,7 +342,8 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
       })
     ).status(),
   ).toBe(200);
-  await page.getByRole('button', { name: '取消关注', exact: true }).click();
+  await showActions.click();
+  await unfollow.click();
   await expect(page.getByText('还没有关注的节目', { exact: true })).toBeVisible();
   const after = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   expect(after.episodes.find((item: { id: string }) => item.id === id).position_seconds).toBe(3);
@@ -619,7 +631,13 @@ test('管理员可切换普通用户添加 RSS，普通用户只添加并关注'
   const search = page.getByRole('region', { name: '搜索或添加节目', exact: true });
   await search.getByLabel('节目名称或 RSS 地址', { exact: true }).fill(detail.podcast.feed_url);
   await search.getByRole('button', { name: '添加并关注', exact: true }).click();
-  await expect(page.getByRole('button', { name: '取消关注', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^已关注/ })).toBeVisible();
+  await page
+    .getByRole('button', { name: `${detail.podcast.title}的更多操作`, exact: true })
+    .click();
+  await expect(page.getByRole('menuitem', { name: '取消关注', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '存储与下载设置…' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '自动下载设置', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '共享音频管理', exact: true })).toHaveCount(0);
   await expect(page.getByRole('search')).toHaveCount(0);

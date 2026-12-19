@@ -10,6 +10,7 @@ export interface Track {
   podcast_list_order?: 'asc' | 'desc';
   podcast_position_seconds?: number;
   podcast_completed?: boolean;
+  podcast_description_truncated?: boolean;
   album_id: string;
   title: string;
   artists: string[];
@@ -27,6 +28,8 @@ export interface Track {
   release_date: string | null;
   original_date: string | null;
   external_ids: Record<string, string | string[]>;
+  label?: string;
+  catalog_number?: string;
   description: string;
   cover_url?: string;
   track_number: number | null;
@@ -67,6 +70,23 @@ export interface TrackPage {
   offset: number;
 }
 
+export const diagnosticId = (id: unknown) =>
+  typeof id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(id) ? id : undefined;
+
+export const isExpectedFailure = (code?: string | null) =>
+  !!code &&
+  (/_(conflict|required|forbidden|budget_exhausted)$/.test(code) ||
+    [
+      'forbidden',
+      'unauthorized',
+      'permission_denied',
+      'invalid_input',
+      'conversation_busy',
+      'ai_content_filtered',
+      'ai_output_limit',
+      'memory_limit_reached',
+    ].includes(code));
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -76,7 +96,7 @@ export class ApiError extends Error {
     public retryAfter?: number,
     public detail?: unknown,
   ) {
-    super(traceId ? i18n.t('api.withDiagnostic', { message, id: traceId }) : message);
+    super(message);
   }
 }
 
@@ -201,16 +221,14 @@ export async function api<T>(
     if (response.status === 401 && path !== '/auth/login') {
       window.dispatchEvent(new Event('wildstring:unauthorized'));
     }
-    const code = typeof body.detail === 'string' ? body.detail : body.detail?.code || body.code;
+    const rawCode = typeof body.detail === 'string' ? body.detail : body.detail?.code || body.code;
+    const code = typeof rawCode === 'string' ? rawCode : undefined;
     const suppliedTrace =
       body.trace_id ||
       body.diagnostic_id ||
       response.headers.get('X-Wildstring-Trace-Id') ||
       response.headers.get('X-Trace-Id');
-    const traceId =
-      typeof suppliedTrace === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(suppliedTrace)
-        ? suppliedTrace
-        : undefined;
+    const traceId = diagnosticId(suppliedTrace);
     const rawMessage =
       typeof body.detail === 'string'
         ? body.detail
@@ -224,7 +242,10 @@ export async function api<T>(
         ? `book_${code}`
         : code;
     const message =
-      localizedErrorCodeMessage(messageCode) || friendlyRaw || i18n.t('api.requestFailed');
+      localizedErrorCodeMessage(messageCode) ||
+      (response.status === 403
+        ? i18n.t('errors.permission_required')
+        : friendlyRaw || i18n.t('api.requestFailed'));
     const retryHeader = Number(response.headers.get('Retry-After'));
     const retryBody = Number(body.detail?.retry_after);
     const retryAfter =
@@ -242,27 +263,33 @@ export async function api<T>(
 
 export const artist = (track: Track) =>
   track.artists.join(' / ') || i18n.t('apiHelpers.unknownArtist');
+export function podcastNetwork() {
+  const { connection } = navigator as Navigator & { connection?: { type?: string } };
+  return connection?.type === 'wifi' || connection?.type === 'cellular'
+    ? connection.type
+    : 'unknown';
+}
 export const streamUrl = (track: Track) => {
   if (track.id.startsWith('podcast_ep_')) {
-    const connection = (navigator as Navigator & { connection?: { type?: string } }).connection;
-    const network =
-      connection?.type === 'wifi'
-        ? 'wifi'
-        : connection?.type === 'cellular'
-          ? 'cellular'
-          : 'unknown';
+    const network = podcastNetwork();
     return `/api/v1/podcasts/episodes/${encodeURIComponent(track.id.replace('podcast_ep_', ''))}/stream?proxy=1&cache=1&network=${network}`;
   }
   return `/api/v1/tracks/${encodeURIComponent(track.id)}/stream`;
 };
 export const time = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  return `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60)
-    .toString()
-    .padStart(2, '0')}`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const prefix = hours ? `${hours}:${String(minutes).padStart(2, '0')}` : minutes;
+  return `${prefix}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 };
 
 export interface Album {
+  label?: string;
+  release_date?: string | null;
+  genres?: string[];
+  description?: string;
+  metadata_version?: number;
   id: string;
   title: string;
   artists: string[];
@@ -287,6 +314,8 @@ export interface AlbumMetadataTrack {
 }
 
 export interface AlbumMetadataRecord {
+  cover_version: string;
+  album_metadata_version?: number;
   album_id: string;
   membership: string;
   primary_title: string;

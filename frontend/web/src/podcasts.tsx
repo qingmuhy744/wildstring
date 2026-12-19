@@ -1,3 +1,8 @@
+import { visibleInterval } from './visible-interval';
+import { TrackWindow, type TrackBlockMeasurements } from './track-window';
+import type { Player } from './player';
+import { Menu } from '@base-ui/react/menu';
+import { motion } from 'motion/react';
 import {
   pushWorkspaceDetail,
   resetWorkspaceDetail,
@@ -7,7 +12,8 @@ import { copyTextToClipboard } from './clipboard';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
-import { PodcastDeliverySelect, PodcastInboxDialog, PodcastQueueDefaults } from './podcast-inbox';
+import { ShowPeople } from './podcast-show-people';
+import { PodcastFollowMenu, PodcastInboxDialog } from './podcast-inbox';
 import { useCanAddPodcast } from './podcast-catalog-settings';
 import { OPML_EXPORT_URL, PodcastOpmlImportDialog } from './podcast-opml';
 import {
@@ -15,11 +21,22 @@ import {
   PodcastSearchPage,
   prefetchPodcastDiscover,
 } from './podcast-search';
+import { BatchMonitor } from './podcast-batches';
+import { EpisodeBatchBar, type EpisodeSelection } from './podcast-episode-batch';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
-import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
+import { openModalDialog } from './modal-dialog';
+import React, {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  useRef,
+  useMemo,
+} from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
-import { api, ApiError, localizedErrorCodeMessage, type Track } from './api';
+import { api, ApiError, localizedErrorCodeMessage, podcastNetwork, type Track } from './api';
 import { Icon } from './icons';
 import { rememberPodcastCover } from './cover';
 import { cleanPodcastDescription, renderPodcastDescription } from './podcast-description';
@@ -30,7 +47,7 @@ import {
   type PodcastPublisher,
   type PublisherDetail,
 } from './podcast-publishers';
-import { favoritePodcastEpisode } from './podcast-remote';
+import type { EpisodeFavorites } from './podcast-favorites';
 import { useTranslation } from 'react-i18next';
 
 export interface PodcastSummary {
@@ -73,6 +90,7 @@ export interface PodcastEpisode {
   guid: string;
   title: string;
   description: string;
+  description_truncated?: boolean;
   audio_url: string;
   duration_seconds: number;
   pub_date: string;
@@ -80,6 +98,7 @@ export interface PodcastEpisode {
   season_number: number | null;
   created_at: string;
   position_seconds: number;
+  last_listened_at?: string | null;
   completed: boolean;
   favorite?: boolean;
   favorited?: boolean;
@@ -89,13 +108,6 @@ export interface PodcastEpisode {
   resource_saved?: boolean;
   resource_automatic?: boolean;
   resource_playback_cached?: boolean;
-}
-
-export function isEpisodeFavorited(
-  episode: Pick<PodcastEpisode, 'favorite' | 'favorited' | 'loved'> | null | undefined,
-): boolean {
-  if (!episode) return false;
-  return Boolean(episode.favorite || episode.favorited || episode.loved);
 }
 
 export interface PodcastStorageInfo {
@@ -112,6 +124,13 @@ export interface PodcastStorageInfo {
 export interface PodcastDetail {
   podcast: PodcastSummary;
   episodes: PodcastEpisode[];
+}
+
+interface EpisodePage extends PodcastDetail {
+  total: number;
+  saved_episodes: number;
+  resume_episode: PodcastEpisode | null;
+  next_cursor: string | null;
 }
 
 export interface DownloadTaskItem {
@@ -176,10 +195,12 @@ function safeParseDate(str?: string | null): number {
 }
 
 interface PodcastsProps {
+  favorites: EpisodeFavorites;
   userId: string;
   canEditPublishers?: boolean;
   canManageSources?: boolean;
   canManageResources?: boolean;
+  currentPodcastId?: string;
   currentEpisodeId?: string | null;
   isPlayingPodcast?: boolean;
   queuedEpisodeIds?: string[];
@@ -188,8 +209,7 @@ interface PodcastsProps {
   onNotice: (message: string) => void;
   onPlayTrack: (track: Track, restart?: boolean) => void;
   onQueueTrack: (track: Track, next: boolean) => void;
-  onPlayQueue?: () => void;
-  onPlayQueuedEpisode?: (episodeId: string) => void;
+  onPlayQueue: Player['playPodcastQueue'];
   onRemoveQueuedEpisode?: (episodeId: string) => void;
 }
 
@@ -221,17 +241,53 @@ function loadError(
   };
 }
 
-interface ContextMenuState {
-  x: number;
-  y: number;
-  podcast: PodcastSummary;
+function ShowDescription({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const description = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const node = description.current!;
+    if (expanded) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <div className="podcast-meta-summary">
+      <div
+        id="podcast-description"
+        ref={description}
+        className={expanded ? 'podcast-meta-desc' : 'podcast-meta-desc clamped'}
+        inert={clipped && !expanded}
+      >
+        {renderPodcastDescription(text)}
+      </div>
+      {clipped && (
+        <button
+          type="button"
+          aria-controls="podcast-description"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? t('podcasts.collapseDescription') : t('podcasts.expandDescription')}
+        </button>
+      )}
+    </div>
+  );
 }
 
+const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
+  favorites,
   userId,
   canEditPublishers = false,
   canManageSources = false,
   canManageResources = false,
+  currentPodcastId,
   currentEpisodeId = null,
   isPlayingPodcast = false,
   queuedEpisodeIds = [],
@@ -241,20 +297,38 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   onPlayTrack,
   onQueueTrack,
   onPlayQueue,
-  onPlayQueuedEpisode,
   onRemoveQueuedEpisode,
 }) => {
   const queuedSet = useMemo(() => new Set(queuedEpisodeIds), [queuedEpisodeIds]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const formatEpisodeDate = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long' });
+    return (value: string) => {
+      const time = safeParseDate(value);
+      return time ? formatter.format(time) : '';
+    };
+  }, [i18n.language]);
   const [podcasts, setPodcasts] = useState<PodcastSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPodcast, setSelectedPodcast] = useState<PodcastSummary | null>(null);
-  const [selectedDetail, setSelectedDetail] = useState<PodcastDetail | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<EpisodePage | null>(null);
+  const loadMoreButton = useRef<HTMLButtonElement>(null);
+  const [pageError, setPageError] = useState<PodcastLoadError | null>(null);
+  const [appending, setAppending] = useState(false);
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
   const [followBusy, setFollowBusy] = useState<string | null>(null);
   const overviewPodcasts = publisherView?.podcasts ?? podcasts;
   const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
+  const [showTranscript, setShowTranscript] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
+  const [peopleShow, setPeopleShow] = useState<string>();
+  const [monitor, setMonitor] = useState<string>();
+  const [selection, setSelection] = useState<EpisodeSelection | null>(null);
+  const selectButton = useRef<HTMLButtonElement>(null);
+  const exitSelection = () => {
+    setSelection(null);
+    requestAnimationFrame(() => selectButton.current?.focus({ preventScroll: true }));
+  };
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
   const detailRequestSeqRef = useRef(0);
@@ -262,6 +336,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [showSearch, setShowSearch] = useState(false);
   const [exploring, setExploring] = useState(false);
   const [showOpmlImport, setShowOpmlImport] = useState(false);
+  const [startingQueue, setStartingQueue] = useState(false);
   const [showInbox, setShowInbox] = useState(false);
   const canAddPodcast = useCanAddPodcast(userId, canManageSources);
   const [modalFeedUrl, setModalFeedUrl] = useState('');
@@ -275,9 +350,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   // Download queue state
   const [queueInfo, setQueueInfo] = useState<DownloadQueueInfo | null>(null);
-
-  // Context menu state
-  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const measurements = useMemo<TrackBlockMeasurements>(() => new Map(), [selectedPodcast?.id]);
+  const downloads = useMemo(
+    () => ({
+      active: new Map(queueInfo?.downloading.map((task) => [task.episode_id, task])),
+      queued: new Set(queueInfo?.queued.map((task) => task.episode_id)),
+      failed: new Map(queueInfo?.failed.map((task) => [task.episode_id, task])),
+    }),
+    [queueInfo],
+  );
 
   // Settings modal state
   const [settingsPodcast, setSettingsPodcast] = useState<PodcastSummary | null>(null);
@@ -306,12 +387,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [episodeScope, setEpisodeScope] = useState<EpisodeScope>(() => readEpisodeScope(userId));
   const [searchQuery, setSearchQuery] = useState('');
 
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const headerMenuRef = useRef<HTMLDetailsElement | null>(null);
   const settingsDialog = useRef<HTMLDialogElement | null>(null);
-  const closeHeaderMenu = () => {
-    headerMenuRef.current?.removeAttribute('open');
-  };
   const previousCompleted = useRef<string | null>(null);
   const completedRevision =
     queueInfo?.recent_completed
@@ -320,52 +396,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   useEffect(() => setEpisodeScope(readEpisodeScope(userId)), [userId]);
   useEffect(() => {
-    const updated = (event: Event) => {
-      const progress = (event as CustomEvent<EpisodeProgress>).detail;
-      if (!progress) return;
-      setSelectedDetail((detail) => {
-        if (!detail) return detail;
-        const episodes = detail.episodes.map((episode) =>
-          episode.id === progress.episode_id
-            ? {
-                ...episode,
-                position_seconds: progress.position_seconds,
-                completed: progress.completed,
-              }
-            : episode,
-        );
-        const unplayed = episodes.filter((episode) => !episode.completed).length;
-        const nextPodcast = { ...detail.podcast, unplayed_episodes: unplayed };
-        setSelectedPodcast((current) => (current?.id === nextPodcast.id ? nextPodcast : current));
-        setPodcasts((items) =>
-          items.map((item) =>
-            item.id === nextPodcast.id ? { ...item, unplayed_episodes: unplayed } : item,
-          ),
-        );
-        return {
-          ...detail,
-          podcast: nextPodcast,
-          episodes,
-        };
-      });
-      setSelectedEpisode((current) =>
-        current?.id === progress.episode_id
-          ? {
-              ...current,
-              position_seconds: progress.position_seconds,
-              completed: progress.completed,
-            }
-          : current,
-      );
-    };
-    window.addEventListener('wildstring:podcast-progress-updated', updated);
-    return () => window.removeEventListener('wildstring:podcast-progress-updated', updated);
-  }, [userId]);
-
-  useEffect(() => {
     const dialog = settingsDialog.current;
     if (!settingsPodcast || !dialog) return;
-    dialog.showModal();
+    const closeDialog = openModalDialog(dialog);
     let active = true;
     void api<PodcastStorageInfo>(`/podcasts/${encodeURIComponent(settingsPodcast.id)}/storage`)
       .then((info) => {
@@ -376,7 +409,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       });
     return () => {
       active = false;
-      dialog.close();
+      closeDialog();
     };
   }, [settingsPodcast?.id]);
 
@@ -392,16 +425,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         if (active) setPodcasts(items);
       })
       .catch(() => {});
-    if (selectedPodcast?.id && !detailLoading && !detailError) {
-      const seq = detailRequestSeqRef.current;
-      void api<PodcastDetail>(`/podcasts/${encodeURIComponent(selectedPodcast.id)}`)
-        .then((detail) => {
-          if (!active || seq !== detailRequestSeqRef.current) return;
-          setSelectedDetail(detail);
-          setSelectedPodcast(detail.podcast);
-        })
-        .catch(() => {});
-    }
+    refreshEpisodes();
     return () => {
       active = false;
     };
@@ -409,21 +433,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const changeEpisodeScope = (scope: EpisodeScope) => {
     setEpisodeScope(scope);
-    if (scope === 'saved' && selectedPodcast) void openDetail(selectedPodcast);
     try {
       localStorage.setItem(`wildstring:podcast-scope:${userId}`, scope);
     } catch {
       // Keep browsing usable when the browser does not allow local storage.
     }
   };
-  const downloadedCount =
-    selectedDetail?.episodes.filter((episode) => episode.download_status === 'downloaded').length ||
-    0;
-  const personalDownloadCount =
-    selectedDetail?.episodes.filter(
-      (episode) =>
-        episode.resource_saved || episode.resource_automatic || episode.resource_playback_cached,
-    ).length || 0;
+  const downloadedCount = selectedPodcast?.downloaded_episodes ?? 0;
+  const personalDownloadCount = selectedDetail?.saved_episodes;
   const sortOrderLabels: Record<typeof sortField, { asc: string; desc: string }> = {
     pub_date: { asc: t('podcasts.sortPubDateAsc'), desc: t('podcasts.sortPubDateDesc') },
     episode_number: { asc: t('podcasts.sortEpisodeAsc'), desc: t('podcasts.sortEpisodeDesc') },
@@ -433,67 +450,21 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const currentSortOrderLabel = sortOrderLabels[sortField][sortOrder];
   const nextSortOrderLabel = sortOrderLabels[sortField][sortOrder === 'desc' ? 'asc' : 'desc'];
 
-  const displayedEpisodes = useMemo(() => {
-    if (!selectedDetail?.episodes) return [];
-    let list = [...selectedDetail.episodes];
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      list = list.filter(
-        (ep) =>
-          ep.title.toLowerCase().includes(q) ||
-          (ep.description && ep.description.toLowerCase().includes(q)),
-      );
-    }
-
-    if (filterMode === 'unplayed') {
-      list = list.filter((ep) => !ep.completed);
-    } else if (filterMode === 'favorited') {
-      list = list.filter((ep) => isEpisodeFavorited(ep));
-    }
-
-    if (episodeScope === 'saved')
-      list = list.filter(
-        (ep) => ep.resource_saved || ep.resource_automatic || ep.resource_playback_cached,
-      );
-    if (episodeScope === 'downloaded') {
-      list = list.filter((ep) => ep.download_status === 'downloaded');
-    }
-
-    const parseEpisodeNum = (ep: PodcastEpisode): number => {
-      if (ep.episode_number !== null && ep.episode_number !== undefined) {
-        return ep.episode_number;
-      }
-      const m = ep.title.match(/#(\s*\d+)|第\s*(\d+)\s*期/);
-      if (m) {
-        const raw = (m[1] || m[2]).trim();
-        return parseInt(raw, 10) || 0;
-      }
-      return 0;
-    };
-
-    list.sort((a, b) => {
-      let cmp = 0;
-      if (sortField === 'pub_date') {
-        const tA = safeParseDate(a.pub_date);
-        const tB = safeParseDate(b.pub_date);
-        if (tA !== tB) {
-          cmp = tA - tB;
-        } else {
-          cmp = parseEpisodeNum(a) - parseEpisodeNum(b);
-        }
-      } else if (sortField === 'episode_number') {
-        cmp = parseEpisodeNum(a) - parseEpisodeNum(b);
-      } else if (sortField === 'duration') {
-        cmp = (a.duration_seconds || 0) - (b.duration_seconds || 0);
-      } else if (sortField === 'title') {
-        cmp = a.title.localeCompare(b.title, 'zh-CN');
-      }
-      return sortOrder === 'desc' ? -cmp : cmp;
-    });
-
-    return list;
-  }, [selectedDetail?.episodes, sortField, sortOrder, filterMode, episodeScope, searchQuery]);
+  const nextEpisode = selectedDetail?.resume_episode;
+  const displayedEpisodes = selectedDetail?.episodes ?? [];
+  const nextCursor = selectedDetail?.next_cursor;
+  const [searchTerm, setSearchTerm] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchTerm(searchQuery.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+  const episodeQuery = new URLSearchParams({
+    scope: episodeScope,
+    sort: sortField,
+    order: sortOrder,
+    filter: filterMode,
+    q: searchTerm,
+  }).toString();
 
   const loadPodcasts = async (background = false) => {
     try {
@@ -516,39 +487,138 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   }, []);
 
   const loadDetail = useCallback(
-    async (id: string, background = false) => {
+    async (id: string, after?: string, refreshCount?: number) => {
       cancelDetail();
       const seq = detailRequestSeqRef.current;
       const request = new AbortController();
       detailAbortRef.current = request;
       lastDetailFetch.current = Date.now();
-      if (!background) {
+      setPageError(null);
+      setAppending(!!after);
+      if (!after && refreshCount === undefined) {
         setDetailError(null);
         setDetailLoading(true);
-        setDetailTarget(id);
       }
       try {
-        const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
-          signal: request.signal,
-        });
-        if (seq !== detailRequestSeqRef.current) return;
-        setSelectedDetail(detail);
-        setSelectedPodcast(detail.podcast);
+        const params = new URLSearchParams(episodeQuery);
+        if (after) params.set('after', after);
+        const episodes: PodcastEpisode[] = [];
+        let page: EpisodePage;
+        // An in-place refresh keeps the already loaded range and scroll position.
+        do {
+          if (refreshCount)
+            params.set('limit', String(Math.min(100, refreshCount - episodes.length)));
+          page = await api<EpisodePage>(`/podcasts/${encodeURIComponent(id)}/episodes?${params}`, {
+            signal: request.signal,
+          });
+          if (request.signal.aborted) return;
+          episodes.push(...page.episodes);
+          if (page.next_cursor) params.set('after', page.next_cursor);
+        } while (page.next_cursor && refreshCount && episodes.length < refreshCount);
+        setSelectedDetail((old) => ({
+          ...page,
+          episodes: after && old ? [...old.episodes, ...episodes] : episodes,
+        }));
+        setSelectedPodcast(page.podcast);
+        setPodcasts((items) => items.map((item) => (item.id === id ? page.podcast : item)));
         setDetailError(null);
       } catch (error) {
-        if (seq === detailRequestSeqRef.current && !background)
-          setDetailError(
-            loadError(error, t('podcasts.loadEpisodeFailed'), t('podcasts.accessDenied')),
-          );
+        if (request.signal.aborted) return;
+        const failure = loadError(
+          error,
+          t('podcasts.loadEpisodeFailed'),
+          t('podcasts.accessDenied'),
+        );
+        if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+          setSelectedDetail(null);
+          setSelectedPodcast(null);
+          setSelectedEpisode(null);
+          setDetailError(failure);
+        } else if (after) setPageError(failure);
+        else if (refreshCount === undefined) setDetailError(failure);
       } finally {
-        if (seq === detailRequestSeqRef.current && !background) setDetailLoading(false);
+        if (seq === detailRequestSeqRef.current) {
+          setAppending(false);
+          setDetailLoading(false);
+        }
       }
     },
-    [cancelDetail, t],
+    [cancelDetail, episodeQuery, t],
   );
+
+  useEffect(() => {
+    setSelection(null);
+    if (detailTarget) void loadDetail(detailTarget);
+    return cancelDetail;
+  }, [detailTarget, loadDetail, cancelDetail]);
+
+  const refreshEpisodes = useEffectEvent(() => {
+    if (detailTarget && selectedDetail && !detailLoading && !detailError) {
+      void loadDetail(detailTarget, undefined, selectedDetail.episodes.length);
+    }
+  });
+
+  useEffect(() => {
+    const button = loadMoreButton.current;
+    if (!button || !detailTarget || !nextCursor || pageError || appending || detailLoading) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void loadDetail(detailTarget, nextCursor);
+      },
+      { rootMargin: '640px 0px' },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [detailTarget, nextCursor, pageError, appending, detailLoading, loadDetail]);
+
+  const favoritesPending = useRef(false);
+  useEffect(() => {
+    if (filterMode === 'favorited' && favoritesPending.current && favorites.pending.size === 0)
+      refreshEpisodes();
+    favoritesPending.current = favorites.pending.size > 0;
+  }, [filterMode, favorites.pending]);
+
+  const updateProgress = useEffectEvent((progress: EpisodeProgress) => {
+    if (!selectedDetail) return;
+    const previous =
+      displayedEpisodes.find((ep) => ep.id === progress.episode_id) ??
+      (nextEpisode?.id === progress.episode_id ? nextEpisode : null);
+    if (!previous && currentPodcastId !== detailTarget) return;
+    if (
+      !previous ||
+      previous.completed !== progress.completed ||
+      (previous.position_seconds && !progress.position_seconds)
+    ) {
+      refreshEpisodes();
+      return;
+    }
+    const updated = {
+      ...previous,
+      position_seconds: progress.position_seconds,
+      last_listened_at: progress.updated_at,
+    };
+    setSelectedDetail(
+      (detail) =>
+        detail && {
+          ...detail,
+          episodes: detail.episodes.map((episode) =>
+            episode.id === updated.id ? updated : episode,
+          ),
+          resume_episode:
+            !progress.completed && progress.position_seconds ? updated : detail.resume_episode,
+        },
+    );
+  });
+  useEffect(() => {
+    const updated = (event: Event) =>
+      updateProgress((event as CustomEvent<EpisodeProgress>).detail);
+    window.addEventListener('wildstring:podcast-progress-updated', updated);
+    return () => window.removeEventListener('wildstring:podcast-progress-updated', updated);
+  }, []);
 
   function clearShow() {
     cancelDetail();
+    setSelection(null);
     setDetailLoading(false);
     setDetailError(null);
     setDetailTarget(null);
@@ -570,7 +640,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     pushWorkspaceDetail({ view: 'podcasts', show: podcast.id });
     if (selectedPodcast?.id !== podcast.id) setSelectedDetail(null);
     setSelectedPodcast(podcast);
-    return loadDetail(podcast.id);
+    if (detailTarget === podcast.id) return loadDetail(podcast.id);
+    setDetailTarget(podcast.id);
   };
 
   useEffect(() => {
@@ -582,7 +653,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       const publisher = params.get('publisher');
       if (publisher) void loadPublisher(publisher);
       else clearPublisher();
-      if (show) void loadDetail(show);
+      setDetailTarget(show);
     };
     restore();
     window.addEventListener('popstate', restore);
@@ -602,7 +673,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     if (!id || detailLoading || detailError) return;
     const refresh = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastDetailFetch.current >= 30000)
-        void loadDetail(id, true);
+        refreshEpisodes();
     };
     document.addEventListener('visibilitychange', refresh);
     return () => document.removeEventListener('visibilitychange', refresh);
@@ -623,6 +694,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         item.id === podcast.id ? { ...item, followed: result.followed } : item;
       setPodcasts((items) => items.map(update));
       setSelectedPodcast((item) => item && update(item));
+      setSelectedDetail((item) => item && { ...item, podcast: update(item.podcast) });
       setPublisherView((value) => value && { ...value, podcasts: value.podcasts.map(update) });
       invalidatePodcastDiscoverCache();
       showNotice(result.followed ? t('podcasts.followed') : t('podcasts.unfollowed'));
@@ -659,7 +731,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const publisherSaved = (detail: PodcastDetail) => {
     setSelectedPodcast(detail.podcast);
-    setSelectedDetail(detail);
+    setSelectedDetail((old) => old && { ...old, podcast: detail.podcast });
     setPodcasts((items) =>
       items.map((item) => (item.id === detail.podcast.id ? detail.podcast : item)),
     );
@@ -684,12 +756,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     const seq = detailRequestSeqRef.current;
     try {
       if (inDetail) setDetailLoading(true);
-      const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}/refresh`, {
+      await api(`/podcasts/${encodeURIComponent(id)}/refresh`, {
         method: 'POST',
       });
       if (inDetail && seq === detailRequestSeqRef.current) {
-        setSelectedDetail(detail);
-        setDetailError(null);
+        await loadDetail(id);
       }
       showNotice(t('podcasts.refreshDone'));
     } catch (e) {
@@ -717,11 +788,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const openById = useCallback(
     (id: string) => {
       setShowSearch(false);
+      if (detailTarget === id) return loadDetail(id);
+      setSelection(null);
       setSelectedPodcast(null);
       setSelectedDetail(null);
-      return loadDetail(id);
+      setDetailTarget(id);
     },
-    [loadDetail],
+    [detailTarget, loadDetail],
   );
 
   useEffect(() => {
@@ -737,7 +810,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const handleOpenSettings = (p: PodcastSummary, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (!canManageSources) return;
-    setContextMenu(null);
     setStorageInfo(null);
     setStorageError(null);
     setStorageNotice(null);
@@ -807,7 +879,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       showNotice(t('podcasts.serverSettingsSaved', { title: updated.podcast.title }));
       if (selectedPodcast?.id === updated.podcast.id) {
         setSelectedPodcast(updated.podcast);
-        setSelectedDetail(updated);
+        setSelectedDetail((old) => old && { ...old, podcast: updated.podcast });
       }
       setPodcasts((items) =>
         items.map((item) => (item.id === updated.podcast.id ? updated.podcast : item)),
@@ -902,14 +974,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   useEffect(() => {
     void fetchQueue();
     const intervalTime = queueInfo && queueInfo.total_pending > 0 ? 3000 : 10000;
-    const timer = setInterval(() => {
-      void fetchQueue();
-    }, intervalTime);
-    return () => clearInterval(timer);
+    return visibleInterval(fetchQueue, intervalTime);
   }, [queueInfo?.total_pending, canManageSources, selectedPodcast?.id]);
 
   const handleDownloadAll = async (p: PodcastSummary) => {
-    setContextMenu(null);
     try {
       showNotice(t('podcasts.queueingAll', { title: p.title }));
       const res = await api<{ queued_episodes: number; message: string }>(
@@ -932,6 +1000,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     forceSave = false,
   ) => {
     e?.stopPropagation();
+    const seq = detailRequestSeqRef.current;
     try {
       const saved = forceSave ? true : !ep.resource_saved;
       const result = await api<{ saved: boolean; reused?: boolean }>(
@@ -948,6 +1017,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           : item;
       setSelectedDetail((detail) => detail && { ...detail, episodes: detail.episodes.map(patch) });
       setSelectedEpisode((item) => item && patch(item));
+      if (
+        selectedDetail &&
+        selectedPodcast?.id === ep.podcast_id &&
+        seq === detailRequestSeqRef.current
+      ) {
+        void loadDetail(ep.podcast_id, undefined, selectedDetail.episodes.length);
+      }
       void fetchQueue();
       showNotice(
         !saved
@@ -961,37 +1037,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  const handleContextMenu = (e: React.MouseEvent, p: PodcastSummary) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!canManageSources) return;
-    setContextMenu({
-      x: Math.min(e.clientX, window.innerWidth - 220),
-      y: Math.min(e.clientY, window.innerHeight - 260),
-      podcast: p,
-    });
-  };
-
   useEffect(() => {
-    const handleGlobalClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setContextMenu(null);
-      }
-      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
-        headerMenuRef.current.removeAttribute('open');
-      }
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setContextMenu(null);
         setSettingsPodcast(null);
-        headerMenuRef.current?.removeAttribute('open');
       }
     };
-    window.addEventListener('click', handleGlobalClick);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('click', handleGlobalClick);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
@@ -1040,33 +1093,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       showNotice(nextCompleted ? t('podcasts.markedCompleted') : t('podcasts.markedUnplayed'));
     } catch {
       showNotice(t('podcasts.progressUpdateFailed'));
-    }
-  };
-
-  const toggleEpisodeFavorite = async (ep: PodcastEpisode) => {
-    const currentFav = isEpisodeFavorited(ep);
-    const targetFav = !currentFav;
-    try {
-      await favoritePodcastEpisode(ep.id, targetFav);
-      setSelectedDetail((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          episodes: prev.episodes.map((item) =>
-            item.id === ep.id
-              ? { ...item, favorite: targetFav, loved: targetFav, favorited: targetFav }
-              : item,
-          ),
-        };
-      });
-      setSelectedEpisode((prev) =>
-        prev && prev.id === ep.id
-          ? { ...prev, favorite: targetFav, loved: targetFav, favorited: targetFav }
-          : prev,
-      );
-      showNotice(targetFav ? t('podcasts.favoriteAdded') : t('podcasts.favoriteRemoved'));
-    } catch {
-      showNotice(t('podcasts.favoriteUpdateFailed'));
     }
   };
 
@@ -1135,13 +1161,16 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               className="podcasts-action-btn"
               disabled={refreshingAll || loading}
               onClick={handleRefreshAll}
+              aria-label={refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
               title={t('podcasts.refreshAllTitle')}
             >
-              <Icon name="podcast" />{' '}
-              {refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
+              <Icon name="podcast" />
+              <span className="podcasts-refresh-label">
+                {refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
+              </span>
             </button>
           )}
-          {!showingDetail && (
+          {!showingDetail && !showSearch && (
             <button
               type="button"
               className="podcasts-action-btn primary"
@@ -1153,17 +1182,27 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               {canAddPodcast ? t('podcasts.addShow') : t('podcasts.searchShows')}
             </button>
           )}
-          {!showingDetail && queuedSet.size > 0 && onPlayQueue && (
+          {!showingDetail && queuedSet.size > 0 && (
             <button
               type="button"
               className="podcasts-action-btn"
-              onClick={() => {
-                onPlayQueue();
-                showNotice(t('podcasts.queuePlaybackStarted'));
+              disabled={startingQueue}
+              aria-busy={startingQueue}
+              onClick={async () => {
+                setStartingQueue(true);
+                try {
+                  const result = await onPlayQueue();
+                  if (result === 'empty') showNotice(t('podcastInbox.noPlayableEpisodes'));
+                  if (result === 'failed') showNotice(t('podcastInbox.queueReadFailed'));
+                } finally {
+                  setStartingQueue(false);
+                }
               }}
               title={t('podcasts.playQueueTitle')}
             >
-              {t('podcasts.playQueueBtn', { count: queuedSet.size })}
+              {startingQueue
+                ? t('podcastInbox.preparing')
+                : t('podcasts.playQueueBtn', { count: queuedSet.size })}
             </button>
           )}
           <button
@@ -1174,53 +1213,45 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           >
             {t('podcasts.inbox')}
           </button>
-          <details className="podcasts-more-menu" ref={headerMenuRef}>
-            <summary
-              className={`podcasts-action-btn podcasts-more-trigger`}
+          <Menu.Root modal={false}>
+            <Menu.Trigger
+              className="podcasts-action-btn podcasts-more-trigger"
               aria-label={t('podcasts.moreActions')}
               title={t('podcasts.moreMenuTitle')}
             >
               <Icon name="more" />
-            </summary>
-            <div className="podcasts-more-popover">
-              <button
-                type="button"
-                className="podcasts-more-item"
-                onClick={() => {
-                  closeHeaderMenu();
-                  setPlaybackSettingsError(null);
-                  setShowPlaybackSettings(true);
-                }}
-                title={t('podcasts.autoCacheTitle')}
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner
+                align="end"
+                sideOffset={6}
+                className="menu-positioner"
+                collisionPadding={8}
               >
-                {t('podcasts.playbackCache')}
-              </button>
-              {!showingDetail && canAddPodcast && (
-                <button
-                  type="button"
-                  className="podcasts-more-item"
-                  onClick={() => {
-                    closeHeaderMenu();
-                    setShowOpmlImport(true);
-                  }}
-                  title={t('podcasts.opmlImportTitle')}
-                >
-                  {t('podcasts.importOpml')}
-                </button>
-              )}
-              {!showingDetail && (
-                <a
-                  className="podcasts-more-item"
-                  href={OPML_EXPORT_URL}
-                  download="wildstring-podcasts.opml"
-                  onClick={() => closeHeaderMenu()}
-                  title={t('podcasts.opmlExportTitle')}
-                >
-                  {t('podcasts.exportOpml')}
-                </a>
-              )}
-            </div>
-          </details>
+                <Menu.Popup className="row-action-menu" aria-label={t('podcasts.moreActions')}>
+                  <Menu.Item
+                    nativeButton
+                    render={<button type="button" />}
+                    title={t('podcasts.autoCacheTitle')}
+                    onClick={() => {
+                      setPlaybackSettingsError(null);
+                      setShowPlaybackSettings(true);
+                    }}
+                  >
+                    {t('podcasts.playbackCache')}
+                  </Menu.Item>
+                  {!showingDetail && (
+                    <Menu.Item
+                      render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
+                      title={t('podcasts.opmlExportTitle')}
+                    >
+                      {t('podcasts.exportOpml')}
+                    </Menu.Item>
+                  )}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
       </div>
 
@@ -1237,6 +1268,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               closeSubscribe();
             }}
           >
+            {!showSearch && (
+              <motion.span
+                aria-hidden="true"
+                layoutId="podcast-catalog-tab"
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+              />
+            )}
             {t('podcasts.myFollows')}
           </button>
           <button
@@ -1247,6 +1285,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               setShowSearch(true);
             }}
           >
+            {showSearch && (
+              <motion.span
+                aria-hidden="true"
+                layoutId="podcast-catalog-tab"
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+              />
+            )}
             {t('podcasts.discoverPodcasts')}
           </button>
         </div>
@@ -1261,6 +1306,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       ) : showSearch && !selectedPodcast && !publisherView ? (
         <PodcastSearchPage
           canAdd={canAddPodcast}
+          onImport={() => setShowOpmlImport(true)}
           initialQuery={modalFeedUrl}
           initialExplore={exploring}
           onClose={closeSubscribe}
@@ -1269,124 +1315,164 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         />
       ) : selectedPodcast ? (
         <div className="podcast-detail-view">
-          <div className="podcast-meta-card">
-            <div className="podcast-meta-cover">
+          <header className="podcast-meta-card">
+            <div className="podcast-meta-cover" aria-hidden="true">
               {selectedPodcast.cover_url ? (
-                <img src={selectedPodcast.cover_url} alt={selectedPodcast.title} />
+                <img src={selectedPodcast.cover_url} alt="" />
               ) : (
-                <div className="podcast-cover-placeholder">
-                  <Icon name="podcast" />
-                </div>
+                <Icon name="podcast" />
               )}
             </div>
             <div className="podcast-meta-info">
-              <div className="podcast-meta-top">
-                <div className="podcast-meta-heading">
-                  <h3>{selectedPodcast.title}</h3>
-                  <div className="podcast-meta-subline">
-                    <p className="podcast-meta-author">
-                      {selectedPodcast.author || t('podcasts.unknownAuthor')}
-                    </p>
-                    <PublisherAffiliation
-                      podcast={selectedPodcast}
-                      canEdit={canEditPublishers}
-                      onOpen={(publisher) => void openPublisher(publisher)}
-                      onSaved={publisherSaved}
-                    />
-                  </div>
-                </div>
-                <div className="podcast-meta-actions">
-                  {selectedPodcast.followed && (
-                    <button
-                      type="button"
-                      className="podcast-refresh-btn"
-                      onClick={() => setPersonalDownload(selectedPodcast)}
-                    >
-                      {t('podcasts.autoDownload')}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="podcast-refresh-btn"
-                    disabled={followBusy === selectedPodcast.id}
-                    onClick={() => void toggleFollow(selectedPodcast)}
-                  >
-                    {selectedPodcast.followed ? t('podcasts.unfollow') : t('podcasts.follow')}
-                  </button>
-                </div>
+              <h1>{selectedPodcast.title}</h1>
+              <div className="podcast-meta-subline">
+                <p className="podcast-meta-author">
+                  {selectedPodcast.author || t('podcasts.unknownAuthor')}
+                </p>
+                <PublisherAffiliation
+                  podcast={selectedPodcast}
+                  canEdit={canEditPublishers}
+                  onOpen={(publisher) => void openPublisher(publisher)}
+                  onSaved={publisherSaved}
+                />
               </div>
-              <div className="podcast-meta-desc">
-                {renderPodcastDescription(selectedPodcast.description) ||
-                  t('podcasts.noDescription')}
-              </div>
-              <div className="podcast-meta-footer">
-                <div className="podcast-meta-stats">
-                  <span>
-                    {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
-                  </span>
-                  {selectedPodcast.downloaded_episodes > 0 && (
-                    <span className="ep-download-badge">
-                      {t('podcasts.downloadedEpisodesBadge', {
-                        count: selectedPodcast.downloaded_episodes,
+              <div className="podcast-meta-stats">
+                {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
+                {selectedPodcast.unplayed_episodes > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="podcast-available">
+                      {t('podcasts.availableEpisodes', {
+                        count: selectedPodcast.unplayed_episodes,
                       })}
                     </span>
-                  )}
-                  {selectedPodcast.unplayed_episodes > 0 && (
-                    <span className="unplayed-tag">
-                      {t('podcasts.unplayedCount', { count: selectedPodcast.unplayed_episodes })}
-                    </span>
-                  )}
-                </div>
-                {canManageSources && (
-                  <div className="podcast-meta-footer-actions">
-                    <button
-                      type="button"
-                      className="podcast-refresh-btn"
-                      disabled={detailLoading}
-                      onClick={() => handleRefreshPodcast(selectedPodcast.id)}
-                    >
-                      {detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow')}
-                    </button>
-                    <button
-                      type="button"
-                      className="podcast-refresh-btn"
-                      onClick={() => handleOpenSettings(selectedPodcast)}
-                    >
-                      {t('podcasts.storageSettings')}
-                    </button>
-                  </div>
+                  </>
                 )}
               </div>
-              <PodcastDeliverySelect key={selectedPodcast.id} showId={selectedPodcast.id} />
             </div>
-          </div>
+            <RowMenu
+              className="podcast-meta-actions"
+              label={selectedPodcast.title}
+              actions={[
+                {
+                  label: t('podcasts.shareShow'),
+                  icon: 'podcast',
+                  run: async () => {
+                    const url = new URL('/', location.origin);
+                    url.searchParams.set('view', 'podcasts');
+                    url.searchParams.set('show', selectedPodcast.id);
+                    const copied = await copyTextToClipboard(url.href);
+                    showNotice(t(copied ? 'podcasts.showLinkCopied' : 'podcasts.copyLinkFailed'));
+                  },
+                },
+                ...(canManageSources
+                  ? [
+                      {
+                        label: detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow'),
+                        icon: 'refresh' as const,
+                        disabled: detailLoading,
+                        run: () => void handleRefreshPodcast(selectedPodcast.id),
+                      },
+                      {
+                        label: t('podcasts.storageSettings'),
+                        icon: 'settings' as const,
+                        run: () => handleOpenSettings(selectedPodcast),
+                      },
+                    ]
+                  : []),
+                ...(selectedPodcast.followed
+                  ? [
+                      {
+                        label: t('podcasts.unfollow'),
+                        icon: 'remove' as const,
+                        danger: true,
+                        disabled: followBusy === selectedPodcast.id,
+                        run: () => void toggleFollow(selectedPodcast),
+                      },
+                    ]
+                  : []),
+              ]}
+            >
+              {nextEpisode && (
+                <button
+                  type="button"
+                  className="podcast-show-play"
+                  title={nextEpisode.title}
+                  onClick={() => playEpisode(nextEpisode, selectedPodcast)}
+                >
+                  <Icon name="play" />
+                  {!nextEpisode.completed && nextEpisode.position_seconds > 0
+                    ? t('podcasts.continueListening')
+                    : t('podcasts.playLatest')}
+                </button>
+              )}
+              {selectedPodcast.followed ? (
+                <PodcastFollowMenu
+                  key={selectedPodcast.id}
+                  showId={selectedPodcast.id}
+                  onAutoDownload={() => setPersonalDownload(selectedPodcast)}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="podcast-follow-btn"
+                  disabled={followBusy === selectedPodcast.id}
+                  onClick={() => void toggleFollow(selectedPodcast)}
+                >
+                  {t('podcasts.follow')}
+                </button>
+              )}
+              {canManageSources && (
+                <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
+                  <Icon name="artist" />
+                  {t('podcastPeople.directory')}
+                </button>
+              )}
+            </RowMenu>
+            {canManageSources && peopleShow === selectedPodcast.id && (
+              <ShowPeople
+                podcastId={peopleShow}
+                title={selectedPodcast.title}
+                onClose={() => setPeopleShow(undefined)}
+              />
+            )}
+            {selectedPodcast.description && (
+              <ShowDescription key={selectedPodcast.id} text={selectedPodcast.description} />
+            )}
+          </header>
 
           <div className="podcast-episodes-section">
             {detailFailure}
             <div className="podcast-episodes-header">
               <h4>
                 {t('podcasts.episodesTitle')}
-                <span
-                  style={{
-                    fontSize: '0.85rem',
-                    color: 'var(--muted, #9ca3af)',
-                    fontWeight: 'normal',
-                  }}
-                >
-                  ({displayedEpisodes.length}
-                  {displayedEpisodes.length !== (selectedDetail?.episodes.length || 0) &&
-                    ` / ${selectedDetail?.episodes.length || 0}`}
-                  )
-                </span>
+                {selectedDetail && !detailLoading && !detailError && (
+                  <span
+                    style={{
+                      fontSize: '0.85rem',
+                      color: 'var(--muted, #9ca3af)',
+                      fontWeight: 'normal',
+                    }}
+                  >
+                    ({selectedDetail.total}
+                    {selectedDetail.total !== selectedPodcast.total_episodes &&
+                      ` / ${selectedPodcast.total_episodes}`}
+                    )
+                  </span>
+                )}
               </h4>
 
               <div className="podcast-toolbar">
                 <input
                   type="text"
                   className="podcast-search-input"
+                  aria-label={t('podcasts.searchEpisodesPlaceholder')}
                   placeholder={t('podcasts.searchEpisodesPlaceholder')}
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSelection(null);
+                    setSearchQuery(e.target.value);
+                  }}
                 />
 
                 <div
@@ -1423,67 +1509,130 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className={`podcast-toolbar-btn ${filterMode === 'all' ? 'active' : ''}`}
-                  onClick={() => setFilterMode('all')}
-                  title={t('podcasts.filterAllTitle')}
+                <div
+                  className="episode-filters"
+                  role="group"
+                  aria-label={t('podcasts.filterEpisodes')}
                 >
-                  {t('podcasts.filterAll')}
-                </button>
-                <button
-                  type="button"
-                  className={`podcast-toolbar-btn ${filterMode === 'unplayed' ? 'active' : ''}`}
-                  onClick={() => setFilterMode(filterMode === 'unplayed' ? 'all' : 'unplayed')}
-                  title={t('podcasts.filterUnplayedTitle')}
-                >
-                  <Icon name="history" /> {t('podcasts.filterUnplayed')}
-                </button>
-                <button
-                  type="button"
-                  className={`podcast-toolbar-btn ${filterMode === 'favorited' ? 'active' : ''}`}
-                  onClick={() => setFilterMode(filterMode === 'favorited' ? 'all' : 'favorited')}
-                  title={t('podcasts.filterFavoritedTitle')}
-                >
-                  <Icon name="heart" /> {t('podcasts.filterFavorited')}
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === 'all'}
+                    className={`podcast-toolbar-btn ${filterMode === 'all' ? 'active' : ''}`}
+                    onClick={() => setFilterMode('all')}
+                    title={t('podcasts.filterAllTitle')}
+                  >
+                    {t('podcasts.filterAll')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === 'unplayed'}
+                    className={`podcast-toolbar-btn ${filterMode === 'unplayed' ? 'active' : ''}`}
+                    onClick={() => setFilterMode(filterMode === 'unplayed' ? 'all' : 'unplayed')}
+                    title={t('podcasts.filterUnplayedTitle')}
+                  >
+                    <Icon name="history" /> {t('podcasts.filterUnplayed')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === 'favorited'}
+                    className={`podcast-toolbar-btn ${filterMode === 'favorited' ? 'active' : ''}`}
+                    onClick={() => setFilterMode(filterMode === 'favorited' ? 'all' : 'favorited')}
+                    title={t('podcasts.filterFavoritedTitle')}
+                  >
+                    <Icon name="heart" /> {t('podcasts.filterFavorited')}
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div
-              className="podcast-episode-scope"
-              role="group"
-              aria-label={t('podcasts.scopeGroupLabel')}
-            >
-              <button
-                type="button"
-                aria-pressed={episodeScope === 'saved'}
-                onClick={() => changeEpisodeScope('saved')}
+            <div className="episode-scope-row">
+              <div
+                className="podcast-episode-scope"
+                role="group"
+                aria-label={t('podcasts.scopeGroupLabel')}
               >
-                {t('podcasts.myDownloads')} <span>{personalDownloadCount}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={episodeScope === 'downloaded'}
-                onClick={() => changeEpisodeScope('downloaded')}
-                title={t('podcasts.serverDownloadsTitle')}
-              >
-                {t('podcasts.serverDownloads')} <span>{downloadedCount}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={episodeScope === 'all'}
-                onClick={() => changeEpisodeScope('all')}
-              >
-                {t('podcasts.allEpisodes')} <span>{selectedDetail?.episodes.length || 0}</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  aria-pressed={episodeScope === 'saved'}
+                  onClick={() => changeEpisodeScope('saved')}
+                >
+                  {t('podcasts.myDownloads')} <span>{personalDownloadCount ?? '—'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={episodeScope === 'downloaded'}
+                  onClick={() => changeEpisodeScope('downloaded')}
+                  title={t('podcasts.serverDownloadsTitle')}
+                >
+                  {t('podcasts.serverDownloads')} <span>{downloadedCount}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={episodeScope === 'all'}
+                  onClick={() => changeEpisodeScope('all')}
+                >
+                  {t('podcasts.allEpisodes')} <span>{selectedPodcast.total_episodes}</span>
+                </button>
+              </div>
 
+              {!selection && (
+                <div className="episode-scope-actions">
+                  {canManageSources && (
+                    <button
+                      type="button"
+                      className="podcast-toolbar-btn"
+                      aria-expanded={monitor === selectedPodcast.id}
+                      onClick={() =>
+                        setMonitor(monitor === selectedPodcast.id ? undefined : selectedPodcast.id)
+                      }
+                    >
+                      {t('compute.batches')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    ref={selectButton}
+                    className="podcast-toolbar-btn"
+                    disabled={
+                      detailLoading ||
+                      !!detailError ||
+                      !selectedDetail?.total ||
+                      searchQuery.trim() !== searchTerm
+                    }
+                    onClick={() => setSelection({ ids: new Set(), locked: true })}
+                  >
+                    <Icon name="select" />
+                    {t('episodeBatch.select')}
+                  </button>
+                </div>
+              )}
+            </div>
+            {canManageSources && !selection && monitor === selectedPodcast.id && (
+              <BatchMonitor key={monitor} podcastId={monitor} />
+            )}
+            {selection && (
+              <EpisodeBatchBar
+                key={selectedPodcast.id + episodeQuery}
+                podcastId={selectedPodcast.id}
+                userId={userId}
+                canTranscribe={canManageSources}
+                query={episodeQuery}
+                selection={selection}
+                setSelection={setSelection}
+                onExit={exitSelection}
+                favorites={favorites}
+                onNotice={showNotice}
+                onRefresh={(downloads) => {
+                  void loadDetail(selectedPodcast.id, undefined, displayedEpisodes.length);
+                  if (downloads) void fetchQueue();
+                }}
+              />
+            )}
             {episodeScope === 'saved' && (
               <p className="download-records-note">{t('podcasts.savedScopeNote')}</p>
             )}
 
-            {detailError ? null : detailLoading && !selectedDetail ? (
+            {detailError ? null : detailLoading ? (
               <div className="podcasts-loading" role="status">
                 {t('podcasts.loadingEpisodes')}
               </div>
@@ -1513,7 +1662,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       {t('podcasts.browseAllEpisodes')}
                     </button>
                   </>
-                ) : selectedDetail?.episodes.length === 0 ? (
+                ) : selectedPodcast.total_episodes === 0 ? (
                   t('podcasts.noEpisodes')
                 ) : (
                   t('podcasts.noMatchingEpisodes')
@@ -1521,225 +1670,314 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </div>
             ) : (
               <div className="podcast-episodes-list">
-                {displayedEpisodes.map((ep) => (
-                  <RowMenu
-                    className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}
-                    key={ep.id}
-                    label={ep.title}
-                    actions={[
-                      {
-                        label: t('podcasts.playEpisode'),
-                        icon: 'play',
-                        run: () => playEpisode(ep, selectedPodcast),
-                      },
-                      {
-                        label: t('podcastProgressDialog.playFromStart'),
-                        icon: 'play',
-                        run: () => playEpisode(ep, selectedPodcast, true),
-                      },
-                      {
-                        label: t('podcasts.playNext'),
-                        icon: 'next',
-                        run: () => queueEpisode(ep, selectedPodcast, true),
-                      },
-                      {
-                        label: t('podcasts.addToQueue'),
-                        icon: 'queue',
-                        run: () => queueEpisode(ep, selectedPodcast, false),
-                      },
-                      {
-                        label: ep.completed
-                          ? t('podcasts.markUnplayed')
-                          : t('podcasts.markCompleted'),
-                        icon: 'select',
-                        run: () => {
-                          void toggleEpisodeCompleted(ep);
-                        },
-                      },
-                      {
-                        label: isEpisodeFavorited(ep)
-                          ? t('podcasts.unfavorite')
-                          : t('podcasts.favorite'),
-                        icon: 'heart',
-                        run: () => {
-                          void toggleEpisodeFavorite(ep);
-                        },
-                      },
-                      {
-                        label: ep.resource_saved
-                          ? t('podcasts.unsave')
-                          : t('podcasts.saveToServer'),
-                        icon: 'download',
-                        run: () => {
-                          void handleDownloadSingleEpisode(ep);
-                        },
-                      },
-                    ]}
-                  >
-                    <button
-                      type="button"
-                      className="episode-play-btn"
-                      onClick={() => playEpisode(ep, selectedPodcast)}
-                      title={t('podcasts.playEpisodeTitle')}
-                    >
-                      ▶
-                    </button>
-                    <div className="episode-main-info">
-                      <button
-                        type="button"
-                        className="episode-title episode-title-button"
-                        onClick={() => setSelectedEpisode(ep)}
-                        title={t('podcasts.episodeDetailsTitle')}
-                      >
-                        {ep.title}
-                      </button>
-                      <div className="episode-sub-meta">
-                        {ep.pub_date && <span className="ep-date">{ep.pub_date.slice(0, 16)}</span>}
-                        {ep.duration_seconds > 0 && (
-                          <span className="ep-duration">{formatDuration(ep.duration_seconds)}</span>
-                        )}
-                        {ep.download_status === 'downloaded' && (
-                          <span
-                            className="ep-download-badge"
-                            title={t('podcasts.serverBadgeTitle')}
-                          >
-                            {t('podcasts.serverBadge')}
+                <TrackWindow
+                  episodes
+                  page={{ items: displayedEpisodes, offset: 0 }}
+                  measurements={measurements}
+                  listSize={selection ? 'select-episodes' : 'episodes'}
+                  discOffsets={noDiscs}
+                  renderTrack={(index) => {
+                    const ep = displayedEpisodes[index];
+                    if (selection) {
+                      return (
+                        <label className="podcast-episode-row episode-select-row" key={ep.id}>
+                          <input
+                            type="checkbox"
+                            checked={selection.ids.has(ep.id)}
+                            disabled={selection.locked}
+                            aria-label={ep.title}
+                            onChange={(event) => {
+                              const ids = new Set(selection.ids);
+                              if (event.target.checked) ids.add(ep.id);
+                              else ids.delete(ep.id);
+                              setSelection({ ids, locked: false });
+                            }}
+                          />
+                          <span className="episode-main-info">
+                            <span className="episode-title">{ep.title}</span>
+                            <span className="episode-sub-meta">
+                              {ep.pub_date && <span>{formatEpisodeDate(ep.pub_date)}</span>}
+                              {ep.duration_seconds > 0 && (
+                                <span>{formatDuration(ep.duration_seconds)}</span>
+                              )}
+                              {ep.completed && <span>{t('episodeBatch.completed')}</span>}
+                              {ep.resource_saved && <span>{t('episodeBatch.saved')}</span>}
+                              {favorites.isFavorite(ep) && (
+                                <span>{t('podcasts.filterFavorited')}</span>
+                              )}
+                            </span>
+                            {ep.description && (
+                              <span className="episode-desc-snippet">
+                                {cleanPodcastDescription(ep.description)}
+                              </span>
+                            )}
                           </span>
-                        )}
-                        {(() => {
-                          const activeTask = queueInfo?.downloading.find(
-                            (d) => d.episode_id === ep.id,
-                          );
-                          const queuedTask = queueInfo?.queued.find((d) => d.episode_id === ep.id);
-                          const failedTask = queueInfo?.failed.find((d) => d.episode_id === ep.id);
-                          if (activeTask) {
-                            const label =
-                              activeTask.status === 'retrying'
-                                ? localizeTaskError(t, activeTask.error)
-                                : `${t('podcasts.preparing')}${
-                                    activeTask.progress_pct != null
-                                      ? ` ${Math.round(activeTask.progress_pct)}%`
-                                      : ''
-                                  }${activeTask.speed_human ? ` · ${activeTask.speed_human}` : ''}`;
-                            return <span className="ep-download-badge">{label}</span>;
-                          }
-                          if (
-                            queuedTask ||
-                            ['downloading', 'queued'].includes(ep.download_status || '')
-                          ) {
-                            return (
-                              <span className="ep-download-badge">{t('podcasts.preparing')}</span>
-                            );
-                          }
-                          if (failedTask || ep.download_status === 'failed') {
-                            return (
-                              <>
-                                <span
-                                  className="ep-status-tag"
-                                  title={localizeTaskError(t, failedTask?.error)}
-                                >
-                                  {localizeTaskError(t, failedTask?.error)}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="ep-download-btn"
-                                  onClick={(e) => void handleDownloadSingleEpisode(ep, e, true)}
-                                >
-                                  {t('podcastDownloads.retrySingle')}
-                                </button>
-                              </>
-                            );
-                          }
-                          return null;
-                        })()}
-                        {ep.resource_playback_cached &&
-                          !ep.resource_saved &&
-                          !ep.resource_automatic && (
-                            <span className="ep-status-tag">{t('podcasts.playbackCache')}</span>
-                          )}
+                        </label>
+                      );
+                    }
+                    return (
+                      <RowMenu
+                        className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}
+                        key={ep.id}
+                        label={ep.title}
+                        actions={[
+                          {
+                            label: t('podcasts.playEpisode'),
+                            icon: 'play',
+                            run: () => playEpisode(ep, selectedPodcast),
+                          },
+                          {
+                            label: t('podcastProgressDialog.playFromStart'),
+                            icon: 'play',
+                            run: () => playEpisode(ep, selectedPodcast, true),
+                          },
+                          {
+                            label: t('podcasts.playNext'),
+                            icon: 'next',
+                            run: () => queueEpisode(ep, selectedPodcast, true),
+                          },
+                          {
+                            label: t('podcasts.addToQueue'),
+                            icon: 'queue',
+                            run: () => queueEpisode(ep, selectedPodcast, false),
+                          },
+                          {
+                            label: ep.completed
+                              ? t('podcasts.markUnplayed')
+                              : t('podcasts.markCompleted'),
+                            icon: 'select',
+                            run: () => {
+                              void toggleEpisodeCompleted(ep);
+                            },
+                          },
+                          {
+                            label: favorites.isFavorite(ep)
+                              ? t('podcasts.unfavorite')
+                              : t('podcasts.favorite'),
+                            icon: 'heart',
+                            disabled: favorites.pending.has(ep.id),
+                            run: () => void favorites.toggle(ep.id, favorites.isFavorite(ep)),
+                          },
+                          {
+                            label: ep.resource_saved
+                              ? t('podcasts.unsave')
+                              : t('podcasts.saveToServer'),
+                            icon: 'download',
+                            run: () => {
+                              void handleDownloadSingleEpisode(ep);
+                            },
+                          },
+                        ]}
+                      >
                         <button
                           type="button"
-                          className="ep-download-btn"
-                          onClick={(e) => void handleDownloadSingleEpisode(ep, e)}
-                          title={
-                            ep.resource_saved
-                              ? t('podcasts.releaseSaveRef')
-                              : t('podcasts.saveKeepAudio')
-                          }
+                          className="episode-play-btn"
+                          onClick={() => playEpisode(ep, selectedPodcast)}
+                          title={t('podcasts.playEpisodeTitle')}
+                          aria-label={t('podcasts.playEpisodeTitle')}
                         >
-                          {ep.resource_saved
-                            ? t('podcasts.savedCancel')
-                            : ep.resource_automatic
-                              ? t('podcasts.autoSavedManual')
-                              : t('podcasts.saveToServer')}
+                          <Icon name="play" />
                         </button>
-                        {ep.completed && (
-                          <span className="ep-status-tag">{t('podcasts.playedBadge')}</span>
-                        )}
-                        {!ep.completed && ep.position_seconds > 0 && (
-                          <span className="ep-status-tag">
-                            {t('podcasts.playedUpTo', {
-                              time: formatDuration(ep.position_seconds),
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      {ep.description && (
-                        <div className="episode-desc-snippet">
-                          {cleanPodcastDescription(ep.description)}
+                        <div className="episode-main-info">
+                          <button
+                            type="button"
+                            className="episode-title episode-title-button"
+                            onClick={() => {
+                              setShowTranscript(false);
+                              setSelectedEpisode(ep);
+                            }}
+                            title={t('podcasts.episodeDetailsTitle')}
+                          >
+                            {ep.title}
+                          </button>
+                          <div className="episode-sub-meta">
+                            {ep.pub_date && (
+                              <span className="ep-date">{formatEpisodeDate(ep.pub_date)}</span>
+                            )}
+                            {ep.duration_seconds > 0 && (
+                              <span className="ep-duration">
+                                {formatDuration(ep.duration_seconds)}
+                              </span>
+                            )}
+                            {ep.download_status === 'downloaded' && (
+                              <span
+                                className="ep-download-badge"
+                                title={t('podcasts.serverBadgeTitle')}
+                              >
+                                {t('podcasts.serverBadge')}
+                              </span>
+                            )}
+                            {(() => {
+                              const activeTask = downloads.active.get(ep.id);
+                              const queuedTask = downloads.queued.has(ep.id);
+                              const failedTask = downloads.failed.get(ep.id);
+                              if (activeTask) {
+                                const label =
+                                  activeTask.status === 'retrying'
+                                    ? localizeTaskError(t, activeTask.error)
+                                    : `${t('podcasts.preparing')}${
+                                        activeTask.progress_pct != null
+                                          ? ` ${Math.round(activeTask.progress_pct)}%`
+                                          : ''
+                                      }${activeTask.speed_human ? ` · ${activeTask.speed_human}` : ''}`;
+                                return <span className="ep-download-badge">{label}</span>;
+                              }
+                              if (
+                                queuedTask ||
+                                ['downloading', 'queued'].includes(ep.download_status || '')
+                              ) {
+                                return (
+                                  <span className="ep-download-badge">
+                                    {t('podcasts.preparing')}
+                                  </span>
+                                );
+                              }
+                              if (failedTask || ep.download_status === 'failed') {
+                                return (
+                                  <>
+                                    <span
+                                      className="ep-status-tag"
+                                      title={localizeTaskError(t, failedTask?.error)}
+                                    >
+                                      {localizeTaskError(t, failedTask?.error)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="ep-download-btn"
+                                      onClick={(e) => void handleDownloadSingleEpisode(ep, e, true)}
+                                    >
+                                      {t('podcastDownloads.retrySingle')}
+                                    </button>
+                                  </>
+                                );
+                              }
+                              return null;
+                            })()}
+                            {ep.resource_playback_cached &&
+                              !ep.resource_saved &&
+                              !ep.resource_automatic && (
+                                <span className="ep-status-tag">{t('podcasts.playbackCache')}</span>
+                              )}
+                            <button
+                              type="button"
+                              className="ep-download-btn"
+                              onClick={(e) => void handleDownloadSingleEpisode(ep, e)}
+                              title={
+                                ep.resource_saved
+                                  ? t('podcasts.releaseSaveRef')
+                                  : t('podcasts.saveKeepAudio')
+                              }
+                            >
+                              {ep.resource_saved
+                                ? t('podcasts.savedCancel')
+                                : ep.resource_automatic
+                                  ? t('podcasts.autoSavedManual')
+                                  : t('podcasts.saveToServer')}
+                            </button>
+                            {ep.completed && (
+                              <span className="ep-status-tag">{t('podcasts.playedBadge')}</span>
+                            )}
+                            {!ep.completed && ep.position_seconds > 0 && (
+                              <span className="ep-status-tag">
+                                {t('podcasts.playedUpTo', {
+                                  time: formatDuration(ep.position_seconds),
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          {ep.description && (
+                            <div className="episode-desc-snippet">
+                              {cleanPodcastDescription(ep.description)}
+                            </div>
+                          )}
                         </div>
+                        <div className="episode-row-actions">
+                          <button
+                            type="button"
+                            className="episode-transcript-btn"
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              setShowTranscript(true);
+                              setSelectedEpisode(ep);
+                            }}
+                          >
+                            {t('podcastStage.transcript')}
+                          </button>
+                          <button
+                            type="button"
+                            className={`episode-queue-btn${
+                              currentEpisodeId === ep.id && isPlayingPodcast
+                                ? ' active'
+                                : queuedSet.has(ep.id)
+                                  ? ' queued'
+                                  : ''
+                            }`}
+                            aria-pressed={
+                              !(currentEpisodeId === ep.id && isPlayingPodcast) &&
+                              queuedSet.has(ep.id)
+                            }
+                            disabled={currentEpisodeId === ep.id && isPlayingPodcast}
+                            onClick={() => {
+                              if (queuedSet.has(ep.id) && onRemoveQueuedEpisode) {
+                                onRemoveQueuedEpisode(ep.id);
+                                showNotice(t('podcasts.removedFromQueue'));
+                              } else {
+                                queueEpisode(ep, selectedPodcast, false);
+                              }
+                            }}
+                            title={
+                              currentEpisodeId === ep.id && isPlayingPodcast
+                                ? t('podcasts.queueStatePlaying')
+                                : queuedSet.has(ep.id)
+                                  ? t('podcasts.queueStateRemove')
+                                  : t('podcasts.queueStateAdd')
+                            }
+                          >
+                            <span className="episode-queue-label">
+                              {currentEpisodeId === ep.id && isPlayingPodcast
+                                ? t('podcasts.nowPlaying')
+                                : queuedSet.has(ep.id)
+                                  ? t('podcasts.queuedBadge')
+                                  : t('podcasts.addToQueueBtn')}
+                            </span>
+                            {[
+                              t('podcasts.nowPlaying'),
+                              t('podcasts.queuedBadge'),
+                              t('podcasts.addToQueueBtn'),
+                            ].map((label) => (
+                              <span
+                                className="episode-queue-measure"
+                                aria-hidden="true"
+                                key={label}
+                              >
+                                {label}
+                              </span>
+                            ))}
+                          </button>
+                        </div>
+                      </RowMenu>
+                    );
+                  }}
+                />
+                {nextCursor && (
+                  <div className="podcasts-empty">
+                    {pageError && <p role="alert">{pageError.message}</p>}
+                    <button
+                      type="button"
+                      ref={loadMoreButton}
+                      disabled={appending}
+                      onClick={() => void loadDetail(selectedPodcast.id, nextCursor)}
+                    >
+                      {t(
+                        pageError
+                          ? 'podcasts.retry'
+                          : appending
+                            ? 'library.loadingMore'
+                            : 'library.loadMore',
                       )}
-                    </div>
-                    <div className="episode-row-actions">
-                      <button
-                        type="button"
-                        className={`episode-queue-btn${
-                          currentEpisodeId === ep.id && isPlayingPodcast
-                            ? ' active'
-                            : queuedSet.has(ep.id)
-                              ? ' queued'
-                              : ''
-                        }`}
-                        aria-pressed={
-                          !(currentEpisodeId === ep.id && isPlayingPodcast) && queuedSet.has(ep.id)
-                        }
-                        disabled={currentEpisodeId === ep.id && isPlayingPodcast}
-                        onClick={() => {
-                          if (queuedSet.has(ep.id) && onRemoveQueuedEpisode) {
-                            onRemoveQueuedEpisode(ep.id);
-                            showNotice(t('podcasts.removedFromQueue'));
-                          } else {
-                            queueEpisode(ep, selectedPodcast, false);
-                          }
-                        }}
-                        title={
-                          currentEpisodeId === ep.id && isPlayingPodcast
-                            ? t('podcasts.queueStatePlaying')
-                            : queuedSet.has(ep.id)
-                              ? t('podcasts.queueStateRemove')
-                              : t('podcasts.queueStateAdd')
-                        }
-                      >
-                        <span className="episode-queue-label">
-                          {currentEpisodeId === ep.id && isPlayingPodcast
-                            ? t('podcasts.nowPlaying')
-                            : queuedSet.has(ep.id)
-                              ? t('podcasts.queuedBadge')
-                              : t('podcasts.addToQueueBtn')}
-                        </span>
-                        {[
-                          t('podcasts.nowPlaying'),
-                          t('podcasts.queuedBadge'),
-                          t('podcasts.addToQueueBtn'),
-                        ].map((label) => (
-                          <span className="episode-queue-measure" aria-hidden="true" key={label}>
-                            {label}
-                          </span>
-                        ))}
-                      </button>
-                    </div>
-                  </RowMenu>
-                ))}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1781,7 +2019,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   className="podcast-card"
                   key={p.id}
                   onClick={() => openDetail(p)}
-                  onContextMenu={(e) => handleContextMenu(e, p)}
+                  onContextMenu={(event) => {
+                    const trigger =
+                      event.currentTarget.querySelector<HTMLButtonElement>(
+                        '.podcast-card-menu-btn',
+                      );
+                    if (!trigger) return;
+                    event.preventDefault();
+                    trigger.click();
+                  }}
                   onKeyDown={(event) => {
                     if (
                       event.target === event.currentTarget &&
@@ -1816,25 +2062,72 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       <h4 className="podcast-card-title" title={p.title}>
                         {p.title}
                       </h4>
-                      {canManageSources && (
-                        <button
-                          type="button"
-                          className="podcast-card-menu-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleContextMenu(e, p);
-                          }}
-                          title={t('podcasts.cardMenuTitle')}
-                          aria-label={t('podcasts.cardMenuAria', { title: p.title })}
-                        >
-                          <Icon name="more" />
-                        </button>
+                      {(canManageSources || p.followed) && (
+                        <Menu.Root>
+                          <Menu.Trigger
+                            className="podcast-card-menu-btn"
+                            onClick={(e) => e.stopPropagation()}
+                            title={t('podcasts.cardMenuTitle')}
+                            aria-label={t('podcasts.cardMenuAria', { title: p.title })}
+                          >
+                            <Icon name="more" />
+                          </Menu.Trigger>
+                          <Menu.Portal>
+                            <Menu.Positioner className="menu-positioner" align="end" sideOffset={4}>
+                              <Menu.Popup
+                                className="row-action-menu podcast-context-menu"
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={t('podcasts.cardMenuAria', { title: p.title })}
+                              >
+                                {p.followed && (
+                                  <Menu.Item
+                                    className="podcast-context-item"
+                                    onClick={() => setPersonalDownload(p)}
+                                  >
+                                    {t('podcasts.autoDownload')}
+                                  </Menu.Item>
+                                )}
+                                {canManageSources && (
+                                  <>
+                                    <Menu.Item
+                                      className="podcast-context-item"
+                                      onClick={() => handleOpenSettings(p)}
+                                    >
+                                      {t('podcasts.contextServerSettings')}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      className="podcast-context-item"
+                                      onClick={() => handleDownloadAll(p)}
+                                    >
+                                      {t('podcasts.contextDownloadAll')}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      className="podcast-context-item"
+                                      onClick={() => void handleRefreshPodcast(p.id)}
+                                    >
+                                      {t('podcasts.contextRefresh')}
+                                    </Menu.Item>
+                                  </>
+                                )}
+                                {p.followed && (
+                                  <Menu.Item
+                                    className="podcast-context-item danger"
+                                    disabled={followBusy === p.id}
+                                    onClick={() => void toggleFollow(p)}
+                                  >
+                                    {t('podcasts.unfollow')}
+                                  </Menu.Item>
+                                )}
+                              </Menu.Popup>
+                            </Menu.Positioner>
+                          </Menu.Portal>
+                        </Menu.Root>
                       )}
                     </div>
                     <p className="podcast-card-author">
                       {p.author || t('podcasts.unknownCreator')}
                     </p>
-                    {p.publisher && (
+                    {!publisherView && p.publisher && (
                       <button
                         type="button"
                         className="podcast-publisher-link"
@@ -1857,69 +2150,25 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           )}
                         </span>
                       </div>
-                      <div className="podcast-card-actions">
+                      {!p.followed && (
                         <button
                           type="button"
-                          className={`podcast-card-action${p.followed ? '' : ' primary'}`}
+                          className="podcast-card-action primary"
                           disabled={followBusy === p.id}
                           onClick={(event) => {
                             event.stopPropagation();
                             void toggleFollow(p);
                           }}
                         >
-                          {p.followed ? t('podcasts.unfollow') : t('podcasts.follow')}
+                          {t('podcasts.follow')}
                         </button>
-                        {p.followed && (
-                          <button
-                            type="button"
-                            className="podcast-card-action"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setPersonalDownload(p);
-                            }}
-                          >
-                            {t('podcasts.autoDownload')}
-                          </button>
-                        )}
-                      </div>
+                      )}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Floating Context Menu */}
-      {contextMenu && (
-        <div
-          ref={menuRef}
-          className="podcast-context-menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div
-            className="podcast-context-item"
-            onClick={() => handleOpenSettings(contextMenu.podcast)}
-          >
-            {t('podcasts.contextServerSettings')}
-          </div>
-          <div
-            className="podcast-context-item"
-            onClick={() => handleDownloadAll(contextMenu.podcast)}
-          >
-            {t('podcasts.contextDownloadAll')}
-          </div>
-          <div
-            className="podcast-context-item"
-            onClick={() => {
-              setContextMenu(null);
-              void handleRefreshPodcast(contextMenu.podcast.id);
-            }}
-          >
-            {t('podcasts.contextRefresh')}
-          </div>
         </div>
       )}
 
@@ -1961,7 +2210,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 />
                 <span>{t('podcasts.prefetchNext')}</span>
               </label>
-              <p className="podcast-settings-desc">{t('podcasts.cacheDesc')}</p>
+              <details className="storage-advanced">
+                <summary>{t('podcasts.cacheInfo')}</summary>
+                <p className="podcast-settings-desc">{t('podcasts.cacheDesc')}</p>
+              </details>
             </div>
             <div className="podcast-settings-section">
               <label className="podcast-settings-title">{t('podcasts.networkPolicy')}</label>
@@ -1988,9 +2240,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   </label>
                 ))}
               </div>
-              <p className="podcast-settings-desc">{t('podcasts.networkNote')}</p>
+              {playbackSettings.network_policy === 'wifi' && podcastNetwork() === 'unknown' && (
+                <p className="podcast-settings-desc" role="status">
+                  {t('podcasts.networkNote')}
+                </p>
+              )}
             </div>
-            <PodcastQueueDefaults />
             {playbackSettingsError && (
               <p className="podcast-settings-error" role="alert">
                 {playbackSettingsError}
@@ -2110,7 +2365,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 )}
               </section>
 
-              <p className="podcast-settings-desc">{t('podcasts.serverStorageNote')}</p>
+              <details className="storage-advanced">
+                <summary>{t('podcasts.serverStorageInfo')}</summary>
+                <p className="podcast-settings-desc">{t('podcasts.serverStorageNote')}</p>
+              </details>
 
               <details className="storage-advanced">
                 <summary>{t('podcasts.speedAndRetry')}</summary>
@@ -2208,15 +2466,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       )}
       {selectedEpisode && selectedPodcast && (
         <PodcastEpisodeDialog
+          key={selectedEpisode.id}
+          initialTranscript={showTranscript}
           episode={selectedEpisode}
           podcast={selectedPodcast}
-          date={
-            safeParseDate(selectedEpisode.pub_date)
-              ? new Intl.DateTimeFormat(document.documentElement.lang, {
-                  dateStyle: 'long',
-                }).format(safeParseDate(selectedEpisode.pub_date))
-              : ''
-          }
+          date={formatEpisodeDate(selectedEpisode.pub_date)}
           duration={formatDuration(selectedEpisode.duration_seconds)}
           onClose={() => setSelectedEpisode(null)}
           onPlay={() => {
@@ -2230,9 +2484,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           onSave={() => {
             void handleDownloadSingleEpisode(selectedEpisode);
           }}
-          onToggleFavorite={() => {
-            void toggleEpisodeFavorite(selectedEpisode);
-          }}
+          favorites={favorites}
         />
       )}
 
@@ -2243,11 +2495,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             setShowInbox(false);
             returnToStationList();
           }}
-          onQueueTrack={onQueueTrack}
-          onPlayTrack={onPlayTrack}
           onPlayQueue={onPlayQueue}
-          onPlayQueuedEpisode={onPlayQueuedEpisode}
-          onRemoveQueuedEpisode={onRemoveQueuedEpisode}
         />
       )}
       {cleanupState && (

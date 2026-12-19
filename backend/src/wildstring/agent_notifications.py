@@ -3,7 +3,7 @@
 import json
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -222,10 +222,18 @@ class Notifications:
                         raise ValueError
                 except (ValueError, TypeError):
                     raise HTTPException(410, "notification_cursor_expired") from None
+            user_row = connection.execute(
+                "SELECT profile, language FROM users WHERE id=?", (actor.user_id,)
+            ).fetchone()
+            user_profile = user_row["profile"] if user_row else ""
+            is_en = bool(user_row and user_row["language"] == "en")
             visible = """n.user_id=?
-                AND COALESCE((SELECT CASE
-                    WHEN d.kind='book_rule' AND (SELECT profile FROM users WHERE id=n.user_id) NOT IN ('owner','librarian') THEN 0
-                    WHEN d.kind IN ('book_curation','book_curation_batch','book_rule') THEN
+                AND (e.draft_id IS NULL OR (d.id IS NOT NULL AND CASE
+                    WHEN d.kind='podcast_transcript_review' THEN ?
+                    WHEN d.kind='book_transcript_review' AND ?=0 THEN 0
+                    WHEN d.kind='lyrics_revision' AND ?=0 THEN 0
+                    WHEN d.kind='book_rule' AND ? NOT IN ('owner','librarian') THEN 0
+                    WHEN d.kind IN ('book_transcript_review','book_curation','book_curation_batch','book_rule') THEN
                         COALESCE(json_array_length(CASE WHEN d.library_id IS NULL
                             THEN json_extract(d.before_values,'$.library_ids')
                             ELSE json_array(d.library_id) END), 0) > 0
@@ -243,44 +251,42 @@ class Notifications:
                     )
                     WHEN d.kind='playlist' AND d.library_id IS NULL THEN 1
                     ELSE library_visible(d.library_id)
-                END FROM agent_drafts d WHERE d.id=e.draft_id),1)
+                END))
                 AND COALESCE((SELECT library_visible(t.library_id) FROM agent_tasks t WHERE t.id=e.task_id),
-                    (SELECT library_visible(j.library_id) FROM admin_jobs j WHERE j.id=e.task_id),1)"""
+                    (SELECT library_visible(j.library_id) FROM admin_jobs j WHERE j.id=e.task_id),e.task_id IS NULL)"""
             base = (
-                " FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id WHERE "
-                + visible
+                " FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id "
+                "LEFT JOIN agent_drafts d ON d.id=e.draft_id WHERE " + visible
             )
             columns = (
                 "n.*,e.kind AS event_type,e.title,e.summary,e.severity,e.task_id,e.draft_id,e.trace_id,e.counts,e.actions,"
-                "(SELECT status FROM agent_drafts WHERE id=e.draft_id) AS draft_status,"
-                "(SELECT version FROM agent_drafts WHERE id=e.draft_id) AS draft_version,"
-                "(SELECT kind FROM agent_drafts WHERE id=e.draft_id) AS draft_kind,"
-                "(SELECT CASE WHEN status='applied' AND revert_values IS NOT NULL THEN 1 ELSE 0 END FROM agent_drafts WHERE id=e.draft_id) AS draft_revertible"
+                "d.status AS draft_status,d.version AS draft_version,d.kind AS draft_kind,"
+                "CASE WHEN d.status='applied' AND d.revert_values IS NOT NULL THEN 1 ELSE 0 END AS draft_revertible"
             )
             query = "SELECT " + columns + base  # nosec B608
+            filter_params = (
+                actor.user_id,
+                int("library:manage" in actor.scopes),
+                int("books:review" in actor.scopes),
+                int("lyrics:review" in actor.scopes),
+                user_profile,
+                actor.profile,
+            )
             if cursor is not None:
                 query += " AND n.changed_seq>? ORDER BY n.changed_seq,n.id LIMIT ?"
-                rows = connection.execute(
-                    query, (actor.user_id, actor.profile, seq, limit)
-                ).fetchall()
+                rows = connection.execute(query, (*filter_params, seq, limit)).fetchall()
                 end = rows[-1]["changed_seq"] if len(rows) == limit else watermark
             else:
                 rows = connection.execute(
                     query + " ORDER BY n.created_at DESC,n.id DESC LIMIT ? OFFSET ?",
-                    (actor.user_id, actor.profile, limit, offset),
+                    (*filter_params, limit, offset),
                 ).fetchall()
                 end = watermark
-            total = connection.execute(
-                "SELECT count(*)" + base, (actor.user_id, actor.profile)
-            ).fetchone()[0]
+            total = connection.execute("SELECT count(*)" + base, filter_params).fetchone()[0]
             unread = connection.execute(
                 "SELECT count(*)" + base + " AND n.read_at IS NULL",
-                (actor.user_id, actor.profile),
+                filter_params,
             ).fetchone()[0]
-            lang_row = connection.execute(
-                "SELECT language FROM users WHERE id=?", (actor.user_id,)
-            ).fetchone()
-            is_en = bool(lang_row and lang_row[0] == "en")
         items = []
         for row in rows:
             item = {
@@ -740,33 +746,6 @@ class Notifications:
             return False
         local = datetime.now(ZoneInfo(preferences.get("timezone", "UTC"))).strftime("%H:%M")
         return start <= local < end if start < end else local >= start or local < end
-
-    def cleanup_notifications(self):
-        cutoff = (datetime.now(UTC) - timedelta(days=30)).isoformat()
-        with self.database.connect(write=True) as connection:
-            # Pending proposals and unresolved failure notifications are retained.
-            rows = connection.execute(
-                "SELECT n.id,n.user_id FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id LEFT JOIN agent_drafts d ON d.id=e.draft_id LEFT JOIN agent_tasks t ON t.id=e.task_id WHERE n.created_at<? AND (d.id IS NULL OR d.status IN ('applied','rejected','reverted')) AND (e.severity='info' OR t.status IN ('succeeded','cancelled'))",
-                (cutoff,),
-            ).fetchall()
-            connection.executemany(
-                "DELETE FROM agent_notifications WHERE id=?", [(row["id"],) for row in rows]
-            )
-            for row in rows:
-                connection.execute(
-                    "DELETE FROM agent_notification_changes WHERE notification_id=?", (row["id"],)
-                )
-            for user_id in {row["user_id"] for row in rows}:
-                # A retention boundary advances the cursor even when the inbox is now empty.
-                # Every older client must reload, so locally cached expired items disappear.
-                boundary = connection.execute(
-                    "INSERT INTO agent_notification_changes(notification_id,user_id) VALUES (?,?)",
-                    ("retention-" + uuid4().hex, user_id),
-                ).lastrowid
-                connection.execute(
-                    "INSERT INTO agent_inbox_state(user_id,expired_through) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET expired_through=excluded.expired_through",
-                    (user_id, boundary),
-                )
 
 
 class TelegramFailure(Exception):

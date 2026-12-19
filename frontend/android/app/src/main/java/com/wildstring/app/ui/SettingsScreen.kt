@@ -67,7 +67,6 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     val sidebarScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
-    val feedback = LocalTactileFeedback.current
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.about_hash_copied)
@@ -81,6 +80,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     var diagnostics by remember(settingsOwner) { mutableStateOf(false) }
     var crashReports by remember(settingsOwner) { mutableStateOf(false) }
     var downloadTasks by remember(settingsOwner) { mutableStateOf(false) }
+    var castNodesOpen by remember(settingsOwner) { mutableStateOf(false) }
     var feature by remember(settingsOwner) { mutableStateOf<String?>(null) }
     var podcastPlayback by remember(settingsOwner) { mutableStateOf<com.wildstring.app.data.PodcastPlaybackSettings?>(null) }
     var savingPodcastPlayback by remember(settingsOwner) { mutableStateOf(false) }
@@ -152,12 +152,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                     SettingsGroup("Last.fm") { LastfmSettings(vm) }
                     if (state.account?.isOwner == true) SettingsGroup(stringResource(R.string.settings_group_server_admin)) {
-                        Text(
-                            stringResource(R.string.settings_server_admin_hint),
-                            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        WebManagement(vm, compact = true)
                     }
                 }
                 SettingsSection.Playback -> {
@@ -183,13 +178,28 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         })
                         SettingsAction(stringResource(R.string.settings_music_handoff), Icons.Default.Devices, subtitle = syncSubtitle) { feature = "devices" }
                     }
+                    SettingsGroup(stringResource(R.string.cast_settings_group)) {
+                        val castState by vm.cast.state.collectAsStateWithLifecycle()
+                        val onlineCount = castState.nodes.count { it.online }
+                        val castSubtitle = when {
+                            onlineCount > 0 -> stringResource(R.string.cast_settings_summary_online, onlineCount)
+                            castState.nodes.isNotEmpty() -> stringResource(R.string.cast_settings_summary_offline, castState.nodes.size)
+                            else -> stringResource(R.string.cast_settings_summary_empty)
+                        }
+                        SettingsAction(
+                            title = stringResource(R.string.cast_settings_heading),
+                            icon = Icons.Default.Cast,
+                            subtitle = castSubtitle,
+                            tag = "cast-nodes",
+                        ) { castNodesOpen = true }
+                    }
                 }
                 SettingsSection.Podcast -> {
                     SettingsGroup(stringResource(R.string.settings_podcast_resume)) {
                         val podcastMode by vm.podcastProgress.mode.collectAsStateWithLifecycle()
                         SettingsChoice(stringResource(R.string.settings_podcast_resume), stringResource(when(podcastMode) { "auto" -> R.string.podcast_resume_auto_value; "restart" -> R.string.podcast_resume_restart_value; else -> R.string.podcast_resume_ask_value }), Icons.Default.Podcasts,
                             listOf("ask" to stringResource(R.string.podcast_resume_ask), "auto" to stringResource(R.string.podcast_resume_auto), "restart" to stringResource(R.string.podcast_resume_restart)), podcastMode,
-                            stringResource(R.string.podcast_resume_hint), vm.podcastProgress::mode)
+                            change = vm.podcastProgress::mode)
                     }
                     SettingsGroup(stringResource(R.string.podcast_continue_group)) {
                         val cloud by vm.podcastCloud.collectAsStateWithLifecycle()
@@ -279,14 +289,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         SettingsChoice(stringResource(R.string.settings_orientation), stringResource(when (preferences.orientation) { "portrait" -> R.string.orientation_portrait; "sensor" -> R.string.orientation_sensor; else -> R.string.orientation_auto }), Icons.Default.ScreenRotation,
                             listOf("auto" to stringResource(R.string.orientation_auto_option), "portrait" to stringResource(R.string.orientation_portrait), "sensor" to stringResource(R.string.orientation_sensor_option)), preferences.orientation,
                             stringResource(R.string.settings_orientation_hint), change = vm.settings::orientation)
-                        ListItem(headlineContent = { Text(stringResource(R.string.settings_haptics)) }, supportingContent = { Text(stringResource(R.string.settings_haptics_hint)) },
-                            leadingContent = { Icon(Icons.Default.Vibration, null) },
-                            trailingContent = { Switch(preferences.haptics, { enabled -> vm.settings.haptics(enabled); if (enabled) feedback(TactileKind.Tap) }) },
-                            modifier = Modifier.clickable {
-                                val enabled = !preferences.haptics
-                                vm.settings.haptics(enabled)
-                                if (enabled) feedback(TactileKind.Tap)
-                            })
+                        HapticSettings(preferences.haptics, vm.settings::haptics)
                     }
                 }
                 SettingsSection.Storage -> {
@@ -308,10 +311,12 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 }
                 SettingsSection.Assistant -> {
                     SettingsGroup(stringResource(R.string.settings_group_assistant)) {
+                        val unread = if (inbox.owner == vm.repository.session.cacheScope() && inbox.unread > 0)
+                            stringResource(R.string.settings_unread, inbox.unread) else null
                         SettingsAction(stringResource(R.string.notifications), Icons.Default.Notifications,
-                            tag = "inbox") { feature = "notifications" }
-                        Text(if (inbox.owner == vm.repository.session.cacheScope() && inbox.unread > 0) stringResource(R.string.settings_unread, inbox.unread) else stringResource(R.string.settings_assistant_hint),
-                            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            subtitle = unread, tag = "inbox") { feature = "notifications" }
+                        SettingsAction(stringResource(R.string.model_connections), Icons.Default.AutoAwesome,
+                            tag = "models") { feature = "connections" }
                         SettingsAction(stringResource(R.string.settings_research), Icons.Default.TravelExplore) { feature = "research" }
                         SettingsAction(stringResource(R.string.settings_notifications), Icons.Default.Notifications) { feature = "channels" }
                     }
@@ -354,7 +359,12 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     if (diagnostics) PlaybackDiagnosticsDialog(vm) { diagnostics = false }
     if (crashReports) CrashReportsDialog { crashReports = false }
     if (downloadTasks) PodcastDownloadQueueDialog(vm = vm, onDismiss = { downloadTasks = false })
-    feature?.let { route -> FeatureDialog(vm, route) { feature = null } }
+    if (castNodesOpen) CastNodesDialog(vm) { castNodesOpen = false }
+    feature?.let { route ->
+        FeatureDialog(vm, route, onOpenAction = { target, _ ->
+            if (target == "library") { back(); vm.navigate("library") }
+        }) { feature = null }
+    }
     if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text(stringResource(R.string.logout_title)) }, text = { Text(stringResource(R.string.logout_message)) }, confirmButton = { TextButton({ logout = false; back(); vm.logout() }, destructive = true) { Text(stringResource(R.string.logout)) } }, dismissButton = { TextButton({ logout = false }) { Text(stringResource(R.string.cancel)) } })
     if (profile) ProfileDialog(vm) { profile = false }
     if (password) PasswordDialog(vm) { password = false }
@@ -562,4 +572,46 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     "vinyl" -> R.string.style_vinyl
     "cassette" -> R.string.style_cassette
     else -> R.string.style_cover
+}
+
+@Composable
+internal fun HapticSettings(enabled: Boolean, change: (Boolean) -> Unit) {
+    val feedback = LocalTactileFeedback.current
+    var preview by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.settings_haptics)) },
+        supportingContent = { Text(stringResource(R.string.settings_haptics_hint)) },
+        leadingContent = { Icon(Icons.Default.Vibration, null) },
+        trailingContent = { Switch(enabled, null) },
+        modifier = Modifier.testTag("haptics-toggle").toggleable(value = enabled, role = Role.Switch) {
+            change(it)
+            if (it) feedback(TactileKind.ToggleOn) else preview = false
+        },
+    )
+    if (enabled) {
+        TextButton(onClick = { preview = true }, modifier = Modifier.padding(start = 44.dp).testTag("haptics-preview")) {
+            Text(stringResource(R.string.haptics_preview))
+        }
+    }
+    if (enabled && preview) {
+        AlertDialog(
+            onDismissRequest = { preview = false },
+            title = { Text(stringResource(R.string.haptics_preview)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.haptics_preview_hint), style = MaterialTheme.typography.bodyMedium)
+                    listOf(
+                        R.string.haptics_tap to TactileKind.Tap,
+                        R.string.haptics_select to TactileKind.Select,
+                        R.string.haptics_confirm to TactileKind.Confirm,
+                    ).forEach { (label, kind) ->
+                        TextButton(onClick = { feedback(kind) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text(stringResource(label))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { preview = false }) { Text(stringResource(R.string.done)) } },
+        )
+    }
 }

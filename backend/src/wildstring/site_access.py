@@ -9,7 +9,8 @@ from urllib.parse import urlsplit
 import anyio
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from starlette.responses import JSONResponse
+
+from wildstring.server_settings import SERVER_ROW, connection_policy_applies, reject_connection
 
 
 def normalize_host(value: str) -> str:
@@ -49,18 +50,31 @@ class AccessUpdate(BaseModel):
         return self
 
 
+ACCESS_ROW = "SELECT * FROM site_access WHERE id=1"
+
+
 class SiteAccess:
     def __init__(self, database):
         self.database = database
 
     def read(self):
+        return self.read_middleware()[0]
+
+    def read_middleware(self, include_policy=False):
+        server_row = None
         with self.database.connect(scoped=False) as connection:
-            row = connection.execute("SELECT * FROM site_access WHERE id=1").fetchone()
+            row = connection.setting(ACCESS_ROW)
+            if include_policy:
+                try:
+                    server_row = connection.setting(SERVER_ROW)
+                except sqlite3.Error as error:
+                    # Host enforcement still takes precedence over a policy read error.
+                    server_row = error
         return {
             "enabled": bool(row["enabled"]),
             "hosts": json.loads(row["hosts"]),
             "version": row["version"],
-        }
+        }, server_row
 
     def router(self, auth):
         router = APIRouter(
@@ -91,7 +105,9 @@ class HostAllowlist:
 
     async def __call__(self, scope, receive, send):
         # Health probes expose no account/library data and remain available after a lockout.
-        if scope["type"] != "http" or scope["path"] in {"/health", "/health/ready"}:
+        if scope["type"] not in {"http", "websocket"} or (
+            scope["type"] == "http" and scope["path"] in {"/health", "/health/ready"}
+        ):
             await self.app(scope, receive, send)
             return
         path = scope["path"]
@@ -100,11 +116,14 @@ class HostAllowlist:
         private_headers = {"Cache-Control": "no-store"} if is_no_store else None
 
         try:
-            settings = await anyio.to_thread.run_sync(self.access.read)
+            with_policy = connection_policy_applies(path)
+            settings, server_row = await anyio.to_thread.run_sync(
+                self.access.read_middleware, with_policy
+            )
         except (sqlite3.Error, OSError):
-            await JSONResponse(
-                {"detail": "access_settings_unavailable"}, status_code=503, headers=private_headers
-            )(scope, receive, send)
+            await reject_connection(
+                scope, receive, send, "access_settings_unavailable", 503, private_headers
+            )
             return
         if settings["enabled"]:
             values = [value for name, value in scope["headers"] if name.lower() == b"host"]
@@ -141,9 +160,9 @@ class HostAllowlist:
                 except (ValueError, UnicodeError):
                     allowed = False
             if not allowed:
-                await JSONResponse(
-                    {"detail": "host_not_allowed"}, status_code=400, headers=private_headers
-                )(scope, receive, send)
+                await reject_connection(
+                    scope, receive, send, "host_not_allowed", 400, private_headers
+                )
                 return
 
         async def private_send(message):
@@ -164,4 +183,6 @@ class HostAllowlist:
                 ] + [(b"cache-control", cache_control)]
             await send(message)
 
+        if with_policy:
+            scope["server_settings_row"] = server_row
         await self.app(scope, receive, private_send)

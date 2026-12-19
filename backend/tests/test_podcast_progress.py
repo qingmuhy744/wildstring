@@ -502,3 +502,95 @@ def test_episode_views_expose_current_account_last_listened_time(episode_client)
     episode_detail = client.get(f"/api/v1/podcasts/episodes/{episode}")
     assert episode_detail.status_code == 200
     assert episode_detail.json()["last_listened_at"] == saved["updated_at"]
+
+
+def test_long_form_pause_follows_accepted_bookmark_only(episode_client, monkeypatch):
+    client, episode, _ = episode_client
+    clock = ["2026-12-15T08:00:00+00:00"]
+    monkeypatch.setattr("wildstring.playback_state.now", lambda: clock[0])
+
+    def save(sequence, event, source="queue"):
+        headers = HEADERS | ({"X-Wildstring-Handoff": source} if source else {})
+        response = client.put(
+            f"/api/v1/podcasts/episodes/{episode}/progress",
+            headers=headers,
+            json={
+                "session_id": "handoff-session-a",
+                "device_id": "A",
+                "base_version": 0,
+                "sequence": sequence,
+                "position_seconds": sequence * 10,
+                "duration_seconds": 3600,
+                "event": event,
+            },
+        )
+        assert response.status_code == 200
+        return client.get("/api/v1/playback/state").json().get("long_form")
+
+    changes = []
+    monkeypatch.setattr(
+        client.app.state.cast_hub.events, "publish", lambda *args: changes.append(args)
+    )
+    assert not save(1, "seek")
+    assert not changes
+    first = save(2, "pause")
+    assert save(2, "pause") == first
+    assert len(changes) == 1
+    owner, event, data = changes[0]
+    assert owner == client.get("/api/v1/auth/status").json()["user"]["id"]
+    assert event == "playback.changed" and data == {"kind": "podcast", "version": 2}
+    assert first["title"] == "Test podcast" and first["subtitle"] == "One episode"
+    assert first["source"] == "queue" and first["content_id"] == episode
+    clock[0] = "2026-12-15T08:23:00+00:00"
+    moved = save(3, "seek")
+    assert moved["position_ms"] == 30000 and moved["version"] == 3
+    assert save(4, "pause")["paused_at"] == first["paused_at"]
+    clock[0] = "2026-12-15T08:31:00+00:00"
+    assert not save(5, "pause")
+    assert not save(6, "play")
+    assert changes[-1][2] == {"kind": "podcast", "version": 6}
+    assert save(7, "pause", "show")["source"] == "show"
+    assert not save(8, "play")
+    assert not save(9, "pause", "off")
+    assert save(10, "pause")
+    assert not save(11, "pause", None)
+
+
+def test_unavailable_music_queue_does_not_hide_recent_podcast(
+    settings, episode_client, monkeypatch
+):
+    from test_mobile_experience import BASE, seed, snapshot, tracks
+
+    clock = ["2026-12-15T08:00:00+00:00"]
+    monkeypatch.setattr("wildstring.playback_state.now", lambda: clock[0])
+    client, episode, _ = episode_client
+    seed(settings, 1)
+    client.put(
+        f"{BASE}/podcasts/episodes/{episode}/progress",
+        headers=HEADERS | {"X-Wildstring-Handoff": "show"},
+        json={
+            "session_id": "handoff-podcast-01",
+            "device_id": "phone",
+            "base_version": 0,
+            "sequence": 1,
+            "position_seconds": 210,
+            "duration_seconds": 3600,
+            "event": "pause",
+        },
+    ).raise_for_status()
+    path = BASE + "/playback/state"
+    original = client.get(path).json()["long_form"]
+    clock[0] = "2026-12-15T08:01:00+00:00"
+    items = tracks(client)
+    client.put(
+        path, headers=HEADERS, json=snapshot(items, playback_state="paused")
+    ).raise_for_status()
+    music = client.get(path).json()
+    assert music["handoff_eligible"] and "long_form" not in music
+    with Database(settings.data_dir).connect(write=True) as connection:
+        connection.execute("UPDATE tracks SET status='missing' WHERE id=?", (items[0]["id"],))
+    restored = client.get(path).json()
+    assert not restored["handoff_eligible"] and not restored["track_ids"]
+    assert restored["long_form"] == original
+    clock[0] = "2026-12-15T08:31:00+00:00"
+    assert "long_form" not in client.get(path).json()

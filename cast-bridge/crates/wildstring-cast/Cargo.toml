@@ -1,0 +1,28 @@
+[package]
+name = "wildstring-cast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight LAN cast edge bridge for WildString"
+
+[dependencies]
+cast-airplay2 = { path = "../cast-airplay2" }
+cast-core = { path = "../cast-core" }
+cast-dlna = { path = "../cast-dlna" }
+bytes.workspace = true
+clap.workspace = true
+if-addrs.workspace = true
+mdns-sd.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

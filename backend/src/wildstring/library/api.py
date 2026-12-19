@@ -1,5 +1,6 @@
 """Read-only APIs backed by actual scanned files."""
 
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -51,6 +52,8 @@ class Track(BaseModel):
     release_date: str | None = None
     original_date: str | None = None
     external_ids: dict = Field(default_factory=dict)
+    label: str = ""
+    catalog_number: str = ""
     description: str = ""
     tags: list[str] = Field(default_factory=list)
 
@@ -80,6 +83,14 @@ class Album(BaseModel):
     cover_track_id: str
     added_at: str | None = None
     release_date: str | None = None
+    label: str = ""
+    genres: list[str] = []
+    tags: list[str] = []
+
+
+class AlbumDetail(Album):
+    description: str = ""
+    metadata_version: int = 0
 
 
 class AlbumPage(BaseModel):
@@ -159,11 +170,11 @@ class ScanReport(BaseModel):
 
 def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> APIRouter:
     router = APIRouter(
-        prefix="/api/v1", tags=["library"], dependencies=[Depends(auth.require_session)]
+        prefix="/api/v1", tags=["library"], dependencies=[Depends(auth.require_session_async)]
     )
     assets = TrackAssets(repository)
 
-    def scoped(user: Annotated[dict, Depends(auth.require_session)]):
+    async def scoped(user: Annotated[dict, Depends(auth.require_session_async)]):
         return repository.for_user(user["id"])
 
     def require_artist(artist_id: str, include_unavailable: bool = False) -> dict:
@@ -181,6 +192,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         role: Literal["artist", "album_artist", "vocalist", "lyricist", "composer", "arranger"]
         | None = None,
         include_unavailable: bool = False,
+        tag: Annotated[str | None, Query(max_length=128)] = None,
+        genre: Annotated[str | None, Query(max_length=128)] = None,
+        label: Annotated[str | None, Query(max_length=256)] = None,
     ):
         # Album members keep disc/track order, so letter offsets would be misleading.
         if album_id is not None or (kind == "artists" and artist_id is not None):
@@ -188,20 +202,28 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         if artist_id is not None:
             require_artist(artist_id, include_unavailable=include_unavailable)
         return repository.browse_index(
-            kind, q, artist_id=artist_id, role=role, include_unavailable=include_unavailable
+            kind,
+            q,
+            artist_id=artist_id,
+            role=role,
+            include_unavailable=include_unavailable,
+            tag=(tag or "").strip() or None,
+            genre=(genre or "").strip() or None,
+            label=(label or "").strip() or None,
         )
 
     @router.get("/artists", response_model=ArtistPage)
     def artists(
-        q: Annotated[str, Query(max_length=256)] = "",
+        q: Annotated[str, Query(max_length=1024)] = "",
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
         role: Literal["artist", "album_artist", "vocalist", "lyricist", "composer", "arranger"]
         | None = None,
         include_unavailable: bool = False,
+        exact: bool = False,
     ):
         return repository.artists(
-            q, limit, offset, role=role, include_unavailable=include_unavailable
+            q, limit, offset, role=role, include_unavailable=include_unavailable, exact=exact
         )
 
     @router.get("/artists/{artist_id}", response_model=Artist)
@@ -221,6 +243,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         role: Literal["artist", "album_artist", "vocalist", "lyricist", "composer", "arranger"]
         | None = None,
         include_unavailable: bool = False,
+        tag: Annotated[str | None, Query(max_length=128)] = None,
+        genre: Annotated[str | None, Query(max_length=128)] = None,
+        label: Annotated[str | None, Query(max_length=256)] = None,
     ):
         require_artist(artist_id, include_unavailable=include_unavailable)
         return current.tracks(
@@ -233,6 +258,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             sort=sort,
             order=order,
             include_unavailable=include_unavailable,
+            tag=(tag or "").strip() or None,
+            genre=(genre or "").strip() or None,
+            label=(label or "").strip() or None,
         )
 
     @router.get("/artists/{artist_id}/albums", response_model=AlbumPage)
@@ -268,14 +296,16 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
 
     @router.get("/tracks/{track_id}/cover")
     def cover(track_id: str, request: Request, size: Annotated[int, Query(ge=64, le=768)] = 320):
-        result = assets.cover(track_id, size)
+        result = assets.cover_file(
+            track_id, size, record=getattr(request.state, "track_source", None)
+        )
         if result is None:
             raise HTTPException(404, "cover_not_found")
-        data, source = result
         return private_image_response(
             request,
-            data,
-            extra_headers={"X-Wildstring-Cover-Source": source},
+            result.path.read_bytes,
+            etag=result.etag,
+            extra_headers={"X-Wildstring-Cover-Source": result.source},
         )
 
     @router.get(
@@ -298,7 +328,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             q, limit, offset, sort=sort, order=order, include_unavailable=include_unavailable
         )
 
-    @router.get("/albums/{album_id}", response_model=Album)
+    @router.get("/albums/{album_id}", response_model=AlbumDetail)
     def album(album_id: str, include_unavailable: bool = False):
         result = repository.album(album_id, include_unavailable=include_unavailable)
         if result is None:
@@ -338,7 +368,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         if format is not None or bitrate_kbps is not None or start_ms:
             plan = transcoding.plan(track_id, format, bitrate_kbps, start_ms)
             return transcoding.response(plan, request)
-        source = repository.source(track_id)
+        source = getattr(request.state, "track_source", None) or repository.source(track_id)
         if source is None:
             raise HTTPException(404, "track_not_found")
         if source["status"] != "available":
@@ -347,7 +377,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             return request.app.state.remote_storage.response(
                 "track", track_id, source["format"], request, library_id=source["library_id"]
             )
-        return AudioResponse(repository.root, source, request)
+        return AudioResponse(Path(source["library_root"]), source, request).with_small_range()
 
     @router.get("/tracks/{track_id}/playback")
     def playback(
@@ -369,6 +399,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         sort: TrackSort = "title",
         order: SortOrder | None = None,
         include_unavailable: bool = False,
+        tag: Annotated[str | None, Query(max_length=128)] = None,
+        genre: Annotated[str | None, Query(max_length=128)] = None,
+        label: Annotated[str | None, Query(max_length=256)] = None,
     ):
         return current.tracks(
             q,
@@ -378,6 +411,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             sort=sort,
             order=order,
             include_unavailable=include_unavailable,
+            tag=(tag or "").strip() or None,
+            genre=(genre or "").strip() or None,
+            label=(label or "").strip() or None,
         )
 
     @router.get("/tracks/{track_id}", response_model=Track)
@@ -391,7 +427,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
     def track_file_info(
         track_id: str,
         current: Annotated[LibraryRepository, Depends(scoped)],
-        user: Annotated[dict, Depends(auth.require_session)],
+        user: Annotated[dict, Depends(auth.require_session_async)],
     ):
         from wildstring.library.file_reorganizer import get_track_file_info
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { Icon } from './icons';
 import './import-folder-dialog.css';
 
@@ -81,8 +82,8 @@ export function ImportFolderDialog({
     },
     [t, file?.libraryId],
   );
+  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
-    dialog.current?.showModal();
     void load(initial.source_id, initial.path);
     return () => request.current?.abort();
   }, [initial.source_id, initial.path, load]);

@@ -1,20 +1,29 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import {
+  NotesTimeline,
+  PodcastTranscript,
+  useEpisodeTranscript,
+  type Segment,
+} from './podcast-transcript';
+import type { CastController } from './cast';
+import { restrictedRange, VolumeRange } from './cast-output';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
 import { Cover } from './cover';
 import { usePlaybackPosition } from './playback-state';
+import { useSeekPreview } from './seek-preview';
 import { PlaybackGlyph } from './playback-glyph';
 import i18n from './i18n';
 import { readAudioPeak } from './playback-gain';
 import { PodcastSkipButton, type Player } from './player';
 import { maybePlayRadioClick } from './radio-click';
 import type { PodcastOrder } from './podcast-continuation';
-import { renderPodcastDescription } from './podcast-description';
-
+import { renderPodcastDescription, useEpisodeDescription } from './podcast-description';
+import { episodeId as rawEpisodeId } from './podcast-progress';
 function date(value?: string | null) {
   const parsed = Date.parse(value || '');
   return Number.isFinite(parsed)
-    ? new Intl.DateTimeFormat(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    ? new Intl.DateTimeFormat(i18n.language, {
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -24,26 +33,46 @@ function date(value?: string | null) {
 
 function Radio({
   player,
+  cast,
   active,
+  duration,
   onPreview,
 }: {
   player: Player;
+  cast?: CastController;
   active: boolean;
+  duration: number;
   onPreview: () => void;
 }) {
   const { t } = useTranslation();
-  const track = player.current!;
-  const live = player.playing && !player.buffering && !player.error;
-  const position = usePlaybackPosition(player.position, active);
-  const progress = player.duration > 0 ? position / player.duration : 0;
+  const track = cast?.activeTrack ?? player.current!;
+  const buffering = cast ? cast.activeState?.state === 'buffering' : player.buffering;
+  const live = cast ? cast.playing : player.playing && !buffering && !player.error;
+  const wantsPlayback = cast ? live || buffering : player.wantsPlayback;
+  const unknownVolume = !!cast && cast.activeState?.volume == null;
+  const volume = cast
+    ? (cast.activeState?.volume ?? (cast.activeDevice?.capabilities.can_set_volume ? 25 : 0)) / 100
+    : player.volume;
+  const { position, input } = useSeekPreview(
+    usePlaybackPosition(cast?.position ?? player.position, active),
+    `${cast?.activeTargetId}:${track.id}`,
+    (seconds) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds)),
+  );
+  const progress = duration > 0 ? position / duration : 0;
+  const restrictedSeek = !!cast && !cast.activeDevice?.capabilities.can_seek;
+  const restrictedVolume = !!cast && !cast.activeDevice?.capabilities.can_set_volume;
   const vu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = vu.current;
     if (!element) return;
     const set = (level: number, peak: number, clipped = false) => {
-      element.style.setProperty('--level-current', level.toFixed(3));
-      element.style.setProperty('--level-peak', peak.toFixed(3));
-      element.dataset.clipped = String(clipped);
+      const current = level.toFixed(3);
+      const held = peak.toFixed(3);
+      if (element.style.getPropertyValue('--level-current') !== current)
+        element.style.setProperty('--level-current', current);
+      if (element.style.getPropertyValue('--level-peak') !== held)
+        element.style.setProperty('--level-peak', held);
+      if (element.dataset.clipped !== String(clipped)) element.dataset.clipped = String(clipped);
     };
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let frame = 0,
@@ -83,16 +112,19 @@ function Radio({
       holdUntil = 0;
       clippedUntil = 0;
       set(0, 0);
-      if (live && !motion.matches) frame = requestAnimationFrame(tick);
+      if (active && live && !cast && !document.hidden && !motion.matches)
+        frame = requestAnimationFrame(tick);
     };
+    document.addEventListener('visibilitychange', update);
     motion.addEventListener('change', update);
     update();
     return () => {
+      document.removeEventListener('visibilitychange', update);
       motion.removeEventListener('change', update);
       cancelAnimationFrame(frame);
       set(0, 0);
     };
-  }, [live]);
+  }, [live, active, !!cast]);
   return (
     <section
       className="retro-radio"
@@ -101,7 +133,7 @@ function Radio({
       style={
         {
           '--tuning': `${Math.min(100, Math.max(0, progress * 100))}%`,
-          '--volume-angle': `${-130 + player.volume * 260}deg`,
+          '--volume-angle': `${-130 + volume * 260}deg`,
         } as CSSProperties
       }
     >
@@ -124,7 +156,7 @@ function Radio({
           <span className="retro-screen-copy">
             <span className="retro-on-air">
               <i aria-hidden="true" />
-              {player.buffering
+              {buffering
                 ? t('podcastStage.tuning')
                 : live
                   ? t('podcastStage.onAir')
@@ -133,7 +165,7 @@ function Radio({
             <strong>{track.album || t('podcastStage.podcastShowDefault')}</strong>
             <span className="retro-time">
               {time(position)}
-              <small> / {time(player.duration)}</small>
+              <small> / {time(duration)}</small>
             </span>
           </span>
         </button>
@@ -142,7 +174,10 @@ function Radio({
       <div className="retro-tuner">
         <div className="retro-tuner-label" aria-hidden="true">
           <span>
-            FM <small className="retro-tuner-hint">{t('podcastStage.dragToSeek')}</small>
+            FM{' '}
+            {!restrictedSeek && (
+              <small className="retro-tuner-hint">{t('podcastStage.dragToSeek')}</small>
+            )}
           </span>
           <span>88</span>
           <span>92</span>
@@ -153,39 +188,54 @@ function Radio({
             108 <small>MHz</small>
           </span>
         </div>
-        <div className="retro-tuner-track" title={t('podcastStage.dragTrackToSeek')}>
+        <div
+          className="retro-tuner-track"
+          title={restrictedSeek ? undefined : t('podcastStage.dragTrackToSeek')}
+        >
           <i />
           <input
             type="range"
             aria-label={t('podcastStage.radioTunerAria')}
             min="0"
-            max={player.duration || 1}
+            max={duration || 1}
             step="1"
-            disabled={!player.duration}
-            value={Math.min(position, player.duration || 0)}
-            aria-valuetext={`${time(position)} / ${time(player.duration)}`}
-            onChange={(event) => player.seek(Number(event.target.value))}
+            disabled={!duration && !restrictedSeek}
+            {...input}
+            {...restrictedRange(restrictedSeek && t('cast.noSeek'))}
+            value={Math.min(position, duration || 0)}
+            aria-valuetext={`${time(position)} / ${time(duration)}`}
           />
         </div>
       </div>
       <div className="retro-deck">
         <div className="retro-keys">
-          <PodcastSkipButton player={player} seconds={15} direction="backward" variant="retro" />
+          <PodcastSkipButton
+            cast={cast}
+            player={player}
+            seconds={15}
+            direction="backward"
+            variant="retro"
+          />
           <button
             className="retro-power"
             onClick={() => {
               maybePlayRadioClick();
-              player.toggle();
+              if (cast) void cast.toggleRemote();
+              else player.toggle();
             }}
-            aria-label={
-              player.wantsPlayback ? t('podcastStage.radioPause') : t('podcastStage.radioPlay')
-            }
-            aria-pressed={player.wantsPlayback}
-            aria-busy={player.buffering}
+            aria-label={wantsPlayback ? t('podcastStage.radioPause') : t('podcastStage.radioPlay')}
+            aria-pressed={wantsPlayback}
+            aria-busy={buffering}
           >
-            <PlaybackGlyph playing={player.wantsPlayback} buffering={player.buffering} />
+            <PlaybackGlyph playing={wantsPlayback} buffering={buffering} />
           </button>
-          <PodcastSkipButton player={player} seconds={30} direction="forward" variant="retro" />
+          <PodcastSkipButton
+            cast={cast}
+            player={player}
+            seconds={30}
+            direction="forward"
+            variant="retro"
+          />
         </div>
         <div className="retro-vu" aria-hidden="true">
           <div className="retro-vu-window" ref={vu}>
@@ -220,17 +270,19 @@ function Radio({
           <span className="retro-caption">VOLUME</span>
           <span className="retro-knob">
             <i />
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={player.volume}
+            <VolumeRange
+              value={volume}
+              aria-valuetext={unknownVolume ? '—' : Math.round(volume * 100) + '%'}
+              {...restrictedRange(restrictedVolume && t('cast.noVolume'))}
               aria-label={t('podcastStage.radioVolume')}
-              onChange={(event) => player.setVolume(Number(event.target.value))}
+              onAdjust={(value) =>
+                cast ? void cast.setRemoteVolume(value * 100) : player.setVolume(value)
+              }
             />
           </span>
-          <span className="retro-caption">{Math.round(player.volume * 100)}%</span>
+          <span className="retro-caption">
+            {unknownVolume ? '—' : `${Math.round(volume * 100)}%`}
+          </span>
         </label>
       </div>
       <div className="retro-footnote" aria-hidden="true">
@@ -242,11 +294,26 @@ function Radio({
   );
 }
 
+function PlaybackSource({ player }: { player: Player }) {
+  const { t } = useTranslation();
+  const show = player.current?.album;
+  const source =
+    player.podcastLine === 'queue'
+      ? t('podcastStage.followingQueue')
+      : show && t('podcastStage.followingShow', { show });
+  return source ? (
+    <span className="programme-source" title={source}>
+      {source}
+    </span>
+  ) : null;
+}
+
 function Upcoming({ player }: { player: Player }) {
   const { t } = useTranslation();
   const queued = player.queue
     .map((track, index) => ({ track, index }))
     .filter((entry) => entry.index > player.index && entry.track.podcast_queue_origin !== 'auto');
+  const followsQueue = player.podcastLine === 'queue';
   const preview = player.podcastPreview;
   const preference = player.podcastPreference;
   const auto = preference.order !== 'off' && preference.autoContinue !== false;
@@ -259,44 +326,52 @@ function Upcoming({ player }: { player: Player }) {
           <h2>
             {t('podcastStage.upNextTitle')} <small>{queued.length + preview.length}</small>
           </h2>
-          <span className="programme-status">
-            {direction === 'off' || !auto
-              ? t('podcastStage.statusAutoOff')
-              : direction === 'asc'
-                ? t('podcastStage.statusOldestFirst')
-                : t('podcastStage.statusNewestFirst')}
-          </span>
+          {!followsQueue && (
+            <span className="programme-status">
+              {direction === 'off' || !auto
+                ? t('podcastStage.statusAutoOff')
+                : direction === 'asc'
+                  ? t('podcastStage.statusOldestFirst')
+                  : t('podcastStage.statusNewestFirst')}
+            </span>
+          )}
+          <PlaybackSource player={player} />
         </div>
-        <div className="programme-settings">
-          <label>
-            <span className="sr-only">{t('podcastStage.playbackOrderAria')}</span>
-            <select
-              aria-label={t('podcastStage.playbackOrderAria')}
-              value={!auto ? 'off' : preference.order}
-              onChange={(event) =>
-                player.setPodcastPreference({
-                  ...preference,
-                  order: event.target.value as PodcastOrder,
-                })
-              }
-            >
-              <option value="follow">{t('podcastStage.orderFollow')}</option>
-              <option value="asc">{t('podcastStage.orderAsc')}</option>
-              <option value="desc">{t('podcastStage.orderDesc')}</option>
-              <option value="off">{t('podcastStage.orderOff')}</option>
-            </select>
-          </label>
-          <label className="programme-unplayed">
-            <input
-              type="checkbox"
-              checked={preference.skipCompleted}
-              onChange={(event) =>
-                player.setPodcastPreference({ ...preference, skipCompleted: event.target.checked })
-              }
-            />
-            {t('podcastStage.skipCompleted')}
-          </label>
-        </div>
+        {!followsQueue && (
+          <div className="programme-settings">
+            <label>
+              <span className="sr-only">{t('podcastStage.playbackOrderAria')}</span>
+              <select
+                aria-label={t('podcastStage.playbackOrderAria')}
+                value={!auto ? 'off' : preference.order}
+                onChange={(event) =>
+                  player.setPodcastPreference({
+                    ...preference,
+                    order: event.target.value as PodcastOrder,
+                  })
+                }
+              >
+                <option value="follow">{t('podcastStage.orderFollow')}</option>
+                <option value="asc">{t('podcastStage.orderAsc')}</option>
+                <option value="desc">{t('podcastStage.orderDesc')}</option>
+                <option value="off">{t('podcastStage.orderOff')}</option>
+              </select>
+            </label>
+            <label className="programme-unplayed">
+              <input
+                type="checkbox"
+                checked={preference.skipCompleted}
+                onChange={(event) =>
+                  player.setPodcastPreference({
+                    ...preference,
+                    skipCompleted: event.target.checked,
+                  })
+                }
+              />
+              {t('podcastStage.skipCompleted')}
+            </label>
+          </div>
+        )}
       </header>
       {(player.podcastSync === 'error' || player.podcastPreferenceFailed) && (
         <div className="programme-sync" role="status">
@@ -321,77 +396,79 @@ function Upcoming({ player }: { player: Player }) {
       )}
       <div className="programme-list">
         {queued.length > 0 && (
-          <ol>
-            {queued.map(({ track, index }, i) => (
-              <li
-                key={`${track.id}-${index}`}
-                draggable
-                onDragStart={(event) => {
-                  event.dataTransfer.setData('text/plain', String(index));
-                  event.dataTransfer.effectAllowed = 'move';
-                }}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const from = Number(event.dataTransfer.getData('text/plain'));
-                  if (Number.isInteger(from)) player.move(from, index);
-                }}
-              >
-                <span className="programme-number">{String(i + 1).padStart(2, '0')}</span>
-                <button
-                  className="programme-track"
-                  onClick={() => player.start(player.queue, index)}
+          <section aria-label={t('podcastInbox.inboxTitle')}>
+            {preview.length > 0 && <h3>{t('podcastInbox.inboxTitle')}</h3>}
+            <ol>
+              {queued.map(({ track, index }, i) => (
+                <li
+                  key={`${track.id}-${index}`}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData('text/plain', String(index));
+                    event.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const from = Number(event.dataTransfer.getData('text/plain'));
+                    if (Number.isInteger(from)) player.move(from, index);
+                  }}
                 >
-                  <strong>{track.title}</strong>
-                  <span>
-                    {track.podcast_queue_origin === 'rule'
-                      ? t('podcastStage.originRule')
-                      : t('podcastStage.originManual')}{' '}
-                    · {time(track.duration_ms / 1000)}
-                    {track.podcast_position_seconds
-                      ? t('podcastStage.listenedProgress', {
-                          time: time(track.podcast_position_seconds),
-                        })
-                      : ` · ${date(track.release_date)}`}
+                  <span className="programme-number">{String(i + 1).padStart(2, '0')}</span>
+                  <button
+                    className="programme-track"
+                    onClick={() => player.start(player.queue, index)}
+                  >
+                    <strong>{track.title}</strong>
+                    <span>
+                      {track.podcast_queue_origin === 'rule'
+                        ? t('podcastStage.originRule')
+                        : t('podcastStage.originManual')}{' '}
+                      · {time(track.duration_ms / 1000)}
+                      {track.podcast_position_seconds
+                        ? t('podcastStage.listenedProgress', {
+                            time: time(track.podcast_position_seconds),
+                          })
+                        : ` · ${date(track.release_date)}`}
+                    </span>
+                  </button>
+                  <span
+                    className="programme-reorder"
+                    role="group"
+                    aria-label={t('podcastStage.adjustQueuedAria', { title: track.title })}
+                  >
+                    <button
+                      type="button"
+                      aria-label={t('podcastStage.moveUpQueuedAria', { title: track.title })}
+                      disabled={i === 0}
+                      onClick={() => player.move(index, queued[i - 1].index)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t('podcastStage.moveDownQueuedAria', { title: track.title })}
+                      disabled={i === queued.length - 1}
+                      onClick={() => player.move(index, queued[i + 1].index)}
+                    >
+                      ↓
+                    </button>
                   </span>
-                </button>
-                <span
-                  className="programme-reorder"
-                  role="group"
-                  aria-label={t('podcastStage.adjustQueuedAria', { title: track.title })}
-                >
                   <button
-                    type="button"
-                    aria-label={t('podcastStage.moveUpQueuedAria', { title: track.title })}
-                    disabled={i === 0}
-                    onClick={() => player.move(index, queued[i - 1].index)}
+                    className="programme-remove"
+                    aria-label={t('podcastStage.removeQueuedAria', { title: track.title })}
+                    onClick={() => player.remove(index)}
                   >
-                    ↑
+                    ×
                   </button>
-                  <button
-                    type="button"
-                    aria-label={t('podcastStage.moveDownQueuedAria', { title: track.title })}
-                    disabled={i === queued.length - 1}
-                    onClick={() => player.move(index, queued[i + 1].index)}
-                  >
-                    ↓
-                  </button>
-                </span>
-                <button
-                  className="programme-remove"
-                  aria-label={t('podcastStage.removeQueuedAria', { title: track.title })}
-                  onClick={() => player.remove(index)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ol>
+                </li>
+              ))}
+            </ol>
+          </section>
         )}
         {preview.length > 0 && (
           <section aria-label={t('podcastStage.autoContinuationSectionAria')}>
             <h3>{t('podcastStage.autoContinuationHeading')}</h3>
-            {!queued.length && <p>{t('podcastStage.willPlayNext')}</p>}
             <ol>
               {preview.map((track, i) => (
                 <li key={`${track.id}-${i}`}>
@@ -414,7 +491,6 @@ function Upcoming({ player }: { player: Player }) {
                   >
                     <strong>{track.title}</strong>
                     <span>
-                      {t('podcastStage.autoContinuationTrackPrefix')}
                       {time(track.duration_ms / 1000)}
                       {track.podcast_position_seconds
                         ? t('podcastStage.listenedProgress', {
@@ -437,13 +513,15 @@ function Upcoming({ player }: { player: Player }) {
         )}
         {!queued.length && !preview.length && (
           <p className="programme-empty">
-            {!auto
-              ? t('podcastStage.emptyQueueOff')
-              : player.podcastQueueStatus === 'loading'
-                ? t('podcastStage.emptyQueueLoading')
-                : player.podcastQueueStatus === 'error'
-                  ? t('podcastStage.emptyQueueError')
-                  : t('podcastStage.emptyQueueNoMore')}
+            {followsQueue
+              ? t('podcastStage.queueEnd')
+              : !auto
+                ? t('podcastStage.emptyQueueOff')
+                : player.podcastQueueStatus === 'loading'
+                  ? t('podcastStage.emptyQueueLoading')
+                  : player.podcastQueueStatus === 'error'
+                    ? t('podcastStage.emptyQueueError')
+                    : t('podcastStage.emptyQueueNoMore')}
           </p>
         )}
       </div>
@@ -453,102 +531,285 @@ function Upcoming({ player }: { player: Player }) {
 
 export function PodcastStage({
   player,
+  cast,
   active,
   showQueue,
+  onReadingChapters,
   onOpenPodcast,
   onPreview,
 }: {
   player: Player;
+  cast?: CastController;
   active: boolean;
   showQueue: boolean;
+  onReadingChapters: (visible: boolean) => void;
   onOpenPodcast?: (id: string) => void;
   onPreview: () => void;
 }) {
   const { t } = useTranslation();
-  const track = player.current!;
-  const listeningStatus = player.buffering
-    ? t('podcastStage.tuning')
-    : player.playing
-      ? t('podcastStage.onAir')
-      : t('podcastStage.paused');
+  const track = cast?.activeTrack ?? player.current!;
+  const duration = (cast?.duration ?? player.duration) || track.duration_ms / 1000;
+  const canSeek = !cast || !!cast.activeDevice?.capabilities.can_seek;
+  const reader = useRef<HTMLDivElement>(null);
+  const position = cast?.position ?? player.position;
+  const [transcriptFor, setTranscriptFor] = useState<string | null>(null);
+  const transcript = transcriptFor === track.id;
+  const [pinned, setPinned] = useState(false);
+  const [loaded, setLoaded] = useState<{ episode: string; segments: Segment[] } | null>(null);
+  const session = useEpisodeTranscript(transcript ? rawEpisodeId(track.id) : null);
+  const hasLocalOverride = loaded?.episode === track.id;
+  const segments = hasLocalOverride
+    ? loaded.segments
+    : (session.remote?.transcript?.segments ?? null);
+  const { description, status } = useEpisodeDescription(
+    rawEpisodeId(track.id),
+    track.podcast_description_truncated ? undefined : (track.description ?? ''),
+  );
+  useEffect(() => {
+    if (description !== undefined && track.podcast_description_truncated && !cast) {
+      player.refreshTrack({ ...track, description, podcast_description_truncated: false });
+    }
+  }, [description, track, cast]);
+  const timeline = new Map<number, string>();
+  const seek = canSeek
+    ? (seconds: number) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
+    : undefined;
+  const notes = renderPodcastDescription(description ?? '', {
+    duration,
+    timeline: transcript ? timeline : undefined,
+    onTimecode: seek,
+  });
+  const [focusFor, setFocusFor] = useState<string | null>(null);
+  const focused = transcript && !!segments && focusFor === track.id;
+  const hasChapters = transcript && !!segments && timeline.size > 0;
+  useEffect(() => {
+    if (!transcript || showQueue) setFocusFor(null);
+  }, [transcript, showQueue]);
+  const chapterList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    onReadingChapters(hasChapters);
+  }, [hasChapters, onReadingChapters]);
+  useEffect(() => {
+    if (transcript) return;
+    const root = reader.current!;
+    const observer = new IntersectionObserver(
+      ([entry]) =>
+        setPinned(
+          !entry.isIntersecting &&
+            entry.boundingClientRect.bottom <= root.getBoundingClientRect().top,
+        ),
+      { root },
+    );
+    observer.observe(root.querySelector('.newspaper-episode-title')!);
+    return () => observer.disconnect();
+  }, [track.id, transcript]);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const root = hasChapters ? chapterList.current : reader.current;
+    setAway(false);
+    if (!root) return;
+    const codes = Array.from(root.querySelectorAll<HTMLElement>('[data-timecode]'))
+      .map((node) => ({ node, seconds: Number(node.dataset.timecode) }))
+      .sort((a, b) => b.seconds - a.seconds);
+    if (!active || !codes.length) return;
+    let current: HTMLElement | undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) if (entry.target === current) setAway(!entry.isIntersecting);
+      },
+      { root },
+    );
+    const update = () => {
+      const time = position.read();
+      const next = codes.find((code) => code.seconds <= time)?.node;
+      if (current === next) return;
+      current?.removeAttribute('aria-current');
+      observer.disconnect();
+      current = next;
+      if (current) {
+        current.setAttribute('aria-current', 'time');
+        observer.observe(current);
+      } else setAway(false);
+    };
+    update();
+    const unsubscribe = position.subscribe(update);
+    return () => {
+      unsubscribe();
+      observer.disconnect();
+      current?.removeAttribute('aria-current');
+    };
+  }, [
+    active,
+    position,
+    track.id,
+    description,
+    duration,
+    canSeek,
+    transcript,
+    segments,
+    hasChapters,
+    showQueue,
+  ]);
+  const backToSection = away && (
+    <button
+      type="button"
+      className="article-return"
+      onClick={() => {
+        const root = hasChapters ? chapterList.current : reader.current;
+        root?.querySelector('[aria-current="time"]')?.scrollIntoView({
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          block: 'center',
+        });
+      }}
+    >
+      {t('podcastStage.jumpSection')}
+    </button>
+  );
   return (
-    <div className="podcast-stage">
+    <div
+      className={transcript && segments ? 'podcast-stage reading-transcript' : 'podcast-stage'}
+      data-focused={focused || undefined}
+    >
       <div className="podcast-device-column">
-        <Radio player={player} active={active} onPreview={onPreview} />
-        {showQueue && <Upcoming player={player} />}
+        <Radio
+          duration={duration}
+          cast={cast}
+          player={player}
+          active={active}
+          onPreview={onPreview}
+        />
+        {hasChapters && !showQueue && (
+          <aside className="radio-programme radio-chapters" aria-label={t('podcastStage.timeline')}>
+            <header className="programme-heading">
+              <h2>{t('podcastStage.timeline')}</h2>
+              {backToSection}
+            </header>
+            <div className="episode-transcript" ref={chapterList}>
+              <NotesTimeline timeline={timeline} seek={seek} />
+            </div>
+          </aside>
+        )}
+        {showQueue &&
+          (cast ? (
+            <aside className="radio-programme" aria-label={t('podcastStage.upNextAria')}>
+              <header className="programme-heading">
+                <div className="programme-heading-main">
+                  <h2>{t('podcastStage.upNextTitle')}</h2>
+                  {track.id === player.current?.id && <PlaybackSource player={player} />}
+                </div>
+              </header>
+              <div className="programme-list">
+                <ol>
+                  {cast.remoteQueue?.tracks.map((item, index) => (
+                    <li key={index}>
+                      <span className="programme-number">{String(index + 1).padStart(2, '0')}</span>
+                      <button
+                        className="programme-track"
+                        aria-current={cast.remoteQueue?.index === index ? 'true' : undefined}
+                        onClick={() => cast.selectRemoteQueueItem(index)}
+                      >
+                        <strong>{item.title}</strong>
+                        <span>{time(item.duration_ms / 1000)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </aside>
+          ) : (
+            <Upcoming player={player} />
+          ))}
       </div>
       <article className="radio-newspaper" aria-label={t('podcastStage.newspaperAria')}>
-        <div className="newspaper-masthead">
-          <span>THE WILDSTRING JOURNAL</span>
-          <strong>{t('podcastStage.newspaperTitle')}</strong>
-          <span>
-            {t('podcastStage.newspaperSloganLine1')}
-            <br />
-            {t('podcastStage.newspaperSloganLine2')}
-          </span>
-        </div>
         <div className="newspaper-edition">
-          <span>
-            {t('podcastStage.podcastNotes', {
-              show: track.album || t('podcastStage.independentVoice'),
-            })}
-          </span>
-          <span>{date(track.release_date)}</span>
+          <div className="newspaper-modes">
+            <button type="button" aria-pressed={!transcript} onClick={() => setTranscriptFor(null)}>
+              {t('podcastStage.notes')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={transcript}
+              onClick={() => setTranscriptFor(track.id)}
+            >
+              {t('podcastStage.transcript')}
+            </button>
+          </div>
+          {!hasChapters && backToSection}
+          {transcript || pinned ? (
+            <span className="pinned-episode" title={track.title}>
+              {track.title}
+            </span>
+          ) : (
+            <time>{date(track.release_date)}</time>
+          )}
+          {transcript && segments && (
+            <button
+              type="button"
+              className="transcript-focus"
+              aria-pressed={focused}
+              onClick={() => {
+                if (!focused && showQueue) onReadingChapters(true);
+                if (focused && !hasChapters) onReadingChapters(false);
+                setFocusFor(focused ? null : track.id);
+              }}
+            >
+              {t(focused ? 'podcastStage.exitFocus' : 'podcastStage.focus')}
+            </button>
+          )}
         </div>
         <div
-          className="newspaper-reader"
-          key={track.id}
+          ref={reader}
+          className={transcript ? 'newspaper-reader is-transcript' : 'newspaper-reader'}
+          key={track.id + transcript}
           tabIndex={0}
-          aria-label={t('podcastStage.episodeDescriptionAria')}
+          aria-label={t(
+            transcript ? 'podcastStage.transcript' : 'podcastStage.episodeDescriptionAria',
+          )}
         >
-          <header className="newspaper-article-header">
-            <span className="print-kicker">
-              {t('podcastStage.currentEpisodeKicker', { status: listeningStatus })}
-            </span>
-            <h1>{track.title}</h1>
-            <div className="newspaper-byline">
-              {track.podcast_id && onOpenPodcast ? (
-                <button
-                  type="button"
-                  className="stage-show-link"
-                  aria-label={t('organizeIntake.openShow', {
-                    name: track.album || t('podcastStage.podcastShowDefault'),
-                  })}
-                  onClick={() => onOpenPodcast(track.podcast_id!)}
-                >
-                  {track.album || t('podcastStage.podcastShowDefault')}
-                </button>
-              ) : (
-                <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
-              )}
-              <span>
-                {time(track.duration_ms / 1000)} · {track.format.toUpperCase()}
-              </span>
-            </div>
-          </header>
+          {!transcript && (
+            <header className="newspaper-article-header">
+              <h1 className="newspaper-episode-title">{track.title}</h1>
+              <div className="newspaper-byline">
+                {track.podcast_id && onOpenPodcast ? (
+                  <button
+                    type="button"
+                    className="stage-show-link"
+                    aria-label={t('organizeIntake.openShow', {
+                      name: track.album || t('podcastStage.podcastShowDefault'),
+                    })}
+                    onClick={() => onOpenPodcast(track.podcast_id!)}
+                  >
+                    {track.album || t('podcastStage.podcastShowDefault')}
+                  </button>
+                ) : (
+                  <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
+                )}
+                <span>
+                  {time(duration)} · {track.format.toUpperCase()}
+                </span>
+              </div>
+            </header>
+          )}
           <div className="newspaper-body">
-            {track.description ? (
-              renderPodcastDescription(track.description, {
-                onTimecode: (seconds) => player.seek(seconds),
-              })
+            {transcript ? (
+              <PodcastTranscript
+                segments={segments}
+                hasLocalOverride={hasLocalOverride}
+                session={session}
+                onLoad={(rows) => setLoaded(rows ? { episode: track.id, segments: rows } : null)}
+                timeline={segments ? undefined : timeline}
+                position={position}
+                seek={seek}
+              />
+            ) : status ? (
+              status
+            ) : description ? (
+              notes
             ) : (
               <p>{t('podcastStage.noDescriptionText')}</p>
             )}
           </div>
-          <div className="newspaper-end" aria-hidden="true">
-            ◆
-          </div>
         </div>
-        <footer className="newspaper-footer">
-          <span>{t('podcastStage.privateListeningTime')}</span>
-          <span>
-            {t('podcastStage.scrollRead', {
-              timecodeJump: track.description?.match(/\d+:\d{2}/)
-                ? t('podcastStage.timecodeJump')
-                : '',
-            })}
-          </span>
-        </footer>
       </article>
     </div>
   );

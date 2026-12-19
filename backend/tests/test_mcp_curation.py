@@ -88,7 +88,8 @@ def test_album_batch_rolls_back_every_write_preserves_other_overrides_and_replay
         tracks[0]["id"], MetadataUpdate(version=1, overrides=Overrides(composers=["Kept composer"]))
     )
     draft = batch(api, token, album["id"], {"album": "New album", "album_artists": ["Band"]})
-    assert len(draft["before"]["items"]) == 2
+    full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
+    assert len(full_draft["before"]["items"]) == 2
     assert tool(api, token, "apply_draft", apply_args(draft)).status_code == 409
     assert (
         api.post(
@@ -112,7 +113,7 @@ def test_album_batch_rolls_back_every_write_preserves_other_overrides_and_replay
         patch.setattr(MetadataEditor, "save_in_transaction", fail_on_second)
         assert tool(api, token, "apply_draft", apply_args(draft)).status_code == 409
     assert len(visited) == 2
-    for item in draft["payload"]["items"]:
+    for item in full_draft["payload"]["items"]:
         current = editor.read(item["track_id"])
         assert current["version"] == item["metadata_version"]
         assert current["effective"]["album"] == album["title"]
@@ -137,9 +138,10 @@ def test_album_batch_rejects_stale_row_or_changed_album_selection(curation, sett
     api, token, service = curation
     album = result(api, token, "search_albums")["items"][0]
     draft = batch(api, token, album["id"], {"album_artists": ["New artist"]})
+    full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
     approve(api, draft)
     if mutation == "version":
-        target = draft["payload"]["items"][-1]
+        target = full_draft["payload"]["items"][-1]
         MetadataEditor(service.repository).save(
             target["track_id"],
             MetadataUpdate(
@@ -182,6 +184,7 @@ def cover_draft(api, token, monkeypatch):
 def test_cover_mcp_returns_image_and_application_uses_approved_snapshot(curation, monkeypatch):
     api, token, service = curation
     providers, track, candidate, draft = cover_draft(api, token, monkeypatch)
+    full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
     mcp = rpc(
         api,
         token["Authorization"][7:],
@@ -214,7 +217,7 @@ def test_cover_mcp_returns_image_and_application_uses_approved_snapshot(curation
     api.cookies.update(cookies)
     approve(api, draft)
     saved = result(api, token, "apply_draft", apply_args(draft))
-    assert saved["result"]["image_sha256"] == draft["payload"]["image_sha256"]
+    assert saved["result"]["image_sha256"] == full_draft["payload"]["image_sha256"]
     assert result(api, token, "get_track", {"track_id": track["id"]})["has_cover"]
     assert result(api, token, "apply_draft", apply_args(draft)) == saved
 
@@ -225,6 +228,7 @@ def test_cover_rejects_candidate_tamper_missing_snapshot_or_new_metadata(
 ):
     api, token, service = curation
     _, track, candidate, draft = cover_draft(api, token, monkeypatch)
+    full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
     approve(api, draft)
     if mutation == "candidate":
         with service.database.connect(write=True) as db:
@@ -233,9 +237,9 @@ def test_cover_rejects_candidate_tamper_missing_snapshot_or_new_metadata(
                 (candidate["id"],),
             )
     elif mutation == "image":
-        (service.database.path.parent / "artwork" / draft["payload"]["image_sha256"]).write_bytes(
-            b"changed"
-        )
+        (
+            service.database.path.parent / "artwork" / full_draft["payload"]["image_sha256"]
+        ).write_bytes(b"changed")
     else:
         MetadataEditor(service.repository).save(
             track["id"], MetadataUpdate(version=1, overrides=Overrides(title="User edit"))
@@ -249,12 +253,13 @@ def test_cover_rejects_candidate_tamper_missing_snapshot_or_new_metadata(
 def test_curation_rejects_forged_snapshot_duplicate_ids_and_missing_scope(curation, monkeypatch):
     api, token, service = curation
     _, track, candidate, draft = cover_draft(api, token, monkeypatch)
+    full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
     assert (
         tool(
             api,
             token,
             "create_draft",
-            {"kind": "cover", "title": "Forged", "payload": draft["payload"]},
+            {"kind": "cover", "title": "Forged", "payload": full_draft["payload"]},
         ).status_code
         == 422
     )
@@ -510,7 +515,7 @@ def test_accept_or_auto_batch_uses_same_atomic_validation(curation, monkeypatch,
     assert len(seen) == 2
     saved = result(api, token, "get_draft", {"draft_id": draft["id"]})
     assert saved["status"] == "pending" and saved["approved_version"] is None
-    for item in draft["payload"]["items"]:
+    for item in saved["payload"]["items"]:
         assert (
             MetadataEditor(service.repository).read(item["track_id"])["version"]
             == item["metadata_version"]

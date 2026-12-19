@@ -9,6 +9,7 @@ from uuid import uuid4
 from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from mutagen.flac import FLAC
+from test_management import wait_for
 from test_personal_library import FIXTURE, HEADERS
 
 from wildstring.database import SCHEMA_VERSION, Database
@@ -249,10 +250,10 @@ def test_first_library_hardlink_and_empty_in_place_storage_mode_toggle(
         )
         assert job.status_code == 202, job.text
         job_id = job.json()["id"]
-        for _ in range(100):
-            status = client.get(f"/api/v1/manage/jobs/{job_id}").json()
-            if status["finished_at"]:
-                break
+        status = wait_for(
+            lambda: client.get(f"/api/v1/manage/jobs/{job_id}").json(),
+            lambda job: job["finished_at"] is not None,
+        )
         assert status["status"] == "completed", status
         imported_files = list(Path(created["managed_root"]).rglob("*.flac"))
         assert len(imported_files) == 1
@@ -312,16 +313,21 @@ def test_delete_music_library_guards_and_full_cleanup(settings, authenticated_cl
         )
         assert reenabled.status_code == 200 and reenabled.json()["enabled"] is True
 
-        # Create related records across metadata_history, playlists, recommendations, drafts, tasks, intake.
+        # Create related records across edit_history, playlists, recommendations, drafts, tasks, intake.
         track = client.get("/api/v1/tracks").json()["items"][0]
-        assert (
-            client.put(
-                f"/api/v1/manage/tracks/{track['id']}/metadata",
-                headers=HEADERS,
-                json={"version": 1, "overrides": {"title": "改名曲目"}},
-            ).status_code
-            == 200
+        edited = client.put(
+            f"/api/v1/manage/tracks/{track['id']}/metadata",
+            headers=HEADERS,
+            json={"version": 1, "overrides": {"title": "改名曲目"}},
         )
+        assert edited.status_code == 200
+        with Database(settings.data_dir).connect() as db:
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM edit_history WHERE library_id=?", (legacy_id,)
+                ).fetchone()[0]
+                == 1
+            )
         playlist = client.post(
             "/api/v1/playlists", headers=HEADERS, json={"name": "保留个人歌单"}
         ).json()
@@ -429,7 +435,7 @@ def test_delete_music_library_guards_and_full_cleanup(settings, authenticated_cl
             )
             assert db.execute("SELECT count(*) FROM intake_items").fetchone()[0] == 0
             assert db.execute("SELECT count(*) FROM imported_files").fetchone()[0] == 0
-            assert db.execute("SELECT count(*) FROM metadata_history").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM edit_history").fetchone()[0] == 0
 
 
 def test_schema67_to_68_upgrade_preserves_legacy_state_and_deduplicates_favorites(settings):

@@ -1,7 +1,17 @@
 import { expect } from '@playwright/test';
-import { login, section, personalCategory, leaveSettings, manageTab, test } from './helpers';
+import {
+  expectContrast,
+  login,
+  mockAssistantModel,
+  section,
+  personalCategory,
+  leaveSettings,
+  manageTab,
+  test,
+} from './helpers';
 
 test('主题表单可读，默认连接参数与折叠导航一致', async ({ page }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   if (info.project.name === 'desktop') {
     const sidebar = page.locator('.sidebar');
@@ -190,8 +200,14 @@ test('管理中心播客下载管理近期已完成配色温润且高对比度',
       localStorage.setItem('wildstring-theme', val);
       window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: val }));
     }, theme);
-    // Allow CSS transition (0.15s ease) on queue-task-card background to settle
-    await page.waitForTimeout(350);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const active = sectionEl.locator(".download-views button[aria-pressed='true']");
+    const background = await active.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await active.hover();
+    await expect(active).toHaveCSS('background-color', background);
+    const clear = sectionEl.locator('.queue-clear-btn');
+    await clear.hover();
+    await expectContrast(clear);
 
     const card = sectionEl.locator('.queue-task-card').first();
     await expect(card).toBeVisible();
@@ -342,7 +358,20 @@ test('共享音频管理支持预览并弹出宽框查看待清理清单', async
       localStorage.setItem('wildstring-theme', val);
       window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: val }));
     }, theme);
-    await page.waitForTimeout(100);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expectContrast(dialog.locator('.candidate-path').first());
+    const danger = dialog.locator('.btn-danger');
+    await expectContrast(danger);
+    await danger.hover();
+    await expectContrast(danger);
+    await expect(dialog.locator('.candidate-path').first()).toHaveCSS('opacity', '1');
+    await expect(dialog.locator('.candidate-size').first()).toHaveCSS(
+      'font-variant-numeric',
+      'tabular-nums',
+    );
+    for (const selector of ['.podcast-cleanup-candidate-item', '.btn-secondary', '.btn-danger']) {
+      await expect(dialog.locator(selector).first()).toHaveCSS('transition-duration', '0s');
+    }
     await page.screenshot({
       path: `../../artifacts/podcast-cleanup-candidates-${theme}-${info.project.name}.png`,
     });

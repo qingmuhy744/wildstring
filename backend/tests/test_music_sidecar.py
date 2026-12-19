@@ -173,7 +173,7 @@ def test_cover_dedup_per_track_sidecar_and_delete_cleanup(settings, authenticate
         assert (album_dir / ".wildstring/cover.jpg").is_file()
         assert not (album_dir / "cover.jpg").exists()
         artwork_dir = settings.data_dir / "artwork"
-        assert not (artwork_dir.exists() and any(artwork_dir.iterdir()))
+        assert (artwork_dir / upload_res.json()["image_sha256"]).is_file()
 
         cover_resp = client.get(f"/api/v1/tracks/{tracks[1]['id']}/cover")
         assert cover_resp.status_code == 200
@@ -210,6 +210,10 @@ def test_cover_dedup_per_track_sidecar_and_delete_cleanup(settings, authenticate
             ).status_code
             == 200
         )
+
+        history = client.get(f"/api/v1/manage/albums/{album_id}/history").json()["items"]
+        assert history[0]["source"] == "provider" and history[0]["source_ref"] == candidate["id"]
+        assert history[0]["summary"]["tracks_updated"] == 1
 
     assert (album_dir / ".wildstring/covers" / f"{t2_sha}.jpg").is_file()
 
@@ -328,6 +332,12 @@ def test_incremental_scan_detects_external_sidecar_changes_and_preserves_locks(
         assert db.execute("SELECT count(*) FROM artwork_choices").fetchone()[0] == 0
     with authenticated_client(settings) as client:
         assert all(not item["has_cover"] for item in client.get("/api/v1/tracks").json()["items"])
+        album_id = tracks[1]["album_id"]
+        path = f"/api/v1/manage/albums/{album_id}/history"
+        entries = client.get(path + "?kind=cover").json()["items"]
+        assert [e["source"] for e in entries] == ["sidecar"] * 3
+        assert entries[0]["summary"]["tracks_updated"] == 2
+        assert client.get(f"{path}/{entries[0]['id']}/cover?target=before").is_success
 
 
 def test_tracks_sha256_cache_avoids_rehashing_until_audio_changes(

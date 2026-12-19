@@ -108,6 +108,10 @@ test('所有者回填 Apple 编号，只合并已核实的重复节目', async (
   await manageTab(page, '重复节目');
   const card = page.getByRole('region', { name: '播客去重与回填', exact: true });
   await expect(card).toContainText('共 4 个节目，已有 Apple 编号 0 个，待检查 4 个。');
+  const rules = card.locator('details p');
+  await expect(rules).toBeHidden();
+  await card.getByText('回填匹配规则').click();
+  await expect(rules).toBeVisible();
   const list = card.getByRole('list', { name: '重复节目' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect(list).toContainText('疑似');

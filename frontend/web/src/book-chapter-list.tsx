@@ -1,21 +1,116 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { time } from './api';
-import type { AudioChapter } from './book-reader';
+import { api, time } from './api';
+import { Icon } from './icons';
+import { PlaybackIndicator } from './playback-indicator';
+import { type PositionSource, usePlaybackPosition } from './playback-state';
+import { openModalDialog } from './modal-dialog';
+import type { AudioChapter } from './book-session';
 import './book-chapters-editor.css';
 
+interface Visit {
+  completed: boolean;
+  fraction?: number;
+  position_ms?: number;
+}
+interface History {
+  incomplete: string[];
+  reading: Record<number, Visit>;
+  listening: Record<number, Visit>;
+}
+
+export function useChapterVisits(bookId: string | undefined, carrier: 'reading' | 'listening') {
+  const [data, setData] = useState<{ id: string; history: History }>();
+  useEffect(() => {
+    if (!bookId) return;
+    let request: AbortController;
+    const load = () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      void api<History>(`/books/${encodeURIComponent(bookId)}/chapter-progress`, { signal })
+        .then((history) => {
+          if (signal.aborted) return;
+          setData(
+            Array.isArray(history?.incomplete) && history[carrier]
+              ? { id: bookId, history }
+              : undefined,
+          );
+        })
+        .catch(() => {
+          if (!signal.aborted) setData(undefined);
+        });
+    };
+    load();
+    window.addEventListener('focus', load);
+    const saved = (event: Event) => {
+      const path = (event as CustomEvent<string>).detail;
+      if (path === `/books/${bookId}/${carrier}-progress` || path === `/books/${bookId}`) load();
+    };
+    window.addEventListener('book-chapter-saved', saved);
+    return () => {
+      request.abort();
+      window.removeEventListener('focus', load);
+      window.removeEventListener('book-chapter-saved', saved);
+    };
+  }, [bookId, carrier]);
+  if (data && data.id === bookId) {
+    return {
+      entries: data.history[carrier],
+      incomplete: data.history.incomplete.includes(carrier),
+    };
+  }
+}
+
+export function ReadingStatus({
+  visits,
+  index,
+  active,
+}: {
+  visits: ReturnType<typeof useChapterVisits>;
+  index: number;
+  active: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!visits) return null;
+  const visit = visits.entries[index];
+  const label = visit?.completed
+    ? t('bookshelf.chapterRead')
+    : visit?.fraction
+      ? t('bookshelf.readPercent', {
+          percent: Math.max(1, Math.min(99, Math.floor(visit.fraction * 100))),
+        })
+      : visit || active
+        ? t('bookshelf.chapterOpened')
+        : visits.incomplete
+          ? t('bookshelf.noRecord')
+          : t('bookshelf.chapterUnread');
+  return <span className="book-chapter-status tnum">{label}</span>;
+}
+
 export function AudioChapterList({
+  bookId,
+  positionMs: snapshot,
+  clock,
+  inPlayer = false,
   chapters,
   currentIndex,
   playing,
   onChoose,
 }: {
+  bookId: string;
+  positionMs?: number;
+  clock?: PositionSource;
+  inPlayer?: boolean;
   chapters: AudioChapter[];
   currentIndex?: number;
   playing?: boolean;
-  onChoose: (index: number) => void;
+  onChoose: (index: number, position: number) => void;
 }) {
   const { t } = useTranslation();
+  const livePosition = usePlaybackPosition(clock);
+  const positionMs = clock ? livePosition : snapshot;
+  const visits = useChapterVisits(bookId, 'listening');
   // Empty string is reserved for ungrouped chapters. Null means all sections.
   const [section, setSection] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -34,6 +129,11 @@ export function AudioChapterList({
         (chapter.section_title ?? '') === section) &&
       (!search || chapter.title.toLocaleLowerCase().includes(search)),
   );
+
+  // Only the player's own scroll area follows the initial selection, never the bookshelf page.
+  useLayoutEffect(() => {
+    if (inPlayer) current.current?.scrollIntoView({ block: 'center' });
+  }, [bookId, inPlayer]);
 
   useEffect(() => {
     if (locate) {
@@ -99,9 +199,32 @@ export function AudioChapterList({
         </div>
       )}
       {visible.length ? (
-        <ol className="book-detail-chapter-list">
+        <ol className="book-detail-chapter-list audio-chapters">
           {visible.map((chapter) => {
             const active = currentIndex === chapter.chapter_index;
+            const visit = visits?.entries[chapter.chapter_index];
+            const position = (active ? positionMs : undefined) ?? visit?.position_ms ?? 0;
+            const duration = chapter.duration_ms;
+            const partial = position > 0 && position < duration && (active || !visit?.completed);
+            const done = !partial && (visit?.completed || (duration > 0 && position >= duration));
+            const number = chapter.chapter_index + 1;
+            const title = chapter.title.trim();
+            const numeric = /^\d+$/.test(title) && Number(title) === number;
+            const suffix = title.match(/^(.+?[^\s\d])([0-9]+)$/);
+            const status = partial
+              ? t('bookshelf.listenedTo', {
+                  position: time(position / 1000),
+                  duration: time(duration / 1000),
+                })
+              : done
+                ? t('bookshelf.chapterPlayed')
+                : active || visit
+                  ? t('bookshelf.chapterOpened')
+                  : !visits
+                    ? null
+                    : visits.incomplete
+                      ? t('bookshelf.noRecord')
+                      : t('bookshelf.chapterUnplayed');
             return (
               <li
                 key={chapter.chapter_index}
@@ -111,21 +234,59 @@ export function AudioChapterList({
                   type="button"
                   className="book-detail-chapter-play"
                   aria-current={active || undefined}
+                  data-completed={done || undefined}
                   ref={active ? current : undefined}
-                  onClick={() => onChoose(chapter.chapter_index)}
+                  onClick={() => onChoose(chapter.chapter_index, partial ? position : 0)}
                 >
-                  <span className="book-detail-chapter-num tnum">
-                    {active && playing ? '▶' : String(chapter.chapter_index + 1).padStart(2, '0')}
+                  <span className="book-chapter-symbol">
+                    {active ? (
+                      <PlaybackIndicator playing={!!playing} buffering={false} />
+                    ) : done ? (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="m5 12 4 4 10-10" />
+                      </svg>
+                    ) : (
+                      <Icon name="play" />
+                    )}
                   </span>
-                  <span className="book-detail-chapter-title">{chapter.title}</span>
+                  <span className="book-chapter-main">
+                    <span className="book-detail-chapter-title" title={chapter.title}>
+                      {numeric ? (
+                        t('bookshelf.chapterAt', { number })
+                      ) : suffix && Number(suffix[2]) === number ? (
+                        <>
+                          {suffix[1]}
+                          <span className="chapter-suffix tnum">{suffix[2]}</span>
+                        </>
+                      ) : (
+                        title
+                      )}
+                    </span>
+                    {partial && (
+                      <span aria-hidden="true" className="book-chapter-track">
+                        <span style={{ width: `${(position / duration) * 100}%` }} />
+                      </span>
+                    )}
+                  </span>
+                  {status && <span className="book-chapter-status tnum">{status}</span>}
                   {chapter.hidden && (
                     <span className="book-hidden-chapter-label">
                       {t('bookshelf.hiddenChapter')}
                     </span>
                   )}
-                  <time className="book-detail-chapter-duration tnum">
-                    {time(chapter.duration_ms / 1000)}
-                  </time>
+                  {!partial && (
+                    <time className="book-detail-chapter-duration tnum">
+                      {time(chapter.duration_ms / 1000)}
+                    </time>
+                  )}
                 </button>
               </li>
             );
@@ -141,24 +302,95 @@ export function AudioChapterList({
 }
 
 export function AudioChapterDrawer({
+  compact = false,
+  playing,
+  bookId,
+  positionMs,
   chapters,
   currentIndex,
   onChoose,
 }: {
+  compact?: boolean;
+  playing?: boolean;
+  bookId: string;
+  positionMs?: number;
   chapters: AudioChapter[];
   currentIndex: number;
-  onChoose: (index: number) => void;
+  onChoose: (index: number, position: number) => void;
 }) {
   const { t } = useTranslation();
   const drawer = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const id = useId();
+  const closePanel = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  const list = open && (
+    <div className="book-chapter-drawer-content">
+      <AudioChapterList
+        key={bookId}
+        inPlayer
+        bookId={bookId}
+        positionMs={positionMs}
+        chapters={chapters}
+        currentIndex={currentIndex}
+        playing={playing}
+        onChoose={(index, position) => {
+          onChoose(index, position);
+          if (compact) document.getElementById(id)?.hidePopover();
+          else drawer.current?.close();
+        }}
+      />
+    </div>
+  );
+  if (compact) {
+    return (
+      <>
+        <button
+          ref={trigger}
+          type="button"
+          popoverTarget={id}
+          aria-expanded={open}
+          aria-label={t('bookshelf.chapters')}
+          className={'icon-button' + (open ? ' active' : '')}
+        >
+          ☷ <small>{chapters.length}</small>
+        </button>
+        <aside
+          id={id}
+          popover="auto"
+          className="book-chapter-panel"
+          aria-label={t('bookshelf.chapters')}
+          onToggle={(event) => setOpen(event.currentTarget.matches(':popover-open'))}
+        >
+          <header>
+            <h2>{t('bookshelf.chapters')}</h2>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t('bookshelf.close')}
+              popoverTarget={id}
+              popoverTargetAction="hide"
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+          {list}
+        </aside>
+      </>
+    );
+  }
   return (
     <>
       <button
+        ref={trigger}
         type="button"
         aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => {
-          drawer.current?.showModal();
+          openModalDialog(drawer.current, { restoreFocus: false });
           setOpen(true);
         }}
       >
@@ -166,7 +398,7 @@ export function AudioChapterDrawer({
       </button>
       <dialog
         ref={drawer}
-        onClose={() => setOpen(false)}
+        onClose={closePanel}
         className="book-chapter-dialog book-chapter-drawer"
         aria-label={t('bookshelf.chapters')}
       >
@@ -176,18 +408,7 @@ export function AudioChapterDrawer({
             {t('bookshelf.close')}
           </button>
         </header>
-        <div className="book-chapter-drawer-content">
-          {open && (
-            <AudioChapterList
-              chapters={chapters}
-              currentIndex={currentIndex}
-              onChoose={(index) => {
-                onChoose(index);
-                drawer.current?.close();
-              }}
-            />
-          )}
-        </div>
+        {list}
       </dialog>
     </>
   );

@@ -1,0 +1,33 @@
+<resources>
+    <string name="book_recall_here">回顾到这里</string>
+    <string name="book_scope">防剧透 · 截至%1$s</string>
+    <string name="book_full">全书讨论</string>
+    <string name="book_spoiler_warning">允许模型讨论后续剧情和结局？</string>
+    <string name="book_model_notice">发送时会将选段和相关前文交给所选模型。</string>
+    <string name="book_recall_error">未能完成回顾，请重试。</string>
+    <string name="book_recall_long">选段和问题合计超过 8000 字，请缩短后重试。</string>
+    <string name="book_events">此前经历</string>
+    <string name="book_relations">人物关系</string>
+    <string name="book_identity">身份</string>
+    <string name="book_who">这是谁</string>
+    <string name="book_sources">回看原文</string>
+    <string name="book_whole">整本</string>
+    <string name="book_current">本章</string>
+    <string name="book_until">截至第 %1$d 章 · %2$s</string>
+    <string name="book_recap_empty">还没有完整的句子。请继续收听或查看逐字稿。</string>
+    <string name="book_hidden">本章已隐藏。请从目录选择其他章节。</string>
+    <string name="book_transcribing">正在转写本章…</string>
+    <string name="book_remote">云端书库暂不支持转写。</string>
+    <string name="book_read_only">暂无逐字稿。请联系书库编辑生成。</string>
+    <string name="book_no_worker">请在管理中心为书库授权转写节点。</string>
+    <string name="book_generate_failed">转写失败，请重新生成。</string>
+    <string name="book_empty">暂无逐字稿，可生成本章文字。</string>
+    <string name="book_ask_ai">问 AI</string>
+    <string name="book_source_at">第 %1$d 章 · %2$s</string>
+    <string name="book_listen_recent">回顾刚才的情节</string>
+    <string name="book_listen_question">想问点什么？（可留空）</string>
+    <string name="book_listen_sources">查看依据（%1$d）</string>
+    <string name="book_listen_hide">收起依据（%1$d）</string>
+    <string name="book_listen_notice">发送时仅分享问题和播放位置前 5 分钟内的逐字稿片段。</string>
+    <string name="book_listen_unverified">模型未给出可核对的依据，请查看摘录。</string>
+</resources>

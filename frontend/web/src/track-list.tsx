@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { trackUnavailableReason, listeningTime, time, type TrackPage } from './api';
+import { trackUnavailableReason, listeningTime, time, type Track, type TrackPage } from './api';
 import { TrackActions, type TrackOperations } from './track-actions';
 import { Cover } from './cover';
 import type { Player } from './player';
@@ -21,6 +21,7 @@ export function TrackList({
   statsSort = 'last_played_at',
   albumTracks = false,
   groupDiscs = false,
+  onTrackDrag,
   onPlay,
   onOpenArtist,
 }: {
@@ -35,8 +36,9 @@ export function TrackList({
   statsSort?: string;
   albumTracks?: boolean;
   groupDiscs?: boolean;
+  onTrackDrag: (track: Track | null) => void;
   onPlay?: (track: TrackPage['items'][number]) => void;
-  onOpenArtist?: (name: string) => void;
+  onOpenArtist?: (name: string, track: Track) => void;
 }) {
   const { t } = useTranslation();
   const listSize = useTrackListSize();
@@ -114,6 +116,17 @@ export function TrackList({
           key={track.id}
           aria-rowindex={rowIndex}
           data-browse-id={track.id}
+          draggable={operations.playlists.length > 0 && !trackUnavailableReason(track)}
+          onDragStart={(event) => {
+            if (!event.currentTarget.draggable) {
+              event.preventDefault();
+              return;
+            }
+            event.dataTransfer.effectAllowed = 'copy';
+            event.dataTransfer.setData('application/x-wildstring-track', track.id);
+            onTrackDrag(track);
+          }}
+          onDragEnd={() => onTrackDrag(null)}
           onClick={(event) => {
             if (
               event.target instanceof Element &&
@@ -165,7 +178,7 @@ export function TrackList({
                             type="button"
                             onClick={(event) => {
                               event.stopPropagation();
-                              onOpenArtist(name);
+                              onOpenArtist(name, track);
                             }}
                           >
                             {name}

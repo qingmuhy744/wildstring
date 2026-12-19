@@ -153,9 +153,9 @@
   font-size: 13px;
   border: 1px solid var(--border);
   border-radius: 7px;
-  background: var(--workspace-panel);
+  background-color: var(--workspace-panel);
   color: inherit;
-  padding: 8px 12px;
+  padding: 8px 36px 8px 12px;
 }
 .metadata-review details {
   margin: 18px 0;
@@ -225,12 +225,14 @@
   background: var(--workspace-bg);
   color: var(--workspace-text);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow);
   padding: 20px;
   overflow: auto;
 }
 .metadata-review-dialog::backdrop {
-  background: #0008;
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 @media (max-width: 760px) {
   .review-layout {

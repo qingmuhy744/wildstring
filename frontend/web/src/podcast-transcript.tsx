@@ -1,0 +1,515 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { time } from './api';
+import { PodcastPeople } from './podcast-people';
+import type { PlaybackPosition } from './playback-state';
+import {
+  cancelEpisodeTranscription,
+  fetchEpisodeTranscript,
+  PODCAST_TRANSCRIPTION_EVENT,
+  startEpisodeTranscription,
+  type EpisodeTranscriptResponse,
+  type TranscriptionEventPayload,
+} from './podcast-transcription';
+
+import { TranscriptionMode } from './transcription-mode';
+import type { ContentMode } from './podcast-transcription';
+import { visibleInterval } from './visible-interval';
+
+export interface Segment {
+  start: number;
+  end: number;
+  speaker: string;
+  text: string;
+}
+
+async function readSegments(file: File): Promise<Segment[]> {
+  if (file.size > 5 * 1024 * 1024) throw new Error('size');
+  const rows: unknown = JSON.parse(await file.text());
+  if (
+    !Array.isArray(rows) ||
+    !rows.length ||
+    !rows.every(
+      (row) =>
+        row &&
+        Number.isFinite(row.start) &&
+        row.start >= 0 &&
+        Number.isFinite(row.end) &&
+        row.end > row.start &&
+        typeof row.speaker === 'string' &&
+        typeof row.text === 'string' &&
+        row.text.trim(),
+    )
+  )
+    throw new Error('format');
+  return rows.sort((a, b) => a.start - b.start);
+}
+
+// The dialog and player observe just the open episode. Neither owns the server job.
+export function useEpisodeTranscript(episodeId: string | null) {
+  const { t } = useTranslation();
+  const [data, setData] = useState<EpisodeTranscriptResponse | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
+  const remote = data?.episode_id === episodeId ? data : null;
+  const refresh = useCallback(async () => {
+    if (!episodeId) return;
+    const seq = ++request.current;
+    try {
+      const result = await fetchEpisodeTranscript(episodeId);
+      if (seq !== request.current) return;
+      setData(result);
+      setError('');
+    } catch {
+      if (seq === request.current) setError(t('podcastStage.loadTranscriptFailed'));
+    }
+  }, [episodeId, t]);
+
+  useEffect(() => {
+    setError('');
+    setData(null);
+    setBusy(false);
+    if (!episodeId) return;
+    void refresh();
+    const onEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TranscriptionEventPayload>).detail;
+      if (
+        'episode_ids' in detail
+          ? detail.episode_ids.includes(episodeId)
+          : detail.episode_id === episodeId
+      )
+        void refresh();
+    };
+    window.addEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
+    return () => {
+      request.current++;
+      window.removeEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
+    };
+  }, [episodeId, refresh]);
+
+  const pending = remote?.status === 'queued' || remote?.status === 'running';
+  useEffect(() => {
+    if (pending && !busy) return visibleInterval(refresh, 5000);
+  }, [pending, busy, refresh]);
+
+  async function submit(action: 'generate' | 'cancel', mode: ContentMode = 'podcast') {
+    if (!episodeId || busy) return;
+    const seq = ++request.current;
+    setBusy(true);
+    setError('');
+    try {
+      const response =
+        action === 'cancel'
+          ? await cancelEpisodeTranscription(episodeId)
+          : await startEpisodeTranscription(episodeId, {
+              force: remote?.status === 'failed',
+              content_mode: mode,
+            });
+      if (seq === request.current) setData(response);
+    } catch (reason) {
+      if (seq === request.current)
+        setError(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { remote, error, busy, refresh, submit };
+}
+
+export function PodcastTranscript({
+  segments: source,
+  hasLocalOverride = false,
+  session,
+  onLoad,
+  position,
+  seek,
+  timeline,
+}: {
+  segments: Segment[] | null;
+  hasLocalOverride?: boolean;
+  session: ReturnType<typeof useEpisodeTranscript>;
+  onLoad?: (segments: Segment[] | null) => void;
+  position?: PlaybackPosition;
+  seek?: (seconds: number) => void;
+  timeline?: Map<number, string>;
+}) {
+  const { remote, error: remoteError, busy: actionBusy, refresh, submit } = session;
+  const { t } = useTranslation();
+  const file = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const speakers = useMemo(
+    () => Array.from(new Set(source?.map((row) => row.speaker).filter(Boolean))),
+    [source],
+  );
+  const [mode, setMode] = useState<ContentMode>('podcast');
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState('');
+  const [speaker, setSpeaker] = useState('');
+  const segments = useMemo(() => {
+    if (!source || !finding) return source;
+    const term = query.trim().toLocaleLowerCase();
+    return source.filter(
+      (row) =>
+        (!speaker || row.speaker === speaker) &&
+        (!term || row.text.toLocaleLowerCase().includes(term)),
+    );
+  }, [source, finding, query, speaker]);
+  function closeSearch() {
+    setFinding(false);
+    setQuery('');
+    setSpeaker('');
+  }
+  const [error, setError] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (finding)
+      list.current?.closest('.newspaper-reader')?.scrollTo({ top: 0, behavior: 'instant' });
+  }, [finding, query, speaker]);
+  const job = remote?.job ?? null;
+  const status = remote?.status ?? 'none';
+  const canStart = Boolean(remote?.can_transcribe && remote.configured_workers > 0);
+  const canCancel = Boolean(
+    remote?.can_transcribe && (status === 'queued' || status === 'running'),
+  );
+  const chunks = status === 'running' && job && job.total_chunks > 0 ? job : null;
+  const progressText =
+    status === 'queued'
+      ? remote && remote.online_workers === 0
+        ? t('podcastStage.transcriptQueuedOffline')
+        : t('podcastStage.transcriptQueued')
+      : status === 'running'
+        ? t('workerLoad.stages.' + job?.stage, {
+            defaultValue: t('podcastStage.transcriptRunning'),
+          })
+        : '';
+  useEffect(() => {
+    if (!position || !segments || !list.current) return;
+    const root = list.current;
+    const reader = root.closest<HTMLElement>('.newspaper-reader')!;
+    const toolbar = reader.querySelector<HTMLElement>('.transcript-toolbar')!;
+    let previous = -1,
+      next = 0,
+      cursor = 0;
+    const current = new Set<number>();
+    const update = () => {
+      const now = position.read();
+      if (previous <= now && now < next) return;
+      if (now < previous) cursor = 0;
+      previous = now;
+      for (const i of current) {
+        if (segments[i].end <= now || segments[i].start > now) {
+          root.children[i].removeAttribute('aria-current');
+          current.delete(i);
+        }
+      }
+      while (cursor < segments.length && segments[cursor].start <= now) {
+        if (segments[cursor].end > now) {
+          current.add(cursor);
+          root.children[cursor].setAttribute('aria-current', 'time');
+        }
+        cursor++;
+      }
+      next = segments[cursor]?.start ?? Infinity;
+      for (const i of current) next = Math.min(next, segments[i].end);
+      if (!following || !current.size) return;
+      const first = root.children[Math.min(...current)].getBoundingClientRect();
+      const last = root.children[Math.max(...current)].getBoundingClientRect();
+      const area = reader.getBoundingClientRect();
+      const top = area.top + toolbar.offsetHeight;
+      // Center overlapping speakers together. Keep the start of a tall paragraph readable.
+      const available = area.bottom - top;
+      const delta = first.top - top - Math.max(0, (available - (last.bottom - first.top)) / 2);
+      reader.scrollTo({
+        top: reader.scrollTop + delta,
+        behavior:
+          Math.abs(delta) > available || matchMedia('(prefers-reduced-motion: reduce)').matches
+            ? 'instant'
+            : 'smooth',
+      });
+    };
+    const stop = () => {
+      if (!following) return;
+      reader.scrollTo({ top: reader.scrollTop, behavior: 'instant' });
+      setFollowing(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) stop();
+    };
+    const scrollbar = (event: PointerEvent) => {
+      if (event.target === reader) stop();
+    };
+    reader.addEventListener('pointerdown', scrollbar);
+    reader.addEventListener('wheel', stop, { passive: true });
+    reader.addEventListener('touchmove', stop, { passive: true });
+    reader.addEventListener('keydown', key);
+    update();
+    const unsubscribe = position.subscribe(update);
+    return () => {
+      unsubscribe();
+      for (const i of current) root.children[i]?.removeAttribute('aria-current');
+      reader.removeEventListener('pointerdown', scrollbar);
+      reader.removeEventListener('wheel', stop);
+      reader.removeEventListener('touchmove', stop);
+      reader.removeEventListener('keydown', key);
+    };
+  }, [segments, position, following]);
+  return (
+    <section className="episode-transcript" aria-label={t('podcastStage.transcript')}>
+      <div className="transcript-toolbar" aria-busy={actionBusy}>
+        {segments && <strong>{t('podcastStage.speakers', { count: speakers.length })}</strong>}
+        {onLoad && (
+          <input
+            hidden
+            type="file"
+            accept=".json,application/json"
+            ref={file}
+            aria-label={t('podcastStage.openFile')}
+            onChange={async (event) => {
+              const source = event.target.files?.[0];
+              if (!source) return;
+              event.target.value = '';
+              setError(false);
+              setLoading(true);
+              try {
+                const rows = await readSegments(source);
+                if (file.current) {
+                  closeSearch();
+                  onLoad(rows);
+                  setFollowing(true);
+                }
+              } catch {
+                setError(true);
+              } finally {
+                setLoading(false);
+              }
+            }}
+          />
+        )}
+        {!hasLocalOverride && remote?.can_transcribe && remote.transcript && (
+          <>
+            <button type="button" onClick={() => setPeopleOpen(true)}>
+              {t('podcastPeople.title')}
+            </button>
+            {peopleOpen && (
+              <PodcastPeople
+                key={remote.episode_id}
+                episodeId={remote.episode_id}
+                canExtract={canStart && !canCancel}
+                onClose={() => setPeopleOpen(false)}
+              />
+            )}
+          </>
+        )}
+        {source && (
+          <button
+            type="button"
+            aria-expanded={finding}
+            onClick={() => {
+              if (finding) {
+                closeSearch();
+                return;
+              }
+              setFollowing(false);
+              setFinding(true);
+            }}
+          >
+            {t('podcastStage.search')}
+          </button>
+        )}
+        {position && segments && (
+          <button
+            type="button"
+            aria-pressed={following}
+            onClick={() => {
+              closeSearch();
+              setFollowing(!following);
+            }}
+          >
+            {t(following ? 'podcastStage.follow' : 'podcastStage.return')}
+          </button>
+        )}
+        {!hasLocalOverride && canStart && (status === 'none' || status === 'failed') && (
+          <>
+            <TranscriptionMode value={mode} change={setMode} disabled={actionBusy} />
+            <button
+              type="button"
+              className={position ? undefined : 'primary'}
+              disabled={actionBusy}
+              onClick={() => void submit('generate', mode)}
+            >
+              {t(status === 'failed' ? 'podcastStage.retry' : 'podcastStage.generateTranscript')}
+            </button>
+          </>
+        )}
+        {!hasLocalOverride && canCancel && (
+          <button type="button" disabled={actionBusy} onClick={() => void submit('cancel')}>
+            {t('podcastStage.cancelTranscript')}
+          </button>
+        )}
+        {onLoad && (
+          <button type="button" disabled={loading} onClick={() => file.current?.click()}>
+            {t(loading ? 'podcastStage.readingFile' : 'podcastStage.openFile')}
+          </button>
+        )}
+        {onLoad && hasLocalOverride && (
+          <button
+            type="button"
+            onClick={() => {
+              closeSearch();
+              onLoad(null);
+              setError(false);
+            }}
+          >
+            {t('podcastStage.removeFile')}
+          </button>
+        )}
+        {finding && segments && (
+          <div className="transcript-search">
+            <input
+              type="search"
+              autoFocus
+              placeholder={t('podcastStage.searchInput')}
+              aria-label={t('podcastStage.searchInput')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {speakers.length > 1 && (
+              <select
+                aria-label={t('podcastStage.speakerFilter')}
+                value={speaker}
+                onChange={(e) => setSpeaker(e.target.value)}
+              >
+                <option value="">{t('podcastStage.allSpeakers')}</option>
+                {speakers.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="tnum" role="status">
+              {t('podcastStage.matches', { count: segments.length })}
+            </span>
+          </div>
+        )}
+      </div>
+      {finding && segments?.length === 0 && <p>{t('podcastStage.noneFound')}</p>}
+      {error && <p role="alert">{t('podcastStage.fileError')}</p>}
+      {!error && remoteError && (
+        <p role="alert">
+          {remoteError}
+          <button type="button" className="text-button" onClick={() => void refresh()}>
+            {t('podcastStage.retry')}
+          </button>
+        </p>
+      )}
+      {!hasLocalOverride && progressText && (
+        <div role="status" className="transcript-help">
+          {progressText}
+          {chunks && (
+            <>
+              {' · '}
+              {t('podcastStage.transcriptRunningChunks', {
+                done: chunks.progress_chunk,
+                total: chunks.total_chunks,
+                percent: Math.floor((100 * chunks.progress_chunk) / chunks.total_chunks),
+              })}
+              <progress
+                aria-label={progressText}
+                value={chunks.progress_chunk}
+                max={chunks.total_chunks}
+              />
+            </>
+          )}
+          <div>{t('podcastStage.backgroundTask')}</div>
+        </div>
+      )}
+      {!hasLocalOverride && status === 'failed' && !segments && (
+        <p role="alert" className="transcript-help">
+          {t('podcastStage.transcriptFailed', {
+            detail: job?.error_detail || job?.error_code || t('common.actionError'),
+          })}
+        </p>
+      )}
+      {!segments && !progressText && status !== 'failed' && !remoteError && (
+        <p className="transcript-help" role="status">
+          {!remote
+            ? t('podcastStage.loadingTranscript')
+            : position
+              ? t('podcastStage.transcriptEmpty')
+              : !remote.can_transcribe
+                ? t('podcastEpisodeDialog.transcriptRestricted')
+                : canStart
+                  ? t('podcastEpisodeDialog.prepareTranscript')
+                  : null}
+          {remote?.can_transcribe &&
+            remote.configured_workers === 0 &&
+            ` ${t('podcastStage.transcriptNoWorkers')}`}
+        </p>
+      )}
+      {segments && !position ? (
+        <ol className="episode-reading-lines">
+          {segments.map(({ start, speaker, text }, i) => (
+            <li key={i}>
+              <time>{time(start)}</time>
+              <span>{speaker}</span>
+              <p>{text}</p>
+            </li>
+          ))}
+        </ol>
+      ) : segments ? (
+        <ol ref={list} className="transcript-lines">
+          {segments.map(({ start, end, speaker, text }, i) => (
+            <li key={i}>
+              <button type="button" disabled={!seek} onClick={() => seek?.(start)}>
+                <time title={time(start) + ' – ' + time(end)}>{time(start)}</time>
+                <span className="transcript-author" title={speaker}>
+                  {speaker}
+                </span>
+                <span>{text}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : timeline?.size ? (
+        <>
+          <h4>{t('podcastStage.timeline')}</h4>
+          <NotesTimeline timeline={timeline} seek={seek} />
+        </>
+      ) : timeline ? (
+        <p>{t('podcastStage.noTimeline')}</p>
+      ) : null}
+    </section>
+  );
+}
+
+export function NotesTimeline({
+  timeline,
+  seek,
+}: {
+  timeline: Map<number, string>;
+  seek?: (seconds: number) => void;
+}) {
+  return (
+    <ol className="notes-timeline transcript-lines">
+      {[...timeline]
+        .sort(([a], [b]) => a - b)
+        .map(([start, text]) => (
+          <li key={start} data-timecode={start} className={text ? '' : 'time-only'}>
+            <button
+              type="button"
+              className="podcast-timecode"
+              disabled={!seek}
+              onClick={() => seek?.(start)}
+            >
+              <time>{time(start)}</time>
+              {text && <span>{text}</span>}
+            </button>
+          </li>
+        ))}
+    </ol>
+  );
+}

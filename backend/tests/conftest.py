@@ -184,7 +184,7 @@ def restore_v7_account_layout(connection):
         "lastfm_outbox",
         "lastfm_users",
         "metadata_origins",
-        "metadata_history",
+        "edit_history",
         "artwork_choices",
         "track_credits",
         "people",

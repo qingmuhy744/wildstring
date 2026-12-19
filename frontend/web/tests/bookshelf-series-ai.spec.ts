@@ -107,6 +107,7 @@ async function createConnection(page: Page): Promise<string> {
     data: { name: '书目测试模型', model: 'curation-fixture', base_url: 'https://model.example/v1' },
   });
   expect(response.ok()).toBeTruthy();
+  await page.reload();
   return (await response.json()).id;
 }
 
@@ -257,25 +258,24 @@ test('同库批量 AI 整理和整批草案连续审阅', async ({ page }) => {
     await expect(dialog.getByRole('status')).toHaveText('正在识别书目信息…');
     await expect(dialog.getByRole('status')).toHaveText('已生成 1 份待确认草案');
     expect(polls).toBe(2);
-    await dialog.getByRole('button', { name: '查看待确认草案' }).click();
+    await dialog.getByRole('button', { name: '审阅本次 1 份草案' }).click();
 
-    await page.getByRole('button', { name: '查看草案 海岸书目整理草案', exact: true }).click();
+    await expect(page.getByText('第 1 / 1 份')).toBeVisible();
     const detail = page.getByRole('article', { name: '草案详情' });
     await expect(detail.getByText('共 2 本书')).toBeVisible();
     await expect(detail.getByRole('cell', { name: '潮汐来信', exact: true })).toBeVisible();
     await expect(detail.getByRole('cell', { name: '北岸码头日志', exact: true })).toBeVisible();
     await expect(detail.getByRole('button', { name: '修改草案' })).toBeDisabled();
     await capture(page, 'batch-draft', detail.locator(':scope > .book-curation-preview'));
-    await page.getByRole('button', { name: '下一条', exact: true }).click();
-    await expect(detail.getByRole('heading', { name: '潮汐旧草案' })).toBeVisible();
-    await page.getByRole('button', { name: '上一条', exact: true }).click();
     const acceptance = page.waitForRequest((request) =>
       request.url().endsWith(`/drafts/${created.id}/accept`),
     );
-    await detail.getByRole('button', { name: '接受并应用' }).click();
+    await detail.getByRole('button', { name: '接受并继续' }).click();
     expect((await acceptance).postDataJSON().preview_digest).toBe(created!.preview_digest);
-    await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
-    await expect(page.locator('[role="status"].workspace-notice')).toContainText('已自动归档 1 条');
+    await expect(page.getByText('本次审阅总结')).toBeVisible();
+    await expect(page.getByText(next.title)).toHaveCount(0);
+    await page.getByRole('button', { name: '查看全部草案' }).click();
+    await page.getByRole('button', { name: '查看草案 ' + next.title }).click();
     const applied = await (await page.request.get(`/api/v1/agent/drafts/${created!.id}`)).json();
     expect(applied.status).toBe('applied');
     expect(applied.result.book_ids.sort()).toEqual([first, second].sort());
@@ -384,9 +384,9 @@ test('书库规则扫描先完成，按需跳过干净增量或打开已生成�
     );
     await scan.click();
     await expect(panel.getByText('已生成 1 份待确认草案')).toBeVisible();
-    await panel.getByRole('button', { name: '查看待确认草案' }).click();
-    await page.getByRole('button', { name: '查看草案 扫描后的书目草案', exact: true }).click();
-    await page.getByRole('button', { name: '拒绝草案', exact: true }).click();
+    await panel.getByRole('button', { name: '审阅本次 1 份草案' }).click();
+    await expect(page.getByRole('heading', { name: '扫描后的书目草案' })).toBeVisible();
+    await page.getByRole('button', { name: '拒绝并继续', exact: true }).click();
   } finally {
     await page.request.delete(`/api/v1/agent/connections/${connectionId}`, { headers });
     await rm(source, { recursive: true, force: true });
@@ -503,17 +503,32 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
 
     const openAndPlayBook = async (bookTitle: string) => {
       await section(page, '书架');
-      await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+      const librarySelect = page.getByLabel('书库', { exact: true });
+      await expect(librarySelect).toBeVisible();
+      if ((await librarySelect.inputValue()) !== libraryId) {
+        await Promise.all([
+          page.waitForResponse(
+            (res) =>
+              res.url().includes('/api/v1/books') &&
+              new URL(res.url()).searchParams.get('library_id') === libraryId &&
+              res.ok(),
+          ),
+          librarySelect.selectOption(libraryId),
+        ]);
+      }
       const seriesCard = page.getByRole('button', {
         name: `${autoplaySeries} · 共 4 册`,
         exact: true,
       });
       const bookCard = page.getByRole('button', { name: bookTitle, exact: false });
       await expect(seriesCard.or(bookCard).first()).toBeVisible();
-      if (await seriesCard.isVisible().catch(() => false)) {
-        await seriesCard.click();
-      }
-      await bookCard.first().click();
+      await expect(async () => {
+        if (await seriesCard.isVisible().catch(() => false)) {
+          await seriesCard.click({ timeout: 2000 });
+        }
+        await expect(bookCard.first()).toBeVisible({ timeout: 1000 });
+        await bookCard.first().click({ timeout: 2000 });
+      }).toPass({ timeout: 15000 });
       await page.getByRole('button', { name: /^(?:收听|继续收听|重新收听)$/ }).click();
     };
 
@@ -548,7 +563,9 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
     const desktopAutoplay = playerBar
       .locator('.book-series-autoplay-toggle')
       .getByRole('checkbox', { name: '系列连播', exact: true });
-    await expect(playerBar.locator('.now-playing-link')).toHaveText('海上夜航 · 第一卷');
+    await expect(playerBar.locator('.now-playing-credits .now-playing-link')).toHaveText(
+      '海上夜航 · 第一卷',
+    );
     await expect(desktopAutoplay).toBeChecked();
     await waitAudioPlaying(book1.id, 0);
     await capture(page, 'series-autoplay-player');
@@ -567,9 +584,12 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
     const writesBeforeAdvance = progressWrites.length;
     await finishLastChapter(book1.id);
 
-    await expect(playerBar.locator('.now-playing-link')).toHaveText('海上夜航 · 第三卷', {
-      timeout: 15000,
-    });
+    await expect(playerBar.locator('.now-playing-credits .now-playing-link')).toHaveText(
+      '海上夜航 · 第三卷',
+      {
+        timeout: 15000,
+      },
+    );
     const book1Progress = await (
       await page.request.get(`/api/v1/books/${book1.id}/listening-progress`)
     ).json();
@@ -600,7 +620,9 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
       })
       .toBe(true);
     await expect(audio3.evaluate((el: HTMLAudioElement) => el.paused)).resolves.toBe(true);
-    await expect(playerBar.locator('.now-playing-link')).toHaveText('海上夜航 · 第三卷');
+    await expect(playerBar.locator('.now-playing-credits .now-playing-link')).toHaveText(
+      '海上夜航 · 第三卷',
+    );
 
     await desktopAutoplay.uncheck();
     await expect(desktopAutoplay).not.toBeChecked();
@@ -610,18 +632,19 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
     const audio1Off = await finishLastChapter(book1.id);
     await expect.poll(() => audio1Off.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
     await page.waitForTimeout(400);
-    await expect(playerBar.locator('.now-playing-link')).toHaveText('海上夜航 · 第一卷');
+    await expect(playerBar.locator('.now-playing-credits .now-playing-link')).toHaveText(
+      '海上夜航 · 第一卷',
+    );
 
     await desktopAutoplay.check();
     await expect(desktopAutoplay).toBeChecked();
-    await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();
     injectConflictOnce = true;
     await page.getByRole('button', { name: /^(?:收听|继续收听|重新收听)$/ }).click();
     await finishLastChapter(book1.id);
     await expect(playerBar.locator('.player-error')).toBeVisible();
-    await expect(playerBar.locator('.now-playing-link')).toHaveText('海上夜航 · 第一卷');
-
-    await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();
+    await expect(playerBar.locator('.now-playing-credits .now-playing-link')).toHaveText(
+      '海上夜航 · 第一卷',
+    );
   } finally {
     await page.unroute('**/api/v1/books/*/listening-progress', onProgressRoute);
     await page.request.delete(`/api/v1/book-libraries/${libraryId}`, { headers }).catch(() => {});

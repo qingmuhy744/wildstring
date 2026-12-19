@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -18,10 +18,10 @@ from wildstring.library.repository import now
 from wildstring.recommendation_external import ExternalRecommendations
 from wildstring.recommendation_rankings import is_english_user, statistics
 from wildstring.recommendation_sources import (
-    EXTERNAL_SOURCES,
     LOCAL_SOURCES,
-    LastfmSources,
+    RecommendationSources,
     SourceUnavailable,
+    artist_matches,
     local_matches,
 )
 
@@ -36,6 +36,8 @@ REASON_EN = {
     "你已超过30天没有重听这首歌": "You haven't revisited this track in over 30 days",
     "Last.fm 公共来源中找到与本库标题、艺人一致的歌曲": "Matched in your library via public Last.fm charts/tags",
     "根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到": "Matched in your library via Last.fm similar tracks",
+    "这首歌登上了 Apple Music 地区榜单": "This song appears on a regional Apple Music chart",
+    "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人": "ListenBrainz linked this artist to one you listen to or love",
     "从本地曲库中选取": "Selected from your local library",
 }
 DISCOVER_TITLE_EN = {
@@ -73,11 +75,21 @@ Source = Literal[
     "community",
     "discovery",
     "revisit",
+    "apple_music_charts",
+    "listenbrainz_artists",
     "lastfm_similar",
     "lastfm_charts",
     "lastfm_tags",
 ]
-DEFAULT_SOURCES = ["personal", "community", "discovery", "revisit"]
+ExternalSource = Literal[
+    "apple_music_charts", "lastfm_similar", "lastfm_charts", "lastfm_tags", "lastfm_artists"
+]
+SOURCE_REASONS = {
+    "apple_music_charts": "这首歌登上了 Apple Music 地区榜单",
+    "listenbrainz_artists": "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人",
+    "lastfm_similar": "根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到",
+}
+DEFAULT_SOURCES = list(LOCAL_SOURCES)
 
 
 class Preferences(BaseModel):
@@ -87,14 +99,15 @@ class Preferences(BaseModel):
     use_lastfm: bool = False
     count: int = Field(default=20, ge=1, le=50)
     connection_id: str | None = Field(default=None, max_length=128)
-    sources: list[Source] = Field(default_factory=lambda: DEFAULT_SOURCES.copy(), max_length=7)
+    sources: list[Source] = Field(
+        default_factory=lambda: DEFAULT_SOURCES.copy(), max_length=len(get_args(Source))
+    )
     lastfm_tags: list[str] = Field(default_factory=list, max_length=3)
     external_enabled: bool = False
     external_refresh_days: Literal[0, 1, 3, 7, 14, 30] = 7
-    external_sources: list[
-        Literal["lastfm_similar", "lastfm_charts", "lastfm_tags", "lastfm_artists"]
-    ] = Field(
-        default_factory=lambda: ["lastfm_charts", "lastfm_tags", "lastfm_artists"], max_length=4
+    external_sources: list[ExternalSource] = Field(
+        default_factory=lambda: ["lastfm_charts", "lastfm_tags", "lastfm_artists"],
+        max_length=len(get_args(ExternalSource)),
     )
     external_use_ai: bool = False
     external_call_limit: int = Field(default=6, ge=1, le=8)
@@ -122,7 +135,7 @@ class Preferences(BaseModel):
 class GenerationOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     connection_id: str | None = Field(default=None, max_length=128)
-    sources: list[Source] | None = Field(default=None, max_length=7)
+    sources: list[Source] | None = Field(default=None, max_length=len(get_args(Source)))
 
 
 class Discover(GenerationOptions):
@@ -132,7 +145,7 @@ class Discover(GenerationOptions):
 
 class ExternalFeedback(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    external_id: str = Field(pattern=r"^lastfm:[0-9a-f]{64}$")
+    external_id: str = Field(pattern=r"^(lastfm|apple_music):[0-9a-f]{64}$")
     action: Literal["want", "dismiss", "clear"]
 
 
@@ -479,14 +492,64 @@ class Recommendations(ExternalRecommendations):
         if use_lastfm and "lastfm_similar" not in sources:
             sources = [*sources, "lastfm_similar"]
         dismissed, less_artists, actions = self.signals(repository)
-        tracks = self.constrain(
-            [
-                track
-                for track in self.candidates(repository, seed, prompt)
-                if track["id"] not in dismissed
-            ],
-            prompt,
+        candidates = {
+            track["id"]: track
+            for track in self.candidates(repository, seed, prompt)
+            if track["id"] not in dismissed
+        }
+        statuses = [
+            {"id": source, "status": "disabled" if source not in sources else "empty", "matched": 0}
+            for source in get_args(Source)
+        ]
+        adapter = RecommendationSources(self.providers)
+        seeds = (
+            sorted(
+                (
+                    track
+                    for track in candidates.values()
+                    if (track["loved"] or track["play_count"]) and track["artists"]
+                ),
+                key=lambda track: (
+                    track["loved"],
+                    track["play_count"],
+                    fraction(seed, track["id"]),
+                ),
+                reverse=True,
+            )[:2]
+            if "listenbrainz_artists" in sources or "lastfm_similar" in sources
+            else []
         )
+        warnings = []
+        matches = {}
+        for status in statuses:
+            source = status["id"]
+            if source not in sources or source in LOCAL_SOURCES:
+                continue
+            try:
+                if source == "listenbrainz_artists":
+                    artists, cached = adapter.similar_artists(seeds)
+                    tracks = artist_matches(repository, artists)
+                else:
+                    external, cached = adapter.collect(
+                        source, seeds=seeds, tags=options["lastfm_tags"]
+                    )
+                    tracks = local_matches(repository, external).values()
+                    status.update(
+                        candidate_count=len(external), unmatched=len(external) - len(tracks)
+                    )
+                status["cached"] = cached
+                for track in tracks:
+                    identity = track["id"]
+                    if identity not in dismissed:
+                        track.pop("path", None)
+                        candidates[identity] = track
+                        matches.setdefault(identity, []).append(source)
+            except SourceUnavailable as failure:
+                status.update(status="unavailable", error_code=failure.code)
+                warnings.append({"source": source, "code": failure.code})
+        warnings.extend(adapter.warnings)
+        # Apply the same prompt constraints to the sample and every source match.
+        tracks = self.constrain(list(candidates.values()), prompt)
         liked_artists = {
             normalize(artist)
             for track in tracks
@@ -498,14 +561,19 @@ class Recommendations(ExternalRecommendations):
         revisit = (datetime.now(UTC) - timedelta(days=30)).isoformat()
         query = normalize(prompt)
         scored = []
-        statuses = [
-            {"id": source, "status": "disabled" if source not in sources else "empty", "matched": 0}
-            for source in (*LOCAL_SOURCES, *EXTERNAL_SOURCES[:3])
-        ]
         for track in tracks:
             action = actions.get(track["id"], {})
             score = fraction(seed, track["id"]) * 4
-            signals = []
+            signals = [
+                {
+                    "source": source,
+                    "reason": SOURCE_REASONS.get(
+                        source, "Last.fm 公共来源中找到与本库标题、艺人一致的歌曲"
+                    ),
+                }
+                for source in matches.get(track["id"], [])
+            ]
+            score += 3 * len(signals)
             if "personal" in sources:
                 score += min(math.log2(1 + track["play_count"]), 4) * 0.35 + (
                     2 if track["loved"] else 0
@@ -549,53 +617,11 @@ class Recommendations(ExternalRecommendations):
             score += 5 if track["album"] and normalize(track["album"]) in query else 0
             score += sum(3 for genre in track.get("genres", []) if normalize(genre) in query)
             scored.append([score, track, signals])
-        adapter = LastfmSources(self.providers)
-        seed_tracks = [
-            item[1]
-            for item in sorted(scored, key=lambda item: item[0], reverse=True)
-            if item[1]["loved"] or item[1]["play_count"]
-        ][:2]
-        enriched = False
-        warnings = []
+        counts = Counter(signal["source"] for _, _, signals in scored for signal in signals)
         for status in statuses:
-            source = status["id"]
-            if source not in sources:
-                continue
-            if source in LOCAL_SOURCES:
-                status["matched"] = sum(
-                    any(signal["source"] == source for signal in item[2]) for item in scored
-                )
-                status["status"] = "ok" if status["matched"] else "empty"
-                continue
-            try:
-                external, cached = adapter.collect(
-                    source, seeds=seed_tracks, tags=options["lastfm_tags"]
-                )
-                matched = local_matches(repository, external)
-                matching = {track["id"] for track in matched.values()}
-                for item in scored:
-                    if item[1]["id"] in matching:
-                        item[0] += 3
-                        item[2].append(
-                            {
-                                "source": source,
-                                "reason": "Last.fm 公共来源中找到与本库标题、艺人一致的歌曲"
-                                if source != "lastfm_similar"
-                                else "根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到",
-                            }
-                        )
-                status.update(
-                    status="ok" if matched else "empty",
-                    matched=len(matched),
-                    candidate_count=len(external),
-                    unmatched=len(external) - len(matched),
-                    cached=cached,
-                )
-                enriched = enriched or bool(matched)
-            except SourceUnavailable as failure:
-                status.update(status="unavailable", error_code=failure.code, matched=0)
-                warnings.append({"source": source, "code": failure.code})
-        warnings.extend(adapter.warnings)
+            if count_matches := counts[status["id"]]:
+                status.update(status="ok", matched=count_matches)
+        enriched = any(source not in LOCAL_SOURCES for source in counts)
         selected = []
         artist_count, album_count = Counter(), Counter()
         recordings = set()
@@ -888,7 +914,12 @@ class Recommendations(ExternalRecommendations):
                         details["warnings"].append({"source": "ai", "code": str(failure.detail)})
                         details["degraded"] = True
                 if details.get("enriched"):
-                    engine += "+lastfm"
+                    for provider in ("apple_music", "listenbrainz", "lastfm"):
+                        if any(
+                            row["matched"] and row["id"].startswith(provider + "_")
+                            for row in details["source_status"]
+                        ):
+                            engine += "+" + provider
                 row = {
                     "id": uuid4().hex,
                     "day": day,

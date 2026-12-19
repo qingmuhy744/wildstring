@@ -5,9 +5,11 @@ import hmac
 import secrets
 import sqlite3
 import time
+from collections.abc import Callable
 from typing import Literal
 from uuid import uuid4
 
+import anyio
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
@@ -123,6 +125,11 @@ def secret_hash(value):
 class Auth:
     def __init__(self, database: Database, settings: Settings):
         self.database, self.settings = database, settings
+        self.on_sessions_changed: Callable[[str | None], None] | None = None
+
+    def sessions_changed(self, user_id: str | None = None) -> None:
+        if self.on_sessions_changed is not None:
+            self.on_sessions_changed(user_id)
 
     def configured(self) -> bool:
         with self.database.connect(scoped=False) as connection:
@@ -145,6 +152,8 @@ class Auth:
             if result.rowcount:
                 connection.execute("DELETE FROM sessions WHERE user_id='admin'")
                 connection.execute("DELETE FROM login_attempts")
+        if result.rowcount:
+            self.sessions_changed("admin")
 
     def session_cookie(
         self, request: Request, *, connection: sqlite3.Connection | None = None
@@ -208,6 +217,18 @@ class Auth:
     def require_session(self, request: Request) -> dict:
         return self._require_session_with_connection(request)
 
+    def session_is_active(self, request: Request, user_id: str) -> bool:
+        """Check the credentials of an open request without its cached user."""
+        token = self.session_token(request)
+        with self.database.connect(scoped=False) as db:
+            row = self._lookup_session_row(db, request, token)
+        return row is not None and row["id"] == user_id
+
+    async def require_session_async(self, request: Request) -> dict:
+        if getattr(request.state, "user", None) is not None:
+            return self.require_session(request)
+        return await anyio.to_thread.run_sync(self.require_session, request)
+
     def authenticated(self, request: Request) -> bool:
         try:
             self.require_session(request)
@@ -223,6 +244,45 @@ class Auth:
             return require_scope(self.require_session(request), scope)
 
         return dependency
+
+    @staticmethod
+    def cast_node_bearer_token(request: Request) -> str:
+        raw = request.headers.get("authorization", "").strip()
+        scheme, _, token = raw.partition(" ")
+        if scheme.lower() != "bearer":
+            return ""
+        return token.strip()
+
+    def authenticate_cast_node_token(
+        self, token: str, *, connection: sqlite3.Connection | None = None
+    ) -> tuple[dict, dict] | None:
+        if not token or len(token) > 128:
+            return None
+        digest = token_hash(token)
+
+        def lookup(db: sqlite3.Connection):
+            return db.execute(
+                "SELECT cn.id AS node_id, cn.owner_user_id AS owner_user_id, "
+                "cn.name AS node_name, u.* "
+                "FROM cast_nodes cn JOIN users u ON u.id = cn.owner_user_id "
+                "WHERE cn.token_hash=? AND cn.revoked_at IS NULL "
+                "AND u.enabled=1 AND u.password_hash IS NOT NULL",
+                (digest,),
+            ).fetchone()
+
+        if connection is not None:
+            row = lookup(connection)
+        else:
+            with self.database.connect(scoped=False) as db:
+                row = lookup(db)
+        if row is None:
+            return None
+        node = {
+            "id": row["node_id"],
+            "owner_user_id": row["owner_user_id"],
+            "name": row["node_name"],
+        }
+        return node, public_user(row)
 
     @staticmethod
     def require_client(request: Request) -> None:
@@ -357,6 +417,7 @@ class Auth:
             preference = None
             if authenticated:
                 result["user"] = self.require_session(request)
+                result["capabilities"] = ["rich_metadata_filters"]
                 preference = result["user"]["language"]
             # Clients use this before login, when no account setting exists yet.
             result["language"] = resolve_language(
@@ -420,6 +481,7 @@ class Auth:
                     (hashed, user["id"]),
                 )
                 connection.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+            self.sessions_changed(user["id"])
             return self.logout_response(request)
 
         @router.put("/profile")
@@ -470,10 +532,12 @@ class Auth:
         def logout(request: Request):
             self.require_client(request)
             with self.database.connect(write=True) as connection:
-                connection.execute(
-                    "DELETE FROM sessions WHERE token_hash=?",
+                revoked = connection.execute(
+                    "DELETE FROM sessions WHERE token_hash=? RETURNING user_id",
                     (token_hash(self.session_token(request)),),
-                )
+                ).fetchone()
+            if revoked is not None:
+                self.sessions_changed(revoked["user_id"])
             return self.logout_response(request)
 
         from wildstring.avatars import router as avatar_router
@@ -559,9 +623,11 @@ class Auth:
                     (body.profile, body.enabled, user_id),
                 )
                 connection.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
-                return public_user(
+                user = public_user(
                     connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
                 )
+            self.sessions_changed(user_id)
+            return user
 
         @router.post(
             "/{user_id}/password", status_code=204, dependencies=[Depends(self.require_client)]
@@ -580,5 +646,6 @@ class Auth:
                     (hashed, user_id),
                 )
                 connection.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            self.sessions_changed(user_id)
 
         return router

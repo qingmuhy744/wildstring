@@ -12,6 +12,7 @@ from wildstring.agent_common import encoded, future, validate
 from wildstring.agent_models import Inspection
 from wildstring.diagnostics import record_event
 from wildstring.library.repository import now
+from wildstring.retention import cleanup_history
 
 RESUMABLE = {
     "paused_authorization",
@@ -704,12 +705,16 @@ class Automation:
 
     def work(self):
         last_cleanup = 0
+        next_retention = time.monotonic() + 3600
         while not self.stop_event.is_set():
             try:
-                if time.monotonic() - last_cleanup > 3600:
-                    self.cleanup_notifications()
+                clock = time.monotonic()
+                if clock - last_cleanup > 3600:
                     self.cleanup_conversations()
-                    last_cleanup = time.monotonic()
+                    last_cleanup = clock
+                if clock >= next_retention:
+                    next_retention = clock + 3600
+                    cleanup_history(self.database, preview=False)
                 with self.database.connect(write=True) as connection:
                     connection.execute(
                         "UPDATE agent_runs SET status='interrupted',error_code='model_outcome_unknown',updated_at=? WHERE status='running' AND lease_until<?",

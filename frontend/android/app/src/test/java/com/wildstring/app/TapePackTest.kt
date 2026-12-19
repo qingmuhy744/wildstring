@@ -1,11 +1,13 @@
 package com.wildstring.app
 
-import com.wildstring.app.ui.tapePackRadii
+import com.wildstring.app.ui.tapePackRadius
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TapePackTest {
+    private fun tapePackRadii(progress: Float) = tapePackRadius(1f - progress) to tapePackRadius(progress)
+
     @Test fun supplyShrinksAsTakeUpGrows() {
         val start = tapePackRadii(0f)
         val end = tapePackRadii(1f)

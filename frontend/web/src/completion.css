@@ -128,7 +128,7 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 10px 30px #0004;
+  box-shadow: var(--modal-shadow);
 }
 .sleep-popover p {
   margin: 0 0 15px;
@@ -191,10 +191,13 @@
   }
 }
 
-[data-theme='light'] .recommendation-feedback div,
+[data-theme='light'] .recommendation-feedback div {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
 [data-theme='light'] .sleep-popover {
-  background: #eeeee5;
-  color: #2a2b25;
+  background: var(--surface);
+  color: var(--text);
 }
 [data-theme='light'] .completion-page input,
 [data-theme='light'] .completion-page textarea {
@@ -206,10 +209,6 @@
   min-width: 0;
 }
 @media (min-width: 761px) {
-  .player-options .volume {
-    width: 100px;
-    flex-shrink: 0;
-  }
   .player-options .quality-control {
     min-width: 75px;
   }
@@ -218,15 +217,6 @@
 .transport-buttons .play-state {
   pointer-events: none;
   left: calc(50% + 105px);
-}
-
-.candidate-actions {
-  grid-column: 2 / -1;
-  display: flex;
-  gap: 8px;
-}
-.candidate-actions button {
-  padding: 6px 12px;
 }
 
 [data-theme='light'] .mobile-section,
@@ -241,10 +231,12 @@
 }
 @media (min-width: 761px) {
   .player {
-    grid-template-columns: minmax(170px, 1fr) minmax(240px, 1.3fr) max-content;
+    grid-template-columns: minmax(120px, 1fr) minmax(240px, 1.3fr) max-content;
   }
   .player-options {
-    gap: 8px;
+    flex-wrap: wrap;
+    max-width: 600px;
+    gap: 2px 8px;
   }
   .player-options .quality-control {
     flex: 0 0 85px;
@@ -256,18 +248,14 @@
   .player-options .quality-control select {
     width: 85px;
   }
-  .player-options .volume {
-    width: 82px;
-    white-space: nowrap;
-    gap: 6px;
-  }
-  .player-options .volume input {
-    width: 52px;
-  }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
-  .player-options .volume {
-    display: none;
+  .player {
+    padding-block: 10px;
+  }
+  .player .player-options {
+    max-width: 320px;
+    row-gap: 2px;
   }
   .player .play-state {
     display: none;
@@ -402,7 +390,7 @@
   border-radius: 14px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 12px 40px #0005;
+  box-shadow: var(--modal-shadow);
 }
 .playlist-context > strong {
   display: block;
@@ -432,6 +420,7 @@
   margin: 12px 0;
 }
 .device-resume-notice {
+  overflow-wrap: anywhere;
   position: fixed;
   z-index: 900;
   right: 20px;
@@ -573,4 +562,8 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.completion-page .share-restricted {
+  opacity: 0.65;
 }

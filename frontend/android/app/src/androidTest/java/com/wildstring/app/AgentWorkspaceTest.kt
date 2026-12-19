@@ -30,7 +30,7 @@ class AgentWorkspaceTest {
     private class Fixture : AutoCloseable {
         val server = MockWebServer(); val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
         val writes = AtomicInteger(); var status = "pending"; var version = 1; var read = false
-        @Volatile var connections = "[]"
+        @Volatile var connections = """[{"id":"test","name":"测试","model":"test","enabled":true}]"""
         @Volatile var tasks = "[]"
         @Volatile var schedulesGate: CountDownLatch? = null
         @Volatile var readAllGate: CountDownLatch? = null
@@ -43,11 +43,19 @@ class AgentWorkspaceTest {
         var memoryVersion = 1; var searchEnabled = false
         var applicationMode = "manual"; var applicationVersion = 1; var applicationKinds = setOf("playlist", "cover")
         var replacementDraft: JsonObject? = null
+        var noticeEventType = "draft.pending"; var noticeTitle = "新草案待确认"; var noticeSummary = "已生成 1 份草案，尚未应用。"
+        var noticeDraftStatus: String? = null; var noticeDraftRevertible = false
         val trace = "b".repeat(32)
         fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setHeader("X-Wildstring-Trace-Id", trace).setBody(body)
         fun draft(): String {
-            replacementDraft?.let { value -> value.addProperty("status", status); value.addProperty("version", version); return value.toString() }
-            return """{"id":"draft-one","kind":"playlist","title":"久未听的收藏","payload":{"name":"重新听见","track_ids":["song-a","song-b"]},"before":{"name":"原歌单"},"evidence":[{"source":"library","summary":"从本人收藏挑选"}],"status":"$status","version":$version,"created_at":"2026-10-17T12:00:00Z","trace_id":"$trace"}"""
+            replacementDraft?.let { value ->
+                value.addProperty("status", status)
+                value.addProperty("version", version)
+                value.addProperty("revertible", status == "applied" && noticeDraftRevertible)
+                if (status == "reverted") value.addProperty("reverted_at", "2026-12-11T15:00:00Z")
+                return value.toString()
+            }
+            return """{"id":"draft-one","kind":"playlist","title":"久未听的收藏","payload":{"name":"重新听见","track_ids":["song-a","song-b"]},"before":{"name":"原歌单"},"evidence":[{"source":"library","summary":"从本人收藏挑选"}],"status":"$status","version":$version,"revertible":${status == "applied" && noticeDraftRevertible},"created_at":"2026-10-17T12:00:00Z","trace_id":"$trace"}"""
         }
         init {
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this@Fixture) {
@@ -57,9 +65,13 @@ class AgentWorkspaceTest {
                 if (request.method != "GET" && path.contains("/agent/")) writes.incrementAndGet()
                 if (path.endsWith("/auth/status")) return@synchronized json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"agent-alice","username":"alice","profile":"owner"}}""")
                 if (path.endsWith("/auth/login")) return@synchronized json("{}").setHeader("Set-Cookie", "wildstring_session=agent-alice; Path=/; Max-Age=3600")
+                if (path == "/api/v1/ai/catalog-gaps") {
+                    if (requests.count { it.first.endsWith("/catalog-gaps") } == 1) return@synchronized json("{}").setResponseCode(503)
+                    return@synchronized json("""{"artist":"许嵩","total_target":0,"matched":[],"missing":[]}""")
+                }
                 if (path == "/api/v1/agent/application-policy") {
                     if (request.method == "PUT") { assertEquals(applicationVersion.toLong(), body.number("version")); applicationMode = body.text("mode"); applicationKinds = body.getAsJsonArray("kinds").map { it.asString }.toSet(); applicationVersion++ }
-                    return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover", "book_curation"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
                 if (path == "/api/v1/agent/search-settings") {
                     if (request.method == "PUT") searchEnabled = body.flag("enabled")
@@ -79,7 +91,11 @@ class AgentWorkspaceTest {
                 }
                 if (path == "/api/v1/agent/notifications" && read) inboxRefreshGate?.let { check(it.await(20, TimeUnit.SECONDS)) { "Inbox refresh gate was not released" } }
                 if (path == "/api/v1/agent/notifications/read") { read = true; return@synchronized json("{}") }
-                if (path == "/api/v1/agent/notifications") return@synchronized json("""{"items":[{"id":"notice-one","event_id":"event-one","title":"新草案待确认","summary":"已生成 1 份草案，尚未应用。","severity":"info","draft_id":"draft-one","trace_id":"$trace","created_at":"2026-10-17T12:00:00Z","read_at":${if (read) "\"2026-10-17T12:01:00Z\"" else "null"},"version":${if (read) 2 else 1}}],"total":1,"limit":100,"offset":0,"unread_count":${if (read) 0 else 1},"high_watermark":${if (read) 2 else 1},"next_cursor":"c${if (read) 2 else 1}"}""")
+                if (path == "/api/v1/agent/notifications") {
+                    val noticeDraftStatusJson = noticeDraftStatus?.let { "\"$it\"" } ?: "null"
+                    val noticeVersionJson = if (noticeDraftStatus != null) version.toString() else "null"
+                    return@synchronized json("""{"items":[{"id":"notice-one","event_id":"event-one","event_type":"$noticeEventType","title":"$noticeTitle","summary":"$noticeSummary","severity":"info","draft_id":"draft-one","draft_status":$noticeDraftStatusJson,"draft_version":$noticeVersionJson,"draft_revertible":$noticeDraftRevertible,"trace_id":"$trace","created_at":"2026-10-17T12:00:00Z","read_at":${if (read) "\"2026-10-17T12:01:00Z\"" else "null"},"version":${if (read) 2 else 1}}],"total":1,"limit":100,"offset":0,"unread_count":${if (read) 0 else 1},"high_watermark":${if (read) 2 else 1},"next_cursor":"c${if (read) 2 else 1}"}""")
+                }
                 if (path == "/api/v1/agent/connections") return@synchronized json("""{"items":$connections,"total":${JsonParser.parseString(connections).asJsonArray.size()},"limit":100,"offset":0}""").setBodyDelay(350, java.util.concurrent.TimeUnit.MILLISECONDS)
                 if (path == "/api/v1/agent/conversations" && request.method == "GET") return@synchronized json("""{"items":$history,"total":${JsonParser.parseString(history).asJsonArray.size()},"limit":100,"offset":0}""")
                 if (path.startsWith("/api/v1/agent/conversations/history-")) {
@@ -97,8 +113,19 @@ class AgentWorkspaceTest {
                 if (path == "/api/v1/agent/conversations" && request.method == "POST") return@synchronized json("""{"id":"conversation-one","title":"新对话","messages":[],"runs":[]}""")
                 if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":"${body.text("content")}"},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
                 if (path == "/api/v1/agent/drafts") return@synchronized json("""{"items":[${draft()}],"total":1,"limit":100,"offset":0}""")
+                if (path.endsWith("/draft-one/approve") || path.endsWith("/draft-one/apply")) {
+                    status = if (path.endsWith("/approve")) "approved" else "applied"
+                    version++
+                    return@synchronized json(draft())
+                }
                 if (path.endsWith("/draft-one/accept")) { assertEquals(version.toLong(), body.number("version")); assertTrue(body.text("idempotency_key").isNotBlank()); status = "applied"; return@synchronized json(draft()).setBodyDelay(draftActionResponseDelayMs, TimeUnit.MILLISECONDS) }
+                if (path.endsWith("/draft-one/revert")) { assertEquals(version.toLong(), body.number("version")); status = "reverted"; version++; read = true; noticeDraftStatus = "reverted"; noticeDraftRevertible = false; return@synchronized json(draft()) }
                 if (path.endsWith("/draft-one")) return@synchronized json(draft())
+                if (path.endsWith("/stream")) {
+                    val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
+                    return@synchronized MockResponse().setHeader("Content-Type", "audio/mpeg").setBody(okio.Buffer().write(audio))
+                }
+                if (path.endsWith("/tracks/denied")) return@synchronized json("{}").setResponseCode(403)
                 if (path.endsWith("/song-a") || path.endsWith("/song-b")) return@synchronized json("""{"id":"${path.substringAfterLast('/')}","title":"${if (path.endsWith("song-a")) "合成歌曲甲" else "合成歌曲乙"}","artists":["合成艺人"],"duration_ms":12000,"format":"mp3"}""")
                 if (path == "/api/v1/agent/tasks" && request.method == "POST") return@synchronized json("""{"id":"task-one","status":"queued"}""")
                 if (path == "/api/v1/agent/tasks") return@synchronized json("""{"items":$tasks,"total":${JsonParser.parseString(tasks).asJsonArray.size()},"limit":100,"offset":0}""")
@@ -120,6 +147,9 @@ class AgentWorkspaceTest {
         val address = fixture.server.url("/").newBuilder().host("127.0.0.1").build().toString()
         val login = compose.runOnIdle { vm.connect(address, "alice", "synthetic-password", true) }
         compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.connecting }
+        if (JsonParser.parseString(fixture.connections).asJsonArray.any { it.asJsonObject.flag("enabled") }) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("nav-assistant").fetchSemanticsNodes().isNotEmpty() }
+        }
     }
     private fun openPreferences() {
         compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
@@ -129,17 +159,28 @@ class AgentWorkspaceTest {
         openPreferences()
         compose.onNodeWithTag("setting-inbox").performScrollTo().performClick()
     }
-    @Test fun heavyApplicationPolicyAndConnectionsAreNotExposedOnPhone() {
+    private fun closeNotifications() {
+        compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
+        val settingsBack = compose.onNodeWithTag("settings-back")
+        settingsBack.performClick()
+        if (settingsBack.isDisplayed()) settingsBack.performClick()
+        compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
+    }
+    @Test fun disabledModelsHideAssistantButKeepWebSettingsOnPhone() {
         val vm = vm()
         Fixture().use { fixture -> try {
+            fixture.connections = """[{"id":"disabled","enabled":false}]"""
             connect(vm, fixture)
             openPreferences()
-            compose.onNodeWithText("模型连接", substring = false).assertDoesNotExist()
+            compose.onNodeWithTag("setting-models").performScrollTo().assertHasClickAction()
+            compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
             compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
             compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
             compose.onNodeWithTag("agent-tab-connections").assertDoesNotExist()
             compose.onNodeWithText("整理方式", substring = false).assertDoesNotExist()
             assertFalse(fixture.requests.any { it.first.contains("/application-settings") })
+            compose.onNodeWithTag("setting-models").performClick()
+            compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
     @Test fun researchSettingsAndExplicitMemoryCanBeSavedEditedAndDeleted() {
@@ -220,12 +261,17 @@ class AgentWorkspaceTest {
             fixture.rejectHistoryDelete = true
             connect(vm, fixture)
             compose.onNodeWithTag("nav-assistant").performClick()
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.agent_ws_history), substring = false).performClick()
+            val usesHistoryDialog = !compose.onNodeWithTag("agent-two-pane").isDisplayed()
+            fun openHistoryDialog() {
+                val button = hasContentDescription(uiString(R.string.agent_ws_history)) and hasClickAction() and isEnabled()
+                compose.waitUntil(15_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(button).performClick()
+            }
+            if (usesHistoryDialog) openHistoryDialog()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-open-history-b").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history-open-history-b").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("保留内容 b").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.agent_ws_history), substring = false).performClick()
+            if (usesHistoryDialog) openHistoryDialog()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-actions-history-a").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history-actions-history-a").performClick()
             compose.onNodeWithText(uiString(R.string.agent_ws_rename), substring = false).performClick()
@@ -247,7 +293,9 @@ class AgentWorkspaceTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_plat_err_conversation_busy), substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(uiString(R.string.agent_ws_delete), substring = false).performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-open-history-a").fetchSemanticsNodes().isEmpty() }
-            compose.onNode(hasText(uiString(R.string.agent_ws_close), substring = false) and hasAnyAncestor(hasTestTag("agent-history-dialog"))).performClick()
+            if (usesHistoryDialog) {
+                compose.onNode(hasText(uiString(R.string.agent_ws_close), substring = false) and hasAnyAncestor(hasTestTag("agent-history-dialog"))).performClick()
+            }
             compose.onNodeWithText("保留内容 b", substring = false).assertExists()
             compose.onNodeWithContentDescription(uiString(R.string.agent_ws_more)).performClick()
             compose.onNodeWithText(uiString(R.string.agent_ws_delete), substring = false).performClick()
@@ -272,9 +320,12 @@ class AgentWorkspaceTest {
         Fixture().use { fixture -> try {
             connect(vm, fixture)
             openNotifications()
-            compose.waitUntil(15_000) { compose.onAllNodesWithText("新草案待确认").fetchSemanticsNodes().isNotEmpty() }
+            // A refresh keeps cached rows visible while the action is disabled.
+            val markAllRead = hasText(uiString(R.string.agent_ws_mark_all_read)) and isEnabled()
+            compose.waitUntil(15_000) { compose.onNode(markAllRead).isDisplayed() }
+            compose.onNodeWithText("新草案待确认").assertExists()
             fixture.rejectReadAll = true
-            compose.onNodeWithText(uiString(R.string.agent_ws_mark_all_read)).performClick()
+            compose.onNode(markAllRead).performClick()
             compose.waitUntil(15_000) { fixture.requests.count { it.first == "POST /api/v1/agent/notifications/read-all" } == 1 }
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_plat_err_generic, 500), substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("新草案待确认").assertExists()
@@ -283,7 +334,7 @@ class AgentWorkspaceTest {
             fixture.rejectReadAll = false
             val readGate = CountDownLatch(1); val refreshGate = CountDownLatch(1)
             fixture.readAllGate = readGate; fixture.inboxRefreshGate = refreshGate
-            compose.onNodeWithText(uiString(R.string.agent_ws_mark_all_read)).performClick()
+            compose.onNode(markAllRead).performClick()
             compose.waitUntil(15_000) { fixture.requests.count { it.first == "POST /api/v1/agent/notifications/read-all" } == 2 }
             val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo) and hasAnyAncestor(hasTestTag("agent-notifications"))
             compose.onAllNodes(progress).assertCountEquals(1)
@@ -321,6 +372,86 @@ class AgentWorkspaceTest {
             compose.runOnIdle { vm.repository.session.invalidate() }
         } }
     }
+    @Test fun patchPreviewsOnlyAuthorizedAdditionsAndAcceptsReviewedVersion() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.replacementDraft = JsonParser.parseString("""
+                {"id":"draft-one","kind":"playlist","title":"夜行","before":{"name":"夜行"},
+                 "payload":{"operation":"patch","playlist_id":"night","add_track_ids":["denied","song-a"],"remove_track_ids":["song-b"]},
+                 "preview_digest":"reviewed","evidence":[]}
+            """).asJsonObject
+            connect(vm, fixture)
+            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("agent-chat-input").performTextInput("调整夜行歌单")
+            compose.onNodeWithTag("agent-chat-send").assertIsEnabled().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("试听新增").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("无权访问或不可用").assertExists()
+            compose.onNodeWithText("试听新增").performScrollTo().performClick()
+            compose.waitUntil(15_000) { vm.state.value.playing && vm.state.value.current?.id == "song-a" }
+            compose.onNodeWithText("接到队尾").performScrollTo().performClick()
+            compose.waitUntil(15_000) { vm.state.value.queue.map { it.trackId } == listOf("song-a", "song-a") }
+            compose.onNodeWithText("接受更改").performScrollTo().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(fixture.requests.any { it.first.endsWith("/tracks/song-b") })
+            assertEquals("reviewed", fixture.requests.single { it.first.endsWith("/draft-one/accept") }.second.text("preview_digest"))
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun currentTrackRequiresExplicitSelectionAndPromptsProtectInput() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            compose.runOnIdle {
+                vm.settings.appearance("light")
+                vm.play(listOf(Track("song-a", "合成歌曲甲", listOf("合成艺人"), null, 120000)), 0)
+            }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("assistant-current") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            capture("current-light.png")
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("current-dark.png", dark = true)
+            compose.onNodeWithTag("assistant-current").performClick()
+            capture("context-dark.png", dark = true)
+            compose.runOnIdle { vm.settings.appearance("light") }
+            compose.onNodeWithTag("appearance-light").assertExists()
+            capture("context-light.png")
+            compose.onNodeWithText("介绍这首歌的风格").performClick()
+            compose.onNodeWithTag("agent-chat-input").assertTextContains("介绍这首歌的风格")
+            compose.onNodeWithText("推荐相似作品").assertIsNotEnabled()
+            compose.onNodeWithTag("assistant-context").performClick()
+            compose.onNodeWithTag("assistant-context").assertDoesNotExist()
+            assertFalse(fixture.requests.any { it.first.endsWith("/messages") })
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun gapLookupUsesOnlyNamedArtistsAndOffersRetry() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            compose.runOnIdle { vm.settings.appearance(theme) }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            val input = compose.onNodeWithTag("agent-chat-input")
+            fun submit(text: String) {
+                compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                input.performTextReplacement(text)
+                compose.onNodeWithTag("agent-chat-send").performClick()
+            }
+            submit("万能青年旅店的代表作")
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(fixture.requests.any { it.first.endsWith("/catalog-gaps") })
+            submit("许嵩的代表作")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.gap_failed)).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("许嵩", fixture.requests.single { it.first.endsWith("/catalog-gaps") }.second.text("artist"))
+            auditShot("gap-error")
+            compose.onNodeWithText(uiString(R.string.retry)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.gap_empty)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.gap_card_all_collected)).assertDoesNotExist()
+            auditShot("gap-empty")
+        } finally {
+            compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+        } }
+    }
+
     @Test fun mobileAssistantNotificationAndConcreteApprovalRoundTrip() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -343,11 +474,8 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("notice-filter-read").performClick()
             compose.onNodeWithText("新草案待确认").assertExists()
             assertEquals("History filtering must not write", 1, fixture.writes.get())
-            compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
-            compose.onNodeWithTag("settings-back").performClick()
-            compose.onNodeWithTag("settings-back").performClick()
+            closeNotifications()
             compose.onNodeWithTag("nav-assistant").performClick()
-            // The chat tab independently loads connection permissions and history.
             // Wait for the actual editor to leave its loading/disabled state.
             compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("agent-chat-input").performTextInput("整理很久没听的收藏")
@@ -356,23 +484,37 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("agent-chat-send").assertIsEnabled().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
             compose.activityRule.scenario.onActivity { activity -> androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("合成歌曲甲").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("查看草案详情").performScrollTo()
             capture("agent-chat-phone.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
             compose.onNodeWithTag("appearance-dark").assertExists()
             capture("agent-chat-dark-phone.png", dark = true)
             compose.runOnIdle { vm.settings.appearance("system") }
-            compose.onNodeWithText("已生成歌单/整理草案 · 点击查看并一键应用").performScrollTo().performClick()
+            compose.onNodeWithText("查看草案详情").performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("久未听的收藏").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("1. 合成歌曲甲").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("原歌单 → 重新听见").assertExists()
-            compose.onNodeWithText("从本人收藏挑选", substring = true).assertExists()
+            compose.onNodeWithText("library · 从本人收藏挑选").assertExists()
             assertEquals("pending", fixture.status)
+            compose.onNodeWithText(uiString(R.string.agent_ws_reject)).performClick()
+            compose.onNodeWithTag("draft-confirm-reject").assertIsDisplayed()
+            compose.onNodeWithTag("draft-confirm").assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.agent_ws_cancel)).performClick()
+            assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/reject") })
+            fixture.noticeDraftStatus = "applied"
+            fixture.noticeDraftRevertible = true
             compose.onNodeWithTag("draft-confirm").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("已应用").fetchSemanticsNodes().isNotEmpty() }
             assertEquals("applied", fixture.status)
             compose.onAllNodesWithText("已应用").onFirst().assertExists()
             assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/accept") })
             capture("agent-draft-phone.png")
+            compose.onNodeWithTag("draft-revert").performClick()
+            compose.onNodeWithTag("draft-revert-confirm").assertIsDisplayed()
+            compose.onNodeWithTag("draft-revert").assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.agent_ws_cancel)).performClick()
+            assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/revert") })
             compose.onNodeWithText("关闭", useUnmergedTree = true).performClick()
             compose.onNodeWithTag("draft-open-draft-one").assertDoesNotExist()
             compose.onNodeWithTag("draft-filter-history").performClick()
@@ -382,26 +524,61 @@ class AgentWorkspaceTest {
     }
     @Test fun metadataArtworkAndLyricCandidatesAreHandledOnWebOnly() {
         val vm = vm()
-        for (kind in listOf("metadata", "metadata_batch", "lyrics", "cover", "intake")) {
+        for (kind in listOf("metadata", "metadata_batch", "lyrics_batch", "lyrics", "cover", "intake")) {
             Fixture().use { fixture -> try {
                 fixture.replacementDraft = JsonParser.parseString("""{"id":"draft-one","kind":"$kind","title":"资料候选","payload":{},"before":{},"evidence":[],"status":"pending","version":1}""").asJsonObject
                 connect(vm, fixture)
                 openNotifications()
                 compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_draft)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).performClick()
-                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.metadata_review_on_web)).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.manage_on_web)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("draft-confirm").assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.agent_ws_reject), substring = false).assertDoesNotExist()
                 assertEquals("pending", fixture.status)
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") || it.first.endsWith("/draft-one/cover-preview") })
+                compose.onNodeWithText(uiString(R.string.review_web)).assertHasClickAction()
+                compose.onNodeWithText(uiString(R.string.review_copy)).assertHasClickAction()
                 if (kind == "lyrics") capture("candidate-web-only-phone.png")
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
-                compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
-                compose.onNodeWithTag("settings-back").performClick()
-                compose.onNodeWithTag("settings-back").performClick()
+                closeNotifications()
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
         }
     }
+    @Test fun albumDescriptionReviewApprovesAppliesAndReverts() {
+        val vm = vm()
+        Fixture().use { fixture ->
+            try {
+                val digest = "c".repeat(64)
+                fixture.noticeDraftRevertible = true
+                fixture.replacementDraft = JsonParser.parseString("""{"id":"draft-one","kind":"album_metadata","title":"晚风",
+                    "payload":{"album_id":"a","metadata_version":2,"description":"新录音"},
+                    "before":{"album_id":"a","album_title":"山间录音","artists":["青山","河岸"],"description":"旧录音","metadata_version":2},
+                    "preview_digest":"$digest","evidence":[]}""").asJsonObject
+                connect(vm, fixture)
+                openNotifications()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_draft)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).performClick()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText("新录音").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("旧录音").assertExists()
+                compose.onNodeWithTag("album-draft-target").assertTextContains("山间录音 · 青山 / 河岸 · a", substring = true)
+                auditShot("album-draft")
+                compose.onNodeWithTag("draft-confirm").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodes(hasText(uiString(R.string.books_candidate_apply)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("draft-confirm").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("draft-revert") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                val mutations = fixture.requests.filter { it.first.contains("/draft-one/") }
+                assertEquals(listOf("approve", "apply"), mutations.map { it.first.substringAfterLast('/') })
+                assertEquals(listOf(1L, 2L), mutations.map { it.second.number("version") })
+                assertTrue(mutations.all { it.second.text("preview_digest") == digest })
+                assertTrue(mutations.last().second.text("idempotency_key").isNotBlank())
+                compose.onNodeWithTag("draft-revert").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("draft-revert-confirm") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("draft-revert-confirm").performClick()
+                compose.waitUntil(15_000) { fixture.status == "reverted" }
+            } finally { compose.runOnIdle { vm.repository.session.invalidate() } }
+        }
+    }
+
     @Test fun bookCurationAndRuleDraftsShowSummaryOnMobileWithoutMutation() {
         val vm = vm()
         val samples = listOf(
@@ -448,11 +625,18 @@ class AgentWorkspaceTest {
                 compose.onNodeWithText(uiString(R.string.agent_ws_reject), substring = false).assertDoesNotExist()
                 assertEquals("pending", fixture.status)
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") })
-                if (shouldCapture) capture("book-rule-draft-web-only-phone.png")
+                compose.onNodeWithText(uiString(R.string.review_web)).assertHasClickAction()
+                if (shouldCapture) {
+                    compose.runOnIdle { vm.settings.appearance("light") }
+                    capture("handoff-light.png")
+                    compose.runOnIdle { vm.settings.appearance("dark") }
+                    capture("handoff-dark.png", dark = true)
+                    compose.onNodeWithText(uiString(R.string.review_copy)).performClick()
+                    compose.onNodeWithText(uiString(R.string.review_copied)).assertExists()
+                    compose.runOnIdle { vm.settings.appearance("system") }
+                }
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
-                compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
-                compose.onNodeWithTag("settings-back").performClick()
-                compose.onNodeWithTag("settings-back").performClick()
+                closeNotifications()
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
         }
     }
@@ -483,8 +667,36 @@ class AgentWorkspaceTest {
             runBlocking { vm.agent.refreshInbox(force = true) }
             assertEquals(false, vm.agent.inbox.value.supported)
             assertTrue(vm.agent.inbox.value.error!!.contains(uiString(R.string.agent_plat_err_status_404)))
-            assertTrue(vm.agent.inbox.value.error!!.contains(fixture.trace))
+            assertFalse(vm.agent.inbox.value.error!!.contains(fixture.trace))
+            assertNull(vm.agent.inbox.value.diagnostic)
             assertEquals(0, fixture.writes.get())
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun inboxOffersCopyOnlyForServiceFailures() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            val status = java.util.concurrent.atomic.AtomicInteger(503)
+            fixture.server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) =
+                    fixture.json("""{"detail":"temporary_unavailable"}""").setResponseCode(status.get())
+            }
+            openNotifications()
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            val copy = uiString(R.string.diagnostic_copy)
+            compose.onNodeWithText(copy).assertIsDisplayed()
+            compose.onNodeWithText(fixture.trace, substring = true).assertDoesNotExist()
+            capture("inbox-service.png")
+            compose.onNodeWithText(copy).performClick()
+            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+            assertEquals(fixture.trace, clipboard.primaryClip!!.getItemAt(0).text.toString())
+            status.set(403)
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            compose.onNodeWithText(uiString(R.string.agent_plat_err_status_403)).assertIsDisplayed()
+            compose.onNodeWithText(copy).assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.copied)).assertDoesNotExist()
+            compose.onNodeWithText(fixture.trace, substring = true).assertDoesNotExist()
+            capture("inbox-permission.png")
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
     @Test fun playbackDiagnosticsCanBeCopiedWithoutLibraryOrCredentials() {
@@ -503,5 +715,46 @@ class AgentWorkspaceTest {
             assertTrue(copied.contains("platform_duration_ms")); assertFalse(copied.contains("alice"))
             assertFalse(copied.contains("wildstring_session")); assertFalse(copied.contains("http://"))
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun appliedRevertibleNotificationShowsChangeSummaryAndSupportsRevert() {
+        val vm = vm()
+        fun captureBothThemes(name: String) {
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("$name-dark.png", dark = true)
+            compose.runOnIdle { vm.settings.appearance("light") }
+            capture("$name-light.png")
+        }
+
+        Fixture().use { fixture -> try {
+            fixture.status = "applied"
+            fixture.version = 1
+            fixture.noticeEventType = "draft.applied"
+            fixture.noticeTitle = "曲库整理已自动应用"
+            fixture.noticeSummary = "合并李志专辑为双碟专辑"
+            fixture.noticeDraftStatus = "applied"
+            fixture.noticeDraftRevertible = true
+            fixture.replacementDraft = JsonParser.parseString(
+                """{"id":"draft-one","kind":"metadata_batch","title":"合并李志专辑","payload":{"items":[{"overrides":{"album":"Best Selection"}},{"overrides":{"disc_number":2}}]},"before":{},"evidence":[],"result":{"track_count":20,"application_mode":"automatic"},"status":"applied","version":1,"revertible":true}"""
+            ).asJsonObject
+            connect(vm, fixture)
+            openNotifications()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_change)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).assertDoesNotExist()
+            compose.onNodeWithTag("notice-revert-notice-one").assertExists()
+            captureBothThemes("notice-revert-list")
+
+            compose.onNodeWithText(uiString(R.string.agent_ws_view_change)).performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_change_track_count, 20)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.manage_on_web)).assertDoesNotExist()
+            captureBothThemes("notice-change-summary")
+            compose.onNodeWithTag("draft-revert").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert-confirm").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("draft-revert").assertDoesNotExist()
+            captureBothThemes("notice-revert-confirm")
+            compose.onNodeWithTag("draft-revert-confirm").performClick()
+            compose.waitUntil(15_000) { fixture.status == "reverted" }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_draft_status_reverted)).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/revert") && it.second.number("version") == 1L })
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
     }
 }

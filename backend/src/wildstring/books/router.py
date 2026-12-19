@@ -41,7 +41,7 @@ BOOK_FIELDS = (
                             'chapter_count',a.chapter_count,'codec_summary',a.codec_summary)
         FROM book_audiobooks a WHERE a.book_id=b.id) AS audiobook_summary"""
 )
-BOOK_MEDIA_SUFFIXES = {".epub", ".txt", ".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus"}
+BOOK_MEDIA_SUFFIXES = {".epub", ".txt", ".pdf", ".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus"}
 
 
 def public_book(row):
@@ -104,7 +104,7 @@ def series_summary(rows):
     }
 
 
-class BookLibraryInput(BaseModel):
+class _BookLibraryFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
     source_roots: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(
@@ -114,6 +114,9 @@ class BookLibraryInput(BaseModel):
         default=None, max_length=32
     )
     managed_root: str | None = Field(default=None, min_length=1, max_length=4096)
+
+
+class BookLibraryInput(_BookLibraryFields):
     storage_mode: Literal["copy", "hardlink"] = "copy"
     default_access: Literal["all", "restricted"] = "restricted"
     auto_pair: bool = Field(default=True, strict=True)
@@ -121,16 +124,7 @@ class BookLibraryInput(BaseModel):
     ignore_patterns: IgnorePatterns = Field(default_factory=list)
 
 
-class BookLibraryUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=100)
-    source_roots: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(
-        default_factory=list, max_length=32
-    )
-    paused_source_roots: list[Annotated[str, Field(min_length=1, max_length=4096)]] | None = Field(
-        default=None, max_length=32
-    )
-    managed_root: str | None = Field(default=None, min_length=1, max_length=4096)
+class BookLibraryUpdate(_BookLibraryFields):
     storage_mode: Literal["copy", "hardlink"] | None = None
     default_access: Literal["all", "restricted"] | None = None
     auto_pair: bool | None = Field(default=None, strict=True)
@@ -208,6 +202,7 @@ def router(
     transcoding,
     *,
     podcasts=None,
+    events,
     search_gate=None,
     allow_fake_ip: bool = False,
 ):
@@ -686,7 +681,7 @@ def router(
     router.include_router(
         content_router(database, catalog.settings, auth, transcoding, catalog.remote_storage)
     )
-    router.include_router(progress_router(database, auth, catalog.settings))
+    router.include_router(progress_router(database, auth, catalog.settings, events=events))
     router.include_router(
         metadata_router(
             database,

@@ -2,6 +2,142 @@ import type { AgentDraft, Evidence } from './agent-api';
 import { useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { time } from './api';
+
+export function LyricsRevisionPreview({ draft }: { draft: AgentDraft }) {
+  const { t } = useTranslation();
+  const before = draft.before as {
+    title: string;
+    artists: string[];
+    patches: { index: number; text: string; time_ms: number | null; word_timed: boolean }[];
+  };
+  const patches = draft.payload.patches as { line_id: string; after: string; reason: string }[];
+  return (
+    <section className="transcript-review" aria-label={t('lyricsRevision.title')}>
+      <strong>{[before.title, ...before.artists].join(' · ')}</strong>
+      <table className="workspace-diff">
+        <thead>
+          <tr>
+            <th scope="col">{t('lyricsRevision.line')}</th>
+            <th scope="col">{t('agentWorkbench.tableCurrent')}</th>
+            <th scope="col">{t('agentWorkbench.tableSuggested')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {patches.map((patch, index) => {
+            const line = before.patches[index];
+            return (
+              <tr key={patch.line_id}>
+                <th scope="row" className="tnum">
+                  {line.index + 1}
+                  {line.time_ms != null && <div>{time(line.time_ms / 1000)}</div>}
+                </th>
+                <td>{line.text}</td>
+                <td>
+                  <strong>{patch.after}</strong>
+                  <div className="muted">{patch.reason}</div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {before.patches.some((line) => line.word_timed) && (
+        <p className="muted">{t('lyricsRevision.timing')}</p>
+      )}
+    </section>
+  );
+}
+
+interface SpeakerAlias {
+  cluster_id: string;
+  speaker: string;
+}
+
+export function TranscriptDraftPreview({ draft }: { draft: AgentDraft }) {
+  const { t } = useTranslation();
+  const changes = draft.payload as {
+    review_scope: 'partial' | 'complete';
+    speaker_aliases: SpeakerAlias[];
+    patches: { index: number; speaker?: string; text?: string }[];
+  };
+  const before = draft.before as {
+    book_title?: string;
+    chapter_title?: string;
+    podcast_title: string;
+    episode_title: string;
+    speaker_aliases: SpeakerAlias[];
+    patches: {
+      start: number;
+      end: number;
+      speaker: string;
+      cluster_id: string | null;
+      speaker_overridden: boolean;
+      text: string;
+    }[];
+  };
+  const names = new Map(
+    (changes.speaker_aliases ?? []).map((item) => [item.cluster_id, item.speaker]),
+  );
+  return (
+    <section className="transcript-review" aria-label={t('transcriptReview.title')}>
+      <strong>
+        {before.book_title ?? before.podcast_title} · {before.chapter_title ?? before.episode_title}
+      </strong>
+      {draft.kind !== 'book_transcript_review' && (
+        <p className="muted">
+          {t(
+            changes.review_scope === 'complete'
+              ? 'transcriptReview.complete'
+              : 'transcriptReview.partial',
+          )}
+        </p>
+      )}
+      {changes.patches.length || names.size ? (
+        <table className="workspace-diff">
+          <thead>
+            <tr>
+              <th scope="col">{t('transcriptReview.range')}</th>
+              <th scope="col">{t('agentWorkbench.tableCurrent')}</th>
+              <th scope="col">{t('agentWorkbench.tableSuggested')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(changes.speaker_aliases ?? []).map((item, index) => (
+              <tr key={item.cluster_id}>
+                <th scope="row">{t('transcriptReview.alias')}</th>
+                <td>{before.speaker_aliases[index].speaker}</td>
+                <td>{item.speaker}</td>
+              </tr>
+            ))}
+            {changes.patches.map((patch, index) => {
+              const old = before.patches[index];
+              const alias =
+                !old.speaker_overridden && old.cluster_id ? names.get(old.cluster_id) : undefined;
+              return (
+                <tr key={patch.index}>
+                  <th scope="row" className="tnum">
+                    {time(old.start)} – {time(old.end)}
+                  </th>
+                  <td>
+                    <strong>{old.speaker}</strong>
+                    {patch.text && <div>{old.text}</div>}
+                  </td>
+                  <td>
+                    <strong>{patch.speaker ?? alias ?? old.speaker}</strong>
+                    {patch.text && <div>{patch.text}</div>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : (
+        <p>{t('transcriptReview.unchanged')}</p>
+      )}
+    </section>
+  );
+}
 
 interface BatchItem {
   track_id: string;

@@ -1,15 +1,31 @@
 """Bounded public contracts. No client-supplied owner, approval boolean or arbitrary tool."""
 
+from __future__ import annotations
+
 from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from fastapi import HTTPException
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
+from wildstring.books.reading_models import Reading
+from wildstring.library.album_metadata import MAX_DESCRIPTION
 from wildstring.library.inspection import Rule
 
 SCOPES = (
     "library:read",
+    "lyrics:review",
+    "books:review",
+    "books:text",
     "personal:read",
     "drafts:write",
     "drafts:apply",
@@ -20,6 +36,46 @@ SCOPES = (
     "personal:write",
     "web:search",
 )
+
+
+class AgentInputError(HTTPException):
+    def __init__(
+        self,
+        failure: ValidationError | None = None,
+        *,
+        issues: list[dict[str, str]] | None = None,
+    ):
+        super().__init__(422, "agent_invalid_input")
+        if issues is not None:
+            self.issues = [
+                {
+                    "field": str(item.get("field") or "$")[:120],
+                    "type": str(item.get("type") or "value_error")[:60],
+                    "message": str(item.get("message") or "Invalid input")[:160],
+                }
+                for item in issues[:8]
+            ]
+        elif failure is not None:
+            self.issues = [
+                {
+                    "field": ".".join(str(part) for part in issue["loc"])[:120] or "$",
+                    "type": issue["type"],
+                    "message": issue["msg"][:160],
+                }
+                for issue in failure.errors(
+                    include_url=False, include_input=False, include_context=False
+                )[:8]
+            ]
+        else:
+            self.issues = []
+
+    @classmethod
+    def from_issues(cls, issues: list[dict[str, str]]) -> AgentInputError:
+        return cls(issues=issues)
+
+
+def input_error(field: str, issue_type: str, message: str) -> AgentInputError:
+    return AgentInputError(issues=[{"field": field, "type": issue_type, "message": message}])
 
 
 class Input(BaseModel):
@@ -65,17 +121,27 @@ class Evidence(Input):
         return value
 
 
+class AlbumMetadataPayload(Input):
+    album_id: str = Field(min_length=1, max_length=128)
+    metadata_version: int = Field(ge=0)
+    description: str = Field(max_length=MAX_DESCRIPTION)
+
+
 DraftKind = Literal[
+    "album_metadata",
     "playlist",
     "metadata",
     "intake",
     "lyrics",
     "lyrics_batch",
+    "lyrics_revision",
     "cover",
     "metadata_batch",
     "book_curation",
+    "book_transcript_review",
     "book_curation_batch",
     "book_rule",
+    "podcast_transcript_review",
 ]
 
 
@@ -84,6 +150,13 @@ class DraftCreate(Input):
     title: str = Field(min_length=1, max_length=200)
     payload: dict
     evidence: list[Evidence] = Field(default_factory=list, max_length=20)
+    idempotency_key: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_.:-]+$",
+        description="可选的创建幂等键（8–128 字符）。同键重试须匹配初次提交的类型、作用库、标题与 payload，冲突返回 409 draft_idempotency_conflict。",
+    )
 
 
 class DraftPatch(Input):
@@ -108,7 +181,7 @@ class DraftRevertBatch(Input):
 
 class ApplicationPolicy(Input):
     mode: Literal["manual", "automatic"] = "manual"
-    kinds: list[DraftKind] = Field(max_length=7)
+    kinds: list[DraftKind] = Field(max_length=10)
     version: int = Field(ge=1)
 
     @field_validator("kinds")
@@ -305,6 +378,7 @@ class ConversationRename(Input):
 
 
 class RetryRunInput(Input):
+    reader: Reading | None = None
     connection_id: str | None = Field(default=None, max_length=128)
     max_calls: int = Field(default=12, ge=1, le=24)
     locale: Literal["zh", "en"] | None = Field(default=None)

@@ -3,8 +3,8 @@
 A single ``connectedDebugAndroidTest`` run shares one app process across every class, so one
 crash (for example a Compose assertion while an Activity is destroyed) reports every remaining
 test as "not run" and fails the whole regression. Running each class in its own
-``am instrument`` invocation keeps a crash inside the class that caused it, lets a retry repeat
-only the classes that failed, and keeps every attempt's raw output, logcat and screenshots.
+``am instrument`` invocation isolates crashes and keeps each attempt's raw output, logcat and screenshots.
+Retry an isolated assertion failure by method. Incomplete runs repeat the full class.
 
 Usage (emulator already booted, APKs built with ``:app:assembleDebug :app:assembleDebugAndroidTest``):
   python scripts/run_android_instrumented.py --arg realBackend=http://10.0.2.2:19882/
@@ -308,7 +308,17 @@ class ClassRun:
     @property
     def passed(self) -> bool:
         executed = [case for case in self.tests if case.status != "skipped"]
-        return bool(executed) and all(case.status == "passed" for case in executed)
+        return (
+            not self.crash and bool(executed) and all(case.status == "passed" for case in executed)
+        )
+
+    def retry_method(self) -> str | None:
+        if self.crash or self.timed_out or self.device_lost:
+            return None
+        failed = [case for case in self.tests if case.status not in ("passed", "skipped")]
+        if len(failed) == 1 and failed[0].status == "failed" and failed[0].name.isidentifier():
+            return failed[0].name
+        return None
 
     @property
     def counts(self) -> dict[str, int]:
@@ -345,11 +355,14 @@ def write_junit(run: ClassRun, path: Path) -> None:
 
 def run_class(
     options: argparse.Namespace,
-    klass: str,
+    selector: str,
     expected: list[str],
     iteration: int,
     attempt: int,
 ) -> ClassRun:
+    klass, _, method = selector.partition("#")
+    if method:
+        expected = [method]
     short = klass.removeprefix(TEST_PACKAGE_PREFIX)
     directory = options.output / f"iteration-{iteration}" / f"attempt-{attempt}"
     device_output = f"/sdcard/Android/media/{options.app_package}/additional_test_output/{short}"
@@ -360,7 +373,7 @@ def run_class(
     if DEVICE_TROUBLE:
         raise DeviceLost(DEVICE_TROUBLE[-1])
     began = time.monotonic()
-    extras = [*options.extras, ("class", klass), ("additionalTestOutputDir", device_output)]
+    extras = [*options.extras, ("class", selector), ("additionalTestOutputDir", device_output)]
     output, timed_out = instrument(options.runner, extras, options.class_timeout)
     seconds = round(time.monotonic() - began, 3)
     if timed_out:
@@ -468,7 +481,11 @@ def summarize(runs: list[ClassRun], options: argparse.Namespace) -> bool:
     failed = sorted(
         {key[1].removeprefix(TEST_PACKAGE_PREFIX) for key, run in final.items() if not run.passed}
     )
-    executed = sum(run.counts["passed"] for run in final.values())
+    # A method retry replaces only that outcome. Keep other methods from the full run.
+    outcomes = {
+        (run.iteration, run.klass, case.name): case.status for run in runs for case in run.tests
+    }
+    executed = sum(status == "passed" for status in outcomes.values())
     lines = [
         "## Android instrumented tests (one process per class)",
         "",
@@ -482,7 +499,7 @@ def summarize(runs: list[ClassRun], options: argparse.Namespace) -> bool:
             f"| {counts['passed']} | {counts['failed']} | {counts['crashed'] + counts['not-run']} "
             f"| {run.seconds:.0f} | {run.crash.replace('|', '/')[:120]} |"
         )
-    lines += ["", f"Passed tests in final attempts: {executed}"]
+    lines += ["", f"Passed tests after retries: {executed}"]
     recovered_losses = [run for run in runs if run.device_lost and run.recovered]
     if recovered_losses:
         recovered_names = ", ".join(
@@ -683,7 +700,7 @@ def execute(
     lost = ""
     restarts = 0
     for iteration in range(1, options.repeat + 1):
-        pending = list(classes)
+        pending: dict[str, str | None] = dict.fromkeys(classes)
         for attempt in range(1, options.retries + 2):
             if attempt > 1:
                 if not pending or lost:
@@ -694,7 +711,8 @@ def execute(
                         shlex.split(options.before_retry), check=True, timeout=300
                     )
             results: list[ClassRun] = []
-            for klass in pending:
+            for klass, method in pending.items():
+                selector = f"{klass}#{method}" if method else klass
                 short = klass.removeprefix(TEST_PACKAGE_PREFIX)
                 try:
                     if not lost and not device_ready():
@@ -708,11 +726,11 @@ def execute(
                         results.append(not_run(klass, classes[klass], iteration, attempt, reason))
                         continue
                     try:
-                        run = run_class(options, klass, classes[klass], iteration, attempt)
+                        run = run_class(options, selector, classes[klass], iteration, attempt)
                     except DeviceLost as error:
                         if recover_device(options, f"before {short}", restarts):
                             restarts += 1
-                            run = run_class(options, klass, classes[klass], iteration, attempt)
+                            run = run_class(options, selector, classes[klass], iteration, attempt)
                         else:
                             lost = f"Device lost before {short} ({error})"
                             print(f"::error::{lost}; remaining classes not run", flush=True)
@@ -732,7 +750,7 @@ def execute(
                         lost = f"Device lost after {short}"
                         print(f"::error::{lost}; remaining classes not run", flush=True)
             runs += results
-            pending = [run.klass for run in results if not run.passed]
+            pending = {run.klass: run.retry_method() for run in results if not run.passed}
 
 
 if __name__ == "__main__":

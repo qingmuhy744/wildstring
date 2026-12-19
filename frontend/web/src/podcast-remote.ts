@@ -1,7 +1,7 @@
 import { api, ApiError, type Track } from './api';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import type { PodcastPreference } from './podcast-continuation';
-import { podcastEpisodeToTrack } from './podcast-track';
+import { podcastEpisodeToTrack, type PodcastEpisodeTrackSource } from './podcast-track';
 
 export type QueueOrigin = 'manual' | 'rule';
 export type NewEpisodeAction = 'queue_last' | 'queue_next' | 'ignore';
@@ -170,29 +170,24 @@ export function saveShowPlaybackPreference(showId: string, preference: PodcastPr
   });
 }
 
+function deliveryDefaults(current: QueuePreferences): ShowQueuePreference {
+  const autoContinue = current.auto_continue !== false;
+  return {
+    action: current.default_action,
+    auto_limit: current.auto_limit,
+    order: autoContinue ? 'follow' : 'off',
+    skip_completed: true,
+    auto_continue: autoContinue,
+  };
+}
+
 export function saveShowDelivery(showId: string, action: NewEpisodeAction, autoLimit?: number) {
   return serializePreferenceWrite(async () => {
     const current = await getQueuePreferences();
-    const previous = current.shows[showId];
-    const accountAutoContinue = current.auto_continue !== false;
-    current.shows[showId] = {
-      action,
-      auto_limit: autoLimit ?? previous?.auto_limit ?? current.auto_limit,
-      order: previous?.order ?? (accountAutoContinue ? 'follow' : 'off'),
-      skip_completed: previous?.skip_completed ?? true,
-      auto_continue: previous?.auto_continue ?? accountAutoContinue,
-    };
+    const previous = current.shows[showId] ?? deliveryDefaults(current);
+    current.shows[showId] = { ...previous, action, auto_limit: autoLimit ?? previous.auto_limit };
     return putQueuePreferences(current);
   });
-}
-
-export async function removeQueuedEpisode(episodeId: string) {
-  const remote = await getPodcastQueue();
-  if (!remote.items.some((item) => item.episode_id === episodeId)) return remote;
-  return putPodcastQueue(
-    remote.version,
-    remote.items.filter((item) => item.episode_id !== episodeId),
-  );
 }
 
 export function isQueueConflict(error: unknown): error is ApiError {
@@ -208,29 +203,64 @@ export function queueConflictVersion(error: unknown) {
   return typeof version === 'number' ? version : null;
 }
 
-export function saveQueueDefaults(action: NewEpisodeAction, autoLimit?: number) {
+export function saveQueueDefaults(action: NewEpisodeAction, followed: PodcastSummary[]) {
   return serializePreferenceWrite(async () => {
     const current = await getQueuePreferences();
-    current.default_action = action;
-    if (autoLimit !== undefined) {
-      current.auto_limit = Math.max(0, Math.min(100, autoLimit));
+    // The API applies the account fallback dynamically. Keep existing follows on their old rule
+    // in the same preferences write that changes the default for future follows.
+    for (const { id } of followed) {
+      current.shows[id] ??= deliveryDefaults(current);
     }
+    current.default_action = action;
     return putQueuePreferences(current);
   });
 }
 
-export async function resolveQueuedTracks(items: RemoteQueueItem[]): Promise<Track[]> {
-  const tracks: Track[] = [];
-  for (const item of items) {
-    const episode = await api<PodcastEpisode>(
-      `/podcasts/episodes/${encodeURIComponent(item.episode_id)}`,
-    );
-    const detail = await api<{ podcast: PodcastSummary }>(
-      `/podcasts/${encodeURIComponent(episode.podcast_id)}`,
-    );
-    const track = podcastEpisodeToTrack(episode, detail.podcast);
-    track.podcast_queue_origin = item.origin;
-    tracks.push(track);
-  }
-  return tracks;
+export function readPodcastEpisode(id: string, signal?: AbortSignal) {
+  return api<PodcastEpisode & { podcast_title: string; author: string; cover_url: string }>(
+    `/podcasts/episodes/${encodeURIComponent(id)}`,
+    { signal },
+  );
+}
+
+type QueueEpisode = PodcastEpisodeTrackSource & {
+  podcast_id: string;
+  podcast_title: string;
+  author: string;
+  cover_url: string;
+};
+
+function queueTrack(episode: QueueEpisode) {
+  return podcastEpisodeToTrack(episode, {
+    id: episode.podcast_id,
+    title: episode.podcast_title,
+    author: episode.author,
+    cover_url: episode.cover_url,
+  });
+}
+
+export async function readPodcastTrack(id: string, signal?: AbortSignal) {
+  return queueTrack(await readPodcastEpisode(id, signal));
+}
+
+export async function readQueueEpisodes(items: RemoteQueueItem[], signal?: AbortSignal) {
+  if (!items.length) return new Map<string, QueueEpisode>();
+  const episodes = await api<QueueEpisode[]>('/podcasts/queue/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ episode_ids: items.map((item) => item.episode_id) }),
+    signal,
+  });
+  return new Map(episodes.map((episode) => [episode.id, episode]));
+}
+
+export async function resolveQueuedTracks(
+  items: RemoteQueueItem[],
+  signal?: AbortSignal,
+): Promise<Track[]> {
+  const episodes = await readQueueEpisodes(items, signal);
+  return items.map((item) => {
+    const episode = episodes.get(item.episode_id);
+    if (!episode) throw new Error('episode_not_found');
+    return { ...queueTrack(episode), podcast_queue_origin: item.origin };
+  });
 }

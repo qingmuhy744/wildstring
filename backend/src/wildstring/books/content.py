@@ -25,6 +25,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
+from wildstring.books import pdf, recap, transcripts
 from wildstring.books.access import VISIBLE, book_record, library_record
 from wildstring.books.batch import (
     BOOK_ACTION_SCOPES,
@@ -47,7 +48,7 @@ from wildstring.books.intake import (
     valid_ignore_pattern,
 )
 from wildstring.books.metadata import write_metadata
-from wildstring.books.progress import clear_book_progress, mark_book_complete
+from wildstring.books.progress import clear_book_progress, heading_only, mark_book_complete
 from wildstring.books.service import EBOOK_SUFFIXES, Books, audiobook_manifest
 from wildstring.diagnostics import record_event
 from wildstring.http_cache import private_image_response
@@ -80,7 +81,9 @@ def ebook_record(db, identity):
 
 def router(database, settings, auth, transcoding, remote_storage=None):
     router = APIRouter()
+    router.include_router(transcripts.router(database, auth))
     service = Books(database, settings)
+    router.include_router(pdf.router(database, auth, remote_storage))
     read = Annotated[dict, Depends(dependency(auth, "books:read"))]
     upload = Annotated[dict, Depends(dependency(auth, "books:upload_ebook"))]
     manage = Annotated[dict, Depends(dependency(auth, "books:manage_libraries"))]
@@ -88,16 +91,7 @@ def router(database, settings, auth, transcoding, remote_storage=None):
     temporary = settings.data_dir / "book_upload"
 
     def load_chapter(ebook, number):
-        index = next((i for i in range(ebook["spine_count"]) if i == number), None)
-        if index is None:
-            raise HTTPException(404, "book_chapter_not_found")
-        try:
-            with open_source(
-                service.cache_root, Path(ebook["cache_key"]) / f"{index}.json"
-            ) as stream:
-                return json.load(stream)
-        except OSError as error:
-            raise HTTPException(404, "book_chapter_not_found") from error
+        return recap.chapter_data(service.cache_root, ebook, number)
 
     def store_ebook(file, library, user, book_id=None):
         filename = file.filename or ""
@@ -787,18 +781,36 @@ def router(database, settings, auth, transcoding, remote_storage=None):
         with database.connect(scoped=False) as db:
             book_record(db, book_id, user)
             ebook = ebook_record(db, book_id)
-            chapters = db.execute(
+            rows = db.execute(
                 """SELECT spine_index,title,level,block_count,char_count,start_global_char
-                FROM book_ebook_chapters WHERE book_id=? ORDER BY spine_index""",
+                FROM book_ebook_chapters WHERE book_id=? ORDER BY spine_index DESC""",
                 (book_id,),
             )
+            chapters = []
+            target = None
+            last_readable = None
+            for row in rows:
+                chapter = dict(row)
+                pure = heading_only(
+                    chapter | {"format": ebook["format"], "cache_key": ebook["cache_key"]},
+                    service.cache_root,
+                )
+                chapter["is_group"] = pure and target is not None
+                chapter["target_spine_index"] = target if pure else None
+                if not pure and chapter["block_count"]:
+                    target = chapter["spine_index"]
+                    if last_readable is None:
+                        last_readable = target
+                chapters.append(chapter)
+            chapters.reverse()
             return {
                 "book_id": book_id,
                 "format": ebook["format"],
                 "sha256": ebook["sha256"],
                 "content_revision": (ebook["cache_key"] or "").rsplit("-", 1)[-1],
                 "total_chars": ebook["total_chars"],
-                "chapters": [dict(row) for row in chapters],
+                "chapters": chapters,
+                "last_readable_spine_index": last_readable,
             }
 
     @router.get("/books/{book_id}/ebook/chapters/{spine_index}")

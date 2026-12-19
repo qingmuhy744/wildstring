@@ -1,0 +1,15 @@
+<resources>
+    <string name="album_info">Album details</string>
+    <string name="song_info_named">Song details for %1$s</string>
+    <string name="current_song_info">Current song details</string>
+    <string name="info_copy_album">Copy album title</string>
+    <string name="info_copy_song">Copy song title</string>
+    <string name="info_copy_artist">Copy artist name</string>
+    <string name="info_download">Download</string>
+    <string name="info_format">Format</string>
+    <string name="info_song_more">More song actions</string>
+    <string name="info_multi">Select songs</string>
+    <string name="info_edit">Edit description</string>
+    <string name="info_add_playlist">Playlist</string>
+    <string name="info_play_next">Play next</string>
+</resources>

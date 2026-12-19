@@ -243,3 +243,81 @@ def test_lrc_timestamps_offsets_translation_and_invalid_text():
     assert parse_lyrics("[ar:测试]", "embedded")["kind"] == "none"
     assert parse_lyrics("x" * (MAX_TEXT_BYTES + 1), "embedded")["kind"] == "none"
     assert decode_text(b"\x00\xff\x00") is None
+
+
+def test_cover_singleflight_and_early_304(settings, authenticated_client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+    from time import sleep
+
+    from wildstring.library import assets
+
+    path = audio(settings)
+    put_picture(path, image("red"))
+    endpoint = url(settings) + "/cover"
+    sidecar = settings.library_dir / ".wildstring"
+    sidecar.mkdir()
+    (sidecar / "manifest.json").write_text('{"schema":"wildstring.sidecar.music.v1","tracks":42}')
+    mutagen_file = assets.File
+    calls = []
+    lock = Lock()
+
+    def read_audio(stream):
+        with lock:
+            calls.append(stream)
+        sleep(0.05)
+        return mutagen_file(stream)
+
+    monkeypatch.setattr(assets, "File", read_audio)
+    with authenticated_client(settings) as client:
+        workers = 8
+        barrier = Barrier(workers, timeout=5)
+
+        def concurrent_cover():
+            barrier.wait()
+            response = client.get(endpoint)
+            assert response.status_code == 200
+            return response.headers["etag"]
+
+        with ThreadPoolExecutor(workers) as pool:
+            tags = list(pool.map(lambda _: concurrent_cover(), range(workers)))
+        assert len(set(tags)) == 1
+        assert len(calls) == 1
+        original_read_bytes = Path.read_bytes
+
+        def reject_thumbnail_read(file):
+            assert file.parent != settings.data_dir / "covers"
+            return original_read_bytes(file)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_bytes", reject_thumbnail_read)
+            response = client.get(endpoint, headers={"If-None-Match": tags[0]})
+        assert response.status_code == 304
+        assert len(calls) == 1
+        assert response.headers["x-wildstring-cover-source"] == "embedded"
+
+        # An edit committed by another Database instance is visible on the next request.
+        track_id = endpoint.split("/")[-2]
+        chosen = image("blue")
+        digest = hashlib.sha256(chosen).hexdigest()
+        artwork = settings.data_dir / "artwork"
+        artwork.mkdir(exist_ok=True)
+        (artwork / digest).write_bytes(chosen)
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute(
+                "INSERT INTO artwork_choices(track_id,filename) VALUES (?,?)", (track_id, digest)
+            )
+        edited = client.get(endpoint, headers={"If-None-Match": tags[0]})
+        assert edited.status_code == 200
+        assert edited.headers["etag"] != tags[0]
+        assert edited.headers["x-wildstring-cover-source"] == "chosen"
+        assert len(calls) == 1
+
+        # A missing derivative is regenerated before sending its conditional response.
+        for thumbnail in (settings.data_dir / "covers").glob("*.jpg"):
+            thumbnail.unlink()
+        assert (
+            client.get(endpoint, headers={"If-None-Match": edited.headers["etag"]}).status_code
+            == 304
+        )
+        assert len(list((settings.data_dir / "covers").glob("*.jpg"))) == 1

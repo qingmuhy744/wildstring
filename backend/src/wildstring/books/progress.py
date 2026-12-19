@@ -2,16 +2,18 @@
 
 import json
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from wildstring.books.access import book_record
 from wildstring.library.fs import open_source
 from wildstring.permissions import dependency
+from wildstring.playback_state import notify_handoff, record_pause
 
 Index = Annotated[int, Field(strict=True, ge=0)]
 BOOK_PROGRESS_FIELDS = """
@@ -96,6 +98,46 @@ class Annotation(BaseModel):
         return color.lower()
 
 
+@lru_cache(maxsize=4096)
+def _epub_heading_only(cache_root, cache_key, spine_index):
+    # Cache keys include the media digest and parser revision. Retain only a boolean.
+    with open_source(cache_root, Path(cache_key) / f"{spine_index}.json") as stream:
+        blocks = json.load(stream)["blocks"]
+    return bool(blocks) and all(
+        block["tag"] in {"h1", "h2", "h3", "h4", "h5", "h6"} for block in blocks
+    )
+
+
+def heading_only(chapter, cache_root):
+    if chapter["format"] == "pdf":
+        return False
+    if chapter["format"] == "txt":
+        # The TXT parser always emits the level 1/2 heading as the first block.
+        return chapter["level"] in (1, 2) and chapter["block_count"] == 1
+    if not chapter["block_count"] or not cache_root or not chapter["cache_key"]:
+        return False
+    try:
+        return _epub_heading_only(cache_root, chapter["cache_key"], chapter["spine_index"])
+    except (OSError, ValueError, KeyError, TypeError):
+        # Keep a damaged or missing cache reachable for recovery.
+        return False
+
+
+def last_readable(db, book_id, cache_root):
+    rows = db.execute(
+        """SELECT c.*,e.format,e.cache_key FROM book_ebook_chapters c
+           JOIN book_ebooks e USING(book_id) WHERE book_id=? ORDER BY spine_index DESC""",
+        (book_id,),
+    )
+    fallback = None
+    for chapter in rows:
+        if fallback is None:
+            fallback = chapter
+        if chapter["block_count"] and not heading_only(chapter, cache_root):
+            return chapter
+    return fallback
+
+
 def exact_chapter_chars(
     cache_root: Path | None,
     cache_key: str | None,
@@ -130,11 +172,7 @@ def clear_book_progress(db, book_id, user_id, kind=None):
 
 def mark_book_complete(db, book_id, user_id, cache_root):
     timestamp = time.time()
-    ebook = db.execute(
-        """SELECT c.*,e.cache_key FROM book_ebook_chapters c
-           JOIN book_ebooks e USING(book_id) WHERE book_id=? ORDER BY spine_index DESC LIMIT 1""",
-        (book_id,),
-    ).fetchone()
+    ebook = last_readable(db, book_id, cache_root)
     if ebook:
         block = max(0, ebook["block_count"] - 1)
         before = exact_chapter_chars(cache_root, ebook["cache_key"], ebook["spine_index"], block, 0)
@@ -179,7 +217,7 @@ def mark_book_complete(db, book_id, user_id, cache_root):
         )
 
 
-def router(database, auth, settings=None):
+def router(database, auth, settings=None, *, events):
     router = APIRouter()
     read = Annotated[dict, Depends(dependency(auth, "personal:read"))]
     write = Annotated[dict, Depends(dependency(auth, "personal:write"))]
@@ -232,7 +270,7 @@ def router(database, auth, settings=None):
             (book_id, spine, block, block),
         ).fetchone()
 
-    def update(book_id, user, body, kind):
+    def update(book_id, user, body, kind, handoff=None):
         table = f"book_{kind}_progress"
         with database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -252,15 +290,19 @@ def router(database, auth, settings=None):
                 if chapter is None or body.char_offset > chapter["char_count"]:
                     raise HTTPException(422, "book_anchor_invalid")
                 info = db.execute(
-                    "SELECT total_chars,spine_count,cache_key FROM book_ebooks WHERE book_id=?",
+                    "SELECT total_chars,spine_count,cache_key,format FROM book_ebooks WHERE book_id=?",
                     (book_id,),
                 ).fetchone()
-                exact = exact_chapter_chars(
-                    cache_root,
-                    info["cache_key"],
-                    chapter["spine_index"],
-                    body.block_index,
-                    body.char_offset,
+                exact = (
+                    0
+                    if info["format"] == "pdf"
+                    else exact_chapter_chars(
+                        cache_root,
+                        info["cache_key"],
+                        chapter["spine_index"],
+                        body.block_index,
+                        body.char_offset,
+                    )
                 )
                 if exact is not None:
                     in_chapter = min(chapter["char_count"], exact)
@@ -281,11 +323,9 @@ def router(database, auth, settings=None):
                     "overall_ratio": min(1.0, chars_before / max(1, info["total_chars"])),
                     "reading_mode": body.reading_mode,
                 }
-                last_non_empty = db.execute(
-                    "SELECT spine_index, block_count FROM book_ebook_chapters "
-                    "WHERE book_id=? AND block_count>0 ORDER BY spine_index DESC LIMIT 1",
-                    (book_id,),
-                ).fetchone()
+                if info["format"] == "pdf":
+                    fields["overall_ratio"] = (body.spine_index + 1) / info["spine_count"]
+                last_non_empty = last_readable(db, book_id, cache_root) if body.completed else None
                 if last_non_empty is not None:
                     at_end = body.spine_index > last_non_empty["spine_index"] or (
                         body.spine_index == last_non_empty["spine_index"]
@@ -344,7 +384,66 @@ def router(database, auth, settings=None):
                     ON CONFLICT(user_id,book_id) DO UPDATE SET {assignments}""",  # nosec B608
                 (user["id"], book_id, *fields.values()),
             )
-            return {"book_id": book_id, **fields}
+            # A seek or replay updates the last point, preserving previously reached ends.
+            if isinstance(body, Reading):
+                length = chapter["char_count"]
+                fraction = in_chapter / length if length else 0.0
+                finished = (body.completed and at_end) or (
+                    length > 0
+                    and body.block_index + 1 == chapter["block_count"]
+                    and exact is not None
+                    and exact >= length
+                )
+                db.execute(
+                    """INSERT INTO book_reading_history
+                        (user_id,book_id,spine_index,cache_key,block_index,char_offset,fraction,completed)
+                        VALUES (?,?,?,?,?,?,?,?)
+                        ON CONFLICT(user_id,book_id,spine_index) DO UPDATE SET
+                        block_index=excluded.block_index,char_offset=excluded.char_offset,
+                        fraction=excluded.fraction,cache_key=excluded.cache_key,
+                        completed=excluded.completed OR
+                           (cache_key=excluded.cache_key AND completed)""",
+                    (
+                        user["id"],
+                        book_id,
+                        body.spine_index,
+                        info["cache_key"] or "",
+                        body.block_index,
+                        body.char_offset,
+                        fraction,
+                        finished,
+                    ),
+                )
+            else:
+                db.execute(
+                    """INSERT INTO book_listening_history
+                        (user_id,book_id,sha256,relative_name,start_file_ms,end_file_ms,position_ms,completed)
+                        SELECT ?,book_id,sha256,relative_name,?,?,?,?
+                        FROM book_audiobook_files WHERE book_id=? AND file_index=?
+                        ON CONFLICT DO UPDATE SET position_ms=excluded.position_ms,
+                        completed=completed OR excluded.completed""",
+                    (
+                        user["id"],
+                        chapter["start_file_ms"],
+                        chapter["end_file_ms"],
+                        offset,
+                        offset == chapter["duration_ms"] and offset > 0,
+                        book_id,
+                        chapter["file_index"],
+                    ),
+                )
+            changed = kind == "listening" and record_pause(
+                db,
+                user["id"],
+                "audiobook",
+                book_id,
+                body,
+                fields["version"],
+                handoff if not completed else None,
+            )
+        if changed:
+            notify_handoff(events, user["id"], "audiobook", fields["version"])
+        return {"book_id": book_id, **fields}
 
     @router.delete("/books/{book_id}/progress", dependencies=client, status_code=204)
     def clear_progress(
@@ -364,6 +463,55 @@ def router(database, auth, settings=None):
             mark_book_complete(db, book_id, user["id"], cache_root)
         return Response(status_code=204)
 
+    @router.get("/books/{book_id}/chapter-progress")
+    def chapter_progress(book_id: str, user: read):
+        with database.connect(scoped=False) as db:
+            book_record(db, book_id, user)
+            args = (user["id"], book_id)
+            reading = db.execute(
+                """SELECT h.spine_index AS idx,h.block_index,h.char_offset,h.fraction,h.completed,h.legacy
+                   FROM book_reading_history h JOIN book_ebooks e USING(book_id)
+                   JOIN book_ebook_chapters c USING(book_id,spine_index)
+                   WHERE h.user_id=? AND h.book_id=? AND h.cache_key=COALESCE(e.cache_key,'')""",
+                args,
+            ).fetchall()
+            # Chapter indexes change on reorder. Match the file and its exact interval.
+            listening = db.execute(
+                """SELECT c.chapter_index AS idx,h.position_ms,h.completed,h.legacy
+                   FROM book_audiobook_chapters c JOIN book_audiobook_files f USING(book_id,file_index)
+                   JOIN book_listening_history h ON h.book_id=c.book_id AND h.sha256=f.sha256
+                     AND h.relative_name=f.relative_name AND h.start_file_ms=c.start_file_ms
+                     AND h.end_file_ms=c.end_file_ms
+                   WHERE h.user_id=? AND c.book_id=?""",
+                args,
+            ).fetchall()
+
+            # An old manual completion or a replaced carrier can leave a checkpoint
+            # without a single matching visit. Its other chapters are unknown too.
+            checkpoints = db.execute(
+                """SELECT 'reading' FROM book_reading_progress WHERE user_id=? AND book_id=?
+                   UNION ALL
+                   SELECT 'listening' FROM book_listening_progress WHERE user_id=? AND book_id=?""",
+                args + args,
+            ).fetchall()
+
+        result = {}
+        incomplete = []
+        for kind, rows in (("reading", reading), ("listening", listening)):
+            if any(row["legacy"] for row in rows) or (
+                not rows and any(row[0] == kind for row in checkpoints)
+            ):
+                incomplete.append(kind)
+            result[kind] = {
+                row["idx"]: {
+                    k: bool(row[k]) if k == "completed" else row[k]
+                    for k in row.keys()
+                    if k not in ("idx", "legacy")
+                }
+                for row in rows
+            }
+        return {**result, "incomplete": incomplete}
+
     @router.get("/books/{book_id}/reading-progress")
     def reading_progress(book_id: str, user: read):
         return get(book_id, user, "reading")
@@ -377,8 +525,15 @@ def router(database, auth, settings=None):
         return get(book_id, user, "listening")
 
     @router.put("/books/{book_id}/listening-progress", dependencies=client)
-    def save_listening(book_id: str, body: Listening, user: write):
-        return update(book_id, user, body, "listening")
+    def save_listening(
+        book_id: str,
+        body: Listening,
+        user: write,
+        x_wildstring_handoff: Annotated[
+            Literal["paused", "playing", "seek", "ended", "off"] | None, Header()
+        ] = None,
+    ):
+        return update(book_id, user, body, "listening", x_wildstring_handoff)
 
     def items(table, book_id, user):
         with database.connect(scoped=False) as db:

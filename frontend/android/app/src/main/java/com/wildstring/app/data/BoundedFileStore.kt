@@ -3,9 +3,17 @@ package com.wildstring.app.data
 import java.io.File
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 
 data class CachedBlob(val bytes: ByteArray, val writtenAt: Long)
+
+// Another cache instance may remove a directory between FileTreeWalk's two directory checks.
+internal fun File.deleteCacheTree() {
+    val isSymlink = runCatching { Files.isSymbolicLink(toPath()) }.getOrDefault(false)
+    if (!isSymlink && isDirectory) listFiles()?.forEach { it.deleteCacheTree() }
+    delete()
+}
 
 /** App-private, bounded LRU files. One active store owns each directory; network IO stays outside its lock. */
 class BoundedFileStore(private val directory: File, private val clock: () -> Long = System::currentTimeMillis) {
@@ -77,8 +85,12 @@ class BoundedFileStore(private val directory: File, private val clock: () -> Lon
             }
         }
     }
+    @Synchronized fun remove(key: String) {
+        val path = file(key)
+        if (path.delete() || !path.exists()) forget(index(), path.name)
+    }
     @Synchronized fun clear() {
-        directory.deleteRecursively()
+        directory.deleteCacheTree()
         entries = null
     }
     @Synchronized fun size(): Long { index(); return usedBytes }

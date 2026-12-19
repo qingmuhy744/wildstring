@@ -1,0 +1,21 @@
+<resources>
+    <string name="pdf_page_count">PDF · 共 %1$d 页</string>
+    <string name="pdf_previous">上一页</string>
+    <string name="pdf_next">下一页</string>
+    <string name="pdf_page">第 %1$d 页，共 %2$d 页</string>
+    <string name="pdf_pen">笔</string>
+    <string name="pdf_marker">荧光笔</string>
+    <string name="pdf_eraser">橡皮擦</string>
+    <string name="pdf_undo">撤销</string>
+    <string name="pdf_redo">重做</string>
+    <string name="pdf_saving">保存中…</string>
+    <string name="pdf_unsaved">笔迹未保存，请重试。</string>
+    <string name="pdf_conflict">此页已在其他设备修改。重新加载将放弃本机未保存的笔迹。</string>
+    <string name="pdf_discard">放弃修改</string>
+    <string name="pdf_failed">页面加载失败，请重试。</string>
+    <string name="pdf_page_number">页码</string>
+    <string name="pdf_go">跳转</string>
+    <string name="pdf_reset">还原缩放</string>
+    <string name="pdf_full">此页已满，请先擦除部分笔迹。</string>
+    <string name="pdf_invalid">无法读取文件，请选择未加密的有效 PDF。</string>
+</resources>

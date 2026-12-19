@@ -6,12 +6,7 @@ import retrofit2.http.*
 
 interface Api {
     @GET("api/v1/libraries") suspend fun libraries(@Query("include_disabled") includeDisabled: Boolean = false): List<MusicLibrary>
-    @POST("api/v1/libraries") suspend fun createLibrary(@Body body: MusicLibraryCreate): MusicLibrary
-    @PUT("api/v1/libraries/{id}") suspend fun updateLibrary(@Path("id") id: String, @Body body: MusicLibraryInput): MusicLibrary
-    @GET("api/v1/libraries/access/{id}") suspend fun libraryAccess(@Path("id") userId: String): LibraryAccess
-    @PUT("api/v1/libraries/access/{id}") suspend fun updateLibraryAccess(@Path("id") userId: String, @Body body: LibraryAccess): LibraryAccess
     @GET("api/v1/manage/users") suspend fun users(): AccountList
-    @POST("api/v1/manage/jobs") suspend fun musicLibraryJob(@Query("library_id") id: String, @Body body: MusicLibraryJob): JsonObject
     @PUT("api/v1/podcasts/{id}/follow") suspend fun followPodcast(@Path("id") id: String, @Body body: PodcastFollow, @Tag owner: RequestOwner): PodcastFollow
     @POST suspend fun uploadAvatar(@Url url: String, @Body body: okhttp3.RequestBody, @Tag owner: RequestOwner): retrofit2.Response<JsonObject>
     @GET suspend fun agentGet(@Url url: String, @Tag owner: RequestOwner? = null): retrofit2.Response<JsonObject>
@@ -29,6 +24,7 @@ interface Api {
     @PUT suspend fun reorderPlaylist(@Url url: String, @Body body: AddTracks): Playlist
     @GET("api/v1/listening/summary") suspend fun listeningSummary(): ListeningSummary
     @GET("api/v1/playback/state") suspend fun sharedPlayback(@Tag owner: RequestOwner? = null): SharedPlayback
+    @HEAD suspend fun checkStream(@Url url: String, @Tag owner: RequestOwner)
     @PUT("api/v1/playback/state") suspend fun saveSharedPlayback(@Body body: JsonObject, @Tag owner: RequestOwner? = null): SharedPlayback
     @GET("api/v1/recommendations/daily/cached") suspend fun existingDaily(@Tag owner: RequestOwner): retrofit2.Response<DailyRecommendations>
     @GET("api/v1/recommendations/daily") suspend fun daily(@Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): DailyRecommendations
@@ -53,14 +49,17 @@ interface Api {
     @POST("api/v1/auth/password") suspend fun changePassword(@Header("Cookie") cookie: String, @Body body: PasswordChange): retrofit2.Response<Unit>
     @PUT("api/v1/auth/profile") suspend fun updateProfile(@Body body: ProfileUpdate): Account
     @PUT("api/v1/auth/preferences") suspend fun updatePreferences(@Body body: PreferencesUpdate): Account
-    @GET suspend fun tracks(@Url url: String, @Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("include_unavailable") includeUnavailable: Boolean = true): Page<Track>
+    @GET suspend fun tracks(@Url url: String, @Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("include_unavailable") includeUnavailable: Boolean = true,
+        @Query("tag") tag: String? = null, @Query("genre") genre: String? = null, @Query("label") label: String? = null, @Header("X-Wildstring-Library") libraryId: String? = null): Page<Track>
     @GET suspend fun track(@Url url: String): Track
+    @GET suspend fun albumDetail(@Url url: String, @Query("include_unavailable") includeUnavailable: Boolean = true): Album
     @GET("api/v1/albums") suspend fun albums(@Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("sort") sort: String = "title", @Query("order") order: String = "asc", @Query("include_unavailable") includeUnavailable: Boolean = true): Page<Album>
-    @GET suspend fun artistAlbums(@Url url: String, @Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("role") role: String = "artist", @Query("sort") sort: String = "title", @Query("order") order: String = "asc", @Query("include_unavailable") includeUnavailable: Boolean = true): Page<Album>
-    @GET("api/v1/artists") suspend fun artists(@Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("role") role: String = "artist", @Query("include_unavailable") includeUnavailable: Boolean = true): Page<Artist>
+    @GET suspend fun artistAlbums(@Url url: String, @Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("role") role: String = "artist", @Query("sort") sort: String = "title", @Query("order") order: String = "asc", @Query("include_unavailable") includeUnavailable: Boolean = true, @Header("X-Wildstring-Library") libraryId: String? = null): Page<Album>
+    @GET("api/v1/artists") suspend fun artists(@Query("q") query: String, @Query("limit") limit: Int = 50, @Query("offset") offset: Int = 0, @Query("role") role: String = "artist", @Query("include_unavailable") includeUnavailable: Boolean = true, @Header("X-Wildstring-Library") libraryId: String? = null, @Query("exact") exact: Boolean? = null): Page<Artist>
     @GET("api/v1/browse-index") suspend fun browseIndex(@Query("kind") kind: String, @Query("q") query: String,
         @Query("artist_id") artistId: String? = null, @Query("role") role: String? = null,
-        @Query("album_id") albumId: String? = null, @Query("include_unavailable") includeUnavailable: Boolean = true): BrowseIndex
+        @Query("album_id") albumId: String? = null, @Query("include_unavailable") includeUnavailable: Boolean = true,
+        @Query("tag") tag: String? = null, @Query("genre") genre: String? = null, @Query("label") label: String? = null, @Header("X-Wildstring-Library") libraryId: String? = null): BrowseIndex
     @GET("api/v1/playlists") suspend fun playlists(@Query("limit") limit: Int = 100, @Query("offset") offset: Int = 0, @Query("include_unavailable") includeUnavailable: Boolean = true): Page<Playlist>
     @GET suspend fun lyrics(@Url url: String): Lyrics
     @PUT suspend fun favorite(@Url url: String, @Body body: FavoriteRequest): ResponseBody
@@ -104,6 +103,9 @@ interface Api {
     @POST("api/v1/books/{id}/split") suspend fun splitBook(
         @Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
     ): JsonObject
+    @GET suspend fun pdfPage(@Url url: String, @Tag owner: RequestOwner): ResponseBody
+    @GET suspend fun pdfInk(@Url url: String, @Tag owner: RequestOwner): PdfInk
+    @PUT suspend fun savePdfInk(@Url url: String, @Body ink: PdfInk, @Tag owner: RequestOwner): JsonObject
     @GET("api/v1/books/{id}/ebook/manifest") suspend fun bookManifest(@Path("id") id: String): BookManifest
     @GET("api/v1/books/{id}/ebook/chapters/{index}") suspend fun bookChapter(
         @Path("id") id: String, @Path("index") index: Int,
@@ -111,12 +113,22 @@ interface Api {
     @GET("api/v1/books/{id}/ebook/search") suspend fun searchBookEbook(
         @Path("id") id: String, @Query("q") query: String,
     ): BookItems<JsonObject>
+    @GET("api/v1/books/{id}/audiobook/transcripts/{chapter}")
+    suspend fun audioTranscript(@Path("id") id: String, @Path("chapter") chapter: Int, @Tag owner: RequestOwner): BookTranscript
+    @POST("api/v1/books/{id}/audiobook/transcribe")
+    suspend fun transcribeChapter(@Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner): JsonObject
+    @POST("api/v1/books/{id}/audiobook/recap")
+    suspend fun audioRecap(@Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
+                           @Tag policy: AgentRequestPolicy = AgentRequestPolicy()): JsonObject
     @GET("api/v1/books/{id}/audiobook") suspend fun bookAudio(@Path("id") id: String): BookAudioManifest
+    @GET("api/v1/books/{id}/chapter-progress")
+    suspend fun bookChapterProgress(@Path("id") id: String, @Tag owner: RequestOwner): BookChapterHistory
     @GET("api/v1/books/{id}/{kind}-progress") suspend fun bookProgress(
         @Path("id") id: String, @Path("kind") kind: String, @Tag owner: RequestOwner,
     ): BookCheckpoint
     @PUT("api/v1/books/{id}/{kind}-progress") suspend fun saveBookProgress(
         @Path("id") id: String, @Path("kind") kind: String, @Body body: JsonObject, @Tag owner: RequestOwner,
+        @Header("X-Wildstring-Handoff") handoff: String? = null,
     ): BookCheckpoint
     @GET("api/v1/books/{id}/bookmarks") suspend fun bookBookmarks(@Path("id") id: String): BookItems<JsonObject>
     @POST("api/v1/books/{id}/bookmarks") suspend fun addBookBookmark(
@@ -158,7 +170,10 @@ interface Api {
     @GET("api/v1/podcasts/resume-mode") suspend fun podcastResumeMode(@Tag owner: RequestOwner): PodcastResumeMode
     @PUT("api/v1/podcasts/resume-mode") suspend fun updatePodcastResumeMode(@Body body: PodcastResumeMode, @Tag owner: RequestOwner): PodcastResumeMode
     @GET("api/v1/podcasts/episodes/{id}/progress") suspend fun podcastProgress(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeProgress
-    @PUT("api/v1/podcasts/episodes/{id}/progress") suspend fun updatePodcastProgress(@Path("id") id: String, @Body body: PodcastProgressUpdate, @Tag owner: RequestOwner): EpisodeProgress
+    @PUT("api/v1/podcasts/episodes/{id}/progress") suspend fun updatePodcastProgress(
+        @Path("id") id: String, @Body body: PodcastProgressUpdate, @Tag owner: RequestOwner,
+        @Header("X-Wildstring-Handoff") handoff: String? = null,
+    ): EpisodeProgress
     @GET("api/v1/podcasts/{id}/download-settings") suspend fun podcastDownloadSettings(@Path("id") id: String, @Tag owner: RequestOwner): PodcastDownloadSettings
     @PUT("api/v1/podcasts/{id}/download-settings") suspend fun updatePodcastDownloadSettings(@Path("id") id: String, @Body body: PodcastDownloadSettingsUpdate, @Tag owner: RequestOwner): PodcastDownloadSettings
     @PUT("api/v1/podcasts/{id}/settings") suspend fun updatePodcastServerSettings(@Path("id") id: String, @Body body: PodcastServerSettingsUpdate, @Tag owner: RequestOwner): PodcastDetail
@@ -174,5 +189,13 @@ interface Api {
     @PUT("api/v1/podcasts/queue/preferences") suspend fun savePodcastQueuePreferences(@Body body: PodcastQueuePreferences, @Tag owner: RequestOwner): PodcastQueuePreferences
     @PUT("api/v1/podcasts/episodes/{episode_id}/favorite") suspend fun favoritePodcastEpisode(@Path("episode_id") episodeId: String, @Body body: PodcastFavoriteRequest, @Tag owner: RequestOwner): PodcastFavoriteResponse
     @GET("api/v1/podcasts/favorites/ids") suspend fun podcastFavoriteIds(@Tag owner: RequestOwner): PodcastFavoriteIdsResponse
+    @GET("api/v1/podcasts/episodes/{id}/transcript") suspend fun podcastTranscript(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeTranscriptResponse
+    @POST("api/v1/podcasts/episodes/{id}/transcribe") suspend fun startPodcastTranscription(@Path("id") id: String, @Body body: StartTranscriptionRequest, @Tag owner: RequestOwner): EpisodeTranscriptResponse
+    @DELETE("api/v1/podcasts/episodes/{id}/transcribe") suspend fun cancelPodcastTranscription(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeTranscriptResponse
     @POST("api/v1/ai/catalog-gaps") suspend fun catalogGaps(@Body body: JsonObject): JsonObject
+    @GET("api/v1/cast/nodes") suspend fun castNodes(@Tag owner: RequestOwner): CastNodesResponse
+    @POST("api/v1/cast/nodes") suspend fun createCastNode(@Body body: CreateCastNodeRequest, @Tag owner: RequestOwner): CreateCastNodeResponse
+    @DELETE("api/v1/cast/nodes/{id}") suspend fun revokeCastNode(@Path("id") id: String, @Tag owner: RequestOwner): retrofit2.Response<Unit>
+    @GET("api/v1/cast/devices") suspend fun castSnapshot(@Tag owner: RequestOwner): CastSnapshot
+    @POST("api/v1/cast/commands") suspend fun sendCastCommand(@Body body: CastCommandRequest, @Tag owner: RequestOwner): CastCommandResponse
 }

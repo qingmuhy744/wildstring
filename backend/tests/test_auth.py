@@ -23,28 +23,32 @@ def login(client, password=PASSWORD):
 
 
 def test_login_hash_allows_other_writers_and_rejects_a_replaced_password(settings, monkeypatch):
-    settings.admin_password = SecretStr(PASSWORD)
-    with TestClient(create_app(settings)) as client:
-        database = Database(settings.data_dir)
-        replacement = password_hash("other-test-password")
-        attempts = []
+    # Only the login and the competing writer should hold connections during hashing.
+    database = Database(settings.data_dir)
+    database.initialize()
+    auth = Auth(database, settings)
+    auth.set_password(PASSWORD)
+    replacement = password_hash("other-test-password")
+    attempts = []
 
-        def hash_during_write(password, salt):
-            with database.connect(write=True) as db:
-                db.execute("PRAGMA busy_timeout=0")
-                db.execute("BEGIN IMMEDIATE")
-                if attempts:
-                    db.execute("UPDATE users SET password_hash=? WHERE id='admin'", (replacement,))
-            attempts.append(salt)
-            return password_hash(password, salt)
+    def hash_during_write(password, salt):
+        with database.connect(write=True) as db:
+            db.execute("PRAGMA busy_timeout=0")
+            db.execute("BEGIN IMMEDIATE")
+            if attempts:
+                db.execute("UPDATE users SET password_hash=? WHERE id='admin'", (replacement,))
+        attempts.append(salt)
+        return password_hash(password, salt)
 
-        monkeypatch.setattr("wildstring.auth.password_hash", hash_during_write)
-        assert login(client).status_code == 200
-        assert login(client).status_code == 401
-        assert len(attempts) == 2
-        with database.connect() as db:
-            assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
-            assert db.execute("SELECT failures FROM login_attempts").fetchone()[0] == 1
+    monkeypatch.setattr("wildstring.auth.password_hash", hash_during_write)
+    auth.login("admin", PASSWORD)
+    with pytest.raises(HTTPException) as denied:
+        auth.login("admin", PASSWORD)
+    assert denied.value.status_code == 401
+    assert len(attempts) == 2
+    with database.connect() as db:
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        assert db.execute("SELECT failures FROM login_attempts").fetchone()[0] == 1
 
 
 def test_schema_62_preserves_sessions_and_removes_legacy_login_guard(settings):
@@ -64,7 +68,9 @@ def test_schema_62_preserves_sessions_and_removes_legacy_login_guard(settings):
             assert db.execute("PRAGMA index_info(sessions_by_expiry)").fetchone()[2] == "expires_at"
             assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='login_guard'").fetchone()
             assert [tuple(row) for row in db.execute("SELECT * FROM sessions")] == before
-        assert client.get("/api/v1/auth/status").json()["authenticated"]
+        status_data = client.get("/api/v1/auth/status").json()
+        assert status_data["authenticated"] is True
+        assert status_data["capabilities"] == ["rich_metadata_filters"]
 
 
 def test_no_default_admin_or_unauthenticated_library_access(settings):
@@ -72,6 +78,7 @@ def test_no_default_admin_or_unauthenticated_library_access(settings):
         status_data = client.get("/api/v1/auth/status").json()
         assert status_data["configured"] is False
         assert status_data["authenticated"] is False
+        assert "capabilities" not in status_data
         assert isinstance(status_data["version"], str)
         assert set(status_data["build"]) == {"build_number", "commit_sha", "commit_time", "dirty"}
         for path in ("tracks", "scans", "tracks/not-a-track/stream"):

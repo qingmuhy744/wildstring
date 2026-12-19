@@ -768,22 +768,56 @@ class MusicSources:
         )
         return {"items": rows, "jobs": jobs, "sources": self.available_lyric_sources()}
 
-    def apply(self, identity, body, scan_item=None):
+    def apply(
+        self,
+        identity,
+        body,
+        scan_item=None,
+        *,
+        user_id="admin",
+        source="online_lyrics",
+        source_ref=None,
+    ):
         editor = LyricsEditor(self.providers.repository)
         with self.database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
-            result = self.apply_in_transaction(db, identity, body, scan_item)
+            result = self.apply_in_transaction(
+                db,
+                identity,
+                body,
+                scan_item,
+                user_id=user_id,
+                source=source,
+                source_ref=source_ref,
+            )
         from wildstring.library.sidecar import refresh_music_track
 
         refresh_music_track(self.providers.repository, result["track_id"])
         return editor.read(result["track_id"])
 
-    def apply_in_transaction(self, db, identity, body, scan_item=None, *, require_version=False):
+    def apply_in_transaction(
+        self,
+        db,
+        identity,
+        body,
+        scan_item=None,
+        *,
+        require_version=False,
+        file_version=None,
+        track_summary=None,
+        user_id="admin",
+        source="online_lyrics",
+        source_ref=None,
+    ):
         editor = LyricsEditor(self.providers.repository)
-        row = db.execute("SELECT * FROM lyric_candidates WHERE id=?", (identity,)).fetchone()
+        row = db.execute(
+            "SELECT c.*, t.library_id FROM lyric_candidates c JOIN tracks t ON t.id=c.track_id WHERE c.id=?",
+            (identity,),
+        ).fetchone()
         if row is None:
             raise HTTPException(404, "lyric_candidate_not_found")
-        _, file_version = editor.observed(row["track_id"])
+        if file_version is None:
+            _, file_version = editor.observed(row["track_id"])
         previous = db.execute(
             "SELECT * FROM track_lyrics WHERE track_id=?", (row["track_id"],)
         ).fetchone()
@@ -808,7 +842,22 @@ class MusicSources:
                 raise HTTPException(409, "lyric_scan_item_not_ready")
             from wildstring.lyric_scans import signature
 
-            track = self.providers.repository.track(row["track_id"])
+            track = track_summary
+            if track is None:
+                trow = db.execute(
+                    "SELECT title, artists, album, duration_ms FROM tracks WHERE id=?",
+                    (row["track_id"],),
+                ).fetchone()
+                track = (
+                    {
+                        "title": trow["title"],
+                        "artists": json.loads(trow["artists"]),
+                        "album": trow["album"],
+                        "duration_ms": trow["duration_ms"],
+                    }
+                    if trow is not None
+                    else None
+                )
             if not track or item[3] != signature(
                 track, {"file_version": file_version, "version": current_version}
             ):
@@ -840,17 +889,20 @@ class MusicSources:
         for line in normalized["lines"]:
             if line["time_ms"] is not None:
                 line["time_ms"] = max(0, line["time_ms"] + body.offset_ms)
-        db.execute(
-            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) VALUES (?,?,?,?,?) "
-            "ON CONFLICT(track_id) DO UPDATE SET text=excluded.text,version=excluded.version,"
-            "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
-            (
-                row["track_id"],
-                lyric_text(normalized),
-                current_version + 1,
-                json.dumps({"id": identity, "offset_ms": body.offset_ms}),
-                portable,
-            ),
+        from wildstring.library.edit_history import write_lyrics
+
+        write_lyrics(
+            db,
+            library_id=row["library_id"],
+            track_id=row["track_id"],
+            user_id=user_id,
+            source=source,
+            source_ref=source_ref or scan_item or identity,
+            previous=previous,
+            version=current_version + 1,
+            text=lyric_text(normalized),
+            selected_candidate=json.dumps({"id": identity, "offset_ms": body.offset_ms}),
+            portable_bundle=portable,
         )
         return {
             "track_id": row["track_id"],
@@ -981,6 +1033,8 @@ class MusicSources:
 
         @router.post("/manage/lyric-candidates/{identity}/apply", dependencies=mutation)
         def apply(identity: str, body: LyricChoice, user=admin):
-            return self.apply(identity, body)
+            return self.apply(
+                identity, body, user_id=user["id"], source="online_lyrics", source_ref=identity
+            )
 
         return router

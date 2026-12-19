@@ -6,9 +6,13 @@ import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -76,6 +80,8 @@ class PodcastTabTransitionTest {
             val slot = bounds("podcast-view-slot")
             val controls = bounds("podcast-controls-full") ?: bounds("podcast-controls-compact")
             val header = bounds("podcast-player-header")
+            val hearts = compose.onAllNodesWithTag("podcast-episode-favorite").fetchSemanticsNodes()
+            assertEquals("One favorite throughout tab transition, frame $index", 1, hearts.size)
             val buttons = steadyButtons.map { bounds(it)?.left }
             val image = controlsImage()
             if (slot != null && controls != null && header != null && buttons.all { it != null }) {
@@ -113,7 +119,7 @@ class PodcastTabTransitionTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
         ).use { it.readBytes().toString(Charsets.UTF_8) }
 
-    private fun withPlayer(animations: Boolean, systemScale: String = "1.0", body: () -> Unit) {
+    private fun withPlayer(animations: Boolean, systemScale: String = "1.0", wide: Boolean = false, body: () -> Unit) {
         val resolver = compose.activity.contentResolver
         val originalScale = runCatching {
             Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE)
@@ -158,9 +164,11 @@ class PodcastTabTransitionTest {
                 compose.activity.setContent {
                     MaterialTheme(colorScheme = classicLightColors) {
                         Surface(Modifier.fillMaxSize()) {
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                            // The cover switch exists only on narrow windows, including split-screen on Pad.
+                            val bounds = if (wide) Modifier else Modifier.widthIn(max = 360.dp)
+                            BoxWithConstraints(Modifier.wrapContentWidth().then(bounds).fillMaxSize()) {
                                 PodcastPlayerScreen(vm, MusicState(current = track, duration = track.durationMs), wide = maxWidth >= 840.dp, dragEnabled = true,
-                                    onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {})
+                                    onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {}, onCast = {})
                             }
                         }
                     }
@@ -186,6 +194,55 @@ class PodcastTabTransitionTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         return recorded
+    }
+
+    @Test fun timedArticleScrollsOnlyOnRequestAndRespectsReducedMotion() {
+        val timed = "00:00 开场\n" + "手动浏览的段落\n".repeat(60) + "1:02:03 结语"
+        val description = mutableStateOf(timed)
+        val position = mutableLongStateOf(0L)
+        val motion = mutableStateOf(true)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                MaterialTheme(colorScheme = classicLightColors) {
+                    PodcastArticleViewport(rememberScrollState(), motion.value) { body, onBounds ->
+                        PodcastArticleText(description.value, body, 7200_000, { position.longValue }, onBounds) {
+                            fail("Returning to the paragraph must not seek audio")
+                        }
+                    }
+                }
+            }
+        }
+        fun offset() = compose.onNodeWithTag("podcast-article").fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
+        compose.runOnIdle { position.longValue = 3723_000L }
+        compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+        assertEquals(0f, offset(), 1f)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("podcast-jump-section").performClick()
+        val offsets = List(25) { compose.mainClock.advanceTimeByFrame(); offset() }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
+        assertTrue(offsets.last() > 0f)
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            val problems = MotionAssertions.continuousCurve("article scroll", listOf(0f) + offsets) +
+                MotionAssertions.staysPut("landed article", offsets.takeLast(5))
+            assertTrue(problems.joinToString("\n") + offsets, problems.isEmpty())
+        }
+
+        compose.runOnIdle { position.longValue = 0L; motion.value = false }
+        assertEquals(offsets.last(), offset(), 1f)
+        compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("podcast-jump-section").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(0f, offset(), 1f)
+        compose.mainClock.autoAdvance = true
+
+        compose.runOnIdle { position.longValue = 3723_000L }
+        compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+        compose.runOnIdle { description.value = "无时间码的文章\n".repeat(65) }
+        compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
     }
 
     @Test fun coverToArticleMovesAsOneContinuousCurve() = withPlayer(animations = true) {
@@ -228,7 +285,7 @@ class PodcastTabTransitionTest {
         assertTrue("With system reduced motion the layout must land at once\n" + table(frames), intermediate.isEmpty())
     }
 
-    @Test fun wideWindowShowsCoverArticleAndFullControlsTogether() = withPlayer(animations = true) {
+    @Test fun wideWindowShowsCoverArticleAndFullControlsTogether() = withPlayer(animations = true, wide = true) {
         val width = compose.activity.resources.displayMetrics.run { widthPixels / density }
         assumeTrue("Needs a window of at least 840dp; this one is %.0fdp".format(width), width >= 840f)
         compose.waitForIdle()
@@ -238,6 +295,15 @@ class PodcastTabTransitionTest {
         compose.onNodeWithTag("podcast-view-slot").assertDoesNotExist()
         val article = compose.onNodeWithTag("podcast-article-surface").fetchSemanticsNode().boundsInRoot
         val controls = compose.onNodeWithTag("podcast-controls-full").fetchSemanticsNode().boundsInRoot
+        val header = bounds("podcast-player-header")!!
+        val notes = bounds("podcast-article-tab")!!
+        val transcript = bounds("podcast-transcript-tab")!!
+        assertTrue("Reading tabs belong inside the reading column",
+            article.contains(notes.center) && article.contains(transcript.center) && notes.bottom <= bounds("podcast-article")!!.top)
+        assertTrue("Sleep belongs above the transport", header.contains(bounds("podcast-sleep-timer")!!.center))
+        assertTrue("Navigation stays at the safe left margin", header.left <= with(compose.density) { 24.dp.toPx() } + 1f)
+        assertEquals("Transport stays centered under the toolbar", controls.center.x, header.center.x, 1f)
+        assertTrue(header.right < article.left)
         assertTrue("The controls must sit beside the article, not under it", controls.right <= article.left + 1f)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.waitForIdle(300, 5_000)
@@ -253,18 +319,25 @@ class PodcastTabTransitionTest {
         compose.waitForIdle()
         val header = bounds("podcast-player-header")!!
         val cover = bounds("podcast-cover-tab")!!
-        val article = bounds("podcast-article-tab")!!
+        val transcript = bounds("podcast-transcript-tab")!!
         val back = bounds("podcast-back")!!
         val sleep = bounds("podcast-sleep-timer")!!
-        val pillCenter = (cover.left + article.right) / 2f
+        val cast = bounds("player-cast-button")!!
+        assertTrue("Tabs must fit between actions on a phone", abs(cover.center.y - back.center.y) <= 1f)
+        assertTrue("Cast overlaps cover", cast.right <= cover.left)
+        val pillCenter = (cover.left + transcript.right) / 2f
         val headerCenter = (header.left + header.right) / 2f
         assertTrue("Pill centre %.1f vs header centre %.1f".format(pillCenter, headerCenter), abs(pillCenter - headerCenter) <= 3f)
-        // Material IconButtons keep their tap target optically centred; both are inset by ~10px.
-        assertTrue("Back button is not at the left edge", back.left - header.left <= 16f && back.left > header.left - 1f)
-        assertTrue("Sleep timer is not at the right edge", header.right - sleep.right <= 16f && sleep.right < header.right + 1f)
+        val edge = back.width / 2
+        assertTrue("Back button is not at the left edge", back.left - header.left in 0f..edge)
+        assertTrue("Sleep timer is not at the right edge", header.right - sleep.right in 0f..edge)
         val backCenter = (back.left + back.right) / 2f
         val sleepCenter = (sleep.left + sleep.right) / 2f
         assertTrue("Header actions are not symmetric", abs((backCenter - header.left) - (header.right - sleepCenter)) <= 2f)
-        assertTrue("Sleep timer is not right of the pill", sleep.left >= article.right)
+        assertTrue("Sleep overlaps tabs", sleep.left >= transcript.right)
+        compose.onNodeWithTag("podcast-article-tab").performClick()
+        compose.waitForIdle()
+        assertEquals(cover, bounds("podcast-cover-tab"))
+        assertTrue("Favorite overlaps tabs", bounds("podcast-episode-favorite")!!.left >= transcript.right)
     }
 }

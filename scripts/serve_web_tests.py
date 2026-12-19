@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import subprocess
-from contextlib import contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -203,13 +203,13 @@ def main() -> None:
             tags["TPE1"] = TPE1(encoding=3, text=["撒野测试"])
             tags["TPE2"] = TPE2(encoding=3, text=["撒野测试"])
             tags.save()
-        if os.environ.get("WILDSTRING_TEST_PODCAST") == "1":
+        api_only = os.environ.get("WILDSTRING_TEST_API_ONLY") == "1"
+        if api_only or os.environ.get("WILDSTRING_TEST_PODCAST") == "1":
             seed_podcast(settings, picture.getvalue())
-        if (
-            os.environ.get("WILDSTRING_TEST_API_ONLY") == "1"
-            or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1"
-        ):
+        if api_only or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1":
             seed_bookshelf(settings, root, picture.getvalue())
+        if api_only:
+            seed_listening_recap(settings)
         if os.environ.get("WILDSTRING_TEST_PUBLISHERS") == "1":
             with Database(settings.data_dir).connect(write=True) as connection:
                 for identifier, title, author in (
@@ -234,6 +234,52 @@ def main() -> None:
         with fixture as drive:
             app = create_app(settings)
             platform = app.state.agent_platform
+            if api_only:
+                from wildstring.agent_models import Connection
+
+                original_lifespan = app.router.lifespan_context
+
+                @asynccontextmanager
+                async def with_reading_model(application):
+                    async with original_lifespan(application):
+                        with database.connect() as db:
+                            owner = db.execute(
+                                "SELECT id FROM users WHERE profile='owner'"
+                            ).fetchone()
+                        platform.save_connection(
+                            platform.current_actor(owner[0]),
+                            Connection(
+                                name="阅读测试",
+                                base_url="https://fixture.invalid",
+                                model="reading-fixture",
+                            ),
+                        )
+                        yield
+
+                app.router.lifespan_context = with_reading_model
+
+            model_request = platform.model_request
+
+            def reading_model(actor, configuration, messages, **kwargs):
+                if configuration["model"] != "reading-fixture":
+                    return model_request(actor, configuration, messages, **kwargs)
+                if kwargs.get("tools"):
+                    return {"content": "Synthetic response"}
+                source = json.loads(messages[-1]["content"])
+                if "selection" in source:
+                    if "完全没有出现" in source["question"]:
+                        return {"content": "还没找到相符的原文。"}
+                    if "JSON" in messages[0]["content"]:
+                        first = source["evidence"][0]
+                        return {
+                            "content": json.dumps(
+                                {"events": [{"text": first["text"], "source": 1}]}
+                            )
+                        }
+                    return {"content": source["selection"] or "还没找到相符的原文。"}
+                return {"content": "刚刚回顾了开头的情节。 [1][2]"}
+
+            platform.model_request = reading_model
             model_loop = platform.model_loop
 
             def fixture_model(actor, configuration, messages, **kwargs):
@@ -323,7 +369,7 @@ def seed_podcast(settings: Settings, picture: bytes) -> None:
                     f"radio-{number}",
                     f"第 {number} 集：给午后的一封声音来信",
                     "<p>在旧收音机的刻度之间，留一点时间听故事。</p>"
-                    "<h3>本期话题</h3><p>[00:05] 从声音到记忆</p>" * 12,
+                    "<h3>本期话题</h3><p><strong>[00:05]</strong> 从声音到<em>记忆</em></p>" * 12,
                     "https://example.invalid/audio.mp3",
                     f"2026-01-{number:02d}T00:00:00Z",
                     number,
@@ -466,6 +512,32 @@ def _paired_guide_epub_bytes(title: str, author: str, cover: bytes) -> bytes:
             f"<spine>{''.join(spine_items)}</spine></package>",
         )
     return buf.getvalue()
+
+
+def seed_listening_recap(settings: Settings) -> None:
+    from uuid import uuid4
+
+    from wildstring.books.transcripts import CHAPTER, signature
+
+    with Database(settings.data_dir).connect(write=True) as db:
+        book = db.execute("SELECT id FROM books WHERE title='雨夜电台故事集'").fetchone()[0]
+        chapter = db.execute(CHAPTER + " AND c.chapter_index=0", (book,)).fetchone()
+        lines = [
+            {"start": 0.5, "end": 2, "text": "雨夜里收到了一封信。", "speaker": "讲述人"},
+            {"start": 3, "end": 7, "text": "信封里装着车票。", "speaker": "讲述人"},
+        ]
+        db.execute(
+            """INSERT INTO compute_jobs
+            (id,book_id,chapter_index,job_type,status,stage,audio_fetch_mode,extract_voiceprints,
+            extra_options_json,result_json,created_at,updated_at)
+            VALUES(?,?,0,'transcribe','completed','completed','nas_only',0,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
+            (
+                uuid4().hex,
+                book,
+                json.dumps(signature(chapter) | {"content_mode": "audiobook"}),
+                json.dumps({"raw": lines}),
+            ),
+        )
 
 
 def seed_bookshelf(settings: Settings, root: Path, picture: bytes) -> None:

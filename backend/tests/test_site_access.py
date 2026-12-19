@@ -135,9 +135,9 @@ def test_unscoped_connection_guards_and_single_connection_library_access(setting
     scope_calls = []
     original_configure_scope = scope_module.configure_scope
 
-    def tracked_configure(connection, user_id):
+    def tracked_configure(connection, user_id, **kwargs):
         scope_calls.append(user_id)
-        return original_configure_scope(connection, user_id)
+        return original_configure_scope(connection, user_id, **kwargs)
 
     monkeypatch.setattr(scope_module, "configure_scope", tracked_configure)
     with database.connect(scoped=False) as connection:
@@ -179,12 +179,9 @@ def test_unscoped_connection_guards_and_single_connection_library_access(setting
 
         monkeypatch.setattr(Database, "connect", tracked_connect)
         assert client.get("/api/v1/auth/status").status_code == 200
-        # 1: HostAllowlist / SiteAccess.read (scoped=False)
-        # 2: ConnectionSecurity / ServerSettings.read (scoped=False)
-        # 3: LibraryAccess single merged session + context check (scoped=False)
-        # 4: auth_status route ServerSettings.public -> ServerSettings.read (scoped=False)
-        # 5: auth_status route Auth.configured (scoped=False)
-        assert calls == [(False, False, False)] * 5
+        # Both policies share a reader, followed by the session and scope,
+        # then the auth status route's server identity and configured lookup.
+        assert calls == [(False, False, False)] * 4
 
         # Authenticated oversized JSON POST returns 413 with fingerprint using scoped=False.
         oversized = b'{"name":"' + b"a" * (2 * 1024 * 1024 + 32) + b'"}'

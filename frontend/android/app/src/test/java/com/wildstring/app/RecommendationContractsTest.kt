@@ -16,6 +16,8 @@ class RecommendationContractsTest {
         assertFalse(preferences.externalEnabled); assertFalse(preferences.externalUseAi)
         assertEquals(7, preferences.externalRefreshDays); assertEquals(6, preferences.externalCallLimit)
         assertEquals(setOf("personal", "community", "discovery", "revisit"), preferences.sources.toSet())
+        assertFalse("apple_music_charts" in preferences.externalSources)
+        assertTrue(recommendationSourceLabels.keys.containsAll(listOf("apple_music_charts", "listenbrainz_artists")))
     }
     @Test fun recommendationPreferencesPreserveIndependentExternalAndLocalSources() {
         val gson = networkGson()
@@ -37,6 +39,8 @@ class RecommendationContractsTest {
         assertNull(value.items.single().localTrack)
         assertEquals("external-hash", value.items.single().externalId)
         assertNotNull(musicSourceUrl(value.items.single().sourceUrl))
+        assertNotNull(musicSourceUrl("https://music.apple.com/cn/album/title/123?i=456"))
+        assertNull(musicSourceUrl("https://music.apple.com.invalid/cn/album/title/123"))
         assertNull(musicSourceUrl(null)); assertNull(musicSourceUrl("javascript:alert(1)")); assertNull(musicSourceUrl("https://user:secret@example.com/path")); assertNull(musicSourceUrl("file:///music/example"))
     }
 }

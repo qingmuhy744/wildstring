@@ -1,123 +1,29 @@
+import { useModelConnections } from './model-connection';
 import {
-  useCallback,
+  useCheckpoint,
+  type CarrierProgress,
+  type Book,
+  type AudioChapter,
+  BookAudio,
+  type BookAudioSession,
+} from './book-session';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { useOverlayMotion } from './overlay-motion';
+import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  Suspense,
   type CSSProperties,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, time } from './api';
+import { api, ApiError } from './api';
+import type { ReaderChat, ReaderQuote, ReaderPosition } from './agent-api';
 import { Icon } from './icons';
-import { AudioChapterDrawer } from './book-chapter-list';
-import { preferencesChanged, readPreference, writePreference } from './user-preferences';
-
-export interface Book {
-  id: string;
-  library_id: string;
-  metadata_version: number;
-  locked_fields?: string[];
-  overrides?: Record<string, unknown>;
-  title: string;
-  subtitle?: string;
-  authors?: string[];
-  narrators?: string[];
-  series_name?: string | null;
-  series_index?: number | null;
-  description?: string | null;
-  publisher?: string | null;
-  published_year?: number | null;
-  language?: string | null;
-  isbn10?: string | null;
-  isbn13?: string | null;
-  tags?: string[];
-  ebook_summary?: {
-    format: string;
-    chapter_count: number;
-    spine_count: number;
-    total_chars: number;
-  } | null;
-  audiobook_summary?: {
-    total_duration_ms: number;
-    chapter_count: number;
-    codec_summary: string;
-  } | null;
-  has_cover?: boolean;
-  has_ebook: boolean;
-  has_audiobook: boolean;
-  progress_status?: 'unread' | 'in_progress' | 'finished';
-  resume_kind?: 'reading' | 'listening' | null;
-  reading_progress?: (CarrierProgress & { spine_index: number }) | null;
-  listening_progress?:
-    | (CarrierProgress &
-        Listening & {
-          book_position_ms: number;
-          total_duration_ms: number;
-        })
-    | null;
-}
-
-export const BOOK_SERIES_AUTOPLAY_KEY = 'wildstring:book-series-autoplay';
-
-function readSeriesAutoplay(): boolean {
-  return readPreference(BOOK_SERIES_AUTOPLAY_KEY) !== '0';
-}
-
-function normalizedNarratorKey(narrators?: string[]): string {
-  if (!narrators?.length) return '';
-  return [
-    ...new Set(
-      narrators.map((name) => name.normalize('NFKC').trim().toLocaleLowerCase()).filter(Boolean),
-    ),
-  ]
-    .sort()
-    .join('\0');
-}
-
-export function selectNextSeriesAudiobook(current: Book, candidates: Book[]): Book | null {
-  const currentSeries = current.series_name?.normalize('NFKC').trim();
-  const currentIndex = current.series_index;
-  if (!currentSeries || typeof currentIndex !== 'number') {
-    return null;
-  }
-  const seriesKey = currentSeries.toLocaleLowerCase();
-  const currentNarrators = normalizedNarratorKey(current.narrators);
-  let minIndex = Number.POSITIVE_INFINITY;
-  let nextBook: Book | null = null;
-  let tied = false;
-  for (const candidate of candidates) {
-    const index = candidate.series_index;
-    const candidateSeries = candidate.series_name?.normalize('NFKC').trim().toLocaleLowerCase();
-    if (
-      candidate.id === current.id ||
-      candidate.library_id !== current.library_id ||
-      !candidate.has_audiobook ||
-      candidateSeries !== seriesKey ||
-      typeof index !== 'number' ||
-      index <= currentIndex ||
-      normalizedNarratorKey(candidate.narrators) !== currentNarrators
-    ) {
-      continue;
-    }
-    if (index < minIndex) {
-      minIndex = index;
-      nextBook = candidate;
-      tied = false;
-    } else if (index === minIndex) {
-      tied = true;
-    }
-  }
-  return tied ? null : nextBook;
-}
-
-interface CarrierProgress {
-  chapter_title: string | null;
-  overall_ratio: number;
-  completed: boolean;
-  updated_at: number;
-}
+import { ReadingStatus, useChapterVisits } from './book-chapter-list';
+import { readPreference, writePreference } from './user-preferences';
 
 function chapterKey(title: string | null) {
   return (
@@ -128,16 +34,18 @@ function chapterKey(title: string | null) {
   );
 }
 
-export function matchingChapter<T extends { title: string }>(
+export function matchingChapter<T extends AudioChapter | EbookChapter>(
   chapters: T[],
   sourceTitle: string | null,
   sourceIndex: number,
 ) {
   const title = chapterKey(sourceTitle);
-  return (
-    (title ? chapters.find((chapter) => chapterKey(chapter.title) === title) : null) ??
-    chapters[sourceIndex]
+  const exact = title && chapters.find((chapter) => chapterKey(chapter.title) === title);
+  if (exact) return { method: 'title', chapter: exact } as const;
+  const chapter = chapters.find(
+    (item) => ('chapter_index' in item ? item.chapter_index : item.spine_index) === sourceIndex,
   );
+  return { method: chapter ? 'index' : 'ratio', chapter } as const;
 }
 
 export function alignmentAvailable(
@@ -156,6 +64,7 @@ export function alignmentAvailable(
 export function BookAlignmentNotice({
   source,
   progress,
+  method,
   onAlign,
   onDismiss,
   disabled,
@@ -163,6 +72,7 @@ export function BookAlignmentNotice({
 }: {
   source: 'reading' | 'listening';
   progress: CarrierProgress;
+  method: 'title' | 'index' | 'ratio';
   onAlign: () => void;
   onDismiss: () => void;
   disabled?: boolean;
@@ -179,12 +89,51 @@ export function BookAlignmentNotice({
       </span>
       <div className="book-align-actions">
         <button type="button" onClick={onAlign} disabled={disabled}>
-          {t('bookshelf.alignJump')}
+          {method === 'ratio'
+            ? t('bookshelf.alignRatio', { percent: Math.round(progress.overall_ratio * 100) })
+            : method === 'index'
+              ? t('bookshelf.alignIndex')
+              : t(source === 'reading' ? 'bookshelf.alignToAudio' : 'bookshelf.alignToText')}
         </button>
         <button type="button" onClick={onDismiss}>
           {dismissLabel ?? t('bookshelf.alignIgnore')}
         </button>
       </div>
+    </div>
+  );
+}
+
+export function BookJumpNotice({
+  chapter,
+  previousTitle,
+  alignment,
+  onReturn,
+  onDismiss,
+}: {
+  chapter: string;
+  previousTitle?: string;
+  alignment: boolean;
+  onReturn: () => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="book-jump-notice">
+      <span role="status" title={chapter}>
+        {t('bookshelf.jumpedTo', { chapter })}
+      </span>
+      <span aria-hidden="true">·</span>
+      <button type="button" title={previousTitle} onClick={onReturn}>
+        {t(alignment ? 'bookshelf.undoAlignment' : 'bookshelf.returnToReading')}
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={t('common.close')}
+        onClick={onDismiss}
+      >
+        <Icon name="close" />
+      </button>
     </div>
   );
 }
@@ -199,26 +148,9 @@ const CUSTOM_COLOR_KEY = 'wildstring:reader:custom-highlight';
 function isCustomColor(value: string): value is CustomColor {
   return /^#[0-9a-f]{6}$/.test(value);
 }
-interface Anchor {
-  spine_index: number;
-  block_index: number;
-  char_offset: number;
-}
+type Anchor = ReaderPosition;
 interface Reading extends Anchor {
   reading_mode: Mode;
-}
-interface Listening {
-  chapter_index: number;
-  chapter_position_ms: number;
-  playback_rate: number;
-}
-interface Checkpoint {
-  version: number;
-  completed?: boolean;
-  updated_at?: number;
-  chapter_title?: string | null;
-  overall_ratio?: number;
-  book_position_ms?: number;
 }
 interface TextRun {
   text: string;
@@ -234,6 +166,9 @@ interface Block {
   image_key?: string | null;
 }
 export interface EbookChapter {
+  block_count?: number;
+  is_group?: boolean;
+  target_spine_index?: number | null;
   level?: number;
   spine_index: number;
   title: string;
@@ -243,6 +178,10 @@ export interface EbookChapter {
 export function ebookContents(chapters: EbookChapter[]) {
   const headings = chapters.filter((chapter) => chapter.level !== 0);
   return headings.length ? headings : chapters;
+}
+type ReaderLoad = 'loading' | 'ready' | 'failed' | 'denied';
+function loadFailure(error: unknown): ReaderLoad {
+  return error instanceof ApiError && [401, 403].includes(error.status) ? 'denied' : 'failed';
 }
 interface Bookmark extends Anchor {
   id: string;
@@ -269,140 +208,6 @@ interface Annotation extends SelectionRange {
 }
 interface Match extends Anchor {
   excerpt: string;
-}
-
-function key(): string {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  const bytes = new Uint32Array(4);
-  globalThis.crypto.getRandomValues(bytes);
-  return `ws-${Array.from(bytes, (part) => part.toString(16).padStart(8, '0')).join('')}`;
-}
-
-function deviceId() {
-  const saved = localStorage.getItem('wildstring:book-device');
-  if (saved) return saved;
-  const id = key();
-  localStorage.setItem('wildstring:book-device', id);
-  return id;
-}
-
-function useCheckpoint<T>(
-  path: string,
-  onLoad: (value: T & Checkpoint) => void,
-  initialIntent: 'resume' | 'restart' = 'resume',
-  revision = 0,
-  onCommit?: (value: T & Checkpoint) => void,
-) {
-  const [error, setError] = useState<{
-    kind: 'load' | 'save' | 'conflict';
-    message: string;
-  } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const retryIntent = useRef(initialIntent);
-  const requestKey = path ? `${path}|${initialIntent}|${attempt}|${revision}` : '';
-  const [settledKey, setSettledKey] = useState('');
-  const load = useRef(onLoad);
-  load.current = onLoad;
-  const commit = useRef(onCommit);
-  commit.current = onCommit;
-  const session = useRef({
-    id: key(),
-    version: 0,
-    sequence: 0,
-    ready: false,
-    blocked: false,
-    intent: initialIntent,
-  });
-  const requests = useRef(Promise.resolve());
-  useEffect(() => {
-    const active = {
-      id: key(),
-      version: 0,
-      sequence: 0,
-      ready: false,
-      blocked: false,
-      intent: attempt ? retryIntent.current : initialIntent,
-    };
-    session.current = active;
-    setError(null);
-    if (!path) {
-      setSettledKey('');
-      return;
-    }
-    const controller = new AbortController();
-    void api<T & Checkpoint>(path, { signal: controller.signal })
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        active.version = value.version;
-        active.ready = true;
-        load.current(value);
-        setSettledKey(requestKey);
-      })
-      .catch((cause: Error) => {
-        if (!controller.signal.aborted) {
-          setError({ kind: 'load', message: cause.message });
-          setSettledKey(requestKey);
-        }
-      });
-    return () => controller.abort();
-  }, [path, initialIntent, requestKey, attempt]);
-  const save = useCallback(
-    (fields: T, completed = false, onSaved?: () => void): Promise<boolean> => {
-      const current = session.current;
-      if (!path || !current.ready || current.blocked) return Promise.resolve(false);
-      const onCommit = commit.current;
-      const sequence = ++current.sequence;
-      const intent = current.intent;
-      current.intent = 'resume';
-      const result = requests.current.then(async () => {
-        if (current.blocked) return false;
-        try {
-          const value = await api<T & Checkpoint>(path, {
-            method: 'PUT',
-            body: JSON.stringify({
-              ...fields,
-              completed,
-              session_id: current.id,
-              device_id: deviceId(),
-              base_version: current.version,
-              sequence,
-              intent,
-            }),
-          });
-          current.version = value.version;
-          onCommit?.(value);
-          if (session.current === current) {
-            setError((previous) => (previous?.kind === 'save' ? null : previous));
-            onSaved?.();
-          }
-          return true;
-        } catch (cause) {
-          const conflict = cause instanceof ApiError && cause.status === 409;
-          if (conflict) current.blocked = true;
-          if (session.current === current) {
-            setError({ kind: conflict ? 'conflict' : 'save', message: (cause as Error).message });
-          }
-          return false;
-        }
-      });
-      requests.current = result.then(
-        () => undefined,
-        () => undefined,
-      );
-      return result;
-    },
-    [path],
-  );
-  return {
-    save,
-    error,
-    ready: !path || settledKey === requestKey,
-    started: () => session.current.version > 0 || session.current.sequence > 0,
-    retry: () => {
-      retryIntent.current = session.current.blocked ? 'resume' : session.current.intent;
-      setAttempt((value) => value + 1);
-    },
-  };
 }
 
 function codePointLength(value: string): number {
@@ -442,6 +247,37 @@ function resolveBlockFromBoundary(
   }
   const parent = container.parentElement?.closest<HTMLElement>('[data-block]') ?? null;
   return parent && viewport.contains(parent) ? parent : null;
+}
+
+// A visible page may end halfway through a paragraph. Measure at rest and on send.
+function lastVisibleText(viewport: HTMLElement, spine: number): Anchor | undefined {
+  const box = viewport.getBoundingClientRect();
+  const range = document.createRange();
+  for (const block of [...viewport.querySelectorAll<HTMLElement>('[data-block]')].reverse()) {
+    if (!block.textContent) continue;
+    const rect = block.getBoundingClientRect();
+    if (
+      rect.left >= box.right ||
+      rect.right <= box.left ||
+      rect.top >= box.bottom ||
+      rect.bottom <= box.top
+    )
+      continue;
+    let lo = 0,
+      hi = codePointLength(block.textContent);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const start = findDomPosition(block, mid - 1)!;
+      const end = findDomPosition(block, mid)!;
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      const char = range.getBoundingClientRect();
+      if (char.right <= box.right + 1 && char.bottom <= box.bottom + 1) lo = mid;
+      else hi = mid - 1;
+    }
+    if (lo)
+      return { spine_index: spine, block_index: Number(block.dataset.block), char_offset: lo };
+  }
 }
 
 function findDomPosition(
@@ -572,8 +408,59 @@ function renderBlockContent(block: Block, highlights: Annotation[]): ReactNode {
   });
 }
 
+function ReaderDrawer({
+  ref,
+  children,
+  label,
+}: {
+  ref: React.Ref<HTMLDivElement>;
+  children: React.ReactNode;
+  label: string;
+}) {
+  const present = useIsPresent();
+  const overlay = useOverlayMotion({ y: -10 });
+  return (
+    <motion.div
+      {...overlay}
+      ref={ref}
+      className="book-reader-drawer"
+      role="group"
+      aria-label={label}
+      inert={!present}
+      aria-hidden={!present || undefined}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+const defaultType = {
+  font: 'serif',
+  size: 18,
+  lineHeight: 1.7,
+  gap: 0.5,
+  indent: 2,
+  width: 42,
+};
+
+function loadReaderType() {
+  const read = (key: keyof Omit<typeof defaultType, 'font'>, min: number, max: number) => {
+    const value = Number(readPreference('reader-' + key) ?? defaultType[key]);
+    return value >= min && value <= max ? value : defaultType[key];
+  };
+  return {
+    font: readPreference('reader-font') === 'sans-serif' ? 'sans-serif' : 'serif',
+    size: read('size', 14, 24),
+    lineHeight: read('lineHeight', 1.2, 2.2),
+    gap: read('gap', 0, 1.5),
+    indent: read('indent', 0, 2),
+    width: read('width', 36, 48),
+  };
+}
+
 export function BookReader({
   book,
+  renderAssistant,
   initialSpine = null,
   onClose,
   onProgressSaved,
@@ -583,6 +470,7 @@ export function BookReader({
 }: {
   book: Book;
   initialSpine?: number | null;
+  renderAssistant: (reader: ReaderChat) => ReactNode;
   onClose?: () => void;
   onProgressSaved?: (progress: NonNullable<Book['reading_progress']>) => void;
   listening?: boolean;
@@ -592,11 +480,23 @@ export function BookReader({
 }) {
   const { t } = useTranslation();
   const prefix = `/books/${book.id}`;
+  const [edition, setEdition] = useState<ReaderChat['edition']>();
   const [chapters, setChapters] = useState<EbookChapter[]>([]);
+  const [lastReadable, setLastReadable] = useState<number | null>(null);
+  const lastSpine = lastReadable ?? chapters.at(-1)?.spine_index;
   const [totalChars, setTotalChars] = useState(0);
   const [alignmentDismissed, dismissAlignment] = useState(false);
   const alignmentRequest = useRef<AbortController | null>(null);
-  const [manifestFailed, setManifestFailed] = useState(false);
+  const [returnSpot, setReturnSpot] = useState<{
+    anchor: Anchor;
+    title: string;
+    destination: string;
+    alignment: boolean;
+  } | null>(null);
+  const [manifestState, setManifestState] = useState<ReaderLoad>('loading');
+  const [notesState, setNotesState] = useState<ReaderLoad>('loading');
+  const [notesAttempt, retryNotes] = useState(0);
+  const [searchState, setSearchState] = useState<ReaderLoad>('ready');
   const [manifestAttempt, setManifestAttempt] = useState(0);
   const [spine, setSpine] = useState(initialSpine ?? 0);
   const initialJump = useRef<number | null>(initialSpine);
@@ -605,10 +505,14 @@ export function BookReader({
   const [failedSpine, setFailedSpine] = useState<number | null>(null);
   const [chapterAttempt, setChapterAttempt] = useState(0);
   const [mode, setMode] = useState<Mode>('scroll');
-  const [dark, setDark] = useState(false);
-  const [font, setFont] = useState('serif');
-  const [size, setSize] = useState(18);
-  const [lineHeight, setLineHeight] = useState(1.7);
+  const [dark, setDark] = useState(() => readPreference('reader-dark') === '1');
+  const [typography, setTypography] = useState(loadReaderType);
+  const { font, size, lineHeight, gap, indent, width } = typography;
+  function changeType(changes: Partial<typeof defaultType>) {
+    setTypography((current) => ({ ...current, ...changes }));
+    for (const [name, value] of Object.entries(changes))
+      writePreference('reader-' + name, String(value));
+  }
   const [error, setError] = useState('');
   const [marks, setMarks] = useState<Bookmark[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -633,7 +537,15 @@ export function BookReader({
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
+  const [visibleEnd, setVisibleEnd] = useState<Anchor>();
+  const hasAI = useModelConnections().models.length > 0;
+  const [chatPinned, setChatPinned] = useState(() => readPreference('reader-chat-pinned') === '1');
+  const [chat, setChat] = useState<{ open: boolean; quote?: ReaderQuote } | null>(null);
+  useEffect(() => {
+    if (!hasAI) setChat(null);
+  }, [hasAI]);
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
+  const readingVisits = useChapterVisits(panel === 'contents' ? book.id : undefined, 'reading');
   const panelTrigger = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -671,11 +583,50 @@ export function BookReader({
     );
   }
 
+  function annotationFields(
+    selected: Color,
+    onColor: (color: Color) => void,
+    note: string,
+    onNote: (note: string) => void,
+    autoFocus = false,
+  ) {
+    return (
+      <>
+        <div className="book-color-dots" role="radiogroup" aria-label={t('bookshelf.annotations')}>
+          {colors.map((color) => (
+            <button
+              type="button"
+              key={color}
+              className="book-color-dot"
+              data-color={color}
+              role="radio"
+              aria-checked={selected === color}
+              aria-label={t(`bookshelf.colors.${color}`)}
+              title={t(`bookshelf.colors.${color}`)}
+              onClick={() => onColor(color)}
+            />
+          ))}
+          {customColorPicker(selected, onColor)}
+        </div>
+        <textarea
+          aria-label={t('bookshelf.note')}
+          placeholder={t('bookshelf.notePlaceholder')}
+          rows={2}
+          autoFocus={autoFocus}
+          maxLength={4096}
+          value={note}
+          onChange={(event) => onNote(event.target.value)}
+        />
+      </>
+    );
+  }
+
   function jump({ spine_index, block_index, char_offset }: Anchor, persist = true) {
     const anchor = { spine_index, block_index, char_offset };
+    alignmentRequest.current?.abort();
     pending.current = anchor;
+    setSpine(anchor.spine_index);
     if (anchor.spine_index === loadedSpine) restore(anchor);
-    else setSpine(anchor.spine_index);
     if (persist) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = 0;
@@ -729,24 +680,35 @@ export function BookReader({
   useEffect(() => () => alignmentRequest.current?.abort(), []);
 
   useEffect(() => {
-    setManifestFailed(false);
+    setManifestState('loading');
+    setEdition(undefined);
     const request = new AbortController();
-    void api<{ chapters: EbookChapter[]; total_chars: number }>(prefix + '/ebook/manifest', {
+    void api<{
+      chapters: EbookChapter[];
+      sha256: string;
+      content_revision: string;
+      total_chars: number;
+      last_readable_spine_index?: number | null;
+    }>(prefix + '/ebook/manifest', {
       signal: request.signal,
     })
       .then((value) => {
         if (request.signal.aborted) return;
+        setManifestState('ready');
+        setEdition({ sha256: value.sha256, revision: value.content_revision });
         setChapters(value.chapters);
         setTotalChars(value.total_chars);
+        setLastReadable(value.last_readable_spine_index ?? null);
       })
-      .catch(() => {
-        if (!request.signal.aborted) setManifestFailed(true);
+      .catch((cause) => {
+        if (!request.signal.aborted) setManifestState(loadFailure(cause));
       });
     return () => request.abort();
   }, [prefix, manifestAttempt]);
 
   useEffect(() => {
     const request = new AbortController();
+    setNotesState('loading');
     const load = <T,>(path: string) => api<T>(prefix + path, { signal: request.signal });
     void Promise.all([
       load<{ items: Bookmark[] }>('/bookmarks'),
@@ -756,12 +718,13 @@ export function BookReader({
         if (request.signal.aborted) return;
         setMarks(savedMarks.items.filter((mark) => mark.kind === 'ebook'));
         setAnnotations(savedAnnotations.items);
+        setNotesState('ready');
       })
       .catch((cause: Error) => {
-        if (!request.signal.aborted) setError(cause.message);
+        if (!request.signal.aborted) setNotesState(loadFailure(cause));
       });
     return () => request.abort();
-  }, [prefix]);
+  }, [prefix, notesAttempt]);
 
   useEffect(() => {
     setSelection(null);
@@ -781,12 +744,43 @@ export function BookReader({
     return () => request.abort();
   }, [prefix, spine, chapterAttempt]);
 
+  function jumpWithReturn(anchor: Anchor, alignment = false) {
+    const previous = pending.current ?? visible.current;
+    const chapterTitle = (index: number) =>
+      chapters.find((item) => item.spine_index === index)?.title ||
+      t('bookshelf.chapterAt', { number: index + 1 });
+    setReturnSpot({
+      anchor: previous,
+      title: chapterTitle(previous.spine_index),
+      destination: chapterTitle(anchor.spine_index),
+      alignment,
+    });
+    dismissAlignment(true);
+    jump(anchor);
+    if (!alignment) dismissPanel();
+  }
+
+  const readable = chapters.filter(
+    (chapter) =>
+      !chapter.is_group &&
+      chapter.block_count !== 0 &&
+      chapter.spine_index <= (lastSpine ?? Infinity),
+  );
+  const audioProgress = book.listening_progress;
+  const readingMatch =
+    !alignmentDismissed &&
+    book.has_audiobook &&
+    audioProgress &&
+    alignmentAvailable(audioProgress, book.reading_progress) &&
+    matchingChapter(readable, audioProgress.chapter_title, audioProgress.chapter_index);
+
   async function alignReading(progress: NonNullable<Book['listening_progress']>) {
-    const match = matchingChapter(chapters, progress.chapter_title, progress.chapter_index);
+    if (!readingMatch) return;
+    const match = readingMatch.chapter;
     const target = Math.floor(progress.overall_ratio * totalChars);
     const chapter =
       match ??
-      chapters.find((_, index) => (chapters[index + 1]?.start_global_char ?? Infinity) > target);
+      readable.find((_, index) => (readable[index + 1]?.start_global_char ?? Infinity) > target);
     if (!chapter) return;
     const anchor = { spine_index: chapter.spine_index, block_index: 0, char_offset: 0 };
     const offset = match ? 0 : target - chapter.start_global_char;
@@ -813,8 +807,7 @@ export function BookReader({
         return;
       }
     }
-    jump(anchor);
-    dismissAlignment(true);
+    jumpWithReturn(anchor, true);
   }
 
   function restore(anchor: Anchor) {
@@ -858,7 +851,7 @@ export function BookReader({
           : { spine_index: spine, block_index: 0, char_offset: 0 }),
     );
     // restore runs after the reader reflows around the current anchor.
-  }, [loadedSpine, spine, mode, font, size, lineHeight]);
+  }, [loadedSpine, spine, mode, typography]);
 
   useEffect(() => {
     const viewport = scroll.current;
@@ -882,6 +875,20 @@ export function BookReader({
     if (panel) drawerRef.current?.querySelector<HTMLElement>(selector)?.focus();
   }, [panel]);
 
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!chat?.open || !viewport || loadedSpine !== spine) return;
+    const update = () => setVisibleEnd(lastVisibleText(viewport, spine));
+    update();
+    viewport.addEventListener('scrollend', update);
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    return () => {
+      viewport.removeEventListener('scrollend', update);
+      observer.disconnect();
+    };
+  }, [chat?.open, loadedSpine, spine, mode, typography]);
+
   function syncAnchor() {
     const viewport = scroll.current;
     if (!viewport || loadedSpine !== spine) return;
@@ -899,7 +906,6 @@ export function BookReader({
     }
     const atBottom =
       mode === 'scroll' &&
-      spine === chapters.length - 1 &&
       blocks.length > 0 &&
       viewport.scrollHeight > viewport.clientHeight + 4 &&
       viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 4;
@@ -915,7 +921,7 @@ export function BookReader({
           char_offset: codePointLength(lastBlock.text),
           reading_mode: mode,
         },
-        true,
+        spine === lastSpine,
       );
       return;
     }
@@ -988,10 +994,14 @@ export function BookReader({
         return;
       }
     }
-    const next = spine + direction;
-    if (next >= 0 && next < chapters.length)
-      jump({ spine_index: next, block_index: 0, char_offset: 0 });
-    else if (direction > 0 && loadedSpine === spine && blocks.length) {
+    const next = direction > 0 ? nextSpine : previousSpine;
+    if (
+      direction > 0 &&
+      loadedSpine === spine &&
+      blocks.length &&
+      (mode === 'paginated' ||
+        (viewport && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 4))
+    ) {
       completedSent.current = true;
       checkpoint.save(
         {
@@ -1000,9 +1010,10 @@ export function BookReader({
           char_offset: codePointLength(blocks.at(-1)!.text),
           reading_mode: mode,
         },
-        true,
+        spine === lastSpine,
       );
     }
+    if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
   }
 
   function anchorFromRect(rect: DOMRect, minAboveSpace = 58, halfWidth = 148): PopoverAnchor {
@@ -1079,7 +1090,7 @@ export function BookReader({
         end_char_offset: endCharOffset,
         selected_text: value.toString(),
       },
-      anchor: anchorFromRect(range.getBoundingClientRect()),
+      anchor: anchorFromRect(range.getBoundingClientRect(), 58, 192),
     });
   }
 
@@ -1180,9 +1191,19 @@ export function BookReader({
   const spineAnnotations = annotations.filter((ann) => ann.spine_index === spine);
   const noteCount = marks.length + annotations.length;
   const contents = ebookContents(chapters);
+  const position = readable.findIndex((chapter) => chapter.spine_index === spine);
+  const previousSpine = readable
+    .filter((chapter) => chapter.spine_index < spine)
+    .at(-1)?.spine_index;
+  const nextSpine = readable.find((chapter) => chapter.spine_index > spine)?.spine_index;
   const contentsPosition = contents.filter((chapter) => chapter.spine_index <= spine).length - 1;
   const activeChapter =
     chapters.find((chapter) => chapter.spine_index === spine) || chapters[spine];
+
+  function closeChat() {
+    if (chat) setChat({ ...chat, open: false });
+    scroll.current?.focus({ preventScroll: true });
+  }
 
   function dismissPanel() {
     setPanel(null);
@@ -1218,6 +1239,7 @@ export function BookReader({
 
   return (
     <section
+      data-chat={chat?.open && chatPinned ? 'pinned' : undefined}
       className={`book-reader ${dark ? 'book-reader-dark' : ''}`}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -1231,6 +1253,7 @@ export function BookReader({
           setEditingAnnId(null);
           drawerRef.current?.querySelector('button')?.focus();
         } else if (panel) dismissPanel();
+        else if (chat?.open) closeChat();
         else return;
         event.preventDefault();
       }}
@@ -1246,12 +1269,25 @@ export function BookReader({
             <strong className="book-reader-title">{book.title}</strong>
           </div>
           <div className="book-reader-top-end" role="toolbar" aria-label={t('bookshelf.read')}>
-            <div className="book-segmented" role="group" aria-label={t('bookshelf.read')}>
+            <div
+              className="book-segmented reader-mode"
+              role="group"
+              aria-label={t('bookshelf.read')}
+            >
               <button
                 type="button"
                 aria-pressed={mode === 'scroll'}
                 onClick={() => selectMode('scroll')}
               >
+                {mode === 'scroll' && (
+                  <motion.span
+                    className="mode-slider"
+                    layoutId="reader-mode"
+                    layoutDependency={mode}
+                    aria-hidden="true"
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                  />
+                )}
                 {t('bookshelf.scroll')}
               </button>
               <button
@@ -1259,6 +1295,15 @@ export function BookReader({
                 aria-pressed={mode === 'paginated'}
                 onClick={() => selectMode('paginated')}
               >
+                {mode === 'paginated' && (
+                  <motion.span
+                    className="mode-slider"
+                    layoutId="reader-mode"
+                    layoutDependency={mode}
+                    aria-hidden="true"
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                  />
+                )}
                 {t('bookshelf.pages')}
               </button>
             </div>
@@ -1296,6 +1341,24 @@ export function BookReader({
             >
               {t('bookshelf.appearance')}
             </button>
+            {hasAI && (
+              <button
+                type="button"
+                className="book-reader-btn reader-chat-toggle"
+                aria-label={t('companion.readerChat')}
+                title={t('companion.readerChat')}
+                aria-expanded={!!chat?.open}
+                onClick={() => {
+                  if (chat?.open) closeChat();
+                  else {
+                    setPanel(null);
+                    setChat({ ...chat, open: true });
+                  }
+                }}
+              >
+                <Icon name="assistant" />
+              </button>
+            )}
             {book.has_audiobook && onToggleListen && (
               <button
                 type="button"
@@ -1309,23 +1372,36 @@ export function BookReader({
           </div>
         </div>
       </header>
-      {!alignmentDismissed &&
-        book.listening_progress &&
-        book.has_audiobook &&
-        alignmentAvailable(book.listening_progress, book.reading_progress) && (
-          <div className="book-reader-rail book-reader-alignment">
-            <BookAlignmentNotice
-              source="listening"
-              progress={book.listening_progress}
-              disabled={!chapters.length || !checkpoint.ready || Boolean(checkpoint.error)}
-              onAlign={() => void alignReading(book.listening_progress!)}
-              onDismiss={() => {
-                alignmentRequest.current?.abort();
-                dismissAlignment(true);
-              }}
-            />
-          </div>
-        )}
+      {readingMatch && (
+        <div className="book-reader-rail book-reader-alignment">
+          <BookAlignmentNotice
+            source="listening"
+            progress={audioProgress}
+            method={readingMatch.method}
+            disabled={!readable.length || !checkpoint.ready || Boolean(checkpoint.error)}
+            onAlign={() => void alignReading(audioProgress)}
+            onDismiss={() => {
+              alignmentRequest.current?.abort();
+              dismissAlignment(true);
+            }}
+          />
+        </div>
+      )}
+      {returnSpot && (
+        <div className="book-reader-rail">
+          <BookJumpNotice
+            chapter={returnSpot.destination}
+            previousTitle={returnSpot.title}
+            alignment={returnSpot.alignment}
+            onReturn={() => {
+              jump(returnSpot.anchor);
+              setReturnSpot(null);
+              scroll.current?.focus({ preventScroll: true });
+            }}
+            onDismiss={() => setReturnSpot(null)}
+          />
+        </div>
+      )}
       {listening && audioSession && (
         <div className="book-reader-panel-wrap book-reader-audio-wrap">
           <div className="book-reader-rail">
@@ -1338,7 +1414,8 @@ export function BookReader({
           {error || checkpoint.error?.message}
         </p>
       )}
-      {manifestFailed &&
+      {manifestState === 'denied' && <p role="alert">{t('bookshelf.readDenied')}</p>}
+      {manifestState === 'failed' &&
         recoveryNotice(t('bookshelf.contentsLoadFailed'), () => setManifestAttempt((i) => i + 1))}
       {failedSpine === spine &&
         recoveryNotice(t('bookshelf.chapterLoadFailed'), () => setChapterAttempt((i) => i + 1))}
@@ -1350,304 +1427,394 @@ export function BookReader({
           checkpoint.retry,
           t('bookshelf.reloadReadingProgress'),
         )}
-      <div ref={stageRef} className="book-reader-stage">
-        {panel !== null && (
-          <div
-            ref={drawerRef}
-            className="book-reader-drawer"
-            role="group"
-            aria-label={t(`bookshelf.${panel}`)}
-          >
-            <button
-              type="button"
-              className="book-reader-drawer-close icon-button"
-              aria-label={t('common.close')}
-              onClick={dismissPanel}
-            >
-              <Icon name="close" />
-            </button>
-            {panel === 'contents' &&
-              (chapters.length ? (
-                <ul className="book-chapter-list">
-                  {contents.map((chapter) => (
-                    <li key={chapter.spine_index}>
-                      <button
-                        type="button"
-                        data-level={chapter.level}
-                        aria-current={
-                          chapter.spine_index === contents[contentsPosition]?.spine_index
-                            ? 'true'
-                            : undefined
-                        }
-                        onClick={() => {
-                          jump({
-                            spine_index: chapter.spine_index,
-                            block_index: 0,
-                            char_offset: 0,
-                          });
-                          dismissPanel();
-                        }}
-                      >
-                        <span className="book-chapter-name">{chapter.title}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p role="status" className="muted book-sheet-status">
-                  {t('bookshelf.empty')}
-                </p>
-              ))}
-            {panel === 'notes' && (
-              <div className="book-notes-panel">
-                <div className="book-notes-header">
-                  <strong>{t('bookshelf.notes')}</strong>
-                  <button type="button" onClick={() => void addMark()}>
-                    {t('bookshelf.bookmark')}
-                  </button>
-                </div>
-                {!marks.length && !annotations.length && (
-                  <p role="status" className="muted book-sheet-status">
-                    {t('bookshelf.empty')}
-                  </p>
-                )}
-                {!!marks.length && (
-                  <div className="book-notes-group">
-                    <div className="book-notes-heading">
-                      <span>{t('bookshelf.bookmarks')}</span>{' '}
-                      <span className="muted tnum">({marks.length})</span>
-                    </div>
-                    <ul className="bookshelf-note-list">
-                      {marks.map((mark) => (
-                        <li key={mark.id} className="book-bookmark-card">
-                          <button
-                            type="button"
-                            className="book-bookmark-quote"
-                            onClick={() => {
-                              jump(mark);
-                              dismissPanel();
-                            }}
-                          >
-                            {mark.excerpt || t('bookshelf.bookmark')}
-                          </button>
-                          <button
-                            type="button"
-                            className="bookshelf-note-delete"
-                            aria-label={`${t('bookshelf.delete')} ${mark.excerpt || t('bookshelf.bookmark')}`}
-                            onClick={() => void removeMark(mark.id)}
-                          >
-                            {t('bookshelf.delete')}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {!!annotations.length && (
-                  <div className="book-notes-group">
-                    <div className="book-notes-heading">
-                      <span>{t('bookshelf.annotations')}</span>{' '}
-                      <span className="muted tnum">({annotations.length})</span>
-                    </div>
-                    <ul className="bookshelf-note-list">
-                      {annotations.map((annotation) => (
-                        <li
-                          key={annotation.id}
-                          className="book-annotation-card"
-                          data-color={annotation.color}
-                        >
-                          <div className="book-annotation-card-head">
-                            <button
-                              type="button"
-                              className="book-annotation-quote"
-                              onClick={() => {
-                                jump({
-                                  spine_index: annotation.spine_index,
-                                  block_index: annotation.start_block_index,
-                                  char_offset: annotation.start_char_offset,
-                                });
-                                dismissPanel();
-                              }}
-                            >
-                              {annotation.selected_text}
-                            </button>
-                            <div className="book-annotation-card-actions">
-                              <button
-                                type="button"
-                                className="bookshelf-note-edit"
-                                aria-label={`${annotation.note ? t('bookshelf.editNote') : t('bookshelf.addNote')} ${annotation.selected_text}`}
-                                onClick={() => {
-                                  setEditingAnnId(annotation.id);
-                                  setEditingAnnColor(annotation.color);
-                                  setEditingAnnNote(annotation.note || '');
-                                }}
-                              >
-                                {annotation.note ? t('bookshelf.editNote') : t('bookshelf.addNote')}
-                              </button>
-                              <button
-                                type="button"
-                                className="bookshelf-note-delete"
-                                aria-label={`${t('bookshelf.delete')} ${annotation.selected_text}`}
-                                onClick={() => void removeAnnotation(annotation.id)}
-                              >
-                                {t('bookshelf.delete')}
-                              </button>
-                            </div>
-                          </div>
-                          {editingAnnId === annotation.id ? (
-                            <form
-                              className="book-annotation-editor"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                void updateAnnotation(
-                                  annotation,
-                                  editingAnnColor,
-                                  editingAnnNote,
-                                ).then((saved) => {
-                                  if (saved) setEditingAnnId(null);
-                                });
-                              }}
-                            >
-                              <div
-                                className="book-color-dots"
-                                role="radiogroup"
-                                aria-label={t('bookshelf.annotations')}
-                              >
-                                {colors.map((color) => (
-                                  <button
-                                    type="button"
-                                    key={color}
-                                    className="book-color-dot"
-                                    data-color={color}
-                                    role="radio"
-                                    aria-checked={editingAnnColor === color}
-                                    aria-label={t(`bookshelf.colors.${color}`)}
-                                    title={t(`bookshelf.colors.${color}`)}
-                                    onClick={() => setEditingAnnColor(color)}
-                                  />
-                                ))}
-                                {customColorPicker(editingAnnColor, setEditingAnnColor)}
-                              </div>
-                              <textarea
-                                aria-label={t('bookshelf.note')}
-                                placeholder={t('bookshelf.notePlaceholder')}
-                                rows={2}
-                                maxLength={4096}
-                                value={editingAnnNote}
-                                onChange={(event) => setEditingAnnNote(event.target.value)}
-                              />
-                              <div className="book-annotation-editor-actions">
-                                <button type="button" onClick={() => setEditingAnnId(null)}>
-                                  {t('bookshelf.cancel')}
-                                </button>
-                                <button type="submit" className="primary">
-                                  {t('bookshelf.save')}
-                                </button>
-                              </div>
-                            </form>
-                          ) : annotation.note ? (
-                            <p className="book-annotation-note">{annotation.note}</p>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-            {panel === 'search' && (
-              <div className="book-search-panel">
-                <form
-                  className="book-search-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const submitted = query;
-                    void api<{ items: Match[] }>(
-                      prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
-                    )
-                      .then((value) => {
-                        setMatches(value.items);
-                        setSearchedQuery(submitted);
-                      })
-                      .catch((cause: Error) => setError(cause.message));
-                  }}
-                >
-                  <input
-                    type="search"
-                    aria-label={t('bookshelf.searchText')}
-                    placeholder={t('bookshelf.searchText')}
-                    value={query}
-                    required
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                  <button type="submit">{t('bookshelf.search')}</button>
-                </form>
-                {!!matches.length ? (
-                  <ul className="bookshelf-note-list">
-                    {matches.map((match, index) => (
-                      <li key={index} className="book-bookmark-card">
+      <div
+        ref={stageRef}
+        className="book-reader-stage"
+        style={{ '--book-width': width + 'rem' } as CSSProperties}
+      >
+        <AnimatePresence>
+          {panel !== null && (
+            <ReaderDrawer ref={drawerRef} label={t(`bookshelf.${panel}`)}>
+              <button
+                type="button"
+                className="book-reader-drawer-close icon-button"
+                aria-label={t('common.close')}
+                onClick={dismissPanel}
+              >
+                <Icon name="close" />
+              </button>
+              {panel === 'contents' &&
+                (chapters.length ? (
+                  <ul className="book-chapter-list">
+                    {contents.map((chapter) => (
+                      <li key={chapter.spine_index}>
                         <button
                           type="button"
-                          className="book-bookmark-quote"
-                          onClick={() => {
-                            jump(match);
-                            dismissPanel();
-                          }}
+                          data-level={chapter.level}
+                          aria-current={
+                            chapter.spine_index === contents[contentsPosition]?.spine_index
+                              ? 'true'
+                              : undefined
+                          }
+                          onClick={() =>
+                            jumpWithReturn({
+                              spine_index: chapter.target_spine_index ?? chapter.spine_index,
+                              block_index: 0,
+                              char_offset: 0,
+                            })
+                          }
                         >
-                          {match.excerpt}
+                          <span className="book-chapter-name">{chapter.title}</span>
+                          {!chapter.is_group && chapter.block_count !== 0 && (
+                            <ReadingStatus
+                              visits={readingVisits}
+                              index={chapter.spine_index}
+                              active={chapter.spine_index === spine}
+                            />
+                          )}
+                          {chapter.is_group && (
+                            <span aria-hidden="true" className="muted">
+                              ↳
+                            </span>
+                          )}
                         </button>
                       </li>
                     ))}
                   </ul>
-                ) : searchedQuery !== null ? (
+                ) : (
                   <p role="status" className="muted book-sheet-status">
-                    {t('bookshelf.empty')}
+                    {t(
+                      manifestState === 'ready'
+                        ? 'bookshelf.noContents'
+                        : manifestState === 'loading'
+                          ? 'bookshelf.loading'
+                          : manifestState === 'denied'
+                            ? 'bookshelf.readDenied'
+                            : 'bookshelf.contentsLoadFailed',
+                    )}
                   </p>
-                ) : null}
-              </div>
-            )}
-            {panel === 'appearance' && (
-              <div className="book-appearance-panel">
-                <button type="button" aria-pressed={dark} onClick={() => setDark(!dark)}>
-                  {t('bookshelf.dark')}
-                </button>
-                <select
-                  aria-label={t('bookshelf.font')}
-                  value={font}
-                  onChange={(event) => setFont(event.target.value)}
-                >
-                  <option value="serif">{t('bookshelf.serif')}</option>
-                  <option value="sans-serif">{t('bookshelf.sans')}</option>
-                </select>
-                <label className="bookshelf-range">
-                  <span>{t('bookshelf.fontSize')}</span>
-                  <input
-                    aria-label={t('bookshelf.fontSize')}
-                    type="range"
-                    value={size}
-                    min={14}
-                    max={24}
-                    onChange={(event) => setSize(Number(event.target.value))}
-                  />
-                  <output className="tnum">{size}px</output>
-                </label>
-                <label className="bookshelf-range">
-                  <span>{t('bookshelf.lineHeight')}</span>
-                  <input
-                    aria-label={t('bookshelf.lineHeight')}
-                    type="range"
-                    value={lineHeight}
-                    min={1.2}
-                    max={2.2}
-                    step={0.1}
-                    onChange={(event) => setLineHeight(Number(event.target.value))}
-                  />
-                  <output className="tnum">{lineHeight.toFixed(1)}</output>
-                </label>
-              </div>
-            )}
-          </div>
-        )}
+                ))}
+              {panel === 'notes' && (
+                <div className="book-notes-panel">
+                  <div className="book-notes-header">
+                    <strong>{t('bookshelf.notes')}</strong>
+                    <button
+                      type="button"
+                      disabled={notesState === 'denied'}
+                      onClick={() => void addMark()}
+                    >
+                      {t('bookshelf.bookmark')}
+                    </button>
+                  </div>
+                  {notesState === 'loading' && <p role="status">{t('bookshelf.loading')}</p>}
+                  {notesState === 'denied' && (
+                    <p role="alert" className="error">
+                      {t('bookshelf.readDenied')}
+                    </p>
+                  )}
+                  {notesState === 'failed' && (
+                    <p role="alert" className="error">
+                      {t('bookshelf.notesFailed')}{' '}
+                      <button type="button" onClick={() => retryNotes((i) => i + 1)}>
+                        {t('bookshelf.retry')}
+                      </button>
+                    </p>
+                  )}
+                  {notesState === 'ready' && !marks.length && !annotations.length && (
+                    <p role="status" className="muted book-sheet-status">
+                      {t('bookshelf.noNotes')}
+                    </p>
+                  )}
+                  {!!marks.length && (
+                    <div className="book-notes-group">
+                      <div className="book-notes-heading">
+                        <span>{t('bookshelf.bookmarks')}</span>{' '}
+                        <span className="muted tnum">({marks.length})</span>
+                      </div>
+                      <ul className="bookshelf-note-list">
+                        {marks.map((mark) => (
+                          <li key={mark.id} className="book-bookmark-card">
+                            <button
+                              type="button"
+                              className="book-bookmark-quote"
+                              onClick={() => jumpWithReturn(mark)}
+                            >
+                              {mark.excerpt || t('bookshelf.bookmark')}
+                            </button>
+                            <button
+                              type="button"
+                              className="bookshelf-note-delete"
+                              aria-label={`${t('bookshelf.delete')} ${mark.excerpt || t('bookshelf.bookmark')}`}
+                              onClick={() => void removeMark(mark.id)}
+                            >
+                              {t('bookshelf.delete')}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {!!annotations.length && (
+                    <div className="book-notes-group">
+                      <div className="book-notes-heading">
+                        <span>{t('bookshelf.annotations')}</span>{' '}
+                        <span className="muted tnum">({annotations.length})</span>
+                      </div>
+                      <ul className="bookshelf-note-list">
+                        {annotations.map((annotation) => (
+                          <li
+                            key={annotation.id}
+                            className="book-annotation-card"
+                            data-color={annotation.color}
+                          >
+                            <div className="book-annotation-card-head">
+                              <button
+                                type="button"
+                                className="book-annotation-quote"
+                                onClick={() =>
+                                  jumpWithReturn({
+                                    spine_index: annotation.spine_index,
+                                    block_index: annotation.start_block_index,
+                                    char_offset: annotation.start_char_offset,
+                                  })
+                                }
+                              >
+                                {annotation.selected_text}
+                              </button>
+                              <div className="book-annotation-card-actions">
+                                <button
+                                  type="button"
+                                  className="bookshelf-note-edit"
+                                  aria-label={`${annotation.note ? t('bookshelf.editNote') : t('bookshelf.addNote')} ${annotation.selected_text}`}
+                                  onClick={() => {
+                                    setEditingAnnId(annotation.id);
+                                    setEditingAnnColor(annotation.color);
+                                    setEditingAnnNote(annotation.note || '');
+                                  }}
+                                >
+                                  {annotation.note
+                                    ? t('bookshelf.editNote')
+                                    : t('bookshelf.addNote')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bookshelf-note-delete"
+                                  aria-label={`${t('bookshelf.delete')} ${annotation.selected_text}`}
+                                  onClick={() => void removeAnnotation(annotation.id)}
+                                >
+                                  {t('bookshelf.delete')}
+                                </button>
+                              </div>
+                            </div>
+                            {editingAnnId === annotation.id ? (
+                              <form
+                                className="book-annotation-editor"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void updateAnnotation(
+                                    annotation,
+                                    editingAnnColor,
+                                    editingAnnNote,
+                                  ).then((saved) => {
+                                    if (saved) setEditingAnnId(null);
+                                  });
+                                }}
+                              >
+                                {annotationFields(
+                                  editingAnnColor,
+                                  setEditingAnnColor,
+                                  editingAnnNote,
+                                  setEditingAnnNote,
+                                )}
+                                <div className="book-annotation-editor-actions">
+                                  <button type="button" onClick={() => setEditingAnnId(null)}>
+                                    {t('bookshelf.cancel')}
+                                  </button>
+                                  <button type="submit" className="primary">
+                                    {t('bookshelf.save')}
+                                  </button>
+                                </div>
+                              </form>
+                            ) : annotation.note ? (
+                              <p className="book-annotation-note">{annotation.note}</p>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+              {panel === 'search' && (
+                <div className="book-search-panel">
+                  <form
+                    className="book-search-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const submitted = query;
+                      setSearchState('loading');
+                      setSearchedQuery(null);
+                      setMatches([]);
+                      void api<{ items: Match[] }>(
+                        prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
+                      )
+                        .then((value) => {
+                          setMatches(value.items);
+                          setSearchedQuery(submitted);
+                          setSearchState('ready');
+                        })
+                        .catch((cause: Error) => setSearchState(loadFailure(cause)));
+                    }}
+                  >
+                    <input
+                      type="search"
+                      aria-label={t('bookshelf.searchText')}
+                      placeholder={t('bookshelf.searchText')}
+                      value={query}
+                      required
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                    <button type="submit" disabled={searchState === 'loading'}>
+                      {t(searchState === 'loading' ? 'bookshelf.loading' : 'bookshelf.search')}
+                    </button>
+                  </form>
+                  {(searchState === 'failed' || searchState === 'denied') && (
+                    <p role="alert">
+                      {t(
+                        searchState === 'denied'
+                          ? 'bookshelf.readDenied'
+                          : 'bookshelf.searchFailed',
+                      )}
+                    </p>
+                  )}
+                  {!!matches.length ? (
+                    <ul className="bookshelf-note-list">
+                      {matches.map((match, index) => (
+                        <li key={index} className="book-bookmark-card">
+                          <button
+                            type="button"
+                            className="book-bookmark-quote"
+                            onClick={() => jumpWithReturn(match)}
+                          >
+                            {match.excerpt}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : searchedQuery !== null ? (
+                    <p role="status" className="muted book-sheet-status">
+                      {t('bookshelf.noMatches')}
+                    </p>
+                  ) : null}
+                </div>
+              )}
+              {panel === 'appearance' && (
+                <div className="book-appearance-panel">
+                  <strong>{t('bookshelf.appearance')}</strong>
+                  <div className="book-type-font">
+                    <select
+                      aria-label={t('bookshelf.font')}
+                      value={font}
+                      onChange={(event) => changeType({ font: event.target.value })}
+                    >
+                      <option value="serif">{t('bookshelf.serif')}</option>
+                      <option value="sans-serif">{t('bookshelf.sans')}</option>
+                    </select>
+                    <button
+                      type="button"
+                      aria-pressed={dark}
+                      onClick={() => {
+                        writePreference('reader-dark', dark ? '0' : '1');
+                        setDark(!dark);
+                      }}
+                    >
+                      {t('bookshelf.dark')}
+                    </button>
+                  </div>
+                  {(
+                    [
+                      ['size', t('bookshelf.fontSize'), 14, 24, 1, size + ' px'],
+                      [
+                        'lineHeight',
+                        t('bookshelf.lineHeight'),
+                        1.2,
+                        2.2,
+                        0.1,
+                        lineHeight.toFixed(1) + '×',
+                      ],
+                      [
+                        'gap',
+                        t('bookshelf.paragraphGap'),
+                        0,
+                        1.5,
+                        0.1,
+                        t('bookshelf.gapValue', { value: gap.toFixed(1) }),
+                      ],
+                    ] as const
+                  ).map(([key, label, min, max, step, value]) => (
+                    <label className="bookshelf-range" key={key}>
+                      <span>{label}</span>
+                      <input
+                        type="range"
+                        aria-label={label}
+                        aria-valuetext={value}
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={typography[key]}
+                        onChange={(event) => changeType({ [key]: Number(event.target.value) })}
+                      />
+                      <output className="tnum">{value}</output>
+                    </label>
+                  ))}
+                  {(
+                    [
+                      [
+                        'indent',
+                        t('bookshelf.firstIndent'),
+                        [0, 1, 2],
+                        [
+                          t('bookshelf.noIndent'),
+                          t('bookshelf.oneIndent'),
+                          t('bookshelf.twoIndent'),
+                        ],
+                      ],
+                      [
+                        'width',
+                        t('bookshelf.lineWidth'),
+                        [36, 42, 48],
+                        [t('bookshelf.narrow'), t('bookshelf.regular'), t('bookshelf.wide')],
+                      ],
+                    ] as const
+                  ).map(([key, label, values, names]) => (
+                    <div className="book-type-options" key={key}>
+                      <span>{label}</span>
+                      <div role="group" aria-label={label} className="book-segmented">
+                        {values.map((value, i) => (
+                          <button
+                            type="button"
+                            key={value}
+                            aria-pressed={typography[key] === value}
+                            onClick={() => changeType({ [key]: value })}
+                          >
+                            {names[i]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="book-type-reset"
+                    onClick={() => changeType(defaultType)}
+                  >
+                    {t('bookshelf.resetTypography')}
+                  </button>
+                </div>
+              )}
+            </ReaderDrawer>
+          )}
+        </AnimatePresence>
         {selection && (
           <div
             className={`book-highlight-bar is-${selection.anchor.placement}${draftNoteMode ? ' is-composing' : ''}`}
@@ -1663,35 +1830,7 @@ export function BookReader({
                   void annotate(draftColor, draftNote);
                 }}
               >
-                <div
-                  className="book-color-dots"
-                  role="radiogroup"
-                  aria-label={t('bookshelf.annotations')}
-                >
-                  {colors.map((color) => (
-                    <button
-                      type="button"
-                      key={color}
-                      className="book-color-dot"
-                      data-color={color}
-                      role="radio"
-                      aria-checked={draftColor === color}
-                      aria-label={t(`bookshelf.colors.${color}`)}
-                      title={t(`bookshelf.colors.${color}`)}
-                      onClick={() => setDraftColor(color)}
-                    />
-                  ))}
-                  {customColorPicker(draftColor, setDraftColor)}
-                </div>
-                <textarea
-                  aria-label={t('bookshelf.note')}
-                  placeholder={t('bookshelf.notePlaceholder')}
-                  rows={2}
-                  maxLength={4096}
-                  autoFocus
-                  value={draftNote}
-                  onChange={(event) => setDraftNote(event.target.value)}
-                />
+                {annotationFields(draftColor, setDraftColor, draftNote, setDraftNote, true)}
                 <div className="book-annotation-editor-actions">
                   <button
                     type="button"
@@ -1738,6 +1877,38 @@ export function BookReader({
                 >
                   {t('bookshelf.addNote')}
                 </button>
+                {hasAI && (
+                  <button
+                    type="button"
+                    className="book-highlight-note-btn book-highlight-ask"
+                    onClick={() => {
+                      setChat({
+                        open: true,
+                        quote: {
+                          start: {
+                            spine_index: spine,
+                            block_index: selection.range.start_block_index,
+                            char_offset: selection.range.start_char_offset,
+                          },
+                          end: {
+                            spine_index: spine,
+                            block_index: selection.range.end_block_index,
+                            char_offset: selection.range.end_char_offset,
+                          },
+                          chapter:
+                            activeChapter?.title || t('bookshelf.chapterAt', { number: spine + 1 }),
+                          text: selection.range.selected_text.trim(),
+                        },
+                      });
+                      setPanel(null);
+                      setSelection(null);
+                      window.getSelection()?.removeAllRanges();
+                    }}
+                  >
+                    <Icon name="assistant" />
+                    {t('companion.askSelection')}
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1760,34 +1931,12 @@ export function BookReader({
                 );
               }}
             >
-              <div
-                className="book-color-dots"
-                role="radiogroup"
-                aria-label={t('bookshelf.annotations')}
-              >
-                {colors.map((color) => (
-                  <button
-                    type="button"
-                    key={color}
-                    className="book-color-dot"
-                    data-color={color}
-                    role="radio"
-                    aria-checked={editingAnnColor === color}
-                    aria-label={t(`bookshelf.colors.${color}`)}
-                    title={t(`bookshelf.colors.${color}`)}
-                    onClick={() => setEditingAnnColor(color)}
-                  />
-                ))}
-                {customColorPicker(editingAnnColor, setEditingAnnColor)}
-              </div>
-              <textarea
-                aria-label={t('bookshelf.note')}
-                placeholder={t('bookshelf.notePlaceholder')}
-                rows={2}
-                maxLength={4096}
-                value={editingAnnNote}
-                onChange={(event) => setEditingAnnNote(event.target.value)}
-              />
+              {annotationFields(
+                editingAnnColor,
+                setEditingAnnColor,
+                editingAnnNote,
+                setEditingAnnNote,
+              )}
               <div className="book-annotation-editor-actions">
                 <button
                   type="button"
@@ -1845,7 +1994,15 @@ export function BookReader({
           ) : (
             <article
               className="book-reader-document"
-              style={{ fontFamily: font, fontSize: size, lineHeight }}
+              style={
+                {
+                  fontFamily: font === 'serif' ? 'var(--font-display)' : 'var(--font-sans)',
+                  fontSize: size,
+                  lineHeight,
+                  '--book-gap': gap + 'em',
+                  '--book-indent': indent + 'em',
+                } as CSSProperties
+              }
             >
               {blocks.map((block) => {
                 if (block.image_key) {
@@ -1888,7 +2045,13 @@ export function BookReader({
                   );
                 }
                 return (
-                  <p key={block.block_index} data-block={block.block_index}>
+                  <p
+                    key={block.block_index}
+                    data-block={block.block_index}
+                    className={
+                      block.tag === 'p' && !/^\s/.test(block.text) ? 'book-paragraph' : undefined
+                    }
+                  >
                     {children}
                   </p>
                 );
@@ -1896,18 +2059,50 @@ export function BookReader({
             </article>
           )}
         </div>
+        {hasAI && chat && (
+          <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
+            <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+              {renderAssistant({
+                book_id: book.id,
+                edition,
+                spine,
+                visibleEnd: visibleEnd?.spine_index === spine ? visibleEnd : undefined,
+                currentEnd: () =>
+                  scroll.current && loadedSpine === spine
+                    ? lastVisibleText(scroll.current, spine)
+                    : undefined,
+                chapterNumber: (i) =>
+                  readable.findIndex((item) => item.spine_index === i) + 1 || i + 1,
+                jump: (point) => {
+                  closeChat();
+                  jumpWithReturn(point);
+                },
+                pinned: chatPinned,
+                togglePin: () => {
+                  writePreference('reader-chat-pinned', chatPinned ? '0' : '1');
+                  setChatPinned(!chatPinned);
+                },
+                quote: chat.quote,
+                clearQuote: () =>
+                  setChat((current) =>
+                    current && current.quote === chat.quote ? { open: current.open } : current,
+                  ),
+                close: closeChat,
+              })}
+            </Suspense>
+          </aside>
+        )}
       </div>
       <footer className="book-reader-footer">
         <div className="book-reader-rail book-reader-footer-inner">
           {chapters.length ? (
             <span className="book-reader-progress muted tnum">
-              {contentsPosition >= 0 &&
+              {position >= 0 &&
                 t('bookshelf.chapterProgress', {
-                  current: contentsPosition + 1,
-                  total: contents.length,
+                  current: position + 1,
+                  total: readable.length,
                 })}
-              {activeChapter?.title &&
-                `${contentsPosition >= 0 ? ' · ' : ''}${activeChapter.title}`}
+              {activeChapter?.title && `${position >= 0 ? ' · ' : ''}${activeChapter.title}`}
             </span>
           ) : (
             <span />
@@ -1916,7 +2111,7 @@ export function BookReader({
             <button
               type="button"
               onClick={() => page(-1)}
-              disabled={mode === 'scroll' && spine === 0}
+              disabled={mode === 'scroll' && previousSpine === undefined}
             >
               {t(mode === 'scroll' ? 'bookshelf.prevChapter' : 'bookshelf.previous')}
             </button>
@@ -1926,7 +2121,7 @@ export function BookReader({
               disabled={
                 !chapters.length ||
                 (mode === 'scroll' &&
-                  spine === chapters.length - 1 &&
+                  spine === lastSpine &&
                   (loadedSpine !== spine ||
                     !blocks.length ||
                     !checkpoint.ready ||
@@ -1937,7 +2132,7 @@ export function BookReader({
               {t(
                 mode === 'paginated'
                   ? 'bookshelf.next'
-                  : spine === chapters.length - 1
+                  : spine === lastSpine
                     ? 'bookshelf.finishReading'
                     : 'bookshelf.nextChapter',
               )}
@@ -1945,753 +2140,6 @@ export function BookReader({
           </div>
         </div>
       </footer>
-    </section>
-  );
-}
-
-export interface AudioChapter {
-  chapter_index: number;
-  file_index: number;
-  title: string;
-  duration_ms: number;
-  start_file_ms: number;
-  start_book_ms: number;
-  end_file_ms: number;
-  section_title: string | null;
-  hidden: boolean;
-}
-
-export interface AudioManifest {
-  total_duration_ms: number;
-  chapters: AudioChapter[];
-  files: {
-    file_index: number;
-    relative_name: string;
-    duration_ms: number;
-    codec: string | null;
-    file_size: number;
-    start_book_ms: number;
-  }[];
-}
-
-export function audioRemainingMs(chapters: AudioChapter[], index: number, positionMs: number) {
-  const current = chapters[index];
-  return (
-    (current ? Math.max(0, current.duration_ms - positionMs) : 0) +
-    chapters.reduce(
-      (sum, chapter) =>
-        chapter.chapter_index > index && !chapter.hidden ? sum + chapter.duration_ms : sum,
-      0,
-    )
-  );
-}
-
-interface AudioAlignment {
-  position: number;
-  onSaved?: () => void;
-}
-
-export interface BookAudioSession {
-  book: Book | null;
-  savedProgress: { bookId: string; progress: NonNullable<Book['listening_progress']> } | null;
-  chapters: AudioChapter[] | null;
-  current: AudioChapter | undefined;
-  audioReady: boolean;
-  index: number;
-  rate: number;
-  timer: number;
-  seriesAutoplay: boolean;
-  playing: boolean;
-  positionMs: number;
-  error: string;
-  audio: RefObject<HTMLAudioElement | null>;
-  open: (
-    nextBook: Book,
-    autoplayNow?: boolean,
-    targetChapterIndex?: number,
-    align?: AudioAlignment,
-  ) => void;
-  close: () => void;
-  discard: () => void;
-  choose: (next: number, play?: boolean) => void;
-  seekBy: (seconds: number) => void;
-  seekToChapterMs: (chapterMs: number) => void;
-  togglePlay: () => void;
-  setRate: (rate: number) => void;
-  setTimer: (minutes: number) => void;
-  setSeriesAutoplay: (enabled: boolean) => void;
-  refreshChapters: (bookId: string, manifest: AudioManifest, structural?: boolean) => void;
-  next: () => void;
-  remainingMs: number;
-  streamRevision: number;
-  bindHandlers: {
-    onLoadedMetadata: () => void;
-    onPlay: () => void;
-    onPause: () => void;
-    onSeeked: () => void;
-    onEnded: () => void;
-    onTimeUpdate: () => void;
-  };
-}
-
-export function useBookAudioSession({
-  activeElsewhere,
-  onPlay,
-  userId,
-  volume,
-}: {
-  activeElsewhere: boolean;
-  onPlay: () => void;
-  userId: string;
-  volume: number;
-}): BookAudioSession {
-  const audio = useRef<HTMLAudioElement>(null);
-  const [book, setBook] = useState<Book | null>(null);
-  const [savedProgress, setSavedProgress] = useState<BookAudioSession['savedProgress']>(null);
-  const [chapters, setChapters] = useState<AudioChapter[] | null>(null);
-  const [index, setIndex] = useState(0);
-  const [rate, setRate] = useState(1);
-  const [timer, setTimer] = useState(0);
-  const [seriesAutoplay, setSeriesAutoplayState] = useState(() => readSeriesAutoplay());
-  const seriesAutoplayRef = useRef(seriesAutoplay);
-  seriesAutoplayRef.current = seriesAutoplay;
-  const [playing, setPlaying] = useState(false);
-  const [positionMs, setPositionMs] = useState(0);
-  const [error, setError] = useState('');
-  const [manualStart, setManualStart] = useState(false);
-  const [restartRevision, restartAudio] = useState(0);
-  const [streamRevision, setStreamRevision] = useState(0);
-  const restore = useRef(0);
-  const touched = useRef(false);
-  const autoplay = useRef(false);
-  const sessionGen = useRef(0);
-  const sessionBookId = useRef<string | null>(null);
-  const continuing = useRef(false);
-  const pendingChapter = useRef<number | null>(null);
-  const alignment = useRef<(AudioAlignment & { bookId: string; index: number }) | null>(null);
-  const volumeRef = useRef(volume);
-  volumeRef.current = volume;
-  const prevElsewhere = useRef(activeElsewhere);
-  const lastSavedAt = useRef(0);
-  const current = chapters?.[index];
-  const nextIndex = chapters?.find(
-    (chapter) => chapter.chapter_index > index && !chapter.hidden,
-  )?.chapter_index;
-  const prefix = book ? `/books/${book.id}` : '';
-
-  const checkpoint = useCheckpoint<Listening>(
-    prefix ? `${prefix}/listening-progress` : '',
-    (value) => {
-      if (!touched.current && pendingChapter.current === null) {
-        restore.current = value.version ? value.chapter_position_ms : 0;
-        setIndex((previous) => (value.version ? value.chapter_index : previous));
-        if (value.version) setRate(value.playback_rate);
-      }
-    },
-    book?.listening_progress?.completed ? 'restart' : 'resume',
-    restartRevision,
-    (saved) => {
-      if (!book || saved.updated_at === undefined) return;
-      const chapter = chapters?.[saved.chapter_index];
-      const total =
-        book.audiobook_summary?.total_duration_ms ??
-        chapters?.reduce((sum, item) => sum + item.duration_ms, 0) ??
-        0;
-      const position =
-        saved.book_position_ms ?? (chapter?.start_book_ms ?? 0) + saved.chapter_position_ms;
-      setSavedProgress({
-        bookId: book.id,
-        progress: {
-          chapter_index: saved.chapter_index,
-          chapter_title: chapter?.title ?? null,
-          chapter_position_ms: saved.chapter_position_ms,
-          book_position_ms: position,
-          total_duration_ms: total,
-          overall_ratio: total > 0 ? Math.min(1, position / total) : 0,
-          completed: Boolean(saved.completed),
-          playback_rate: saved.playback_rate,
-          updated_at: saved.updated_at,
-        },
-      });
-    },
-  );
-
-  useEffect(() => {
-    const target = alignment.current;
-    if (
-      !target ||
-      target.bookId !== book?.id ||
-      target.index !== current?.chapter_index ||
-      !checkpoint.ready ||
-      checkpoint.error
-    )
-      return;
-    alignment.current = null;
-    checkpoint.save(
-      { chapter_index: target.index, chapter_position_ms: target.position, playback_rate: rate },
-      false,
-      target.onSaved,
-    );
-  }, [book?.id, current?.chapter_index, checkpoint, rate]);
-
-  const setSeriesAutoplay = useCallback((enabled: boolean) => {
-    seriesAutoplayRef.current = enabled;
-    setSeriesAutoplayState(enabled);
-    writePreference(BOOK_SERIES_AUTOPLAY_KEY, enabled ? '1' : '0');
-  }, []);
-
-  useEffect(() => {
-    const sync = () => setSeriesAutoplayState(readSeriesAutoplay());
-    sync();
-    window.addEventListener(preferencesChanged, sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener(preferencesChanged, sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, [userId]);
-
-  useEffect(() => {
-    sessionGen.current += 1;
-    sessionBookId.current = null;
-    continuing.current = false;
-    touched.current = false;
-    audio.current?.pause();
-    setPlaying(false);
-    setTimer(0);
-    setManualStart(false);
-    setBook(null);
-    setSavedProgress(null);
-    setChapters(null);
-  }, [userId]);
-
-  useEffect(() => {
-    setChapters(null);
-    setIndex(0);
-    setRate(1);
-    setPositionMs(0);
-    setError('');
-    setPlaying(false);
-    setManualStart(false);
-    restore.current = 0;
-    touched.current = false;
-    if (!prefix) {
-      pendingChapter.current = null;
-      return;
-    }
-    const request = new AbortController();
-    void api<AudioManifest>(prefix + '/audiobook', { signal: request.signal })
-      .then((value) => {
-        setChapters(value.chapters);
-        if (pendingChapter.current !== null && value.chapters?.[pendingChapter.current]) {
-          restore.current =
-            alignment.current?.bookId === book?.id ? (alignment.current?.position ?? 0) : 0;
-          touched.current = true;
-          setManualStart(true);
-          setIndex(pendingChapter.current);
-          pendingChapter.current = null;
-        } else if (value.chapters.length > 0) {
-          setIndex((prev) => Math.min(prev, value.chapters.length - 1));
-        }
-      })
-      .catch((cause: Error) => {
-        if (!request.signal.aborted) setError(cause.message);
-      });
-    return () => request.abort();
-  }, [prefix]);
-
-  useEffect(() => {
-    if (audio.current) audio.current.playbackRate = rate;
-  }, [rate]);
-
-  useEffect(() => {
-    if (audio.current) audio.current.volume = volume;
-  }, [volume]);
-
-  useEffect(() => {
-    if (!timer) return;
-    const timeout = window.setTimeout(() => {
-      audio.current?.pause();
-      setTimer(0);
-    }, timer * 60_000);
-    return () => window.clearTimeout(timeout);
-  }, [timer]);
-
-  const save = useCallback(
-    (completed = false): Promise<boolean> => {
-      if (!current || !audio.current || !touched.current) return Promise.resolve(false);
-      if (book && sessionBookId.current !== book.id) return Promise.resolve(false);
-      return checkpoint.save(
-        {
-          chapter_index: index,
-          chapter_position_ms: completed
-            ? current.duration_ms
-            : Math.max(0, Math.round(audio.current.currentTime * 1000 - current.start_file_ms)),
-          playback_rate: rate,
-        },
-        completed,
-      );
-    },
-    [book, checkpoint, current, index, rate],
-  );
-
-  const close = useCallback(
-    (saveProgress = true) => {
-      if (saveProgress) void save();
-      sessionGen.current += 1;
-      sessionBookId.current = null;
-      continuing.current = false;
-      touched.current = false;
-      audio.current?.pause();
-      pendingChapter.current = null;
-      alignment.current = null;
-      autoplay.current = false;
-      restore.current = 0;
-      lastSavedAt.current = 0;
-      setManualStart(false);
-      setPlaying(false);
-      setPositionMs(0);
-      setIndex(0);
-      setError('');
-      setTimer(0);
-      setBook(null);
-      setChapters(null);
-    },
-    [save],
-  );
-
-  useEffect(() => {
-    const rising = activeElsewhere && !prevElsewhere.current;
-    prevElsewhere.current = activeElsewhere;
-    if (rising && book) {
-      close();
-    }
-  }, [activeElsewhere, book, close]);
-
-  const playAudio = useCallback(() => {
-    setError('');
-    void audio.current?.play().catch((cause: Error) => {
-      if (cause.name !== 'AbortError') setError(cause.message);
-    });
-  }, []);
-
-  const choose = useCallback(
-    (next: number, play = false, position = 0, recordPrevious = true) => {
-      if (!chapters?.[next]) return;
-      continuing.current = false;
-      if (play) onPlay();
-      if (recordPrevious) save();
-      restore.current = position;
-      touched.current = true;
-      setManualStart(true);
-      autoplay.current = play;
-      if (audio.current && chapters[next].file_index === current?.file_index) {
-        audio.current.currentTime = (chapters[next].start_file_ms + position) / 1000;
-        setPositionMs(position);
-        if (play) {
-          autoplay.current = false;
-          playAudio();
-        }
-      }
-      setIndex(next);
-    },
-    [chapters, current?.file_index, onPlay, playAudio, save],
-  );
-
-  const open = useCallback(
-    (
-      nextBook: Book,
-      autoplayNow = false,
-      targetChapterIndex?: number,
-      align?: AudioAlignment,
-      recordPrevious = true,
-    ) => {
-      if (targetChapterIndex !== undefined && align) {
-        alignment.current = { bookId: nextBook.id, index: targetChapterIndex, ...align };
-      }
-      if (autoplayNow) onPlay();
-      if (book?.id === nextBook.id) {
-        sessionBookId.current = nextBook.id;
-        const restarting =
-          autoplayNow && targetChapterIndex === 0 && nextBook.listening_progress?.completed;
-        if (restarting) {
-          setBook(nextBook);
-          restartAudio((revision) => revision + 1);
-        }
-        if (targetChapterIndex !== undefined && chapters?.[targetChapterIndex]) {
-          choose(
-            targetChapterIndex,
-            autoplayNow || Boolean(align && playing),
-            align?.position,
-            !restarting,
-          );
-          if (targetChapterIndex === index && align && checkpoint.ready && !checkpoint.error) {
-            alignment.current = null;
-            checkpoint.save(
-              { chapter_index: index, chapter_position_ms: align.position, playback_rate: rate },
-              false,
-              align.onSaved,
-            );
-          }
-        } else if (autoplayNow && audio.current) {
-          if (audio.current.paused) {
-            touched.current = true;
-            setManualStart(true);
-            playAudio();
-          } else {
-            audio.current.pause();
-          }
-        }
-        return;
-      }
-      if (recordPrevious) void save();
-      sessionGen.current += 1;
-      sessionBookId.current = nextBook.id;
-      continuing.current = false;
-      touched.current = false;
-      autoplay.current = autoplayNow;
-      pendingChapter.current = targetChapterIndex ?? null;
-      alignment.current =
-        targetChapterIndex !== undefined && align
-          ? { bookId: nextBook.id, index: targetChapterIndex, ...align }
-          : null;
-      restore.current = 0;
-      lastSavedAt.current = 0;
-      audio.current?.pause();
-      setPlaying(false);
-      setManualStart(false);
-      setChapters(null);
-      setIndex(0);
-      setPositionMs(0);
-      setError('');
-      setBook(nextBook);
-    },
-    [book?.id, chapters, checkpoint, choose, index, onPlay, playAudio, playing, rate, save],
-  );
-
-  const seekBy = useCallback(
-    (seconds: number) => {
-      if (!audio.current || !current) return;
-      const target = Math.max(
-        current.start_file_ms / 1000,
-        Math.min(current.end_file_ms / 1000, audio.current.currentTime + seconds),
-      );
-      audio.current.currentTime = target;
-      setPositionMs(Math.max(0, Math.round(target * 1000 - current.start_file_ms)));
-    },
-    [current],
-  );
-
-  const seekToChapterMs = useCallback(
-    (chapterMs: number) => {
-      if (!audio.current || !current) return;
-      const clamped = Math.max(0, Math.min(current.duration_ms, chapterMs));
-      audio.current.currentTime = (current.start_file_ms + clamped) / 1000;
-      setPositionMs(clamped);
-    },
-    [current],
-  );
-
-  const togglePlay = useCallback(() => {
-    if (!audio.current) return;
-    if (audio.current.paused) {
-      touched.current = true;
-      setManualStart(true);
-      onPlay();
-      playAudio();
-    } else {
-      audio.current.pause();
-    }
-  }, [onPlay, playAudio]);
-
-  const refreshChapters = (bookId: string, manifest: AudioManifest, structural = false) => {
-    if (book?.id !== bookId) return;
-    if (structural) {
-      autoplay.current = playing;
-      touched.current = false;
-      audio.current?.pause();
-      setManualStart(false);
-      setPlaying(false);
-      setPositionMs(0);
-      setIndex(0);
-      restartAudio((revision) => revision + 1);
-      setStreamRevision((revision) => revision + 1);
-    }
-    setChapters(manifest.chapters);
-  };
-
-  const findNextSeriesBook = async (currentBook: Book): Promise<Book | null> => {
-    const seriesName = currentBook.series_name?.trim();
-    if (!seriesName || typeof currentBook.series_index !== 'number') return null;
-    const candidates: Book[] = [];
-    for (let offset = 0; ; offset += 100) {
-      const query = new URLSearchParams({
-        series_name: seriesName,
-        library_id: currentBook.library_id,
-        format: 'audiobook',
-        limit: '100',
-        offset: String(offset),
-      });
-      const page = await api<{ items: Book[]; has_more: boolean }>(`/books?${query.toString()}`);
-      candidates.push(...page.items);
-      if (!page.has_more || page.items.length === 0) break;
-    }
-    return selectNextSeriesAudiobook(currentBook, candidates);
-  };
-
-  const advance = async (ended: boolean) => {
-    if (nextIndex !== undefined) {
-      choose(nextIndex, ended || playing);
-      return;
-    }
-    if (!current || !audio.current) return;
-    const activeGen = sessionGen.current;
-    const finishedBook = book;
-    const canContinue =
-      ended &&
-      seriesAutoplayRef.current &&
-      Boolean(finishedBook?.series_name?.trim()) &&
-      typeof finishedBook?.series_index === 'number';
-    const completionSave = save(true);
-    // Clear touched before pausing/clamping so late pause/seeked events do not overwrite completed=true.
-    touched.current = false;
-    audio.current.currentTime = current.end_file_ms / 1000;
-    if (!audio.current.paused) audio.current.pause();
-    setPositionMs(current.duration_ms);
-    setPlaying(false);
-    if (!canContinue || !finishedBook || continuing.current) return;
-    continuing.current = true;
-    try {
-      const saved = await completionSave;
-      if (sessionGen.current !== activeGen || !saved) return;
-      const nextBook = await findNextSeriesBook(finishedBook);
-      if (sessionGen.current !== activeGen || !seriesAutoplayRef.current || !nextBook) return;
-      open(
-        nextBook,
-        true,
-        nextBook.listening_progress?.completed ? 0 : undefined,
-        undefined,
-        false,
-      );
-    } catch {
-      // Stop quietly when series lookup fails at book completion.
-    } finally {
-      if (sessionGen.current === activeGen) {
-        continuing.current = false;
-      }
-    }
-  };
-
-  const audioReady = Boolean(chapters && current && (checkpoint.ready || manualStart));
-
-  return {
-    book,
-    savedProgress,
-    chapters,
-    current,
-    audioReady,
-    index,
-    rate,
-    timer,
-    seriesAutoplay,
-    playing,
-    positionMs,
-    error: error || checkpoint.error?.message || '',
-    audio,
-    open,
-    close,
-    discard: () => close(false),
-    choose,
-    seekBy,
-    seekToChapterMs,
-    togglePlay,
-    setRate,
-    setTimer,
-    setSeriesAutoplay,
-    refreshChapters,
-    next: () => void advance(false),
-    remainingMs: chapters ? audioRemainingMs(chapters, index, positionMs) : 0,
-    streamRevision,
-    bindHandlers: {
-      onLoadedMetadata: () => {
-        if (sessionBookId.current !== book?.id || !audio.current || !current) return;
-        const targetMs = current.start_file_ms + restore.current;
-        audio.current.currentTime = targetMs / 1000;
-        audio.current.playbackRate = rate;
-        audio.current.volume = volumeRef.current;
-        setPositionMs(restore.current);
-        restore.current = 0;
-        if (autoplay.current) {
-          autoplay.current = false;
-          onPlay();
-          playAudio();
-        }
-      },
-      onPlay: () => {
-        if (sessionBookId.current !== book?.id) return;
-        touched.current = true;
-        setPlaying(true);
-        onPlay();
-      },
-      onPause: () => {
-        if (sessionBookId.current !== book?.id) return;
-        setPlaying(false);
-        void save();
-      },
-      onSeeked: () => {
-        if (sessionBookId.current !== book?.id) return;
-        void save();
-      },
-      onEnded: () => {
-        if (sessionBookId.current !== book?.id) return;
-        void advance(true);
-      },
-      onTimeUpdate: () => {
-        if (sessionBookId.current !== book?.id || !audio.current || !current) return;
-        const ms = Math.max(
-          0,
-          Math.round(audio.current.currentTime * 1000 - current.start_file_ms),
-        );
-        setPositionMs(ms);
-        if (
-          !audio.current.paused &&
-          chapters?.[index + 1]?.file_index === current.file_index &&
-          ms >= current.duration_ms
-        ) {
-          void advance(true);
-        } else if (Date.now() - lastSavedAt.current > 10_000) {
-          lastSavedAt.current = Date.now();
-          void save();
-        }
-      },
-    },
-  };
-}
-
-export function BookAudioElement({ session }: { session: BookAudioSession }) {
-  if (!session.book) return null;
-  const src =
-    session.audioReady && session.current
-      ? `/api/v1/books/${session.book.id}/audiobook/files/${session.current.file_index}/stream${session.streamRevision ? `?revision=${session.streamRevision}` : ''}`
-      : undefined;
-  return (
-    <audio
-      ref={session.audio}
-      preload="metadata"
-      src={src}
-      onLoadedMetadata={session.bindHandlers.onLoadedMetadata}
-      onPlay={session.bindHandlers.onPlay}
-      onPause={session.bindHandlers.onPause}
-      onSeeked={session.bindHandlers.onSeeked}
-      onEnded={session.bindHandlers.onEnded}
-      onTimeUpdate={session.bindHandlers.onTimeUpdate}
-    />
-  );
-}
-
-export function BookAudio({ book, session }: { book: Book; session: BookAudioSession }) {
-  const { t } = useTranslation();
-  const openedBookId = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (openedBookId.current === book.id) return;
-    openedBookId.current = book.id;
-    if (session.book?.id !== book.id) {
-      session.open(book);
-    }
-  }, [book, session]);
-
-  const current = session.book?.id === book.id ? session.current : undefined;
-  const chapters = session.book?.id === book.id ? session.chapters : null;
-  if (session.book && session.book.id !== book.id && openedBookId.current === book.id) {
-    return null;
-  }
-  if (!current || !session.audioReady) {
-    return (
-      <p role={session.error ? 'alert' : 'status'}>{session.error || t('bookshelf.loading')}</p>
-    );
-  }
-  return (
-    <section className="book-audio">
-      <div className="book-audio-transport-buttons">
-        <button type="button" className="book-skip-pill tnum" onClick={() => session.seekBy(-15)}>
-          -15s
-        </button>
-        <button type="button" className="primary book-play-pill" onClick={session.togglePlay}>
-          {t(session.playing ? 'bookshelf.pause' : 'bookshelf.play')}
-        </button>
-        <button type="button" className="book-skip-pill tnum" onClick={() => session.seekBy(30)}>
-          +30s
-        </button>
-      </div>
-      <div className="book-audio-timeline">
-        <span className="book-time tnum">{time(session.positionMs / 1000)}</span>
-        <input
-          type="range"
-          className="book-audio-scrubber"
-          aria-label={current.title}
-          aria-valuetext={t('playerPage.progressTimeAria', {
-            elapsed: time(session.positionMs / 1000),
-            total: time(current.duration_ms / 1000),
-          })}
-          min={0}
-          max={Math.max(1, current.duration_ms)}
-          value={Math.min(current.duration_ms, session.positionMs)}
-          onChange={(event) => session.seekToChapterMs(Number(event.target.value))}
-        />
-        <span className="book-time tnum">{time(current.duration_ms / 1000)}</span>
-      </div>
-      <div className="book-audio-bar-options">
-        {chapters && (
-          <AudioChapterDrawer
-            chapters={chapters}
-            currentIndex={session.index}
-            onChoose={(index) => session.choose(index, true)}
-          />
-        )}
-        <span className="muted tnum">
-          {t('bookshelf.timeRemaining', { time: time(session.remainingMs / 1000) })}
-        </span>
-        <button
-          type="button"
-          disabled={session.index >= (chapters?.length ?? 0) - 1}
-          onClick={session.next}
-        >
-          {t('bookshelf.nextChapter')}
-        </button>
-        <select
-          aria-label={t('bookshelf.speed')}
-          value={session.rate}
-          onChange={(event) => session.setRate(Number(event.target.value))}
-        >
-          {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => (
-            <option key={value} value={value}>
-              {value}×
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t('bookshelf.sleep')}
-          value={session.timer}
-          onChange={(event) => session.setTimer(Number(event.target.value))}
-        >
-          <option value={0}>{t('bookshelf.sleep')}</option>
-          {[15, 30, 45, 60].map((minutes) => (
-            <option key={minutes} value={minutes}>
-              {t('bookshelf.minutes', { minutes })}
-            </option>
-          ))}
-        </select>
-        <label className="book-series-autoplay-toggle">
-          <input
-            type="checkbox"
-            checked={session.seriesAutoplay}
-            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-          />
-          <span>{t('bookshelf.seriesAutoplay')}</span>
-        </label>
-      </div>
-      {session.error && <p role="alert">{session.error}</p>}
     </section>
   );
 }

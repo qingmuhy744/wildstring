@@ -84,12 +84,24 @@ def test_favorite_toggle_put_and_enrichment(favorites_setup):
     assert ep_res.json()["favorite"] is False
     assert ep_res.json()["loved"] is False
 
-    # Favorite with {"favorite": True}
-    res = owner.put(
-        "/api/v1/podcasts/episodes/ep-east/favorite", headers=HEADERS, json={"favorite": True}
-    )
-    assert res.status_code == 200
-    assert res.json() == {"episode_id": "ep-east", "favorite": True, "loved": True}
+    url = "/api/v1/podcasts/episodes/ep-east/favorite"
+
+    def put_twice(favorite):
+        for _ in range(2):
+            response = owner.put(url, headers=HEADERS, json={"favorite": favorite})
+            assert response.status_code == 200
+            assert response.json() == {
+                "episode_id": "ep-east",
+                "favorite": favorite,
+                "loved": favorite,
+            }
+        with db.connect() as conn:
+            count = conn.execute(
+                "SELECT count(*) FROM podcast_episode_favorites WHERE episode_id='ep-east'"
+            ).fetchone()[0]
+            assert count == int(favorite)
+
+    put_twice(True)
 
     # Verify episode detail reflects favorite
     ep_res = owner.get("/api/v1/podcasts/episodes/ep-east")
@@ -109,9 +121,7 @@ def test_favorite_toggle_put_and_enrichment(favorites_setup):
     assert listener_ep.json()["loved"] is False
 
     # Unfavorite with {"loved": False}
-    unfav_res = owner.put(
-        "/api/v1/podcasts/episodes/ep-east/favorite", headers=HEADERS, json={"loved": False}
-    )
+    unfav_res = owner.put(url, headers=HEADERS, json={"loved": False})
     assert unfav_res.status_code == 200
     assert unfav_res.json() == {"episode_id": "ep-east", "favorite": False, "loved": False}
 
@@ -121,9 +131,12 @@ def test_favorite_toggle_put_and_enrichment(favorites_setup):
     assert ep_res.json()["loved"] is False
 
     # Favorite without explicit body (defaults to True)
-    default_fav = owner.put("/api/v1/podcasts/episodes/ep-east/favorite", headers=HEADERS)
+    default_fav = owner.put(url, headers=HEADERS)
     assert default_fav.status_code == 200
     assert default_fav.json()["favorite"] is True
+
+    put_twice(False)
+    assert owner.get("/api/v1/podcasts/favorites/ids").json() == {"ids": []}
 
     # 404 for non-existent episode
     err = owner.put(
@@ -148,8 +161,9 @@ def test_favorites_ids_and_list_endpoints(favorites_setup):
     )
 
     # IDs returned in reverse chronological order
-    ids_res = owner.get("/api/v1/podcasts/favorites/ids").json()
-    assert ids_res["ids"] == ["ep-coffee", "ep-east"]
+    ids_res = owner.get("/api/v1/podcasts/favorites/ids")
+    assert ids_res.status_code == 200
+    assert ids_res.json()["ids"] == ["ep-coffee", "ep-east"]
 
     # Full list returned with show metadata and favorite flags
     favs_res = owner.get("/api/v1/podcasts/favorites")
@@ -157,6 +171,7 @@ def test_favorites_ids_and_list_endpoints(favorites_setup):
     items = favs_res.json()
     assert len(items) == 2
     assert items[0]["id"] == "ep-coffee"
+    assert items[0]["podcast_id"] == "coffee"
     assert items[0]["podcast_title"] == "coffee"
     assert items[0]["author"] == "声动活泼"
     assert items[0]["favorite"] is True
@@ -206,9 +221,10 @@ def test_audio_cleanup_retention_protection_guard(favorites_setup):
     assert preview_unprotected["candidates"][0]["id"] == "ep-east"
 
     # User A (owner) favorites ep-east
-    owner.put(
+    saved = owner.put(
         "/api/v1/podcasts/episodes/ep-east/favorite", headers=HEADERS, json={"favorite": True}
     )
+    assert saved.status_code == 200
 
     # zero_since must be reset to NULL
     with db.connect() as conn:

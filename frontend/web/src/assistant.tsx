@@ -1,7 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
-import type { AgentPage, AgentRun, Conversation } from './agent-api';
+import { Icon } from './icons';
+import { BookNotes } from './assistant-book-notes';
+import { ReplyDraft, type DraftActions } from './assistant-playlist';
+import { api, ApiError } from './api';
+import { openModalDialog } from './modal-dialog';
+import type {
+  AssistantContext,
+  ReaderChat,
+  ReaderMode,
+  ReaderPosition,
+  ReaderScope,
+  OpenDrafts,
+  AgentPage,
+  AgentRun,
+  Conversation,
+} from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
 import { useAssistantSendMode } from './assistant-send-mode';
@@ -11,7 +25,7 @@ import { runRequest, subscribeRunEvents } from './agent-stream';
 import type { RunEvent } from './agent-stream';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   RefreshWorkspace,
   StateBadge,
@@ -20,25 +34,72 @@ import {
   WorkspaceNotice,
 } from './workspace-ui';
 
+function after(a: ReaderPosition, b: ReaderPosition) {
+  return (
+    (a.spine_index - b.spine_index ||
+      a.block_index - b.block_index ||
+      a.char_offset - b.char_offset) > 0
+  );
+}
+
+const messageLimit = 8000;
+
 export function Assistant({
-  onDraft,
-  onConnections,
-}: {
-  onDraft: (id: string) => void;
-  onConnections?: () => void;
+  initialContext,
+  reader,
+  onOpenDrafts,
+  ...actions
+}: DraftActions & {
+  initialContext?: AssistantContext;
+  reader?: ReaderChat;
+  onOpenDrafts?: OpenDrafts;
 }) {
   const { t, i18n } = useTranslation();
+  const { onDraft } = actions;
+  const [context, setContext] = useState(initialContext);
+  const topic = context
+    ? [t('companion.' + context.kind) + '《' + context.title + '》', context.by]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  const prompts = context?.notes?.length ? 'notes' : context?.kind;
+  const [readerMode, setReaderMode] = useState<ReaderMode>('safe');
+  const quote =
+    reader?.quote &&
+    reader.quote.end.spine_index === reader.spine &&
+    (!reader.visibleEnd || !after(reader.quote.end, reader.visibleEnd))
+      ? reader.quote
+      : undefined;
+  const name =
+    quote?.text.match(/^[\p{L}·'’-]+(?: [\p{L}·'’-]+){0,3}$/u) && quote.text.length <= 24
+      ? quote.text
+      : '';
+  const prefix = context
+    ? [
+        context.id ? topic + ' · ' + context.id : topic,
+        ...(context.notes?.map((note) => note.text) ?? []),
+      ].join('\n') + '\n\n'
+    : '';
   const sendMode = useAssistantSendMode();
-  const sessions = useWorkspaceResource<AgentPage<Conversation>>('/agent/conversations?limit=100'),
+  const sessions = useWorkspaceResource<AgentPage<Conversation>>(
+      reader ? null : '/agent/conversations?limit=100',
+    ),
     connections = useModelConnections();
   const [selected, setSelected] = useState<string | null>(null),
     [conversation, setConversation] = useState<Conversation | null>(null),
     [historyOpen, setHistoryOpen] = useState(true),
     [content, setContent] = useState(''),
-    [connection, setConnection] = useState('local'),
+    [selectedModel, setConnection] = useState(''),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
+    [readError, setReadError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
+  const connection =
+    connections.models.find((item) => item.id === selectedModel)?.id ?? connections.models[0]?.id;
+  const text = prefix + content.trim();
+  const overLimit =
+    text.length + (quote?.text.length || 0) > messageLimit &&
+    [...text].length + [...(quote?.text || '')].length > messageLimit;
   const [historyAction, setHistoryAction] = useState<{
     kind: 'rename' | 'delete';
     session: Conversation;
@@ -52,49 +113,47 @@ export function Assistant({
     cursor = useRef<{ run: string; seq: number } | null>(null),
     messages = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (quote) textarea.current?.focus({ preventScroll: true });
+  }, [quote]);
+
+  function loadConversation() {
     request.current?.abort();
-    stickToBottom.current = true;
-    setConversation((current) => (current?.id === selected ? current : null));
-    setError('');
     if (!selected) return;
     const controller = new AbortController();
     request.current = controller;
     void api<Conversation>(`/agent/conversations/${selected}`, { signal: controller.signal })
       .then((value) => {
-        if (!controller.signal.aborted) {
-          setConversation((current) => (current?.id === value.id ? current : value));
-          setConnection(value.connection_id || 'local');
-        }
+        if (controller.signal.aborted) return;
+        if (conversation?.id !== selected) setConnection(value.connection_id || '');
+        setConversation(value);
+        setReadError('');
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) setError(errorText(reason));
+        if (!controller.signal.aborted) setReadError(errorFeedback(reason));
       });
-    return () => controller.abort();
+  }
+  useEffect(() => {
+    stickToBottom.current = true;
+    setConversation((current) => (current?.id === selected ? current : null));
+    setError('');
+    setReadError('');
+    if (conversation?.id !== selected) loadConversation();
+    return () => request.current?.abort();
   }, [selected]);
   useEffect(() => {
-    let cancelled = false;
     const sync = () => {
-      if (!document.hidden && selected && !busy)
-        void api<Conversation>(`/agent/conversations/${selected}`)
-          .then((value) => {
-            if (!cancelled) setConversation(value);
-          })
-          .catch((reason) => {
-            if (!cancelled) setError(errorText(reason));
-          });
+      if (!document.hidden && selected && !busy) loadConversation();
     };
     document.addEventListener('visibilitychange', sync);
     window.addEventListener('online', sync);
     return () => {
-      cancelled = true;
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('online', sync);
     };
-  }, [selected, busy]);
+  }, [selected, busy, conversation?.id]);
   useEffect(
     () => () => {
       ++sequence.current;
-      request.current?.abort();
       mutation.current?.abort();
     },
     [],
@@ -232,23 +291,54 @@ export function Assistant({
 
   useLayoutEffect(() => {
     const node = messages.current;
-    if (node && stickToBottom.current && matchMedia('(min-width: 801px)').matches)
+    if (!node || !stickToBottom.current) return;
+    if (reader && !running) {
+      const latest = node.lastElementChild;
+      if (latest) {
+        // For long replies the first citation should stay in view.
+        node.scrollTop += latest.getBoundingClientRect().top - node.getBoundingClientRect().top;
+      }
+    } else if (reader || matchMedia('(min-width: 801px)').matches) {
       node.scrollTop = node.scrollHeight;
+    }
   }, [conversation, content, running]);
 
   async function send(retry?: AgentRun) {
     if (
       busy ||
       running ||
-      (retry ? !conversation : !content.trim() || (!!selected && !conversation))
+      (retry ? !conversation : overLimit || !content.trim() || (!!selected && !conversation))
     )
       return;
-    const text = content.trim(),
-      epoch = ++sequence.current;
+    let scope: ReaderScope | undefined;
+    if (reader) {
+      const pick = retry ? undefined : quote;
+      const end = pick?.end ?? reader.currentEnd();
+      if (!reader.edition || !end) {
+        setError(t('errors.reader_invalid_position'));
+        return;
+      }
+      scope = {
+        book_id: reader.book_id,
+        ...reader.edition,
+        mode: readerMode,
+        end,
+        start: pick?.start,
+        card:
+          !!pick &&
+          !!name &&
+          ['who', 'events', 'relations'].some((key) => content.trim() === t('companion.' + key)),
+        subject: pick ? name : '',
+      };
+    }
+    if (!connection) return;
+    const model = connection;
+    const epoch = ++sequence.current;
+    request.current?.abort();
     setBusy(true);
     if (!retry) stickToBottom.current = true;
     setError('');
-    setNotice(t('assistant.searchingNotice'));
+    setNotice(reader ? '' : t('assistant.searchingNotice'));
     const controller = new AbortController();
     mutation.current = controller;
     let accepted = false;
@@ -257,7 +347,10 @@ export function Assistant({
       if (!session) {
         session = await api<Conversation>('/agent/conversations', {
           method: 'POST',
-          body: JSON.stringify({ title: text.slice(0, 80), connection_id: connection }),
+          body: JSON.stringify({
+            title: [name, content.trim()].filter(Boolean).join(' · ').slice(0, 80),
+            connection_id: model,
+          }),
           signal: controller.signal,
         });
         if (epoch !== sequence.current) return;
@@ -271,7 +364,8 @@ export function Assistant({
           method: 'POST',
           body: JSON.stringify({
             ...(retry ? {} : { content: text }),
-            connection_id: connection,
+            reader: scope,
+            connection_id: model,
             locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
           }),
           signal: controller.signal,
@@ -281,7 +375,10 @@ export function Assistant({
           applyRunEvent(event);
           if (event.kind !== 'run.started') return;
           accepted = true;
-          if (!retry) setContent('');
+          if (!reader && !retry) {
+            setContent('');
+            setContext(undefined);
+          }
           setConversation((current) => {
             if (
               current?.id !== event.conversation_id ||
@@ -323,7 +420,7 @@ export function Assistant({
                 {
                   id: event.run_id,
                   status: 'running',
-                  connection_id: connection === 'local' ? null : connection,
+                  connection_id: model,
                   created_at: event.started_at,
                   trace_id: event.trace_id,
                   error_code: null,
@@ -338,13 +435,20 @@ export function Assistant({
       );
       if (epoch !== sequence.current) return;
       setConversation(result);
-      if (!retry) setContent('');
+      const sentDraft =
+        !retry ||
+        chatMessages.some((m) => m.role === 'user' && m.run_id === retry.id && m.content === text);
+      if (reader ? sentDraft && result.runs?.[0]?.status !== 'failed' : !accepted && !retry) {
+        setContent('');
+        setContext(undefined);
+        reader?.clearQuote();
+      }
       setNotice('');
       void sessions.reload();
     } catch (reason) {
-      if (epoch === sequence.current && !accepted) {
-        setError(errorText(reason));
-        setNotice(t('assistant.interruptedNotice'));
+      if (epoch === sequence.current && (!accepted || reader)) {
+        setError(errorFeedback(reason));
+        setNotice(reason instanceof ApiError ? '' : t('assistant.interruptedNotice'));
       }
     } finally {
       if (epoch === sequence.current) {
@@ -371,6 +475,7 @@ export function Assistant({
       } else {
         await api(`/agent/conversations/${session.id}`, { method: 'DELETE' });
         if (selected === session.id) {
+          setContext(undefined);
           setSelected(null);
           setConversation(null);
         }
@@ -382,7 +487,20 @@ export function Assistant({
       setBusy(false);
     }
   }
-  const chatMessages = conversation?.messages ?? [];
+  const history = conversation?.messages ?? [];
+  const boundary = quote?.end ?? reader?.visibleEnd;
+  const hiddenRuns = new Set(
+    reader && readerMode !== 'full'
+      ? history
+          .filter((m) => m.reader && (!boundary || after(m.reader.end, boundary)))
+          .map((m) => m.run_id)
+      : [],
+  );
+  const chatMessages = hiddenRuns.size ? history.filter((m) => !hiddenRuns.has(m.run_id)) : history;
+  const priorScope = history.at(-2)?.reader ?? history.at(-1)?.reader;
+  const archivedReading = !reader && !!priorScope;
+  const cutoff =
+    quote?.end.spine_index ?? Math.min(reader?.spine ?? 0, priorScope?.end.spine_index ?? Infinity);
   const runs = new Map(conversation?.runs?.map((run) => [run.id, run]));
   const matchedRuns = new Set(chatMessages.map((message) => message.run_id));
   const lastReply = chatMessages.filter((message) => message.role === 'assistant').at(-1);
@@ -391,7 +509,7 @@ export function Assistant({
       ? conversation?.runs?.find((run) => !matchedRuns.has(run.id))
       : undefined;
   const loadingChat =
-    (!!selected && !conversation && !error) || (sessions.loading && !sessions.value);
+    (!!selected && !conversation && !readError) || (sessions.loading && !sessions.value);
 
   const hasHistory = !!sessions.value?.items.length;
   const showHistory = hasHistory && historyOpen;
@@ -399,6 +517,7 @@ export function Assistant({
     <button
       disabled={busy}
       onClick={() => {
+        setContext(undefined);
         setSelected(null);
         setConversation(null);
         setError('');
@@ -410,21 +529,44 @@ export function Assistant({
   );
   return (
     <section className="workspace-page assistant-page" aria-label={t('assistant.aria')}>
-      <WorkspaceHeader title={t('assistant.aria')}>
-        {!showHistory && newChat}
-        <RefreshWorkspace
-          busy={sessions.loading || busy}
-          onClick={() => {
-            void sessions.reload();
-            if (selected)
-              void api<Conversation>(`/agent/conversations/${selected}`)
-                .then(setConversation)
-                .catch((reason) => setError(errorText(reason)));
-          }}
-        />
-      </WorkspaceHeader>
+      {reader ? (
+        <header className="reader-chat-head">
+          <h2>{t('companion.askSelection')}</h2>
+          {conversation && newChat}
+          <button
+            type="button"
+            className="reader-chat-pin"
+            aria-pressed={reader.pinned}
+            aria-label={t('companion.pinChat')}
+            title={t(reader.pinned ? 'companion.floatChat' : 'companion.pinChat')}
+            onClick={reader.togglePin}
+          >
+            <Icon name="pin" />
+            {t(reader.pinned ? 'companion.pinned' : 'companion.pin')}
+          </button>
+          <button
+            type="button"
+            className="dialog-close"
+            onClick={reader.close}
+            aria-label={t('common.close')}
+          >
+            <Icon name="close" />
+          </button>
+        </header>
+      ) : (
+        <WorkspaceHeader title={t('assistant.aria')}>
+          {!showHistory && newChat}
+          <RefreshWorkspace
+            busy={sessions.loading || busy}
+            onClick={() => {
+              void sessions.reload();
+              loadConversation();
+            }}
+          />
+        </WorkspaceHeader>
+      )}
       <WorkspaceNotice
-        error={error || sessions.error || connections.error}
+        error={error || readError || sessions.error || connections.error}
         notice={running ? '' : notice}
         unavailable={sessions.unsupported}
       />
@@ -465,7 +607,11 @@ export function Assistant({
                       className="workspace-session"
                       aria-pressed={selected === session.id}
                       disabled={busy}
-                      onClick={() => setSelected(session.id)}
+                      onClick={() => {
+                        setContext(undefined);
+                        if (selected !== session.id) setConnection(session.connection_id || '');
+                        setSelected(session.id);
+                      }}
                     >
                       {session.title}
                     </button>
@@ -487,18 +633,52 @@ export function Assistant({
                   {t(showHistory ? 'assistant.hideHistory' : 'assistant.showHistory')}
                 </button>
               )}
-              <div className="workspace-connection-strip">
-                <ModelConnectionChoice
-                  compact
-                  items={connections.items}
-                  value={connection}
-                  onChange={setConnection}
-                  label={t('assistant.connection')}
-                  disabled={busy || connections.loading}
-                  onManage={onConnections}
-                />
-              </div>
-              {conversation && (
+              {reader && (
+                <div className="reader-scope">
+                  <select
+                    aria-label={t('companion.range')}
+                    value={readerMode}
+                    disabled={busy || running}
+                    onChange={(event) => {
+                      const mode = event.target.value as ReaderMode;
+                      if (mode === 'full' && !confirm(t('companion.fullWarning'))) return;
+                      setReaderMode(mode);
+                      setSelected(null);
+                      setConversation(null);
+                      setNotice('');
+                      setError('');
+                    }}
+                  >
+                    {(['safe', 'full'] as const).map((mode) => (
+                      <option key={mode} value={mode}>
+                        {t('companion.' + mode)}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted tnum">
+                    {readerMode === 'full'
+                      ? t('companion.spoilers')
+                      : t('companion.cutoff', { number: reader.chapterNumber(cutoff) })}
+                  </span>
+                </div>
+              )}
+              {connection && (
+                <div className="workspace-connection-strip">
+                  <ModelConnectionChoice
+                    compact
+                    modelsOnly
+                    items={connections.models}
+                    value={connection}
+                    onChange={setConnection}
+                    label={t('assistant.connection')}
+                    disabled={busy || connections.loading || (!!selected && !conversation)}
+                  />
+                </div>
+              )}
+              {reader && (
+                <small className="muted reader-disclosure">{t('companion.modelDisclosure')}</small>
+              )}
+              {!reader && conversation && (
                 <button
                   disabled={busy}
                   className="text-button assistant-delete"
@@ -529,7 +709,7 @@ export function Assistant({
                           method: 'DELETE',
                         })
                           .then(() => setConversation({ ...conversation, context_summary: null }))
-                          .catch((reason) => setError(errorText(reason)));
+                          .catch((reason) => setError(errorFeedback(reason)));
                     }}
                   >
                     {t('assistant.clearSummary')}
@@ -537,32 +717,37 @@ export function Assistant({
                 </details>
               )}
               {loadingChat && <p role="status">{t('common.loading')}</p>}
-              {!loadingChat && (!selected || !!conversation) && !chatMessages.length && (
-                <div className="workspace-empty-guide">
-                  <h3>{t('assistant.emptyTitle')}</h3>
-                  <p className="muted">{t('assistant.emptyDescription')}</p>
-                  <div className="workspace-prompts">
-                    {[
-                      t('assistant.prompt1'),
-                      t('assistant.prompt2'),
-                      t('assistant.prompt3'),
-                      t('assistant.prompt4'),
-                    ].map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        className="prompt-pill"
-                        disabled={busy}
-                        onClick={() => {
-                          setContent(prompt);
-                        }}
-                      >
-                        “{prompt}”
-                      </button>
-                    ))}
+              {!reader &&
+                !context &&
+                !loadingChat &&
+                (!selected || !!conversation) &&
+                !chatMessages.length && (
+                  <div className="workspace-empty-guide">
+                    <h3>{t('assistant.emptyTitle')}</h3>
+                    <p className="muted">{t('assistant.emptyDescription')}</p>
+                    <div className="workspace-prompts">
+                      {[
+                        t('assistant.prompt1'),
+                        t('assistant.prompt2'),
+                        t('assistant.prompt3'),
+                        t('assistant.prompt4'),
+                      ].map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          className="prompt-pill"
+                          disabled={busy || running || Boolean(content.trim())}
+                          onClick={() => {
+                            setContent(prompt);
+                            textarea.current?.focus();
+                          }}
+                        >
+                          “{prompt}”
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
               {chatMessages.map((message) => {
                 const run =
                   message.role === 'assistant'
@@ -584,7 +769,44 @@ export function Assistant({
                     )}
                     {run && <AssistantSteps key={run.id} run={run} onDraft={onDraft} />}
                     {message.role === 'assistant' ? (
-                      failed ? (
+                      message.card && reader ? (
+                        <div className="reader-facts">
+                          {(['identity', 'relationships', 'events'] as const).map((key) => {
+                            const facts = message.card?.[key];
+                            return (
+                              facts && (
+                                <section key={key}>
+                                  <strong>{t('companion.card.' + key)}</strong>
+                                  {facts.map(({ text, source }, i) => {
+                                    const point = message.passages![source - 1];
+                                    return (
+                                      <p key={i}>
+                                        {text}{' '}
+                                        <button
+                                          type="button"
+                                          aria-label={
+                                            '[' +
+                                            source +
+                                            '] ' +
+                                            t('bookshelf.chapterAt', {
+                                              number: reader.chapterNumber(point.spine_index),
+                                            })
+                                          }
+                                          onClick={() => reader.jump(point)}
+                                        >
+                                          [{source}]
+                                        </button>
+                                      </p>
+                                    );
+                                  })}
+                                </section>
+                              )
+                            );
+                          })}
+                        </div>
+                      ) : message.passages?.length && !run?.connection_id ? (
+                        <p className="reader-verbatim">{message.content}</p>
+                      ) : failed ? (
                         <div role="alert">
                           <AssistantMarkdown content={message.content} />
                         </div>
@@ -592,8 +814,25 @@ export function Assistant({
                         <AssistantMarkdown content={message.content} />
                       )
                     ) : (
-                      <p>{message.content}</p>
+                      <p>
+                        {message.reader?.subject && message.reader.subject !== message.content && (
+                          <strong>{message.reader.subject} · </strong>
+                        )}
+                        {message.content}
+                      </p>
                     )}
+                    {reader && !message.card && message.passages?.length ? (
+                      <nav className="reader-sources" aria-label={t('companion.sources')}>
+                        {message.passages.map((point, index) => (
+                          <button type="button" key={index} onClick={() => reader.jump(point)}>
+                            [{index + 1}]{' '}
+                            {t('bookshelf.chapterAt', {
+                              number: reader.chapterNumber(point.spine_index),
+                            })}
+                          </button>
+                        ))}
+                      </nav>
+                    ) : null}
                     {run?.status === 'running' && !run.steps?.length && (
                       <p className="assistant-live-status" role="status">
                         {run.stage === 'search'
@@ -622,33 +861,127 @@ export function Assistant({
                         ))}
                       </ul>
                     )}
-                    {run &&
-                      (failed || run.status === 'local_fallback' || !!run.draft_ids.length) && (
-                        <div className="assistant-run">
-                          {run.status === 'local_fallback' && (
-                            <span className="muted">{t('assistant.localFallback')}</span>
-                          )}
-                          {failed && (
-                            <>
-                              <StateBadge state={run.status} />
-                              <DiagnosticId id={run.trace_id} />
+                    {run && (failed || !!run.draft_ids.length) && (
+                      <div className="assistant-run">
+                        {failed && (
+                          <>
+                            <StateBadge state={run.status} />
+                            <DiagnosticId id={run.trace_id} code={run.error_code} />
+                            {!archivedReading && (
                               <button disabled={busy || running} onClick={() => void send(run)}>
                                 {t('assistant.retry')}
                               </button>
-                            </>
-                          )}
-                          {run.draft_ids.map((id) => (
-                            <button key={id} onClick={() => onDraft(id)}>
-                              {t('assistant.viewDraft')}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                            )}
+                          </>
+                        )}
+                        {onOpenDrafts && run.draft_ids.length > 1 && (
+                          <button
+                            onClick={() =>
+                              onOpenDrafts({
+                                draftIds: run.draft_ids,
+                                title: t('review.chat'),
+                                traceId: run.trace_id ?? undefined,
+                              })
+                            }
+                          >
+                            {t('review.open', { n: run.draft_ids.length })}
+                          </button>
+                        )}
+                        {run.draft_ids.map((id) => (
+                          <ReplyDraft key={id} id={id} actions={actions} />
+                        ))}
+                      </div>
+                    )}
                   </article>
                 );
               })}
             </div>
+            {reader && (quote || !chatMessages.length) && (
+              <div className="reader-question">
+                {quote && (
+                  <div className="reader-quote">
+                    <div>
+                      <strong>{quote.chapter}</strong>
+                      <button
+                        type="button"
+                        aria-label={t('companion.removeQuote')}
+                        onClick={reader.clearQuote}
+                        disabled={busy}
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                    <blockquote>{quote.text}</blockquote>
+                  </div>
+                )}
+                <div className="companion-actions">
+                  {(quote
+                    ? [
+                        ...(name ? ['who', 'events', 'relations'] : []),
+                        'explain',
+                        'translate',
+                        'summarize',
+                      ]
+                    : ['recap']
+                  ).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="prompt-pill"
+                      disabled={busy || running || !!content}
+                      onClick={() => {
+                        setContent(t('companion.' + key));
+                        textarea.current?.focus();
+                      }}
+                    >
+                      {t('companion.' + key)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {context && (
+              <div className="companion-actions">
+                <button
+                  className="companion-chip"
+                  aria-label={t('companion.remove')}
+                  disabled={busy}
+                  onClick={() => setContext(undefined)}
+                >
+                  <span>
+                    {t('companion.talk')} {topic}
+                  </span>
+                  {!!context.notes?.length &&
+                    ' · ' + t('companion.notes', { n: context.notes.length })}{' '}
+                  ×
+                </button>
+                {context.ebookId && (
+                  <BookNotes
+                    key={context.ebookId}
+                    bookId={context.ebookId}
+                    chapterTitles={context.chapterTitles}
+                    selected={context.notes}
+                    disabled={busy || running}
+                    onChange={(notes) => setContext({ ...context, notes })}
+                  />
+                )}
+                {[1, 2].map((i) => (
+                  <button
+                    key={i}
+                    className="prompt-pill"
+                    disabled={busy || running || !!content}
+                    onClick={() => {
+                      setContent(t('companion.' + prompts + i));
+                      textarea.current?.focus();
+                    }}
+                  >
+                    {t('companion.' + prompts + i)}
+                  </button>
+                ))}
+              </div>
+            )}
             <form
+              hidden={archivedReading}
               className="assistant-composer"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -659,9 +992,9 @@ export function Assistant({
                 ref={textarea}
                 rows={1}
                 aria-label={t('assistant.messageLabel')}
-                placeholder={t('assistant.placeholder')}
+                placeholder={t(reader ? 'companion.readerPlaceholder' : 'assistant.placeholder')}
                 required
-                maxLength={8000}
+                maxLength={messageLimit}
                 value={content}
                 disabled={busy || running || (!!selected && !conversation)}
                 onChange={(e) => setContent(e.target.value)}
@@ -695,15 +1028,26 @@ export function Assistant({
               />
               <button
                 className="primary"
-                disabled={busy || running || (!!selected && !conversation) || !content.trim()}
+                disabled={
+                  busy || running || (!!selected && !conversation) || overLimit || !content.trim()
+                }
               >
                 {busy ? t('assistant.processing') : t('assistant.send')}
               </button>
             </form>
+            {overLimit && (
+              <p role="alert">
+                {t(quote ? 'companion.quoteTooLong' : 'companion.tooLong', { limit: messageLimit })}
+              </p>
+            )}
             <p className="muted assistant-keyboard-hint">
-              {t(
-                sendMode === 'enter' ? 'assistant.keyboardHint' : 'assistant.keyboardHintModified',
-              )}
+              {archivedReading
+                ? t('companion.readerArchive')
+                : t(
+                    sendMode === 'enter'
+                      ? 'assistant.keyboardHint'
+                      : 'assistant.keyboardHintModified',
+                  )}
             </p>
           </div>
         </div>
@@ -732,13 +1076,9 @@ function ConversationActionDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(action.session.title);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState<React.ReactNode>('');
   const rename = action.kind === 'rename';
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   return (
     <dialog
       ref={dialog}
@@ -758,7 +1098,7 @@ function ConversationActionDialog({
           setBusy(true);
           setError('');
           void onSubmit(title)
-            .catch((reason) => setError(errorText(reason)))
+            .catch((reason) => setError(errorFeedback(reason)))
             .finally(() => setBusy(false));
         }}
       >
@@ -767,6 +1107,7 @@ function ConversationActionDialog({
             {t('assistant.dialogName')}
             <input
               autoFocus
+              data-initial-focus
               required
               maxLength={200}
               value={title}
@@ -782,7 +1123,10 @@ function ConversationActionDialog({
           <button type="button" disabled={busy} onClick={onClose}>
             {t('assistant.cancel')}
           </button>
-          <button className="primary" disabled={busy || (rename && !title.trim())}>
+          <button
+            className={rename ? 'primary' : 'danger'}
+            disabled={busy || (rename && !title.trim())}
+          >
             {busy
               ? t('assistant.processing')
               : rename

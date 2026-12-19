@@ -1,6 +1,72 @@
+import { mockAssistantModel } from './helpers';
 import { expect } from '@playwright/test';
 import type { AgentRun, AgentStep, Conversation } from '../src/agent-api';
 import { audio, captureThemes, login, section, test } from './helpers';
+
+test('助手切换会话失败后刷新恢复对应连接，后续刷新保留手动选择', async ({ page }, info) => {
+  const now = new Date().toISOString();
+  const sessions = ['a', 'b'].map((id) => ({
+    id,
+    title: '会话 ' + id,
+    created_at: now,
+    connection_id: id,
+    runs: [],
+    messages: [{ id, role: 'assistant', created_at: now, content: '回复 ' + id }],
+  }));
+  const connections = sessions.map(({ id }) => ({
+    id,
+    name: '模型 ' + id,
+    model: id,
+    enabled: true,
+    scope: 'personal',
+  }));
+  await page.route('**/api/v1/agent/conversations?*', (r) =>
+    r.fulfill({
+      json: {
+        items: sessions.map(({ id, title, created_at }) => ({ id, title, created_at })),
+        total: 2,
+      },
+    }),
+  );
+  await page.route('**/api/v1/agent/connections?*', (r) =>
+    r.fulfill({ json: { items: connections, total: 2 } }),
+  );
+  await page.route('**/api/v1/agent/conversations/a', (r) => r.fulfill({ json: sessions[0] }));
+  let reads = 0;
+  await page.route('**/api/v1/agent/conversations/b', (r) => {
+    if (++reads === 1) return r.fulfill({ status: 503, json: { detail: 'unavailable' } });
+    if (reads === 3) sessions[1].messages[0].content = '联机后更新';
+    return r.fulfill({ json: sessions[1] });
+  });
+  let sent = '';
+  await page.route('**/api/v1/agent/conversations/b/messages', (r) => {
+    sent = r.request().postDataJSON().connection_id;
+    return r.fulfill({ json: sessions[1] });
+  });
+  await login(page);
+  await section(page, '助手');
+  const panel = page.locator('.assistant-page');
+  const choice = panel.getByRole('combobox', { name: '助手模型' });
+  await panel.getByRole('button', { name: '会话 a', exact: true }).click();
+  await expect(choice).toHaveValue('a');
+  await panel.getByRole('button', { name: '会话 b', exact: true }).click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(choice).toBeDisabled();
+  await expect(choice).toHaveValue('a');
+  await captureThemes(page, panel, info, 'assistant-error');
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel.getByText('回复 b')).toBeVisible();
+  await expect(choice).toHaveValue('b');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await captureThemes(page, panel, info, 'assistant-recovered');
+  await panel.getByRole('textbox', { name: '给助手的消息' }).fill('继续');
+  await panel.getByRole('button', { name: '发送', exact: true }).click();
+  await expect.poll(() => sent).toBe('b');
+  await choice.selectOption('a');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(panel.getByText('联机后更新')).toBeVisible();
+  await expect(choice).toHaveValue('a');
+});
 
 declare global {
   interface Window {
@@ -11,6 +77,7 @@ declare global {
 test('fragmented assistant events isolate thinking and persist a collapsible timeline', async ({
   page,
 }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   await page.addInitScript(() => {
     const fetchNetwork = window.fetch.bind(window);
@@ -116,7 +183,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
       await page.setViewportSize({ width, height });
       if (width === 390) await page.getByRole('button', { name: '收起最近对话' }).click();
       const target =
-        state === 'failed' ? page.getByRole('button', { name: /trace-timeline-test/ }) : timeline;
+        state === 'failed' ? page.getByRole('button', { name: '复制诊断编号' }) : timeline;
       await target.scrollIntoViewIfNeeded();
       await captureThemes(page, target, info, `${state}-${width}`, { viewport: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -155,6 +222,34 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
   ];
   await emit('run.finished', { status: run.status, conversation }, true);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  for (const theme of ['light', 'dark'] as const) {
+    const metrics = await page.evaluate((nextTheme) => {
+      const root = document.documentElement;
+      const previous = root.dataset.theme ?? '';
+      root.dataset.theme = nextTheme;
+      const button = document.querySelector('.assistant-steps-toggle');
+      if (!(button instanceof HTMLElement)) {
+        if (previous) root.dataset.theme = previous;
+        else delete root.dataset.theme;
+        return null;
+      }
+      const styles = getComputedStyle(button);
+      const measured = {
+        borderTopWidth: styles.borderTopWidth,
+        borderRightWidth: styles.borderRightWidth,
+        paddingLeft: parseFloat(styles.paddingLeft),
+        paddingRight: parseFloat(styles.paddingRight),
+      };
+      if (previous) root.dataset.theme = previous;
+      else delete root.dataset.theme;
+      return measured;
+    }, theme);
+    expect(metrics).not.toBeNull();
+    expect(metrics!.borderTopWidth).toBe('0px');
+    expect(metrics!.borderRightWidth).toBe('0px');
+    expect(metrics!.paddingLeft).toBeGreaterThanOrEqual(6);
+    expect(metrics!.paddingRight).toBeGreaterThanOrEqual(6);
+  }
   await capture('collapsed');
   await page.reload();
   await section(page, '助手');
@@ -176,7 +271,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
   await section(page, '助手');
   await page.getByRole('button', { name: '曲库核对', exact: true }).click();
   await toggle.click();
-  const diagnostic = page.getByRole('button', { name: /trace-timeline-test/ });
+  const diagnostic = page.getByRole('button', { name: '复制诊断编号' });
   await expect(diagnostic).toBeVisible();
   await diagnostic.click();
   await expect(diagnostic).toContainText('已复制');
@@ -184,6 +279,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
 });
 
 test('opening a running chat tries SSE before polling when the stream fails', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   const now = new Date().toISOString();
   const chat: Conversation = {

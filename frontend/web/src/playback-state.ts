@@ -42,7 +42,9 @@ export function playbackPosition(initial: number) {
 export type PlaybackPosition = ReturnType<typeof playbackPosition>;
 const idlePosition = playbackPosition(0);
 
-export function usePlaybackPosition(position = idlePosition, enabled = true) {
+export type PositionSource = Pick<PlaybackPosition, 'read' | 'subscribe'>;
+
+export function usePlaybackPosition(position: PositionSource = idlePosition, enabled = true) {
   const source = enabled ? position : idlePosition;
   return useSyncExternalStore(source.subscribe, source.read);
 }
@@ -82,15 +84,20 @@ export function catalogMusicWindow(
   total: number,
   selected: number,
   signal: AbortSignal,
+  libraryId?: string,
 ) {
   const url = new URL(path, location.origin);
   return readMusicWindow(total, selected, (offset, limit) => {
     url.searchParams.set('offset', String(offset));
     url.searchParams.set('limit', String(limit));
-    return api<TrackPage>(url.pathname + url.search, { signal });
+    return api<TrackPage>(url.pathname + url.search, {
+      signal,
+      headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+    });
   });
 }
 export interface SavedPlayback {
+  bookId?: string | null;
   heart?: HeartBatch | null;
   tracks: Track[];
   index: number;
@@ -106,10 +113,11 @@ export function playbackKey(userId: string) {
 export function readPlayback(userId: string): SavedPlayback | null {
   try {
     const value = JSON.parse(localStorage.getItem(playbackKey(userId)) || 'null');
+    if (!value || !Array.isArray(value.tracks)) return null;
+    const bookId = typeof value.bookId === 'string' && value.bookId ? value.bookId : null;
     if (
-      !value ||
-      !Array.isArray(value.tracks) ||
-      !value.tracks.length ||
+      (!bookId && !value.tracks.length) ||
+      (bookId && value.tracks.length) ||
       value.tracks.length > COLLECTION_LIMIT ||
       !value.tracks.every(
         (t: Track) =>
@@ -119,16 +127,18 @@ export function readPlayback(userId: string): SavedPlayback | null {
           Number.isFinite(t.duration_ms),
       ) ||
       !Number.isInteger(value.index) ||
-      value.index < 0 ||
+      value.index < (bookId ? -1 : 0) ||
       value.index >= value.tracks.length
     )
       return null;
-    const music = !value.tracks.some((track: Track) => track.id.startsWith('podcast_ep_'));
+    const music =
+      !bookId && !value.tracks.some((track: Track) => track.id.startsWith('podcast_ep_'));
     const { offset, count, index } = music
       ? musicWindow(value.tracks.length, value.index)
       : { offset: 0, count: value.tracks.length, index: value.index };
     return {
       ...value,
+      bookId,
       heart:
         value.heart?.library === selectedLibrary()
           ? value.heart
@@ -197,6 +207,7 @@ export function savePlayback(userId: string, state: SavedPlayback) {
                 podcast_list_order: track.podcast_list_order,
                 podcast_position_seconds: track.podcast_position_seconds,
                 podcast_completed: track.podcast_completed,
+                podcast_description_truncated: track.podcast_description_truncated,
                 cover_url: track.cover_url,
                 description: track.description,
                 release_date: track.release_date,
@@ -211,7 +222,11 @@ export function savePlayback(userId: string, state: SavedPlayback) {
   }
 }
 // Offline saving still collects the entire source.
-export async function collectTracks(path: string, signal?: AbortSignal): Promise<Track[]> {
+export async function collectTracks(
+  path: string,
+  signal?: AbortSignal,
+  libraryId?: string,
+): Promise<Track[]> {
   const url = new URL(path, location.origin);
   url.searchParams.set('limit', '200');
   const items: Track[] = [];
@@ -220,7 +235,10 @@ export async function collectTracks(path: string, signal?: AbortSignal): Promise
   let total = -1;
   while (true) {
     url.searchParams.set('offset', String(cursor));
-    const page = await api<TrackPage>(`${url.pathname}${url.search}`, { signal });
+    const page = await api<TrackPage>(`${url.pathname}${url.search}`, {
+      signal,
+      headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+    });
     if (!Number.isInteger(page.total) || page.total > COLLECTION_LIMIT)
       throw new Error(i18n.t('playbackState.collectionLimitExceeded', { limit: COLLECTION_LIMIT }));
     if (total !== -1 && total !== page.total)

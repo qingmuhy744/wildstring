@@ -49,6 +49,9 @@
 .settings-directory > button:nth-child(odd) {
   border-right: 1px solid var(--border);
 }
+.settings-directory > button > span:has(strong) {
+  align-self: start;
+}
 .settings-directory strong {
   display: block;
   font-size: 16px;
@@ -125,6 +128,28 @@
   background: var(--surface);
   border-color: var(--border);
 }
+.settings-control-card .theme-control:first-child {
+  padding-top: 0;
+}
+.settings-control-card > :last-child:is(.theme-control) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.providers-fieldset {
+  display: grid;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.settings-section .settings-section-card > label:not(.check-label) {
+  display: grid;
+  gap: 8px;
+}
+.settings-section .settings-section-card .check-label {
+  margin-block: 0;
+}
 .settings-content :is(form, fieldset, .management-card, .completion-page, .workspace-page) {
   min-width: 0;
   max-width: 100%;
@@ -173,7 +198,7 @@
   background-color: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 8px 32px 8px 12px;
+  padding: 8px 36px 8px 12px;
   font: inherit;
   max-width: 100%;
 }
@@ -214,7 +239,7 @@
 .settings-content .podcast-resource-list {
   max-height: none;
 }
-.settings-content .podcast-download-content {
+.settings-content .podcast-download-content:not(.management-card) {
   padding: 0;
 }
 .settings-content .queue-list-container {
@@ -222,26 +247,31 @@
   overflow: visible;
 }
 .settings-content .completion-page {
-  padding: 0;
-  margin-top: 28px;
+  margin: 0 0 20px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
 }
 .settings-content .completion-page > .eyebrow {
   display: none;
 }
 .settings-content .completion-page > h1 {
-  font-size: 20px;
-  margin-bottom: 12px;
+  font-size: 18px;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  margin: 0 0 12px;
 }
-.settings-content .workspace-header {
-  display: none;
+.settings-content .workspace-heading {
+  margin-bottom: 18px;
+}
+.settings-content .workspace-heading h1 {
+  font-size: 20px;
+  font-family: var(--font-sans);
+  font-weight: 600;
 }
 .settings-content .workspace-page {
   max-width: none;
-  padding: 0;
-}
-.settings-content .account-version-info {
-  border-top: 0;
-  margin: 0;
   padding: 0;
 }
 .settings-content .avatar-editor {
@@ -286,7 +316,8 @@
   padding-top: 8px;
 }
 .sidebar-bottom .manage-entry,
-.sidebar-bottom .account-entry {
+.sidebar-bottom .account-entry,
+.sidebar-bottom .shortcut-help-entry {
   margin-bottom: 4px;
 }
 @media (max-width: 1100px) {
@@ -343,7 +374,8 @@
   .settings-tabs button {
     padding: 9px 10px;
   }
-  .settings-content .management-card {
+  .settings-content .management-card,
+  .settings-content .completion-page {
     padding: 16px;
   }
   .settings-content :is(.music-library-configuration, .management-settings) {
@@ -351,6 +383,48 @@
   }
 }
 
+.podcast-admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0;
+}
+.podcast-admin-toolbar .podcast-catalog-tabs {
+  margin-bottom: 0;
+}
+.podcast-admin-toolbar input[type='search'] {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+.podcast-programmes-admin .podcast-resource-list {
+  display: grid;
+  gap: 12px;
+}
+.podcast-programmes-admin .podcast-admin-programme-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+.podcast-admin-programme-info {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.podcast-admin-programme-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .podcast-admin-programme-actions {
   display: flex;
   flex-wrap: wrap;
@@ -394,6 +468,52 @@
   }
 }
 
+.desktop-install {
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.desktop-install img {
+  border-radius: 10px;
+}
+.desktop-install > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.desktop-install h2 {
+  margin: 0;
+}
+.desktop-install p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.about-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.about-shortcuts > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.about-shortcuts h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.about-shortcuts p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.about-shortcuts button {
+  flex-shrink: 0;
+}
 .about-build + .about-build {
   border-top: 1px solid var(--border);
   margin-top: 24px;
@@ -448,4 +568,34 @@
   border-top: 1px solid var(--border);
   font-size: 13px;
   color: var(--muted);
+}
+
+.sidebar-bottom-actions > button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 28px;
+}
+@media (761px <= width <= 980px) {
+  .sidebar-bottom-actions > button {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+}
+@media (min-width: 761px) and (781px <= height <= 900px) {
+  .sidebar-navigation .nav-button {
+    min-height: 32px;
+    padding-block: 5px;
+    margin-bottom: 0;
+  }
+  .sidebar-navigation .sidebar-group-label {
+    margin-block: 8px 4px;
+  }
+}
+
+@media (min-width: 761px) and (max-height: 780px) {
+  .sidebar-navigation .nav-button {
+    min-height: 28px;
+    margin-block: 0;
+    padding-block: 3px;
+  }
 }

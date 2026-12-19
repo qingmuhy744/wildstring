@@ -13,6 +13,20 @@ import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.launch
 
+internal fun applicationPolicyKindLabelRes(kind: String): Int? = when (kind) {
+    "playlist" -> R.string.agent_pol_kind_playlist
+    "metadata" -> R.string.agent_pol_kind_metadata
+    "album_metadata" -> R.string.agent_pol_kind_album_metadata
+    "metadata_batch" -> R.string.agent_pol_kind_metadata_batch
+    "cover" -> R.string.agent_pol_kind_cover
+    "lyrics" -> R.string.agent_pol_kind_lyrics
+    "intake" -> R.string.agent_pol_kind_intake
+    "podcast_transcript_review" -> R.string.agent_pol_kind_podcast_transcript
+    "book_transcript_review" -> R.string.agent_pol_kind_book_transcript
+    "book_curation" -> R.string.agent_pol_kind_book_curation
+    else -> null
+}
+
 @Composable internal fun AgentApplicationPolicy(vm: MusicViewModel) {
     var policy by remember { mutableStateOf<JsonObject?>(null) }
     var mode by remember { mutableStateOf("manual") }
@@ -23,14 +37,6 @@ import kotlinx.coroutines.launch
         mode = value.text("mode"); kinds = value.getAsJsonArray("kinds")?.map { it.asString }?.toSet() ?: emptySet()
     }
     LaunchedEffect(Unit) { action.run { load() }; action.message = null }
-    val labels = mapOf(
-        "playlist" to stringResource(R.string.agent_pol_kind_playlist),
-        "metadata" to stringResource(R.string.agent_pol_kind_metadata),
-        "metadata_batch" to stringResource(R.string.agent_pol_kind_metadata_batch),
-        "cover" to stringResource(R.string.agent_pol_kind_cover),
-        "lyrics" to stringResource(R.string.agent_pol_kind_lyrics),
-        "intake" to stringResource(R.string.agent_pol_kind_intake)
-    )
     Column(Modifier.fillMaxWidth().testTag("application-policy"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.agent_pol_title), style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.agent_pol_description), style = MaterialTheme.typography.bodySmall)
@@ -46,7 +52,7 @@ import kotlinx.coroutines.launch
                 val kind = value.asString
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(kind in kinds, { checked -> kinds = if (checked) kinds + kind else kinds - kind }, enabled = !action.busy && mode == "automatic", modifier = Modifier.testTag("application-kind-$kind"))
-                    Text(labels[kind] ?: kind)
+                    Text(applicationPolicyKindLabelRes(kind)?.let { stringResource(it) } ?: kind)
                 }
             }
             Text(stringResource(R.string.agent_pol_draft_retention_hint), style = MaterialTheme.typography.bodySmall)

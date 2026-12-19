@@ -35,7 +35,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
     response_type: 'code',
     code_challenge: challenge,
     code_challenge_method: 'S256',
-    scope: 'library:read personal:read',
+    scope: 'library:read personal:read lyrics:review books:review books:text',
     state,
     resource: `${origin}/mcp`,
   });
@@ -55,6 +55,18 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   await expect(page.getByLabel('读取共享曲库')).toBeChecked();
   await expect(page.getByLabel('读取我的歌单与历史')).toBeChecked();
 
+  const lyrics = page.getByLabel('审阅歌词正文');
+  await expect(lyrics).not.toBeChecked();
+  const books = page.getByLabel('审阅有声书逐字稿');
+  await expect(books).not.toBeChecked();
+  const textScope = page.getByLabel('读取电子书原文');
+  await expect(textScope).not.toBeChecked();
+  await textScope.check();
+  await expect(page.getByText(/整章原文/)).toBeVisible();
+  await books.check();
+  await expect(page.getByText(/授权书库的章节逐字稿/)).toBeVisible();
+  await lyrics.check();
+  await expect(page.getByText(/外部客户端可读取已授权曲库/)).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((value) => {
       localStorage.setItem('wildstring-theme', value);
@@ -66,11 +78,16 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
     );
     await page.screenshot({
       path: info.outputPath(`oauth-consent-${theme}.png`),
+      fullPage: true,
+      scale: 'css',
       animations: 'disabled',
     });
   }
 
   // Narrow scope to library:read only and approve; capture redirected code.
+  await textScope.uncheck();
+  await books.uncheck();
+  await lyrics.uncheck();
   await page.getByLabel('读取我的歌单与历史').uncheck();
   let capturedUrl = '';
   await page.route('https://oauth-redirect.googleusercontent.com/**', async (route) => {

@@ -1,6 +1,8 @@
 """Delegate MCP operations to the same permission-checked domain services as UI."""
 
+import json
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
@@ -10,9 +12,101 @@ from wildstring.agent_diagnostics import legacy_task
 from wildstring.agent_music_models import ADMIN_TOOLS, DEFINITIONS
 from wildstring.library.edits import MetadataEditor
 from wildstring.library.lyric_edits import LyricsEditor
+from wildstring.library.metadata import normalize
 from wildstring.library.online_lyrics import display_lyrics
+from wildstring.library.tag_fields import DETAIL_DEFAULTS
 from wildstring.lyric_quality import preview, quality
 from wildstring.management import JobRequest
+
+_ARRAY_METADATA_FIELDS = frozenset(
+    {"genres", "tags", "composers", "lyricists", "arrangers", "vocalists"}
+)
+
+
+def _list_metadata_values(service, actor, body) -> dict:
+    requested = list(dict.fromkeys(body.fields))
+    repository = service.repository_for(actor)
+    library_id = repository.library_id()
+    if library_id is None:
+        return {
+            "library_id": None,
+            "tracks_total": 0,
+            "fields": {
+                field: {
+                    "items": [],
+                    "total_distinct": 0,
+                    "tracks_with_value": 0,
+                    "truncated": False,
+                }
+                for field in requested
+            },
+        }
+    with repository.database.connect() as db:
+        rows = db.execute(
+            "SELECT extra FROM tracks WHERE library_id = ? AND status = 'available'",
+            (library_id,),
+        ).fetchall()
+    counts: dict[str, Counter[str]] = {field: Counter() for field in requested}
+    tracks_with_value: Counter[str] = Counter()
+    array_fields = [field for field in requested if field in _ARRAY_METADATA_FIELDS]
+    want_label = "label" in requested
+    want_year = "release_year" in requested
+    for row in rows:
+        try:
+            extra = json.loads(row["extra"] or "{}")
+        except ValueError:
+            continue
+        if not isinstance(extra, dict):
+            continue
+        for field in array_fields:
+            raw_values = extra.get(field)
+            if not isinstance(raw_values, list):
+                continue
+            unique_values = list(
+                dict.fromkeys(
+                    item.strip() for item in raw_values if isinstance(item, str) and item.strip()
+                )
+            )
+            if unique_values:
+                tracks_with_value[field] += 1
+                counts[field].update(unique_values)
+        if want_label:
+            raw_label = extra.get("label")
+            if isinstance(raw_label, str) and raw_label.strip():
+                tracks_with_value["label"] += 1
+                counts["label"][raw_label.strip()] += 1
+        if want_year:
+            raw_date = extra.get("release_date")
+            if (
+                isinstance(raw_date, str)
+                and len(raw_date) >= 4
+                and raw_date[:4].isascii()
+                and raw_date[:4].isdigit()
+            ):
+                tracks_with_value["release_year"] += 1
+                counts["release_year"][raw_date[:4]] += 1
+    norm_q = normalize(body.q)
+    fields_out = {}
+    for field in requested:
+        ranked = sorted(
+            (
+                (val, cnt)
+                for val, cnt in counts[field].items()
+                if not norm_q or norm_q in normalize(val)
+            ),
+            key=lambda item: (-item[1], item[0]),
+        )
+        fields_out[field] = {
+            "items": [{"value": val, "count": cnt} for val, cnt in ranked[: body.limit]],
+            "total_distinct": len(ranked),
+            "tracks_with_value": tracks_with_value[field],
+            "truncated": len(ranked) > body.limit,
+        }
+    return {
+        "library_id": library_id,
+        "tracks_total": len(rows),
+        "fields": fields_out,
+    }
 
 
 def execute(service, actor, name, arguments):
@@ -23,6 +117,8 @@ def execute(service, actor, name, arguments):
         from wildstring.library.inspection import catalog
 
         return catalog()
+    if name == "list_metadata_values":
+        return _list_metadata_values(service, actor, body)
     if name == "inspect_library":
         values = body.model_dump()
         identities = values.pop("track_ids")
@@ -33,19 +129,40 @@ def execute(service, actor, name, arguments):
         if album is None:
             raise HTTPException(404, "album_not_found")
         result = repository.tracks(album_id=body.album_id, limit=body.limit, offset=body.offset)
-        editor = MetadataEditor(repository)
-        result["items"] = [
-            service.projection(track)
-            | {
-                "metadata_version": (record := editor.read(track["id"]))["version"],
-                "metadata": {key: record[key] for key in ("effective", "overrides")},
-            }
-            for track in result["items"]
-        ]
         with service.database.connect() as db:
             from wildstring.album_release_locks import read
 
             release_lock = read(db, service.library_id, body.album_id)
+            records = {
+                row["track_id"]: row
+                for row in db.execute(
+                    """SELECT m.track_id,m.version,m.observed,m.overrides FROM track_metadata m
+                JOIN tracks t ON t.id=m.track_id WHERE t.library_id=? AND t.album_id=?
+                AND t.id IN (SELECT value FROM json_each(?))""",
+                    (
+                        service.library_id,
+                        body.album_id,
+                        json.dumps([track["id"] for track in result["items"]]),
+                    ),
+                )
+            }
+        items = []
+        for track in result["items"]:
+            record = records.get(track["id"])
+            if record is None:
+                raise HTTPException(404, "track_not_found")
+            overrides = json.loads(record["overrides"])
+            items.append(
+                service.projection(track)
+                | {
+                    "metadata_version": record["version"],
+                    "metadata": {
+                        "effective": DETAIL_DEFAULTS | json.loads(record["observed"]) | overrides,
+                        "overrides": overrides,
+                    },
+                }
+            )
+        result["items"] = items
         return result | {"album": album, "release_lock": release_lock}
     if name in {"get_album_release_lock", "set_album_release_lock", "clear_album_release_lock"}:
         from wildstring.album_release_locks import ReleaseLockInput, clear, read, save
@@ -89,9 +206,11 @@ def execute(service, actor, name, arguments):
             summary=body.summary,
         )
     if name == "reject_draft":
-        return service.approve_draft(actor, body.draft_id, body.version, reject=True)
+        rejected = service.approve_draft(actor, body.draft_id, body.version, reject=True)
+        return service.draft_tool_summary(rejected) if body.summary else rejected
     if name == "revert_draft":
-        return service.revert_draft(actor, body.draft_id, body.version, via_mcp=True)
+        reverted = service.revert_draft(actor, body.draft_id, body.version, via_mcp=True)
+        return service.draft_tool_summary(reverted) if body.summary else reverted
     if name == "list_tasks":
         return service.tasks(actor, limit=body.limit, offset=body.offset, summary=body.summary)
     if name == "get_task":
@@ -165,18 +284,26 @@ def execute(service, actor, name, arguments):
         return intake_tool(service, name, body)
     providers = service.providers
     sources = providers.sources
+    if name == "get_lyrics_for_review":
+        from wildstring.agent_lyrics_review import read
+
+        return read(service.repository_for(actor), body)
     if name == "get_lyrics_quality":
         actor.require("library:read")
         record = LyricsEditor(service.repository_for(actor)).read(body.track_id)
         effective = display_lyrics(record["effective"])
+        lines = effective["lines"]
+        omitted = max(0, len(lines) - 10)
+        excerpt = lines[:5] + lines[-5:] if omitted else lines
         return {
             "track_id": body.track_id,
             "version": record["version"],
             "file_version": record["file_version"],
             "quality": quality(record["effective"]),
             "source": effective.get("source"),
-            "lines": preview(record["effective"]),
-            "truncated": len(effective["lines"]) > 20,
+            "lines": preview({"lines": excerpt}),
+            "omitted_middle_lines": omitted,
+            "truncated": omitted > 0,
         }
     if name == "get_lyric_candidates":
         result = sources.results(body.track_id)
@@ -332,8 +459,6 @@ def cover_tool(service, name, body):
             "image": {"mime_type": "image/jpeg", "data": base64.b64encode(thumbnail).decode()},
         }
     MetadataEditor(service.repository).read(body.track_id)
-    import json
-
     with service.database.connect() as db:
         rows = db.execute(
             "SELECT s.*,m.version AS current_version FROM metadata_suggestions s "

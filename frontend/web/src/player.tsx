@@ -1,10 +1,22 @@
+import { playbackSyncMode } from './sync-mode';
 import { AudioChapterDrawer } from './book-chapter-list';
 import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
-import type { Book, BookAudioSession } from './book-reader';
+import type { Book, BookAudioSession } from './book-session';
+import { BookTimeline } from './book-timeline';
 import {
   api,
   eventId,
@@ -15,12 +27,22 @@ import {
   type PlaybackPlan,
   type Track,
 } from './api';
-import { Cover } from './cover';
+import { Cover, coverUrl } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
+import {
+  CastOutputControl,
+  CastFixedRate,
+  castHint,
+  restrictedRange,
+  VolumeRange,
+} from './cast-output';
+import { fineVolumeKey } from './shortcuts';
+import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
 import { ListeningTracker } from './listening';
+import { useSeekPreview } from './seek-preview';
 import {
   PodcastProgressStore,
   episodeId,
@@ -54,7 +76,7 @@ import type { DailyRecommendation } from './recommendation-types';
 import { libraryUser, selectedLibrary } from './library-context';
 import type { MusicLibrary } from './music-libraries';
 import { GainControls, usePlaybackGain } from './playback-gain';
-import type { PodcastDetail } from './podcasts';
+import type { PodcastPlaybackOrder } from './podcast-track';
 import {
   adjacentPodcastEpisode,
   nextPodcastPreview,
@@ -73,11 +95,45 @@ import {
   queueConflictVersion,
   resolveQueuedTracks,
   saveShowPlaybackPreference,
+  type RemoteQueue,
   type RemoteQueueItem,
 } from './podcast-remote';
 
+let nextQueueEntryId = 0;
+
+function createQueueEntries(tracks: Track[]) {
+  return tracks.map((track) => ({ id: ++nextQueueEntryId, track }));
+}
+
+export type PodcastStartIntent =
+  'user_select' | 'device_handoff' | 'active_resume' | 'auto_advance';
+
+export type AutoAdvanceResolution =
+  | { valid: true; entries: { id: number; track: Track }[]; index: number }
+  | {
+      valid: false;
+      hasNext: boolean;
+      retry: () => Promise<boolean>;
+      isOwned?: () => boolean;
+      markCompensated?: () => void;
+    };
+
+export interface StartOptions {
+  intent?: PodcastStartIntent;
+  fallbackSeconds?: number;
+  podcastLine?: 'show' | 'queue';
+  queueEntries?: { id: number; track: Track }[];
+  skipCompleted?: boolean;
+  onAutoAdvanceCompleted?: () => Promise<boolean>;
+  resolveAutoAdvance?: () => AutoAdvanceResolution;
+  requireLiveQueueEntry?: boolean;
+  onStartIntent?: (intent: number) => void;
+  onDispatchClaimed?: (dispatchEpoch: number) => void;
+}
+
 export function usePlayer(userId: string) {
   const [saved] = useState(() => readPlayback(userId));
+  const [activeBookId, setActiveBookId] = useState(saved?.bookId ?? null);
   const [heart, setHeart] = useState<HeartBatch | null>(saved?.heart ?? null);
   const heartRequest = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -104,17 +160,50 @@ export function usePlayer(userId: string) {
   const audio = useRef<HTMLAudioElement>(null);
   const visualPhase = useRef(0);
   const tracker = useRef(new ListeningTracker(userId));
-  const [queue, setQueue] = useState<Track[]>(saved?.tracks || []);
-  const [index, setIndex] = useState(saved?.index ?? -1);
-  const accessQueue = useRef({ queue, index });
-  accessQueue.current = { queue, index };
+  const [queueEntries, setQueueEntriesState] = useState(() =>
+    createQueueEntries(saved?.tracks ?? []),
+  );
+  const queue = useMemo(() => queueEntries.map((entry) => entry.track), [queueEntries]);
+  const [index, setIndexState] = useState(saved?.index ?? -1);
+  const accessQueue = useRef({ queue, index, queueEntries });
+  accessQueue.current = { queue, index, queueEntries };
+  const setQueueEntries = (
+    next: typeof queueEntries | ((items: typeof queueEntries) => typeof queueEntries),
+  ) => {
+    const resolved = typeof next === 'function' ? next(accessQueue.current.queueEntries) : next;
+    accessQueue.current = {
+      ...accessQueue.current,
+      queueEntries: resolved,
+      queue: resolved.map((entry) => entry.track),
+    };
+    setQueueEntriesState(resolved);
+  };
+  const setIndex = (next: number) => {
+    accessQueue.current = { ...accessQueue.current, index: next };
+    setIndexState(next);
+  };
+  const replaceQueue = (tracks: Track[]) => setQueueEntries(createQueueEntries(tracks));
+  const refreshTrack = (track: Track) => {
+    setQueueEntries((items) =>
+      items.map((item) => (item.track.id === track.id ? { ...item, track } : item)),
+    );
+  };
   const accessValidated = useRef(false);
   const [playing, setPlaying] = useState(false);
   // The catalog renders independently of the media clock. Only the transport,
   // artwork and timed lyrics subscribe to progress.
   const [position] = useState(() => playbackPosition(saved?.position || 0));
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(saved?.volume ?? 0.8);
+  const [volume, setVolumeState] = useState(saved?.volume ?? 0.8);
+  const volumeRef = useRef(volume);
+  const beforeMute = useRef(volume || 0.8);
+  function setVolume(value: number) {
+    if (!Number.isFinite(value)) return;
+    const clamped = Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+    if (clamped > 0) beforeMute.current = clamped;
+    volumeRef.current = clamped;
+    setVolumeState(clamped);
+  }
   const [podcastPlaybackRate, setPlaybackRateState] = useState<PlaybackRate>(
     normalizePlaybackRate(saved?.playbackRate),
   );
@@ -125,19 +214,19 @@ export function usePlayer(userId: string) {
       void api<MusicLibrary[]>('/libraries')
         .then(async (libraries) => {
           if (libraryUser() !== userId) return;
-          const { queue, index } = accessQueue.current;
+          const { queue, index, queueEntries } = accessQueue.current;
           const allowed = new Set(libraries.map((library) => library.id));
           const permitted = (track: Track) =>
             !!track.podcast_id || (!!track.library_id && allowed.has(track.library_id));
-          const filtered = queue.filter(permitted);
-          const active = queue[index];
+          const filtered = queueEntries.filter((item) => permitted(item.track));
+          const active = queueEntries[index];
           if (filtered.length !== queue.length) {
-            if (active && !permitted(active)) {
+            if (active && !permitted(active.track)) {
               audio.current?.pause();
               setPlaying(false);
             }
-            setQueue(filtered);
-            setIndex(active && permitted(active) ? filtered.indexOf(active) : -1);
+            setQueueEntries(filtered);
+            setIndex(active ? filtered.indexOf(active) : -1);
           }
           if (activeOfflineUserId() !== userId) return;
           const records = await offlineTracks();
@@ -156,9 +245,65 @@ export function usePlayer(userId: string) {
     return () => window.removeEventListener('wildstring:library-access-changed', recheck);
   }, [queue, index]);
   const podcastProgress = useRef<PodcastProgressStore | null>(null);
+  const castingEpisode = useRef(false);
+  const localAudioOwned = useRef(false);
+  const castOutput = useRef<{
+    playEpisode: (
+      entries: typeof queueEntries,
+      index: number,
+      seconds: number,
+      commit: (
+        dispatchEpoch: number,
+        override?: { entries: typeof queueEntries; index: number },
+      ) => string | undefined,
+      isCurrent?: () => boolean,
+      canCommit?: (dispatchEpoch: number) => boolean,
+      reconcileAutoAdvance?: () => AutoAdvanceResolution,
+      onDispatchClaimed?: (dispatchEpoch: number) => void,
+    ) => Promise<boolean>;
+    pause: () => void;
+    takeOver: (session: string) => void;
+    reconcilePendingPlayback: () => Promise<void>;
+  } | null>(null);
   const podcastTrack = useRef<Track | null>(null);
   const podcastIntent = useRef(0);
+  const deviceDispatchEpoch = useRef(0);
+  const settledDispatchEpoch = useRef(0);
+  const inFlightDispatches = useRef<Set<number>>(new Set());
+  const activePreparations = useRef<Set<number>>(new Set());
+  function claimDeviceDispatch() {
+    const epoch = ++deviceDispatchEpoch.current;
+    settledDispatchEpoch.current = epoch;
+    inFlightDispatches.current.clear();
+    return epoch;
+  }
+  function claimPendingDeviceDispatch() {
+    const epoch = ++deviceDispatchEpoch.current;
+    inFlightDispatches.current.add(epoch);
+    return epoch;
+  }
+  function settleDeviceDispatch(epoch: number) {
+    inFlightDispatches.current.delete(epoch);
+    settledDispatchEpoch.current = Math.max(settledDispatchEpoch.current, epoch);
+  }
+  function abandonDeviceDispatch(epoch: number) {
+    inFlightDispatches.current.delete(epoch);
+  }
+  function isDeviceDispatchAuthoritative(epoch: number) {
+    if (settledDispatchEpoch.current > epoch) return false;
+    for (const inFlight of inFlightDispatches.current) {
+      if (inFlight > epoch) return false;
+    }
+    return true;
+  }
+  function hasNewerSettledDispatch(epoch: number) {
+    return settledDispatchEpoch.current > epoch;
+  }
+  function hasActivePreparation() {
+    return activePreparations.current.size > 0;
+  }
   const podcastRead = useRef<AbortController | null>(null);
+  const podcastStartRead = useRef<AbortController | null>(null);
   const resumeSeek = useRef<number | null>(null);
   const permissionBlocked = useRef(false);
   const podcastLine = useRef<'show' | 'queue'>('show');
@@ -167,6 +312,16 @@ export function usePlayer(userId: string) {
   );
   const [podcastProgressMessage, setPodcastProgressMessage] = useState('');
   const answerProgress = useRef<(answer: 'remote' | 'local' | null) => void>(() => {});
+  function cancelPodcastIntent() {
+    const next = ++podcastIntent.current;
+    playAfterSeek.current = false;
+    podcastRead.current?.abort();
+    podcastRead.current = null;
+    podcastStartRead.current?.abort();
+    podcastStartRead.current = null;
+    answerProgress.current(null);
+    return next;
+  }
   function askPodcastProgress(prompt: PodcastProgressPrompt) {
     answerProgress.current(null);
     setPodcastProgressPrompt(prompt);
@@ -179,6 +334,7 @@ export function usePlayer(userId: string) {
     });
   }
   function checkpointPodcast(event: PodcastProgressEvent, force = false) {
+    if (castOutput.current || !localAudioOwned.current) return;
     const element = audio.current;
     const id = episodeId(podcastTrack.current?.id);
     if (
@@ -193,11 +349,16 @@ export function usePlayer(userId: string) {
     podcastProgress.current?.checkpoint(id, element.currentTime, element.duration, event, force);
   }
   useEffect(() => {
-    const store = new PodcastProgressStore(userId, (id, problem) => {
-      if (episodeId(podcastTrack.current?.id) === id) {
-        setPodcastProgressMessage(problem || '');
-      }
-    });
+    const store = new PodcastProgressStore(
+      userId,
+      (id, problem) => {
+        if (episodeId(podcastTrack.current?.id) === id) {
+          setPodcastProgressMessage(problem || '');
+        }
+      },
+      () =>
+        playbackSyncMode(userId) === 'off' || castOutput.current ? 'off' : podcastLine.current,
+    );
     podcastProgress.current = store;
     const background = () =>
       checkpointPodcast(
@@ -234,8 +395,8 @@ export function usePlayer(userId: string) {
     return () => {
       background();
       store.dispose();
-      podcastIntent.current++;
-      answerProgress.current(null);
+      cancelPodcastIntent();
+      claimDeviceDispatch();
       clearInterval(timer);
       window.removeEventListener('pagehide', background);
       window.removeEventListener('online', online);
@@ -254,9 +415,12 @@ export function usePlayer(userId: string) {
   const desiredPlay = useRef(false);
   const sourceRequest = useRef<AbortController | null>(null);
   const pendingSeek = useRef<number | null>(null);
+  const pendingSeekFromLoad = useRef(false);
+  const playAfterSeek = useRef(false);
+  const suppressSeekCheckpoint = useRef(false);
   const current = queue[index];
   const playbackRate = current?.podcast_id ? podcastPlaybackRate : 1;
-  const [podcastDetail, setPodcastDetail] = useState<PodcastDetail | null>(null);
+  const [podcastDetail, setPodcastDetail] = useState<PodcastPlaybackOrder | null>(null);
   const [podcastPreference, setPodcastPreference] =
     useState<PodcastPreference>(defaultPodcastPreference);
   const [podcastQueueStatus, setPodcastQueueStatus] = useState<'loading' | 'ready' | 'error'>(
@@ -292,7 +456,9 @@ export function usePlayer(userId: string) {
     if (pendingPreference) preferenceShowRef.current = show;
     setPodcastQueueStatus('loading');
     const controller = new AbortController();
-    void api<PodcastDetail>(`/podcasts/${encodeURIComponent(show)}`, { signal: controller.signal })
+    void api<PodcastPlaybackOrder>(`/podcasts/${encodeURIComponent(show)}/playback`, {
+      signal: controller.signal,
+    })
       .then((detail) => {
         if (controller.signal.aborted) return;
         setPodcastDetail(detail);
@@ -316,32 +482,38 @@ export function usePlayer(userId: string) {
         });
     }
     return () => controller.abort();
-  }, [current?.id, current?.podcast_id, userId]);
+  }, [current?.podcast_id, userId]);
   useEffect(() => {
     const updated = (event: Event) => {
-      const progress = (
-        event as CustomEvent<{ episode_id: string; position_seconds: number; completed: boolean }>
-      ).detail;
-      if (!progress) return;
-      setPodcastDetail((detail) =>
-        detail
-          ? {
-              ...detail,
-              episodes: detail.episodes.map((episode) =>
-                episode.id === progress.episode_id
-                  ? {
-                      ...episode,
-                      position_seconds: progress.position_seconds,
-                      completed: progress.completed,
-                    }
-                  : episode,
-              ),
-            }
-          : detail,
+      type Position = { episode_id: string; position_seconds: number; completed: boolean };
+      const detail = (event as CustomEvent<Position | Position[]>).detail;
+      if (!detail) return;
+      const byId = new Map(
+        (Array.isArray(detail) ? detail : [detail]).map((p) => [p.episode_id, p]),
+      );
+      setPodcastDetail(
+        (current) =>
+          current && {
+            ...current,
+            episodes: current.episodes.map((episode) => {
+              const progress = byId.get(episode.id);
+              return progress
+                ? {
+                    ...episode,
+                    position_seconds: progress.position_seconds,
+                    completed: progress.completed,
+                  }
+                : episode;
+            }),
+          },
       );
     };
     window.addEventListener('wildstring:podcast-progress-updated', updated);
-    return () => window.removeEventListener('wildstring:podcast-progress-updated', updated);
+    window.addEventListener('wildstring:podcast-progress-batch', updated);
+    return () => {
+      window.removeEventListener('wildstring:podcast-progress-updated', updated);
+      window.removeEventListener('wildstring:podcast-progress-batch', updated);
+    };
   }, []);
   const podcastPreview = useMemo(() => {
     if (!current?.podcast_id || podcastDetail?.podcast.id !== current.podcast_id) return [];
@@ -364,52 +536,66 @@ export function usePlayer(userId: string) {
 
   const saveRef = useRef(() => {});
   saveRef.current = () => {
-    const music = queue.filter((track) => !track.podcast_id);
-    const tracks = current?.podcast_id ? [current] : music;
-    if (tracks.length)
+    const settings = { quality, volume, playbackRate: podcastPlaybackRate, mode };
+    if (activeBookId) {
+      // Store one active source only. Book position belongs to the server's chapter checkpoint.
       savePlayback(userId, {
+        ...settings,
+        bookId: activeBookId,
+        tracks: [],
+        index: -1,
+        position: 0,
+      });
+      return;
+    }
+    const tracks = current?.podcast_id ? [current] : queue.filter((track) => !track.podcast_id);
+    if (tracks.length || saved?.bookId)
+      savePlayback(userId, {
+        ...settings,
         heart: current?.podcast_id ? null : heart,
         tracks,
-        index: current?.podcast_id
-          ? 0
-          : Math.max(
-              0,
-              tracks.findIndex((track) => track.id === current?.id),
-            ),
+        index: Math.max(
+          0,
+          tracks.findIndex((track) => track.id === current?.id),
+        ),
         position: audio.current?.currentTime
           ? offset.current + audio.current.currentTime
           : position.read(),
-        quality,
-        volume,
-        playbackRate: podcastPlaybackRate,
-        mode,
       });
   };
   useEffect(() => {
     saveRef.current();
-  }, [queue, index, quality, volume, podcastPlaybackRate, mode, playing, heart]);
+  }, [queue, index, quality, volume, podcastPlaybackRate, mode, playing, heart, activeBookId]);
   useEffect(() => {
     const save = () => saveRef.current();
     window.addEventListener('pagehide', save);
-    const timer = setInterval(save, 5000);
+    const timer = playing ? setInterval(save, 5000) : undefined;
     return () => {
       clearInterval(timer);
       window.removeEventListener('pagehide', save);
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     };
-  }, []);
+  }, [playing]);
+  useEffect(
+    () => () => {
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    },
+    [],
+  );
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
     const state = saved;
-    if (!state) return;
+    if (!state || state.bookId) return;
     const controller = new AbortController();
     const restore = async () => {
-      const track = state.tracks[state.index];
+      let track = state.tracks[state.index];
       // A saved queue restores paused, with a fresh authorization check while online.
       if (navigator.onLine && !usingOfflineAccess() && !track.id.startsWith('podcast_ep_'))
-        await api<Track>(`/tracks/${encodeURIComponent(track.id)}`, { signal: controller.signal });
+        track = await api<Track>(`/tracks/${encodeURIComponent(track.id)}`, {
+          signal: controller.signal,
+        });
       if (!controller.signal.aborted) {
+        if (track !== state.tracks[state.index]) refreshTrack(track);
         podcastTrack.current = track;
         tracker.current.start(track, audio.current!);
         await loadSource(track, state.position, false);
@@ -431,8 +617,8 @@ export function usePlayer(userId: string) {
         Math.ceil((sleep - previous) / 60000) === Math.ceil((sleep - now) / 60000) ? previous : now,
       );
       if (now >= sleep) {
-        desiredPlay.current = false;
-        audio.current?.pause();
+        pauseUser();
+        castOutput.current?.pause();
         setSleep(null);
       }
     };
@@ -464,7 +650,8 @@ export function usePlayer(userId: string) {
     const flush = () => {
       if (element) {
         currentTracker.sample(element);
-        currentTracker.report();
+        if (element.paused) void currentTracker.flush();
+        else currentTracker.report();
       }
     };
     const timer = setInterval(flush, 5000);
@@ -483,10 +670,6 @@ export function usePlayer(userId: string) {
       element?.removeAttribute('src');
       element?.load();
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = 'none';
-      }
     };
   }, []);
 
@@ -506,6 +689,13 @@ export function usePlayer(userId: string) {
     }
     const element = audio.current;
     if (!element) return;
+    // Starting play() during a podcast seek can briefly play the old buffer in WebKit.
+    if (podcastTrack.current?.podcast_id && (pendingSeek.current !== null || element.seeking)) {
+      playAfterSeek.current = true;
+      setBuffering(true);
+      return;
+    }
+    playAfterSeek.current = false;
     if (element.ended && queue[index]) {
       start(queue, index);
       return;
@@ -541,7 +731,10 @@ export function usePlayer(userId: string) {
     sourceRequest.current = controller;
     tracker.current.beforeSeek(element);
     desiredPlay.current = autoplay;
+    playAfterSeek.current = false;
     loading.current = true;
+    pendingSeekFromLoad.current = false;
+    suppressSeekCheckpoint.current = false;
     element.pause();
     setError('');
     setPlaying(false);
@@ -581,6 +774,7 @@ export function usePlayer(userId: string) {
         return;
       }
       pendingSeek.current = next?.mode !== 'transcode' && seconds > 0 ? seconds : null;
+      pendingSeekFromLoad.current = pendingSeek.current !== null;
       const rate = track.podcast_id ? playbackRateRef.current : 1;
       element.defaultPlaybackRate = rate;
       element.src = url;
@@ -609,10 +803,12 @@ export function usePlayer(userId: string) {
     automatic = false,
     restartPodcast = false,
     batch: HeartBatch | null = tracks === queue ? heart : null,
-  ) {
+    options?: StartOptions,
+  ): Promise<boolean> | undefined {
     const element = audio.current;
     const track = tracks[target];
     if (!element || !track) return;
+    let entries = options?.queueEntries ?? (tracks === queue ? queueEntries : undefined);
     const unavailable = trackUnavailableReason(track);
     if (unavailable) {
       setError(
@@ -629,100 +825,393 @@ export function usePlayer(userId: string) {
       !tracks.some((item) => item.podcast_id)
     ) {
       tracks = tracks.slice(target, target + MUSIC_QUEUE_LIMIT);
+      entries = entries?.slice(target, target + MUSIC_QUEUE_LIMIT);
       target = 0;
       batch = { library: selectedLibrary(), recommended: false };
     }
     if (tracks.some((item) => trackUnavailableReason(item))) {
       target = tracks.slice(0, target).filter((item) => !trackUnavailableReason(item)).length;
       tracks = tracks.filter((item) => !trackUnavailableReason(item));
+      entries = entries?.filter((item) => !trackUnavailableReason(item.track));
     }
     if (tracks.length > COLLECTION_LIMIT) {
       setError(i18n.t('playerPage.queueLimitMessage', { limit: COLLECTION_LIMIT }));
       return;
     }
-    podcastRead.current?.abort();
-    podcastRead.current = null;
     resumeSeek.current = null;
     permissionBlocked.current = false;
     heartRequest.current?.abort();
-    const intent = ++podcastIntent.current;
-    answerProgress.current(null);
-    const begin = (position: number) => {
-      podcastTrack.current = track;
-      tracker.current.start(track, element);
+    const intent = cancelPodcastIntent();
+    options?.onStartIntent?.(intent);
+    const nextEntries = entries ?? createQueueEntries(tracks);
+    const applyQueueState = (
+      casting: boolean,
+      commitEntries = nextEntries,
+      commitTarget = target,
+    ) => {
+      const commitTrack = commitEntries[commitTarget]?.track ?? track;
+      castingEpisode.current = casting;
+      if (casting) localAudioOwned.current = false;
+      podcastTrack.current = commitTrack;
+      if (options?.podcastLine) podcastLine.current = options.podcastLine;
+      if (!casting) tracker.current.start(commitTrack, element);
       if (!automatic && tracks !== queue) dismissedEpisodes.current.clear();
-      setHeart(track.podcast_id ? null : batch);
+      setHeart(commitTrack.podcast_id ? null : batch);
       if (batch && tracks !== queue) setMode('sequential');
-      setQueue(tracks);
-      setIndex(target);
-      void loadSource(track, position, autoplay);
+      setQueueEntries(commitEntries);
+      setIndex(commitTarget);
     };
     const id = episodeId(track.id);
-    if (!id || (!autoplay && seconds === undefined)) {
-      checkpointPodcast(audio.current?.ended ? 'ended' : 'stop', true);
-      podcastProgress.current?.leave();
-      begin(seconds ?? 0);
+    if (!id || !autoplay) {
+      if (!castOutput.current) claimDeviceDispatch();
+      const preserveActivePodcast = !!id && !!podcastProgress.current?.isActive(id);
+      if (!preserveActivePodcast) {
+        checkpointPodcast(audio.current?.ended ? 'ended' : 'stop', true);
+        podcastProgress.current?.leave();
+        setPodcastProgressMessage('');
+      }
+      if (!autoplay) localAudioOwned.current = false;
+      applyQueueState(false);
+      void loadSource(track, seconds ?? 0, autoplay);
       return;
     }
-    void (async () => {
+    const startIntent: PodcastStartIntent =
+      options?.intent ?? (automatic ? 'auto_advance' : 'user_select');
+    const targetEntry = nextEntries[target];
+    let claimedDispatch = deviceDispatchEpoch.current;
+    let liveCompensated = false;
+    const liveResolver =
+      options?.resolveAutoAdvance ??
+      ((options?.requireLiveQueueEntry ||
+        (tracks === queue && !automatic && startIntent === 'user_select')) &&
+      targetEntry
+        ? createLiveQueueTargetResolver(targetEntry, undefined, {
+            isOwned: () =>
+              !liveCompensated &&
+              podcastIntent.current === intent &&
+              isDeviceDispatchAuthoritative(claimedDispatch),
+            markCompensated: () => {
+              liveCompensated = true;
+            },
+          })
+        : undefined);
+    return (async (): Promise<boolean> => {
       const store = podcastProgress.current;
-      if (!store || !id) return;
-      if (!audio.current?.paused || audio.current?.ended) {
-        checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
-      }
-      element.pause();
-      const { remote, local, online } = await store.inspect(id);
-      if (intent !== podcastIntent.current) return;
-      let position =
-        seconds ??
-        (!online ||
-        remote.version === 0 ||
-        (local?.session_id === remote.session_id && local.sequence >= remote.sequence)
-          ? (local?.position_seconds ?? remote.position_seconds)
-          : remote.position_seconds);
-      let sessionIntent: 'resume' | 'restart' = 'resume';
-      const mode = episodeResumeMode(userId);
-      if (
-        restartPodcast ||
-        (seconds === undefined && remote.completed && !automatic) ||
-        (seconds === undefined && mode === 'restart' && !automatic)
-      ) {
-        position = 0;
-        sessionIntent = 'restart';
-      } else if (seconds === undefined && position > 0 && mode === 'ask' && !automatic) {
-        const choice = await askPodcastProgress({
-          title: track.title,
-          remote: position,
-          local: 0,
-          conflict: false,
-        });
-        if (choice === null || intent !== podcastIntent.current) return;
-        if (choice === 'local') {
+      if (!store || !id) return false;
+      const startOutput = castOutput.current;
+      const isCast = !!startOutput;
+      if (isCast) activePreparations.current.add(intent);
+      let dispatched = false;
+      const releasePreparation = () => {
+        activePreparations.current.delete(intent);
+      };
+      let controller: AbortController | null = null;
+      const prepareDispatch = deviceDispatchEpoch.current;
+      const isCurrent = () =>
+        intent === podcastIntent.current &&
+        prepareDispatch === deviceDispatchEpoch.current &&
+        castOutput.current === startOutput;
+      const canCommit = (dispatchEpoch: number) =>
+        castOutput.current === startOutput &&
+        (startOutput
+          ? isDeviceDispatchAuthoritative(dispatchEpoch)
+          : dispatchEpoch === deviceDispatchEpoch.current);
+      try {
+        if (!isCast && (!audio.current?.paused || audio.current?.ended)) {
+          checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
+        }
+        if (!isCast) element.pause();
+        controller = new AbortController();
+        podcastStartRead.current = controller;
+        // Cancelling or failing a cast selection must leave the previous speaker session intact.
+        const { remote, local, online } = await store.inspect(
+          id,
+          isCast || startIntent === 'device_handoff' || startIntent === 'active_resume',
+          controller.signal,
+        );
+        if (!isCurrent()) return false;
+        let activeEntries = nextEntries;
+        let activeTarget = target;
+        if (liveResolver) {
+          const live = liveResolver();
+          if (!live.valid) {
+            releasePreparation();
+            return await live.retry();
+          }
+          activeEntries = live.entries;
+          activeTarget = live.index;
+        }
+        const sameSession = !!local && remote.session_id === local.session_id;
+        const completed =
+          remote.completed ||
+          (local?.event === 'ended' && (!online || remote.version === 0 || sameSession));
+        if (startIntent === 'active_resume' && seconds === undefined && completed) {
+          desiredPlay.current = false;
+          if (!isCast) store.leave();
+          setPodcastProgressMessage(i18n.t('podcastProgress.completedElsewhere'));
+          return false;
+        }
+        if (
+          startIntent === 'auto_advance' &&
+          seconds === undefined &&
+          (options?.skipCompleted ?? true) &&
+          completed
+        ) {
+          if (online && remote.completed) {
+            window.dispatchEvent(
+              new CustomEvent('wildstring:podcast-progress-updated', { detail: remote }),
+            );
+          }
+          if (options?.onAutoAdvanceCompleted) {
+            releasePreparation();
+            return await options.onAutoAdvanceCompleted();
+          }
+          if (target + 1 < tracks.length) {
+            releasePreparation();
+            return !!(await start(tracks, target + 1, undefined, true, true, false, null, {
+              ...options,
+              intent: 'auto_advance',
+              queueEntries: nextEntries,
+            }));
+          }
+          desiredPlay.current = false;
+          if (!isCast) store.leave();
+          return false;
+        }
+        const fallbackSeconds =
+          startIntent === 'device_handoff' || startIntent === 'active_resume'
+            ? (options?.fallbackSeconds ??
+              (!isCast &&
+              current?.id === track.id &&
+              element.readyState >= 1 &&
+              localAudioOwned.current
+                ? element.currentTime
+                : local?.position_seconds))
+            : local?.position_seconds;
+        let position =
+          seconds ??
+          (!online ||
+          remote.version === 0 ||
+          (sameSession && (store.isActive(id) || local.sequence >= remote.sequence))
+            ? (fallbackSeconds ?? remote.position_seconds)
+            : remote.position_seconds);
+        let sessionIntent: 'resume' | 'restart' = 'resume';
+        const mode = episodeResumeMode(userId);
+        const selecting = startIntent === 'user_select' && seconds === undefined;
+        if (restartPodcast || (selecting && (remote.completed || mode === 'restart'))) {
           position = 0;
           sessionIntent = 'restart';
+        } else if (selecting && position > 0 && mode === 'ask') {
+          const choice = await askPodcastProgress({
+            title: track.title,
+            remote: position,
+            local: 0,
+            conflict: false,
+          });
+          if (choice === null || !isCurrent()) return false;
+          if (choice === 'local') {
+            position = 0;
+            sessionIntent = 'restart';
+          }
+        }
+        const reuse =
+          (startIntent === 'device_handoff' || startIntent === 'active_resume') &&
+          (sameSession || !online);
+        if (!isCurrent()) return false;
+        if (liveResolver) {
+          const live = liveResolver();
+          if (!live.valid) {
+            releasePreparation();
+            return await live.retry();
+          }
+          activeEntries = live.entries;
+          activeTarget = live.index;
+        }
+        const output = castOutput.current;
+        if (output) {
+          return await output.playEpisode(
+            activeEntries,
+            activeTarget,
+            position,
+            (dispatchEpoch, override) => {
+              if (!canCommit(dispatchEpoch)) return undefined;
+              setError('');
+              setPodcastProgressMessage('');
+              const session = store.begin(
+                id,
+                remote,
+                position,
+                remote.duration_seconds || track.duration_ms / 1000,
+                sessionIntent,
+                online,
+                reuse,
+              );
+              if (!session) return undefined;
+              applyQueueState(
+                true,
+                override?.entries ?? activeEntries,
+                override?.index ?? activeTarget,
+              );
+              if (store.conflicted(id)) {
+                setPodcastProgressMessage(i18n.t('podcastProgress.conflictNotice'));
+              }
+              return session;
+            },
+            isCurrent,
+            canCommit,
+            liveResolver,
+            (dispatchEpoch) => {
+              dispatched = true;
+              claimedDispatch = dispatchEpoch;
+              releasePreparation();
+              options?.onDispatchClaimed?.(dispatchEpoch);
+            },
+          );
+        }
+        if (!isCurrent()) return false;
+        setError('');
+        setPodcastProgressMessage('');
+        const dispatchEpoch = claimDeviceDispatch();
+        dispatched = true;
+        claimedDispatch = dispatchEpoch;
+        releasePreparation();
+        options?.onDispatchClaimed?.(dispatchEpoch);
+        const session = store.begin(
+          id,
+          remote,
+          position,
+          remote.duration_seconds || track.duration_ms / 1000,
+          sessionIntent,
+          online,
+          reuse,
+        );
+        if (session) {
+          applyQueueState(false, activeEntries, activeTarget);
+          void loadSource(track, position, autoplay);
+        }
+        if (store.conflicted(id))
+          setPodcastProgressMessage(i18n.t('podcastProgress.conflictNotice'));
+        return !!session;
+      } catch (reason: unknown) {
+        if (
+          intent === podcastIntent.current &&
+          !(reason instanceof DOMException && reason.name === 'AbortError')
+        )
+          setError(i18n.t('playerPage.cannotReadPodcastProgress'));
+        return false;
+      } finally {
+        if (controller && podcastStartRead.current === controller) podcastStartRead.current = null;
+        releasePreparation();
+        if (
+          isCast &&
+          !dispatched &&
+          intent === podcastIntent.current &&
+          castOutput.current === startOutput
+        ) {
+          await startOutput.reconcilePendingPlayback();
         }
       }
-      setPodcastProgressMessage('');
-      await store.begin(id, remote, position, track.duration_ms / 1000, sessionIntent, online);
-      if (intent !== podcastIntent.current) return;
-      begin(position);
-      if (store.conflicted(id)) setPodcastProgressMessage(i18n.t('podcastProgress.conflictNotice'));
-    })().catch(() => {
-      if (intent === podcastIntent.current)
-        setError(i18n.t('playerPage.cannotReadPodcastProgress'));
-    });
+    })();
   }
 
   function pauseUser() {
     heartRequest.current?.abort();
     desiredPlay.current = false;
-    podcastIntent.current++;
-    podcastRead.current?.abort();
-    podcastRead.current = null;
-    answerProgress.current(null);
+    cancelPodcastIntent();
     audio.current?.pause();
     checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
     setBuffering(false);
+  }
+
+  async function prepareResume(
+    store: PodcastProgressStore,
+    track: Track,
+    id: string,
+    intent: number,
+    signal: AbortSignal,
+    explicit: number | null,
+    fallback: () => number,
+  ) {
+    const startOutput = castOutput.current;
+    const prepareDispatch = deviceDispatchEpoch.current;
+    const { remote, local, online } = await store.inspect(id, true, signal);
+    if (
+      intent !== podcastIntent.current ||
+      prepareDispatch !== deviceDispatchEpoch.current ||
+      castOutput.current !== startOutput
+    )
+      return;
+    const same = !!local && remote.session_id === local.session_id;
+    if (
+      explicit === null &&
+      (remote.completed || (local?.event === 'ended' && (!online || remote.version === 0 || same)))
+    ) {
+      desiredPlay.current = false;
+      if (!castOutput.current) store.leave();
+      setPodcastProgressMessage(i18n.t('podcastProgress.completedElsewhere'));
+      return;
+    }
+    const target =
+      explicit ??
+      (!online ||
+      remote.version === 0 ||
+      (same && (store.isActive(id) || local.sequence >= remote.sequence))
+        ? fallback()
+        : remote.position_seconds);
+    const isCurrent = () =>
+      intent === podcastIntent.current &&
+      prepareDispatch === deviceDispatchEpoch.current &&
+      castOutput.current === startOutput;
+    const canCommit = (dispatchEpoch?: number) =>
+      startOutput
+        ? dispatchEpoch !== undefined &&
+          isDeviceDispatchAuthoritative(dispatchEpoch) &&
+          castOutput.current === startOutput
+        : intent === podcastIntent.current &&
+          prepareDispatch === deviceDispatchEpoch.current &&
+          castOutput.current === startOutput;
+    return {
+      target,
+      isCurrent,
+      canCommit,
+      commit: (dispatchEpoch?: number) => {
+        if (!canCommit(dispatchEpoch)) return undefined;
+        setPodcastProgressMessage('');
+        if (!castOutput.current) claimDeviceDispatch();
+        const session = store.begin(
+          id,
+          remote,
+          target,
+          remote.duration_seconds || track.duration_ms / 1000,
+          'resume',
+          online,
+          same || !online,
+        );
+        if (!session) return undefined;
+        if (castOutput.current) {
+          castingEpisode.current = true;
+          localAudioOwned.current = false;
+          podcastTrack.current = track;
+          const { queue: liveTracks, index: liveIndex } = accessQueue.current;
+          if (!liveTracks.length) {
+            setQueueEntries(createQueueEntries([track]));
+            setIndex(0);
+          } else if (liveTracks[liveIndex]?.id !== track.id) {
+            const found = liveTracks.findIndex((item) => item.id === track.id);
+            if (found >= 0) {
+              setIndex(found);
+            } else if (liveTracks[liveIndex]?.podcast_id) {
+              setQueueEntries(createQueueEntries([track]));
+              setIndex(0);
+            }
+          }
+        }
+        if (store.conflicted(id)) {
+          setPodcastProgressMessage(i18n.t('podcastProgress.conflictNotice'));
+        }
+        return session;
+      },
+    };
   }
 
   function resume() {
@@ -735,7 +1224,11 @@ export function usePlayer(userId: string) {
       playLocal();
       return;
     }
-    if (desiredPlay.current && (podcastRead.current || loading.current || !element.paused)) return;
+    if (
+      desiredPlay.current &&
+      (podcastRead.current || playAfterSeek.current || loading.current || !element.paused)
+    )
+      return;
     if (permissionBlocked.current && store.waitingForPermission(id)) {
       playLocal();
       return;
@@ -748,44 +1241,25 @@ export function usePlayer(userId: string) {
     setBuffering(true);
     setError('');
     void (async () => {
-      const { remote, local, online } = await store.inspect(id, true, controller.signal);
-      if (intent !== podcastIntent.current) return;
-      const explicit = resumeSeek.current;
-      const same = !!local && remote.session_id === local.session_id;
-      if (
-        explicit === null &&
-        (remote.completed ||
-          (local?.event === 'ended' && (!online || remote.version === 0 || same)))
-      ) {
-        desiredPlay.current = false;
-        store.leave();
-        setPodcastProgressMessage(i18n.t('podcastProgress.completedElsewhere'));
-        return;
-      }
-      const fallback =
-        pendingSeek.current ??
-        (store.isActive(id) && element.readyState >= 1
-          ? offset.current + element.currentTime
-          : (local?.position_seconds ?? position.read()));
-      const target =
-        explicit ??
-        (!online ||
-        remote.version === 0 ||
-        (same && (store.isActive(id) || local.sequence >= remote.sequence))
-          ? fallback
-          : remote.position_seconds);
-      await store.begin(
+      const prepared = await prepareResume(
+        store,
+        current,
         id,
-        remote,
-        target,
-        current.duration_ms / 1000,
-        'resume',
-        online,
-        same || !online,
+        intent,
+        controller.signal,
+        resumeSeek.current,
+        () =>
+          pendingSeek.current ??
+          (localAudioOwned.current && store.isActive(id) && element.readyState >= 1
+            ? offset.current + element.currentTime
+            : (store.read(id)?.position_seconds ?? position.read())),
       );
-      if (intent !== podcastIntent.current) return;
+      if (!prepared || intent !== podcastIntent.current) return;
+      const session = prepared.commit();
+      if (!session) return;
+      const { target } = prepared;
+      const explicit = resumeSeek.current !== null;
       resumeSeek.current = null;
-      setPodcastProgressMessage('');
       podcastRead.current = null;
       if (
         loading.current ||
@@ -795,9 +1269,25 @@ export function usePlayer(userId: string) {
       ) {
         await loadSource(current, target, true);
       } else {
-        if (element.readyState >= 1) element.currentTime = target;
-        else pendingSeek.current = target;
-        position.set(target);
+        // Bookmarks truncate to whole seconds. Keep the local decoder's subsecond position.
+        if (element.readyState < 1) {
+          pendingSeek.current = target;
+          pendingSeekFromLoad.current = true;
+          position.set(target);
+        } else {
+          const here = element.currentTime;
+          const keep =
+            here === target ||
+            (!explicit &&
+              localAudioOwned.current &&
+              !element.ended &&
+              Math.floor(here) === Math.floor(target));
+          if (!keep) {
+            element.currentTime = target;
+            suppressSeekCheckpoint.current = element.seeking;
+          }
+          position.set(keep ? here : target);
+        }
         playLocal();
       }
     })()
@@ -809,7 +1299,8 @@ export function usePlayer(userId: string) {
       })
       .finally(() => {
         if (podcastRead.current === controller) podcastRead.current = null;
-        if (intent === podcastIntent.current && element.paused) setBuffering(false);
+        if (intent === podcastIntent.current && element.paused && !playAfterSeek.current)
+          setBuffering(false);
       });
   }
 
@@ -927,13 +1418,13 @@ export function usePlayer(userId: string) {
     const audible = audibleFromItems(items, tracks);
     const currentTrack = previous[at];
     if (currentTrack?.podcast_queue_origin === 'auto') {
-      setQueue([currentTrack, ...audible]);
+      replaceQueue([currentTrack, ...audible]);
       setIndex(0);
       return;
     }
     if (!currentTrack?.podcast_id) return;
     const found = audible.findIndex((track) => track.id === currentTrack.id);
-    setQueue(found >= 0 ? audible : [currentTrack, ...audible]);
+    replaceQueue(found >= 0 ? audible : [currentTrack, ...audible]);
     setIndex(found >= 0 ? found : 0);
   }
 
@@ -955,12 +1446,18 @@ export function usePlayer(userId: string) {
       const { queue: audible, index: at } = accessQueue.current;
       if (!audible[at]?.podcast_id && at >= 0) return;
       if (!saved.items.length) {
-        if (at < 0 || (audible[at]?.podcast_id && (!audio.current || audio.current.paused))) {
+        if (
+          !castOutput.current &&
+          (at < 0 || (audible[at]?.podcast_id && (!audio.current || audio.current.paused)))
+        ) {
           audio.current?.pause();
           audio.current?.removeAttribute('src');
           audio.current?.load();
-          setQueue([]);
+          replaceQueue([]);
           setIndex(-1);
+        } else if (at >= 0 && audible[at]?.podcast_id) {
+          replaceQueue([audible[at]]);
+          setIndex(0);
         }
         return;
       }
@@ -980,9 +1477,146 @@ export function usePlayer(userId: string) {
     return () => window.removeEventListener('wildstring:podcast-queue-updated', synced);
   }, []);
 
+  function isRemotePodcastEntryAlive(track: Track) {
+    const id = episodeId(track.id);
+    if (!id || track.podcast_queue_origin === 'auto' || !remoteQueue.current.loaded) return true;
+    return remoteQueue.current.items.some((item) => item.episode_id === id);
+  }
+
+  function findQueueEntryIndex(
+    list: { id: number; track: Track }[],
+    candidate: { id: number; track: Track },
+  ) {
+    const byId = list.findIndex((entry) => entry.id === candidate.id);
+    return byId >= 0 ? byId : list.findIndex((entry) => entry.track.id === candidate.track.id);
+  }
+
+  function createLiveQueueTargetResolver(
+    candidate: { id: number; track: Track },
+    exclude?: { entryId?: number; trackId?: string },
+    ownership?: { isOwned?: () => boolean; markCompensated?: () => void },
+  ): () => AutoAdvanceResolution {
+    const wasRemoteAlive = isRemotePodcastEntryAlive(candidate.track);
+    return (): AutoAdvanceResolution => {
+      const { queueEntries: latestEntries } = accessQueue.current;
+      const excludeStillById =
+        exclude?.entryId !== undefined &&
+        latestEntries.some((entry) => entry.id === exclude.entryId);
+      const candidateStillById = latestEntries.some((entry) => entry.id === candidate.id);
+      const isCandidate = (entry: { id: number; track: Track }) =>
+        candidateStillById ? entry.id === candidate.id : entry.track.id === candidate.track.id;
+      const filtered = latestEntries.filter((entry) => {
+        if (exclude) {
+          if (
+            excludeStillById ? entry.id === exclude.entryId : entry.track.id === exclude.trackId
+          ) {
+            return false;
+          }
+        }
+        if (isCandidate(entry) && !wasRemoteAlive) return true;
+        return isRemotePodcastEntryAlive(entry.track);
+      });
+      const resolvedIdx = filtered.findIndex(isCandidate);
+      if (resolvedIdx < 0) {
+        return {
+          valid: false,
+          hasNext: false,
+          retry: async () => false,
+          isOwned: ownership?.isOwned,
+          markCompensated: ownership?.markCompensated,
+        };
+      }
+      return {
+        valid: true,
+        entries: filtered,
+        index: resolvedIdx,
+      };
+    };
+  }
+
+  function runAutoAdvanceContinuation(
+    compute: (skipped: Set<string>) => {
+      entries: { id: number; track: Track }[];
+      eligibleAfter: { id: number; track: Track }[];
+    },
+    onEmpty: () => void,
+  ): Promise<boolean> {
+    const skipped = new Set<string>();
+    let chainIntent = podcastIntent.current;
+    let chainDispatch = deviceDispatchEpoch.current;
+    let compensated = false;
+    const isChainOwned = () =>
+      !compensated &&
+      podcastIntent.current === chainIntent &&
+      isDeviceDispatchAuthoritative(chainDispatch);
+    const recordChainIntent = (intent: number) => {
+      chainIntent = intent;
+    };
+    const recordChainDispatch = (dispatchEpoch: number) => {
+      chainDispatch = dispatchEpoch;
+    };
+    const markChainCompensated = () => {
+      compensated = true;
+    };
+    const advance = async (): Promise<boolean> => {
+      const { entries, eligibleAfter } = compute(skipped);
+      const candidate = eligibleAfter[0];
+      if (!candidate) {
+        desiredPlay.current = false;
+        onEmpty();
+        return false;
+      }
+      const candidateIdx = findQueueEntryIndex(entries, candidate);
+      const tracks = entries.map((entry) => entry.track);
+      if (!episodeId(candidate.track.id)) {
+        return !!(await start(tracks, candidateIdx, undefined, true, true, false, null, {
+          queueEntries: entries,
+        }));
+      }
+      return !!(await start(tracks, candidateIdx, undefined, true, true, false, null, {
+        intent: 'auto_advance',
+        queueEntries: entries,
+        onStartIntent: recordChainIntent,
+        onDispatchClaimed: recordChainDispatch,
+        onAutoAdvanceCompleted: async () => {
+          skipped.add(candidate.track.id);
+          return advance();
+        },
+        resolveAutoAdvance: (): AutoAdvanceResolution => {
+          const latest = compute(skipped);
+          const first = latest.eligibleAfter[0];
+          const candidateStillById = latest.entries.some((entry) => entry.id === candidate.id);
+          const isFirstCandidate =
+            !!first &&
+            (candidateStillById
+              ? first.id === candidate.id
+              : first.track.id === candidate.track.id);
+          if (!isFirstCandidate) {
+            return {
+              valid: false,
+              hasNext: latest.eligibleAfter.length > 0,
+              retry: () => advance(),
+              isOwned: isChainOwned,
+              markCompensated: markChainCompensated,
+            };
+          }
+          const resolvedIdx = findQueueEntryIndex(latest.entries, first);
+          return {
+            valid: true,
+            entries: latest.entries,
+            index: resolvedIdx < 0 ? 0 : resolvedIdx,
+          };
+        },
+      }));
+    };
+    return advance();
+  }
+
   function step(direction: number, automatic = false) {
-    if (!queue.length) return;
-    let target = index + direction;
+    const { queue: liveQueue, index: liveIndex, queueEntries: liveEntries } = accessQueue.current;
+    if (!liveQueue.length) return;
+    const liveCurrent = liveQueue[liveIndex];
+    let target = liveIndex + direction;
     if (!automatic) heartRequest.current?.abort();
     if (automatic && (sleep === 'track' || (typeof sleep === 'number' && sleep <= Date.now()))) {
       setSleep(null);
@@ -990,41 +1624,180 @@ export function usePlayer(userId: string) {
       audio.current?.pause();
       return;
     }
-    if (current?.podcast_id) {
-      const finished = episodeId(current.id);
+    if (liveCurrent?.podcast_id) {
+      const finished = episodeId(liveCurrent.id);
       const dropFinished = () => {
-        if (!finished || current.podcast_queue_origin === 'auto') return;
+        if (!finished) return;
+        if (castOutput.current ? !automatic : liveCurrent.podcast_queue_origin === 'auto') return;
         const items = remoteQueue.current.items.filter((item) => item.episode_id !== finished);
         if (items.length !== remoteQueue.current.items.length) void commitQueue(items);
       };
       if (podcastLine.current === 'queue') {
         if (direction < 0) {
-          if (index > 0) start(queue, index - 1, undefined, true, automatic);
+          if (liveIndex > 0) {
+            start(liveQueue, liveIndex - 1, undefined, true, automatic, false, null, {
+              queueEntries: liveEntries,
+              requireLiveQueueEntry: !automatic,
+            });
+          }
           return;
         }
-        const later = queue.slice(index + 1);
+        if (castOutput.current && !automatic) {
+          if (liveIndex + 1 < liveQueue.length) {
+            start(liveQueue, liveIndex + 1, undefined, true, false, false, null, {
+              queueEntries: liveEntries,
+              requireLiveQueueEntry: true,
+            });
+          }
+          return;
+        }
+        const later = liveQueue.slice(liveIndex + 1);
         dropFinished();
         if (!later.length) return;
-        const without = queue.filter((_, position) => position !== index);
+        if (automatic) {
+          const finishedTrackId = liveCurrent.id;
+          const finishedEntryId = liveEntries[liveIndex]?.id;
+          void runAutoAdvanceContinuation(
+            (skipped) => {
+              const { queueEntries: latestEntries, index: latestIndex } = accessQueue.current;
+              let finishedPos =
+                finishedEntryId !== undefined
+                  ? latestEntries.findIndex((item) => item.id === finishedEntryId)
+                  : -1;
+              if (finishedPos < 0) {
+                finishedPos =
+                  latestEntries[latestIndex]?.track.id === finishedTrackId
+                    ? latestIndex
+                    : latestEntries.findIndex((item) => item.track.id === finishedTrackId);
+              }
+              const beforeRaw = finishedPos >= 0 ? latestEntries.slice(0, finishedPos) : [];
+              const afterRaw =
+                finishedPos >= 0 ? latestEntries.slice(finishedPos + 1) : latestEntries;
+              const before = beforeRaw.filter((entry) => isRemotePodcastEntryAlive(entry.track));
+              const after = afterRaw.filter((entry) => isRemotePodcastEntryAlive(entry.track));
+              const entries = [...before, ...after];
+              const eligibleAfter = after.filter((entry) => !skipped.has(entry.track.id));
+              return { entries, eligibleAfter };
+            },
+            () => {
+              if (!castOutput.current) podcastProgress.current?.leave();
+            },
+          );
+          return;
+        }
+        const withoutEntries = liveEntries.filter((_, position) => position !== liveIndex);
+        const without = withoutEntries.map((entry) => entry.track);
         const at = without.findIndex((track) => track.id === later[0].id);
-        start(without, at < 0 ? 0 : at, undefined, true, automatic);
+        const targetPos = at < 0 ? 0 : at;
+        const targetEntry = withoutEntries[targetPos];
+        start(without, targetPos, undefined, true, false, false, null, {
+          queueEntries: withoutEntries,
+          resolveAutoAdvance: targetEntry
+            ? createLiveQueueTargetResolver(targetEntry, {
+                entryId: liveEntries[liveIndex]?.id,
+                trackId: liveCurrent.id,
+              })
+            : undefined,
+        });
         return;
       }
-      const activeTrack = current;
+      const activeTrack = liveCurrent;
       const activeShow = activeTrack.podcast_id!;
-      const stepShow = (detail: PodcastDetail, preference: typeof podcastPreference) => {
-        const upcoming = adjacentPodcastEpisode(
-          activeTrack.id,
-          detail,
-          preference,
-          dismissedEpisodes.current,
-          direction < 0 ? -1 : 1,
-          { listOrder: activeTrack.podcast_list_order },
-        );
-        if (upcoming && podcastAutoContinues(preference)) {
-          if (direction > 0) dropFinished();
-          start([{ ...upcoming, podcast_queue_origin: 'auto' }], 0, undefined, true, automatic);
-        } else if (automatic && direction > 0) dropFinished();
+      const manualCast = !!castOutput.current && !automatic;
+      const stepShow = (detail: PodcastPlaybackOrder, preference: typeof podcastPreference) => {
+        const effectivePreference =
+          manualCast && !podcastAutoContinues(preference)
+            ? { ...preference, order: 'follow' as const, autoContinue: true }
+            : preference;
+        const skipped = new Set(dismissedEpisodes.current);
+        let dropped = false;
+        let chainIntent = podcastIntent.current;
+        let chainDispatch = deviceDispatchEpoch.current;
+        let compensated = false;
+        const isChainOwned = () =>
+          !compensated &&
+          podcastIntent.current === chainIntent &&
+          isDeviceDispatchAuthoritative(chainDispatch);
+        const recordChainIntent = (intent: number) => {
+          chainIntent = intent;
+        };
+        const recordChainDispatch = (dispatchEpoch: number) => {
+          chainDispatch = dispatchEpoch;
+        };
+        const markChainCompensated = () => {
+          compensated = true;
+        };
+        const advanceFrom = async (fromTrackId: string): Promise<boolean> => {
+          const upcoming = adjacentPodcastEpisode(
+            fromTrackId,
+            detail,
+            effectivePreference,
+            skipped,
+            direction < 0 ? -1 : 1,
+            { listOrder: activeTrack.podcast_list_order },
+          );
+          if (!upcoming) {
+            if (automatic && direction > 0 && !dropped) {
+              dropped = true;
+              dropFinished();
+            }
+            if (automatic) {
+              desiredPlay.current = false;
+              if (!castOutput.current) podcastProgress.current?.leave();
+            }
+            return false;
+          }
+          if (direction > 0 && !dropped) {
+            dropped = true;
+            dropFinished();
+          }
+          const candidate: Track = {
+            ...upcoming,
+            podcast_queue_origin: 'auto',
+            ...(activeTrack.podcast_list_order
+              ? { podcast_list_order: activeTrack.podcast_list_order }
+              : {}),
+          };
+          const candidateEntries = createQueueEntries([candidate]);
+          return !!(await start([candidate], 0, undefined, true, automatic, false, null, {
+            intent: automatic ? 'auto_advance' : 'user_select',
+            queueEntries: candidateEntries,
+            skipCompleted: effectivePreference.skipCompleted !== false,
+            onStartIntent: automatic && direction > 0 ? recordChainIntent : undefined,
+            onDispatchClaimed: automatic && direction > 0 ? recordChainDispatch : undefined,
+            onAutoAdvanceCompleted:
+              automatic && direction > 0
+                ? async () => {
+                    skipped.add(upcoming.id);
+                    return advanceFrom(upcoming.id);
+                  }
+                : undefined,
+            resolveAutoAdvance:
+              automatic && direction > 0
+                ? (): AutoAdvanceResolution => {
+                    if (dismissedEpisodes.current.has(upcoming.id)) {
+                      skipped.add(upcoming.id);
+                      return {
+                        valid: false,
+                        hasNext: !!adjacentPodcastEpisode(
+                          upcoming.id,
+                          detail,
+                          effectivePreference,
+                          skipped,
+                          1,
+                          { listOrder: activeTrack.podcast_list_order },
+                        ),
+                        retry: () => advanceFrom(upcoming.id),
+                        isOwned: isChainOwned,
+                        markCompensated: markChainCompensated,
+                      };
+                    }
+                    return { valid: true, entries: candidateEntries, index: 0 };
+                  }
+                : undefined,
+          }));
+        };
+        void advanceFrom(activeTrack.id);
       };
       if (podcastDetail?.podcast.id === activeShow && preferenceShowRef.current === activeShow) {
         stepShow(podcastDetail, podcastPreference);
@@ -1043,12 +1816,14 @@ export function usePlayer(userId: string) {
               readPodcastPreference(userId, activeShow));
         preferenceShowRef.current = activeShow;
         setPodcastPreference(resolvedPref);
-        if (!podcastAutoContinues(resolvedPref)) return;
+        if (!manualCast && !podcastAutoContinues(resolvedPref)) return;
         try {
           const detail =
             podcastDetail?.podcast.id === activeShow
               ? podcastDetail
-              : await api<PodcastDetail>(`/podcasts/${encodeURIComponent(activeShow)}`);
+              : await api<PodcastPlaybackOrder>(
+                  `/podcasts/${encodeURIComponent(activeShow)}/playback`,
+                );
           if (intentSnapshot !== podcastIntent.current) return;
           setPodcastDetail(detail);
           setPodcastQueueStatus('ready');
@@ -1059,29 +1834,41 @@ export function usePlayer(userId: string) {
       })();
       return;
     }
-    if (automatic && mode === 'repeat_one' && !current?.podcast_id) target = index;
-    else if (mode === 'shuffle' && !current?.podcast_id) {
-      if (direction < 0) target = shuffleHistory.current.pop() ?? index;
+    if (automatic && mode === 'repeat_one' && !liveCurrent?.podcast_id) target = liveIndex;
+    else if (mode === 'shuffle' && !liveCurrent?.podcast_id) {
+      if (direction < 0) target = shuffleHistory.current.pop() ?? liveIndex;
       else {
         if (!shuffleBag.current.length)
-          shuffleBag.current = queue.map((_, i) => i).filter((i) => i !== index);
-        if (!shuffleBag.current.length) target = index;
+          shuffleBag.current = liveQueue.map((_, i) => i).filter((i) => i !== liveIndex);
+        if (!shuffleBag.current.length) target = liveIndex;
         else {
           target = shuffleBag.current.splice(
             Math.floor(Math.random() * shuffleBag.current.length),
             1,
           )[0];
-          shuffleHistory.current.push(index);
+          shuffleHistory.current.push(liveIndex);
         }
       }
-    } else if (mode === 'repeat_all' && !current?.podcast_id)
-      target = (target + queue.length) % queue.length;
-    if (target >= 0 && target < queue.length) {
+    } else if (mode === 'repeat_all' && !liveCurrent?.podcast_id)
+      target = (target + liveQueue.length) % liveQueue.length;
+    if (target >= 0 && target < liveQueue.length) {
       if (!automatic && direction > 0) feedback('skip');
-      start(queue, target, undefined, true, automatic);
+      start(
+        liveQueue,
+        target,
+        undefined,
+        true,
+        automatic,
+        false,
+        liveQueue === queue ? heart : null,
+        {
+          queueEntries: liveEntries,
+          requireLiveQueueEntry: !automatic && !!liveEntries[target]?.track.podcast_id,
+        },
+      );
     } else if (
       automatic &&
-      target === queue.length &&
+      target === liveQueue.length &&
       heart &&
       heart.library === selectedLibrary() &&
       desiredPlay.current
@@ -1134,8 +1921,10 @@ export function usePlayer(userId: string) {
   }
 
   async function playPodcastEpisode(track: Track, autoplay = true, restart = false) {
-    podcastLine.current = 'show';
-    start([track], 0, undefined, autoplay, false, restart);
+    await start([track], 0, undefined, autoplay, false, restart, null, {
+      podcastLine: 'show',
+      intent: 'user_select',
+    });
   }
 
   async function queuePodcast(tracks: Track[], next: boolean) {
@@ -1190,25 +1979,27 @@ export function usePlayer(userId: string) {
       start(tracks, 0);
       return true;
     }
-    setQueue((items) => {
-      if (items.length + tracks.length > MUSIC_QUEUE_LIMIT) return items;
-      const at = next ? index + 1 : items.length;
-      return [...items.slice(0, at), ...tracks, ...items.slice(at)];
+    const inserted = createQueueEntries(tracks);
+    setQueueEntries((items) => {
+      if (items.length + inserted.length > MUSIC_QUEUE_LIMIT) return items;
+      const at = next ? accessQueue.current.index + 1 : items.length;
+      return [...items.slice(0, at), ...inserted, ...items.slice(at)];
     });
     return true;
   }
 
-  function seek(value: number) {
+  function seek(value: number, released = false) {
     heartRequest.current?.abort();
     if (!audio.current || !current || !duration) return;
+    localAudioOwned.current = true;
+    pendingSeekFromLoad.current = false;
+    suppressSeekCheckpoint.current = false;
     const target = Math.max(0, Math.min(value, duration - 0.05));
     const id = episodeId(current.id);
     const restartingRead = !!podcastRead.current;
     if (id && (audio.current.paused || restartingRead)) resumeSeek.current = target;
-    if (restartingRead) {
-      podcastIntent.current++;
-      podcastRead.current?.abort();
-      podcastRead.current = null;
+    if (restartingRead || podcastStartRead.current) {
+      cancelPodcastIntent();
     }
     if (
       planRef.current?.mode === 'transcode' ||
@@ -1218,7 +2009,7 @@ export function usePlayer(userId: string) {
         current,
         target,
         loading.current ? desiredPlay.current : !audio.current.paused,
-        150,
+        released ? 0 : 150,
       );
     } else if (audio.current.readyState < 1 || pendingSeek.current !== null) {
       pendingSeek.current = target;
@@ -1237,7 +2028,7 @@ export function usePlayer(userId: string) {
   function toggle() {
     heartRequest.current?.abort();
     if (!current || !audio.current) return;
-    if (podcastRead.current) {
+    if (podcastRead.current || playAfterSeek.current) {
       pauseUser();
       return;
     }
@@ -1293,6 +2084,10 @@ export function usePlayer(userId: string) {
   async function mediaError() {
     const attempt = generation.current;
     const code = audio.current?.error?.code;
+    if (playAfterSeek.current) {
+      playAfterSeek.current = false;
+      desiredPlay.current = false;
+    }
     setBuffering(false);
     setPlaying(false);
     if (!current || loading.current || !audio.current?.getAttribute('src')) return;
@@ -1354,57 +2149,143 @@ export function usePlayer(userId: string) {
     }
   }
 
-  useEffect(() => {
-    if (!current || !('mediaSession' in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: current.title,
-      artist: artist(current),
-      album: current.album || '',
-    });
-    const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ['play', resume],
-      [
-        'pause',
-        () => {
-          pauseUser();
-        },
-      ],
-      ['previoustrack', () => step(-1)],
-      ['nexttrack', () => step(1)],
-      [
-        'seekto',
-        (details) => {
-          if (details.seekTime !== undefined) seek(details.seekTime);
-        },
-      ],
-    ];
-    for (const [action, handler] of actions) {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {
-        /* optional browser feature */
-      }
-    }
-    return () => {
-      for (const [action] of actions) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {
-          /* optional */
-        }
-      }
-    };
-    // Handlers are refreshed whenever the selected track or its seekable duration changes.
-  }, [current, index, queue, duration]);
-
-  useEffect(() => {
-    if ('mediaSession' in navigator)
-      navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
-  }, [playing]);
-
   return {
+    activeBookId,
+    setActiveBookId,
     audio,
     visualPhase,
+    castOutput,
+    cancelPodcastIntent,
+    restoringPosition: () => suppressSeekCheckpoint.current && !localAudioOwned.current,
+    currentPodcastIntent: () => podcastIntent.current,
+    isPodcastIntentCurrent: (intent: number) => intent === podcastIntent.current,
+    currentDeviceDispatch: () => deviceDispatchEpoch.current,
+    claimDeviceDispatch,
+    claimPendingDeviceDispatch,
+    settleDeviceDispatch,
+    abandonDeviceDispatch,
+    isDeviceDispatchAuthoritative,
+    hasNewerSettledDispatch,
+    hasActivePreparation,
+    pendingPlay: () => (loading.current || playAfterSeek.current) && desiredPlay.current,
+    isDeviceDispatchCurrent: (epoch: number) => epoch === deviceDispatchEpoch.current,
+    isPreparingCastResume: () => !!podcastRead.current,
+    async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
+      const store = podcastProgress.current;
+      const id = episodeId(track.id);
+      if (!store || !id || podcastRead.current) return;
+      const intent = cancelPodcastIntent();
+      const startOutput = castOutput.current;
+      if (startOutput) activePreparations.current.add(intent);
+      const releasePreparation = () => {
+        activePreparations.current.delete(intent);
+      };
+      const controller = new AbortController();
+      podcastRead.current = controller;
+      setError('');
+      let handedOff = false;
+      try {
+        const prepared = await prepareResume(
+          store,
+          track,
+          id,
+          intent,
+          controller.signal,
+          explicit,
+          () => seconds,
+        );
+        if (!prepared || !prepared.isCurrent()) return;
+        handedOff = true;
+        return {
+          ...prepared,
+          intent,
+          releasePreparation,
+        };
+      } catch (reason) {
+        if (
+          intent === podcastIntent.current &&
+          !(reason instanceof DOMException && reason.name === 'AbortError')
+        )
+          setError(i18n.t('playerPage.cannotReadPodcastProgress'));
+      } finally {
+        if (podcastRead.current === controller) podcastRead.current = null;
+        if (!handedOff) {
+          releasePreparation();
+          if (
+            startOutput &&
+            intent === podcastIntent.current &&
+            castOutput.current === startOutput
+          ) {
+            await startOutput.reconcilePendingPlayback();
+          }
+        }
+      }
+    },
+    leaveCastPodcast() {
+      castingEpisode.current = false;
+      podcastProgress.current?.leave();
+    },
+    advanceCastMixedEpisode(tracks: Track[], target: number, entries?: typeof queueEntries) {
+      if (sleep === 'track' || (typeof sleep === 'number' && sleep <= Date.now())) {
+        setSleep(null);
+        desiredPlay.current = false;
+        return;
+      }
+      const initialEntries = entries && entries.length ? entries : createQueueEntries(tracks);
+      const anchorIndex = Math.max(0, target - 1);
+      const anchorEntry = initialEntries[anchorIndex];
+      return runAutoAdvanceContinuation(
+        (skipped) => {
+          const liveEntries = accessQueue.current.queueEntries.length
+            ? accessQueue.current.queueEntries
+            : initialEntries;
+          let anchorPos = -1;
+          if (target > 0 && anchorEntry) {
+            anchorPos = liveEntries.findIndex((item) => item.id === anchorEntry.id);
+            if (anchorPos < 0) {
+              anchorPos =
+                liveEntries[anchorIndex]?.track.id === anchorEntry.track.id
+                  ? anchorIndex
+                  : liveEntries.findIndex((item) => item.track.id === anchorEntry.track.id);
+            }
+          }
+          const filtered = liveEntries.filter(
+            (entry, idx) => idx <= anchorPos || isRemotePodcastEntryAlive(entry.track),
+          );
+          const startPos = anchorPos >= 0 ? Math.min(anchorPos + 1, filtered.length) : 0;
+          const eligibleAfter = filtered
+            .slice(startPos)
+            .filter((entry) => !skipped.has(entry.track.id));
+          return { entries: filtered, eligibleAfter };
+        },
+        () => {},
+      );
+    },
+    async syncCastEpisode(
+      track: Track,
+      session: string,
+      seconds: number,
+      duration: number,
+      event: PodcastProgressEvent,
+      force = false,
+    ) {
+      const store = podcastProgress.current;
+      const id = episodeId(track.id);
+      if (
+        !store ||
+        !id ||
+        !castingEpisode.current ||
+        !store.isActive(id) ||
+        store.read(id)?.session_id !== session
+      )
+        return;
+      store.activate(id);
+      store.checkpoint(id, seconds, duration, event, force || event !== 'progress');
+      if (event !== 'ended') return;
+      const intent = podcastIntent.current;
+      if ((await store.finish(id)) && intent === podcastIntent.current && castOutput.current)
+        step(1, true);
+    },
     podcastProgressPrompt,
     podcastProgressMessage,
     answerPodcastProgress: (choice: 'remote' | 'local' | null) => answerProgress.current(choice),
@@ -1414,10 +2295,12 @@ export function usePlayer(userId: string) {
       const id = episodeId(current?.id);
       if (id) {
         checkpointPodcast('progress');
-        void podcastProgress.current?.takeOver(id);
+        const session = podcastProgress.current?.takeOver(id);
+        if (session) castOutput.current?.takeOver(session);
       }
     },
     queue,
+    queueEntries,
     index,
     current,
     playing,
@@ -1432,7 +2315,19 @@ export function usePlayer(userId: string) {
     podcastPreference,
     podcastQueueStatus,
     podcastQueueItems,
-    podcastPreview,
+    restorePodcast(tracks: Track[], target: number, seconds: number, pending?: RemoteQueue) {
+      if (pending) {
+        remoteQueue.current = { ...pending, loaded: true, hold: false };
+        setPodcastQueueItems(pending.items);
+        conflictVersion.current = null;
+        setPodcastSync('ready');
+      }
+      start(tracks, target, seconds, false, false, false, null, {
+        podcastLine: pending ? 'queue' : 'show',
+      });
+    },
+    podcastLine: podcastLine.current,
+    podcastPreview: podcastLine.current === 'queue' ? [] : podcastPreview,
     podcastSync,
     podcastPreferenceFailed,
     retryPodcastSync: () => {
@@ -1462,10 +2357,10 @@ export function usePlayer(userId: string) {
         if (podcastLine.current === 'queue' && playing?.podcast_id) {
           const found = tracks.findIndex((track) => track.id === playing.id);
           if (found >= 0) {
-            setQueue(tracks);
+            replaceQueue(tracks);
             setIndex(found);
           } else {
-            setQueue([{ ...playing, podcast_queue_origin: 'auto' }, ...tracks]);
+            replaceQueue([{ ...playing, podcast_queue_origin: 'auto' }, ...tracks]);
             setIndex(0);
           }
         }
@@ -1524,6 +2419,7 @@ export function usePlayer(userId: string) {
         ? `AAC ${plan.output.bitrate_kbps} kbps`
         : i18n.t('playerPage.playbackDirect'),
     start,
+    retryPlayback: () => (permissionBlocked.current ? toggle() : start(queue, index)),
     heart,
     startCollection: (tracks: Track[], target: number, total: number) =>
       start(
@@ -1536,31 +2432,128 @@ export function usePlayer(userId: string) {
         total > MUSIC_QUEUE_LIMIT ? { library: selectedLibrary(), recommended: false } : null,
       ),
     playPodcastEpisode,
-    playPodcastQueue: async (episodeId?: string) => {
-      podcastLine.current = 'queue';
+    playPodcastQueue: async (
+      episodeId?: string,
+    ): Promise<'empty' | 'failed' | 'started' | 'cancelled'> => {
+      if (remoteQueue.current.loaded && !remoteQueue.current.items.length) return 'empty';
+      const intent = cancelPodcastIntent();
+      const startOutput = castOutput.current;
+      if (startOutput) activePreparations.current.add(intent);
+      const prepareDispatch = deviceDispatchEpoch.current;
+      let handedToStart = false;
       try {
-        await ensureRemoteQueue();
-      } catch {
-        setPodcastSync('error');
-      }
-      const items = remoteQueue.current.items;
-      if (!items.length) return;
-      const startAt = (tracks: Track[]) => {
-        if (!episodeId) return 0;
-        const found = tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
-        return found < 0 ? 0 : found;
-      };
-      const known = audibleFromItems(items, []);
-      if (known.length === items.length) {
-        start(known, startAt(known), undefined, true);
-        return;
-      }
-      try {
-        const tracks = await resolveQueuedTracks(items);
-        if (!tracks.length) return;
-        start(tracks, startAt(tracks), undefined, true);
-      } catch {
-        setPodcastSync('error');
+        try {
+          await ensureRemoteQueue();
+        } catch {
+          setPodcastSync('error');
+          return 'failed';
+        }
+        if (
+          intent !== podcastIntent.current ||
+          prepareDispatch !== deviceDispatchEpoch.current ||
+          castOutput.current !== startOutput
+        )
+          return 'cancelled';
+        const items = remoteQueue.current.items;
+        if (!items.length) return 'empty';
+        const startAt = (tracks: Track[]) => {
+          if (!episodeId) return 0;
+          return tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
+        };
+        const startLiveQueue = async (
+          tracks: Track[],
+        ): Promise<'empty' | 'started' | 'cancelled'> => {
+          const target = startAt(tracks);
+          if (target < 0 || !tracks.length) return 'empty';
+          const initialEntries = createQueueEntries(tracks);
+          const targetEntry = initialEntries[target];
+          let targetIntent = podcastIntent.current;
+          let targetDispatch = deviceDispatchEpoch.current;
+          let compensated = false;
+          const isOwned = () =>
+            !compensated &&
+            podcastIntent.current === targetIntent &&
+            isDeviceDispatchAuthoritative(targetDispatch);
+          const markCompensated = () => {
+            compensated = true;
+          };
+          handedToStart = true;
+          activePreparations.current.delete(intent);
+          const started = start(tracks, target, undefined, true, false, false, null, {
+            podcastLine: 'queue',
+            intent: 'user_select',
+            queueEntries: initialEntries,
+            onStartIntent: (nextIntent) => {
+              targetIntent = nextIntent;
+            },
+            onDispatchClaimed: (dispatchEpoch) => {
+              targetDispatch = dispatchEpoch;
+            },
+            resolveAutoAdvance: targetEntry
+              ? (): AutoAdvanceResolution => {
+                  if (!isRemotePodcastEntryAlive(targetEntry.track)) {
+                    return {
+                      valid: false,
+                      hasNext: false,
+                      retry: async () => false,
+                      isOwned,
+                      markCompensated,
+                    };
+                  }
+                  const liveEntries = initialEntries.filter((entry) =>
+                    isRemotePodcastEntryAlive(entry.track),
+                  );
+                  const liveIdx = findQueueEntryIndex(liveEntries, targetEntry);
+                  if (liveIdx < 0) {
+                    return {
+                      valid: false,
+                      hasNext: false,
+                      retry: async () => false,
+                      isOwned,
+                      markCompensated,
+                    };
+                  }
+                  return {
+                    valid: true,
+                    entries: liveEntries,
+                    index: liveIdx,
+                  };
+                }
+              : undefined,
+          });
+          if (!started) {
+            handedToStart = false;
+            return 'empty';
+          }
+          return (await started) ? 'started' : 'cancelled';
+        };
+        const known = audibleFromItems(items, []);
+        if (known.length === items.length) {
+          return await startLiveQueue(known);
+        }
+        try {
+          const tracks = await resolveQueuedTracks(items);
+          if (
+            intent !== podcastIntent.current ||
+            prepareDispatch !== deviceDispatchEpoch.current ||
+            castOutput.current !== startOutput
+          )
+            return 'cancelled';
+          return await startLiveQueue(tracks);
+        } catch {
+          setPodcastSync('error');
+          return 'failed';
+        }
+      } finally {
+        activePreparations.current.delete(intent);
+        if (
+          !handedToStart &&
+          startOutput &&
+          intent === podcastIntent.current &&
+          castOutput.current === startOutput
+        ) {
+          await startOutput.reconcilePendingPlayback();
+        }
       }
     },
     removePodcastQueueEpisode: (id: string) => {
@@ -1568,22 +2561,23 @@ export function usePlayer(userId: string) {
       const nextItems = remoteQueue.current.items.filter((item) => item.episode_id !== cleanId);
       void commitQueue(nextItems);
       const trackId = `podcast_ep_${cleanId}`;
-      const target = queue.findIndex((item) => item.id === trackId);
+      const { queue: liveQueue, index: liveIndex } = accessQueue.current;
+      const target = liveQueue.findIndex((item) => item.id === trackId);
       if (target < 0) return;
-      if (target !== index) {
-        setQueue((items) => items.filter((_, i) => i !== target));
-        if (target < index) setIndex(index - 1);
+      if (target !== liveIndex) {
+        setQueueEntries((items) => items.filter((_, i) => i !== target));
+        if (target < liveIndex) setIndex(liveIndex - 1);
         return;
       }
-      if (!playing) {
-        const remaining = queue.filter((_, i) => i !== target);
+      if (!playing && !castOutput.current) {
+        const remaining = liveQueue.filter((_, i) => i !== target);
         if (remaining.length) {
           start(remaining, 0, undefined, false);
         } else {
           audio.current?.pause();
           audio.current?.removeAttribute('src');
           audio.current?.load();
-          setQueue([]);
+          replaceQueue([]);
           setIndex(-1);
         }
       }
@@ -1591,27 +2585,35 @@ export function usePlayer(userId: string) {
     step,
     seek,
     toggle,
+    resume,
     pause: pauseUser,
     setVolume,
-    refreshTrack: (track: Track) => {
-      setQueue((items) => items.map((item) => (item.id === track.id ? track : item)));
+    stepVolume: (deltaPercent: number) => {
+      const next = Math.max(0, Math.min(100, Math.round(volumeRef.current * 100) + deltaPercent));
+      setVolume(next / 100);
     },
+    toggleMute: () => setVolume(volumeRef.current === 0 ? beforeMute.current : 0),
+    refreshTrack,
     addToQueue,
     playNext: (track: Track) => addToQueue([track], true),
     move: (from: number, to: number) => {
       heartRequest.current?.abort();
-      if (from < 0 || to < 0 || from >= queue.length || to >= queue.length || from === to) return;
-      const next = [...queue];
+      const { queue: liveQueue, index: liveIndex, queueEntries: liveEntries } = accessQueue.current;
+      if (from < 0 || to < 0 || from >= liveQueue.length || to >= liveQueue.length || from === to) {
+        return;
+      }
+      const next = [...liveEntries];
       next.splice(to, 0, next.splice(from, 1)[0]);
-      if (next[to].podcast_queue_origin === 'rule')
-        next[to] = { ...next[to], podcast_queue_origin: 'manual' };
-      setQueue(next);
-      if (from === index) setIndex(to);
-      else if (from < index && to >= index) setIndex(index - 1);
-      else if (from > index && to <= index) setIndex(index + 1);
-      if (next.some((track) => track.podcast_id)) {
+      const moved = next[to];
+      if (moved.track.podcast_queue_origin === 'rule')
+        next[to] = { ...moved, track: { ...moved.track, podcast_queue_origin: 'manual' } };
+      setQueueEntries(next);
+      if (from === liveIndex) setIndex(to);
+      else if (from < liveIndex && to >= liveIndex) setIndex(liveIndex - 1);
+      else if (from > liveIndex && to <= liveIndex) setIndex(liveIndex + 1);
+      if (next.some(({ track }) => track.podcast_id)) {
         const items: RemoteQueueItem[] = [];
-        for (const track of next) {
+        for (const { track } of next) {
           const id = episodeId(track.id);
           if (!id || track.podcast_queue_origin === 'auto') continue;
           items.push({
@@ -1625,8 +2627,9 @@ export function usePlayer(userId: string) {
     enqueue: (track: Track) => addToQueue([track]),
     remove: (target: number) => {
       heartRequest.current?.abort();
-      if (target === index) return;
-      const track = queue[target];
+      const { queue: liveQueue, index: liveIndex } = accessQueue.current;
+      if (target === liveIndex) return;
+      const track = liveQueue[target];
       if (track?.podcast_queue_origin === 'auto') {
         dismissedEpisodes.current.add(track.id);
         setDismissedTick((value) => value + 1);
@@ -1635,32 +2638,51 @@ export function usePlayer(userId: string) {
         if (id)
           void commitQueue(remoteQueue.current.items.filter((item) => item.episode_id !== id));
       }
-      setQueue((items) => items.filter((_, i) => i !== target));
-      if (target < index) setIndex(index - 1);
+      setQueueEntries((items) => items.filter((_, i) => i !== target));
+      if (target < liveIndex) setIndex(liveIndex - 1);
     },
     audioEvents: {
       onLoadedMetadata: () => {
         if (audio.current)
           audio.current.playbackRate = current?.podcast_id ? playbackRateRef.current : 1;
         if (audio.current && pendingSeek.current !== null) {
-          audio.current.currentTime = pendingSeek.current;
+          const target = pendingSeek.current;
+          const fromLoad = pendingSeekFromLoad.current;
           pendingSeek.current = null;
+          pendingSeekFromLoad.current = false;
+          const before = audio.current.currentTime;
+          audio.current.currentTime = target;
+          if (fromLoad && (audio.current.seeking || audio.current.currentTime !== before)) {
+            suppressSeekCheckpoint.current = true;
+          }
+          if (playAfterSeek.current && !audio.current.seeking && desiredPlay.current) playLocal();
         }
       },
-      onPlay: () => setPlaying(true),
+      onPlay: () => {
+        localAudioOwned.current = true;
+        setPlaying(true);
+      },
       onPause: () => {
         if (audio.current) tracker.current.playing(audio.current, false);
         setPlaying(false);
-        if (!loading.current || !desiredPlay.current) setBuffering(false);
+        if ((!loading.current && !playAfterSeek.current) || !desiredPlay.current)
+          setBuffering(false);
       },
       onSeeking: () => {
         if (audio.current) tracker.current.beforeSeek(audio.current);
       },
       onSeeked: () => {
-        checkpointPodcast('seek', true);
+        if (suppressSeekCheckpoint.current) {
+          suppressSeekCheckpoint.current = false;
+        } else {
+          checkpointPodcast('seek', true);
+          if (audio.current?.paused) saveRef.current();
+        }
         if (audio.current) tracker.current.afterSeek(audio.current);
+        if (playAfterSeek.current && desiredPlay.current) playLocal();
       },
       onPlaying: () => {
+        localAudioOwned.current = true;
         const id = episodeId(current?.id);
         if (id) podcastProgress.current?.activate(id);
         if (audio.current) tracker.current.playing(audio.current, true);
@@ -1673,7 +2695,7 @@ export function usePlayer(userId: string) {
       },
       onTimeUpdate: () => {
         if (loading.current || pendingSeek.current !== null) return;
-        if (typeof sleep === 'number' && Date.now() >= sleep) {
+        if (!castOutput.current && typeof sleep === 'number' && Date.now() >= sleep) {
           desiredPlay.current = false;
           audio.current?.pause();
           setSleep(null);
@@ -1687,7 +2709,7 @@ export function usePlayer(userId: string) {
         if (value && Number.isFinite(value) && value > 0) setDuration(value);
       },
       onEnded: () => {
-        if (loading.current) return;
+        if (loading.current || castingEpisode.current) return;
         checkpointPodcast('ended', true);
         if (audio.current) tracker.current.finish(audio.current);
         setPlaying(false);
@@ -1715,10 +2737,116 @@ export function usePlayer(userId: string) {
 
 export type Player = ReturnType<typeof usePlayer>;
 
+/** Both audio elements share the browser's one system media session. */
+export function useSystemMediaSession(player: Player, books: BookAudioSession) {
+  const { book, current: chapter } = books;
+  const track = book ? null : player.current;
+  const playing = book ? books.playing : player.playing;
+  const active = !!(book || track);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    // A book takes over from the queue on a separate audio element. Refresh on play and pause.
+    if (book) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: chapter?.title || book.title,
+        artist: (book.narrators?.length ? book.narrators : book.authors)?.join(' · ') || '',
+        album: book.title,
+        artwork: book.has_cover
+          ? [{ src: '/api/v1/books/' + encodeURIComponent(book.id) + '/cover' }]
+          : [],
+      });
+    } else if (track) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title,
+        artist: artist(track),
+        album: track.album || '',
+        artwork:
+          track.has_cover || track.cover_url
+            ? [{ src: coverUrl(track.id, 512, track.cover_url) }]
+            : [],
+      });
+    } else navigator.mediaSession.metadata = null;
+  }, [book, chapter, track, books.playing]);
+
+  useEffect(() => {
+    if ('mediaSession' in navigator)
+      navigator.mediaSession.playbackState = !active ? 'none' : playing ? 'playing' : 'paused';
+  }, [active, playing]);
+
+  // A chapter can start partway through a file. Expose chapter-relative time to the OS.
+  const duration = chapter?.duration_ms ?? 0;
+  useEffect(() => {
+    if (!navigator.mediaSession?.setPositionState || !book || duration <= 0) return;
+    const sync = () =>
+      navigator.mediaSession.setPositionState({
+        duration: duration / 1000,
+        position: Math.min(duration, Math.max(0, books.positionMs.read())) / 1000,
+        playbackRate: books.rate,
+      });
+    sync();
+    return books.positionMs.subscribe(sync);
+  }, [book, duration, books.positionMs, books.rate]);
+
+  const handle = useEffectEvent(
+    (action: MediaSessionAction, details: MediaSessionActionDetails) => {
+      if (book) {
+        const requested = playing || books.pendingPlay();
+        if ((action === 'play' && !requested) || (action === 'pause' && requested))
+          books.togglePlay();
+        if (action === 'previoustrack') books.choose(books.index - 1, playing);
+        if (action === 'nexttrack') books.next();
+        if (action === 'seekto' && details.seekTime !== undefined)
+          books.seekToChapterMs(details.seekTime * 1000);
+        if (action === 'seekbackward') books.seekBy(-(details.seekOffset ?? 15));
+        if (action === 'seekforward') books.seekBy(details.seekOffset ?? 30);
+      } else if (track) {
+        if (action === 'play') player.resume();
+        if (action === 'pause') player.pause();
+        if (action === 'previoustrack') player.step(-1);
+        if (action === 'nexttrack') player.step(1);
+        if (action === 'seekto' && details.seekTime !== undefined) player.seek(details.seekTime);
+      }
+    },
+  );
+  const listening = !!book;
+  useEffect(() => {
+    if (!active || !('mediaSession' in navigator)) return;
+    const session = navigator.mediaSession;
+    const actions: MediaSessionAction[] = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'];
+    if (listening) actions.push('seekbackward', 'seekforward');
+    const registered: MediaSessionAction[] = [];
+    for (const action of actions) {
+      try {
+        session.setActionHandler(action, (details) => handle(action, details));
+        registered.push(action);
+      } catch {
+        // A browser may expose Media Session without supporting every action.
+      }
+    }
+    return () => {
+      for (const action of registered) session.setActionHandler(action, null);
+      if (listening) session.setPositionState?.();
+    };
+  }, [active, listening]);
+
+  useEffect(
+    () => () => {
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      }
+    },
+    [],
+  );
+}
+
 const BOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
 
 function BookPlaybackRate({ session }: { session: BookAudioSession }) {
   const { t } = useTranslation();
+  if (session.cast.activeTargetId)
+    return <CastFixedRate label={t('playerPage.playbackRateAria')} />;
   return (
     <select
       aria-label={t('playerPage.playbackRateAria')}
@@ -1830,18 +2958,22 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
           {t('playerPage.sleepTimer')}
           <BookSleepTime session={session} />
         </label>
-        <label className="book-mobile-autoplay-option">
-          {t('bookshelf.seriesAutoplay')}
-          <input
-            type="checkbox"
-            checked={session.seriesAutoplay}
-            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-          />
-        </label>
+        {session.hasSeries && (
+          <label className="book-mobile-autoplay-option">
+            {t('bookshelf.seriesAutoplay')}
+            <input
+              type="checkbox"
+              checked={session.seriesAutoplay}
+              onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+            />
+          </label>
+        )}
       </div>
     </div>
   );
 }
+
+const BookStage = lazy(() => import('./book-stage'));
 
 function BookPlayerBarContent({
   book,
@@ -1855,9 +2987,14 @@ function BookPlayerBarContent({
   onOpenBook?: (book: Book) => void;
 }) {
   const { t } = useTranslation();
+  const [expanded, expand] = useState(false);
   const chapter = session.current;
-  const durationSeconds = (chapter?.duration_ms || 0) / 1000;
-  const positionSeconds = session.positionMs / 1000;
+  const { cast } = session;
+  const skip = (control: Element, seconds: number) => {
+    if (session.canSeek) session.seekBy(seconds);
+    else castHint(control, t('cast.noSeek'));
+  };
+  const positionMs = usePlaybackPosition(session.positionMs);
   const chaptersCount = session.chapters?.length ?? 0;
   return (
     <>
@@ -1865,25 +3002,44 @@ function BookPlayerBarContent({
         <button
           type="button"
           className="playing-art"
-          onClick={() => onOpenBook?.(book)}
-          aria-label={book.title}
-          title={book.title}
+          onClick={() => expand(true)}
+          aria-haspopup="dialog"
+          aria-expanded={expanded}
+          aria-label={t('bookStage.open')}
+          title={t('bookStage.open')}
         >
           {book.has_cover ? (
             <img className="cover" src={`/api/v1/books/${book.id}/cover`} alt="" />
           ) : (
             <span className="playing-art-placeholder" aria-hidden="true">
-              <Icon name="podcast" />
+              <Icon name="book" />
             </span>
           )}
         </button>
         <div className="now-playing-text">
-          <strong title={chapter?.title || book.title}>{chapter?.title || book.title}</strong>
+          <strong title={chapter?.title || book.title}>
+            <button
+              type="button"
+              className="now-playing-link"
+              aria-haspopup="dialog"
+              aria-label={t('bookStage.openChapter', { title: chapter?.title || book.title })}
+              onClick={() => expand(true)}
+            >
+              {chapter?.title || book.title}
+            </button>
+          </strong>
           <div className="now-playing-credits">
             <button type="button" className="now-playing-link" onClick={() => onOpenBook?.(book)}>
               {book.title}
             </button>
           </div>
+          {cast.activeTargetId && (
+            <span className="cast-active-chip" data-testid="cast-active-chip">
+              {cast.activeDevice
+                ? t('cast.castingTo', { name: cast.activeDevice.name })
+                : t('cast.deviceOfflineShort')}
+            </span>
+          )}
         </div>
         <span className="format">{t('bookshelf.audiobook')}</span>
       </div>
@@ -1897,7 +3053,8 @@ function BookPlayerBarContent({
               dir: t('playerPage.skipBackward'),
               seconds: 15,
             })}
-            onClick={() => session.seekBy(-15)}
+            aria-disabled={!session.canSeek}
+            onClick={(event) => skip(event.currentTarget, -15)}
             disabled={!chapter}
           >
             <PodcastSkipGlyph seconds={15} direction="backward" />
@@ -1920,8 +3077,9 @@ function BookPlayerBarContent({
             disabled={!chapter}
             aria-label={session.playing ? t('playerPage.pause') : t('playerPage.play')}
             aria-pressed={session.playing}
+            aria-busy={session.buffering}
           >
-            <PlaybackGlyph playing={session.playing} buffering={!chapter && !session.error} />
+            <PlaybackGlyph playing={session.playing} buffering={session.buffering} />
           </button>
           <button
             type="button"
@@ -1942,72 +3100,59 @@ function BookPlayerBarContent({
               dir: t('playerPage.skipForward'),
               seconds: 30,
             })}
-            onClick={() => session.seekBy(30)}
+            aria-disabled={!session.canSeek}
+            onClick={(event) => skip(event.currentTarget, 30)}
             disabled={!chapter}
           >
             <PodcastSkipGlyph seconds={30} direction="forward" />
           </button>
         </div>
-        <div className="timeline">
-          <time>{time(positionSeconds)}</time>
-          <input
-            type="range"
-            aria-label={t('playerPage.progressAria')}
-            aria-valuetext={t('playerPage.progressTimeAria', {
-              elapsed: time(positionSeconds),
-              total: time(durationSeconds),
-            })}
-            min="0"
-            max={durationSeconds || 1}
-            step="0.1"
-            value={Math.min(positionSeconds, durationSeconds || 0)}
-            disabled={!chapter}
-            onChange={(event) =>
-              session.seekToChapterMs(Math.round(Number(event.target.value) * 1000))
-            }
-          />
-          <time>{time(durationSeconds)}</time>
-          <span className="book-bar-remaining">
-            {t('bookshelf.timeRemaining', { time: time(session.remainingMs / 1000) })}
-          </span>
-        </div>
+        <BookTimeline session={session} positionMs={positionMs} mini />
       </div>
       <div className="player-options">
         <BookSleepControl session={session} />
-        <label className="book-series-autoplay-toggle">
-          <input
-            type="checkbox"
-            checked={session.seriesAutoplay}
-            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-          />
-          <span>{t('bookshelf.seriesAutoplay')}</span>
-        </label>
+        {session.hasSeries && (
+          <label className="book-series-autoplay-toggle">
+            <input
+              type="checkbox"
+              checked={session.seriesAutoplay}
+              onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+            />
+            <span>{t('bookshelf.seriesAutoplay')}</span>
+          </label>
+        )}
         <label className="playback-rate-control">
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />
         </label>
+        <BookMobileControls session={session} />
+        <VolumeControl player={player} cast={cast} />
+        <CastOutputControl cast={cast} />
         {session.chapters && (
           <AudioChapterDrawer
+            compact
+            playing={session.playing}
+            bookId={book.id}
+            positionMs={positionMs}
             chapters={session.chapters}
             currentIndex={session.index}
-            onChoose={(index) => session.choose(index, true)}
+            onChoose={(index, position) => session.choose(index, true, position)}
           />
         )}
-        <BookMobileControls session={session} />
-        <VolumeControl player={player} />
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t('bookshelf.stopListening')}
-          title={t('bookshelf.stopListening')}
-          onClick={session.close}
-        >
-          <Icon name="close" />
-        </button>
       </div>
+      {expanded && (
+        <Suspense fallback={<span role="status">{t('common.loading')}</span>}>
+          <BookStage key={book.id} book={book} session={session} close={() => expand(false)} />
+        </Suspense>
+      )}
       {session.error ? (
         <div className="player-error" role="alert">
           {session.error}
+          {session.streamFailed && (
+            <button type="button" onClick={session.togglePlay}>
+              {t('bookshelf.retry')}
+            </button>
+          )}
         </div>
       ) : null}
     </>
@@ -2016,6 +3161,7 @@ function BookPlayerBarContent({
 
 export function PlayerBar({
   player,
+  cast,
   onQueue,
   queueOpen,
   onLyrics,
@@ -2028,19 +3174,23 @@ export function PlayerBar({
   onOpenBook,
 }: {
   player: Player;
+  cast?: CastController;
   onQueue: () => void;
   queueOpen: boolean;
   onLyrics: () => void;
   lyricsOpen: boolean;
   favorites: Favorites;
-  onOpenArtist: (name: string) => void;
+  onOpenArtist: (name: string, track: Track) => void;
   onOpenPodcast?: (id: string) => void;
   onOpenAlbum: (track: Track) => void;
   bookAudio?: BookAudioSession;
   onOpenBook?: (book: Book) => void;
 }) {
   const { t } = useTranslation();
-  const { current, queue } = player;
+  const { queue } = player;
+  const casting = !!cast?.activeTargetId;
+  const current = casting ? (cast.activeTrack ?? player.current) : player.current;
+  const canOpenPlayer = !!current || !!player.current;
   const album = current?.album || t('nowPlaying.unknownAlbum');
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -2078,7 +3228,7 @@ export function PlayerBar({
             <button
               className="playing-art"
               onClick={onLyrics}
-              disabled={!current}
+              disabled={!canOpenPlayer}
               aria-label={t('playerPage.fullscreenAria')}
               title={t(current ? 'playerPage.fullscreenAria' : 'playerPage.selectMedia')}
               aria-haspopup="dialog"
@@ -2116,7 +3266,7 @@ export function PlayerBar({
                               className="now-playing-link"
                               title={name}
                               aria-label={t('library.viewArtistAria', { name })}
-                              onClick={() => onOpenArtist(name)}
+                              onClick={() => onOpenArtist(name, current)}
                             >
                               {name}
                             </button>
@@ -2162,18 +3312,23 @@ export function PlayerBar({
                   )}
                 </small>
               ) : null}
+              {cast?.activeTargetId && (
+                <span className="cast-active-chip" data-testid="cast-active-chip">
+                  {cast.activeDevice
+                    ? t('cast.castingTo', { name: cast.activeDevice.name })
+                    : t('cast.deviceOfflineShort')}
+                </span>
+              )}
             </div>
             {current && <span className="format">{current.format.toUpperCase()}</span>}
           </div>
-          <PlaybackControls player={player} />
+          <PlaybackControls player={player} cast={cast} />
           <div className="player-options">
             <SleepControl player={player} />
-            {current?.podcast_id && <PlaybackRateControl player={player} />}
+            {current?.podcast_id && <PlaybackRateControl player={player} casting={casting} />}
             {!current?.podcast_id && <QualityControl player={player} />}
             {!current?.podcast_id && <GainControls trackId={current?.id} />}
-            {current && !current.podcast_id && (
-              <FavoriteButton track={current} favorites={favorites} />
-            )}
+            {current && <FavoriteButton track={current} favorites={favorites} />}
             {!current?.podcast_id && (
               <button
                 className={`lyrics-toggle icon-button ${lyricsOpen ? 'active' : ''}`}
@@ -2187,17 +3342,20 @@ export function PlayerBar({
                 {t('playerPage.lyricsShort')}
               </button>
             )}
-            <VolumeControl player={player} />
+            <VolumeControl player={player} cast={cast} />
+            <CastOutputControl cast={cast} />
             <button
               className={`icon-button ${queueOpen ? 'active' : ''}`}
               onClick={onQueue}
               aria-expanded={queueOpen}
-              aria-label={t('playerPage.queueAria')}
+              aria-label={t(
+                current?.podcast_id ? 'podcastStage.upNextAria' : 'playerPage.queueAria',
+              )}
             >
               ☷ <small>{queue.length}</small>
             </button>
           </div>
-          <PlaybackError player={player} />
+          <PlaybackError player={player} cast={cast} />
         </>
       )}
     </section>
@@ -2237,7 +3395,9 @@ export function PodcastSkipButton({
   seconds,
   direction,
   variant = 'default',
+  cast,
 }: {
+  cast?: CastController;
   player: Player;
   seconds: 15 | 30;
   direction: 'backward' | 'forward';
@@ -2245,6 +3405,7 @@ export function PodcastSkipButton({
 }) {
   const { t } = useTranslation();
   const amount = direction === 'backward' ? -seconds : seconds;
+  const restricted = !!cast?.activeTargetId && !cast.activeDevice?.capabilities.can_seek;
   return (
     <button
       className={`icon-button podcast-skip podcast-skip-${direction} ${
@@ -2255,19 +3416,42 @@ export function PodcastSkipButton({
         dir: direction === 'backward' ? t('playerPage.skipBackward') : t('playerPage.skipForward'),
         seconds,
       })}
-      onClick={() => player.seek(player.playbackTime() + amount)}
-      disabled={!player.duration}
+      aria-disabled={restricted || undefined}
+      onClick={(event) => {
+        if (restricted) castHint(event.currentTarget, t('cast.noSeek'));
+        else if (cast?.activeTargetId)
+          void cast.seekRemote(Math.min(cast.duration, cast.position.read() + amount));
+        else player.seek(player.playbackTime() + amount);
+      }}
+      disabled={cast?.activeTargetId ? !cast.duration && !restricted : !player.duration}
     >
       <PodcastSkipGlyph seconds={seconds} direction={direction} />
     </button>
   );
 }
 
-export function PlaybackControls({ player, active = true }: { player: Player; active?: boolean }) {
+export function PlaybackControls({
+  player,
+  cast,
+  active = true,
+}: {
+  player: Player;
+  cast?: CastController;
+  active?: boolean;
+}) {
   const { t } = useTranslation();
-  const { current, index, queue, duration } = player;
-  const position = usePlaybackPosition(player.position, active);
+  const { index, queue } = player;
+  const casting = !!cast?.activeTargetId;
+  const current = casting ? (cast.activeTrack ?? player.current) : player.current;
   const podcast = !!current?.podcast_id;
+  const remoteState = casting ? cast.activeState : null;
+
+  const effectivePlaying = casting
+    ? cast.playing || (!!cast.activeDevice && remoteState?.state === 'buffering')
+    : player.wantsPlayback;
+  const effectiveBuffering = casting
+    ? remoteState?.state === 'buffering' || !!cast?.busy
+    : player.buffering;
   const atQueueEnd =
     index >= queue.length - 1 &&
     (podcast
@@ -2277,7 +3461,7 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
     <div className="transport">
       <div className={`transport-buttons ${podcast ? 'podcast-transport' : ''}`}>
         {podcast ? (
-          <PodcastSkipButton player={player} seconds={15} direction="backward" />
+          <PodcastSkipButton cast={cast} player={player} seconds={15} direction="backward" />
         ) : (
           <button
             type="button"
@@ -2301,19 +3485,20 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
                       : 'sequential'
               }
             />
-            <span className="playback-mode-label" aria-hidden="true">
-              {modeNames[player.mode]}
-            </span>
           </button>
         )}
         <button
           className="icon-button transport-track-button"
-          onClick={() => player.step(-1)}
-          disabled={!current || (index <= 0 && (podcast || player.mode === 'sequential'))}
+          onClick={() => (casting ? void cast.stepRemote(-1) : player.step(-1))}
+          disabled={
+            casting
+              ? !cast.activeDevice || !current
+              : !current || (index <= 0 && (podcast || player.mode === 'sequential'))
+          }
           title={
             !current
               ? t('playerPage.selectMedia')
-              : index <= 0 && (podcast || player.mode === 'sequential')
+              : !casting && index <= 0 && (podcast || player.mode === 'sequential')
                 ? t('playerPage.queueStart')
                 : undefined
           }
@@ -2326,25 +3511,29 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
         <button
           className="play-button"
           onClick={() => {
+            if (casting) {
+              void cast.toggleRemote();
+              return;
+            }
             if (podcast) maybePlayRadioClick();
             player.toggle();
           }}
-          disabled={!current}
-          title={!current ? t('playerPage.selectMedia') : undefined}
-          aria-label={player.wantsPlayback ? t('playerPage.pause') : t('playerPage.play')}
-          aria-pressed={player.wantsPlayback}
-          aria-busy={player.buffering}
+          disabled={!current && !casting}
+          title={!current && !casting ? t('playerPage.selectMedia') : undefined}
+          aria-label={effectivePlaying ? t('playerPage.pause') : t('playerPage.play')}
+          aria-pressed={effectivePlaying}
+          aria-busy={effectiveBuffering}
         >
-          <PlaybackGlyph playing={player.wantsPlayback} buffering={player.buffering} />
+          <PlaybackGlyph playing={effectivePlaying} buffering={effectiveBuffering} />
         </button>
         <button
           className="icon-button transport-track-button"
-          onClick={() => player.step(1)}
-          disabled={!current || atQueueEnd}
+          onClick={() => (casting ? void cast.stepRemote(1) : player.step(1))}
+          disabled={casting ? !cast.activeDevice || !current : !current || atQueueEnd}
           title={
             !current
               ? t('playerPage.selectMedia')
-              : atQueueEnd
+              : !casting && atQueueEnd
                 ? t('playerPage.queueEnd')
                 : undefined
           }
@@ -2354,64 +3543,150 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
             <path d={podcast ? 'M18 5v14M6 5l8 7-8 7' : 'M17 5h2v14h-2zM5 5l11 7-11 7z'} />
           </svg>
         </button>
-        {podcast && <PodcastSkipButton player={player} seconds={30} direction="forward" />}
-        {player.buffering && (
+        {podcast && (
+          <PodcastSkipButton cast={cast} player={player} seconds={30} direction="forward" />
+        )}
+        {effectiveBuffering && (
           <span className="sr-only" role="status">
             {t('playerPage.buffering')}
           </span>
         )}
       </div>
-      <div className="timeline">
-        <time>{time(position)}</time>
-        <input
-          type="range"
-          aria-label={t('playerPage.progressAria')}
-          min="0"
-          max={duration || 1}
-          step="0.1"
-          value={Math.min(position, duration || 0)}
-          disabled={!duration}
-          title={
-            !current
-              ? t('playerPage.selectMedia')
-              : !duration
-                ? t('playerPage.durationUnavailable')
-                : undefined
-          }
-          onChange={(event) => player.seek(Number(event.target.value))}
-        />
-        <time>{time(duration)}</time>
-      </div>
+      <Timeline
+        player={player}
+        cast={casting ? cast : undefined}
+        active={active}
+        hasTrack={!!current}
+      />
     </div>
   );
 }
 
-export function VolumeControl({ player }: { player: Player }) {
+function Timeline({
+  player,
+  cast,
+  active,
+  hasTrack,
+}: {
+  player: Player;
+  cast?: CastController;
+  active: boolean;
+  hasTrack: boolean;
+}) {
   const { t } = useTranslation();
+  const { position, input } = useSeekPreview(
+    usePlaybackPosition(cast?.position ?? player.position, active),
+    `${cast?.activeTargetId}:${(cast?.activeTrack ?? player.current)?.id}`,
+    (seconds, released) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds, released)),
+  );
+  const duration = cast?.duration ?? player.duration;
+  const restricted = !!cast && !cast.activeDevice?.capabilities.can_seek;
   return (
-    <label className="volume">
-      {t('playerPage.volume')}
+    <div className="timeline">
+      <time>{time(position)}</time>
       <input
         type="range"
+        aria-label={t('playerPage.progressAria')}
+        aria-valuetext={t('playerPage.progressTimeAria', {
+          elapsed: time(position),
+          total: time(duration),
+        })}
         min="0"
-        max="1"
-        step="0.01"
-        aria-label={t('playerPage.volume')}
-        value={player.volume}
-        onChange={(event) => player.setVolume(Number(event.target.value))}
+        max={duration || 1}
+        step="0.1"
+        value={Math.min(position, duration || 0)}
+        style={{ '--played': duration ? `${(position / duration) * 100}%` : '0%' } as CSSProperties}
+        disabled={!duration && !restricted}
+        {...input}
+        {...restrictedRange(restricted && t('cast.noSeek'))}
+        title={
+          !hasTrack
+            ? t('playerPage.selectMedia')
+            : !duration
+              ? t('playerPage.durationUnavailable')
+              : undefined
+        }
       />
-    </label>
+      <time>{time(duration)}</time>
+    </div>
   );
 }
 
-export function PlaybackError({ player }: { player: Player }) {
+export function VolumeControl({ player, cast }: { player: Player; cast?: CastController }) {
   const { t } = useTranslation();
+  const casting = !!cast?.activeTargetId;
+  const muted = casting ? !!cast.activeState?.muted : player.volume === 0;
+  const canMute = !casting || !!cast.activeDevice?.capabilities.can_mute;
+  const restricted = casting && !cast.activeDevice?.capabilities.can_set_volume;
+  const percent = casting ? cast.activeState?.volume : Math.round(player.volume * 100);
+  const readout = percent == null ? '—' : percent + '%';
+  return (
+    <div className="volume" data-remote={casting || undefined}>
+      <button
+        type="button"
+        className="icon-button volume-mute"
+        aria-label={t(muted ? 'cast.unmute' : 'cast.mute')}
+        aria-pressed={muted}
+        aria-disabled={!canMute}
+        onClick={(event) => {
+          if (!canMute) castHint(event.currentTarget, t('cast.noMute'));
+          else if (casting) void cast.setRemoteMute(!muted);
+          else player.toggleMute();
+        }}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 9h4l5-4v14l-5-4H3z" />
+          {muted ? (
+            <path d="m16 9 6 6m0-6-6 6" />
+          ) : (
+            <path d="M16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13" />
+          )}
+        </svg>
+      </button>
+      <VolumeRange
+        aria-label={t(casting ? 'cast.remoteVolume' : 'playerPage.volume')}
+        aria-valuetext={readout}
+        data-help={t(restricted ? 'cast.noVolume' : 'playerPage.volumeHelp', {
+          fineKey: fineVolumeKey,
+        })}
+        value={(percent ?? (restricted ? 0 : 25)) / 100}
+        style={{ '--played': `${percent ?? (restricted ? 0 : 25)}%` } as CSSProperties}
+        {...restrictedRange(restricted && t('cast.noVolume'))}
+        onAdjust={(value) =>
+          casting ? void cast.setRemoteVolume(value * 100) : player.setVolume(value)
+        }
+      />
+      <span aria-hidden="true">{readout}</span>
+    </div>
+  );
+}
+
+export function PlaybackError({ player, cast }: { player: Player; cast?: CastController }) {
+  const { t } = useTranslation();
+  if (cast?.error && !player.error) {
+    return (
+      <div className="player-error" role="alert">
+        <span>{cast.error}</span>
+        {cast.activeTargetId && (
+          <button type="button" onClick={() => void cast.selectLocal()}>
+            {t('cast.backToLocal')}
+          </button>
+        )}
+      </div>
+    );
+  }
   return player.error ? (
     <div className="player-error" role="alert">
       {player.error}
-      <button onClick={() => player.start(player.queue, player.index)}>
-        {t('playerPage.retry')}
-      </button>
+      <button onClick={player.retryPlayback}>{t('playerPage.retry')}</button>
     </div>
   ) : null;
 }
@@ -2448,22 +3723,26 @@ export function QualityControl({ player }: { player: Player }) {
   );
 }
 
-export function PlaybackRateControl({ player }: { player: Player }) {
+export function PlaybackRateControl({ player, casting }: { player: Player; casting?: boolean }) {
   const { t } = useTranslation();
   return (
     <label className="playback-rate-control">
       <span>{t('playerPage.playbackRate')}</span>
-      <select
-        aria-label={t('playerPage.playbackRateAria')}
-        value={player.playbackRate}
-        onChange={(event) => player.setPlaybackRate(Number(event.target.value))}
-      >
-        {PLAYBACK_RATES.map((rate) => (
-          <option key={rate} value={rate}>
-            {rate}×
-          </option>
-        ))}
-      </select>
+      {casting ? (
+        <CastFixedRate label={t('playerPage.playbackRateAria')} />
+      ) : (
+        <select
+          aria-label={t('playerPage.playbackRateAria')}
+          value={player.playbackRate}
+          onChange={(event) => player.setPlaybackRate(Number(event.target.value))}
+        >
+          {PLAYBACK_RATES.map((rate) => (
+            <option key={rate} value={rate}>
+              {rate}×
+            </option>
+          ))}
+        </select>
+      )}
     </label>
   );
 }

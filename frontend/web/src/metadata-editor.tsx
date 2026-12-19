@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { api, NetworkError, type Track } from './api';
 import { OnlineMetadataMatcher } from './online-metadata-matcher';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
+import { EditHistory } from './edit-history';
 import { LyricsEditor } from './lyrics-editor';
 import { splitMultiValue } from './metadata-parser';
 import type { Player } from './player';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import {
   changedFields,
   conflictGroups,
@@ -33,6 +35,10 @@ export type MetadataFields = Pick<
   | 'arrangers'
   | 'vocalists'
   | 'genres'
+  | 'tags'
+  | 'label'
+  | 'catalog_number'
+  | 'description'
   | 'track_total'
   | 'disc_total'
   | 'release_date'
@@ -64,6 +70,10 @@ const labelKeys: Record<keyof MetadataFields, string> = {
   arrangers: 'metadataEditor.fieldArrangers',
   vocalists: 'metadataEditor.fieldVocalists',
   genres: 'metadataEditor.fieldGenres',
+  tags: 'metadataEditor.fieldTags',
+  label: 'metadataEditor.fieldLabel',
+  catalog_number: 'metadataEditor.fieldCatalogNumber',
+  description: 'metadataEditor.fieldDescription',
   track_total: 'metadataEditor.fieldTrackTotal',
   disc_total: 'metadataEditor.fieldDiscTotal',
   release_date: 'metadataEditor.fieldReleaseDate',
@@ -72,6 +82,17 @@ const labelKeys: Record<keyof MetadataFields, string> = {
   album_artist_credit: 'metadataEditor.fieldAlbumArtistCredit',
 };
 const fields = Object.keys(labelKeys) as (keyof MetadataFields)[];
+const listFields = new Set<string>([
+  'artists',
+  'album_artists',
+  'composers',
+  'lyricists',
+  'arrangers',
+  'vocalists',
+  'genres',
+  'tags',
+]);
+const numberFields = new Set<string>(['track_number', 'disc_number', 'track_total', 'disc_total']);
 function display(value: unknown): string {
   return Array.isArray(value) ? value.join('\n') : value == null ? '' : String(value);
 }
@@ -90,7 +111,8 @@ export function MetadataEditor({
   const getLabel = (key: keyof MetadataFields) => t(labelKeys[key]);
   const dialog = useRef<HTMLDialogElement>(null);
   const scrollBody = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<'metadata' | 'lyrics' | 'online'>('metadata');
+  const [tab, setTab] = useState<'metadata' | 'lyrics' | 'history'>('metadata');
+  const [lyricsRevision, setLyricsRevision] = useState(0);
   const request = useRef<AbortController | null>(null);
   const [record, setRecord] = useState<MetadataRecord | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -124,6 +146,10 @@ export function MetadataEditor({
       release_date: 'release_date',
       original_date: 'original_date',
       genres: 'genres',
+      tags: 'tags',
+      label: 'label',
+      catalog_number: 'catalog_number',
+      description: 'description',
       composers: 'composers',
       lyricists: 'lyricists',
       arrangers: 'arrangers',
@@ -174,12 +200,11 @@ export function MetadataEditor({
       });
   }
   useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
+    const closeDialog = openModalDialog(dialog.current);
     load();
     return () => {
       request.current?.abort();
-      node?.close();
+      closeDialog();
     };
   }, [track.id]);
   const overrides: Record<string, unknown> = Object.fromEntries(
@@ -189,23 +214,18 @@ export function MetadataEditor({
   );
   for (const key of overridden.filter((k) => fields.includes(k as keyof MetadataFields))) {
     const value = values[key];
-    overrides[key] = [
-      'artists',
-      'album_artists',
-      'composers',
-      'lyricists',
-      'arrangers',
-      'vocalists',
-      'genres',
-    ].includes(key)
+    overrides[key] = listFields.has(key)
       ? value === display(record?.effective[key as keyof MetadataFields])
         ? record?.effective[key as keyof MetadataFields]
         : splitMultiValue(value)
-      : ['track_number', 'disc_number', 'track_total', 'disc_total'].includes(key)
+      : numberFields.has(key)
         ? value.trim()
           ? Number(value)
           : null
-        : value.trim() || (['album', 'release_date', 'original_date'].includes(key) ? null : '');
+        : value.trim() ||
+          (['album', 'release_date', 'original_date', 'label', 'catalog_number'].includes(key)
+            ? null
+            : '');
   }
   function validate() {
     if (overridden.includes('title') && !values.title.trim()) {
@@ -373,13 +393,13 @@ export function MetadataEditor({
       load();
   }
   const next = record ? { ...record.observed, ...overrides } : null;
+  const metadataChanged =
+    record &&
+    (fields.some((key) => values[key] !== display(record.effective[key])) ||
+      overridden.length !== Object.keys(record.overrides).length ||
+      overridden.some((key) => !Object.hasOwn(record.overrides, key)));
   function closeEditor() {
     if (busy || lyricsState.busy) return;
-    const metadataChanged =
-      record &&
-      (fields.some((key) => values[key] !== display(record.effective[key])) ||
-        overridden.length !== Object.keys(record.overrides).length ||
-        overridden.some((key) => !Object.hasOwn(record.overrides, key)));
     if (
       (!metadataChanged && !lyricsState.dirty) ||
       window.confirm(t('common.discardUnsavedChanges'))
@@ -412,7 +432,7 @@ export function MetadataEditor({
       <div className="scroll-dialog-body" ref={scrollBody}>
         <nav className="management-tabs" aria-label={t('metadataEditor.tabsAria')}>
           <button
-            disabled={lyricsState.busy}
+            disabled={formBusy || lyricsState.busy}
             aria-pressed={tab === 'metadata'}
             onClick={() => setTab('metadata')}
           >
@@ -425,7 +445,40 @@ export function MetadataEditor({
           >
             {t('metadataEditor.tabLyrics')}
           </button>
+          <button
+            disabled={formBusy || lyricsState.busy || !record}
+            aria-pressed={tab === 'history'}
+            onClick={() => setTab('history')}
+          >
+            {t('editHistory.title')}
+          </button>
         </nav>
+        {tab === 'history' && record && (
+          <EditHistory
+            track={record}
+            label={(key) => getLabel(key as keyof MetadataFields)}
+            dirty={!!metadataChanged || !!recovery || lyricsState.dirty}
+            busy={busy}
+            setBusy={setBusy}
+            onReload={() => {
+              setTab('metadata');
+              setLyricsRevision((revision) => revision + 1);
+              load();
+            }}
+            onRestored={async (kind) => {
+              if (kind === 'track_lyrics') {
+                window.dispatchEvent(
+                  new CustomEvent('wildstring:lyrics-updated', { detail: track.id }),
+                );
+                setLyricsRevision((revision) => revision + 1);
+                setTab('lyrics');
+              } else {
+                await onSaved(track.id);
+                onClose();
+              }
+            }}
+          />
+        )}
         <div
           hidden={tab !== 'metadata' || (!!latest && preview)}
           inert={formBusy || recovery?.kind === 'unchecked'}
@@ -434,17 +487,7 @@ export function MetadataEditor({
             <>
               <p className="muted">{t('metadataEditor.noticeEffective')}</p>
               {fillNotice && (
-                <div
-                  style={{
-                    background: 'rgba(144, 238, 144, 0.15)',
-                    border: '1px solid rgba(144, 238, 144, 0.4)',
-                    color: '#98fb98',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    fontSize: '12px',
-                    margin: '8px 0',
-                  }}
-                >
+                <div className="metadata-fill-notice" role="status">
                   ✓ {fillNotice}
                 </div>
               )}
@@ -502,33 +545,29 @@ export function MetadataEditor({
                             : t('metadataEditor.sourceFileTag')}
                         </span>
                       </span>
-                      {[
-                        'artists',
-                        'album_artists',
-                        'composers',
-                        'lyricists',
-                        'arrangers',
-                        'vocalists',
-                        'genres',
-                      ].includes(key) ? (
+                      {listFields.has(key) || key === 'description' ? (
                         <textarea
                           aria-label={getLabel(key)}
                           value={values[key] || ''}
-                          maxLength={10000}
+                          maxLength={key === 'description' ? 4096 : 10000}
                           rows={2}
                           onChange={(e) => {
                             setValues({ ...values, [key]: e.target.value });
                             setOverridden((keys) => [...new Set([...keys, key])]);
                           }}
-                          placeholder={t('metadataEditor.listInputPlaceholder')}
+                          placeholder={
+                            listFields.has(key)
+                              ? t('metadataEditor.listInputPlaceholder')
+                              : undefined
+                          }
                         />
                       ) : (
                         <input
                           aria-label={getLabel(key)}
-                          type={key.endsWith('number') || key.endsWith('total') ? 'number' : 'text'}
+                          type={numberFields.has(key) ? 'number' : 'text'}
                           min={1}
                           max={99999}
-                          maxLength={1000}
+                          maxLength={key === 'label' || key === 'catalog_number' ? 500 : 1000}
                           value={values[key] || ''}
                           onChange={(e) => {
                             setValues({ ...values, [key]: e.target.value });
@@ -693,7 +732,7 @@ export function MetadataEditor({
           )}
         </div>
         <LyricsEditor
-          key={track.id}
+          key={`${track.id}:${lyricsRevision}`}
           track={track}
           player={player}
           active={tab === 'lyrics'}
@@ -721,7 +760,6 @@ export function MetadataEditor({
           </button>
           {(!preview || !latest) && (
             <button
-              className="text-button"
               disabled={formBusy || recovery?.kind === 'unchecked'}
               onClick={() => {
                 setOverridden([]);

@@ -1,0 +1,156 @@
+dialog.people-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--modal-shadow);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.people-dialog fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.people-dialog p {
+  margin: 0;
+  line-height: 1.55;
+}
+.people-dialog label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.people-dialog :is(select, input[type='text']) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+.people-dialog .people-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+.people-row,
+.people-actions,
+.people-dialog label.people-choice,
+.people-dialog [role='alert'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.people-row {
+  align-items: end;
+  justify-content: space-between;
+}
+.people-row > label {
+  flex: 1 1 190px;
+}
+.people-row > :not(label) {
+  align-self: center;
+}
+.people-actions {
+  justify-content: end;
+}
+.people-dialog label.people-choice {
+  flex-wrap: nowrap;
+  align-self: center;
+  cursor: pointer;
+}
+.people-dialog label.people-choice input {
+  flex: none;
+}
+.people-dialog fieldset > label.people-choice {
+  align-self: flex-start;
+}
+.people-dialog [role='alert'] {
+  color: var(--danger);
+}
+
+.people-dialog::backdrop {
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
+}
+.people-dialog .editor-heading h2 {
+  font-size: 20px;
+}
+.people-dialog .primary {
+  border-radius: 999px;
+  padding-inline: 18px;
+}
+
+.people-evidence {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+dialog.show-people {
+  width: min(680px, calc(100vw - 32px));
+}
+.show-people .scroll-dialog-header {
+  display: block;
+}
+.show-people .editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.show-people .editor-heading h2 {
+  margin: 0;
+}
+.show-people .muted,
+.show-people-item > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.show-people-filters,
+.show-people-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.show-people-filters {
+  margin-top: 16px;
+}
+.show-people-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.show-people-filters button[aria-pressed='true'] {
+  background: var(--row-active);
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--border-strong);
+}
+.show-people-item {
+  padding-block: 12px;
+  column-gap: 16px;
+}
+.show-people-item + .show-people-item {
+  border-top: 1px solid var(--border);
+}
+.show-people-item > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.show-people-item p {
+  margin-top: 4px;
+}

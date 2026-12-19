@@ -50,13 +50,13 @@
   }
 }
 .track-list .track-row.current,
-.music-discovery .daily-track.is-current {
+.music-discovery .discovery-track.is-current {
   background: var(--workspace-selected);
   border-radius: 8px;
 }
 /* A short rounded bar marks the current song without bending around the row corners. */
 .track-list .track-row.current::before,
-.music-discovery .daily-track.is-current::before {
+.music-discovery .discovery-track.is-current::before {
   content: '';
   position: absolute;
   left: 0;
@@ -65,9 +65,6 @@
   width: 3px;
   border-radius: 3px;
   background: var(--accent);
-}
-.discovery-track .track-title strong > .playback-indicator {
-  margin-right: 7px;
 }
 @media (prefers-reduced-motion: reduce) {
   .playback-indicator[data-animate='true'] > span {

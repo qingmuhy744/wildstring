@@ -1,8 +1,10 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
+  captureExperience,
   captureThemes,
   leaveSettings,
   login,
+  mockAssistantModel,
   personalSettings,
   podcastCatalog,
   section,
@@ -35,6 +37,7 @@ async function evidence(page: Page, info: TestInfo, name: string, target = page.
 }
 
 test('书架按范围显示提醒并直达书库待确认文件，整理可切换音乐', async ({ page, isMobile }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   let pending = [
     { id: 'one', relative_path: '有声书/需要确认的扫描说明.txt' },
@@ -243,15 +246,15 @@ for (const profile of ['librarian', 'listener']) {
   });
 }
 
-test('节目详情支持返回时取消、失败重试、底栏及全屏跳回，并禁用播客进度共享', async ({
+test('节目详情支持返回时取消、失败重试、底栏及全屏跳回，并在尝试共享播客时提示', async ({
   page,
 }, info) => {
   test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Use make test-podcast-web.');
   await login(page);
   await podcastCatalog(page);
   const podcast = page.locator('.podcast-card').filter({ hasText: '午后广播测试' });
-  const path = '**/api/v1/podcasts/radio-test';
-  const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
+  const path = '**/api/v1/podcasts/radio-test/episodes?*';
+  const detail = await (await page.request.get('/api/v1/podcasts/radio-test/episodes')).json();
   const shows = await (await page.request.get('/api/v1/podcasts')).json();
   const second = {
     ...shows.find((show: { id: string }) => show.id === 'radio-test'),
@@ -261,7 +264,7 @@ test('节目详情支持返回时取消、失败重试、底栏及全屏跳回�
   await page.route(/\/api\/v1\/podcasts\?followed=true$/, (route) =>
     route.fulfill({ json: [...shows, second] }),
   );
-  await page.route('**/api/v1/podcasts/second-show', (route) =>
+  await page.route('**/api/v1/podcasts/second-show/episodes?*', (route) =>
     route.fulfill({ json: { ...detail, podcast: second } }),
   );
   await page.reload();
@@ -313,8 +316,10 @@ test('节目详情支持返回时取消、失败重试、底栏及全屏跳回�
   await page.locator('.episode-play-btn').first().click();
   const showLink = page.getByRole('button', { name: '打开节目：午后广播测试' });
   await expect(showLink).toBeVisible();
+  // Keep the short fixture from advancing while capturing all viewport and theme pairs.
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
   await back.click();
-  await expect(page.locator('.app-shell .toast')).toBeHidden();
+  await expect(page.locator('[data-sonner-toast]')).toBeHidden();
   await evidence(page, info, 'podcast-player-link', showLink);
   await showLink.click();
   await expect(page.locator('.episode-play-btn').first()).toBeVisible();
@@ -333,8 +338,12 @@ test('节目详情支持返回时取消、失败重试、底栏及全屏跳回�
   await expect(page.locator('.episode-play-btn').first()).toBeVisible();
 
   await personalSettings(page, 'downloads');
-  await expect(page.getByRole('button', { name: '共享当前播放进度' })).toBeDisabled();
+  const share = page.getByRole('button', { name: '共享当前播放进度' });
+  await expect(share).toBeEnabled();
+  await expect(page.getByText(/队列包含播客单集/)).toHaveCount(0);
+  await captureExperience(page, 'settings');
+  await share.click();
   await expect(page.getByText(/队列包含播客单集/)).toBeVisible();
-  await evidence(page, info, 'podcast-sharing', page.getByText(/队列包含播客单集/));
+  await evidence(page, info, 'podcast-sharing', share);
   await leaveSettings(page);
 });

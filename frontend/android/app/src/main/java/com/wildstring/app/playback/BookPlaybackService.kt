@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -27,6 +28,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.google.gson.JsonObject
 import com.wildstring.app.MainActivity
 import com.wildstring.app.data.BookSync
+import com.wildstring.app.data.PlaybackSharing
 import com.wildstring.app.data.Repository
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.Executors
@@ -41,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
 @OptIn(UnstableApi::class)
 class BookPlaybackService : MediaSessionService() {
     @Inject lateinit var repository: Repository
+    @Inject lateinit var sharing: PlaybackSharing
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -49,12 +52,17 @@ class BookPlaybackService : MediaSessionService() {
     private var checkpointKey: Pair<String, String>? = null
     private var checkpointToken: String? = null
     private var checkpoint: BookSync? = null
-    private var started: Pair<String, String>? = null
+    private var startedToken: String? = null
     private var sleep: Job? = null
     private var sleepEndElapsedMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
+        // PlaybackService retains the music/podcast queue. Its late pause or artwork updates
+        // must not replace the notification (and platform session token) of a playing book.
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).setNotificationId(BOOK_NOTIFICATION_ID).build(),
+        )
         isActive = true
         val extractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
@@ -88,6 +96,7 @@ class BookPlaybackService : MediaSessionService() {
                                 .add(SessionCommand(SLEEP, Bundle.EMPTY))
                                 .add(SessionCommand(SLEEP_STATUS, Bundle.EMPTY))
                                 .add(SessionCommand(STOP_CLEAR, Bundle.EMPTY))
+                                .add(SessionCommand(DETACH_CAST, Bundle.EMPTY))
                                 .build())
                             .build()
                         controller.isTrusted -> MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
@@ -140,6 +149,10 @@ class BookPlaybackService : MediaSessionService() {
                             SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putInt("minutes", remainingMin) }),
                         )
                     }
+                    if (customCommand.customAction == DETACH_CAST) {
+                        clearSessionPlayback()
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
                     if (customCommand.customAction == STOP_CLEAR) {
                         save(player.currentMediaItem, player.currentPosition)
                         clearSessionPlayback()
@@ -171,35 +184,49 @@ class BookPlaybackService : MediaSessionService() {
             .build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) started = identity(player.currentMediaItem)
-                save(player.currentMediaItem, player.currentPosition)
+                if (isPlaying) {
+                    startedToken = player.currentMediaItem?.mediaMetadata?.extras?.getString("syncToken")
+                    save(player.currentMediaItem, player.currentPosition, event = "playing")
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && player.playbackState != Player.STATE_ENDED) {
+                    save(player.currentMediaItem, player.currentPosition, event = "paused")
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
-                    save(player.currentMediaItem, player.currentPosition, completed = true)
+                    val item = player.currentMediaItem
+                    val end = item?.mediaMetadata?.extras?.getLong("duration") ?: player.currentPosition
+                    save(item, end, completed = true)
                 }
             }
 
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
             ) {
-                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
-                    newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") == true
-                ) {
+                val automatic = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+                val previousMs = if (automatic) {
+                    oldPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: oldPosition.positionMs
+                } else oldPosition.positionMs
+                if (automatic && newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") == true) {
                     val next = nextVisibleItem(newPosition.mediaItemIndex)
                     if (next != null) {
+                        save(oldPosition.mediaItem, previousMs)
                         player.seekTo(next, 0)
                     } else {
                         player.pause()
-                        val duration = oldPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: oldPosition.positionMs
-                        player.seekTo(oldPosition.mediaItemIndex, duration)
-                        save(oldPosition.mediaItem, duration, completed = true)
+                        player.seekTo(oldPosition.mediaItemIndex, previousMs)
+                        save(oldPosition.mediaItem, previousMs, completed = true)
                     }
                     return
                 }
-                if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
-                    save(oldPosition.mediaItem, oldPosition.positionMs)
+                if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex &&
+                    (previousMs > 0 || oldPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") != true)
+                ) {
+                    save(oldPosition.mediaItem, previousMs)
                 }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     val duration = newPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: 0L
@@ -212,7 +239,7 @@ class BookPlaybackService : MediaSessionService() {
         work.launch {
             while (isActive) {
                 delay(10_000)
-                if (player.isPlaying) save(player.currentMediaItem, player.currentPosition)
+                if (player.isPlaying) save(player.currentMediaItem, player.currentPosition, event = "playing")
             }
         }
         work.launch {
@@ -257,7 +284,7 @@ class BookPlaybackService : MediaSessionService() {
     }
 
     private fun clearSessionPlayback() {
-        started = null
+        startedToken = null
         checkpoint = null
         checkpointKey = null
         checkpointToken = null
@@ -279,10 +306,13 @@ class BookPlaybackService : MediaSessionService() {
         return owner to book
     }
 
-    private fun save(item: MediaItem?, position: Long, completed: Boolean = false) {
+    private fun save(item: MediaItem?, position: Long, completed: Boolean = false, event: String = "seek") {
         val key = identity(item) ?: return
-        if (key != started || key.first != repository.session.cacheScope()) return
+        if (key.first != repository.session.cacheScope()) return
         val extras = item?.mediaMetadata?.extras ?: return
+        val syncToken = extras.getString("syncToken") ?: return
+        if (syncToken != startedToken) return
+        val handoff = sharing.handoffHeader(if (completed) "ended" else event)
         val fields = JsonObject().apply {
             addProperty("chapter_index", extras.getInt("chapter"))
             addProperty("chapter_position_ms", position.coerceIn(0, extras.getLong("duration")))
@@ -291,19 +321,20 @@ class BookPlaybackService : MediaSessionService() {
         }
         val initialVersion = extras.getInt("baseVersion", -1).takeIf { it >= 0 }
         val initialIntent = extras.getString("intent") ?: "resume"
-        val syncToken = extras.getString("syncToken")
         work.launch {
             progressLock.withLock {
                 if (key.first != repository.session.cacheScope()) return@withLock
                 try {
                     if (checkpointKey != key || checkpointToken != syncToken) {
-                        val sync = BookSync(repository, key.second, "listening", initialVersion, initialIntent)
+                        val sync = repository.listeningSync(syncToken) {
+                            BookSync(repository, key.second, "listening", initialVersion, initialIntent)
+                        }
                         if (initialVersion == null) sync.load()
                         checkpoint = sync
                         checkpointKey = key
                         checkpointToken = syncToken
                     }
-                    checkpoint?.save(fields)
+                    checkpoint?.save(fields, handoff)
                 } catch (cause: CancellationException) {
                     throw cause
                 } catch (_: Exception) {
@@ -325,10 +356,12 @@ class BookPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val BOOK_NOTIFICATION_ID = 1002
         @Volatile var isActive: Boolean = false
             private set
         const val SLEEP = "wildstring.book.sleep"
         const val SLEEP_STATUS = "wildstring.book.sleep.status"
         const val STOP_CLEAR = "wildstring.book.stop"
+        const val DETACH_CAST = "wildstring.book.cast"
     }
 }

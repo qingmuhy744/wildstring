@@ -9,14 +9,16 @@ from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse
 from starlette.routing import Match
 
+from wildstring.library.repository import TRACK_SOURCE
 from wildstring.library.scope import (
     LibraryContext,
     allowed_ids,
     current_library,
-    first_visible_library,
+    library_for_root,
     object_library,
     object_source,
     references,
+    visible_libraries,
 )
 
 MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
@@ -28,6 +30,7 @@ EXEMPT_PREFIXES = (
     "users",
     "manage/users",
     "podcasts",
+    "compute/batches",
     "libraries",
     "remote-storage",
     "site-access",
@@ -37,15 +40,19 @@ EXEMPT_PREFIXES = (
     "manage/transcoding",
     "lastfm",
     "settings",
+    "cast",
+    "events",
 )
 EXACT_EXEMPT_PATHS = frozenset(
     {
+        "/api/v1/manage/history/cleanup",
         "/api/v1/manage/providers",
         "/api/v1/manage/providers/network-test",
         "/api/v1/manage/providers/sources",
     }
 )
 BROWSING_PREFIXES = (
+    "compute/jobs/",  # The job resolves its own episode, book or music permissions.
     "tracks",
     "albums",
     "artists",
@@ -61,6 +68,17 @@ BROWSING_PREFIXES = (
 )
 
 
+def _is_cast_media_path(path: str, method: str) -> bool:
+    match path.removeprefix("/api/v1/").split("/"):
+        case ["tracks", identity, "stream"] | ["podcasts", "episodes", identity, "stream"]:
+            return bool(identity) and method in {"GET", "HEAD"}
+        case ["books", identity, "audiobook", "files", index, "stream"]:
+            return bool(identity) and index.isdigit() and method in {"GET", "HEAD"}
+        case ["tracks" | "podcasts" | "books", identity, "cover"]:
+            return bool(identity) and method == "GET"
+    return False
+
+
 def _outside_music_scope(path: str) -> bool:
     if path in EXACT_EXEMPT_PATHS:
         return True
@@ -69,8 +87,10 @@ def _outside_music_scope(path: str) -> bool:
     route = path.removeprefix("/api/v1/")
     if route.startswith("agent/tools/"):
         from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
+        from wildstring.agent_podcast_review import DEFINITIONS as PODCAST_TOOLS
 
-        return route.removeprefix("agent/tools/") in BOOK_TOOLS
+        name = route.removeprefix("agent/tools/")
+        return name in BOOK_TOOLS or name in PODCAST_TOOLS
     return route.startswith(
         ("agent/books/", "agent/book-libraries/", "agent/book-curation-jobs/")
     ) or route.partition("/")[0] in {
@@ -79,14 +99,22 @@ def _outside_music_scope(path: str) -> bool:
     }
 
 
-def _book_draft_request(db, path, user_id, body):
+def _non_music_draft_request(db, path, user_id, body):
     prefix = "/api/v1/agent/"
     if not path.startswith(prefix):
         return False
     route = path.removeprefix(prefix)
     if route in {"drafts", "tools/create_draft"}:
         return bool(
-            body and body.get("kind") in {"book_curation", "book_curation_batch", "book_rule"}
+            body
+            and body.get("kind")
+            in {
+                "book_transcript_review",
+                "book_curation",
+                "book_curation_batch",
+                "book_rule",
+                "podcast_transcript_review",
+            }
         )
     if route.startswith("drafts/"):
         identity = route.removeprefix("drafts/").partition("/")[0]
@@ -98,7 +126,7 @@ def _book_draft_request(db, path, user_id, body):
         return False
     return (
         db.execute(
-            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch','book_rule')",
+            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_transcript_review','book_curation','book_curation_batch','book_rule','podcast_transcript_review')",
             (identity, user_id),
         ).fetchone()
         is not None
@@ -107,19 +135,19 @@ def _book_draft_request(db, path, user_id, body):
 
 class LibraryAccess:
     def __init__(self, app, *, auth, catalog, router):
-        self.app, self.auth, self.catalog, self.router = app, auth, catalog, router
+        self.app, self.auth, self.catalog = app, auth, catalog
         # FastAPI's included routers match branches without exposing path parameters.
         # Use their effective leaf routes so prefixes and parameter converters remain exact.
-        self.routes = [
-            leaf
-            for route in router.routes
+        self.routes = {}
+        for route in router.routes:
             for leaf in (
                 route.effective_route_contexts()
                 if hasattr(route, "effective_route_contexts")
                 else (route,)
-            )
-            if getattr(leaf, "path", "").startswith("/api/v1/")
-        ]
+            ):
+                path = getattr(leaf, "path", "")
+                if path.startswith("/api/v1/"):
+                    self.routes.setdefault(path.split("/")[3], []).append(leaf)
 
     def _resolve_context_with_db(
         self, db, scope, request: Request, user: dict, body_bytes: bytes | None
@@ -135,10 +163,12 @@ class LibraryAccess:
                 value = None
             if isinstance(value, dict):
                 body = value
-        exempt = _outside_music_scope(path) or _book_draft_request(db, path, user["id"], body)
-        visible: set[str] = set()
+        exempt = _outside_music_scope(path) or _non_music_draft_request(db, path, user["id"], body)
+        visible: frozenset[str] = frozenset()
         try:
-            visible = allowed_ids(db, user["id"])
+            ordered = visible_libraries(db, user["id"], profile=user["profile"])
+            visible = frozenset(ordered)
+            home = next(iter(ordered), None)
             if not exempt:
                 selection = query.get(
                     "library_id", [request.headers.get("x-wildstring-library", "all")]
@@ -150,7 +180,7 @@ class LibraryAccess:
                 targets = []
                 parameters = {}
                 matched = False
-                for route in self.routes:
+                for route in self.routes.get(path.split("/")[3], ()):
                     match, child = route.matches(scope)
                     if match == Match.FULL:
                         parameters = child.get("path_params", {})
@@ -198,6 +228,19 @@ class LibraryAccess:
                             source = object_source(db, identity) or source
                 libraries = set()
                 for field, identity in targets:
+                    if (
+                        field == "id"
+                        and identity == parameters.get("track_id")
+                        and (path.endswith("/cover") or path.endswith("/stream"))
+                        and scope["method"] in {"GET", "HEAD"}
+                    ):
+                        row = db.execute(TRACK_SOURCE + " WHERE t.id=?", (identity,)).fetchone()
+                        if row is not None:
+                            if row["library_id"] not in visible:
+                                raise HTTPException(404, "track_not_found")
+                            libraries.add(row["library_id"])
+                            request.state.track_source = dict(row)
+                        continue
                     # field is selected only from the two fixed column literals above.
                     row = db.execute(
                         "SELECT library_id FROM tracks WHERE id=? LIMIT 1"
@@ -246,10 +289,32 @@ class LibraryAccess:
                         ):
                             raise HTTPException(409, "music_library_required")
                         raise HTTPException(403, "library_access_required")
-                    selected = first_visible_library(db, visible)
+                    selected = home
                 context = LibraryContext(
                     user["id"], selected, source if isinstance(source, str) else "import"
                 )
+                # These synchronous read routes can consume the authorization snapshot.
+                # Other routes and background work continue to resolve live scope.
+                if scope["method"] in {"GET", "HEAD"} and path.split("/")[3] in {
+                    "tracks",
+                    "albums",
+                    "artists",
+                    "browse-index",
+                }:
+                    original = (
+                        library_for_root(db, self.catalog.settings.library_dir)
+                        if selected is None and visible
+                        else None
+                    )
+                    context = LibraryContext(
+                        context.user_id,
+                        context.library_id,
+                        context.source_id,
+                        self.catalog.database.path,
+                        visible,
+                        home,
+                        selected or (original[0] if original and original[0] in visible else home),
+                    )
                 # Keep the on-disk tree stable while copy/verification is pending.
                 if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"} and (
                     path.startswith("/api/v1/manage/")
@@ -268,29 +333,44 @@ class LibraryAccess:
         fingerprint = hashlib.sha256(json.dumps(sorted(visible)).encode()).hexdigest()[:16]
         return context, fingerprint, None
 
-    def _resolve_context(self, scope, request: Request, user: dict, body_bytes: bytes | None):
-        with self.catalog.database.connect(scoped=False) as db:
-            return self._resolve_context_with_db(db, scope, request, user, body_bytes)
-
-    def _authenticate_and_resolve(self, scope, request: Request):
+    def _authenticate_and_resolve(self, scope, request: Request, body_bytes: bytes | None = None):
         with self.catalog.database.connect(scoped=False) as db:
             try:
                 user = self.auth._require_session_with_connection(request, connection=db)
-            except HTTPException:
-                return None, None, "", None
+            except HTTPException as error:
+                return None, None, "", error
             context, fingerprint, error = self._resolve_context_with_db(
-                db, scope, request, user, None
+                db, scope, request, user, body_bytes
             )
             return user, context, fingerprint, error
+
+    def _authenticate_cast_media(self, scope, request: Request, bearer: str):
+        with self.catalog.database.connect(scoped=False) as db:
+            auth_result = self.auth.authenticate_cast_node_token(bearer, connection=db)
+            if auth_result is None:
+                return None, None, "", HTTPException(401, "authentication_required")
+            node, owner_user = auth_result
+            request.state.user = owner_user
+            request.state.cast_node_id = node["id"]
+            context, fingerprint, error = self._resolve_context_with_db(
+                db, scope, request, owner_user, None
+            )
+            return owner_user, context, fingerprint, error
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope["path"].startswith("/api/v1/"):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
-        token_value = self.auth.session_token(request)
-        if not token_value or len(token_value) > 128:
-            return await self.app(scope, receive, send)
         path = scope["path"]
+        bearer = (
+            self.auth.cast_node_bearer_token(request)
+            if _is_cast_media_path(path, scope["method"])
+            else ""
+        )
+        if not bearer:
+            token_value = self.auth.session_token(request)
+            if not token_value or len(token_value) > 128:
+                return await self.app(scope, receive, send)
         exempt = _outside_music_scope(path)
         replay = None
         needs_body_buffer = (
@@ -317,14 +397,25 @@ class LibraryAccess:
                     )(scope, receive, send)
                 buffer.extend(chunk)
             replay = bytes(buffer)
-            context, fingerprint, error = await anyio.to_thread.run_sync(
-                self._resolve_context, scope, request, user, replay
-            )
-        else:
+            # Authorization may change while an authenticated client uploads a body.
+            request.state.user = None
             user, context, fingerprint, error = await anyio.to_thread.run_sync(
-                self._authenticate_and_resolve, scope, request
+                self._authenticate_and_resolve, scope, request, replay
             )
             if user is None:
+                return await JSONResponse({"detail": error.detail}, status_code=error.status_code)(
+                    scope, receive, send
+                )
+        else:
+            if bearer:
+                user, context, fingerprint, error = await anyio.to_thread.run_sync(
+                    self._authenticate_cast_media, scope, request, bearer
+                )
+            else:
+                user, context, fingerprint, error = await anyio.to_thread.run_sync(
+                    self._authenticate_and_resolve, scope, request
+                )
+            if user is None and not bearer:
                 return await self.app(scope, receive, send)
         if error is not None:
             return await JSONResponse(

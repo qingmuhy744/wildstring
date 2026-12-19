@@ -212,7 +212,8 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   expect(memberResponse.status()).toBe(201);
   const memberId = (await memberResponse.json()).id;
   await page.reload();
-  await manageTab(page, '书库与存储');
+  // Reload restores this tab. Wait for its lazy module instead of toggling management again.
+  await expect(panel).toBeVisible();
   const card = panel.getByRole('button', { name, exact: true });
   const trigger = panel.getByRole('button', { name: `${name}的更多操作`, exact: true });
   await expect(card).toBeVisible();
@@ -782,17 +783,20 @@ test('库卡片菜单支持焦点、互斥、边界夹紧和短视口内部滚�
   await expect(cardB).toBeFocused();
 
   await triggerA.click();
+  await expect(menuA.getByRole('menuitem', { name: '管理详情' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(menuA).toHaveCount(0);
   await expect(cardA).toBeFocused();
 
   await triggerA.click();
-  await triggerA.dispatchEvent('click');
+  await expect(menuA).toBeVisible();
+  await triggerA.click();
   await expect(menuA).toHaveCount(0);
   await expect(triggerA).toBeFocused();
 
   await triggerA.click();
-  await triggerB.dispatchEvent('click');
+  await expect(menuA).toBeVisible();
+  await triggerB.click();
   await expect(menuA).toHaveCount(0);
   await expect(menuB.getByRole('menuitem', { name: '管理详情' })).toBeFocused();
   await panel.getByRole('heading', { name: '书库与存储配置' }).click();

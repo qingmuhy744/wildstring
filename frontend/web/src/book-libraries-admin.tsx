@@ -1,3 +1,5 @@
+import { visibleInterval } from './visible-interval';
+import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage, NetworkError } from './api';
@@ -98,7 +100,7 @@ export function BookLibraryManager({
   onOpenDrafts,
 }: {
   canOwner: boolean;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
   onOpenLibrary: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -287,10 +289,10 @@ export function BookLibraryManager({
       });
     if (selected?.storage_backend !== 'gdrive') loadMigrations();
     const timer =
-      selected?.storage_backend === 'gdrive' ? undefined : window.setInterval(loadMigrations, 2500);
+      selected?.storage_backend === 'gdrive' ? undefined : visibleInterval(loadMigrations, 2500);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      timer?.();
     };
   }, [canOwner, detailId, selected?.storage_backend, currentMode, currentRoot, loadLibraries]);
 
@@ -777,7 +779,7 @@ export function BookLibraryManager({
                 disabled={formLocked}
               />
               {parsedSources.length > 0 && (
-                <fieldset disabled={formLocked}>
+                <fieldset className="watch-folders" disabled={formLocked}>
                   <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
                   {parsedSources.map((root, index) => (
                     <label className="music-library-grant-option" key={`${root}:${index}`}>

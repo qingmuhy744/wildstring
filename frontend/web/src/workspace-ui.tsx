@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import i18n from './i18n';
 import { hints, stateHelp } from './help-content';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ApiError, api } from './api';
+import { ApiError, api, diagnosticId, isExpectedFailure } from './api';
 import { Icon } from './icons';
 
 export const localDate = (value: string | number | null | undefined) => {
@@ -15,7 +15,30 @@ export const localDate = (value: string | number | null | undefined) => {
 };
 export const errorText = (reason: unknown) =>
   reason instanceof Error ? reason.message : i18n.t('common.actionError');
-export const formatRevertError = (reason: unknown, t: TFunction): string => {
+export function errorFeedback(reason: unknown, message = errorText(reason)): ReactNode {
+  if (
+    !(reason instanceof ApiError) ||
+    !reason.traceId ||
+    (reason.status < 500 && reason.status !== 408) ||
+    isExpectedFailure(reason.code)
+  )
+    return message;
+  return (
+    <>
+      {message} <DiagnosticCopy id={reason.traceId} />
+    </>
+  );
+}
+
+export function batchRevertMessage(kind: string | undefined | null, t: TFunction) {
+  if (kind === 'lyrics_revision') return t('lyricsRevision.revert');
+  if (kind === 'book_transcript_review' || kind === 'podcast_transcript_review')
+    return t('transcriptReview.revert');
+  if (kind === 'lyrics_batch') return t('agentWorkbench.revertConfirmLyricsBatch');
+  if (kind === 'metadata_batch') return t('agentWorkbench.revertConfirmBatch');
+  return '';
+}
+export const formatRevertError = (reason: unknown, t: TFunction): ReactNode => {
   if (
     reason instanceof ApiError &&
     reason.code === 'draft_revert_conflict' &&
@@ -24,16 +47,15 @@ export const formatRevertError = (reason: unknown, t: TFunction): string => {
   ) {
     const conflicts = (reason.detail as { conflicts?: unknown }).conflicts;
     if (Array.isArray(conflicts) && conflicts.length > 0) {
-      const base = `${t('errors.draft_revert_conflict')} ${t('agentWorkbench.conflictAffectedCount', { count: conflicts.length })}`;
-      return reason.traceId ? t('api.withDiagnostic', { message: base, id: reason.traceId }) : base;
+      return `${t('errors.draft_revert_conflict')} ${t('agentWorkbench.conflictAffectedCount', { count: conflicts.length })}`;
     }
   }
-  return errorText(reason);
+  return errorFeedback(reason);
 };
 
 export function useWorkspaceResource<T>(path: string | null, pollMs = 0) {
   const [value, setValue] = useState<T | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ReactNode>('');
   const [unsupported, setUnsupported] = useState(false);
   const [loading, setLoading] = useState(!!path);
   const sequence = useRef(0);
@@ -65,7 +87,7 @@ export function useWorkspaceResource<T>(path: string | null, pollMs = 0) {
       if (reason instanceof ApiError && [404, 405, 501].includes(reason.status)) {
         setUnsupported(true);
         unsupportedRef.current = true;
-      } else setError(errorText(reason));
+      } else setError(errorFeedback(reason));
     } finally {
       if (epoch === sequence.current && !controller.signal.aborted) setLoading(false);
     }
@@ -121,7 +143,7 @@ export function WorkspaceNotice({
   notice,
   unavailable,
 }: {
-  error?: string;
+  error?: ReactNode;
   notice?: string;
   unavailable?: boolean;
 }) {
@@ -146,32 +168,55 @@ export function WorkspaceNotice({
     </>
   );
 }
-export function DiagnosticId({ id, label }: { id?: string | null; label?: string }) {
+export function DiagnosticId({
+  id,
+  code,
+  expanded = false,
+}: {
+  id?: string | null;
+  code?: string | null;
+  expanded?: boolean;
+}) {
+  const ref = diagnosticId(id);
+  if (!ref || (!expanded && isExpectedFailure(code))) return null;
+  return <DiagnosticCopy id={ref} expanded={expanded} />;
+}
+
+function DiagnosticCopy({ id, expanded = false }: { id: string; expanded?: boolean }) {
   const { t } = useTranslation();
   const [feedback, setFeedback] = useState<{ id: string; status: 'copied' | 'copyFailed' }>();
   const resetCopy = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(resetCopy.current), []);
-  if (!id) return null;
+  const status = feedback?.id === id ? feedback.status : undefined;
   return (
-    <button
-      type="button"
-      className="trace-copy text-button"
-      data-help={hints.diagnostic}
-      onClick={async () => {
-        const copied = await copyTextToClipboard(id);
-        clearTimeout(resetCopy.current);
-        setFeedback({ id, status: copied ? 'copied' : 'copyFailed' });
-        resetCopy.current = setTimeout(() => setFeedback(undefined), 2500);
-      }}
-    >
-      <code>
-        {label || t('common.diagnostic')} {id}
-      </code>
-      <span aria-live="polite">
-        {' '}
-        {t(`common.${feedback?.id === id ? feedback.status : 'copy'}`)}
-      </span>
-    </button>
+    <>
+      <button
+        type="button"
+        className="trace-copy text-button"
+        data-help={hints.diagnostic}
+        aria-label={expanded ? undefined : t('common.copyDiagnostic')}
+        onClick={async () => {
+          const copied = await copyTextToClipboard(id);
+          clearTimeout(resetCopy.current);
+          setFeedback({ id, status: copied ? 'copied' : 'copyFailed' });
+          if (copied) resetCopy.current = setTimeout(() => setFeedback(undefined), 2500);
+        }}
+      >
+        {expanded && (
+          <code>
+            {t('common.diagnostic')} {id}
+          </code>
+        )}
+        <span aria-live="polite">
+          {status
+            ? t('common.' + status)
+            : expanded
+              ? t('common.copy')
+              : t('common.copyDiagnostic')}
+        </span>
+      </button>
+      {!expanded && status === 'copyFailed' && <code className="trace-manual">{id}</code>}
+    </>
   );
 }
 export function RefreshWorkspace({ busy, onClick }: { busy: boolean; onClick: () => void }) {

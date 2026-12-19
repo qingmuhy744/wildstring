@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { login, audio, manageTab, test } from './helpers';
+import { captureThemes, login, audio, manageTab, test } from './helpers';
 
 const zip = execFileSync(
   'backend/.venv/bin/python',
@@ -102,14 +102,27 @@ test('手动专辑与单曲调整可叠加归零，保持实际音频播放', as
   await login(page);
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
-  await page.getByRole('button', { name: '响度', exact: true }).click();
+  const gainBtn = page.getByRole('button', { name: '响度', exact: true });
+  await gainBtn.click();
   const panel = page.getByRole('dialog', { name: '响度均衡与手动调整' });
+  await expect(panel).toBeFocused();
+  await expect(panel.getByRole('button', { name: '关闭响度设置', exact: true })).not.toBeFocused();
+  await expect(panel.getByRole('button', { name: '关闭', exact: true })).not.toBeFocused();
+  await expect(panel.getByRole('checkbox', { name: /根据峰值防止削波/ })).toHaveCSS(
+    'accent-color',
+    'rgb(188, 84, 56)',
+  );
   await panel.getByLabel('专辑增益 dB', { exact: true }).fill('-3');
   await panel.getByRole('button', { name: '保存专辑调整', exact: true }).click();
   await expect(panel.getByRole('status')).toContainText('已保存');
   await panel.getByLabel('单曲增益 dB', { exact: true }).fill('-2');
   await panel.getByRole('button', { name: '保存单曲调整', exact: true }).click();
   await expect(panel).toContainText('实际 -5.0');
+  await captureThemes(page, panel, info, 'gain-dialog', { viewport: true });
+  await panel.locator('.scroll-dialog-body').evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await captureThemes(page, panel, info, 'gain-dialog-stats', { viewport: true });
   await page.screenshot({
     path: `../../artifacts/050-verification/playback-gain-${info.project.name}.png`,
   });
@@ -119,7 +132,9 @@ test('手动专辑与单曲调整可叠加归零，保持实际音频播放', as
   await expect(panel).toContainText('实际 -2.0');
   await panel.getByRole('button', { name: '归零单曲', exact: true }).click();
   await expect(panel).toContainText('实际 0.0');
-  await panel.getByRole('button', { name: '关闭响度设置', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(gainBtn).toBeFocused();
 });
 
 async function pluginFixture(page: import('@playwright/test').Page, project: string) {

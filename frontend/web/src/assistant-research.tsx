@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import type { AgentPage } from './agent-api';
-import { errorText, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
+import { errorFeedback, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
 
 interface SearchSettings {
   provider: 'deepseek' | 'tavily';
@@ -37,7 +37,7 @@ export function ResearchSettings() {
   const [content, setContent] = useState(''),
     [editing, setEditing] = useState<Memory | null>(null);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (search.value) {
@@ -54,7 +54,7 @@ export function ResearchSettings() {
       await work();
       setNotice(message);
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -175,56 +175,60 @@ export function ResearchSettings() {
         <p className="muted">
           {t('assistantResearch.requestsTodayInfo', { count: search.value?.requests_today ?? 0 })}
         </p>
-        <button disabled={busy || !search.value}>
-          {t('assistantResearch.saveSearchSettings')}
-        </button>{' '}
-        <button
-          type="button"
-          disabled={busy || !search.value?.enabled}
-          onClick={() =>
-            void act(async () => {
-              const result = await api<{ sources: unknown[] }>('/agent/search-settings/test', {
-                method: 'POST',
-                body: '{}',
-              });
-              await search.reload();
-              if (!result.sources.length) throw new Error(t('assistantResearch.testNoSources'));
-            }, t('assistantResearch.testSearchSuccess'))
-          }
-        >
-          {t('assistantResearch.testSearchButton')}
-        </button>
+        <div className="workspace-actions">
+          <button className="primary" disabled={busy || !search.value}>
+            {t('assistantResearch.saveSearchSettings')}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !search.value?.enabled}
+            onClick={() =>
+              void act(async () => {
+                const result = await api<{ sources: unknown[] }>('/agent/search-settings/test', {
+                  method: 'POST',
+                  body: '{}',
+                });
+                await search.reload();
+                if (!result.sources.length) throw new Error(t('assistantResearch.testNoSources'));
+              }, t('assistantResearch.testSearchSuccess'))
+            }
+          >
+            {t('assistantResearch.testSearchButton')}
+          </button>
+        </div>
       </form>
       <h2>{t('assistantResearch.memoryTitle')}</h2>
       <p className="muted">{t('assistantResearch.memoryDescription')}</p>
-      <label>
-        <input
-          type="checkbox"
-          checked={prefs.value?.context_summary ?? true}
-          disabled={busy || !prefs.value}
-          onChange={(e) =>
-            void act(
-              () => preference('context_summary', e.target.checked),
-              t('assistantResearch.contextSavedNotice'),
-            )
-          }
-        />
-        <HelpLabel hint="summary">{t('assistantResearch.enableSummary')}</HelpLabel>
-      </label>{' '}
-      <label>
-        <input
-          type="checkbox"
-          checked={prefs.value?.long_term_memory ?? true}
-          disabled={busy || !prefs.value}
-          onChange={(e) =>
-            void act(
-              () => preference('long_term_memory', e.target.checked),
-              t('assistantResearch.memorySavedNotice'),
-            )
-          }
-        />
-        <HelpLabel hint="memory">{t('assistantResearch.useSavedMemories')}</HelpLabel>
-      </label>
+      <div className="workspace-actions">
+        <label>
+          <input
+            type="checkbox"
+            checked={prefs.value?.context_summary ?? true}
+            disabled={busy || !prefs.value}
+            onChange={(e) =>
+              void act(
+                () => preference('context_summary', e.target.checked),
+                t('assistantResearch.contextSavedNotice'),
+              )
+            }
+          />
+          <HelpLabel hint="summary">{t('assistantResearch.enableSummary')}</HelpLabel>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={prefs.value?.long_term_memory ?? true}
+            disabled={busy || !prefs.value}
+            onChange={(e) =>
+              void act(
+                () => preference('long_term_memory', e.target.checked),
+                t('assistantResearch.memorySavedNotice'),
+              )
+            }
+          />
+          <HelpLabel hint="memory">{t('assistantResearch.useSavedMemories')}</HelpLabel>
+        </label>
+      </div>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -242,20 +246,22 @@ export function ResearchSettings() {
             placeholder={t('assistantResearch.memoryPlaceholder')}
           />
         </label>
-        <button disabled={busy || !content.trim()}>
-          {editing ? t('assistantResearch.updateMemory') : t('assistantResearch.saveMemory')}
-        </button>{' '}
-        {editing && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setContent('');
-            }}
-          >
-            {t('assistantResearch.cancelEdit')}
+        <div className="workspace-actions">
+          <button className="primary" disabled={busy || !content.trim()}>
+            {editing ? t('assistantResearch.updateMemory') : t('assistantResearch.saveMemory')}
           </button>
-        )}
+          {editing && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setContent('');
+              }}
+            >
+              {t('assistantResearch.cancelEdit')}
+            </button>
+          )}
+        </div>
       </form>
       {memories.value?.items.map((memory) => (
         <article className="workspace-row" key={memory.id}>

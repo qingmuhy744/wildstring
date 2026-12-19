@@ -141,6 +141,7 @@ export async function manageTab(page: Page, tab: string) {
     重复节目: '播客',
     节目准入: '播客',
     共享音频管理: '播客',
+    算力节点: '算力节点',
     下载管理: '播客',
     书库与存储: '书架',
     元数据来源: '书架',
@@ -158,10 +159,42 @@ export async function manageTab(page: Page, tab: string) {
   if (await root.locator('.settings-content').isVisible())
     await root.locator('.settings-back').click();
   await root.getByRole('button', { name: new RegExp(`^${categories[tab]}`) }).click();
+  if (tab === '算力节点') return;
   await root
     .getByRole('navigation', { name: '管理分类' })
     .getByRole('button', { name: tab, exact: true })
     .click();
+}
+
+/** Measure from the first painted frame after activation, including the focused field. */
+export async function expectInstantFormFocus(trigger: Locator, form: Locator, target: Locator) {
+  await trigger.focus();
+  const frames = await form.evaluateHandle((node) => {
+    const frames = new Promise<number[][]>((resolve) => {
+      document.addEventListener(
+        'click',
+        () => {
+          const samples: number[][] = [];
+          function sample() {
+            samples.push([
+              node.getBoundingClientRect().top,
+              document.activeElement!.getBoundingClientRect().top,
+            ]);
+            if (samples.length === 8) resolve(samples);
+            else requestAnimationFrame(sample);
+          }
+          requestAnimationFrame(sample);
+        },
+        { once: true },
+      );
+    });
+    return { frames };
+  });
+  await trigger.press('Enter');
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  const positions = await frames.evaluate(({ frames }) => frames);
+  for (const position of positions) expect(position).toEqual(positions[0]);
 }
 
 export async function captureThemes(
@@ -211,4 +244,153 @@ export async function simulateClipboardFallback(page: Page) {
     };
   });
   return errors;
+}
+
+export async function captureExperience(page: Page, name: string, widths = [1360, 900]) {
+  const dir = process.env.WILDSTRING_EXPERIENCE_SHOTS;
+  if (!dir) return;
+  const initial = page.viewportSize()!;
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : width <= 900 ? 720 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      if (
+        name === 'toc' ||
+        name === 'chapter' ||
+        name.startsWith('notes-') ||
+        name === 'reader-errors' ||
+        name === 'search-empty'
+      ) {
+        const reader = page.locator('.book-reader');
+        if (
+          (await reader.evaluate((el) => el.classList.contains('book-reader-dark'))) !==
+          (theme === 'dark')
+        ) {
+          await reader.getByRole('button', { name: '排版', exact: true }).click();
+          await reader.getByRole('button', { name: '深色纸张' }).click();
+          await reader
+            .getByRole('button', {
+              name:
+                name === 'toc'
+                  ? '目录'
+                  : name.startsWith('notes-')
+                    ? '笔记'
+                    : name === 'search-empty'
+                      ? '搜索'
+                      : '排版',
+              exact: true,
+            })
+            .click();
+        }
+      }
+      if (name.startsWith('cast-nodes-'))
+        await page
+          .getByTestId('cast-nodes-settings')
+          .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      if (name === 'draft-revert')
+        await page
+          .locator('.workspace-confirm')
+          .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({
+        path: `${dir}/${name}-${width}-${theme}.png`,
+        scale: 'css',
+        animations: 'disabled',
+      });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      ).toBeTruthy();
+    }
+  }
+  await page.setViewportSize(initial);
+  await page.emulateMedia({ colorScheme: null });
+}
+
+export async function expectContrast(label: Locator) {
+  await expect(label).toBeVisible();
+  const ratio = await label.evaluate(async (element) => {
+    function rgba(color: string) {
+      const channels = color.match(/-?[\d.]+/g)!.map(Number);
+      const scale = color.startsWith('color(srgb') ? 255 : 1;
+      return [...channels.slice(0, 3).map((value) => value * scale), channels[3] ?? 1];
+    }
+    function over(color: number[], background: number[]) {
+      return color.slice(0, 3).map((value, index) => {
+        return value * color[3] + background[index] * (1 - color[3]);
+      });
+    }
+    function luminance(rgb: number[]) {
+      const linear = rgb.map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+    }
+
+    const surfaces: Element[] = [];
+    for (let surface: Element | null = element; surface; surface = surface.parentElement) {
+      surfaces.push(surface);
+    }
+    await Promise.allSettled(
+      surfaces.flatMap((surface) =>
+        surface
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation instanceof CSSTransition &&
+              ['color', 'background-color'].includes(animation.transitionProperty),
+          )
+          .map((animation) => animation.finished),
+      ),
+    );
+
+    // These checks use flat backgrounds, composited from the nearest opaque surface.
+    const layers: number[][] = [];
+    for (const surface of surfaces) {
+      const style = getComputedStyle(surface);
+      if (style.backgroundImage !== 'none') throw new Error('Expected a flat background');
+      const color = rgba(style.backgroundColor);
+      layers.unshift(color);
+      if (color[3] === 1) break;
+    }
+    if (layers[0][3] !== 1) throw new Error('Expected an opaque background behind the label');
+    const background = layers.reduce((behind, color) => over(color, behind));
+    const ink = luminance(over(rgba(getComputedStyle(element).color), background));
+    const surface = luminance(background);
+    return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
+  });
+  expect(ratio, `contrast for ${await label.innerText()}`).toBeGreaterThanOrEqual(4.5);
+}
+
+export async function mockAssistantModel(page: Page) {
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: 'fixture', scope: 'personal', enabled: true, name: '测试连接', model: 'test' },
+        ],
+        total: 1,
+      },
+    }),
+  );
+}
+
+export async function readingModel(page: Page) {
+  const path = '/api/v1/agent/connections';
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const response = await page.request.post(path, {
+    headers,
+    data: {
+      name: '阅读测试' + Date.now(),
+      model: 'reading-fixture',
+      base_url: 'https://fixture.invalid',
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { id } = await response.json();
+  await page.reload();
+  return async () => {
+    await page.request.delete(path + '/' + id, { headers });
+  };
 }

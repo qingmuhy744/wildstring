@@ -15,12 +15,6 @@ CREATE TABLE track_credits (
     PRIMARY KEY(track_id, person_id, role)
 );
 CREATE INDEX credits_person ON track_credits(person_id, role);
-CREATE TABLE metadata_history (
-    id TEXT PRIMARY KEY, track_id TEXT NOT NULL REFERENCES tracks(id),
-    user_id TEXT NOT NULL REFERENCES users(id), before_values TEXT NOT NULL,
-    after_version INTEGER NOT NULL, created_at TEXT NOT NULL,
-    undone INTEGER NOT NULL DEFAULT 0
-);
 CREATE TABLE metadata_origins (track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE, field TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(track_id, field));
 CREATE TABLE artwork_choices (
     track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,

@@ -1,5 +1,40 @@
 import { expect } from '@playwright/test';
-import { audio, login, test, section } from './helpers';
+import { audio, captureThemes, login, test, section } from './helpers';
+
+test('拖动时只预览，离开滑道松手只定位一次，键盘仍直接定位', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const before = await audio(page);
+  const bar = page.locator('.player .timeline');
+  const slider = bar.getByRole('slider', { name: '播放进度' });
+  const box = (await slider.boundingBox())!;
+  const media = page.locator('audio').first();
+  await media.evaluate((element) => {
+    element.dataset.seeks = '0';
+    element.addEventListener('seeking', () => {
+      element.dataset.seeks = String(Number(element.dataset.seeks) + 1);
+    });
+  });
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.7, y - 50, { steps: 12 });
+  const target = Number(await slider.inputValue());
+  expect(target).toBeGreaterThan(before.duration * 0.6);
+  await expect(bar.locator('time').first()).toHaveText(
+    `0:${String(Math.floor(target)).padStart(2, '0')}`,
+  );
+  expect((await audio(page)).time).toBeCloseTo(before.time, 1);
+  await expect(media).toHaveAttribute('data-seeks', '0');
+  await page.mouse.up();
+  await expect(media).toHaveAttribute('data-seeks', '1');
+  expect((await audio(page)).time).toBeCloseTo(target, 1);
+  expect((await audio(page)).paused).toBe(true);
+  await slider.press('ArrowLeft');
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(target - 0.1, 1);
+});
 
 test('登录、中文搜索、空结果与退出', async ({ page }) => {
   await login(page);
@@ -17,6 +52,120 @@ test('登录、中文搜索、空结果与退出', async ({ page }) => {
   // Desktop sidebar and mobile header both expose logout.
   await page.getByRole('button', { name: '退出登录' }).filter({ visible: true }).click();
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
+});
+
+test('桌面音量支持键盘和聚焦后的滚轮微调，静音跨页面和全屏恢复', async ({ page }, info) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const bar = page.locator('.player');
+  const slider = bar.getByRole('slider', { name: '音量', exact: true });
+  await expect(slider).toHaveAttribute('aria-valuetext', '80%');
+  await slider.dispatchEvent('wheel', { deltaY: 120, cancelable: true });
+  await expect(slider).toHaveValue('0.8');
+  await slider.focus();
+  await slider.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(slider).toHaveValue('0.79');
+  await slider.dispatchEvent('wheel', { deltaY: -120, ctrlKey: true });
+  await expect(slider).toHaveValue('0.79');
+  await slider.press('End');
+  await expect(slider).toHaveAttribute('aria-valuetext', '100%');
+  await slider.press('ArrowLeft');
+  await expect(slider).toHaveValue('0.99');
+  await slider.fill('0.34');
+  await slider.press('ArrowUp');
+  await expect(bar.locator('.volume')).toContainText('35%');
+  await bar.getByRole('button', { name: '静音', exact: true }).press('Enter');
+  await expect.poll(async () => (await audio(page)).volume).toBe(0);
+  await section(page, '专辑');
+  await bar.getByRole('button', { name: '全屏播放' }).click();
+  const full = page.locator('.fullscreen-controls');
+  const restore = full.getByRole('button', { name: '取消静音' });
+  await expect(restore).toHaveAttribute('aria-pressed', 'true');
+  await restore.click();
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.35);
+  await page.mouse.move(0, 0);
+  for (const width of [1360, 935, 761]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await expect(full.getByRole('slider', { name: '音量' })).toBeInViewport({ ratio: 1 });
+    await expect(full).toBeInViewport({ ratio: 1 });
+    await captureThemes(page, full, info, 'music-full-' + width);
+  }
+  await page.getByRole('button', { name: '收起全屏播放' }).click();
+  await expect(slider).toHaveValue('0.35');
+  for (const width of [761, 935, 1360]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await expect(slider).toBeInViewport({ ratio: 1 });
+    await captureThemes(page, bar, info, 'music-bar-' + width);
+  }
+  await bar.getByRole('button', { name: '响度', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '响度均衡与手动调整' })).toBeVisible();
+});
+
+test('点击音量滑杆自动聚焦，全局音量按键与全屏下可粗调、微调和静音', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const bar = page.locator('.player');
+  const slider = bar.getByRole('slider', { name: '音量', exact: true });
+
+  await slider.click();
+  await expect(slider).toBeFocused();
+  await slider.fill('0.5');
+  await page.keyboard.press('ArrowUp');
+  await expect(slider).toHaveValue('0.51');
+  await page.keyboard.press('ArrowDown');
+  await expect(slider).toHaveValue('0.5');
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(slider).toHaveValue('0.55');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(slider).toHaveValue('0.5');
+  await page.keyboard.press('PageUp');
+  await expect(slider).toHaveValue('0.6');
+  await page.keyboard.press('PageDown');
+  await expect(slider).toHaveValue('0.5');
+  await slider.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(slider).toHaveValue('0.49');
+  await page.keyboard.press('Home');
+  await expect(slider).toHaveValue('0');
+  await page.keyboard.press('End');
+  await expect(slider).toHaveValue('1');
+
+  await slider.fill('0.5');
+  await slider.evaluate((el: HTMLElement) => el.blur());
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(bar.locator('.volume')).toContainText('55%');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(bar.locator('.volume')).toContainText('54%');
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(bar.locator('.volume')).toContainText('55%');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(bar.locator('.volume')).toContainText('50%');
+  await page.keyboard.press('m');
+  await expect.poll(async () => (await audio(page)).volume).toBe(0);
+  await expect(slider).toHaveValue('0');
+  await page.keyboard.press('m');
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.5);
+
+  await bar.getByRole('button', { name: '全屏播放', exact: true }).click();
+  const full = page.locator('.fullscreen-controls');
+  await expect(page.getByRole('button', { name: '收起全屏播放', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(full.locator('.volume')).toContainText('55%');
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.55);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(full.locator('.volume')).toContainText('54%');
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.54);
+  await page.keyboard.press('m');
+  await expect(full.locator('.volume')).toContainText('0%');
+  await expect.poll(async () => (await audio(page)).volume).toBe(0);
+  await page.keyboard.press('m');
+  await expect(full.locator('.volume')).toContainText('54%');
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.54);
 });
 
 test('真实播放、暂停、Range 跳转、切歌与队列', async ({ page }, testInfo) => {

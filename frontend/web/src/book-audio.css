@@ -1,0 +1,360 @@
+/* Shared by the mini player, chapter drawer, full player and reader. */
+.book-detail-chapter-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.book-detail-chapter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 2.75rem;
+  border-radius: 10px;
+}
+.book-detail-chapter-row:hover {
+  background: var(--surface-subtle);
+}
+.book-detail-chapter-row.is-active {
+  background: var(--nav-active);
+}
+.book-detail-chapter-play {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: 0.45rem 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.book-detail-chapter-row .book-detail-chapter-play:hover {
+  background: transparent;
+}
+.book-detail-chapter-row.is-active .book-detail-chapter-play {
+  font-weight: 600;
+}
+.book-chapter-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  color: var(--muted);
+}
+.book-chapter-symbol > svg {
+  width: 16px;
+  height: 16px;
+}
+.audio-chapters .book-detail-chapter-play:hover .book-chapter-symbol {
+  color: var(--accent-text);
+}
+.audio-chapters [data-completed] .book-detail-chapter-title {
+  color: var(--muted);
+}
+.audio-chapters .chapter-suffix {
+  margin-inline-start: 0.35em;
+}
+.audio-chapters time {
+  min-inline-size: 5ch;
+  text-align: end;
+}
+.book-chapter-panel:popover-open {
+  position: fixed;
+  inset: auto 1rem calc(var(--player-bar-height) + 0.5rem) auto;
+  width: min(30rem, calc(100% - 2rem));
+  max-height: min(65dvh, calc(100dvh - var(--player-bar-height) - 2rem));
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--text);
+  text-align: start;
+  font: 0.875rem/1.5 var(--font-sans);
+  box-shadow: var(--modal-shadow);
+}
+.book-chapter-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem 0;
+}
+.book-chapter-panel h2 {
+  margin: 0;
+  font: 600 1.25rem/1.4 var(--font-display);
+}
+.book-chapter-panel .book-detail-chapter-play {
+  padding-inline: 0.5rem;
+  gap: 0.5rem;
+}
+.book-chapter-panel .book-chapter-drawer-content,
+.book-stage-chapters,
+.book-chapter-drawer .book-chapter-drawer-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  overflow: hidden;
+}
+:is(.book-stage-chapters, .book-chapter-drawer-content) > .audio-chapters {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+:is(.book-stage-chapters, .book-chapter-drawer-content) > :not(.audio-chapters) {
+  flex-shrink: 0;
+}
+.book-chapter-main {
+  min-inline-size: 0;
+  flex: 1;
+  display: grid;
+  gap: 0.4rem;
+}
+.book-chapter-track {
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: var(--border);
+}
+.book-chapter-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.book-chapter-status {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+[aria-current='true'] > .book-chapter-status {
+  color: var(--accent-text);
+}
+.book-detail-chapter-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.book-detail-chapter-duration {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.book-mobile-controls {
+  display: none;
+}
+@media (max-width: 760px) {
+  .book-mobile-controls {
+    display: block;
+  }
+  .book-mobile-controls-panel {
+    position: fixed;
+    inset: auto 12px calc(var(--player-bar-height, 152px) + 8px) auto;
+    width: min(18rem, calc(100% - 24px));
+    max-height: calc(100dvh - var(--player-bar-height, 152px) - 20px);
+    overflow: auto;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .book-mobile-controls-panel:popover-open {
+    display: grid;
+    gap: 8px;
+  }
+  .book-mobile-controls-panel label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 7rem);
+    align-items: center;
+    gap: 8px;
+    font-size: 0.75rem;
+  }
+}
+.book-series-autoplay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.book-series-autoplay-toggle input[type='checkbox'],
+.book-mobile-autoplay-option input[type='checkbox'] {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.book-mobile-autoplay-option input[type='checkbox'] {
+  justify-self: end;
+}
+@media (max-width: 760px) {
+  .player-options .book-series-autoplay-toggle {
+    display: none;
+  }
+}
+
+/* Companion audiobook player inside fullscreen reader */
+.book-time {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.book-audio-scrubber {
+  flex: 1 1 10rem;
+  min-inline-size: 5rem;
+}
+.book-audio-timeline {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-inline-size: 0;
+}
+.book-audio-transport-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+.book-audio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+.book-audio-timeline {
+  flex: 1 1 12rem;
+}
+.book-audio-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--danger);
+}
+.book-audio-bar-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.book-audio-bar-options select {
+  min-block-size: 2.125rem;
+}
+
+.book-chapter-navigation,
+.book-playback-settings {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.book-stage .book-audio-bar-options {
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.book-timeline {
+  min-width: 0;
+  gap: 0.45rem;
+  align-items: center;
+}
+.book-range-mode {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+}
+.book-range-mode button {
+  font: 500 0.75rem/1.2 var(--font-sans);
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  min-height: 30px;
+  padding: 0.35rem 0.45rem;
+  white-space: nowrap;
+  border-radius: 7px;
+}
+.book-range-mode button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--nav-active);
+  font-weight: 600;
+}
+.book-range-mode button:hover {
+  color: var(--accent-text);
+}
+.book-seek-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+.book-timeline .book-audio-scrubber {
+  flex: 1;
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+}
+.book-ticks {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 7px;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+}
+.book-ticks i {
+  position: absolute;
+  height: 100%;
+  width: 1px;
+  background: var(--surface);
+}
+.book-seek-target {
+  position: absolute;
+  bottom: calc(100% + 0.3rem);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--surface);
+  border-radius: 8px;
+  pointer-events: none;
+  font: 500 0.8125rem/1.5 var(--font-sans);
+  padding: 0.35rem 0.7rem;
+  max-width: min(60vw, 22rem);
+  width: max-content;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1100px) {
+  .book-timeline .book-bar-remaining {
+    display: none;
+  }
+}

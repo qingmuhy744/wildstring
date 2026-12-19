@@ -1,6 +1,19 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  pin: (
+    <>
+      <path d="M15 3l6 6-3 1-4 5v3l-8-8h3l5-4z" />
+      <path d="m10 14-7 7" />
+    </>
+  ),
+  compute: (
+    <>
+      <rect x="5" y="5" width="14" height="14" rx="2" />
+      <rect x="9" y="9" width="6" height="6" rx="1" />
+      <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3" />
+    </>
+  ),
   music: (
     <>
       <path d="M9 18V5l12-2v13" />
@@ -163,7 +176,21 @@ const paths = {
       <path d="M12 8h.01M11 12h1v4h1" />
     </>
   ),
+  cast: (
+    <>
+      <path d="M2 8.5V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" />
+      <path d="M2 12a8 8 0 0 1 8 8" />
+      <path d="M2 16a4 4 0 0 1 4 4" />
+      <path d="M2 20h.01" />
+    </>
+  ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
+  keyboard: (
+    <>
+      <rect x="2" y="5" width="20" height="14" rx="2.5" />
+      <path d="M6.5 9.5h.01M12 9.5h.01M17.5 9.5h.01M6.5 12.5h.01M12 12.5h.01M17.5 12.5h.01M8 15.5h8" />
+    </>
+  ),
   close: (
     <>
       <path d="M18 6 6 18M6 6l12 12" />

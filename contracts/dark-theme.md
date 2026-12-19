@@ -56,7 +56,7 @@
 
 - 对每一端：`git grep` 上表中的旧值，确认不再出现在暗色路径（图标除外）。
 - 对比度：`--text`、`--muted`、`--olive`、`--accent`、状态色在 `canvas`、`--sidebar`、`panel`、`raised`、`--row-active`、`--nav-active` 上不低于 4.5:1；`--faint` 不用于 `--bg-hover`；`--on-accent` 在 `--accent` 上、`#FFDBCC` 在 `--accent-container` 上同样不低于 4.5:1。
-- 视觉：桌面与 390px 宽度，浅色与深色各一次，逐张查看截图。必看页面：电台列表、节目详情、待播列表、音乐播放器（黑胶）、播客播放器、设置、对话框与菜单、搜索框。重点检查选中胶囊、播放中行、`--accent-container` 按钮、黑胶盘面与唱臂。
+- 视觉：桌面与窄窗口（仅登录及 MCP OAuth 2.1 授权补充手机宽度），浅色与深色各一次，逐张查看截图。必看页面：电台列表、节目详情、待播列表、音乐播放器（黑胶）、播客播放器、设置、对话框与菜单、搜索框。重点检查选中胶囊、播放中行、`--accent-container` 按钮、黑胶盘面与唱臂。
 - 状态：Loading / Empty / Error / 权限不足 在暗色下可读。
 - 走通：播放、切页、返回；播放器各样式（封面、黑胶、磁带）切换。
 - 命令：Web `make test-affected-desktop`；Android `make android-ci`。发布前 `make ci`。

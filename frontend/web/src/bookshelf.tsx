@@ -1,5 +1,9 @@
+import { PdfReader } from './pdf-reader';
+import { Toaster } from 'sonner';
+import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePlaybackPosition } from './playback-state';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, NetworkError, time } from './api';
 import {
@@ -8,7 +12,7 @@ import {
   type BatchMetadata,
   type BatchResult,
 } from './book-batch-dialog';
-import { AudioChapterList } from './book-chapter-list';
+import { AudioChapterList, ReadingStatus, useChapterVisits } from './book-chapter-list';
 import { BookChaptersEditor } from './book-chapters-editor';
 import {
   BookCurationBatchDialog,
@@ -21,16 +25,21 @@ import { BookIntakeQueue } from './book-intake';
 import {
   alignmentAvailable,
   BookAlignmentNotice,
+  BookJumpNotice,
   BookReader,
+  type EbookChapter,
   ebookContents,
   matchingChapter,
+} from './book-reader';
+import {
+  readingBookId,
   audioRemainingMs,
   type AudioManifest,
   type Book,
   type BookAudioSession,
-  type EbookChapter,
-} from './book-reader';
+} from './book-session';
 import { Icon } from './icons';
+import { openModalDialog } from './modal-dialog';
 import './bookshelf.css';
 import {
   conflictGroups,
@@ -113,6 +122,34 @@ function progressLabel(
   return t('bookshelf.unread');
 }
 
+function CardProgress({ book }: { book: Book }) {
+  const { t } = useTranslation();
+  const { reading_progress: reading, listening_progress: listening } = book;
+  return (
+    <>
+      {reading && (
+        <small className="book-card-progress" title={reading.chapter_title ?? undefined}>
+          <span>
+            {t('bookshelf.readTo', {
+              chapter: reading.chapter_title || `${Math.round(reading.overall_ratio * 100)}%`,
+            })}
+          </span>
+        </small>
+      )}
+      {listening && (
+        <small className="book-card-progress" title={listening.chapter_title ?? undefined}>
+          <span>
+            {t('bookshelf.listenTo', {
+              chapter: listening.chapter_title || `${Math.round(listening.overall_ratio * 100)}%`,
+            })}
+          </span>
+          {listening.chapter_title && <span> · {time(listening.chapter_position_ms / 1000)}</span>}
+        </small>
+      )}
+    </>
+  );
+}
+
 const coreMetadata = [
   'title',
   'authors',
@@ -178,6 +215,69 @@ function bookFieldSatisfied(book: Book, key: string, value: unknown) {
 }
 const bookLinkedFields = [['series_name', 'series_index']];
 
+function BookEditDialog({
+  pending,
+  saveDisabled,
+  error,
+  onClose,
+  children,
+}: {
+  pending: boolean;
+  saveDisabled?: boolean;
+  error: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const editorDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => openModalDialog(editorDialog.current), []);
+  return (
+    <dialog
+      className="book-edit-panel playlist-editor scroll-dialog"
+      ref={editorDialog}
+      aria-labelledby="book-edit-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <header className="scroll-dialog-header editor-heading">
+        <h2 id="book-edit-title">{t('bookshelf.editBook')}</h2>
+        <button
+          type="button"
+          className="dialog-close"
+          aria-label={t('common.close')}
+          disabled={pending}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="scroll-dialog-body">{children}</div>
+      <footer className="scroll-dialog-footer editor-footer">
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="button" disabled={pending} onClick={onClose}>
+          {t('common.cancel')}
+        </button>
+        {saveDisabled !== undefined && (
+          <button
+            type="submit"
+            className="primary"
+            form="book-metadata-form"
+            disabled={saveDisabled}
+          >
+            {t('bookshelf.save')}
+          </button>
+        )}
+      </footer>
+    </dialog>
+  );
+}
+
 function BookMetadataForm({
   book,
   pending,
@@ -210,6 +310,7 @@ function BookMetadataForm({
             name={field}
             value={draft[field] ?? metadataText(book, field)}
             required={field === 'title'}
+            data-initial-focus={field === 'title' ? '' : undefined}
             type={numberMetadata.has(field) ? 'number' : 'text'}
             min={numberMetadata.has(field) ? 0 : undefined}
             max={numberMetadata.has(field) ? 9999 : undefined}
@@ -225,6 +326,7 @@ function BookMetadataForm({
   }
   return (
     <form
+      id="book-metadata-form"
       className="book-edit-row book-edit-row-stack"
       onSubmit={(event) => {
         event.preventDefault();
@@ -242,22 +344,14 @@ function BookMetadataForm({
           {otherMetadata.map(fieldInput)}
         </div>
       </details>
-      {recovery || (
-        <div className="book-edit-row-actions">
-          <button type="submit" disabled={pending}>
-            {t('bookshelf.save')}
-          </button>
-        </div>
-      )}
+      {recovery}
     </form>
   );
 }
 
-export function readingBookId() {
-  return /^\/books\/([a-zA-Z0-9_-]+)\/read\/?$/.exec(window.location.pathname)?.[1];
-}
-
 export function Bookshelf({
+  onAsk,
+  renderAssistant,
   owner,
   canEdit,
   canManage,
@@ -281,7 +375,9 @@ export function Bookshelf({
   onFocusBookHandled?: () => void;
   onConnections: () => void;
   onNotice: (message: string) => void;
-  onOpenDrafts?: () => void;
+  onAsk?: (context: AssistantContext) => void;
+  renderAssistant: (reader: ReaderChat) => ReactNode;
+  onOpenDrafts?: OpenDrafts;
   onOpenBookIntake?: (libraryId?: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -297,6 +393,12 @@ export function Bookshelf({
   const [reading, setReading] = useState(false);
   const [initialSpine, setInitialSpine] = useState<number | null>(null);
   const [alignmentPrompt, setAlignmentPrompt] = useState('');
+  const [audioReturn, setAudioReturn] = useState<{
+    bookId: string;
+    index: number;
+    position: number;
+    destination: string;
+  } | null>(null);
   const [listening, setListening] = useState(false);
   const [audioManifest, setAudioManifest] = useState<AudioManifest | null>(null);
   const [audioError, setAudioError] = useState(false);
@@ -506,6 +608,7 @@ export function Bookshelf({
 
   useEffect(() => {
     setAudioManifest(null);
+    setAudioReturn(null);
     setAudioError(false);
     setEbookChapters(null);
     setEditingChapters(false);
@@ -521,7 +624,7 @@ export function Bookshelf({
           if (!request.signal.aborted) setAudioError(true);
         });
     }
-    if (selected.has_ebook) {
+    if (selected.has_ebook && selected.ebook_summary?.format !== 'pdf') {
       void api<{ chapters: EbookChapter[] }>(`/books/${selected.id}/ebook/manifest`, {
         signal: request.signal,
       })
@@ -853,6 +956,17 @@ export function Bookshelf({
     }
   }
 
+  function closeBookEdit() {
+    if (pending) return;
+    if (
+      (bookRecovery || dirtyBookFields.length) &&
+      !window.confirm(t('common.discardUnsavedChanges'))
+    )
+      return;
+    setError('');
+    endBookEdit();
+  }
+
   function endBookEdit() {
     bookEditSession.current?.controller.abort();
     bookEditSession.current = undefined;
@@ -967,7 +1081,7 @@ export function Bookshelf({
       if (candidate) {
         advanceCandidateBase(formBase, result, applied, submitted);
       } else {
-        resetBookEdit(result, true);
+        endBookEdit();
       }
       refresh((value) => value + 1);
     }
@@ -1171,6 +1285,7 @@ export function Bookshelf({
         if (selected?.id === book.id) changeBook(null);
       } else if (selected?.id === book.id) {
         if (action === 'rescan') setRescanRevision((value) => value + 1);
+        window.dispatchEvent(new CustomEvent('book-chapter-saved', { detail: prefix }));
         refreshDetail(book.id);
       }
     });
@@ -1202,6 +1317,7 @@ export function Bookshelf({
       setSelected((item) => (item?.id === book.id ? { ...item, ...changes } : item));
       refreshDetail(book.id);
       setCurationRevision((value) => value + 1);
+      if (!dirtyBookFields.length && !bookRecovery) endBookEdit();
       onNotice(
         t(
           requeued_skipped
@@ -1214,7 +1330,7 @@ export function Bookshelf({
     });
   }
 
-  function bookActions(book: Book, placement: 'card' | 'detail' | 'manage') {
+  function bookActions(book: Book, placement: 'card' | 'detail') {
     const id = `${placement}-${book.id}`;
     return (
       <div
@@ -1239,30 +1355,19 @@ export function Bookshelf({
         </button>
         {openActions === id && (
           <div className="book-actions-options">
-            {placement !== 'manage' && (
-              <>
-                {book.progress_status !== 'finished' && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => bookAction(book, 'complete')}
-                  >
-                    {t('bookshelf.markComplete')}
-                  </button>
-                )}
-                {book.progress_status !== 'unread' && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => bookAction(book, 'clear')}
-                  >
-                    {t('bookshelf.clearProgress')}
-                  </button>
-                )}
-              </>
+            {book.progress_status !== 'finished' && (
+              <button type="button" disabled={pending} onClick={() => bookAction(book, 'complete')}>
+                {t('bookshelf.markComplete')}
+              </button>
             )}
-            {canManage && placement !== 'detail' && (
+            {book.progress_status !== 'unread' && (
+              <button type="button" disabled={pending} onClick={() => bookAction(book, 'clear')}>
+                {t('bookshelf.clearProgress')}
+              </button>
+            )}
+            {canManage && (
               <>
+                <hr />
                 {libraries.find((library) => library.id === book.library_id)?.storage_backend !==
                   'gdrive' && (
                   <button
@@ -1357,7 +1462,8 @@ export function Bookshelf({
         );
         const book = await api<Book>(`/books/${result.id}`);
         if (!attach && libraryId && libraryId !== book.library_id) setLibraryId(book.library_id);
-        changeBook(book);
+        if (attach) setSelected(book);
+        else changeBook(book);
       });
     } finally {
       setUploading(false);
@@ -1403,6 +1509,19 @@ export function Bookshelf({
         )
       : undefined;
 
+  const isPdf = selected?.ebook_summary?.format === 'pdf';
+  const showAudioChapters = Boolean(
+    selected?.has_audiobook && (!selected.has_ebook || isPdf || chapterTab === 'audio'),
+  );
+  const readingVisits = useChapterVisits(
+    reading || isPdf || showAudioChapters ? undefined : selected?.id,
+    'reading',
+  );
+
+  const audioPositionMs = usePlaybackPosition(
+    audioSession.positionMs,
+    !reading && audioSession.book?.id === selected?.id,
+  );
   if (selected && reading) {
     return (
       <dialog
@@ -1414,22 +1533,41 @@ export function Bookshelf({
           closeReader();
         }}
       >
-        <BookReader
-          key={selected.id}
-          book={selected}
-          initialSpine={initialSpine}
-          onClose={closeReader}
-          onProgressSaved={(progress) =>
-            updateProgress(selected.id, { reading_progress: progress })
-          }
-          listening={listening}
-          onToggleListen={() => {
-            if (!listening) audioSession.open(selected);
-            setListening(!listening);
-          }}
-          audioSession={audioSession}
-          canEdit={canEdit}
+        <Toaster
+          id="book-reader"
+          position="top-right"
+          duration={2600}
+          toastOptions={{ className: 'feedback-toast' }}
         />
+        {selected.ebook_summary?.format === 'pdf' ? (
+          <PdfReader
+            key={selected.id}
+            book={selected}
+            initialSpine={initialSpine}
+            onClose={closeReader}
+            onProgressSaved={(progress) =>
+              updateProgress(selected.id, { reading_progress: progress })
+            }
+          />
+        ) : (
+          <BookReader
+            key={selected.id}
+            book={selected}
+            initialSpine={initialSpine}
+            renderAssistant={renderAssistant}
+            onClose={closeReader}
+            onProgressSaved={(progress) =>
+              updateProgress(selected.id, { reading_progress: progress })
+            }
+            listening={listening}
+            onToggleListen={() => {
+              if (!listening) audioSession.open(selected);
+              setListening(!listening);
+            }}
+            audioSession={audioSession}
+            canEdit={canEdit}
+          />
+        )}
       </dialog>
     );
   }
@@ -1438,10 +1576,12 @@ export function Bookshelf({
     ? otherMetadata.filter((field) => metadataText(selected, field))
     : [];
   const hasMoreMetadata =
-    secondaryMetadata.length || selected?.ebook_summary || selected?.audiobook_summary;
+    secondaryMetadata.length || (!isPdf && selected?.ebook_summary) || selected?.audiobook_summary;
   const selectedMeta = selected
     ? [
-        selected.has_ebook && t('bookshelf.ebook'),
+        isPdf
+          ? 'PDF · ' + t('pdf.pages', { count: selected.ebook_summary!.spine_count })
+          : selected.has_ebook && t('bookshelf.ebook'),
         selected.has_audiobook && t('bookshelf.audiobook'),
         progressLabel(t, selected.progress_status),
       ]
@@ -1449,6 +1589,7 @@ export function Bookshelf({
         .join(' · ')
     : '';
   const isSelectedAudioLoaded = Boolean(selected && audioSession.book?.id === selected.id);
+
   const isSelectedPlaying = Boolean(isSelectedAudioLoaded && audioSession.playing);
   const readingProgress = selected?.reading_progress;
   const savedListeningProgress = selected?.listening_progress;
@@ -1461,15 +1602,12 @@ export function Bookshelf({
       ? {
           chapter_index: audioSession.current.chapter_index,
           chapter_title: audioSession.current.title,
-          chapter_position_ms: audioSession.positionMs,
-          book_position_ms: audioSession.current.start_book_ms + audioSession.positionMs,
+          chapter_position_ms: audioPositionMs,
+          book_position_ms: audioSession.current.start_book_ms + audioPositionMs,
           total_duration_ms: liveAudioTotal,
           overall_ratio:
             liveAudioTotal > 0
-              ? Math.min(
-                  1,
-                  (audioSession.current.start_book_ms + audioSession.positionMs) / liveAudioTotal,
-                )
+              ? Math.min(1, (audioSession.current.start_book_ms + audioPositionMs) / liveAudioTotal)
               : 0,
           playback_rate: audioSession.rate,
           completed: false,
@@ -1477,12 +1615,20 @@ export function Bookshelf({
         }
       : savedListeningProgress;
   const canAlignAudio =
+    !isPdf &&
     selected?.has_ebook &&
     selected.has_audiobook &&
     readingProgress &&
     alignmentAvailable(readingProgress, savedListeningProgress);
 
-  const showAudioAlignment = canAlignAudio && alignmentPrompt === selected?.id;
+  const alignableChapters =
+    canAlignAudio && alignmentPrompt === selected?.id
+      ? (audioChapters ?? []).filter((chapter) => !chapter.hidden)
+      : null;
+  const audioMatch =
+    alignableChapters &&
+    readingProgress &&
+    matchingChapter(alignableChapters, readingProgress.chapter_title, readingProgress.spine_index);
   const listeningPrimary = Boolean(
     selected?.has_audiobook &&
     (!selected.has_ebook || selected.resume_kind === 'listening' || isSelectedPlaying),
@@ -1505,25 +1651,41 @@ export function Bookshelf({
   }
 
   function alignAudio() {
-    if (!selected || !readingProgress || !audioChapters?.length) return;
-    const match = matchingChapter(
-      audioChapters,
-      readingProgress.chapter_title,
-      readingProgress.spine_index,
-    );
+    if (!selected || !readingProgress || !audioChapters?.length || !audioMatch) return;
+    const match = audioMatch.chapter;
     const last = audioChapters[audioChapters.length - 1];
     const position = Math.round(
       readingProgress.overall_ratio * (last.start_book_ms + last.duration_ms),
     );
     const chapter =
       match ??
-      audioChapters.find(
-        (_, index) => (audioChapters[index + 1]?.start_book_ms ?? Infinity) > position,
+      alignableChapters.find(
+        (_, index) => (alignableChapters[index + 1]?.start_book_ms ?? Infinity) > position,
       );
     if (!chapter) return;
-    const offset = match ? 0 : Math.min(chapter.duration_ms, position - chapter.start_book_ms);
-    audioSession.open(selected, false, chapter.chapter_index, { position: offset });
+    const offset = match
+      ? 0
+      : Math.max(0, Math.min(chapter.duration_ms, position - chapter.start_book_ms));
+    audioSession.open(selected, false, chapter.chapter_index, {
+      position: offset,
+      onAligned: (previous) =>
+        setAudioReturn({
+          bookId: selected.id,
+          index: previous.chapter_index,
+          position: previous.chapter_position_ms,
+          destination: chapter.title,
+        }),
+    });
     setAlignmentPrompt('');
+  }
+
+  function resumeBook(book: Book, kind: 'reading' | 'listening') {
+    changeBook(book);
+    if (kind === 'reading') enterReading(book, book.reading_progress?.completed ? 0 : null);
+    else {
+      audioSession.open(book, true, book.listening_progress?.completed ? 0 : undefined);
+      setListening(true);
+    }
   }
 
   const readAction = selected?.has_ebook ? (
@@ -1551,7 +1713,7 @@ export function Bookshelf({
       className={listeningPrimary ? 'primary' : undefined}
       aria-pressed={isSelectedPlaying}
       onClick={() => {
-        if (canAlignAudio && !isSelectedAudioLoaded) setAlignmentPrompt(selected.id);
+        if (canAlignAudio && !isSelectedPlaying) setAlignmentPrompt(selected.id);
         else playBook(selected);
       }}
     >
@@ -1567,24 +1729,55 @@ export function Bookshelf({
     </button>
   ) : null;
 
-  const pairableBooks = selected
-    ? (pairCandidates ?? visible).filter(
-        (book) =>
-          book.id !== selected.id &&
-          book.library_id === selected.library_id &&
-          book.has_ebook !== selected.has_ebook &&
-          book.has_audiobook !== selected.has_audiobook,
-      )
-    : [];
+  const pairableBooks =
+    showBookEdit && selected
+      ? (pairCandidates ?? visible).filter(
+          (book) =>
+            book.id !== selected.id &&
+            book.library_id === selected.library_id &&
+            book.has_ebook !== selected.has_ebook &&
+            book.has_audiobook !== selected.has_audiobook,
+        )
+      : [];
+
+  const pairLabels = pairableBooks.map((book) => {
+    const audio = book.audiobook_summary;
+    const ebook = book.ebook_summary;
+    return [
+      book.title,
+      book.subtitle,
+      book.authors?.join(' / ') || t('bookshelf.unknownAuthor'),
+      book.has_audiobook ? t('bookshelf.audiobook') : t('bookshelf.ebook'),
+      ebook?.format.toUpperCase(),
+      ebook &&
+        t(ebook.format === 'pdf' ? 'pdf.pages' : 'bookshelf.chapterCount', {
+          count: ebook.chapter_count,
+        }),
+      audio && time(audio.total_duration_ms / 1000),
+      book.narrators?.length &&
+        t('bookshelf.credit', {
+          role: t('bookshelf.field.narrators'),
+          names: book.narrators.join(' / '),
+        }),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
 
   const ebookToc = ebookChapters && ebookContents(ebookChapters);
-  const showAudioChapters = Boolean(
-    selected?.has_audiobook && (!selected.has_ebook || chapterTab === 'audio'),
-  );
   const displayedAudioChapters =
     selected && audioSession.book?.id === selected.id && audioSession.chapters
       ? audioSession.chapters
       : audioChapters;
+  const total = audioRemainingMs(displayedAudioChapters ?? [], -1, 0);
+  const remaining = listeningProgress?.completed
+    ? 0
+    : audioRemainingMs(
+        displayedAudioChapters ?? [],
+        listeningProgress?.chapter_index ?? -1,
+        listeningProgress?.chapter_position_ms ?? 0,
+      );
+  const elapsed = Math.max(0, total - remaining);
 
   return (
     <section className="workspace-page bookshelf" ref={shelfRef}>
@@ -1614,7 +1807,7 @@ export function Bookshelf({
                   type="file"
                   tabIndex={-1}
                   aria-hidden="true"
-                  accept=".epub,.txt,application/epub+zip,text/plain"
+                  accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = '';
@@ -1648,7 +1841,7 @@ export function Bookshelf({
           </button>
         </div>
       )}
-      {error && (
+      {error && !showBookEdit && (
         <p role="alert" className="bookshelf-banner bookshelf-banner-error">
           <span>{error}</span>
           <span className="bookshelf-banner-actions">
@@ -1720,6 +1913,24 @@ export function Bookshelf({
               {selectedMeta && <p className="book-detail-meta">{selectedMeta}</p>}
               <nav className="book-detail-actions" aria-label={t('bookshelf.title')}>
                 {listeningPrimary ? [listenAction, readAction] : [readAction, listenAction]}
+                {onAsk && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAsk({
+                        kind: 'book',
+                        title: selected.title,
+                        by: selected.authors?.join(' / '),
+                        ebookId: selected.has_ebook ? selected.id : undefined,
+                        chapterTitles: ebookChapters
+                          ? Object.fromEntries(ebookChapters.map((c) => [c.spine_index, c.title]))
+                          : undefined,
+                      })
+                    }
+                  >
+                    {t('companion.ask')}
+                  </button>
+                )}
                 {selected.has_ebook && (
                   <a
                     className="book-action-link"
@@ -1728,34 +1939,30 @@ export function Bookshelf({
                     {t('bookshelf.download')}
                   </a>
                 )}
-                {(canEdit || canUpload) && (
-                  <button
-                    type="button"
-                    aria-expanded={showBookEdit}
-                    disabled={pending || bookPending}
-                    onClick={() => {
-                      if (!showBookEdit) {
+                <div className="book-detail-tools">
+                  {(canEdit || canUpload) && (
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      disabled={pending || bookPending}
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
                         void openBookEdit(selected);
-                      } else if (
-                        (!bookRecovery && !dirtyBookFields.length) ||
-                        window.confirm(t('common.discardUnsavedChanges'))
-                      ) {
-                        endBookEdit();
-                      }
-                    }}
-                  >
-                    {t('bookshelf.editBook')}
-                  </button>
-                )}
-                {canEdit && (
-                  <BookCurationAction
-                    key={selected.id}
-                    bookId={selected.id}
-                    onApplied={() => curationApplied(selected)}
-                    onConnections={onConnections}
-                  />
-                )}
-                {bookActions(selected, 'detail')}
+                      }}
+                    >
+                      {t('bookshelf.editBook')}
+                    </button>
+                  )}
+                  {canEdit && (
+                    <BookCurationAction
+                      key={selected.id}
+                      bookId={selected.id}
+                      onApplied={() => curationApplied(selected)}
+                      onConnections={onConnections}
+                    />
+                  )}
+                  {bookActions(selected, 'detail')}
+                </div>
               </nav>
               {(readingProgress || listeningProgress) && (
                 <ul className="book-carrier-progress">
@@ -1771,20 +1978,48 @@ export function Bookshelf({
                     <li>
                       {t('bookshelf.listeningSummary', {
                         chapter: listeningProgress.chapter_title || t('bookshelf.audiobook'),
-                        percent: Math.round(listeningProgress.overall_ratio * 100),
+                        percent: Math.round(
+                          (total ? elapsed / total : listeningProgress.overall_ratio) * 100,
+                        ),
                       })}
                     </li>
                   )}
                 </ul>
               )}
-              {showAudioAlignment && (
+              {selected.has_audiobook && total > 0 && (
+                <label className="book-total-progress tnum">
+                  <span>
+                    {t('bookshelf.bookProgress')}
+                    <span>
+                      {time(elapsed / 1000)} / {time(total / 1000)}
+                    </span>
+                  </span>
+                  <progress aria-label={t('bookshelf.bookProgress')} max={total} value={elapsed} />
+                </label>
+              )}
+              {audioReturn?.bookId === selected.id && isSelectedAudioLoaded && (
+                <BookJumpNotice
+                  chapter={audioReturn.destination}
+                  previousTitle={audioChapters?.[audioReturn.index]?.title}
+                  alignment
+                  onReturn={() => {
+                    audioSession.open(selected, false, audioReturn.index, {
+                      position: audioReturn.position,
+                    });
+                    setAudioReturn(null);
+                  }}
+                  onDismiss={() => setAudioReturn(null)}
+                />
+              )}
+              {audioMatch && (
                 <BookAlignmentNotice
                   source="reading"
+                  method={audioMatch.method}
                   progress={readingProgress}
                   onAlign={alignAudio}
                   onDismiss={() => playBook(selected)}
                   dismissLabel={t('bookshelf.keepListeningPosition')}
-                  disabled={!audioChapters?.length}
+                  disabled={!alignableChapters.length}
                 />
               )}
             </div>
@@ -1846,7 +2081,7 @@ export function Bookshelf({
                         <dd>{metadataText(selected, field)}</dd>
                       </div>
                     ))}
-                    {selected.ebook_summary && (
+                    {selected.ebook_summary && !isPdf && (
                       <div>
                         <dt>{t('bookshelf.ebook')}</dt>
                         <dd>
@@ -1872,8 +2107,16 @@ export function Bookshelf({
             </div>
           )}
           {showBookEdit && (canEdit || canUpload) && (
-            <div className="book-edit-panel">
-              {canManage && bookActions(selected, 'manage')}
+            <BookEditDialog
+              onClose={closeBookEdit}
+              pending={pending}
+              saveDisabled={
+                canEdit && !bookRecovery
+                  ? pending || bookPending || !dirtyBookFields.length
+                  : undefined
+              }
+              error={bookEditError || error}
+            >
               {canEdit && bookEditBase?.id === selected.id && (
                 <BookMetadataForm
                   book={bookEditBase}
@@ -1959,11 +2202,6 @@ export function Bookshelf({
                     )
                   }
                 />
-              )}
-              {bookEditError && (
-                <p className="error" role="alert">
-                  {bookEditError}
-                </p>
               )}
               {canEdit && (
                 <div className="book-edit-row book-edit-row-stack">
@@ -2109,7 +2347,7 @@ export function Bookshelf({
                     type="file"
                     tabIndex={-1}
                     aria-hidden="true"
-                    accept=".epub,.txt,application/epub+zip,text/plain"
+                    accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
@@ -2194,11 +2432,16 @@ export function Bookshelf({
                                   : 'bookshelf.selectAudiobookToMerge',
                               )}
                             </option>
-                            {pairableBooks.map((book) => (
-                              <option key={book.id} value={book.id}>
-                                {book.title}
-                              </option>
-                            ))}
+                            {pairableBooks.map((book, index) => {
+                              const label = pairLabels[index];
+                              return (
+                                <option key={book.id} value={book.id}>
+                                  {pairLabels.indexOf(label) === pairLabels.lastIndexOf(label)
+                                    ? label
+                                    : `${label} · #${book.id.slice(-6)}`}
+                                </option>
+                              );
+                            })}
                           </select>
                           <button type="submit" disabled={pending}>
                             {t('bookshelf.pairAction')}
@@ -2208,7 +2451,7 @@ export function Bookshelf({
                     )}
                   </div>
                 )}
-            </div>
+            </BookEditDialog>
           )}
           {editingChapters && audioManifest && canEdit && (
             <BookChaptersEditor
@@ -2226,10 +2469,10 @@ export function Bookshelf({
               }}
             />
           )}
-          {(selected.has_audiobook || selected.has_ebook) && (
+          {(selected.has_audiobook || (selected.has_ebook && !isPdf)) && (
             <section className="book-chapters-section">
               <div className="book-chapters-header">
-                {selected.has_ebook && selected.has_audiobook ? (
+                {!isPdf && selected.has_ebook && selected.has_audiobook ? (
                   <div
                     className="book-segmented"
                     role="tablist"
@@ -2270,15 +2513,7 @@ export function Bookshelf({
                   <div className="book-chapter-tools">
                     <span className="muted tnum">
                       {t('bookshelf.timeRemaining', {
-                        time: time(
-                          (listeningProgress?.completed
-                            ? 0
-                            : audioRemainingMs(
-                                displayedAudioChapters ?? [],
-                                listeningProgress?.chapter_index ?? -1,
-                                listeningProgress?.chapter_position_ms ?? 0,
-                              )) / 1000,
-                        ),
+                        time: time(remaining / 1000),
                       })}
                     </span>
                     {canEdit && (
@@ -2309,9 +2544,15 @@ export function Bookshelf({
                   <AudioChapterList
                     key={selected.id}
                     chapters={displayedAudioChapters}
-                    currentIndex={listeningProgress?.chapter_index}
+                    bookId={selected.id}
+                    positionMs={listeningProgress?.chapter_position_ms}
+                    currentIndex={
+                      listeningProgress?.completed ? undefined : listeningProgress?.chapter_index
+                    }
                     playing={isSelectedPlaying}
-                    onChoose={(index) => audioSession.open(selected, true, index)}
+                    onChoose={(index, position) =>
+                      audioSession.open(selected, true, index, position ? { position } : undefined)
+                    }
                   />
                 )
               ) : ebookChapters === null ? (
@@ -2324,18 +2565,44 @@ export function Bookshelf({
                 </p>
               ) : (
                 <ol className="book-detail-chapter-list">
-                  {ebookToc?.map((chapter) => (
-                    <li key={chapter.spine_index} className="book-detail-chapter-row">
-                      <button
-                        type="button"
-                        className="book-detail-chapter-play"
-                        data-level={chapter.level}
-                        onClick={() => enterReading(selected, chapter.spine_index)}
+                  {ebookToc?.map((chapter) => {
+                    const active =
+                      !readingProgress?.completed &&
+                      readingProgress?.spine_index === chapter.spine_index;
+                    return (
+                      <li
+                        key={chapter.spine_index}
+                        className={`book-detail-chapter-row ${active ? 'is-active' : ''}`}
                       >
-                        <span className="book-detail-chapter-title">{chapter.title}</span>
-                      </button>
-                    </li>
-                  ))}
+                        <button
+                          type="button"
+                          className="book-detail-chapter-play"
+                          data-level={chapter.level}
+                          aria-current={active || undefined}
+                          onClick={() =>
+                            enterReading(
+                              selected,
+                              active ? null : (chapter.target_spine_index ?? chapter.spine_index),
+                            )
+                          }
+                        >
+                          <span className="book-detail-chapter-title">{chapter.title}</span>
+                          {!chapter.is_group && chapter.block_count !== 0 && (
+                            <ReadingStatus
+                              visits={readingVisits}
+                              index={chapter.spine_index}
+                              active={active}
+                            />
+                          )}
+                          {chapter.is_group && (
+                            <span aria-hidden="true" className="muted">
+                              ↳
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </section>
@@ -2353,14 +2620,7 @@ export function Bookshelf({
                   : 'bookshelf.resumeListening',
                 { title: resume.title },
               )}
-              onClick={() => {
-                changeBook(resume);
-                if (resume.resume_kind === 'reading') enterReading(resume);
-                else {
-                  audioSession.open(resume, true);
-                  setListening(true);
-                }
-              }}
+              onClick={() => resumeBook(resume, resume.resume_kind!)}
             >
               {t(
                 resume.resume_kind === 'reading'
@@ -2707,17 +2967,55 @@ export function Bookshelf({
                               {book.authors.join(' · ')}
                             </span>
                           )}
-                          <small>
-                            {[
-                              book.has_ebook && t('bookshelf.ebook'),
-                              book.has_audiobook && t('bookshelf.audiobook'),
-                              progressLabel(t, book.progress_status),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </small>
+                          {book.resume_kind ? (
+                            <CardProgress book={book} />
+                          ) : (
+                            <small>
+                              {[
+                                book.has_ebook && t('bookshelf.ebook'),
+                                book.has_audiobook && t('bookshelf.audiobook'),
+                                progressLabel(t, book.progress_status),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </small>
+                          )}
                         </div>
                       </button>
+                      {!selecting && book.resume_kind && (
+                        <div
+                          className="bookshelf-card-actions"
+                          role="group"
+                          aria-label={book.title}
+                        >
+                          {book.reading_progress && (
+                            <button
+                              type="button"
+                              className={book.resume_kind === 'reading' ? 'primary' : undefined}
+                              onClick={() => resumeBook(book, 'reading')}
+                            >
+                              {t(
+                                book.reading_progress.completed
+                                  ? 'bookshelf.readAgain'
+                                  : 'bookshelf.continueReading',
+                              )}
+                            </button>
+                          )}
+                          {book.listening_progress && (
+                            <button
+                              type="button"
+                              className={book.resume_kind === 'listening' ? 'primary' : undefined}
+                              onClick={() => resumeBook(book, 'listening')}
+                            >
+                              {t(
+                                book.listening_progress.completed
+                                  ? 'bookshelf.listenAgain'
+                                  : 'bookshelf.continueListening',
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {!selecting && bookActions(book, 'card')}
                     </li>
                   ),

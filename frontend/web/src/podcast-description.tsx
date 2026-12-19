@@ -1,5 +1,39 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { readPodcastEpisode } from './podcast-remote';
 import i18n from './i18n';
+
+export function useEpisodeDescription(id: string | null, initial: string | undefined) {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<{ id: string; text?: string } | null>(null);
+  const loaded = result?.id === id ? result : null;
+  useEffect(() => {
+    if (!id || initial !== undefined || loaded) return;
+    const controller = new AbortController();
+    void readPodcastEpisode(id, controller.signal)
+      .then(({ description }) => {
+        if (!controller.signal.aborted) setResult({ id, text: description ?? '' });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ id });
+      });
+    return () => controller.abort();
+  }, [id, initial, loaded]);
+
+  const description = initial ?? loaded?.text;
+  const status =
+    description !== undefined ? null : loaded ? (
+      <div role="alert">
+        <p>{t('podcasts.loadDescriptionFailed')}</p>
+        <button type="button" onClick={() => setResult(null)}>
+          {t('podcasts.retry')}
+        </button>
+      </div>
+    ) : (
+      <p role="status">{t('common.loading')}</p>
+    );
+  return { description, status };
+}
 
 const ALLOWED_TAGS = new Set([
   'P',
@@ -18,19 +52,10 @@ const ALLOWED_TAGS = new Set([
 ]);
 
 type DescriptionOptions = {
+  duration?: number;
+  timeline?: Map<number, string>;
   onTimecode?: (seconds: number) => void;
 };
-
-function timecodeSeconds(value: string): number | null {
-  const parts = value
-    .replace(/[\[\]]/g, '')
-    .split(':')
-    .map(Number);
-  if (parts.some((part) => !Number.isFinite(part))) return null;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return null;
-}
 
 export function cleanPodcastDescription(text: string): string {
   if (!text) return '';
@@ -56,44 +81,75 @@ export function renderPodcastDescription(
   if (typeof DOMParser === 'undefined') return cleanPodcastDescription(text);
   try {
     const doc = new DOMParser().parseFromString(text, 'text/html');
-    const renderText = (value: string, key: string): React.ReactNode => {
-      if (!options.onTimecode) return value;
-      const codePattern = /\[(?:(?:\d{1,3}:)?\d{1,3}:\d{2})\]/g;
-      const nodes: React.ReactNode[] = [];
-      let cursor = 0;
-      let match: RegExpExecArray | null;
-      while ((match = codePattern.exec(value))) {
-        if (match.index > cursor) nodes.push(value.slice(cursor, match.index));
-        const seconds = timecodeSeconds(match[0]);
-        if (seconds === null) nodes.push(match[0]);
-        else {
-          nodes.push(
-            React.createElement(
-              'button',
-              {
-                key: `${key}-time-${match.index}`,
-                type: 'button',
-                className: 'podcast-timecode',
-                title: i18n.t('podcastDescription.jumpTo', { time: match[0] }),
-                onClick: () => options.onTimecode?.(seconds),
-              },
-              match[0],
-            ),
-          );
-        }
-        cursor = match.index + match[0].length;
+    // In show notes a linked time and its heading often live in separate inline nodes.
+    if (options.timeline) {
+      for (const node of doc.body.querySelectorAll('br,p,li,div,blockquote,h1,h2,h3,h4')) {
+        node.after('\n');
       }
-      if (!nodes.length) return value;
-      if (cursor < value.length) nodes.push(value.slice(cursor));
+    }
+    const renderText = (value: string, key: string): React.ReactNode => {
+      if (options.duration === undefined) return value;
+      const pattern = /(?<![\d:])\[?(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)\]?(?![\d:])/g;
+      const codes = Array.from(value.matchAll(pattern)).flatMap((match) => {
+        const [label, hours, minutes, seconds] = match;
+        if (hours && Number(minutes) > 59) return [];
+        const start = Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds);
+        if (options.duration && start >= options.duration) return [];
+        return [{ label, start, index: match.index }];
+      });
+      if (!codes.length) return value;
+      const nodes: React.ReactNode[] = [value.slice(0, codes[0].index)];
+      codes.forEach(({ label, start, index }, i) => {
+        const detail = value.slice(index + label.length, codes[i + 1]?.index);
+        if (options.timeline) {
+          const heading = detail
+            .split('\n')[0]
+            .replace(/^[\s:：|｜·—–-]+/, '')
+            .trim();
+          if (!options.timeline.get(start)) options.timeline.set(start, heading);
+          return;
+        }
+        const code = options.onTimecode ? (
+          <button
+            type="button"
+            className="podcast-timecode"
+            title={i18n.t('podcastDescription.jumpTo', { time: label })}
+            onClick={() => options.onTimecode?.(start)}
+          >
+            {label}
+          </button>
+        ) : (
+          label
+        );
+        const section = (
+          <span key={`${key}-time-${index}`} data-timecode={start}>
+            {code}
+            {detail}
+          </span>
+        );
+        nodes.push(section);
+      });
       return nodes;
     };
+    if (options.timeline) {
+      renderText(doc.body.textContent || '', 'timeline');
+      return null;
+    }
     const renderNode = (node: ChildNode, key: string): React.ReactNode => {
-      if (node.nodeType === Node.TEXT_NODE) return renderText(node.textContent || '', key);
+      if (node.nodeType === Node.TEXT_NODE)
+        return node.parentElement?.closest('a')
+          ? node.textContent
+          : renderText(node.textContent || '', key);
       if (!(node instanceof HTMLElement)) return null;
+      const tag = node.tagName.toUpperCase();
+      // A linked chapter label seeks within the episode. Leave other links intact.
+      if (tag === 'A' && options.duration !== undefined) {
+        const label = node.textContent?.trim() ?? '';
+        if (/^\[?\d{1,3}(:\d{2}){1,2}\]?$/.test(label)) return renderText(label, key);
+      }
       const children = Array.from(node.childNodes).map((child, index) =>
         renderNode(child, `${key}-${index}`),
       );
-      const tag = node.tagName.toUpperCase();
       if (tag === 'A') {
         const href = node.getAttribute('href') || '';
         if (/^https?:\/\//i.test(href)) {

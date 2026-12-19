@@ -37,7 +37,7 @@ test('收藏在响应前反馈，失败回退，阻止重复提交并可重试',
     await expect.poll(() => requests).toBe(1);
     release();
     await expect(button).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('.toast')).toContainText('收藏未保存');
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('收藏未保存');
     await page.unroute(`**/api/v1/tracks/${track.id}/favorite`);
     await button.click();
     await expect(
@@ -87,7 +87,7 @@ test('歌单移除即时显示，延迟失败恢复原顺序', async ({ page }, 
     await page.getByRole('button', { name: `歌曲操作 ${items[0].title}`, exact: true }).click();
     await page.getByRole('button', { name: '从歌单移除', exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
-    await expect(page.locator('.toast')).toContainText('正在移除');
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('正在移除');
     release();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
     await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText(items[0].title);

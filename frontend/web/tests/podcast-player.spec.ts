@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  captureExperience,
   captureThemes,
   audio,
   login,
@@ -119,27 +120,74 @@ async function audioDuration(page: Page) {
   return duration;
 }
 
-test('待播列表可从节目列表和详情直接打开', async ({ page }) => {
+test('待播列表可从节目列表和详情直接打开', async ({ page }, info) => {
   await login(page);
   await podcastCatalog(page);
   for (const detail of [false, true]) {
     if (detail) await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-    await page.getByRole('button', { name: '待播列表', exact: true }).click();
+    const trigger = page.getByRole('button', { name: '待播列表', exact: true });
+    await trigger.click();
     const dialog = page.getByRole('dialog', { name: '待播列表' });
-    await expect(dialog).toBeVisible();
+    const close = dialog.getByRole('button', { name: '关闭', exact: true });
+    await expect(close).toBeFocused();
+    await expect(dialog.getByRole('tab').first()).toBeVisible();
+    if (!detail) await captureThemes(page, dialog, info, 'podcast-inbox-focus');
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await expect(close).not.toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(close).toBeFocused();
     await page.keyboard.press('Escape');
-    if (await dialog.isVisible())
-      await page.locator('.podcasts-modal-backdrop').click({ position: { x: 2, y: 2 } });
     await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
   }
+});
+
+test('文章保留单集标题与操作，无简介显示空态', async ({ page }) => {
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    for (const episode of detail.episodes) {
+      episode.description = '';
+      episode.description_truncated = false;
+    }
+    await route.fulfill({ response, json: detail });
+  });
+  await openRadio(page);
+  await expect(page.locator('.newspaper-body')).toHaveText('这一集没有简介。');
+  await expect(page.locator('.newspaper-reader h1')).toContainText('给午后的一封声音来信');
+  await page.setViewportSize({ width: 900, height: 720 });
+  const first = page.locator('.programme-track').first();
+  await first.scrollIntoViewIfNeeded();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await page.locator('.radio-programme').evaluate((el) => (el.scrollTop = 0));
+  if (process.env.WILDSTRING_EXPERIENCE_SHOTS)
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+  await captureExperience(page, 'radio-no-description');
 });
 
 test('播放缓存设置可保存并在重新打开后保留', async ({ page }) => {
   await login(page);
   await podcastCatalog(page);
   await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('button', { name: '播放缓存', exact: true }).click();
-  await page.getByRole('radio', { name: '允许所有网络', exact: true }).check();
+  await page.getByRole('menuitem', { name: '播放缓存', exact: true }).click();
+  const wifi = page.getByRole('radio', { name: /仅 Wi/ });
+  const all = page.getByRole('radio', { name: '允许所有网络', exact: true });
+  const unknown = page.getByText(/无法识别当前网络/);
+  await wifi.check();
+  await expect(unknown).toBeVisible();
+  await captureExperience(page, 'cache-wifi');
+  await all.check();
+  await expect(unknown).toHaveCount(0);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { type: 'wifi' } }),
+  );
+  await wifi.check();
+  await expect(unknown).toHaveCount(0);
+  await all.check();
   const saved = page.waitForResponse(
     (response) =>
       response.url().endsWith('/podcasts/playback-settings') &&
@@ -150,7 +198,7 @@ test('播放缓存设置可保存并在重新打开后保留', async ({ page }) 
   expect(await response.json()).toMatchObject({ network_policy: 'any' });
   expect(response.status()).toBe(200);
   await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('button', { name: '播放缓存', exact: true }).click();
+  await page.getByRole('menuitem', { name: '播放缓存', exact: true }).click();
   await expect(page.getByRole('radio', { name: '允许所有网络', exact: true })).toBeChecked();
   await page.getByRole('button', { name: '取消', exact: true }).click();
 });
@@ -173,7 +221,7 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     );
     await expect(item).toHaveCSS(
       'background-color',
-      theme === 'light' ? 'rgb(230, 231, 220)' : 'rgb(52, 48, 42)',
+      theme === 'light' ? 'rgb(228, 231, 219)' : 'rgb(52, 48, 42)',
     );
     const contrast = await item.evaluate((element) => {
       const style = getComputedStyle(element);
@@ -198,7 +246,8 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     await page.keyboard.press('Escape');
   }
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-  await page.getByRole('button', { name: '存储与下载设置…', exact: true }).click();
+  await page.getByRole('button', { name: '午后广播测试的更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '存储与下载设置…', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '下载与存储', exact: true });
   await expect(dialog.getByText('已下载单集', { exact: true })).toBeVisible();
   for (const theme of ['light', 'dark']) {
@@ -212,7 +261,10 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     });
   }
   await expect(dialog.getByRole('radio')).toHaveCount(0);
-  await expect(dialog).toContainText('个人自动下载请使用节目的「自动下载」');
+  const explanation = dialog.getByText(/个人自动下载在节目中设置/);
+  await expect(explanation).toBeHidden();
+  await dialog.getByText('下载和清理范围').click();
+  await expect(explanation).toBeVisible();
   await dialog.getByText('下载速度与重试', { exact: true }).click();
   await dialog.getByRole('checkbox', { name: /平缓下载/ }).check();
   await dialog.getByLabel('失败后重试').selectOption('5');
@@ -231,7 +283,8 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     retry_backoff_base: 10,
   });
   await expect(dialog).toHaveCount(0);
-  await page.getByRole('button', { name: '存储与下载设置…', exact: true }).click();
+  await page.getByRole('button', { name: '午后广播测试的更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '存储与下载设置…', exact: true }).click();
   await expect(dialog.getByRole('radio')).toHaveCount(0);
   await dialog.getByText('下载速度与重试', { exact: true }).click();
   await expect(dialog.getByRole('checkbox', { name: /平缓下载/ })).toBeChecked();
@@ -445,6 +498,46 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
   expect(failures).toEqual([]);
 });
 
+test('节目分页失败可重试，跨页续播跳过已听完，切集只按需读取当前简介', async ({ page }) => {
+  const show = '/api/v1/podcasts/radio-test';
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(new URL(request.url()).pathname));
+  let failNext = true;
+  await page.route(`**${show}/episodes?*`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('after') && failNext) {
+      failNext = false;
+      await route.fulfill({ status: 503 });
+      return;
+    }
+    // Use the real cursor with two of the six local audio fixtures per page.
+    url.searchParams.set('limit', '2');
+    await route.continue({ url: url.href });
+  });
+  await page.route(
+    '**/api/v1/podcasts/episodes/radio-6',
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
+  await openRadio(page);
+  const article = page.locator('.newspaper-body');
+  await article.getByRole('button', { name: '重试' }).click();
+  await expect(article.getByText('本期话题')).toHaveCount(12);
+  await expect(page.locator('.programme-track').nth(1)).toContainText('第 3 集');
+  await page.getByRole('button', { name: '下一集', exact: true }).click();
+  await expect(page.locator('.newspaper-episode-title')).toContainText('第 5 集');
+  await expect(article.getByText('本期话题')).toHaveCount(12);
+  await expect(page.locator('.programme-track').first()).toContainText('第 3 集');
+  await page.getByRole('button', { name: '收音机暂停' }).click();
+  await page.getByRole('button', { name: '收起全屏播放' }).click();
+  await expect(page.locator('.podcast-episode-row')).toHaveCount(2);
+  await page.locator('.podcast-episodes-list').getByRole('button', { name: '重试' }).click();
+  await expect(page.locator('.podcast-episode-row').nth(3)).toContainText('第 3 集');
+  expect(requests.filter((path) => path === show)).toHaveLength(0);
+  expect(requests.filter((path) => path === show + '/playback')).toHaveLength(1);
+  expect(requests).not.toContain('/api/v1/podcasts/episodes/radio-4');
+});
+
 test('播客续播偏好保存失败可以重试，重试只提交偏好', async ({ page }) => {
   await openRadio(page);
   const preferencePath = '/api/v1/podcasts/queue/preferences';
@@ -481,6 +574,159 @@ test('播客续播偏好保存失败可以重试，重试只提交偏好', async
   expect(queueWrites).toBe(0);
 });
 
+test('播放中的单集收藏在全屏、迷你条、详情和筛选间同步，刷新后仍可取消', async ({ page }, info) => {
+  await openRadio(page);
+  const full = page.locator('.fullscreen-player');
+  const mini = page.locator('.player');
+  const heart = full.locator('footer').getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const smallHeart = mini.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const path = '/api/v1/podcasts/episodes/radio-6/favorite';
+  const ids = async () =>
+    (await (await page.request.get('/api/v1/podcasts/favorites/ids')).json()).ids;
+  try {
+    await expect(heart).toHaveAttribute('aria-pressed', 'false');
+    await heart.focus();
+    await heart.press('Enter');
+    await expect(heart).toHaveAttribute('aria-pressed', 'true');
+    await expect(heart).toBeEnabled();
+    await expect(page.getByText('已加入单集收藏')).toHaveCount(0);
+    expect(await ids()).toContain('radio-6');
+    expect((await audio(page)).paused).toBe(true);
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+    await captureThemes(page, full, info, 'podcast-favorite-full');
+    await page.setViewportSize({ width: 935, height: 830 });
+    await captureThemes(page, full, info, 'podcast-favorite-full-narrow');
+    await full.getByRole('button', { name: '收起全屏播放' }).click();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'true');
+    await captureThemes(page, mini, info, 'podcast-favorite-mini-narrow', { viewport: true });
+    await page.getByRole('button', { name: '已收藏', exact: true }).click();
+    const row = page.locator('.podcast-episode-row').filter({ hasText: '第 6 集' });
+    await row.locator('.episode-title').click();
+    const detail = page.getByRole('dialog', { name: /第 6 集/ });
+    await detail.getByRole('button', { name: '取消收藏' }).click();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'false');
+    await detail.getByRole('button', { name: '关闭详情' }).click();
+    await expect(row).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await captureThemes(page, mini, info, 'podcast-favorite-mini', { viewport: true });
+    await smallHeart.click();
+    await expect(row).toHaveCount(1);
+    await expect(smallHeart).toBeEnabled();
+    await page.reload();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'true');
+    await smallHeart.click();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'false');
+    await expect(smallHeart).toBeEnabled();
+    expect(await ids()).not.toContain('radio-6');
+  } finally {
+    await page.request.put(path, {
+      headers: { 'X-Wildstring-Client': 'web' },
+      data: { favorite: false },
+    });
+  }
+});
+
+test('播客长标题不挤压收藏入口，切换简介与逐字稿时爱心固定在底部队列键左侧', async ({
+  page,
+}, info) => {
+  const title =
+    '第 6 集：从海峡两岸的声音说起，聊聊那些年在电台里遇见的人和事 feat. TheAfternoonRadioBroadcastSpecialEdition';
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').title = title;
+    await route.fulfill({ response, json: detail });
+  });
+  await openRadio(page);
+  const full = page.locator('.fullscreen-player');
+  const article = full.getByRole('article');
+  const heading = article.getByRole('heading', { name: title });
+  const heart = full.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const queue = full.getByRole('button', { name: '显示接下来播放' });
+  await expect(heading).toBeVisible();
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: 830 });
+    const text = await heading.evaluate((el) => ({
+      ...el.getBoundingClientRect().toJSON(),
+      line: parseFloat(getComputedStyle(el).lineHeight),
+      overflow: el.scrollWidth - el.clientWidth,
+    }));
+    const button = await heart.evaluate((el) => el.getBoundingClientRect().toJSON());
+    expect(text.height).toBeGreaterThan(text.line);
+    expect(text.overflow).toBeLessThanOrEqual(1);
+    const adjacent = await queue.evaluate((el) => el.getBoundingClientRect().toJSON());
+    expect(button.right).toBeLessThanOrEqual(adjacent.left);
+    expect(Math.abs(button.y + button.height / 2 - adjacent.y - adjacent.height / 2)).toBeLessThan(
+      1,
+    );
+    await expect(heart).toBeInViewport({ ratio: 1 });
+    await captureThemes(page, full, info, `podcast-favorite-long-${width}`);
+    await article.getByRole('button', { name: '逐字稿', exact: true }).click();
+    await expect(heart).toHaveCount(1);
+    expect(await heart.boundingBox()).toMatchObject({ x: button.x, y: button.y });
+    await article.getByRole('button', { name: '简介', exact: true }).click();
+  }
+});
+
+test('播放页收藏失败可重试，切集后不把上一集的结果显示在新单集上', async ({ page }) => {
+  await openRadio(page);
+  const full = page.locator('.fullscreen-player');
+  const heart = full.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const url = '**/api/v1/podcasts/episodes/radio-6/favorite';
+  await page.route(url, (route) => route.fulfill({ status: 403 }), { times: 1 });
+  await heart.click();
+  await expect(page.getByText('暂时无法更新收藏状态，请重试')).toBeVisible();
+  await expect(heart).toHaveAttribute('aria-pressed', 'false');
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    await pending;
+    await route.fulfill({ json: { episode_id: 'radio-6', favorite: true, loved: true } });
+  });
+  await heart.click();
+  await expect(heart).toBeDisabled();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  await expect(heart).toHaveAttribute('aria-busy', 'true');
+  await full.getByRole('button', { name: '下一集', exact: true }).click();
+  const next = full.getByRole('button', { name: /收藏该单集 第 5 集/ });
+  await expect(next).toBeEnabled();
+  const response = page.waitForResponse(url);
+  release();
+  await response;
+  await expect(next).toHaveAttribute('aria-pressed', 'false');
+  await full.getByRole('button', { name: '收起全屏播放' }).click();
+  await page
+    .locator('.podcast-episode-row')
+    .filter({ hasText: '第 6 集' })
+    .locator('.episode-play-btn')
+    .click();
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('全屏播客进度在鼠标移开和失焦后仍显示，键盘可以定位', async ({ page }) => {
+  await openRadio(page);
+  const bar = page
+    .locator('.fullscreen-player .timeline')
+    .getByRole('slider', { name: '播放进度' });
+  await bar.fill('6');
+  await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(6);
+  await bar.hover();
+  await bar.focus();
+  const fill = () => bar.evaluate((node) => getComputedStyle(node).backgroundImage);
+  const active = await fill();
+  expect(active).toContain('linear-gradient');
+  await bar.press('ArrowRight');
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(6);
+  await bar.press('ArrowLeft');
+  await page.mouse.move(0, 0);
+  await bar.blur();
+  await expect.poll(fill).toBe(active);
+});
+
 test('切换接下来播放面板后左侧收音机仍保留', async ({ page }) => {
   await openRadio(page);
   const radio = page.locator('.retro-radio');
@@ -489,6 +735,29 @@ test('切换接下来播放面板后左侧收音机仍保留', async ({ page }) 
   await expect(radio).toBeVisible();
   await page.getByRole('button', { name: '显示接下来播放', exact: true }).click();
   await expect(radio).toBeVisible();
+});
+
+test('收音机旋钮与桌面滑杆、静音和恢复同步', async ({ page }, info) => {
+  await openRadio(page);
+  const knob = page.getByRole('slider', { name: '收音机音量' });
+  const full = page.locator('.fullscreen-controls');
+  await knob.fill('0.43');
+  await expect(full.getByRole('slider', { name: '音量', exact: true })).toHaveValue('0.43');
+  await full.getByRole('button', { name: '静音', exact: true }).click();
+  await expect(knob).toHaveValue('0');
+  await page.mouse.move(0, 0);
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, full, info, 'radio-full-' + width);
+  }
+  await page.getByRole('button', { name: '收起全屏播放' }).click();
+  const bar = page.locator('.player');
+  await bar.getByRole('button', { name: '取消静音' }).click();
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.43);
+  for (const width of [935, 1360]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, bar, info, 'radio-bar-' + width);
+  }
 });
 
 test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与屏幕边界', async ({ page }, info) => {
@@ -554,7 +823,7 @@ test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与�
     );
     for (const [index, label] of labels.entries()) {
       expect(Math.abs(label.y - labels[0].y)).toBeLessThan(0.5);
-      if (index) expect(label.x).toBeGreaterThanOrEqual(labels[index - 1].right);
+      if (index) expect(label.x - labels[index - 1].right).toBeGreaterThanOrEqual(3);
     }
   };
   for (const theme of ['light', 'dark']) {
@@ -892,6 +1161,9 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
     episodes: [1, 2, 3].map((n) => ({
       id: `radio-${n}`,
       podcast_id: 'radio-second',
+      podcast_title: '夜间故事测试',
+      author: '撒野测试',
+      cover_url: '',
       guid: `radio-${n}`,
       title: `夜间第 ${n} 集`,
       description: '',
@@ -916,7 +1188,7 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
     ],
   };
 
-  await page.route('**/api/v1/podcasts/radio-second', async (route) => {
+  await page.route('**/api/v1/podcasts/radio-second/playback', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -1015,10 +1287,15 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
 
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   // The queue play action lives on the station list, not on a show page.
-  await expect(page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true })).toHaveCount(
+    0,
+  );
   await page.getByRole('button', { name: '← 返回电台列表' }).click();
-  await page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true }).click();
+  await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-1/stream');
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await expect(page.getByText('顺着待播列表播放')).toBeVisible();
+  await expect(page.locator('.programme-settings')).toHaveCount(0);
   const secondDuration = await audioDuration(page);
   await page
     .getByRole('slider', { name: '播放进度', exact: true })
@@ -1115,14 +1392,14 @@ for (const lateRead of [false, true]) {
         .toEqual(['radio-6', 'radio-4']);
       await expect(titles).toHaveText(expected);
       if (lateRead) {
-        // Wait for both old rows to resolve so the initial load has a chance to overwrite the save.
-        const staleRows = [6, 5].map((n) =>
-          page
-            .waitForResponse((response) => response.url().endsWith(`/podcasts/episodes/radio-${n}`))
-            .then((response) => response.finished()),
+        // Wait for the stale queue snapshot to resolve before checking its generation guard.
+        const staleRows = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/podcasts/queue/resolve') &&
+            response.request().postDataJSON().episode_ids.includes('radio-5'),
         );
         releaseRead();
-        await Promise.all(staleRows);
+        await (await staleRows).finished();
         await page.evaluate(
           () =>
             new Promise<void>((resolve) => {
@@ -1175,7 +1452,7 @@ for (const lateRead of [false, true]) {
   });
 }
 
-test('单集行快捷待播切换、统一待播列表一键播放及底栏队列续播预览', async ({ page }, info) => {
+test('单集行快捷待播切换、统一待播列表一键播放及底栏播放来源', async ({ page }, info) => {
   await login(page);
   await podcastCatalog(page);
   // Clear the remote queue. Episode 4 is added from the row later, in list order.
@@ -1190,7 +1467,9 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏队�
   await page.reload();
   await podcastCatalog(page);
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-  await expect(page.locator('.podcast-meta-card').getByLabel('新集自动待播')).toBeVisible();
+  await page.getByRole('button', { name: /^已关注/ }).click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /全部单集/ }).click();
 
   const row = (number: number) =>
@@ -1283,15 +1562,61 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏队�
   await expect(page.locator('.lyrics-toggle')).toHaveCount(0);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
 
-  // 4. Open bottom-right QueuePanel: shows manual queue + 自动续播 preview
-  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
-  const queuePanel = page.getByRole('complementary', { name: '播放队列', exact: true });
+  // 4. The cloud line must not offer the show continuation.
+  await page.getByRole('button', { name: '接下来播放', exact: true }).last().click();
+  const queuePanel = page.getByRole('complementary', { name: '接下来播放', exact: true });
   await expect(queuePanel).toBeVisible();
-  await expect(queuePanel.getByRole('group', { name: '自动续播' })).toBeVisible();
+  await expect(queuePanel.getByRole('group', { name: '自动续播' })).toHaveCount(0);
   await queuePanel.screenshot({
     path: `../../artifacts/podcast-queue-panel-${info.project.name}.png`,
   });
   await queuePanel.getByRole('button', { name: '关闭队列', exact: true }).click();
+});
+
+test('默认待播规则只影响以后新关注的节目，当前规则在重开后保持', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  const endpoint = '/api/v1/podcasts/queue/preferences';
+  const original = await (await page.request.get(endpoint)).json();
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const dialog = page.getByRole('dialog', { name: '待播列表' });
+  const open = async () => {
+    await page.getByRole('button', { name: '待播列表', exact: true }).click();
+    await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  };
+  const account = dialog.getByRole('combobox', { name: '新关注节目默认' });
+  const existing = dialog.getByRole('combobox', { name: '午后广播测试新集自动待播' });
+  try {
+    const setup = await page.request.put(endpoint, {
+      headers,
+      data: {
+        default_action: 'queue_next',
+        auto_limit: 9,
+        auto_continue: false,
+        shows: {},
+      },
+    });
+    expect(setup.ok()).toBeTruthy();
+    await open();
+    await expect(existing).toHaveValue('queue_next');
+    await account.selectOption('ignore');
+    await expect(account).toHaveValue('ignore');
+    await expect(existing).toHaveValue('queue_next');
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await open();
+    await expect(account).toHaveValue('ignore');
+    await expect(existing).toHaveValue('queue_next');
+    await account.selectOption('queue_last');
+    await expect(account).toHaveValue('queue_last');
+    const saved = await (await page.request.get(endpoint)).json();
+    expect(saved.shows['radio-test']).toMatchObject({
+      action: 'queue_next',
+      auto_continue: false,
+      auto_limit: 9,
+    });
+  } finally {
+    expect((await page.request.put(endpoint, { headers, data: original })).ok()).toBeTruthy();
+  }
 });
 
 test('待播仅把移动的单集转为手动，单节目分发保存失败恢复原值', async ({ page, isMobile }, info) => {
@@ -1325,6 +1650,10 @@ test('待播仅把移动的单集转为手动，单节目分发保存失败恢�
     ]);
 
   await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  const account = dialog.getByRole('combobox', { name: '新关注节目默认' });
+  await account.selectOption('ignore');
+  await expect(dialog.getByRole('alert')).toContainText('未能保存新关注节目的默认设置');
+  await expect(account).toHaveValue('queue_last');
   const rule = dialog.getByRole('combobox', { name: '午后广播测试新集自动待播', exact: true });
   await expect(rule).toHaveValue('queue_last');
   await rule.selectOption('ignore');
@@ -1333,13 +1662,12 @@ test('待播仅把移动的单集转为手动，单节目分发保存失败恢�
   await captureThemes(page, dialog, info, 'audit-inbox');
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-  const showRule = page
-    .locator('.podcast-meta-card')
-    .getByRole('combobox', { name: '新集自动待播' });
-  await expect(showRule).toHaveValue('queue_last');
-  await showRule.selectOption('ignore');
+  const showRule = page.getByRole('button', { name: '已关注 · 队尾' });
+  await showRule.click();
+  await expect(page.getByRole('menuitemradio', { name: '自动加到队尾' })).toBeChecked();
+  await page.getByRole('menuitemradio', { name: '仅关注' }).click();
   await expect(page.locator('.podcast-meta-card').getByRole('alert')).toBeVisible();
-  await expect(showRule).toHaveValue('queue_last');
+  await expect(showRule).toBeVisible();
 });
 
 test('共享音频翻页请求期间锁住按钮，失败后保留原页并允许重试', async ({ page, isMobile }, info) => {
@@ -1413,14 +1741,15 @@ test('失败单集显示翻译后的下载重试并重新保存', async ({ page,
   await podcastCatalog(page);
   const podcasts = await (await page.request.get('/api/v1/podcasts')).json();
   const { id } = podcasts.find((show: { title: string }) => show.title === '午后广播测试')!;
-  await page.route(`**/api/v1/podcasts/${id}`, async (route) => {
+  let retried = false;
+  await page.route(`**/api/v1/podcasts/${id}/episodes?*`, async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
-    detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').download_status =
-      'failed';
+    const episode = detail.episodes.find((item: { id: string }) => item.id === 'radio-6');
+    episode.download_status = retried ? 'downloaded' : 'failed';
+    episode.resource_saved = retried;
     return route.fulfill({ response, json: detail });
   });
-  let retried = false;
   await page.route('**/api/v1/podcasts/episodes/radio-6/download', (route) => {
     retried = route.request().method() === 'POST';
     return route.fulfill({ json: { saved: true, reused: true } });
@@ -1596,4 +1925,472 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
       action: 'ignore',
       auto_limit: 20,
     });
+});
+
+test('761px 播客页头含待播项时保持居中，读取单集失败不提前报成功', async ({ page }) => {
+  await page.route('**/api/v1/podcasts/queue', (route) =>
+    route.fulfill({
+      json: { version: 1, items: [{ episode_id: 'missing-wave', origin: 'manual' }] },
+    }),
+  );
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/podcasts/queue/resolve', async (route) => {
+    await hold;
+    await route.fulfill({ status: 503, json: { detail: 'fixture_unavailable' } });
+  });
+  await login(page);
+  await section(page, '播客');
+  const play = page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true });
+  await expect(play).toBeVisible();
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await page.setViewportSize({ width: 761, height: 720 });
+    const frames = await page
+      .locator('.podcasts-header :is(h1,button):visible')
+      .evaluateAll(async (items) => {
+        const samples = [];
+        for (let i = 0; i < 16; i++) {
+          await new Promise(requestAnimationFrame);
+          samples.push(
+            items.map((item) => {
+              const { x, y, width, height } = item.getBoundingClientRect();
+              return [x, y, width, height];
+            }),
+          );
+        }
+        return samples;
+      });
+    expect(frames[0].length).toBeGreaterThanOrEqual(6);
+    for (const frame of frames) expect(frame).toEqual(frames[0]);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const bell = (await page.getByRole('button', { name: '通知中心', exact: true }).boundingBox())!;
+  const offsets = await page.locator('.podcasts-header :is(h1,button):visible').evaluateAll(
+    (items, center) =>
+      items.map((item) => {
+        const box = item.getBoundingClientRect();
+        return {
+          label: item.textContent || item.getAttribute('aria-label'),
+          dy: box.y + box.height / 2 - center,
+        };
+      }),
+    bell.y + bell.height / 2,
+  );
+  console.log('761px', JSON.stringify(offsets));
+  for (const { dy } of offsets) expect(Math.abs(dy)).toBeLessThanOrEqual(2);
+  await captureExperience(page, 'podcast', [1360, 900, 761]);
+  try {
+    await play.click();
+    await expect(page.locator('.podcasts-header [aria-busy=true]')).toBeDisabled();
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+    await captureExperience(page, 'queue-loading');
+  } finally {
+    release();
+  }
+  await expect(page.getByText('无法读取待播列表或单集，请重试。')).toBeVisible();
+  await captureExperience(page, 'queue-error');
+  await expect(play).toBeEnabled();
+});
+
+for (const timed of [true, false]) {
+  test(`文章${timed ? '按时间码高亮，手动滚动后只由读者决定返回' : '无时间码时不显示返回按钮'}`, async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.episodes[0].description_truncated = false;
+      json.episodes[0].description =
+        (timed ? '<p>00:02 片头</p><p>0:00:06 正文</p><p>00:22 尾声</p>' : '') +
+        '<p>冬日午后的散步</p>'.repeat(40);
+      await route.fulfill({ response, json });
+    });
+    await openRadio(page);
+    const duration = await audioDuration(page);
+    await expect(page.locator('.newspaper-byline')).toContainText(`0:${Math.floor(duration)}`);
+    await expect(page.locator('[data-timecode="22"]')).toHaveCount(0);
+    const reader = page.locator('.newspaper-reader');
+    const current = reader.locator('[aria-current="time"]');
+    const jump = page.getByRole('button', { name: '回到当前段落' });
+    const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+    await tuner.fill('3');
+    if (timed) await expect(current).toHaveText('00:02 片头');
+    await reader.evaluate((el) => (el.scrollTop = 720));
+    await tuner.fill('7');
+    if (timed) {
+      await expect(current).toHaveText('0:00:06 正文');
+      await expect(jump).toBeVisible();
+      expect(await reader.evaluate((el) => el.scrollTop)).toBe(720);
+      await jump.click();
+      await expect(current).toBeInViewport();
+      await tuner.fill('1');
+    }
+    await expect(current).toHaveCount(0);
+    await expect(jump).toHaveCount(0);
+  });
+}
+
+test('规则批量加到最前保留列表顺序和失败项', async ({ page }, info) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.route('**/api/v1/podcasts', (route) =>
+    route.fulfill({
+      json: [
+        { id: 'first', title: '第一档', followed: true },
+        { id: 'second', title: '第二档', followed: true },
+      ],
+    }),
+  );
+  let preferences = { default_action: 'ignore', auto_limit: 3, shows: {} };
+  await page.route('**/api/v1/podcasts/queue/preferences', (route) => {
+    if (route.request().method() === 'PUT') {
+      const next = route.request().postDataJSON();
+      if (next.shows.first?.action === 'queue_next')
+        return route.fulfill({ status: 503, json: { detail: 'temporary_failure' } });
+      preferences = next;
+    }
+    return route.fulfill({ json: preferences });
+  });
+  await page.getByRole('button', { name: '待播列表', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '待播列表' });
+  await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  const all = dialog.getByRole('checkbox', { name: '全选' });
+  await all.check();
+  await dialog.getByRole('button', { name: '自动加到最前', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: '选择 第一档' })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: '选择 第二档' })).not.toBeChecked();
+  await expect(all).toHaveJSProperty('indeterminate', true);
+  await expect(dialog.getByRole('listitem').locator('strong')).toHaveText(['第一档', '第二档']);
+  await expect(dialog.getByRole('combobox', { name: '第二档新集自动待播' })).toHaveValue(
+    'queue_next',
+  );
+  await captureThemes(page, dialog, info, 'rules-partial');
+});
+
+test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当前句', async ({ page }, info) => {
+  await openRadio(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const paper = page.locator('.radio-newspaper');
+  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  const segments = Array.from({ length: 32 }, (_, i) => ({
+    start: i / 2,
+    end: (i + 1) / 2,
+    speaker: i % 2 ? 'S02' : 'S01',
+    text: `第 ${i + 1} 句`,
+  }));
+  await paper.locator('input[type=file]').setInputFiles({
+    name: 'segments.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(segments)),
+  });
+  const reader = paper.locator('.newspaper-reader');
+  const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+  const centered = async (second: number) => {
+    const line = reader.locator('.transcript-lines li').nth(second * 2);
+    await expect(line).toHaveAttribute('aria-current', 'time');
+    await expect
+      .poll(() =>
+        line.evaluate((element) => {
+          const parent = element.closest('.newspaper-reader')!;
+          const top = parent.querySelector('.transcript-toolbar')!.getBoundingClientRect().bottom;
+          const bottom = parent.getBoundingClientRect().bottom;
+          const row = element.getBoundingClientRect();
+          return Math.abs((row.top + row.bottom - top - bottom) / 2);
+        }),
+      )
+      .toBeLessThan(2);
+  };
+  await tuner.fill('4');
+  await centered(4);
+  const timeline = page.getByRole('complementary', { name: '简介时间轴' });
+  await expect(timeline).toBeVisible();
+  const queueToggle = page.getByRole('button', { name: '显示接下来播放' });
+  const scroll = await reader.evaluate((node) => node.scrollTop);
+  await queueToggle.click();
+  await expect(page.locator('.programme-track').first()).toBeVisible();
+  await queueToggle.click();
+  await expect(timeline).toBeVisible();
+  expect(await reader.evaluate((node) => node.scrollTop)).toBe(scroll);
+  await timeline.getByRole('button', { name: /从声音到记忆/ }).click();
+  await centered(5);
+  await reader.dispatchEvent('wheel', { deltaY: -80 });
+  const resume = paper.getByRole('button', { name: '回到当前句' });
+  await expect(resume).toBeVisible();
+  const before = await reader.evaluate((el) => el.scrollTop);
+  await tuner.fill('8');
+  await expect(reader.locator('li[aria-current="time"]')).toContainText('第 17 句');
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(before);
+  await resume.click();
+  await centered(8);
+  await paper.getByRole('button', { name: '专注阅读', exact: true }).click();
+  await expect(timeline).toBeHidden();
+  await paper.getByRole('button', { name: '查找', exact: true }).click();
+  const search = paper.getByRole('searchbox', { name: '搜索逐字稿' });
+  await search.fill('第 14 句');
+  const speaker = paper.getByRole('combobox', { name: '筛选说话人' });
+  await speaker.selectOption('S01');
+  await expect(paper.getByText(/没有匹配的发言/)).toBeVisible();
+  await speaker.selectOption('S02');
+  await expect(reader.locator('.transcript-lines li')).toHaveCount(1);
+  await reader.getByText('第 14 句', { exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6.5, 1);
+  await search.fill('第 1');
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: 800 });
+    await captureThemes(page, page.locator('.fullscreen-player'), info, 'focused-' + width);
+  }
+  await resume.click();
+  await expect(reader.locator('li[aria-current="time"]')).toContainText('第 14 句');
+  await paper.getByRole('button', { name: '退出专注' }).click();
+  await expect(timeline).toBeVisible();
+});
+
+test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page }, info) => {
+  await openRadio(page);
+  const paper = page.locator('.radio-newspaper');
+  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await expect(paper.getByText(/本集暂无逐字稿/)).toBeVisible();
+  await expect(paper.locator('.notes-timeline li')).toHaveText([/从声音到记忆/]);
+  await paper.locator('.notes-timeline .podcast-timecode').first().click();
+  await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(5);
+  expect((await audio(page)).paused).toBe(true);
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, paper, info, 'transcript-' + width);
+  }
+  const input = paper.locator('input[type=file]');
+  const load = (rows: unknown) =>
+    input.setInputFiles({
+      name: 'segments.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(rows)),
+    });
+  await load([{ start: 5, end: 3 }]);
+  await expect(paper.getByRole('alert')).toBeVisible();
+  await load(
+    Array.from({ length: 10 }, (_, index) => ({
+      start: index,
+      end: index + 1.25,
+      speaker: index % 2 ? 'S02' : 'S01',
+      text: ['你好，欢迎收听。', '今天聊聊这封来信。', '你还记得最早的那台收音机吗？'][index % 3],
+    })),
+  );
+  await expect(paper.getByRole('alert')).toHaveCount(0);
+  const rows = paper.locator('.transcript-lines li');
+  await expect(rows).toHaveCount(10);
+  await expect(page.locator('.radio-chapters')).toContainText('从声音到记忆');
+  await expect(paper.locator('.notes-timeline')).toHaveCount(0);
+  await expect(rows.nth(5)).toHaveAttribute('aria-current', 'time');
+  await expect(rows.nth(4)).toHaveAttribute('aria-current', 'time');
+  await expect(rows.nth(5)).toContainText('S02');
+  await captureThemes(page, paper, info, 'moss-narrow');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await captureThemes(page, paper, info, 'moss-wide');
+  await paper.locator('.newspaper-reader').dispatchEvent('wheel', { deltaY: 100 });
+  await expect(paper.getByRole('button', { name: '回到当前句' })).toBeVisible();
+  await rows.nth(2).getByRole('button').click();
+  await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(2);
+  await paper.getByRole('button', { name: '回到当前句' }).click();
+  await paper.getByRole('button', { name: '移除', exact: true }).click();
+  await expect(paper.locator('.notes-timeline')).toBeVisible();
+  await paper.getByRole('button', { name: '简介', exact: true }).click();
+  await expect(paper.getByRole('button', { name: '简介', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('服务端逐字稿任务全链路：配置算力节点、提交任务、回传并展示', async ({ page }, info) => {
+  await login(page);
+  await manageTab(page, '算力节点');
+  const settings = page.getByTestId('transcription-workers-settings');
+  await expect(settings).toBeVisible();
+  await settings.getByLabel('节点名称').fill('rtx5060-e2e');
+  await settings.getByRole('button', { name: '生成节点令牌' }).click();
+  const reveal = page.getByTestId('transcription-token-reveal');
+  await expect(reveal).toBeVisible();
+  const token = (await page.getByTestId('transcription-created-token').innerText()).trim();
+  expect(token.startsWith('wstw_')).toBe(true);
+  await expect(page.getByTestId('transcription-start-command')).toContainText(
+    'wildstring-transcribe worker',
+  );
+  await captureThemes(page, settings, info, 'transcription-workers');
+  await leaveSettings(page);
+
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.locator('.episode-play-btn').first().click();
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await page.getByRole('button', { name: '收音机暂停', exact: true }).click();
+
+  const paper = page.locator('.radio-newspaper');
+  await expect(paper).toBeVisible();
+  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await paper.getByRole('button', { name: '生成逐字稿' }).click();
+  await expect(paper.getByText(/已加入转写队列/)).toBeVisible();
+
+  const workerHeaders = {
+    Authorization: `Bearer ${token}`,
+    'X-WildString-Worker-Protocol': '1',
+  };
+  const claimed = await page.request.post('/api/v1/podcasts/transcription-jobs/claim', {
+    headers: workerHeaders,
+    data: {
+      worker_name: 'rtx5060-e2e',
+      capabilities: { job_types: ['transcribe'], engines: ['moss-hf'] },
+    },
+  });
+  expect(claimed.status()).toBe(200);
+  const job = await claimed.json();
+
+  const progress = await page.request.post(
+    `/api/v1/podcasts/transcription-jobs/${job.job_id}/progress`,
+    {
+      headers: workerHeaders,
+      data: { stage: 'transcribing', chunk: 1, total_chunks: 2, elapsed_sec: 4.5 },
+    },
+  );
+  expect(progress.ok()).toBeTruthy();
+  await expect(paper.getByRole('progressbar')).toHaveAttribute('value', '1', { timeout: 8000 });
+  await expect(paper.getByRole('status').filter({ hasText: '50%' })).toBeVisible();
+  await captureThemes(page, paper, info, 'transcript-progress');
+
+  const vecA = Array.from({ length: 192 }, (_, idx) => (idx === 0 ? 1 : 0));
+  const vecB = Array.from({ length: 192 }, (_, idx) => (idx === 1 ? 1 : 0));
+  const completed = await page.request.post(
+    `/api/v1/podcasts/transcription-jobs/${job.job_id}/complete`,
+    {
+      headers: { ...workerHeaders, 'Idempotency-Key': `${job.job_id}:complete:rtx5060-e2e` },
+      data: {
+        protocol_version: 1,
+        job_type: 'transcribe',
+        worker_name: 'rtx5060-e2e',
+        transcription_model: 'OpenMOSS-Team/MOSS-Transcribe-Diarize',
+        embedding_model: 'campplus-zh-cn-192',
+        segments: [
+          {
+            start: 0.5,
+            end: 3.5,
+            speaker: 'S03',
+            text: '嗨大家好，我是徐涛。',
+            chunk: 0,
+            cluster_id: '0:S03',
+          },
+          {
+            start: 4.0,
+            end: 8.0,
+            speaker: 'S01',
+            text: '欢迎收听本期服务端转写测试。',
+            chunk: 0,
+            cluster_id: '0:S01',
+          },
+        ],
+        cluster_embeddings: {
+          '0:S03': {
+            cluster_id: '0:S03',
+            chunk: 0,
+            speaker: 'S03',
+            n: 2,
+            duration: 12.0,
+            embedding: vecA,
+            embedding_model: 'campplus-zh-cn-192',
+          },
+          '0:S01': {
+            cluster_id: '0:S01',
+            chunk: 0,
+            speaker: 'S01',
+            n: 2,
+            duration: 10.0,
+            embedding: vecB,
+            embedding_model: 'campplus-zh-cn-192',
+          },
+        },
+        cue_seeds: [
+          {
+            name: '徐涛',
+            kind: 'self',
+            start: 0.5,
+            end: 3.5,
+            chunk: 0,
+            speaker: 'S03',
+            cluster_id: '0:S03',
+            text: '嗨大家好，我是徐涛。',
+            embedding: vecA,
+            embedding_model: 'campplus-zh-cn-192',
+          },
+        ],
+        metrics: {
+          audio_duration_sec: 12.0,
+          total_chunks: 2,
+          elapsed_sec: 6.0,
+          embedding_dim: 192,
+          audio_source: 'rss_direct',
+        },
+      },
+    },
+  );
+  expect(completed.ok()).toBeTruthy();
+
+  const lines = paper.locator('.transcript-lines li');
+  await expect(lines).toHaveCount(2, { timeout: 10_000 });
+  await expect(lines.nth(0)).toContainText('徐涛');
+  await expect(lines.nth(1)).toContainText('说话人 1');
+  await captureThemes(page, paper, info, 'server-transcript');
+
+  const transcriptPath = `/api/v1/podcasts/episodes/${job.episode_id}/transcript`;
+  const readSegments = async () =>
+    (await (await page.request.get(transcriptPath)).json()).transcript.segments;
+  const original = await readSegments();
+  const draft = await page.request.post('/api/v1/agent/drafts', {
+    headers: { 'X-Wildstring-Client': 'web' },
+    data: {
+      kind: 'podcast_transcript_review',
+      title: '核对开场介绍',
+      payload: {
+        episode_id: job.episode_id,
+        transcript_version: 1,
+        review_scope: 'partial',
+        speaker_aliases: [{ cluster_id: '0:S01', speaker: '主持人' }],
+        patches: [{ index: 1, text: '欢迎收听本期服务端转写测试！' }],
+      },
+      evidence: [{ source: '节目简介', summary: '主持人开场自我介绍' }],
+    },
+  });
+  expect(draft.ok()).toBeTruthy();
+  expect(await readSegments()).toEqual(original);
+  const { id } = await draft.json();
+  await page.goto(`/#agent/drafts/${id}`);
+  await page.reload();
+  const preview = page.getByRole('region', { name: '逐字稿审校' });
+  await expect(preview).toContainText('局部审校');
+  await expect(preview.getByRole('row').last()).toContainText(original[1].text);
+  await expect(preview.getByRole('row').last()).toContainText('主持人');
+  await expect(preview.getByRole('row').last()).toContainText('转写测试！');
+  await captureThemes(page, preview, info, 'transcript-review');
+  await page.getByRole('button', { name: '接受并应用', exact: true }).click();
+  await expect
+    .poll(readSegments)
+    .toEqual([
+      original[0],
+      { ...original[1], speaker: '主持人', text: '欢迎收听本期服务端转写测试！' },
+    ]);
+  await page.goto(`/#agent/drafts/${id}`);
+  await page.reload();
+  await page.getByRole('button', { name: '撤销此变更', exact: true }).click();
+  await page.getByRole('button', { name: '确认撤销', exact: true }).click();
+  await expect.poll(readSegments).toEqual(original);
+
+  const listResp = await page.request.get('/api/v1/podcasts/transcription-workers');
+  const { workers } = (await listResp.json()) as { workers: { id: string; name: string }[] };
+  for (const worker of workers.filter((w) => w.name === 'rtx5060-e2e')) {
+    await page.request.delete(`/api/v1/podcasts/transcription-workers/${worker.id}`, {
+      headers: { 'X-Wildstring-Client': 'web' },
+    });
+  }
 });

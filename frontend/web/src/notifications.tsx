@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import type {
   AgentDraft,
+  OpenDrafts,
   AgentNotification,
   NotificationAction,
   NotificationPage,
@@ -11,7 +12,8 @@ import type {
 import { Icon } from './icons';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
+  batchRevertMessage,
   formatRevertError,
   localDate,
   RefreshWorkspace,
@@ -114,7 +116,7 @@ export function useNotifications(userId: string) {
   const [items, setItems] = useState<AgentNotification[]>([]),
     [unread, setUnread] = useState(0),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [unsupported, setUnsupported] = useState(false),
     [watermark, setWatermark] = useState(0);
   const cursor = useRef<string | null>(null),
@@ -216,7 +218,7 @@ export function useNotifications(userId: string) {
           setUnsupported(true);
           setItems([]);
           setUnread(0);
-        } else setError(errorText(reason));
+        } else setError(errorFeedback(reason));
       } finally {
         if (request.current === controller) {
           request.current = null;
@@ -273,7 +275,7 @@ export function useNotifications(userId: string) {
       });
       await refresh();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     }
   }
   return { items, unread, busy, error, unsupported, refresh, read, watermark };
@@ -310,14 +312,14 @@ function groupNotificationEntries(items: AgentNotification[]): NotificationEntry
       byTrace.set(item.trace_id, list);
     }
   }
-  const chunkByFirstId = new Map<string, { chunkIndex: number; items: AgentNotification[] }>();
+  const chunkByFirstId = new Map<string, AgentNotification[]>();
   const groupedIds = new Set<string>();
   for (const [, list] of byTrace) {
     if (list.length < 2) continue;
-    for (let i = 0, chunkIndex = 0; i < list.length; i += MAX_REVERT_BATCH, chunkIndex++) {
+    for (let i = 0; i < list.length; i += MAX_REVERT_BATCH) {
       const slice = list.slice(i, i + MAX_REVERT_BATCH);
       if (slice.length < 2) continue;
-      chunkByFirstId.set(slice[0].id, { chunkIndex, items: slice });
+      chunkByFirstId.set(slice[0].id, slice);
       for (const member of slice) groupedIds.add(member.id);
     }
   }
@@ -327,10 +329,10 @@ function groupNotificationEntries(items: AgentNotification[]): NotificationEntry
     if (chunk) {
       entries.push({
         kind: 'group',
-        key: `group:${item.trace_id}:${chunk.chunkIndex}`,
+        key: `group:${item.trace_id}:${chunk.map((n) => n.draft_id).join(',')}`,
         traceId: item.trace_id!,
-        items: chunk.items,
-        draftIds: chunk.items.map((member) => member.draft_id!),
+        items: chunk,
+        draftIds: chunk.map((member) => member.draft_id!),
       });
     } else if (!groupedIds.has(item.id)) {
       entries.push({ kind: 'single', key: item.id, item });
@@ -340,21 +342,24 @@ function groupNotificationEntries(items: AgentNotification[]): NotificationEntry
 }
 
 export function Notifications({
+  onOpenDrafts,
   inbox,
   onOpen,
   onClose,
   onChanged,
 }: {
   inbox: NotificationInbox;
+  onOpenDrafts?: OpenDrafts;
   onOpen: (action: NotificationAction) => void;
   onClose?: () => void;
   onChanged?: () => void;
 }) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [filter, setFilter] = useState('unread');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<React.ReactNode>('');
   const [actionNotice, setActionNotice] = useState('');
   const visible = inbox.items.filter((item) =>
     filter === 'unread' ? !item.read_at : filter === 'read' ? !!item.read_at : true,
@@ -488,6 +493,7 @@ export function Notifications({
             {entries.map((entry) => {
               if (entry.kind === 'group') {
                 const first = entry.items[0];
+                const showAll = expanded.includes(entry.key);
                 const unreadIds = entry.items.filter((n) => !n.read_at).map((n) => n.id);
                 const hasUnread = unreadIds.length > 0;
                 const confirming = confirmKey === entry.key;
@@ -519,17 +525,57 @@ export function Notifications({
                         </span>
                       </div>
                       <ul className="notification-group-list">
-                        {entry.items.slice(0, 3).map((member) => (
-                          <li key={member.id}>{localizeNotificationSummary(t, member.summary)}</li>
-                        ))}
-                        {entry.items.length > 3 && (
-                          <li className="muted">
-                            {t('notificationsPage.batchAppliedMore', {
-                              count: entry.items.length - 3,
-                            })}
+                        {entry.items.slice(0, showAll ? undefined : 3).map((member) => (
+                          <li key={member.id}>
+                            <button
+                              className="text-button"
+                              onClick={() =>
+                                onOpen({
+                                  id: 'draft',
+                                  label: t('notificationsPage.viewDraft'),
+                                  target: 'draft',
+                                  params: { id: member.draft_id! },
+                                })
+                              }
+                            >
+                              {localizeNotificationSummary(t, member.summary)}
+                            </button>
                           </li>
-                        )}
+                        ))}
                       </ul>
+                      <div className="workspace-actions notification-row-actions notification-group-actions">
+                        {entry.items.length > 3 && (
+                          <button
+                            aria-expanded={showAll}
+                            onClick={() =>
+                              setExpanded(
+                                showAll
+                                  ? expanded.filter((k) => k !== entry.key)
+                                  : [...expanded, entry.key],
+                              )
+                            }
+                          >
+                            {showAll
+                              ? t('companion.less')
+                              : t('notificationsPage.batchAppliedMore', {
+                                  count: entry.items.length,
+                                })}
+                          </button>
+                        )}
+                        {onOpenDrafts && (
+                          <button
+                            onClick={() =>
+                              onOpenDrafts({
+                                draftIds: entry.draftIds,
+                                traceId: entry.traceId,
+                                title: t('review.group', { n: entry.draftIds.length }),
+                              })
+                            }
+                          >
+                            {t('review.open', { n: entry.draftIds.length })}
+                          </button>
+                        )}
+                      </div>
                       <small>
                         {localDate(first.created_at)} ·{' '}
                         {severity === 'error'
@@ -538,7 +584,7 @@ export function Notifications({
                             ? t('notificationsPage.severityWarning')
                             : t('notificationsPage.severityInfo')}
                       </small>
-                      <DiagnosticId id={entry.traceId} />
+                      {severity === 'error' && <DiagnosticId id={entry.traceId} />}
                       <div className="workspace-actions notification-row-actions">
                         {!confirming && (
                           <button
@@ -550,7 +596,7 @@ export function Notifications({
                               setConfirmKey(entry.key);
                             }}
                           >
-                            {t('notificationsPage.revertAll')}
+                            {t('notificationsPage.revertAll', { count: entry.draftIds.length })}
                           </button>
                         )}
                         {hasUnread && (
@@ -631,7 +677,7 @@ export function Notifications({
                           ? t('notificationsPage.severityWarning')
                           : t('notificationsPage.severityInfo')}
                     </small>
-                    <DiagnosticId id={item.trace_id} />
+                    {item.severity === 'error' && <DiagnosticId id={item.trace_id} />}
                     {(Boolean(item.actions?.length) ||
                       Boolean(item.draft_id) ||
                       Boolean(item.task_id) ||
@@ -688,7 +734,7 @@ export function Notifications({
                             onClick={() => {
                               setActionError('');
                               setActionNotice('');
-                              if (item.draft_kind === 'metadata_batch') {
+                              if (batchRevertMessage(item.draft_kind, t)) {
                                 setConfirmKey(item.id);
                               } else {
                                 void runSingleRevert(item);
@@ -715,7 +761,9 @@ export function Notifications({
                     )}
                     {confirmingOne && (
                       <div className="notification-confirm">
-                        <p>{t('agentWorkbench.revertConfirmBatch')}</p>
+                        <p>
+                          {item.summary} · {batchRevertMessage(item.draft_kind, t)}
+                        </p>
                         <div className="workspace-actions notification-row-actions">
                           <button
                             type="button"

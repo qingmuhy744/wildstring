@@ -1,8 +1,43 @@
 import { expect } from '@playwright/test';
 import packageInfo from '../package.json' with { type: 'json' };
-import { audio, login, section, personalCategory, leaveSettings, manageTab, test } from './helpers';
+import {
+  audio,
+  captureThemes,
+  login,
+  section,
+  personalCategory,
+  leaveSettings,
+  manageTab,
+  test,
+} from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
+
+test('设置目录标题对齐，侧栏随设置分类和返回同步当前页', async ({ page }, info) => {
+  await login(page);
+  const current = page.locator('.sidebar [aria-current="page"]');
+  await expect(current).toHaveAccessibleName('全部歌曲');
+  for (const center of ['管理中心', '个人设置']) {
+    await section(page, center);
+    await expect(current).toHaveAccessibleName(center);
+    const directory = page.locator('.settings-directory');
+    await expect(directory).toBeVisible();
+    for (const width of [1360, 935]) {
+      await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+      const titles = await directory
+        .locator('strong')
+        .evaluateAll((headings) => headings.map((h) => h.getBoundingClientRect().top));
+      expect(titles.length).toBeGreaterThan(1);
+      for (let n = 1; n < titles.length; n += 2) expect(titles[n]).toBe(titles[n - 1]);
+      await captureThemes(page, directory, info, center + '-' + width, { viewport: true });
+    }
+    await directory.getByRole('button').first().click();
+    await expect(page.locator('.settings-content')).toBeVisible();
+    await expect(current).toHaveAccessibleName(center);
+    await leaveSettings(page);
+    await expect(current).toHaveAccessibleName('全部歌曲');
+  }
+});
 
 test('服务器设置卡片有留白，转码字段在窄屏和明暗主题下保持对齐', async ({ page }, info) => {
   await login(page);

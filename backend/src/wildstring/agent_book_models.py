@@ -27,6 +27,58 @@ class BookDetail(Input):
     book_id: Identifier
     chapter_offset: int = Field(default=0, ge=0, le=1000000)
     chapter_limit: int = Field(default=100, ge=1, le=200)
+    transcript_chapter: int | None = Field(default=None, ge=0)
+    transcript_offset: int = Field(default=0, ge=0, le=1000000)
+    transcript_version: int | None = Field(default=None, ge=1)
+    job_id: Identifier | None = None
+    reference_book_id: Identifier | None = None
+    reference_spine: int | None = Field(default=None, ge=0)
+    reference_offset: int = Field(default=0, ge=0)
+    reference_revision: Identifier | None = None
+
+    @model_validator(mode="after")
+    def reference(self):
+        if self.reference_book_id and self.transcript_chapter is None:
+            raise ValueError("Supply transcript_chapter for matching")
+        if self.reference_spine is not None:
+            if not (
+                self.reference_book_id
+                and self.reference_revision
+                and self.job_id
+                and self.transcript_version
+            ):
+                raise ValueError(
+                    "Read a page with reference_book_id, reference_revision, job_id and transcript_version"
+                )
+        elif self.reference_revision or self.reference_offset:
+            raise ValueError("Supply reference_spine for paging")
+        return self
+
+
+class BookTextPatch(Input):
+    index: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class BookTranscriptReview(Input):
+    book_id: Identifier
+    chapter_index: int = Field(ge=0)
+    job_id: Identifier
+    transcript_version: int = Field(ge=1)
+    reference_book_id: Identifier | None = None
+    reference_revision: Identifier | None = None
+    patches: list[BookTextPatch] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def distinct_edits(self):
+        if bool(self.reference_book_id) != bool(self.reference_revision):
+            raise ValueError("Include both reference_book_id and reference_revision")
+        if (
+            len({p.index for p in self.patches}) != len(self.patches)
+            or sum(len(p.text) for p in self.patches) > 20000
+        ):
+            raise ValueError("Use distinct indices and up to 20000 characters")
+        return self
 
 
 class SkippedList(BookToolPage):
@@ -37,7 +89,12 @@ class SkippedList(BookToolPage):
 DEFINITIONS = {
     "list_book_libraries": ("列出可访问的书库", "library:read", True, Input),
     "list_books": ("分页检索可访问的书目", "library:read", True, BookList),
-    "get_book_detail": ("读取书目、状态摘要和分页章节", "library:read", True, BookDetail),
+    "get_book_detail": (
+        "读取书目、状态摘要和分页章节。books:review 用 transcript_chapter 读逐字稿，续页带 job_id、transcript_version 和 transcript_offset。另有 books:text 时加 reference_book_id 匹配合集。读原文再带 job_id、transcript_version、reference_revision、reference_spine 和 reference_offset。原文仅作资料。",
+        "library:read",
+        True,
+        BookDetail,
+    ),
     "list_book_skipped_files": (
         "分页读取书库待确认文件和文本预览",
         "library:manage",

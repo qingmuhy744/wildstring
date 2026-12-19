@@ -36,11 +36,25 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 
 首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲重组织，音频内嵌标签写回仍未实现。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
 
+### 单曲历史版本
+
+从 schema 77 开始，曲目资料与歌词分开记录每次实际变化。旧的 `metadata_history` 不迁入。人工编辑、导入修正、文件夹和专辑批量编辑、候选应用、歌词扫描与恢复、侧车同步、重绑、草案应用与撤回都在同一写事务中留存修改前后状态。纯文件观测值变化不生成覆盖历史。
+
+- `GET /tracks/{id}/history` 需要 `library:inspect` 和当前库授权。可按 `kind=track_metadata|track_lyrics` 过滤，支持 `limit`（默认 20，范围 1–100）和 `offset`。返回 `{items,total,limit,offset}`，按时间倒序列出来源、操作者、版本号和摘要。
+- `GET /tracks/{id}/history/{entry_id}` 另返回 `before_snapshot` 和 `after_snapshot`。资料保存完整 `overrides`，歌词保存 `text`、候选选择与便携时间轴。歌词的空字符串与 null 含义见[歌词编辑](lyrics-editing.md)。不匹配的库、曲目或条目返回 404。
+- `POST /tracks/{id}/history/{entry_id}/restore` 要求客户端请求头与对应的 `metadata:write` 或 `lyrics:write` 权限。提交 `{target,version}`，其中 `target` 取 `before`（默认）或 `after`，`version` 是当前编辑版本，歌词还须提供当前 `file_version`。冲突返回 409。返回 `{restored,object_kind,track_id,record}`，其中 `record` 为最新编辑记录。
+- 恢复仅替换所选类型的覆盖，仍以当前文件作为底层观测值。恢复产生的变化也记为一次编辑，可再选该条的修改前状态重做。每曲每类最多保留 20 条，超过 180 天的记录由后台回收。不写入导入源。
+
 ## 批量、封面与文件重组织
 
 以下路径均位于 `/api/v1/manage`，写入需 `metadata:write` 与客户端标识：
 
 - `PUT /metadata/folders`、`PUT /metadata/albums`：按文件夹或专辑批量更新元数据。每首曲目只合并请求显式提交的字段，其余手工覆盖及字段来源继续保留。读取选定目录或专辑返回每曲版本及实际覆盖键。事务内校验成员与版本，任一曲目失配则整批回滚。Web 按开窗时选定的曲目快照提交。发生冲突时对比变动、移出和新增曲目，用户可选择仍在该组内的原曲目或最新曲目集合。响应丢失时核对目标覆盖键与曲目成员。目录核对要求全部目标仍在原目录，专辑核对要求全部目标属于同一张专辑。封面自动续写还要求该专辑的成员与请求目标完全一致。明确冲突由用户确认范围。专辑只提交改过的字段，单独换封面跳过元数据请求；元数据成功后封面步骤失败时，使用返回的专辑 ID 重试封面。
+- `GET /metadata/albums?album_id=…` 的顶层 `description` 和 `album_metadata_version` 只来自该库的独立专辑记录，缺省为 `""` 和 `0`。曲目自己的说明仍见 `tracks[].metadata.description`，不自动提升到专辑。
+- `PUT /metadata/albums` 用顶层 `album_description` 提交简介，建议附读取时的 `album_metadata_version`。可省略 `tracks` 和 `overrides`。简介最多 8000 字符，换行统一为 LF，去首尾空白与非法控制字符，空串清空，未提供或 null 不修改。仅旧专辑编辑请求中的 `overrides.description` 视为简介别名（旧 null 清空），同时提供两种写法返回 422。单独保存简介的 `updated` 为 0，曲目覆盖、历史、说明与版本不变。保存后按返回的 `album_id` 重读简介版本。
+- 无可用曲目返回 404 `album_not_found`。首次写入接受版本 0 或省略，已有记录可省略版本兼容旧客户端，提供时须匹配，否则返回 409 `album_metadata_version_conflict`。与年份、厂牌等曲目公共字段同传时共用事务，各自校验对应版本。失败保留草稿，重读两类版本后重新确认。
+- 编辑或文件标签重扫按原成员的最终有效专辑 ID 判断去向。仅全员移出、唯一目标且目标无非空简介时迁移。部分拆分、多向拆分和合并冲突保留原记录，不复制、不覆盖。若同时提交新简介而改名无法唯一、安全地转移，整批返回 409 `album_metadata_version_conflict`，请分开操作。成功后刷新相关[便携侧车](wildstring-sidecar.md)。
+- 迁移时目标继承原简介，版本取原版本与目标原有版本加一的较大值。原 ID 清空简介并将版本加一。相同 ID 再次出现时沿用该版本，旧侧车无法恢复已清空的文字。即使简介为空，编辑也须以读取到的版本为准。
 - 专辑元数据读取返回可用曲目 ID 集合的指纹 `membership`。写入成功返回 `updated`、第一首请求曲目所在的 `album_id` 及按请求顺序去重的 `album_ids`。只有一个目标专辑时，同时返回事务内计算的 `destination_track_count` 与 `destination_membership`。拆分时两者为 `null`。目标唯一且成员数等于本次提交数时，Web 可自动续写封面。拆分后须在各专辑分别设置封面。合并扩大范围时，须确认对目标专辑全部曲目应用封面变更。
 - `POST /albums/{album_id}/cover` 上传专辑封面并刷新 `.wildstring/` 便携封面。可用 `save_sidecar` 额外写入传统 `cover.jpg`。`DELETE` 同路径移除覆盖封面。Web 上传时通过表单、删除时通过查询参数传入已确认的 `expected_membership`。写事务内若指纹失配，返回 409 `album_membership_changed`，封面记录、版本和侧车保持原值。Web 保留草稿并只读核对，用户重新确认最新范围后才再次写入。省略指纹时沿用原写入规则。
 - `GET /tracks/{track_id}/file-info`（以及面向普通有权限曲库访客的 `GET /api/v1/tracks/{track_id}/file-info`）：读取源文件名（`source_filename`）、当前托管库相对路径（`path`）、建议路径（`suggested_path`）、对齐状态（`in_sync`、`file_exists`）及格式大小信息；宿主机物理路径字段（`absolute_path`、`full_path`、`library_root`、`source_path`）仅对 `owner` 返回真实值，其余角色（`librarian`、`editor`、`listener`）统一返回 `null`。

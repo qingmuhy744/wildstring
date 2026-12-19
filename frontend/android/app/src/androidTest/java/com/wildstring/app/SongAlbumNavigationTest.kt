@@ -68,22 +68,30 @@ class SongAlbumNavigationTest {
             server.start()
             val address = server.url("/").toString()
             try {
-                compose.runOnIdle { vm.settings.quality(0); vm.settings.appearance("light"); vm.connect(address, "listener", "test-password-original", true) }
-                compose.waitUntil(15_000) { vm.state.value.account?.id == "album-user" && !vm.state.value.loading }
+                val login = compose.runOnIdle { vm.settings.quality(0); vm.settings.appearance("light"); vm.connect(address, "listener", "test-password-original", true) }
+                compose.waitUntil(15_000) { login.isCompleted && vm.state.value.account?.id == "album-user" && !vm.state.value.loading }
                 compose.runOnIdle { vm.openArtist(Artist("guest", "客席", 1, null)); vm.kind("tracks") }
                 compose.waitUntil(10_000) { vm.state.value.tracks.size == 1 && !vm.state.value.loading }
-                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "第一首")).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "第一首")).performClick()
+                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                 compose.onNodeWithTag("song-action-离线保存").assertIsDisplayed()
                 val sheet = compose.onNodeWithTag("song-actions-sheet")
-                val sheetTop = sheet.fetchSemanticsNode().boundsInRoot.top
-                repeat(3) {
-                    compose.onNodeWithTag("song-actions-scroll").performTouchInput { swipeUp(durationMillis = 90) }
-                    compose.waitForIdle()
-                    assertEquals("The action sheet should not follow a list fling", sheetTop, sheet.fetchSemanticsNode().boundsInRoot.top, 1f)
-                    compose.onNodeWithTag("song-actions-scroll").performTouchInput { swipeDown(durationMillis = 90) }
-                    compose.waitForIdle()
-                    assertEquals(sheetTop, sheet.fetchSemanticsNode().boundsInRoot.top, 1f)
-                }
+                val tops = mutableListOf(sheet.fetchSemanticsNode().positionOnScreen.y)
+                compose.mainClock.autoAdvance = false
+                try {
+                    repeat(6) { direction ->
+                        compose.onNodeWithTag("song-actions-scroll").performTouchInput {
+                            if (direction % 2 == 0) swipeUp(durationMillis = 90) else swipeDown(durationMillis = 90)
+                        }
+                        repeat(18) {
+                            compose.mainClock.advanceTimeByFrame()
+                            tops += sheet.fetchSemanticsNode().positionOnScreen.y
+                        }
+                    }
+                } finally { compose.mainClock.autoAdvance = true }
+                android.util.Log.i("SongSheetMotion", "Fling drift ${tops.max() - tops.min()} px over ${tops.size} samples")
+                val drift = MotionAssertions.staysPut("song sheet on fling", tops, 1f)
+                assertTrue("$drift", drift.isEmpty())
                 compose.onNodeWithTag("song-action-${uiString(R.string.open_album)}").performScrollTo()
                 val labelPositions = listOf(R.string.open_album, R.string.play_next, R.string.queue_add).map { uiString(it) }.map {
                     compose.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
@@ -115,9 +123,10 @@ class SongAlbumNavigationTest {
                 val repeatMode = vm.state.value.repeatMode
                 val position = compose.runOnIdle { vm.controller!!.currentPosition }
                 compose.onNodeWithTag("player-album").performClick()
+                val player = hasTestTag("player-phone") or hasTestTag("player-tablet")
                 // Navigation waits for the album response before closing the player.
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("player-phone").fetchSemanticsNodes().isEmpty() }
-                compose.onNodeWithTag("player-phone").assertDoesNotExist()
+                compose.waitUntil(10_000) { compose.onAllNodes(player).fetchSemanticsNodes().isEmpty() }
+                compose.onNode(player).assertDoesNotExist()
                 assertEquals("exact-album", vm.state.value.collectionId)
                 assertEquals(entries, vm.state.value.queue.map { it.entryId })
                 assertEquals(track.id, vm.state.value.current?.id)
@@ -130,8 +139,8 @@ class SongAlbumNavigationTest {
                 // Same-album navigation still has an explicit player origin, even when the
                 // underlying catalog was already this album before expanding playback.
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("player-phone").fetchSemanticsNodes().size == 1 }
-                compose.onNodeWithTag("player-phone").assertIsDisplayed()
+                compose.waitUntil(10_000) { compose.onAllNodes(player).fetchSemanticsNodes().size == 1 }
+                compose.onNode(player).assertIsDisplayed()
                 assertEquals("exact-album", vm.state.value.collectionId)
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()

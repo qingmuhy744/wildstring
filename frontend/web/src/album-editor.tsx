@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
+import { EditHistory } from './edit-history';
 import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { splitMultiValue } from './metadata-parser';
 import { useTranslation } from 'react-i18next';
 import {
@@ -71,6 +73,8 @@ export function AlbumEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [record, setRecord] = useState<AlbumMetadataRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [history, setHistory] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [recovery, setRecovery] = useState<Recovery<AlbumMetadataRecord | null>>();
@@ -106,10 +110,7 @@ export function AlbumEditor({
     (coverScope?.kind === 'confirm' && !coverScope.changed);
   const [existingFailed, setExistingFailed] = useState(false);
 
-  useEffect(() => {
-    const node = dialog.current;
-    if (node && !node.open) node.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   useEffect(() => {
     let active = true;
@@ -129,7 +130,7 @@ export function AlbumEditor({
     return () => {
       active = false;
     };
-  }, [albumId, initialTitle]);
+  }, [albumId, initialTitle, revision]);
 
   function loadRecord(data: AlbumMetadataRecord) {
     const values = valuesFrom(data, initialTitle);
@@ -208,20 +209,6 @@ export function AlbumEditor({
 
   async function closeEditor() {
     if (saving) return;
-    const changed =
-      newCoverFile ||
-      coverDeleted ||
-      (!savedAlbumId &&
-        record &&
-        (title !== (record.primary_title || initialTitle || '') ||
-          albumArtists !== record.primary_artists.join(', ') ||
-          releaseDate !== (record.release_date || '') ||
-          originalDate !== (record.original_date || '') ||
-          genres !== (record.genres?.join(', ') || '') ||
-          label !== (record.label || '') ||
-          catalogNumber !== (record.catalog_number || '') ||
-          discTotal !== (record.disc_total || record.discs?.length || 1) ||
-          description !== (record.description || '')));
     if (changed && !window.confirm(t('common.discardUnsavedChanges'))) return;
     if (savedAlbumId) {
       setSaving(true);
@@ -247,23 +234,26 @@ export function AlbumEditor({
     label,
     catalog_number: catalogNumber,
     disc_total: discTotal,
-    description,
   };
+  const albumDescription = description.trim();
+  const descriptionChanged = !!record && albumDescription !== originalValues?.description;
   const overrides = Object.fromEntries(
     Object.entries(draft).flatMap<[string, unknown]>(([key, value]) => {
       if (!originalValues || sameValue((originalValues as Values)[key], value)) return [];
       if (typeof value === 'number') return [[key, value > 0 ? value : null]];
       const text = String(value).trim();
       return [
-        [
-          key,
-          key === 'album_artists' || key === 'genres'
-            ? splitMultiValue(text)
-            : text || (key === 'description' ? '' : null),
-        ],
+        [key, key === 'album_artists' || key === 'genres' ? splitMultiValue(text) : text || null],
       ];
     }),
   ) as Values;
+  const tracksChangedInDraft = Object.keys(overrides).length > 0;
+  const changed =
+    !!newCoverFile ||
+    coverDeleted ||
+    (!savedAlbumId &&
+      !!record &&
+      (tracksChangedInDraft || description !== originalValues?.description));
   const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
   const changes =
     record && latest !== undefined ? trackChanges(record.tracks, latest?.tracks ?? []) : undefined;
@@ -377,6 +367,7 @@ export function AlbumEditor({
           if (
             uncertain &&
             destination &&
+            (!descriptionChanged || destination.description === albumDescription) &&
             retained &&
             coverScopeConfirmed &&
             checked.every((track) => track && matchesOverrides(track.overrides, overrides))
@@ -401,7 +392,13 @@ export function AlbumEditor({
         return;
       }
       const delta = trackChanges(base.tracks, current?.tracks ?? []);
-      if (uncertain && !delta.changed.length && !delta.added.length && !delta.removed.length) {
+      if (
+        uncertain &&
+        current?.album_metadata_version === base.album_metadata_version &&
+        !delta.changed.length &&
+        !delta.added.length &&
+        !delta.removed.length
+      ) {
         setRecovery(base === record ? undefined : { kind: 'conflict', latest: current });
         setError(t('editRecovery.retry'));
         return;
@@ -416,7 +413,12 @@ export function AlbumEditor({
         await checkCoverScope(coverScope.target);
         return;
       }
-      if (coverScope?.kind === 'confirm' || savedAlbumId || !Object.keys(overrides).length) {
+
+      if (
+        coverScope?.kind === 'confirm' ||
+        savedAlbumId ||
+        (!tracksChangedInDraft && !descriptionChanged)
+      ) {
         setCoverScope(undefined);
         await saveCover(savedAlbumId ?? base.album_id, coverTarget ?? base, !!savedAlbumId);
         return;
@@ -432,11 +434,17 @@ export function AlbumEditor({
           method: 'PUT',
           body: JSON.stringify({
             album_id: base.album_id,
-            tracks: tracks.map(({ track_id, metadata_version }) => ({
-              track_id,
-              version: metadata_version,
-            })),
-            overrides,
+            ...(descriptionChanged && {
+              album_description: albumDescription,
+              album_metadata_version: base.album_metadata_version ?? 0,
+            }),
+            ...(tracksChangedInDraft && {
+              tracks: tracks.map(({ track_id, metadata_version }) => ({
+                track_id,
+                version: metadata_version,
+              })),
+              overrides,
+            }),
           }),
         });
       } catch (reason) {
@@ -444,6 +452,7 @@ export function AlbumEditor({
           !needsRecovery(
             reason,
             'metadata_version_conflict',
+            'album_metadata_version_conflict',
             'album_membership_changed',
             'album_not_found',
           )
@@ -501,7 +510,35 @@ export function AlbumEditor({
       </div>
 
       <div className="scroll-dialog-body">
-        {loading ? (
+        <nav className="management-tabs" aria-label={t('editHistory.albumTabs')}>
+          <button disabled={saving} aria-pressed={!history} onClick={() => setHistory(false)}>
+            {t('editHistory.albumInfo')}
+          </button>
+          <button
+            disabled={saving || loading || !record || !!savedAlbumId || !!coverScope}
+            aria-pressed={history}
+            onClick={() => setHistory(true)}
+          >
+            {t('editHistory.title')}
+          </button>
+        </nav>
+        {history && record ? (
+          <EditHistory
+            album={record}
+            dirty={changed || !!recovery}
+            busy={saving}
+            setBusy={setSaving}
+            onReload={() => {
+              setHistory(false);
+              setRecord(null);
+              setRevision((value) => value + 1);
+            }}
+            onRestored={async () => {
+              await onSaved(albumId);
+              onClose();
+            }}
+          />
+        ) : loading ? (
           <div style={{ padding: '40px 0', textAlign: 'center' }} className="muted" role="status">
             {t('albumEditor.loading')}
           </div>
@@ -679,7 +716,18 @@ export function AlbumEditor({
                     />
                   </label>
 
-                  {/* 高级字段折叠区 */}
+                  <label className="metadata-field">
+                    <span className="metadata-field-label">
+                      {t('albumEditor.fieldDescription')}
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={description}
+                      placeholder={t('albumEditor.descriptionPlaceholder')}
+                      disabled={saving}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </label>
                   <div className="advanced-fields-toggle">
                     <button
                       type="button"
@@ -740,19 +788,6 @@ export function AlbumEditor({
                           />
                         </label>
                       </div>
-
-                      <label className="metadata-field">
-                        <span className="metadata-field-label">
-                          {t('albumEditor.fieldDescription')}
-                        </span>
-                        <textarea
-                          rows={3}
-                          value={description}
-                          placeholder={t('albumEditor.descriptionPlaceholder')}
-                          disabled={saving}
-                          onChange={(e) => setDescription(e.target.value)}
-                        />
-                      </label>
                     </div>
                   )}
                 </div>
@@ -798,19 +833,33 @@ export function AlbumEditor({
             </div>
           )
         )}
-        {recovery && (
+        {!history && recovery && (
           <RecoveryPanel
             busy={saving}
             onCheck={checkAgain}
             message={
               changes
-                ? t(latest ? 'editRecovery.tracksChanged' : 'editRecovery.noTracks')
+                ? t(
+                    !latest
+                      ? 'editRecovery.noTracks'
+                      : latest.album_metadata_version !== record?.album_metadata_version ||
+                          !tracksChangedInDraft
+                        ? 'albumEditor.descriptionConflict'
+                        : 'editRecovery.tracksChanged',
+                  )
                 : undefined
             }
           >
             {changes && (
               <>
-                <TrackChanges changes={changes} />
+                {latest && (descriptionChanged || record?.description !== latest.description) && (
+                  <FieldComparison
+                    label={t(labels.description)}
+                    mine={description}
+                    server={latest.description}
+                  />
+                )}
+                {tracksChangedInDraft && <TrackChanges changes={changes} />}
                 {conflictFields.map(({ key, tracks }) => (
                   <FieldComparison
                     key={key}
@@ -826,20 +875,26 @@ export function AlbumEditor({
                 <div className="edit-recovery-actions">
                   {latest && (
                     <>
-                      <button
-                        type="button"
-                        disabled={saving || !changes.retained.length}
-                        onClick={() => void save(latest, changes.retained)}
-                      >
-                        {t('editRecovery.keepTracks')}
-                      </button>
+                      {tracksChangedInDraft && (
+                        <button
+                          type="button"
+                          disabled={saving || !changes.retained.length}
+                          onClick={() => void save(latest, changes.retained)}
+                        >
+                          {t('editRecovery.keepTracks')}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="primary"
                         disabled={saving}
                         onClick={() => void save(latest)}
                       >
-                        {t('editRecovery.includeTracks')}
+                        {t(
+                          tracksChangedInDraft
+                            ? 'editRecovery.includeTracks'
+                            : 'albumEditor.retryDescription',
+                        )}
                       </button>
                     </>
                   )}
@@ -864,49 +919,51 @@ export function AlbumEditor({
           </RecoveryPanel>
         )}
       </div>
-      <div
-        className={`editor-footer scroll-dialog-footer${coverScope !== undefined ? ' album-cover-scope' : ''}`}
-      >
-        {(coverRetry || coverReadOnly || coverScope?.kind === 'confirm') && (
-          <p role="status" className="album-cover-retry">
-            {coverReadOnly
-              ? t('editRecovery.coverSplit')
-              : coverScope?.kind === 'confirm'
-                ? t(
-                    coverScope.changed
-                      ? 'editRecovery.coverMembershipChanged'
-                      : 'editRecovery.coverExpanded',
-                  )
-                : t('editRecovery.metadataSaved')}
-          </p>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <button type="button" className="text-button" disabled={saving} onClick={closeEditor}>
-          {coverReadOnly ? t('common.close') : t('albumEditor.cancel')}
-        </button>
-        {!recovery && !coverReadOnly && (
-          <button
-            type="button"
-            className="primary"
-            disabled={saving || !record}
-            onClick={() => record && void save(record)}
-          >
-            {saving
-              ? t('albumEditor.saving')
-              : coverScope?.kind === 'confirm'
-                ? t('editRecovery.applyCoverToAll', { count: coverScope.count })
-                : coverScope?.kind === 'recheck'
-                  ? t('editRecovery.check')
-                  : coverRetry
-                    ? t('editRecovery.coverRetry')
-                    : t('albumEditor.save')}
+      {!history && (
+        <div
+          className={`editor-footer scroll-dialog-footer${coverScope !== undefined ? ' album-cover-scope' : ''}`}
+        >
+          {(coverRetry || coverReadOnly || coverScope?.kind === 'confirm') && (
+            <p role="status" className="album-cover-retry">
+              {coverReadOnly
+                ? t('editRecovery.coverSplit')
+                : coverScope?.kind === 'confirm'
+                  ? t(
+                      coverScope.changed
+                        ? 'editRecovery.coverMembershipChanged'
+                        : 'editRecovery.coverExpanded',
+                    )
+                  : t('editRecovery.metadataSaved')}
+            </p>
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="button" className="text-button" disabled={saving} onClick={closeEditor}>
+            {coverReadOnly ? t('common.close') : t('albumEditor.cancel')}
           </button>
-        )}
-      </div>
+          {!recovery && !coverReadOnly && (
+            <button
+              type="button"
+              className="primary"
+              disabled={saving || !record}
+              onClick={() => record && void save(record)}
+            >
+              {saving
+                ? t('albumEditor.saving')
+                : coverScope?.kind === 'confirm'
+                  ? t('editRecovery.applyCoverToAll', { count: coverScope.count })
+                  : coverScope?.kind === 'recheck'
+                    ? t('editRecovery.check')
+                    : coverRetry
+                      ? t('editRecovery.coverRetry')
+                      : t('albumEditor.save')}
+            </button>
+          )}
+        </div>
+      )}
     </dialog>
   );
 }

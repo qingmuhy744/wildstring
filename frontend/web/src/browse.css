@@ -52,11 +52,13 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text);
   min-width: 0;
 }
 .alphabet-rail button:disabled {
-  opacity: 0.28;
+  opacity: 1;
+  font-weight: 400;
+  color: var(--muted);
   pointer-events: none;
 }
 .browse-error {
@@ -83,7 +85,7 @@
   height: 80px;
   border-radius: 22px;
   background: var(--accent);
-  color: #211b17;
+  color: var(--on-accent);
   box-shadow: 0 8px 32px #0003;
   font-size: 34px;
   font-weight: 650;

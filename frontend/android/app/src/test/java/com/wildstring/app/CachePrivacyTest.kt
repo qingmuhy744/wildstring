@@ -95,6 +95,6 @@ class CachePrivacyTest {
             session.configure("http://127.0.0.1:4321/", true)
             assertNull(cache.read("catalog"))
             assertEquals(0L to 0L, cache.usage())
-        } finally { session.invalidate(); cache.clear(); context.cacheDir.deleteRecursively() }
+        } finally { session.invalidate(); cache.clear(); context.cacheDir.deleteCacheTree() }
     }
 }

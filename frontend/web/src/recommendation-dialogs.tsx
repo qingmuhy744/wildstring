@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Lyrics, type Playlist, type Track } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 
 export function RecommendationPlaylistDialog({
   tracks,
@@ -22,9 +23,7 @@ export function RecommendationPlaylistDialog({
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   async function save() {
     if (pending.current) return;
     pending.current = true;
@@ -111,7 +110,11 @@ export function RecommendationPlaylistDialog({
         )}
         {error && <p role="alert">{error}</p>}
         <div className="toolbar-actions">
-          <button type="submit" disabled={busy || (target === 'new' && !name.trim())}>
+          <button
+            type="submit"
+            className="primary"
+            disabled={busy || (target === 'new' && !name.trim())}
+          >
             {busy ? t('discover.dialog.playlist.saving') : t('discover.dialog.playlist.save')}
           </button>
         </div>
@@ -132,7 +135,7 @@ export function RecommendationLyricsDialog({
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    dialog.current?.showModal();
+    const closeDialog = openModalDialog(dialog.current);
     const controller = new AbortController();
     void api<Lyrics>(`/tracks/${track.id}/lyrics`, { signal: controller.signal })
       .then(setLyrics)
@@ -142,7 +145,10 @@ export function RecommendationLyricsDialog({
             reason instanceof Error ? reason.message : t('discover.dialog.lyrics.loadError'),
           );
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      closeDialog();
+    };
   }, [track.id]);
   return (
     <dialog

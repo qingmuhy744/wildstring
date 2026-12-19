@@ -6,10 +6,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX hosts
+    fcntl = None
+
 from wildstring.library.albums import album_key
 from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
+from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
+from wildstring.sqlite_reads import Reader, read_pool
 
-SCHEMA_VERSION = 71
+SCHEMA_VERSION = 86
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -352,48 +359,100 @@ class Database:
         self.path = data_dir / "wildstring.sqlite3"
         self.user_id = user_id
 
+    def close(self) -> None:
+        """Release idle readers for this path and retire any outstanding leases."""
+        read_pool.close(self.path)
+
     @contextmanager
     def connect(
         self, *, write: bool = False, create: bool = False, scoped: bool = True
     ) -> Iterator[sqlite3.Connection]:
+        pooled = False
         if not scoped and (write or create):
             raise ValueError("scoped=False requires a read-only connection")
+        if not write and not create:
+            pooled = True
         mode = "rwc" if create else "rw" if write else "ro"
-        connection = sqlite3.connect(
-            f"{self.path.as_uri()}?mode={mode}",
-            uri=True,
-            timeout=10,
-        )
-        connection.row_factory = sqlite3.Row
-        if scoped:
-            connection.create_function("active_user", 0, lambda: self.user_id)
-            connection.create_function("active_library", 0, lambda: None)
-            connection.create_function("library_visible", 1, lambda identity: 1)
-            connection.create_function(
-                "library_selected", 2, lambda identity, fallback: int(identity == fallback)
+        timed = current_timing.get() is not None
+        partition = scoped, timed
+        entry = None
+        connection = None
+        if pooled:
+            entry, connection = read_pool.take(self.path, partition)
+        new = connection is None
+        if new:
+            factory = (
+                (TimedReader if pooled else TimedConnection)
+                if timed
+                else (Reader if pooled else sqlite3.Connection)
+            )
+            connect = measure_sqlite(sqlite3.connect) if timed else sqlite3.connect
+            connection = connect(
+                f"{self.path.as_uri()}?mode={mode}",
+                uri=True,
+                timeout=10,
+                check_same_thread=not pooled,
+                factory=factory,
             )
         try:
-            connection.execute("PRAGMA foreign_keys = ON")
+            if new:
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA foreign_keys = ON")
+                if pooled:
+                    connection.execute("PRAGMA temp_store = MEMORY")
+                    connection.execute("PRAGMA cache_size = -1024")
+            if not write:
+                connection.execute("BEGIN")
             if scoped:
                 from wildstring.library.scope import configure_scope
 
-                if connection.execute("PRAGMA user_version").fetchone()[0] >= 36:
-                    configure_scope(connection, self.user_id)
-            if not write:
-                connection.execute("BEGIN")
+                current = pooled and connection.scope_supported
+                version = 36 if current else connection.execute("PRAGMA user_version").fetchone()[0]
+                if pooled and version == SCHEMA_VERSION:
+                    connection.scope_supported = True
+                configure_scope(
+                    connection,
+                    self.user_id,
+                    supported=version >= 36,
+                    fresh=write,
+                    database_path=self.path,
+                )
             yield connection
             if write:
                 connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
         finally:
-            connection.close()
+            try:
+                if pooled:
+                    connection.end_lease()
+                elif connection.in_transaction:
+                    connection.rollback()
+            except BaseException:
+                connection.close()
+                raise
+            if pooled and entry is not None:
+                read_pool.put(self.path, partition, entry, connection)
+            else:
+                connection.close()
+
+    @contextmanager
+    def _initialize_lock(self) -> Iterator[None]:
+        if fcntl is None:
+            yield
+            return
+        lock_path = self.path.with_suffix(".init.lock")
+        with lock_path.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect(write=True, create=True) as connection:
+        with self._initialize_lock(), self.connect(write=True, create=True) as connection:
             current = connection.execute("PRAGMA user_version").fetchone()[0]
+            if current < SCHEMA_VERSION:
+                self.close()
             if current > SCHEMA_VERSION:
                 raise RuntimeError("Database schema is newer than this application")
             if current == 0:
@@ -846,6 +905,158 @@ class Database:
                 from wildstring.agent_schema import migrate_draft_revert
 
                 migrate_draft_revert(connection)
+            if current < 72:
+                from wildstring.cast_schema import migrate as migrate_cast_nodes
+
+                migrate_cast_nodes(connection)
+            if current < 73:
+                from wildstring.agent_schema import migrate_draft_creation_key
+
+                migrate_draft_creation_key(connection)
+            if current < 74:
+                from wildstring.library.edits import effective_search_text
+                from wildstring.library.tag_fields import DETAIL_DEFAULTS
+
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute("PRAGMA user_version").fetchone()[0] < 74:
+                    tagged = connection.execute(
+                        """SELECT id, title, artists, album, album_artists, extra FROM tracks
+                        WHERE json_array_length(extra, '$.tags') > 0"""
+                    ).fetchall()
+                    for row in tagged:
+                        fields = (
+                            DETAIL_DEFAULTS
+                            | json.loads(row["extra"])
+                            | {
+                                "title": row["title"],
+                                "artists": json.loads(row["artists"]),
+                                "album": row["album"],
+                                "album_artists": json.loads(row["album_artists"]),
+                            }
+                        )
+                        connection.execute(
+                            "UPDATE tracks SET search_text=? WHERE id=?",
+                            (effective_search_text(fields), row["id"]),
+                        )
+                    connection.execute("PRAGMA user_version = 74")
+                connection.commit()
+            if current < 75:
+                from wildstring.agent_schema import migrate_draft_creation_fingerprint
+
+                migrate_draft_creation_fingerprint(connection)
+            if current < 76:
+                connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS album_metadata (
+                        library_id TEXT NOT NULL REFERENCES libraries(id),
+                        album_id TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        version INTEGER NOT NULL DEFAULT 1,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (library_id, album_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS album_metadata_library
+                        ON album_metadata(library_id, updated_at);
+                    PRAGMA user_version = 76;
+                    COMMIT;
+                """)
+            if current < 77:
+                connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    DROP TABLE IF EXISTS metadata_history;
+                    CREATE INDEX IF NOT EXISTS suggestions_job ON metadata_suggestions(job_id);
+                    CREATE TABLE IF NOT EXISTS edit_history (
+                        id TEXT PRIMARY KEY,
+                        library_id TEXT NOT NULL,
+                        object_kind TEXT NOT NULL CHECK(object_kind IN ('track_metadata','track_lyrics','album_metadata','cover')),
+                        object_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        source_ref TEXT,
+                        before_version INTEGER,
+                        after_version INTEGER,
+                        before_snapshot TEXT NOT NULL,
+                        after_snapshot TEXT NOT NULL,
+                        summary TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS edit_history_object
+                        ON edit_history(library_id, object_kind, object_id, created_at DESC, id DESC);
+                    CREATE INDEX IF NOT EXISTS edit_history_created
+                        ON edit_history(created_at);
+                    CREATE INDEX IF NOT EXISTS edit_history_library_kind
+                        ON edit_history(library_id, object_kind, created_at);
+                    PRAGMA user_version = 77;
+                    COMMIT;
+                """)
+            if current < 78:
+                connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS long_form_pauses (
+                        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                        kind TEXT NOT NULL, content_id TEXT NOT NULL, device_id TEXT NOT NULL,
+                        session_id TEXT NOT NULL, version INTEGER NOT NULL,
+                        paused_at TEXT NOT NULL, source TEXT
+                    );
+                    PRAGMA user_version = 78;
+                    COMMIT;
+                """)
+            if current < 79:
+                from wildstring.books.schema import CHAPTER_HISTORY
+
+                connection.executescript(CHAPTER_HISTORY)
+            if current < 80:
+                from wildstring import podcast_transcription_schema
+
+                podcast_transcription_schema.migrate(connection)
+            if current < 81:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(podcast_episode_transcripts)")
+                }
+                if "transcript_version" not in columns:
+                    connection.execute(
+                        "ALTER TABLE podcast_episode_transcripts "
+                        "ADD COLUMN transcript_version INTEGER NOT NULL DEFAULT 1"
+                    )
+                if "review_scope" not in columns:
+                    connection.execute(
+                        "ALTER TABLE podcast_episode_transcripts "
+                        "ADD COLUMN review_scope TEXT NOT NULL DEFAULT 'none'"
+                    )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS podcast_transcripts_pending "
+                    "ON podcast_episode_transcripts(updated_at DESC,episode_id) "
+                    "WHERE status='ready' AND review_scope!='complete'"
+                )
+                connection.execute("PRAGMA user_version = 81")
+                connection.commit()
+            if current < 82:
+                from wildstring import compute_schema
+
+                compute_schema.migrate(connection)
+            if current < 83:
+                from wildstring import worker_load
+
+                connection.executescript(worker_load.SCHEMA)
+            if current < 84:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = connection.execute("PRAGMA table_info(podcast_episode_people)")
+                if not any(row[1] == "auto_score" for row in columns):
+                    connection.execute(
+                        "ALTER TABLE podcast_episode_people ADD COLUMN auto_score REAL"
+                    )
+                connection.execute("PRAGMA user_version=84")
+                connection.commit()
+            if current < 85:
+                from wildstring import compute_schema
+
+                compute_schema.add_book_jobs(connection)
+            if current < 86:
+                from wildstring.books.schema import migrate_pdf
+
+                migrate_pdf(connection)
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks(album_id, status)"
             )

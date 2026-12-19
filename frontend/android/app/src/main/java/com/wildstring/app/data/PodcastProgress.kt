@@ -17,14 +17,41 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 
-enum class PodcastStart { SELECT, RESUME, AUTOMATIC }
+enum class PodcastStart { SELECT, HANDOFF, RESUME, AUTOMATIC }
+
+internal class PreparedPodcastSession(
+    val episodeId: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val owner: String,
+    val remote: EpisodeProgress,
+    val online: Boolean,
+    val intent: String,
+    val reuse: Boolean,
+    val expectedPreviousActive: Triple<String, String, String>?,
+    val requireSameActive: Boolean,
+)
+
+internal sealed interface DeferredPodcastPreparation {
+    data class Ready(val session: PreparedPodcastSession) : DeferredPodcastPreparation
+    data class Completed(val remote: EpisodeProgress) : DeferredPodcastPreparation
+}
 
 /** An accepted rewind is newer too. Only our own not-yet-uploaded checkpoint can beat its server echo. */
-fun podcastResumePosition(remote: EpisodeProgress?, local: EpisodeCheckpoint?, fallbackMs: Long?): Long {
+fun podcastResumePosition(
+    remote: EpisodeProgress?,
+    local: EpisodeCheckpoint?,
+    fallbackMs: Long?,
+    metadataFallbackMs: Long? = null,
+): Long {
     val same = remote != null && local != null && remote.sessionId == local.update.sessionId &&
         remote.deviceId == local.update.deviceId && local.update.sequence >= remote.sequence
     return if (remote == null || remote.version == 0L || same)
-        fallbackMs ?: local?.update?.positionSeconds?.times(1000) ?: remote?.positionSeconds?.times(1000) ?: 0L
+        fallbackMs
+            ?: local?.update?.positionSeconds?.times(1000)
+            ?: remote?.takeIf { it.version > 0L }?.positionSeconds?.times(1000)
+            ?: metadataFallbackMs
+            ?: 0L
     else remote.positionSeconds * 1000L
 }
 
@@ -92,8 +119,20 @@ class PodcastProgress @Inject constructor(
     private val stateLock = Mutex()
     private val networkLocks = mutableMapOf<String, Mutex>()
     private val lastSent = mutableMapOf<String, Long>()
-    private var active: Triple<String, String, String>? = null
-    private var activeConflicted = false
+    @Volatile private var active: Triple<String, String, String>? = null
+    @Volatile private var activeConflicted = false
+    private val takeoverLock = Any()
+    @Volatile private var takeoverJob: Job? = null
+    @Volatile private var takeoverSession: Triple<String, String, String>? = null
+    private fun cancelTakeover() {
+        val previous = synchronized(takeoverLock) {
+            val job = takeoverJob
+            takeoverJob = null
+            takeoverSession = null
+            job
+        }
+        previous?.cancel()
+    }
     private val mutableConflict = MutableStateFlow(false)
     val conflict = mutableConflict.asStateFlow()
     private var modeRevision = 0
@@ -105,6 +144,8 @@ class PodcastProgress @Inject constructor(
     private val mutableQueueChanges = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val queueChanges = mutableQueueChanges.asSharedFlow()
     fun queueChanged() { mutableQueueChanges.tryEmit(Unit) }
+    private val mutableSessionRebindings = kotlinx.coroutines.flow.MutableSharedFlow<Triple<String, String, String>>(extraBufferCapacity = 8)
+    internal val sessionRebindings = mutableSessionRebindings.asSharedFlow()
     private val mutablePrompt = MutableStateFlow<EpisodeProgressPrompt?>(null)
     val prompt = mutablePrompt.asStateFlow()
     private var promptHosted = false
@@ -114,6 +155,23 @@ class PodcastProgress @Inject constructor(
     private val mutablePageNotice = MutableStateFlow<PodcastPageNotice?>(null)
     val pageNotice = mutablePageNotice.asStateFlow()
     private var pageNoticeRevision = 0L
+    private val messageLock = Any()
+    private var messageIsSyncProblem = false
+    private fun setMessage(text: String?, syncProblem: Boolean = false) {
+        synchronized(messageLock) {
+            messageIsSyncProblem = text != null && syncProblem
+            mutableMessage.value = text
+        }
+    }
+    private fun clearSyncNotice() {
+        synchronized(messageLock) {
+            if (messageIsSyncProblem) {
+                messageIsSyncProblem = false
+                mutableMessage.value = null
+            }
+            mutablePageNotice.value = null
+        }
+    }
     private val mutableMode = MutableStateFlow(modeForOwner())
     val mode = mutableMode.asStateFlow()
     private val mutablePositions = MutableStateFlow<Map<String, EpisodeProgress>>(emptyMap())
@@ -122,7 +180,7 @@ class PodcastProgress @Inject constructor(
         scope.launch { repository.session.profiles.collect { owner ->
             yield()
             if (owner != repository.session.cacheScope()) return@collect
-            leave(); automaticNextId = null; answer?.complete(null); mutablePrompt.value = null; mutableMessage.value = null; mutablePageNotice.value = null
+            leave(); automaticNextId = null; answer?.complete(null); mutablePrompt.value = null; setMessage(null); clearPageNotice()
             mutablePositions.value = emptyMap()
             mutableMode.value = modeForOwner()
             refreshMode()
@@ -169,8 +227,9 @@ class PodcastProgress @Inject constructor(
             answer?.complete(null)
         }
     }
-    fun leave() { active = null; activeConflicted = false; mutableConflict.value = false }
-    fun owns(id: String) = active?.let { it.first == repository.session.cacheScope() && it.second == id } == true
+    fun leave() { cancelTakeover(); active = null; activeConflicted = false; mutableConflict.value = false }
+    internal fun sessionId(id: String) = active?.takeIf { it.first == repository.session.cacheScope() && it.second == id }?.third
+    fun owns(id: String) = sessionId(id) != null
     fun deviceId() = device
     suspend fun recordManualProgress(id: String, progress: EpisodeProgress, completed: Boolean) {
         mutablePositions.value = mutablePositions.value + (id to progress)
@@ -182,9 +241,13 @@ class PodcastProgress @Inject constructor(
                 durationSeconds = progress.durationSeconds, event = if (completed) "ended" else "stop",
                 intent = if (completed) "resume" else "restart")
             save(session.first, id, latest.copy(remote = progress, update = update, dirty = false, conflict = false))
+            cancelTakeover()
             active = Triple(session.first, id, progress.sessionId)
             activeConflicted = false
             mutableConflict.value = false
+            if (progress.sessionId != session.third) {
+                mutableSessionRebindings.tryEmit(Triple(id, session.third, progress.sessionId))
+            }
         }
     }
     private fun ownerValid(owner: String) { if (owner != repository.session.cacheScope()) throw CancellationException(AppLanguage.string(R.string.pod_prog_session_changed)) }
@@ -199,10 +262,45 @@ class PodcastProgress @Inject constructor(
         catch (_: TimeoutCancellationException) { throw IOException(AppLanguage.string(R.string.pod_prog_not_synced)) }
 
     /** Only called for a play/seek intent, never on passive restoration or background retry. */
-    suspend fun prepare(id: String, title: String, durationMs: Long, requestedMs: Long? = null, automatic: Boolean = false, fallbackMs: Long? = null, explicitRestart: Boolean = false, start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT): PodcastPreparation? {
+    suspend fun prepare(id: String, title: String, durationMs: Long, requestedMs: Long? = null, automatic: Boolean = false, fallbackMs: Long? = null, explicitRestart: Boolean = false, start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT, metadataFallbackMs: Long? = null, handoff: String? = null): PodcastPreparation? {
+        val owner = repository.session.cacheScope() ?: return null
+        if (start != PodcastStart.RESUME && start != PodcastStart.HANDOFF) leave()
+        val prepared = prepareDeferred(id, title, durationMs, requestedMs, automatic, fallbackMs, explicitRestart, start, metadataFallbackMs)
+            ?: return null
+        return when (prepared) {
+            is DeferredPodcastPreparation.Completed -> {
+                if (start == PodcastStart.RESUME) {
+                    stateLock.withLock {
+                        read(owner, id)?.let { local -> save(owner, id, local.copy(remote = prepared.remote, conflict = true)) }
+                    }
+                    leave()
+                }
+                PodcastPreparation.Completed
+            }
+            is DeferredPodcastPreparation.Ready -> {
+                commitPrepared(prepared.session, handoff = handoff) ?: return null
+                PodcastPreparation.Play(prepared.session.positionMs)
+            }
+        }
+    }
+
+    /**
+     * Resolves bookmark, start intent, and optional "ask" prompt without leaving the current
+     * session or persisting a new claim until [commitPrepared] runs after playback ACK.
+     */
+    internal suspend fun prepareDeferred(
+        id: String,
+        title: String,
+        durationMs: Long,
+        requestedMs: Long? = null,
+        automatic: Boolean = false,
+        fallbackMs: Long? = null,
+        explicitRestart: Boolean = false,
+        start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT,
+        metadataFallbackMs: Long? = null,
+    ): DeferredPodcastPreparation? {
         val owner = repository.session.cacheScope() ?: return null
         val previous = active
-        if (start != PodcastStart.RESUME) leave()
         // Uploads, including an earlier blocked write, are never part of the read budget.
         val fetched = try { withTimeoutOrNull(1500) { repository.api().podcastProgress(id, RequestOwner(owner)) } }
             catch (_: IOException) { null }
@@ -213,25 +311,23 @@ class PodcastProgress @Inject constructor(
         val remote = fetched ?: local?.remote ?: EpisodeProgress(id)
         ownerValid(owner)
         mutablePositions.value = mutablePositions.value + (id to remote)
-        if (podcastSkipsCompleted(remote.completed, automatic, explicitRestart) ||
+        val isAutomatic = start == PodcastStart.AUTOMATIC || automatic
+        if (podcastSkipsCompleted(remote.completed, isAutomatic, explicitRestart) ||
             (start == PodcastStart.RESUME && requestedMs == null && (remote.completed ||
                 (local?.update?.event == "ended" && (fetched == null || remote.version == 0L || remote.sessionId == local.update.sessionId))))) {
-            if (start == PodcastStart.RESUME) {
-                stateLock.withLock { if (local != null) save(owner, id, local.copy(remote = remote, conflict = true)) }
-                leave()
-            }
-            return PodcastPreparation.Completed
+            return DeferredPodcastPreparation.Completed(remote)
         }
-        val restart = start != PodcastStart.RESUME && podcastShouldRestart(remote.completed, automatic, explicitRestart, requestedMs, mode.value)
+        val selecting = start == PodcastStart.SELECT
+        val restart = explicitRestart || (selecting && podcastShouldRestart(remote.completed, false, explicitRestart, requestedMs, mode.value))
         val same = local != null && remote.sessionId == local.update.sessionId && remote.deviceId == local.update.deviceId
-        var position = requestedMs ?: if (start == PodcastStart.RESUME)
-            podcastResumePosition(fetched, local, fallbackMs)
-        else if (!online || remote.version == 0L || (same && local!!.update.sequence >= remote.sequence))
-            local?.update?.positionSeconds?.times(1000) ?: fallbackMs ?: remote.positionSeconds * 1000L
+        var position = requestedMs ?: if (start == PodcastStart.RESUME || start == PodcastStart.HANDOFF)
+            podcastResumePosition(fetched, local, fallbackMs, metadataFallbackMs)
+        else if (!online || remote.version == 0L || (same && local.update.sequence >= remote.sequence))
+            local?.update?.positionSeconds?.times(1000) ?: fallbackMs ?: metadataFallbackMs ?: remote.positionSeconds * 1000L
         else remote.positionSeconds * 1000L
         var intent = if (restart) "restart" else "resume"
         if (restart && requestedMs == null) position = 0
-        if (start == PodcastStart.SELECT && podcastShouldAskPosition(mode.value, requestedMs, automatic, restart, position, promptHosted)) {
+        if (selecting && podcastShouldAskPosition(mode.value, requestedMs, false, restart, position, promptHosted)) {
             val response = CompletableDeferred<Boolean?>()
             answer?.complete(null); answer = response
             mutablePrompt.value = EpisodeProgressPrompt(title, position, position, false)
@@ -239,49 +335,83 @@ class PodcastProgress @Inject constructor(
             if (resume == null) return null
             if (!resume) { position = 0; intent = "restart" }
         }
-        mutableMessage.value = null
-        val reuse = start == PodcastStart.RESUME && (same || !online) && local?.conflict == false && local.update.intent != "restart"
-        stateLock.withLock {
+        val reuse = (start == PodcastStart.RESUME || start == PodcastStart.HANDOFF) &&
+            (same || !online) && local?.conflict == false && local.update.intent != "restart"
+        return DeferredPodcastPreparation.Ready(
+            PreparedPodcastSession(
+                episodeId = id,
+                positionMs = position,
+                durationMs = durationMs,
+                owner = owner,
+                remote = remote,
+                online = online,
+                intent = intent,
+                reuse = reuse,
+                expectedPreviousActive = previous,
+                requireSameActive = start == PodcastStart.RESUME,
+            ),
+        )
+    }
+
+    internal suspend fun commitPrepared(
+        prepared: PreparedPodcastSession,
+        stillValid: () -> Boolean = { true },
+        handoff: String? = null,
+    ): String? {
+        val owner = prepared.owner
+        val id = prepared.episodeId
+        ownerValid(owner)
+        if (!stillValid()) return null
+        if (prepared.requireSameActive && active != prepared.expectedPreviousActive) return null
+        setMessage(null)
+        val sessionId = stateLock.withLock {
             ownerValid(owner)
+            if (!stillValid()) return@withLock null
+            if (prepared.requireSameActive && active != prepared.expectedPreviousActive) return@withLock null
             val latest = read(owner, id)
             // GET may have taken its snapshot before our previous PUT was acknowledged. This is
             // local request succession, never an inference from another writer's device ID.
-            val predecessor = latest?.takeIf { online && !it.conflict &&
-                (remote == it.remote || (remote.sessionId == it.update.sessionId && remote.deviceId == it.update.deviceId)) }
-            val base = predecessor?.remote?.takeIf { it.sessionId == predecessor.update.sessionId && it.version > remote.version } ?: remote
-            val value = if (reuse) latest!!.checkpoint(position, durationMs, "play").copy(remote = base)
+            val predecessor = latest?.takeIf { prepared.online && !it.conflict &&
+                (prepared.remote == it.remote || (prepared.remote.sessionId == it.update.sessionId && prepared.remote.deviceId == it.update.deviceId)) }
+            val base = predecessor?.remote?.takeIf { it.sessionId == predecessor.update.sessionId && it.version > prepared.remote.version } ?: prepared.remote
+            val canReuse = prepared.reuse && latest != null && !latest.conflict && latest.update.intent != "restart"
+            val value = if (canReuse) latest.checkpoint(prepared.positionMs, prepared.durationMs, "play").copy(remote = base)
                 else EpisodeCheckpoint(base, PodcastProgressUpdate(UUID.randomUUID().toString(), device, base.version, 1,
-                    (position / 1000).coerceAtLeast(0), (durationMs / 1000).coerceAtLeast(0), "play", intent),
+                    (prepared.positionMs / 1000).coerceAtLeast(0), (prepared.durationMs / 1000).coerceAtLeast(0), "play", prepared.intent),
                     supersededSessionId = predecessor?.update?.sessionId)
+            if (!stillValid()) return@withLock null
             save(owner, id, value)
+            cancelTakeover()
             active = Triple(owner, id, value.update.sessionId)
             activeConflicted = false
             mutableConflict.value = false
-        }
-        if (online) scope.launch {
-            try { flush(owner, id) }
+            value.update.sessionId
+        } ?: return null
+        if (!stillValid()) return null
+        if (prepared.online) scope.launch {
+            try { flush(owner, id, handoff) }
             catch (error: CancellationException) { throw error }
             catch (_: Exception) { pageProblem(R.string.pod_prog_sync_failed_check_network) }
         }
         ownerValid(owner)
-        return PodcastPreparation.Play(position)
+        return sessionId
     }
 
-    suspend fun finish(id: String, positionMs: Long, durationMs: Long): Boolean {
+    suspend fun finish(id: String, positionMs: Long, durationMs: Long, handoff: String? = null): Boolean {
         val session = active?.takeIf { it.first == repository.session.cacheScope() && it.second == id } ?: return false
         stateLock.withLock {
             val value = read(session.first, id)?.takeIf { it.update.sessionId == session.third } ?: return false
             save(session.first, id, value.checkpoint(positionMs, durationMs, "ended"))
         }
         if (activeConflicted) return false
-        withTimeoutOrNull(1500) { flush(session.first, id) }
+        withTimeoutOrNull(1500) { flush(session.first, id, handoff) }
         return stateLock.withLock {
             val value = read(session.first, id) ?: return@withLock false
             active == session && !value.conflict && value.remote.sessionId == session.third &&
                 value.remote.sequence >= value.update.sequence && value.remote.completed
         }
     }
-    fun checkpoint(id: String, positionMs: Long, durationMs: Long, event: String, force: Boolean = false) {
+    fun checkpoint(id: String, positionMs: Long, durationMs: Long, event: String, force: Boolean = false, handoff: String? = null) {
         val session = active?.takeIf { it.first == repository.session.cacheScope() && it.second == id } ?: return
         scope.launch {
             try {
@@ -290,22 +420,28 @@ class PodcastProgress @Inject constructor(
                     val value = read(session.first, id)?.takeIf { it.update.sessionId == session.third } ?: return@withLock
                     save(session.first, id, value.checkpoint(positionMs, durationMs, event))
                 }
-                if (!activeConflicted && (force || android.os.SystemClock.elapsedRealtime() - (lastSent["${session.first}:$id"] ?: 0) >= 10_000)) flush(session.first, id)
+                if (!activeConflicted && (force || android.os.SystemClock.elapsedRealtime() - (lastSent["${session.first}:$id"] ?: 0) >= 10_000)) flush(session.first, id, handoff)
             } catch (error: CancellationException) { throw error }
             catch (_: Exception) { pageProblem(R.string.pod_prog_sync_failed_check_network) }
         }
     }
-    fun clearMessage() { mutableMessage.value = null }
-    fun completed() { mutableMessage.value = AppLanguage.string(R.string.podcast_already_completed) }
+    fun clearMessage() = setMessage(null)
+    fun completed() = setMessage(AppLanguage.string(R.string.podcast_already_completed))
     fun syncProblem() = pageProblem(R.string.pod_prog_sync_failed_check_network)
-    fun playbackProblem() { mutableMessage.value = AppLanguage.string(R.string.pod_prog_load_failed_retry) }
+    fun playbackProblem() = setMessage(AppLanguage.string(R.string.pod_prog_load_failed_retry))
 
     /** A failure the page must surface itself; informational messages stay in [message] only. */
     private fun pageProblem(resource: Int) {
-        mutableMessage.value = AppLanguage.string(resource)
-        mutablePageNotice.value = PodcastPageNotice(++pageNoticeRevision, AppLanguage.string(resource))
+        val text = AppLanguage.string(resource)
+        synchronized(messageLock) {
+            messageIsSyncProblem = true
+            mutableMessage.value = text
+            mutablePageNotice.value = PodcastPageNotice(++pageNoticeRevision, text)
+        }
     }
-    fun clearPageNotice() { mutablePageNotice.value = null }
+    fun clearPageNotice() {
+        synchronized(messageLock) { mutablePageNotice.value = null }
+    }
     fun retry() { scope.launch { flushAll(throttle = true) } }
     private suspend fun flushAll(throttle: Boolean = false) {
         val owner = repository.session.cacheScope() ?: return
@@ -319,23 +455,23 @@ class PodcastProgress @Inject constructor(
         gson.fromJson(body.getAsJsonObject("detail").getAsJsonObject("current"), EpisodeProgress::class.java)
     }.getOrNull()
 
-    private suspend fun flush(owner: String, id: String) {
+    private suspend fun flush(owner: String, id: String, handoff: String? = null) {
         val key = "$owner:$id"
         networkLocks.getOrPut(key) { Mutex() }.withLock {
             ownerValid(owner)
             val pending = stateLock.withLock { read(owner, id) }?.takeIf { it.dirty && !it.conflict } ?: return@withLock
             lastSent[key] = android.os.SystemClock.elapsedRealtime()
             try {
-                val remote = request { repository.api().updatePodcastProgress(id, pending.update, RequestOwner(owner)) }
+                val remote = request { repository.api().updatePodcastProgress(id, pending.update, RequestOwner(owner), handoff) }
                 stateLock.withLock {
                     ownerValid(owner)
                     val latest = read(owner, id) ?: return@withLock
                     save(owner, id, latest.acknowledged(pending.update, remote))
                     if (latest.update.sessionId == pending.update.sessionId) mutablePositions.value = mutablePositions.value + (id to remote)
                 }
-                // A successful write answers any earlier "sync failed" notice, on the page as well.
-                mutableMessage.value = null
-                mutablePageNotice.value = null
+                // A successful write answers any earlier "sync failed" notice, on the page as well,
+                // without clearing an unrelated playback-load or already-completed notice.
+                clearSyncNotice()
             } catch (error: CancellationException) { throw error }
             catch (error: HttpException) {
                 if (owner != repository.session.cacheScope()) return@withLock
@@ -372,26 +508,66 @@ class PodcastProgress @Inject constructor(
 
     fun useLocalProgress() {
         val session = active ?: return
-        scope.launch {
-            val current = try { request { repository.api().podcastProgress(session.second, RequestOwner(session.first)) } }
-                catch (error: CancellationException) { throw error }
-                catch (_: Exception) { mutableMessage.value = AppLanguage.string(R.string.pod_prog_sync_failed_check_network); return@launch }
-            stateLock.withLock {
-                val latest = read(session.first, session.second)?.takeIf { it.update.sessionId == session.third && it.conflict } ?: return@launch
-                val nextSession = UUID.randomUUID().toString()
-                val update = latest.update.copy(sessionId = nextSession, baseVersion = current.version, sequence = 1, intent = "resume")
-                save(session.first, session.second, latest.copy(remote = current, update = update, dirty = true, conflict = false))
-                active = Triple(session.first, session.second, nextSession)
-                activeConflicted = false
+        if (!activeConflicted) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val self = currentCoroutineContext()[Job]
+            try {
+                val current = try { request { repository.api().podcastProgress(session.second, RequestOwner(session.first)) } }
+                    catch (error: CancellationException) { throw error }
+                    catch (_: Exception) {
+                        if (active == session && session.first == repository.session.cacheScope()) {
+                            setMessage(AppLanguage.string(R.string.pod_prog_sync_failed_check_network), syncProblem = true)
+                        }
+                        return@launch
+                    }
+                val claimedSession = stateLock.withLock {
+                    if (active != session || session.first != repository.session.cacheScope()) return@withLock null
+                    val latest = read(session.first, session.second)
+                        ?.takeIf { it.update.sessionId == session.third && it.conflict }
+                        ?: return@withLock null
+                    val nextSession = UUID.randomUUID().toString()
+                    val update = latest.update.copy(sessionId = nextSession, baseVersion = current.version, sequence = 1, intent = "resume")
+                    save(session.first, session.second, latest.copy(remote = current, update = update, dirty = true, conflict = false))
+                    val nextActive = Triple(session.first, session.second, nextSession)
+                    active = nextActive
+                    activeConflicted = false
+                    mutableSessionRebindings.tryEmit(Triple(session.second, session.third, nextSession))
+                    nextActive
+                } ?: return@launch
+                flush(claimedSession.first, claimedSession.second)
+                stateLock.withLock {
+                    if (active != claimedSession || claimedSession.first != repository.session.cacheScope()) return@withLock
+                    val latest = read(claimedSession.first, claimedSession.second)
+                        ?.takeIf { it.update.sessionId == claimedSession.third }
+                        ?: return@withLock
+                    val claimed = !latest.conflict && latest.remote.sessionId == claimedSession.third
+                    if (claimed && !activeConflicted) {
+                        mutableConflict.value = false
+                    } else {
+                        save(claimedSession.first, claimedSession.second, latest.copy(conflict = true))
+                        activeConflicted = true
+                        mutableConflict.value = true
+                    }
+                }
+            } finally {
+                synchronized(takeoverLock) {
+                    if (takeoverJob === self) {
+                        takeoverJob = null
+                        takeoverSession = null
+                    }
+                }
             }
-            flush(session.first, session.second)
-            val claimed = stateLock.withLock {
-                val current = active ?: return@withLock false
-                read(current.first, current.second)?.remote?.sessionId == current.third
-            }
-            if (claimed && !activeConflicted) mutableConflict.value = false
-            else active?.let { markConflict(it.first, it.second, it.third) }
         }
+        synchronized(takeoverLock) {
+            if (active != session || !activeConflicted || (takeoverJob?.isActive == true && takeoverSession == session)) {
+                job.cancel()
+                return
+            }
+            takeoverJob?.cancel()
+            takeoverJob = job
+            takeoverSession = session
+        }
+        job.start()
     }
 
 }

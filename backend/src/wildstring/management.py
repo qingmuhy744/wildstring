@@ -11,20 +11,22 @@ import time
 from contextlib import nullcontext, suppress
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from tempfile import NamedTemporaryFile
 from threading import Event, Lock, Thread
 from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from wildstring import get_app_version, get_build_info
 from wildstring.album_release_locks import ReleaseLockInput
 from wildstring.diagnostics import record_event, trace_context
-from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
+from wildstring.library import album_metadata
+from wildstring.library.album_history import album_history_routes, cover_version
+from wildstring.library.artwork import CoverChoice, CoverStore
+from wildstring.library.assets import MAX_COVER_BYTES
 from wildstring.library.download_policy import partial
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.importer import import_music
@@ -39,6 +41,7 @@ from wildstring.library.sidecar import (
     refresh_music_tracks,
     write_asset,
 )
+from wildstring.library.track_history import track_history_routes
 from wildstring.recommendations import DAY_ZONE, Recommendations
 from wildstring.server_settings import ServerSettings
 from wildstring.task_notifications import management_result
@@ -98,7 +101,27 @@ class AlbumMetadataUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     album_id: str = Field(min_length=1, max_length=128)
     tracks: list[FolderTrackUpdate] | None = Field(default=None, min_length=1)
-    overrides: Overrides
+    overrides: Overrides = Field(default_factory=Overrides)
+    album_description: str | None = Field(default=None, max_length=album_metadata.MAX_DESCRIPTION)
+    album_metadata_version: int | None = Field(default=None, ge=0, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_album_description(cls, data):
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("overrides"), dict)
+            and "description" in data["overrides"]
+        ):
+            if "album_description" in data:
+                raise ValueError("duplicate_album_description")
+            overrides = data["overrides"].copy()
+            value = overrides.pop("description")
+            return data | {
+                "album_description": "" if value is None else value,
+                "overrides": overrides,
+            }
+        return data
 
 
 class SourcePathRequest(BaseModel):
@@ -407,6 +430,7 @@ class Management:
                 ):
                     raise HTTPException(404, "folder_not_found")
                 raise HTTPException(409, "folder_membership_changed")
+            origins = {}
             for track_id, version_number in requested.items():
                 editor.save_in_transaction(
                     connection,
@@ -415,7 +439,9 @@ class Management:
                     user_id=user_id,
                     source="folder-batch",
                     merge=True,
+                    origins=origins,
                 )
+            album_metadata.finish_moves(connection, library_id, origins)
         refresh_music_tracks(self.repository, requested)
         updated_group = self.metadata_folders(folder=body.folder)
         return {
@@ -437,6 +463,7 @@ class Management:
                 ORDER BY coalesce(t.disc_number,1),coalesce(t.track_number,99999),t.path,t.id""",
                 (library_id, album_id),
             ).fetchall()
+            metadata = album_metadata.read(connection, library_id, album_id)
         if not rows:
             return None
         tracks = []
@@ -450,7 +477,6 @@ class Management:
         original_date = ""
         label = ""
         catalog_number = ""
-        description = ""
         disc_total = 1
 
         for row in rows:
@@ -474,8 +500,6 @@ class Management:
                 label = current["label"]
             if not catalog_number and current.get("catalog_number"):
                 catalog_number = current["catalog_number"]
-            if not description and current.get("description"):
-                description = current["description"]
             if current.get("genres"):
                 genres.update(current["genres"])
 
@@ -514,6 +538,7 @@ class Management:
         return {
             "album_id": album_id,
             "membership": _album_membership(row["id"] for row in rows),
+            "cover_version": cover_version(rows),
             "primary_title": primary_title,
             "primary_artists": primary_artists,
             "cover_track_id": cover_track_id,
@@ -525,7 +550,8 @@ class Management:
             "disc_total": disc_total,
             "discs": sorted(discs) if discs else [1],
             "genres": sorted(genres),
-            "description": description,
+            "description": metadata["description"],
+            "album_metadata_version": metadata["version"],
             "tracks": tracks,
             "album_variants": sorted(albums),
             "album_artist_variants": sorted(album_artists),
@@ -555,6 +581,8 @@ class Management:
         filename: str,
         save_sidecar: bool = True,
         expected_membership: str | None = None,
+        *,
+        user_id="admin",
     ):
         if len(file_bytes) > MAX_COVER_BYTES:
             raise HTTPException(413, "cover_too_large")
@@ -564,37 +592,20 @@ class Management:
             jpeg_bytes = normalized_image(file_bytes)
         except (OSError, ValueError):
             raise HTTPException(422, "invalid_cover_image") from None
-        assets = TrackAssets(self.repository)
-        if assets.thumbnail(jpeg_bytes, 320) is None:
+        covers = CoverStore(self.repository)
+        if covers.assets.thumbnail(jpeg_bytes, 320) is None:
             raise HTTPException(422, "invalid_cover_image")
 
-        key = hashlib.sha256(jpeg_bytes).hexdigest()
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             tracks = self._album_tracks_for_cover(connection, album_id, expected_membership)
-            artwork_folder = self.database.path.parent / "artwork"
-            artwork_folder.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(dir=artwork_folder, delete=False) as stream:
-                temp_path = Path(stream.name)
-                try:
-                    stream.write(jpeg_bytes)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                    temp_path.replace(artwork_folder / key)
-                finally:
-                    temp_path.unlink(missing_ok=True)
-
-            for track in tracks:
-                connection.execute(
-                    "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,'upload','chosen') "
-                    "ON CONFLICT(track_id) DO UPDATE SET filename=excluded.filename,source_url=excluded.source_url,"
-                    "mode='chosen',version=artwork_choices.version+1",
-                    (track["id"], key),
-                )
-                connection.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (track["id"],))
-                connection.execute(
-                    "UPDATE track_metadata SET version=version+1 WHERE track_id=?", (track["id"],)
-                )
+            key = covers.store(jpeg_bytes)
+            covers.apply(
+                connection,
+                {track["id"]: CoverChoice(key, "upload") for track in tracks},
+                user_id=user_id,
+                source="manual",
+            )
 
         if save_sidecar:
             self._save_album_sidecar_cover(tracks, jpeg_bytes)
@@ -602,31 +613,22 @@ class Management:
 
         return {"album_id": album_id, "image_sha256": key, "tracks_updated": len(tracks)}
 
-    def remove_album_cover(self, album_id: str, expected_membership: str | None = None):
-        assets = TrackAssets(self.repository)
+    def remove_album_cover(
+        self, album_id: str, expected_membership: str | None = None, *, user_id="admin"
+    ):
+        covers = CoverStore(self.repository)
         with self.database.connect() as connection:
             tracks = self._available_album_tracks(connection, album_id)
-        has_local: dict[str, int] = {}
-        for track in tracks:
-            try:
-                has_local[track["id"]] = 1 if assets.local_cover(track["id"], 96) is not None else 0
-            except HTTPException:
-                has_local[track["id"]] = 0
-
+        local = {track["id"]: covers.local_choice(track["id"]) for track in tracks}
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             tracks = self._album_tracks_for_cover(connection, album_id, expected_membership)
-            for track in tracks:
-                tid = track["id"]
-                connection.execute("DELETE FROM artwork_choices WHERE track_id=?", (tid,))
-                # 重新判断是否有内嵌封面或者同目录本地封面，若无则设为 0
-                connection.execute(
-                    "UPDATE tracks SET has_cover=? WHERE id=?",
-                    (has_local.get(tid, 0), tid),
-                )
-                connection.execute(
-                    "UPDATE track_metadata SET version=version+1 WHERE track_id=?", (tid,)
-                )
+            covers.apply(
+                connection,
+                {t["id"]: local.get(t["id"], CoverChoice(None, has_cover=False)) for t in tracks},
+                user_id=user_id,
+                source="manual",
+            )
         refresh_music_tracks(self.repository, (track["id"] for track in tracks))
         return {"album_id": album_id, "cleared": True}
 
@@ -869,7 +871,20 @@ class Management:
             )
             if set(requested) - set(available):
                 raise HTTPException(409, "album_membership_changed")
-            for track_id, version_number in requested.items():
+            library_id = self.repository.library_id()
+            saved_description = None
+            if body.album_description is not None:
+                saved_description = album_metadata.save(
+                    connection,
+                    library_id,
+                    body.album_id,
+                    body.album_description,
+                    body.album_metadata_version,
+                    user_id=user_id,
+                )["description"]
+            origins = {}
+            updates = requested if body.overrides.model_fields_set else {}
+            for track_id, version_number in updates.items():
                 editor.save_in_transaction(
                     connection,
                     track_id,
@@ -877,7 +892,9 @@ class Management:
                     user_id=user_id,
                     source="album-batch",
                     merge=True,
+                    origins=origins,
                 )
+            moved = album_metadata.finish_moves(connection, library_id, origins)
             album_ids = [
                 row["album_id"]
                 for row in connection.execute(
@@ -887,19 +904,34 @@ class Management:
                     (json.dumps(list(requested)),),
                 )
             ]
+            if body.album_description is not None and origins and not moved:
+                safe_clear = (
+                    saved_description == ""
+                    and len(album_ids) == 1
+                    and album_ids[0] != body.album_id
+                    and not album_metadata.available(connection, library_id, body.album_id)
+                    and not album_metadata.read(connection, library_id, album_ids[0])["description"]
+                )
+                if not safe_clear:
+                    raise HTTPException(409, "album_metadata_version_conflict")
             destination_track_count = None
             destination_membership = None
             if len(album_ids) == 1:
                 destination = self._available_album_tracks(connection, album_ids[0])
                 destination_track_count = len(destination)
                 destination_membership = _album_membership(track["id"] for track in destination)
-        refresh_music_tracks(self.repository, requested)
+            refresh = set(requested)
+            if body.album_description is not None:
+                refresh.update(available)
+            for target in moved:
+                refresh.update(album_metadata.track_ids(connection, library_id, target))
+        refresh_music_tracks(self.repository, refresh)
         return {
             "album_id": album_ids[0],
             "album_ids": album_ids,
             "destination_track_count": destination_track_count,
             "destination_membership": destination_membership,
-            "updated": len(requested),
+            "updated": len(updates),
         }
 
     def link(self, job_id, *, import_id=None, scan_id=None):
@@ -1668,16 +1700,13 @@ def management_router(service, auth):
     ):
         return service.update_metadata_album(body, user_id=user["id"])
 
-    @router.post(
-        "/albums/{album_id}/cover",
-        dependencies=[
-            Depends(auth.require_client),
-            Depends(auth.require_permission("metadata:write")),
-        ],
-    )
+    album_history_routes(router, service.repository, auth)
+
+    @router.post("/albums/{album_id}/cover", dependencies=[Depends(auth.require_client)])
     async def upload_album_cover(
         album_id: str,
         file: Annotated[UploadFile, File()],
+        user: Annotated[dict, Depends(auth.require_permission("metadata:write"))],
         save_sidecar: Annotated[bool, Form()] = True,
         expected_membership: Annotated[str | None, Form()] = None,
     ):
@@ -1693,19 +1722,16 @@ def management_router(service, auth):
             filename=file.filename or "cover.jpg",
             save_sidecar=save_sidecar,
             expected_membership=expected_membership,
+            user_id=user["id"],
         )
 
-    @router.delete(
-        "/albums/{album_id}/cover",
-        dependencies=[
-            Depends(auth.require_client),
-            Depends(auth.require_permission("metadata:write")),
-        ],
-    )
+    @router.delete("/albums/{album_id}/cover", dependencies=[Depends(auth.require_client)])
     def remove_album_cover(
-        album_id: str, expected_membership: Annotated[str | None, Query()] = None
+        album_id: str,
+        user: Annotated[dict, Depends(auth.require_permission("metadata:write"))],
+        expected_membership: Annotated[str | None, Query()] = None,
     ):
-        return service.remove_album_cover(album_id, expected_membership)
+        return service.remove_album_cover(album_id, expected_membership, user_id=user["id"])
 
     @router.get("/tracks/{track_id}/metadata")
     def metadata(track_id: str):
@@ -1826,14 +1852,19 @@ def management_router(service, auth):
 
     @router.put(
         "/tracks/{track_id}/lyrics",
-        dependencies=[
-            Depends(auth.require_client),
-            Depends(auth.require_permission("lyrics:write")),
-        ],
+        dependencies=[Depends(auth.require_client)],
     )
-    def update_lyrics(track_id: str, body: LyricsUpdate):
-        result = lyrics.save(track_id, body)
+    def update_lyrics(
+        track_id: str,
+        body: LyricsUpdate,
+        user: Annotated[dict, Depends(auth.require_permission("lyrics:write"))],
+    ):
+        result = lyrics.save(track_id, body, user_id=user["id"])
         refresh_music_track(service.repository, track_id)
         return result
 
+    from wildstring.lyrics_alignment import alignment_routes
+
+    alignment_routes(router, auth, lyrics)
+    track_history_routes(router, auth, editor, lyrics)
     return router

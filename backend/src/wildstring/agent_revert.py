@@ -2,23 +2,20 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import time
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
 
+from wildstring import agent_book_transcript, agent_podcast_review
 from wildstring.agent_common import encoded, validate
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
 from wildstring.agent_music_models import LyricsBatchPayload, LyricsPayload
-from wildstring.library.artwork import CoverSelection, CoverSelections
-from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
+from wildstring.library import album_metadata
+from wildstring.library.artwork import CoverChoice, CoverSelection, CoverSelections
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.lyric_edits import LyricsEditor
 from wildstring.library.playlists import PlaylistStore
@@ -26,18 +23,44 @@ from wildstring.library.repository import now
 from wildstring.library.scope import allowed_ids, current_library, library_context
 
 REVERTIBLE_KINDS = frozenset(
-    {"metadata", "metadata_batch", "lyrics", "lyrics_batch", "cover", "playlist"}
+    {
+        "metadata",
+        "album_metadata",
+        "metadata_batch",
+        "lyrics",
+        "lyrics_batch",
+        "lyrics_revision",
+        "cover",
+        "playlist",
+        agent_podcast_review.KIND,
+        agent_book_transcript.KIND,
+    }
 )
-MCP_REVERTIBLE_KINDS = frozenset({"metadata", "metadata_batch", "cover", "playlist"})
-_BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
+MCP_REVERTIBLE_KINDS = frozenset(
+    {
+        "metadata",
+        "album_metadata",
+        "metadata_batch",
+        "lyrics",
+        "cover",
+        "playlist",
+        agent_podcast_review.KIND,
+        agent_book_transcript.KIND,
+    }
+)
+_BOOK_KINDS = frozenset(
+    {agent_book_transcript.KIND, "book_curation", "book_curation_batch", "book_rule"}
+)
 MCP_REVERT_WINDOW = timedelta(days=7)
-_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _conflict_error(conflicts: list[dict]) -> HTTPException:
+    unique: dict[tuple[str, str], dict] = {}
+    for item in conflicts:
+        unique.setdefault((item["object_id"], item["reason"]), item)
     return HTTPException(
         409,
-        detail={"code": "draft_revert_conflict", "conflicts": conflicts},
+        detail={"code": "draft_revert_conflict", "conflicts": list(unique.values())},
     )
 
 
@@ -113,7 +136,9 @@ def apply_playlist(service, connection, actor, payload: dict) -> tuple[dict, dic
     return result, before_snapshot
 
 
-def apply_metadata(service, actor, connection, payload: dict) -> tuple[dict, dict]:
+def apply_metadata(
+    service, actor, connection, payload: dict, *, draft_id: str | None = None
+) -> tuple[dict, dict]:
     existing = connection.execute(
         "SELECT version, overrides FROM track_metadata WHERE track_id=?",
         (payload["track_id"],),
@@ -133,6 +158,7 @@ def apply_metadata(service, actor, connection, payload: dict) -> tuple[dict, dic
         update,
         user_id=actor.user_id,
         source="agent_draft",
+        source_ref=draft_id,
     )
     result = {
         "track_id": payload["track_id"],
@@ -148,7 +174,9 @@ def apply_metadata(service, actor, connection, payload: dict) -> tuple[dict, dic
     return result, snapshot
 
 
-def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[dict, dict]:
+def apply_lyrics(
+    service, actor, connection, payload: dict, apply_fn, *, draft_id: str | None = None
+) -> tuple[dict, dict]:
     body = validate(LyricsPayload, payload)
     row = connection.execute(
         "SELECT track_id FROM lyric_candidates WHERE id=?", (body.candidate_id,)
@@ -163,7 +191,15 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
         "FROM track_lyrics WHERE track_id=?",
         (track_id,),
     ).fetchone()
-    result = apply_fn(service, actor, connection, "lyrics", payload)
+    result = apply_fn(
+        service,
+        actor,
+        connection,
+        "lyrics",
+        payload,
+        observed_versions={track_id: file_version},
+        source_ref=draft_id,
+    )
     snapshot = {
         "kind": "lyrics",
         "track_id": track_id,
@@ -178,7 +214,9 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
     return result, snapshot
 
 
-def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> tuple[dict, dict]:
+def apply_lyrics_batch(
+    service, actor, connection, payload: dict, apply_fn, *, draft_id: str | None = None
+) -> tuple[dict, dict]:
     body = validate(LyricsBatchPayload, payload)
     repo = service.repository_for(actor)
     library_id = repo.library_id()
@@ -192,6 +230,7 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
         raise HTTPException(404, "lyric_scan_not_found")
     editor = LyricsEditor(repo)
     pre_snaps: list[dict] = []
+    observed_versions: dict[str, str] = {}
     for item in body.items:
         row = connection.execute(
             "SELECT i.track_id FROM lyric_scan_items i JOIN tracks t ON t.id=i.track_id "
@@ -201,7 +240,9 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
         if row is None:
             raise HTTPException(404, "lyric_scan_item_not_found")
         track_id = row["track_id"]
-        _, file_version = editor.observed(track_id)
+        if track_id not in observed_versions:
+            _, observed_versions[track_id] = editor.observed(track_id)
+        file_version = observed_versions[track_id]
         previous = connection.execute(
             "SELECT version, text, selected_candidate, portable_bundle "
             "FROM track_lyrics WHERE track_id=?",
@@ -219,35 +260,23 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
                 "file_version": file_version,
             }
         )
-    result = apply_fn(service, actor, connection, "lyrics_batch", payload)
+    result = apply_fn(
+        service,
+        actor,
+        connection,
+        "lyrics_batch",
+        payload,
+        observed_versions=observed_versions,
+        source_ref=draft_id,
+    )
     versions = result["versions"]
     for snap in pre_snaps:
         snap["applied_version"] = versions[snap["track_id"]]
     return result, {"kind": "lyrics_batch", "scan_id": body.scan_id, "items": pre_snaps}
 
 
-def _ensure_cover_blob(
-    repo, selections: CoverSelections, track_path: str | None, filename: str | None
-) -> None:
-    """Persist verified sidecar cover bytes into central artwork before replacement overwrites them."""
-    if not filename or not _SHA256_RE.fullmatch(filename):
-        return
-    target_file = selections.folder / filename
-    with suppress(OSError):
-        with target_file.open("rb") as stream:
-            raw_bytes = stream.read(MAX_COVER_BYTES + 1)
-        if len(raw_bytes) <= MAX_COVER_BYTES and hashlib.sha256(raw_bytes).hexdigest() == filename:
-            return
-    if track_path:
-        data = TrackAssets(repo)._sidecar_cover_bytes(Path(track_path), filename)
-        if data is not None and hashlib.sha256(data).hexdigest() == filename:
-            selections.store(data)
-
-
 def _capture_cover_targets(
     connection,
-    repo,
-    selections: CoverSelections,
     library_id: str,
     targets,
     *,
@@ -256,7 +285,7 @@ def _capture_cover_targets(
     snapshots = []
     for target in targets:
         row = connection.execute(
-            "SELECT t.path, t.has_cover, m.version, a.filename, a.source_url, a.mode "
+            "SELECT t.has_cover, a.filename, a.source_url, a.mode "
             "FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
             "LEFT JOIN artwork_choices a ON a.track_id=t.id "
             "WHERE t.id=? AND t.library_id=?",
@@ -264,8 +293,6 @@ def _capture_cover_targets(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "track_not_found")
-        if row["filename"] is not None:
-            _ensure_cover_blob(repo, selections, row["path"], row["filename"])
         snapshots.append(
             {
                 "track_id": target.track_id,
@@ -283,16 +310,18 @@ def _capture_cover_targets(
 
 
 def apply_curation(
-    service, actor, connection, kind: str, payload: dict, apply_fn
+    service, actor, connection, kind: str, payload: dict, apply_fn, *, draft_id: str | None = None
 ) -> tuple[dict, dict]:
     selections = CoverSelections(service.providers)
     repo = service.repository_for(actor)
     library_id = repo.library_id()
     if kind == "cover":
         body = validate(CoverSelection, payload)
-        _, targets = selections.validate_in_transaction(connection, body)
-        cover_targets = _capture_cover_targets(connection, repo, selections, library_id, targets)
-        result = apply_fn(service, actor, connection, kind, payload)
+        cover_plan = selections.validate_in_transaction(connection, body)
+        cover_targets = _capture_cover_targets(connection, library_id, cover_plan[1])
+        result = apply_fn(
+            service, actor, connection, kind, payload, cover_plan=cover_plan, source_ref=draft_id
+        )
         return result, {"kind": "cover", "targets": cover_targets}
     body = validate(MetadataBatch, payload)
     item_snaps = []
@@ -312,6 +341,7 @@ def apply_curation(
             }
         )
     cover_snap = None
+    cover_plan = None
     if body.cover_draft_id:
         child = service.draft(actor, body.cover_draft_id, connection)
         if (
@@ -321,13 +351,11 @@ def apply_curation(
             or child["payload"] != body.cover_snapshot.model_dump(exclude_unset=True)
         ):
             raise HTTPException(409, "cover_candidate_changed")
-        _, targets = selections.validate_in_transaction(connection, body.cover_snapshot)
+        cover_plan = selections.validate_in_transaction(connection, body.cover_snapshot)
         cover_targets = _capture_cover_targets(
             connection,
-            repo,
-            selections,
             library_id,
-            targets,
+            cover_plan[1],
             metadata_items_ids=frozenset(item.track_id for item in body.items),
         )
         cover_snap = {
@@ -335,7 +363,9 @@ def apply_curation(
             "cover_draft_version": child["version"],
             "targets": cover_targets,
         }
-    result = apply_fn(service, actor, connection, kind, payload)
+    result = apply_fn(
+        service, actor, connection, kind, payload, cover_plan=cover_plan, source_ref=draft_id
+    )
     return result, {"kind": "metadata_batch", "items": item_snaps, "cover": cover_snap}
 
 
@@ -352,9 +382,19 @@ def _check_draft_access(
     kind = raw["kind"]
     if kind == "playlist" and raw["library_id"] is None:
         return
+    if kind == "lyrics_revision":
+        actor.require("lyrics:review")
+        if actor.credential_id:
+            raise HTTPException(403, "draft_revert_session_required")
+    if kind == agent_podcast_review.KIND:
+        agent_podcast_review.require_manager(connection, actor)
+        return
     if kind in _BOOK_KINDS:
         from wildstring import agent_book_curation
 
+        if kind == agent_book_transcript.KIND:
+            actor.require("books:review")
+            agent_book_curation.require_curation_draft_access(connection, actor, raw)
         if kind == "book_rule":
             agent_book_curation.rule_library(connection, actor, raw["library_id"])
         return
@@ -375,9 +415,12 @@ def _validate_cover_targets(
     conflicts: list[dict],
 ) -> dict[str, int]:
     physical_versions: dict[str, int] = {}
+    verified_files: set[str] = set()
     for target in targets:
-        if target["had_choice"]:
-            selections.image(target["filename"])
+        filename = target["filename"]
+        if target["had_choice"] and filename not in verified_files:
+            selections.image(filename)
+            verified_files.add(filename)
         row = connection.execute(
             "SELECT t.status, m.version FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
             "WHERE t.id=? AND t.library_id=?",
@@ -413,35 +456,36 @@ def _restore_cover_targets(
     physical_versions: dict[str, int],
     alias: dict[tuple[str, str], tuple[int, int]],
     *,
-    bump_metadata: bool = True,
+    selections: CoverSelections,
+    user_id: str,
+    draft_id: str,
 ) -> list[str]:
-    reverted_ids: list[str] = []
+    choices = {}
+    metadata_changed = set()
     for target in targets:
         track_id = target["track_id"]
-        if target["had_choice"]:
-            connection.execute(
-                "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,?,?) "
-                "ON CONFLICT(track_id) DO UPDATE SET filename=excluded.filename,"
-                "source_url=excluded.source_url,mode=excluded.mode,version=artwork_choices.version+1",
-                (track_id, target["filename"], target["source_url"], target["mode"] or "chosen"),
-            )
-        else:
-            connection.execute("DELETE FROM artwork_choices WHERE track_id=?", (track_id,))
-        connection.execute(
-            "UPDATE tracks SET has_cover=? WHERE id=?",
-            (1 if target["before_has_cover"] else 0, track_id),
+        choices[track_id] = CoverChoice(
+            target["filename"] if target["had_choice"] else None,
+            target["source_url"],
+            target["mode"] or "chosen",
+            target["before_has_cover"],
         )
-        if bump_metadata and not target.get("metadata_reverted_by_items"):
-            connection.execute(
-                "UPDATE track_metadata SET version=version+1 WHERE track_id=?",
-                (track_id,),
-            )
+        if target.get("metadata_reverted_by_items"):
+            metadata_changed.add(track_id)
+        else:
             alias[("track_metadata", track_id)] = (
                 target["before_version"],
                 physical_versions[track_id] + 1,
             )
-        reverted_ids.append(track_id)
-    return reverted_ids
+    selections.apply(
+        connection,
+        choices,
+        user_id=user_id,
+        source="agent_revert",
+        source_ref=draft_id,
+        metadata_changed=metadata_changed,
+    )
+    return list(choices)
 
 
 def _validate_and_check_lyric_item(
@@ -488,29 +532,31 @@ def _restore_lyric_item(
     item: dict,
     physical: int,
     alias: dict[tuple[str, str], tuple[int, int]],
+    *,
+    library_id: str,
+    user_id: str,
+    draft_id: str,
 ) -> None:
+    from wildstring.library.edit_history import write_lyrics
+
     track_id = item["track_id"]
-    if item["existed"]:
-        connection.execute(
-            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
-            "VALUES (?,?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET "
-            "text=excluded.text,version=excluded.version,"
-            "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
-            (
-                track_id,
-                item["text"],
-                physical + 1,
-                item["selected_candidate"],
-                item["portable_bundle"],
-            ),
-        )
-    else:
-        connection.execute(
-            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
-            "VALUES (?,NULL,?,NULL,NULL) ON CONFLICT(track_id) DO UPDATE SET "
-            "text=NULL,version=excluded.version,selected_candidate=NULL,portable_bundle=NULL",
-            (track_id, physical + 1),
-        )
+    prev_row = connection.execute(
+        "SELECT version, text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
+        (track_id,),
+    ).fetchone()
+    write_lyrics(
+        connection,
+        library_id=library_id,
+        track_id=track_id,
+        user_id=user_id,
+        source="agent_revert",
+        source_ref=draft_id,
+        previous=prev_row,
+        version=physical + 1,
+        text=item["text"],
+        selected_candidate=item["selected_candidate"],
+        portable_bundle=item["portable_bundle"],
+    )
     alias[("track_lyrics", track_id)] = (item["before_version"], physical + 1)
 
 
@@ -531,7 +577,71 @@ def _revert_one_in_tx(
     audited_ids: list[str] = []
     music_refresh_ids: list[str] = []
 
-    if kind == "metadata":
+    if kind == agent_book_transcript.KIND:
+        book, row, result = agent_book_transcript.read_for_edit(
+            connection, actor, snapshot, check_version=False
+        )
+        key = snapshot["job_id"]
+        physical, conflict = _check_version(
+            kind, key, snapshot["applied_version"], row["version"], alias
+        )
+        if conflict:
+            raise _conflict_error([conflict])
+        for patch in snapshot["patches"]:
+            result["polished"][patch["index"]]["text"] = patch["text"]
+        if not snapshot["had_polished"]:
+            del result["polished"]
+        connection.execute(
+            "UPDATE compute_jobs SET version=version+1,result_json=? WHERE id=?",
+            (json.dumps(result, ensure_ascii=False), key),
+        )
+        alias[(kind, key)] = (snapshot["before_version"], physical + 1)
+        audited_ids.append(book["id"])
+    elif kind == agent_podcast_review.KIND:
+        episode_id = snapshot["episode_id"]
+        current = connection.execute(
+            "SELECT transcript_version FROM podcast_episode_transcripts WHERE episode_id=?",
+            (episode_id,),
+        ).fetchone()
+        physical, conflict = _check_version(
+            kind,
+            episode_id,
+            snapshot["applied_version"],
+            current[0] if current else None,
+            alias,
+        )
+        if conflict:
+            raise _conflict_error([conflict])
+        agent_podcast_review.restore(connection, snapshot, stamp)
+        alias[(kind, episode_id)] = (snapshot["before_version"], physical + 1)
+        audited_ids.append(episode_id)
+    elif kind == "album_metadata":
+        album_id = snapshot["album_id"]
+        music_refresh_ids = album_metadata.track_ids(connection, library_id, album_id)
+        current = album_metadata.read(connection, library_id, album_id)
+        physical, conflict = _check_version(
+            kind,
+            album_id,
+            snapshot["applied_version"],
+            current["version"] if music_refresh_ids else None,
+            alias,
+        )
+        if conflict:
+            raise _conflict_error([conflict])
+        saved = album_metadata.save(
+            connection,
+            library_id,
+            album_id,
+            snapshot["before_description"],
+            physical,
+            user_id=actor.user_id,
+            source="agent_revert",
+            source_ref=raw["id"],
+        )
+        alias[(kind, album_id)] = (snapshot["before_version"], saved["version"])
+        audited_ids.append(album_id)
+
+    elif kind == "metadata":
         track_id = snapshot["track_id"]
         row = connection.execute(
             "SELECT t.status, m.version FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
@@ -563,6 +673,7 @@ def _revert_one_in_tx(
             ),
             user_id=actor.user_id,
             source="agent_revert",
+            source_ref=raw["id"],
             merge=False,
         )
         alias[("track_metadata", track_id)] = (snapshot["before_version"], physical + 1)
@@ -576,16 +687,15 @@ def _revert_one_in_tx(
             connection, selections, library_id, snapshot["targets"], alias, conflicts
         )
         if conflicts:
-            seen: set[tuple[str, str]] = set()
-            deduped = []
-            for item in conflicts:
-                key = (item["object_id"], item["reason"])
-                if key not in seen:
-                    seen.add(key)
-                    deduped.append(item)
-            raise _conflict_error(deduped)
+            raise _conflict_error(conflicts)
         reverted = _restore_cover_targets(
-            connection, snapshot["targets"], cover_versions, alias, bump_metadata=True
+            connection,
+            snapshot["targets"],
+            cover_versions,
+            alias,
+            selections=selections,
+            user_id=actor.user_id,
+            draft_id=raw["id"],
         )
         audited_ids.extend(reverted)
         music_refresh_ids.extend(reverted)
@@ -645,16 +755,10 @@ def _revert_one_in_tx(
                     conflicts,
                 )
         if conflicts:
-            seen: set[tuple[str, str]] = set()
-            deduped = []
-            for item in conflicts:
-                key = (item["object_id"], item["reason"])
-                if key not in seen:
-                    seen.add(key)
-                    deduped.append(item)
-            raise _conflict_error(deduped)
+            raise _conflict_error(conflicts)
 
         editor = MetadataEditor(repo)
+        origins = {}
         for item in snapshot["items"]:
             track_id = item["track_id"]
             phys = item_versions[track_id]
@@ -667,15 +771,24 @@ def _revert_one_in_tx(
                 ),
                 user_id=actor.user_id,
                 source="agent_revert",
+                source_ref=raw["id"],
                 merge=False,
+                origins=origins,
             )
             alias[("track_metadata", track_id)] = (item["before_version"], phys + 1)
             audited_ids.append(track_id)
             music_refresh_ids.append(track_id)
 
+        album_metadata.finish_moves(connection, library_id, origins)
         if cover_info:
             reverted_cover_ids = _restore_cover_targets(
-                connection, cover_info["targets"], cover_versions, alias, bump_metadata=True
+                connection,
+                cover_info["targets"],
+                cover_versions,
+                alias,
+                selections=selections,
+                user_id=actor.user_id,
+                draft_id=raw["id"],
             )
             music_refresh_ids.extend(reverted_cover_ids)
             child_id = cover_info["cover_draft_id"]
@@ -700,7 +813,7 @@ def _revert_one_in_tx(
                 connection, child_id, stamp=stamp, mark_applied_read=True
             )
 
-    elif kind == "lyrics":
+    elif kind in {"lyrics", "lyrics_revision"}:
         conflicts = []
         physical, file_changed = _validate_and_check_lyric_item(
             connection, repo, library_id, snapshot, alias, conflicts
@@ -709,7 +822,15 @@ def _revert_one_in_tx(
             raise _conflict_error(conflicts)
         if file_changed or physical is None:
             raise HTTPException(409, "lyrics_file_changed")
-        _restore_lyric_item(connection, snapshot, physical, alias)
+        _restore_lyric_item(
+            connection,
+            snapshot,
+            physical,
+            alias,
+            library_id=library_id,
+            user_id=actor.user_id,
+            draft_id=raw["id"],
+        )
         audited_ids.append(snapshot["track_id"])
         music_refresh_ids.append(snapshot["track_id"])
 
@@ -726,19 +847,20 @@ def _revert_one_in_tx(
             elif physical is not None:
                 physical_by_track[item["track_id"]] = physical
         if conflicts:
-            seen_conflicts: set[tuple[str, str]] = set()
-            deduped_conflicts = []
-            for item in conflicts:
-                key = (item["object_id"], item["reason"])
-                if key not in seen_conflicts:
-                    seen_conflicts.add(key)
-                    deduped_conflicts.append(item)
-            raise _conflict_error(deduped_conflicts)
+            raise _conflict_error(conflicts)
         if file_changed:
             raise HTTPException(409, "lyrics_file_changed")
         for item in snapshot["items"]:
             track_id = item["track_id"]
-            _restore_lyric_item(connection, item, physical_by_track[track_id], alias)
+            _restore_lyric_item(
+                connection,
+                item,
+                physical_by_track[track_id],
+                alias,
+                library_id=library_id,
+                user_id=actor.user_id,
+                draft_id=raw["id"],
+            )
             connection.execute(
                 "UPDATE lyric_scan_items SET status='restored',updated_at=? WHERE id=? AND status='applied'",
                 (time.time(), item["item_id"]),
@@ -859,7 +981,11 @@ def revert_draft(service, actor, identity: str, version: int, *, via_mcp: bool =
         visible = allowed_ids(connection, actor.user_id)
         raw = connection.execute("SELECT * FROM agent_drafts WHERE id=?", (identity,)).fetchone()
         _check_draft_access(connection, actor, raw, visible, enforce_current_library=via_mcp)
-        if raw["kind"] not in _BOOK_KINDS | {"playlist"} and actor.profile != "owner":
+        if (
+            raw["kind"]
+            not in _BOOK_KINDS | {"playlist", "lyrics_revision", agent_podcast_review.KIND}
+            and actor.profile != "owner"
+        ):
             raise HTTPException(403, "admin_required")
         if raw["status"] == "reverted":
             raise HTTPException(409, "draft_already_reverted")
@@ -914,7 +1040,11 @@ def revert_drafts_batch(service, actor, draft_ids: list[str]) -> dict:
                 "SELECT * FROM agent_drafts WHERE id=?", (draft_id,)
             ).fetchone()
             _check_draft_access(connection, actor, raw, visible, enforce_current_library=False)
-            if raw["kind"] not in _BOOK_KINDS | {"playlist"} and actor.profile != "owner":
+            if (
+                raw["kind"]
+                not in _BOOK_KINDS | {"playlist", "lyrics_revision", agent_podcast_review.KIND}
+                and actor.profile != "owner"
+            ):
                 raise HTTPException(403, "admin_required")
             if raw["status"] == "reverted":
                 raise HTTPException(409, "draft_already_reverted")

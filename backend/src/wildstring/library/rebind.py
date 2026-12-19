@@ -515,19 +515,44 @@ def stage_metadata(db, library_id, item):
         raise ValueError("rebind_preview_changed")
     changes = item["changes"]
     check_lyric_version(db, item)
+    from wildstring.library.edit_history import (
+        record_metadata_change,
+        write_lyrics,
+    )
+
     if "lyrics" in changes:
-        db.execute(
-            """INSERT INTO track_lyrics(track_id,text) VALUES (?,?)
-               ON CONFLICT(track_id) DO UPDATE SET text=excluded.text,version=track_lyrics.version+1""",
-            (item["track_id"], changes["lyrics"]["value"]),
+        previous = lyric_state(db, item["track_id"])
+        item["lyrics_version"] = (item["lyrics_version"] or 1) + 1
+        write_lyrics(
+            db,
+            library_id=library_id,
+            track_id=item["track_id"],
+            user_id="system",
+            source="rebind",
+            previous=previous,
+            version=item["lyrics_version"],
+            text=changes["lyrics"]["value"],
+            selected_candidate=previous["selected_candidate"] if previous else None,
+            portable_bundle=previous["portable_bundle"] if previous else None,
         )
-        item["lyrics_version"] = (item["lyrics_version"] or 0) + 1
     text = {key: entry["value"] for key, entry in changes.items() if key != "lyrics"}
     if text:
-        overrides = text | json.loads(row["overrides"])
+        before_overrides = json.loads(row["overrides"])
+        overrides = text | before_overrides
         db.execute(
             "UPDATE track_metadata SET overrides=?,version=version+1 WHERE track_id=?",
             (json.dumps(overrides, ensure_ascii=False), item["track_id"]),
+        )
+        record_metadata_change(
+            db,
+            library_id=library_id,
+            track_id=item["track_id"],
+            user_id="system",
+            source="rebind",
+            before_overrides=before_overrides,
+            after_overrides=overrides,
+            before_version=row["version"],
+            after_version=row["version"] + 1,
         )
         apply_effective(db, item["track_id"])
 

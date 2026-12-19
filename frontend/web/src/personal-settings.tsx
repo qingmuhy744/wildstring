@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { AccountSettings, LanguageControl } from './accounts';
+import { DesktopInstall } from './desktop-install';
+import { SidebarPreferences } from './sidebar-preferences';
 import { ThemeControl } from './theme';
 import { PlaybackStyleControl } from './playback-style';
 import { RadioClickControl } from './radio-click';
@@ -13,6 +15,8 @@ import { SyncModeControl } from './playback-sync';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
 import type { Player } from './player';
+import { CastNodesSettings } from './cast-settings';
+import type { CastController } from './cast';
 import { version } from '../package.json';
 import { copyTextToClipboard } from './clipboard';
 
@@ -30,7 +34,7 @@ const AssistantSettings = lazy(() =>
 
 export type PersonalSection =
   'account' | 'appearance' | 'playback' | 'downloads' | 'assistant' | 'about';
-function AboutSettings() {
+function AboutSettings({ onOpenShortcuts }: { onOpenShortcuts?: () => void }) {
   const { t } = useTranslation();
   const [server, setServer] = useState<{ version: string; build?: BuildInfo | null } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -82,44 +86,64 @@ function AboutSettings() {
     );
   };
   return (
-    <div className="management-card">
-      <h2>撒野 / WildString</h2>
-      {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
-      {server && details(t('settings.buildServer'), server.version, server.build)}
-      {!server && !failed && (
-        <p role="status" className="about-status">
-          {t('settings.buildLoading')}
-        </p>
+    <>
+      <div className="management-card">
+        <DesktopInstall />
+        {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
+        {server && details(t('settings.buildServer'), server.version, server.build)}
+        {!server && !failed && (
+          <p role="status" className="about-status">
+            {t('settings.buildLoading')}
+          </p>
+        )}
+        {failed && (
+          <p role="status" className="about-status">
+            {t('settings.serverVersionFailed')}
+          </p>
+        )}
+        {copyNotice && (
+          <p role="status" className="about-status">
+            {copyNotice}
+          </p>
+        )}
+      </div>
+      {onOpenShortcuts && (
+        <section
+          className="management-card about-shortcuts"
+          aria-label={t('settings.shortcutsHeading')}
+        >
+          <div>
+            <h3>{t('settings.shortcutsHeading')}</h3>
+            <p>{t('settings.shortcutsDescription')}</p>
+          </div>
+          <button type="button" onClick={onOpenShortcuts}>
+            {t('settings.shortcutsOpen')}
+          </button>
+        </section>
       )}
-      {failed && (
-        <p role="status" className="about-status">
-          {t('settings.serverVersionFailed')}
-        </p>
-      )}
-      {copyNotice && (
-        <p role="status" className="about-status">
-          {copyNotice}
-        </p>
-      )}
-    </div>
+    </>
   );
 }
 export function PersonalSettings({
   user,
   player,
+  cast,
   initialSection,
   initialAssistantTab,
   onUserChange,
   onBack,
   onPodcasts,
+  onOpenShortcuts,
 }: {
   user: User;
   player: Player;
+  cast?: CastController;
   initialSection: PersonalSection | null;
   initialAssistantTab?: AssistantSettingsTab;
   onUserChange: (user: User) => void;
   onBack: () => void;
   onPodcasts: () => void;
+  onOpenShortcuts?: () => void;
 }) {
   const { t } = useTranslation();
   const [section, setSection] = useState<PersonalSection | null>(initialSection);
@@ -148,17 +172,23 @@ export function PersonalSettings({
         {section === 'appearance' && (
           <>
             <p className="settings-scope">{t('settings.languageScope')}</p>
-            <LanguageControl user={user} onUserChange={onUserChange} />
-            <ThemeControl />
-            <TrackListSizeControl />
+            <section className="management-card settings-control-card">
+              <LanguageControl user={user} onUserChange={onUserChange} />
+              <ThemeControl />
+              <TrackListSizeControl />
+            </section>
+            <SidebarPreferences />
           </>
         )}
         {section === 'playback' && (
           <>
             <p className="settings-scope">{t('settings.localScope')}</p>
-            <PlaybackStyleControl />
-            <RadioClickControl />
-            <LyricPreferenceControls />
+            <section className="management-card settings-control-card">
+              <PlaybackStyleControl />
+              <RadioClickControl />
+              <LyricPreferenceControls />
+            </section>
+            <CastNodesSettings cast={cast} />
           </>
         )}
         {section === 'downloads' && (
@@ -171,7 +201,9 @@ export function PersonalSettings({
               <button onClick={onPodcasts}>{t('settings.openPodcasts')}</button>
             </section>
             <Devices player={player} user={user} />
-            <SyncModeControl userId={user.id} />
+            <section className="management-card settings-control-card">
+              <SyncModeControl userId={user.id} />
+            </section>
           </>
         )}
         {section === 'assistant' && (
@@ -179,7 +211,7 @@ export function PersonalSettings({
             <AssistantSettings user={user} initialTab={initialAssistantTab} embedded />
           </Suspense>
         )}
-        {section === 'about' && <AboutSettings />}
+        {section === 'about' && <AboutSettings onOpenShortcuts={onOpenShortcuts} />}
       </SettingsLayout>
     </main>
   );

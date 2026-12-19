@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api, type Track } from './api';
 import type { Player } from './player';
 import { Icon } from './icons';
-import { errorText, localDate } from './workspace-ui';
+import { errorFeedback, localDate } from './workspace-ui';
 import { RecommendationSources } from './recommendation-preferences';
 import {
   recommendationSourceName,
@@ -13,6 +13,9 @@ import {
   type SourceStatus,
 } from './recommendation-types';
 const externalSummaryKeys: Record<string, string> = {
+  'Apple Music 中国大陆榜': 'external.appleCn',
+  'Apple Music 香港榜': 'external.appleHk',
+  'Apple Music 台湾榜': 'external.appleTw',
   'Last.fm 歌曲相似关系': 'external.sourceLabelSimilar',
   'Last.fm 公共热门榜': 'external.sourceLabelCharts',
   'Last.fm 标签热门歌曲': 'external.sourceLabelTags',
@@ -33,7 +36,7 @@ interface ExternalSuggestion {
   name: string;
   artists: string[];
   album: string | null;
-  source_url: string;
+  source_url: string | null;
   reason: string;
   evidence: { source: string; summary: string; url?: string }[];
   local_track: Track | null;
@@ -54,14 +57,17 @@ interface ExternalBatch {
   source_status: SourceStatus[];
   connection_id: string;
 }
-function sourceLink(raw: string) {
+function sourceLink(raw: string | null) {
+  if (!raw) return null;
   try {
     const url = new URL(raw);
     return url.protocol === 'https:' &&
       !url.username &&
       !url.password &&
-      (url.hostname === 'last.fm' || url.hostname.endsWith('.last.fm'))
-      ? url.toString()
+      (url.hostname === 'music.apple.com' ||
+        url.hostname === 'last.fm' ||
+        url.hostname.endsWith('.last.fm'))
+      ? url
       : null;
   } catch {
     return null;
@@ -81,7 +87,7 @@ export function ExternalRecommendations({
   const { t } = useTranslation();
   const [batch, setBatch] = useState<ExternalBatch | null>(null),
     [loading, setLoading] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [filter, setFilter] = useState('all'),
     [busyIds, setBusyIds] = useState<Set<string>>(new Set());
@@ -106,7 +112,7 @@ export function ExternalRecommendations({
       );
       if (!controller.signal.aborted && mounted.current) setBatch(result);
     } catch (reason) {
-      if (!controller.signal.aborted && mounted.current) setError(errorText(reason));
+      if (!controller.signal.aborted && mounted.current) setError(errorFeedback(reason));
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -188,7 +194,7 @@ export function ExternalRecommendations({
             ],
           };
         });
-        setError(errorText(reason));
+        setError(errorFeedback(reason));
       }
     } finally {
       pending.current.delete(item.external_id);
@@ -218,10 +224,7 @@ export function ExternalRecommendations({
   return (
     <section className="external-recommendations" aria-label={t('external.aria')}>
       <div className="discovery-heading">
-        <div>
-          <h2>{t('external.title')}</h2>
-          <p className="muted">{t('external.subtitle')}</p>
-        </div>
+        <h2>{t('external.aria')}</h2>
         <div className="toolbar-actions">
           <button type="button" onClick={onPreferences}>
             {t('external.settings')}
@@ -363,11 +366,13 @@ export function ExternalRecommendations({
                     {link && (
                       <a
                         className="external-source-link"
-                        href={link}
+                        href={link.href}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        {t('external.lastfm')}
+                        {link.hostname === 'music.apple.com'
+                          ? t('external.appleMusic')
+                          : t('external.lastfm')}
                       </a>
                     )}
                     <button

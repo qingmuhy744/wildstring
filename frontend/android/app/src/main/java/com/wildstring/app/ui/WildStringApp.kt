@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package com.wildstring.app.ui
 
@@ -14,7 +14,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.LocalActivity
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
@@ -25,6 +24,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -51,16 +53,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -240,21 +242,23 @@ fun WildStringApp(model: MusicViewModel) {
         }
     }
     CompositionLocalProvider(LocalDarkAppearance provides dark,
+        LocalCovers provides rememberCoverState(model),
         LocalAndroidLayoutMode provides currentAndroidLayoutMode(),
         LocalSongListSize provides preferences.songListSize,
+        LocalWaveformMotion provides preferences.interfaceAnimations,
         LocalTactileFeedback provides rememberTactileFeedback { model.settings.state.value.haptics }) {
-        MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+        MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors, motionScheme = MotionScheme.expressive()) {
             Surface(Modifier.fillMaxSize().testTag(if (dark) "appearance-dark" else "appearance-light")) {
                 key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
                     if (!connected) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
                         ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
                     } else {
-                        LibraryApp(model, state)
+                        ProvideAssistantModels(model) { LibraryApp(model, state) }
                     }
                 } }
                 if (state.connected) UpdatePrompt()
-                LaunchedEffect(state.playing, state.handoff?.version) {
+                LaunchedEffect(state.playing, state.handoff?.pauseEvent()) {
                     if (state.playing && state.current != null && state.handoff != null) model.dismissHandoff()
                 }
                 AnimatedVisibility(
@@ -279,16 +283,15 @@ fun WildStringApp(model: MusicViewModel) {
                         ) { it / 2 },
                 ) {
                     state.handoff?.let { saved ->
-                        val action = remember(saved.version) { FeatureAction() }; val scope = rememberCoroutineScope()
-                        val countdown = remember(saved.version) { Animatable(1f) }
+                        val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         val isTablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
                         val bookState by model.bookPlayback.state.collectAsStateWithLifecycle()
                         val bookBarVisible = bookState.book != null &&
-                            (state.bookBarActive || state.current == null) &&
-                            !state.playing && !state.buffering &&
+                            showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                             (state.tab != "assistant" || bookState.playing || bookState.buffering)
-                        val miniVisible = bookBarVisible ||
+                        val castState by model.cast.state.collectAsStateWithLifecycle()
+                        val miniVisible = bookBarVisible || (castState.remoteTrackId != null) ||
                             (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
                         val dockHeight = (if (miniVisible) 62.dp else 0.dp) + (if (!isTablet && state.tab != "assistant") 80.dp else 0.dp)
                         val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
@@ -307,12 +310,20 @@ fun WildStringApp(model: MusicViewModel) {
                                 ) {
                                     Icon(Icons.Default.Devices, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                     Column(Modifier.weight(1f)) {
-                                        Text(stringResource(R.string.handoff_available), style = MaterialTheme.typography.labelLarge)
+                                        val longForm = saved.longForm
+                                        Text(longForm?.title ?: stringResource(R.string.handoff_available),
+                                            style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (longForm != null) {
+                                            Text(longForm.subtitle, style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
                                         Text(
-                                            stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
+                                            if (longForm != null) stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
+                                            else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
                                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        ActionStatus(action)
                                     }
                                     Button(
                                         onClick = { scope.launch { action.run { model.acceptHandoff() } } },
@@ -322,37 +333,9 @@ fun WildStringApp(model: MusicViewModel) {
                                     ) {
                                         Text(stringResource(R.string.load), style = MaterialTheme.typography.labelMedium)
                                     }
-                                    Box(
-                                        modifier = Modifier.size(28.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                        val progressColor = MaterialTheme.colorScheme.primary
-                                        Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-                                            val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                                            drawCircle(color = trackColor, style = stroke)
-                                            if (countdown.value > 0.002f) {
-                                                drawArc(
-                                                    color = progressColor,
-                                                    startAngle = -90f,
-                                                    sweepAngle = 360f * countdown.value,
-                                                    useCenter = false,
-                                                    style = stroke,
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = model::dismissHandoff,
-                                            enabled = !action.busy,
-                                            modifier = Modifier.fillMaxSize(),
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = stringResource(R.string.close),
-                                                modifier = Modifier.size(13.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
+                                    IconButton(onClick = model::dismissHandoff, enabled = !action.busy) {
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close),
+                                            modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -451,6 +434,8 @@ internal fun ConnectionScreen(
     )
 }
 
+private enum class OutputPicker { Player, Book }
+
 @Composable
 private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val resources = androidx.compose.ui.platform.LocalResources.current
@@ -490,10 +475,23 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var playerFromSettings by rememberSaveable { mutableStateOf(false) }
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
+    var outputPicker by rememberSaveable { mutableStateOf<OutputPicker?>(null) }
     var catalogBottomPx by remember { mutableIntStateOf(0) }
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val remoteTrackId = castState.remoteTrackId
+    val shownTrack = castState.displayedTrack(state.current)
+    val hasPlayback = shownTrack != null || remoteTrackId != null
+    val playerState = if (remoteTrackId == null) state else state.copy(
+        current = shownTrack,
+        playing = castState.activeState?.state == "playing",
+        buffering = castState.activeState?.state == "buffering",
+        duration = castState.activeState?.durationMs?.takeIf { it > 0 } ?: shownTrack?.durationMs ?: 0L,
+        playbackQuality = "",
+        playbackError = null,
+    )
     var bookDetailReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var bookExpanded by rememberSaveable { mutableStateOf(false) }
     var bookChaptersOpen by rememberSaveable { mutableStateOf(false) }
@@ -515,7 +513,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var playlistActions by remember { mutableStateOf<Playlist?>(null) }
     var albumActions by remember { mutableStateOf<Album?>(null) }
     val playlistAction = remember { FeatureAction() }
-    var actions by remember { mutableStateOf<Track?>(null) }
+    var actions by remember { mutableStateOf<SongActionTarget?>(null) }
+    var trackInfoTarget by remember { mutableStateOf<SongActionTarget?>(null) }
+    val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
+    val albumDetail = albumId?.let { rememberAlbumDetail(vm, it, state.selectedLibraryId) }
+    var showAlbumInfo by rememberSaveable(albumId, state.selectedLibraryId) { mutableStateOf(false) }
     val offlineConfirmation by vm.offlineConfirmation.collectAsStateWithLifecycle()
     var selectedTracks by remember(state.contentKey, state.server, state.account?.id) {
         mutableStateOf<Map<String, Track>?>(null)
@@ -555,13 +557,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         // A player opened from a full-screen feature returns to that feature, not the catalog.
         playerReturnFeature?.let { feature = it; playerReturnFeature = null }
     }
-    fun openTrackAlbum(track: Track) {
+    fun openTrackDestination(open: (fromPlayer: Boolean, onOpened: () -> Unit) -> Unit) {
         actions = null
         val fromPlayer = expanded
         val originalLyrics = lyrics
         val originalQueue = queue
         val originalSettings = playerFromSettings
-        vm.openTrackAlbum(track, fromPlayer = fromPlayer) {
+        open(fromPlayer) {
             if (fromPlayer) {
                 playerReturnDepth = vm.state.value.navigationDepth - 1
                 playerReturnTab = vm.state.value.tab
@@ -570,20 +572,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             expanded = false; queue = false; lyrics = false; settings = false; playerFromSettings = false
         }
     }
-    fun openTrackArtist(name: String) {
-        actions = null
-        val fromPlayer = expanded
-        val originalLyrics = lyrics
-        val originalQueue = queue
-        val originalSettings = playerFromSettings
-        vm.openArtistName(name) {
-            if (fromPlayer) {
-                playerReturnDepth = vm.state.value.navigationDepth - 1
-                playerReturnTab = vm.state.value.tab
-                returnLyrics = originalLyrics; returnQueue = originalQueue; returnFromSettings = originalSettings
-            }
-            expanded = false; queue = false; lyrics = false; settings = false; playerFromSettings = false
-        }
+    fun openTrackAlbum(track: Track) = openTrackDestination { fromPlayer, onOpened ->
+        vm.openTrackAlbum(track, fromPlayer, onOpened)
+    }
+    fun openTrackArtist(track: Track, name: String, role: String = "artist") = openTrackDestination { _, onOpened ->
+        vm.openArtistName(name, role, track.libraryId, onOpened)
     }
     LaunchedEffect(state.tab, state.navigationDepth) {
         if (playerReturnDepth >= 0) {
@@ -616,6 +609,19 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
     }
     val mutationSnackbar = remember { SnackbarHostState() }
+    val directNotice = castState.directPlaybackNotice?.takeIf {
+        !castState.busy && (bookState.casting || castState.bookTrack == null)
+    }
+    val retryLabel = stringResource(R.string.retry)
+    LaunchedEffect(directNotice) {
+        // The open output picker already presents the failure with its local-output action.
+        if (directNotice == null || outputPicker != null) return@LaunchedEffect
+        val failed = castState.activeState
+        val result = mutationSnackbar.showSnackbar(directNotice, retryLabel, duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed && vm.cast.state.value.activeState === failed) {
+            if (castState.bookTrack != null) vm.bookPlayback.togglePlay() else vm.toggle()
+        }
+    }
     val context = LocalContext.current
     var crashReportOpen by rememberSaveable { mutableStateOf(false) }
     val crashDetectedMessage = stringResource(R.string.crash_detected_message)
@@ -657,6 +663,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         )
     val savedPages = rememberSaveableStateHolder()
     val tabReselections = remember { MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+    var focusSearch by remember { mutableStateOf(false) }
     var assistantReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.tab) {
         if (state.tab != "assistant") assistantReturnTab = null
@@ -674,6 +681,15 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         if (tab != currentTab) vm.navigate(tab)
         else if (tab != "assistant" && (tab == "podcast" || tab == "books" || !vm.returnToCatalogHome())) tabReselections.tryEmit(tab)
     }
+    val hasAI = LocalAssistantModels.current.isNotEmpty()
+    LaunchedEffect(hasAI, state.tab) {
+        if (!hasAI && state.tab == "assistant") exitAssistant()
+    }
+    var assistantTopic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
+    fun askAssistant(topic: AssistantTopic) {
+        assistantTopic = topic
+        selectTab("assistant")
+    }
     val pullRefresh = rememberPullToRefreshState()
     val savedKeys = remember { ArrayDeque<String>() }
     LaunchedEffect(state.contentKey) {
@@ -683,13 +699,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val destination = when {
         settings -> "settings"
         bookExpanded && bookState.book != null -> "book-player"
-        expanded && state.current != null -> "player"
+        expanded && hasPlayback -> "player"
         else -> "catalog"
     }
-    // Upward pulls reveal the queue sheet and stay in composition; the downward offset is read only
-    // while drawing, so following the finger redraws the player without recomposing the app shell.
-    var rawPlayerDragY by remember { mutableFloatStateOf(0f) }
-    var playerPullingUp by remember { mutableStateOf(false) }
+    // Only the queue observes upward pulls. Downward pulls affect placement and drawing.
+    val queuePull = remember { mutableFloatStateOf(0f) }
     val playerDismissY = remember { mutableFloatStateOf(0f) }
     val playerSettle = remember { mutableStateOf<Job?>(null) }
     fun settlePlayerDrag() {
@@ -701,11 +715,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
     }
     fun updatePlayerDrag(offset: Float, active: Boolean) {
-        val pullUp = active && offset < 0f
-        if (pullUp || playerPullingUp) {
-            rawPlayerDragY = if (pullUp) offset else 0f
-            playerPullingUp = pullUp
-        }
+        queuePull.floatValue = if (active) (-offset).coerceAtLeast(0f) else 0f
         if (active) {
             playerSettle.value?.cancel()
             playerDismissY.floatValue = offset.coerceAtLeast(0f)
@@ -713,8 +723,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     }
     LaunchedEffect(destination) {
         if (destination != "player") {
-            rawPlayerDragY = 0f
-            playerPullingUp = false
+            queuePull.floatValue = 0f
             playerFromSettings = false
             playerReturnFeature = null
         } else settlePlayerDrag()
@@ -736,7 +745,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val landscape = landscapeWindow && !wide
         val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
         val compact = safeHeight < 600.dp
-        val floatingQueue = expanded && state.current != null && wide && !compact
+        val floatingQueue = expanded && hasPlayback && wide && !compact
         var wasWide by rememberSaveable { mutableStateOf(wide) }
         var wasLandscapeWindow by rememberSaveable { mutableStateOf(landscapeWindow) }
         var previousStyle by rememberSaveable { mutableStateOf(preferences.playbackStyle) }
@@ -763,7 +772,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 expanded && vm.playerLandscape.value -> vm.playerLandscape.value = false
                 expanded -> collapsePlayer()
                 selectedTracks != null -> exitTrackSelection()
-                state.tab == "podcast" && state.podcastId != null -> vm.back()
+                state.kind == "podcast" && state.podcastId != null -> vm.back()
                 state.canGoBack -> vm.back()
                 state.tab == "assistant" -> exitAssistant()
                 else -> vm.navigate("search")
@@ -778,18 +787,20 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 ),
             ) {
             if (target == "settings") savedPages.SaveableStateProvider("settings") { SettingsScreen(vm, wide = rail && safeWidth >= 840.dp, bottomBar = {
-                val showBookInSettings = bookState.book != null && (state.bookBarActive || state.current == null) && !state.playing && !state.buffering
+                val showBookInSettings = bookState.book != null &&
+                    showBookMiniPlayer(state, bookState.playing || bookState.buffering)
                 Box(Modifier.onSizeChanged { settingsBottomPx = it.height }) {
                     if (showBookInSettings) {
                         BookMiniPlayer(
                             vm = vm,
                             bookState = bookState,
                             includeBottomInset = true,
+                            onCast = { outputPicker = OutputPicker.Book },
                             onChapters = { settings = false; bookExpanded = true; bookChaptersOpen = true },
                             expand = { settings = false; bookExpanded = true; bookChaptersOpen = false },
                         )
                     } else {
-                        MiniPlayer(vm, state, onQueue = { queue = true }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
+                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
                     }
                 }
             }) { settings = false } }
@@ -800,10 +811,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         RailItems(state, ::selectTab)
                     }
                     val showBookMini = bookState.book != null &&
-                        (state.bookBarActive || state.current == null) &&
-                        !state.playing && !state.buffering &&
+                        showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                         (state.tab != "assistant" || bookState.playing || bookState.buffering)
-                    val showMiniPlayer = showBookMini ||
+                    val showMiniPlayer = showBookMini || remoteTrackId != null ||
                         (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
                     Scaffold(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -863,13 +873,19 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 (state.tab != "podcast" || state.podcastId == null || rail)
                             ) {
                                 CatalogTopBar(
-                                    state = if (rail && state.tab == "podcast") state.copy(canGoBack = false) else state,
+                                    state = if (rail && state.kind == "podcast") state.copy(canGoBack = false) else state,
                                     back = vm::back,
                                     settings = { settings = true },
                                     compact = true,
                                     unread = unread,
                                     notifications = { feature = "notifications" },
-                                    assistant = if (!rail) ({ selectTab("assistant") }) else null,
+                                    openSearch = if (state.tab == "library" && state.collection == null) ({
+                                        focusSearch = true
+                                        selectTab("search")
+                                        val restored = vm.state.value
+                                        if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
+                                    }) else null,
+                                    assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
                                 )
                             }
                         },
@@ -895,11 +911,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 vm = vm,
                                                 bookState = bookState,
                                                 includeBottomInset = rail,
+                                                onCast = { outputPicker = OutputPicker.Book },
                                                 onChapters = { bookExpanded = true; bookChaptersOpen = true },
                                                 expand = { bookExpanded = true; bookChaptersOpen = false },
                                             )
                                         } else if (showMiniPlayer) {
-                                            MiniPlayer(vm, state, onQueue = { queue = true }, includeBottomInset = rail) {
+                                            MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = rail) {
                                                 playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                             }
                                         }
@@ -919,11 +936,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         },
                     ) { padding ->
                         Box(Modifier.fillMaxSize().padding(padding)) {
-                            if (state.tab == "podcast") {
+                            if (state.kind == "podcast") {
                                 savedPages.SaveableStateProvider("podcast") { PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize()) }
-                            } else if (state.tab == "books") {
+                            } else if (state.kind == "books") {
                                 savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
+                                        onAsk = if (hasAI) ::askAssistant else null,
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,
                                         onCloseDetail = {
@@ -933,9 +951,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         onExpandBookPlayer = { bookExpanded = true; bookChaptersOpen = false },
                                     )
                                 }
-                            } else if (state.tab == "assistant") {
+                            } else if (state.kind == "assistant" && hasAI) {
                                 savedPages.SaveableStateProvider("assistant") {
-                                MobileAssistantPage(vm, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
+                                MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
                                     playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                 }
                                 }
@@ -946,12 +964,21 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 // Keep the editor outside query-keyed pages and discover/result branches.
                                 if (state.tab == "search" && state.collection == null && state.kind != "recent") {
                                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        CatalogSearch(state.query, modifier = if (rail) Modifier.widthIn(max = 1040.dp) else Modifier,
+                                        val requester = remember { FocusRequester() }
+                                        LaunchedEffect(focusSearch) {
+                                            if (focusSearch) {
+                                                requester.requestFocus()
+                                                focusSearch = false
+                                            }
+                                        }
+                                        CatalogSearch(state.query, modifier = Modifier.focusRequester(requester)
+                                            .then(if (rail) Modifier.widthIn(max = 1040.dp) else Modifier),
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
                                 val header: @Composable () -> Unit = {
                                 Column(Modifier.fillMaxWidth()) {
+                                    if (albumDetail != null) AlbumDetailHeader(vm, albumDetail, state, rail) { showAlbumInfo = true }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
                                             if (route == "recent") vm.recent() else feature = route
@@ -1007,26 +1034,30 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         }
                                     }
                                     if (state.kind == "artists" && state.collection == null) {
-                                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                listOf("album_artist" to stringResource(R.string.album_artists), "artist" to stringResource(R.string.artists), "vocalist" to stringResource(R.string.vocalists), "lyricist" to stringResource(R.string.lyricists), "composer" to stringResource(R.string.composers), "arranger" to stringResource(R.string.arrangers)).forEach { (key, name) -> FilterChip(state.role == key, { vm.role(key) }, label = { Text(name) }) }
-                                            }
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"), verticalAlignment = Alignment.CenterVertically) {
+                                            ArtistRoleChips(state.role, vm::role, Modifier.weight(1f))
                                             if (state.query.isNotBlank() && !state.loading && state.error == null) {
                                                 Spacer(Modifier.width(8.dp))
-                                                Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                                Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
-                                    if (state.collection == "artists" && state.albumFilter == null) Row(Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilterChip(state.kind == "albums", { vm.kind("albums") }, label = { Text(stringResource(R.string.albums)) })
-                                        FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
+                                    if (state.collection == "artists" && state.albumFilter == null) {
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FilterChip(state.kind == "albums", { vm.kind("albums") }, label = { Text(stringResource(R.string.albums)) })
+                                                FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
+                                            }
+                                            ArtistRoleChips(state.role, vm::role)
+                                        }
                                     }
                                     if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
                                     state.error?.let { ErrorMessage(it, vm::load) }
                                     if (state.offline && state.hasContent && state.total > 0) Text(stringResource(R.string.catalog_offline), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp, vertical = 6.dp))
-                                    if (state.kind == "albums") Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                                        if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    if (state.kind == "albums") Row(Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         CatalogSortControls(state, vm::sort, vm::toggleSortOrder)
+                                        if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (state.kind == "tracks" || state.kind == "recent") CatalogToolbar(state,
                                         play = tactile { vm.playCollection { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } }, sort = vm::sort, reverse = vm::toggleSortOrder,
@@ -1034,20 +1065,29 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         edit = { featurePlaylist = state.activePlaylist; feature = "playlist" },
                                         order = { featurePlaylist = state.activePlaylist; feature = "order" },
                                         delete = { deletingPlaylist = state.activePlaylist },
-                                        albumLyrics = null,
-                                        albumRefresh = null)
+                                        ask = if (hasAI && state.collection == "playlists" && albumId == null) {
+                                            { askAssistant(AssistantTopic(Topic.Playlist, state.title, state.collectionId.orEmpty())) }
+                                        } else null,
+                                        clearMetadataFilter = vm::clearMetadataFilter)
                                 }
                             }
                             var manualRefresh by remember { mutableStateOf(false) }
+                            fun refreshCatalog(): Boolean {
+                                if (state.loading) return false
+                                manualRefresh = true
+                                albumDetail?.let { it.refresh++ }
+                                vm.load()
+                                return true
+                            }
                             LaunchedEffect(state.loading) {
                                 if (!state.loading) manualRefresh = false
                             }
                             val showRefreshIndicator = if (manualRefresh) state.loading else delayed(state.loading && state.hasContent, 320)
                             Box(Modifier.weight(1f)) {
-                                PullToRefreshBox(isRefreshing = showRefreshIndicator, onRefresh = { if (!state.loading) { manualRefresh = true; vm.load() } },
+                                PullToRefreshBox(isRefreshing = showRefreshIndicator, onRefresh = { refreshCatalog() },
                                     modifier = Modifier.fillMaxSize().testTag("catalog-refresh-area").semantics {
                                         customActions = listOf(CustomAccessibilityAction(resources.getString(R.string.refresh_page)) {
-                                            if (state.loading) false else { manualRefresh = true; vm.load(); true }
+                                            refreshCatalog()
                                         })
                                     }, state = pullRefresh,
                                     indicator = { WildRefreshIndicator(showRefreshIndicator, pullRefresh, Modifier.align(Alignment.TopCenter)) }) {
@@ -1057,7 +1097,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             albumActions = { albumActions = it })
                                         else CatalogBrowser(vm, state, tabReselections, header,
                                             play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
-                                            actions = { actions = it }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
+                                            albumArtist = albumDetail?.album?.artists?.singleOrNull(),
+                                            actions = {
+                                                val target = SongActionTarget(it, fromPlayer = false)
+                                                if (it.isPodcast) actions = target else trackInfoTarget = target
+                                            }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
                                     }
                                 }
                             }
@@ -1085,12 +1129,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val showPlayer = destination == "player"
         playerVisibleState.targetState = showPlayer
         val baseDestination = if (settings || (showPlayer && playerFromSettings)) "settings" else "catalog"
-        Box(Modifier.fillMaxSize()) {
+        val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
+        PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, sharedElements = playerState.current?.isPodcast == false) { base ->
             Box(
-                Modifier.fillMaxSize()
+                base.fillMaxSize()
                     .then(if (showPlayer) Modifier.clearAndSetSemantics {} else Modifier)
                     .drawWithContent {
-                        if (!showPlayer || playerDismissY.floatValue > 0.5f) drawContent()
+                        if (!showPlayer || !playerVisibleState.isIdle || playerDismissY.floatValue > 0.5f) drawContent()
                     },
             ) {
                 AnimatedContent(baseDestination, transitionSpec = {
@@ -1101,7 +1146,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     BaseDestination(currentDestination)
                 }
             }
-            val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
             AnimatedVisibility(
                 visible = destination == "book-player" && bookState.book != null,
                 modifier = Modifier.fillMaxSize(),
@@ -1109,11 +1153,15 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 exit = if (motionAllowed) fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it } else ExitTransition.None,
                 label = "book-player-overlay",
             ) {
+                if (!motionAllowed && destination != "book-player") return@AnimatedVisibility
+                DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
                 BookAudioPlayerScreen(
                     vm = vm,
+                    onDragOffset = if (motionAllowed) ::updatePlayerDrag else { _, _ -> },
                     bookState = bookState,
                     wide = wideEnough && bookHeight >= wideMinHeight,
                     chaptersSheetOpen = bookChaptersOpen,
+                    onCast = { outputPicker = OutputPicker.Book },
                     onChaptersSheetChange = { bookChaptersOpen = it },
                     onDismiss = { bookExpanded = false; bookChaptersOpen = false },
                     onOpenBook = { bookId ->
@@ -1124,155 +1172,34 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     },
                 )
             }
-            AnimatedVisibility(
-                visibleState = playerVisibleState,
-                modifier = Modifier.fillMaxSize(),
-                enter = fadeIn(tween(220)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 12 },
-                exit = fadeOut(tween(200, delayMillis = 60)) + slideOutVertically(tween(260, easing = LinearOutSlowInEasing)) { it },
-                label = "player-overlay",
-            ) {
+            PlayerOverlay(playerVisibleState, motionAllowed) {
                 Box(Modifier.fillMaxSize()) {
-                    // The offset outlives the dismiss so the exit slide continues from the finger.
+                    // Keep the drag offset until the overlay has faded out.
                     DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
-                    PlayerScreen(vm, state, wide, landscape, landscapeWindow, rail, lyrics, queue, rotation,
-                        dragOffset = playerDismissY,
+                    PlayerScreen(vm, playerState, wide, landscape, landscapeWindow, rail, lyrics, queue, rotation,
                         onUpdateDrag = ::updatePlayerDrag,
                         onBack = ::collapsePlayer,
                         onDismiss = ::collapsePlayer,
-                        onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue },
-                        onAlbum = { state.current?.let(::openTrackAlbum) },
-                        onArtist = ::openTrackArtist,
-                        onAdd = { actions = state.current }, onSleep = { sleepDialog = true },
+                        onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { outputPicker = OutputPicker.Player },
+                        onAlbum = { shownTrack?.let(::openTrackAlbum) },
+                        onArtist = { name -> shownTrack?.let { openTrackArtist(it, name) } },
+                        onInfo = { shownTrack?.let { trackInfoTarget = SongActionTarget(it, fromPlayer = true) } },
+                        onAdd = { shownTrack?.let { actions = SongActionTarget(it, fromPlayer = true) } }, onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
             }
         }
-        val queueMotionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
-        val animatedQueuePopupProgress by animateFloatAsState(
-            targetValue = if (floatingQueue && queue) 1f else 0f,
-            animationSpec = if (queueMotionAllowed) tween(240, easing = FastOutSlowInEasing) else snap(),
-            label = "queue-popup-progress",
-        )
-        val queuePopupProgress = if (queueMotionAllowed) animatedQueuePopupProgress else if (floatingQueue && queue) 1f else 0f
-        if (floatingQueue && (queue || queuePopupProgress > 0.001f)) {
-            val popupSlidePx = with(LocalDensity.current) { 20.dp.toPx() }
-            Box(
-                Modifier.fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.2f * queuePopupProgress))
-                    .then(
-                        if (queue) Modifier.pointerInput(Unit) { detectTapGestures { queue = false } }
-                        else Modifier
-                    )
-                    .safeDrawingPadding(),
-            ) {
-                Surface(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp)
-                        .width(360.dp).heightIn(max = 520.dp)
-                        .graphicsLayer {
-                            alpha = queuePopupProgress
-                            translationY = (1f - queuePopupProgress) * popupSlidePx
-                            val scale = 0.96f + 0.04f * queuePopupProgress
-                            scaleX = scale
-                            scaleY = scale
-                            transformOrigin = TransformOrigin(1f, 1f)
-                        }
-                        .testTag("player-queue-popup")
-                        .then(
-                            if (queue) Modifier.pointerInput(Unit) { detectTapGestures {} }
-                            else Modifier
-                        ),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Box(if (!queue) Modifier.clearAndSetSemantics {} else Modifier) {
-                        QueuePanel(vm, state, Modifier.fillMaxWidth(), onClose = { queue = false })
-                    }
-                }
-            }
-        }
-        val usePhoneQueueSheet = !floatingQueue
-        val density = LocalDensity.current
-        val defaultMaxQueueSheetPx = with(density) { 560.dp.toPx() }
-        var measuredQueueSheetPx by remember { mutableFloatStateOf(0f) }
-        val maxQueueSheetPx = if (measuredQueueSheetPx > 1f) measuredQueueSheetPx else defaultMaxQueueSheetPx
-        var rawQueueDragY by remember { mutableFloatStateOf(0f) }
-        var queueDragging by remember { mutableStateOf(false) }
-        LaunchedEffect(queue) {
-            if (!queue) {
-                rawQueueDragY = 0f
-                queueDragging = false
-            }
-        }
-        val isActivelyDraggingQueue = usePhoneQueueSheet && (
-            (!queue && destination == "player" && playerPullingUp) ||
-            (queue && queueDragging)
-        )
-        val targetQueueRevealPx = when {
-            !usePhoneQueueSheet -> 0f
-            queue -> (maxQueueSheetPx - rawQueueDragY.coerceAtLeast(0f)).coerceIn(0f, maxQueueSheetPx)
-            destination == "player" && playerPullingUp -> (-rawPlayerDragY).coerceIn(0f, maxQueueSheetPx)
-            else -> 0f
-        }
-        val animatedQueueRevealPx = animateFloatAsState(
-            targetValue = targetQueueRevealPx,
-            animationSpec = if (isActivelyDraggingQueue) snap() else spring(stiffness = Spring.StiffnessMediumLow),
-            label = "queue-sheet-reveal",
-        )
-        if (usePhoneQueueSheet && (queue || animatedQueueRevealPx.value > 0.5f)) {
-            val revealPx = animatedQueueRevealPx.value.coerceIn(0f, maxQueueSheetPx)
-            val scrimAlpha = (revealPx / maxQueueSheetPx.coerceAtLeast(1f)).coerceIn(0f, 1f) * 0.45f
-            val queueDismissModifier = Modifier.dismissPlayerSwipe(
-                enabled = queue,
-                onDismiss = { queue = false },
-                onDragOffset = { offset, active -> rawQueueDragY = offset; queueDragging = active },
-                onThresholdCrossed = { feedback(TactileKind.Tap) },
+        PlayerQueueOverlay(vm, playerState, queue, floatingQueue, motionAllowed, queuePull) { queue = false }
+        if (outputPicker != null) {
+            CastOutputSheet(
+                vm = vm,
+                floating = wide && !compact,
+                bookOutput = outputPicker == OutputPicker.Book,
+                onDismiss = { outputPicker = null },
             )
-            Box(
-                Modifier.fillMaxSize()
-                    .then(if (!queue) Modifier.clearAndSetSemantics {} else Modifier)
-                    .background(Color.Black.copy(alpha = scrimAlpha))
-                    .pointerInput(queue) {
-                        if (queue) {
-                            detectTapGestures { queue = false }
-                        }
-                    },
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Surface(
-                    Modifier.fillMaxWidth().heightIn(min = 280.dp, max = 560.dp)
-                        .onSizeChanged { if (it.height > 0) measuredQueueSheetPx = it.height.toFloat() }
-                        .graphicsLayer {
-                            val sheetH = if (size.height > 1f) size.height else maxQueueSheetPx
-                            translationY = (sheetH - animatedQueueRevealPx.value).coerceAtLeast(0f)
-                        }
-                        .pointerInput(Unit) { detectTapGestures {} },
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Box(
-                            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
-                                .then(queueDismissModifier),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
-                        }
-                        QueuePanel(
-                            vm = vm,
-                            state = state,
-                            modifier = Modifier.fillMaxWidth(),
-                            headerModifier = queueDismissModifier,
-                            onClose = { queue = false },
-                            // Rows scroll to the sheet edge; only the end of the list clears the gesture bar.
-                            bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-                        )
-                    }
-                }
-            }
         }
     }
-    val playerFeedback = ((expanded && state.current != null) || (bookExpanded && bookState.book != null)) && !settings
+    val playerFeedback = ((expanded && hasPlayback) || (bookExpanded && bookState.book != null)) && !settings
     val density = LocalDensity.current
     val bottomInsetPx = WindowInsets.safeDrawing.getBottom(density)
     val barsPx = when {
@@ -1297,6 +1224,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     fun openFeatureAction(target: String, params: JsonObject?) {
         val batchId = params?.text("batch_id")?.takeIf { it.isNotBlank() }
         when (target) {
+            "library" -> selectTab("library")
             "metadata-center", "metadata-review" -> { feature = "management"; featureBatchId = batchId }
             "lyric-scan" -> { feature = "lyric-scans"; featureBatchId = batchId }
             // Features are dialogs above the shell, so close the dialog before expanding the player.
@@ -1355,74 +1283,59 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     if (sleepDialog) SleepDialog(vm) { sleepDialog = false }
     if (crashReportOpen) CrashReportsDialog { crashReportOpen = false }
     deletingPlaylist?.let { playlist -> AlertDialog(onDismissRequest = { if (!playlistAction.busy) deletingPlaylist = null }, title = { Text(stringResource(R.string.playlist_delete_title)) }, text = { Column { Text(playlist.name); ActionStatus(playlistAction) } }, confirmButton = { TextButton({ scope.launch { playlistAction.run { vm.deletePlaylist(playlist); deletingPlaylist = null } } }, enabled = !playlistAction.busy, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deletingPlaylist = null }, enabled = !playlistAction.busy) { Text(stringResource(R.string.cancel)) } }) }
-    actions?.let { track -> ModalBottomSheet(
-        onDismissRequest = { actions = null },
-        modifier = Modifier.testTag("song-actions-sheet"),
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        // Only the list consumes vertical flings; the sheet must not share their velocity.
-        sheetGesturesEnabled = false,
-        dragHandle = {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.track_actions), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton({ actions = null }) { Icon(Icons.Default.Close, stringResource(R.string.track_actions_close)) }
-            }
-        },
-    ) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).testTag("song-actions-scroll").verticalScroll(rememberScrollState(), overscrollEffect = null)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+    fun addSongToPlaylist(track: Track) {
+        chooseTrack = track
+        scope.launch {
+            try { playlistChoices = vm.playlistsForAdd() }
+            catch (e: Exception) { localError = friendlyError(e) }
         }
-        if (expanded && track.id == state.current?.id && !track.isPodcast) {
-            val landscapeNow by vm.playerLandscape.collectAsStateWithLifecycle()
-            val preferences by vm.settings.state.collectAsStateWithLifecycle()
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("sheet-playback-style"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("vinyl" to R.string.style_vinyl, "cassette" to R.string.style_cassette, "cover" to R.string.style_cover).forEach { (key, label) ->
-                    FilterChip(preferences.playbackStyle == key, tactile { vm.settings.playbackStyle(key) }, label = { Text(stringResource(label)) })
+    }
+    if (showAlbumInfo && albumDetail != null) {
+        AlbumInfoSheet(vm, albumDetail, state,
+            close = { showAlbumInfo = false; trackInfoTarget = null },
+            back = if (trackInfoTarget != null) ({ showAlbumInfo = false }) else null,
+            onMulti = { selectTracks() },
+            onAsk = { askAssistant(AssistantTopic(Topic.Album, albumDetail.album?.title ?: state.title, albumId)) },
+        )
+    } else trackInfoTarget?.let { target ->
+        val track = target.track
+        TrackInfoSheet(vm, track, state, shownTrack,
+            onDismiss = { trackInfoTarget = null },
+            onAlbum = {
+                if (!target.fromPlayer && albumId != null && albumId == track.albumId) showAlbumInfo = true
+                else {
+                    trackInfoTarget = null
+                    openTrackAlbum(track)
                 }
-            }
-            SongAction(stringResource(if (landscapeNow) R.string.player_landscape_exit else R.string.player_landscape_enter), Icons.Default.ScreenRotation) {
-                vm.playerLandscape.value = !landscapeNow; actions = null
-            }
-            SongAction(stringResource(R.string.sleep_timer), Icons.Default.Bedtime) { sleepDialog = true; actions = null }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        }
-        SongAction(stringResource(R.string.open_album), Icons.Default.Album, navigate = true) { openTrackAlbum(track) }
-        track.artists.filter { it.isNotBlank() }.forEach { artist ->
-            SongAction(if (track.artists.size > 1) stringResource(R.string.open_artist_named, artist) else stringResource(R.string.open_artist), Icons.Default.Person, navigate = true) { openTrackArtist(artist) }
-        }
-        SongAction(stringResource(R.string.playback_gain), Icons.AutoMirrored.Filled.VolumeUp) { feature = "gain"; featureTrack = track; actions = null }
-        if (track.id == state.current?.id) {
-            SongAction(stringResource(R.string.lyrics_refresh), Icons.Default.Refresh) { vm.refreshLyrics(); actions = null }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        SongAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, onClick = tactile { vm.addToQueue(track, true); actions = null })
-        SongAction(stringResource(R.string.queue_add), Icons.AutoMirrored.Filled.QueueMusic, onClick = tactile { vm.addToQueue(track); actions = null })
-        SongAction(if (track.loved) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), if (track.loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, onClick = tactile { vm.favorite(track); actions = null })
-        SongAction(stringResource(R.string.playlist_add), Icons.AutoMirrored.Filled.PlaylistAdd) {
-            chooseTrack = track; actions = null
-            scope.launch { try { playlistChoices = vm.playlistsForAdd() } catch (e: Exception) { localError = friendlyError(e) } }
-        }
-        SongAction(stringResource(R.string.ws_app_offline_save), Icons.Default.Download) { vm.download(listOf(track)); actions = null }
-        if (state.kind in listOf("tracks", "recent")) {
-            SongAction(stringResource(R.string.track_select_multiple), Icons.AutoMirrored.Filled.QueueMusic) { selectTracks(track) }
-        }
-        state.activePlaylist?.takeIf { it.kind == "manual" }?.let { playlist -> SongAction(stringResource(R.string.playlist_remove_track), Icons.Default.RemoveCircleOutline, destructive = true) { actions = null; scope.launch { try { vm.removePlaylistTrack(track, playlist) } catch (e: Exception) { localError = friendlyError(e) } } } }
-        if (state.account?.profile in listOf("owner", "librarian", "editor")) {
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            listOf(
-                Triple("metadata", stringResource(R.string.track_edit), Icons.Default.Edit),
-                Triple("lyrics", stringResource(R.string.lyrics_edit_timing), Icons.Default.Lyrics)
-            ).forEach { (route, title, icon) ->
-                SongAction(title, icon, navigate = true) { featureTrack = track; feature = route; actions = null }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-        }
-    } }
+            },
+            onMore = { actions = target }, onPlaylist = { addSongToPlaylist(track) },
+            onArtist = { name, role -> openTrackArtist(track, name, role) },
+            onTag = { tag -> openTrackDestination { _, opened -> vm.openTagFilter(tag, opened) } },
+            onGenre = { genre -> openTrackDestination { _, opened -> vm.openGenreFilter(genre, opened) } },
+            onLabel = { label -> openTrackDestination { _, opened -> vm.openLabelFilter(label, opened) } },
+        )
+    }
+    actions?.let { target ->
+        val track = target.track
+        SongActionsSheet(
+            vm, target, state, shownTrack,
+            onDismiss = { actions = null },
+            onAlbum = { openTrackAlbum(track) },
+            onArtist = { openTrackArtist(track, it) },
+            onInfo = { actions = null; trackInfoTarget = target },
+            onSleep = { sleepDialog = true; actions = null },
+            onSelect = { selectTracks(track) },
+            onFeature = { featureTrack = track; feature = it; actions = null },
+            onPlaylist = { actions = null; addSongToPlaylist(track) },
+            onRemove = { playlist ->
+                actions = null
+                scope.launch {
+                    try { vm.removePlaylistTrack(track, playlist) }
+                    catch (e: Exception) { localError = friendlyError(e) }
+                }
+            },
+        )
+    }
     playlistChoices?.let { choices -> AlertDialog(onDismissRequest = { playlistChoices = null; playlistTracksToAdd = null }, title = { Text(stringResource(R.string.playlist_add)) }, text = {
         Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
             if (choices.isEmpty()) Text(stringResource(R.string.playlist_empty_hint), color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
@@ -1480,25 +1393,23 @@ private fun AlbumActionsSheet(
             }
         }
     }
+    val dark = LocalDarkAppearance.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.testTag("album-actions-sheet"),
+        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         sheetGesturesEnabled = false,
-        dragHandle = {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.album_actions), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton(onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.album_actions_close)) }
-            }
-        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
+        dragHandle = null,
     ) {
+        MusicSheetHeader(vm, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
+            val artist = album.artists.joinToString(" / ")
+            Text(listOf(artist, stringResource(R.string.track_count, album.trackCount)).filter(String::isNotBlank).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = Muted,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState(), overscrollEffect = null)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Cover(vm, album.coverTrackId, album.title, Modifier.size(64.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(album.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(album.artists.joinToString(" / ") + " · " + stringResource(R.string.track_count, album.trackCount), style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
             ActionStatus(action)
             SongAction(stringResource(R.string.album_play), Icons.Default.PlayArrow, onClick = tactile {
                 withPlaybackPage(vm::playAlbumTracks)
@@ -1538,12 +1449,12 @@ private fun SongAction(label: String, icon: ImageVector, navigate: Boolean = fal
 
 
 @Composable
-private fun MobileAssistantPage(vm: MusicViewModel, unread: Int, onNotifications: () -> Unit, onSettings: () -> Unit, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
+private fun MobileAssistantPage(vm: MusicViewModel, topic: AssistantTopic?, consumed: () -> Unit, unread: Int, onNotifications: () -> Unit, onSettings: () -> Unit, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<String?>(null) }
     AgentChat(vm, onNotifications, onSettings, unread,
         onPlayer = onPlayer.takeIf { state.current != null && !state.playing && !state.buffering },
-        onBack = onBack) { draft = it }
+        onBack = onBack, incoming = topic, consumed = consumed) { draft = it }
     draft?.let { FeatureDialog(vm, "drafts", initialBatchId = it) { draft = null } }
 }
 
@@ -1570,7 +1481,9 @@ private fun bottomNavItems(): List<Triple<String, String, ImageVector>> = listOf
 @Composable
 private fun RailItems(state: MusicState, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val hasAI = LocalAssistantModels.current.isNotEmpty()
     railNavItems().forEach { (id, label, icon) ->
+        if (id == "assistant" && !hasAI) return@forEach
         NavigationRailItem(state.tab == id, { keyboard?.hide(); select(id) }, modifier = Modifier.testTag("nav-$id"), icon = { Icon(icon, label) }, label = { Text(label) })
     }
 }
@@ -1589,19 +1502,177 @@ private fun RowScope.BottomItems(state: MusicState, select: (String) -> Unit) {
 }
 
 @Composable
+private fun BoxScope.PlayerQueueOverlay(
+    vm: MusicViewModel,
+    playerState: MusicState,
+    queue: Boolean,
+    floatingQueue: Boolean,
+    motionAllowed: Boolean,
+    queuePull: FloatState,
+    dismiss: () -> Unit,
+) {
+    val feedback = LocalTactileFeedback.current
+    val animatedQueuePopupProgress = animateFloatAsState(
+        targetValue = if (floatingQueue && queue) 1f else 0f,
+        animationSpec = if (motionAllowed) tween(240, easing = FastOutSlowInEasing) else snap(),
+        label = "queue-popup-progress",
+    )
+    val popupExiting by remember(animatedQueuePopupProgress) { computedStateOf { animatedQueuePopupProgress.value > 0.001f } }
+    if (floatingQueue && (queue || motionAllowed && popupExiting)) {
+        val popupSlidePx = with(LocalDensity.current) { 20.dp.toPx() }
+        Box(
+            Modifier.fillMaxSize()
+                .drawBehind { drawRect(Color.Black, alpha = 0.2f * if (motionAllowed) animatedQueuePopupProgress.value else 1f) }
+                .then(
+                    if (queue) Modifier.pointerInput(Unit) { detectTapGestures { dismiss() } }
+                    else Modifier
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)),
+        ) {
+            Surface(
+                Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp)
+                    .width(360.dp).heightIn(max = 520.dp)
+                    .graphicsLayer {
+                        val queuePopupProgress = if (motionAllowed) animatedQueuePopupProgress.value else 1f
+                        alpha = queuePopupProgress
+                        translationY = (1f - queuePopupProgress) * popupSlidePx
+                        val scale = 0.96f + 0.04f * queuePopupProgress
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(1f, 1f)
+                    }
+                    .testTag("player-queue-popup")
+                    .then(
+                        if (queue) Modifier.pointerInput(Unit) { detectTapGestures {} }
+                        else Modifier
+                    ),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Box(if (!queue) Modifier.clearAndSetSemantics {} else Modifier) {
+                    QueuePanel(vm, playerState, Modifier.fillMaxWidth(), onClose = dismiss)
+                }
+            }
+        }
+    }
+    val usePhoneQueueSheet = !floatingQueue
+    val density = LocalDensity.current
+    val defaultMaxQueueSheetPx = with(density) { 560.dp.toPx() }
+    var measuredQueueSheetPx by remember { mutableFloatStateOf(0f) }
+    val maxQueueSheetPx = if (measuredQueueSheetPx > 1f) measuredQueueSheetPx else defaultMaxQueueSheetPx
+    var rawQueueDragY by remember { mutableFloatStateOf(0f) }
+    var queueDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(queue) {
+        if (!queue) {
+            rawQueueDragY = 0f
+            queueDragging = false
+        }
+    }
+    val isActivelyDraggingQueue = usePhoneQueueSheet && (
+        (!queue && queuePull.floatValue > 0f) ||
+        (queue && queueDragging)
+    )
+    val targetQueueRevealPx = when {
+        !usePhoneQueueSheet -> 0f
+        queue -> (maxQueueSheetPx - rawQueueDragY.coerceAtLeast(0f)).coerceIn(0f, maxQueueSheetPx)
+        queuePull.floatValue > 0f -> queuePull.floatValue.coerceAtMost(maxQueueSheetPx)
+        else -> 0f
+    }
+    val animatedQueueRevealPx = animateFloatAsState(
+        targetValue = targetQueueRevealPx,
+        animationSpec = if (isActivelyDraggingQueue) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+        label = "queue-sheet-reveal",
+    )
+    val sheetRevealed by remember(animatedQueueRevealPx) { computedStateOf { animatedQueueRevealPx.value > 0.5f } }
+    if (usePhoneQueueSheet && (queue || sheetRevealed)) {
+        val queueDismissModifier = Modifier.dismissPlayerSwipe(
+            enabled = queue,
+            onDismiss = dismiss,
+            onDragOffset = { offset, active -> rawQueueDragY = offset; queueDragging = active },
+            onThresholdCrossed = { feedback(TactileKind.Tap) },
+        )
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (!queue) Modifier.clearAndSetSemantics {} else Modifier)
+                .drawBehind {
+                    val reveal = (animatedQueueRevealPx.value / maxQueueSheetPx).coerceIn(0f, 1f)
+                    drawRect(Color.Black, alpha = reveal * 0.45f)
+                }
+                .pointerInput(queue) {
+                    if (queue) {
+                        detectTapGestures { dismiss() }
+                    }
+                },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                Modifier.fillMaxWidth().heightIn(min = 280.dp, max = 560.dp)
+                    .onSizeChanged { if (it.height > 0) measuredQueueSheetPx = it.height.toFloat() }
+                    .graphicsLayer {
+                        val sheetH = if (size.height > 1f) size.height else maxQueueSheetPx
+                        translationY = (sheetH - animatedQueueRevealPx.value).coerceAtLeast(0f)
+                    }
+                    .pointerInput(Unit) { detectTapGestures {} },
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
+                            .then(queueDismissModifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+                    }
+                    QueuePanel(
+                        vm = vm,
+                        state = playerState,
+                        modifier = Modifier.fillMaxWidth(),
+                        headerModifier = queueDismissModifier,
+                        onClose = dismiss,
+                        // Rows scroll to the sheet edge; only the end of the list clears the gesture bar.
+                        bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class CoverState(val profile: State<String?>, val revisions: State<Map<String, Long>>)
+private val LocalCovers = staticCompositionLocalOf<CoverState?> { null }
+
+@Composable
+private fun rememberCoverState(vm: MusicViewModel): CoverState {
+    val profile = vm.repository.session.profiles.collectAsStateWithLifecycle()
+    val revisions = vm.repository.cache.coverRevisions.collectAsStateWithLifecycle()
+    return remember(profile, revisions) { CoverState(profile, revisions) }
+}
+
+@Composable
 internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
     keepPrevious: Boolean = false) {
-    val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
+    val covers = LocalCovers.current ?: rememberCoverState(vm)
+    val profile = covers.profile.value
+    val context = LocalContext.current
     val fallback = painterResource(R.drawable.ic_wildstring)
     // The player swaps covers on track change; holding the last image avoids flashing the app logo in between.
-    var previous by remember { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
-    AsyncImage(model = id?.let { ImageRequest.Builder(LocalContext.current).data(vm.repository.cover(it)).memoryCacheKey("${profile}:${vm.repository.cover(it)}").crossfade(if (keepPrevious) 0 else 180).build() }, imageLoader = vm.imageLoader, contentDescription = title,
+    var previous by remember(profile) { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
+    AsyncImage(model = id?.let {
+        val url = vm.repository.cover(it)
+        val revision by remember(covers, url) { computedStateOf { covers.revisions.value[url] ?: 0L } }
+        remember(context, profile, url, revision, keepPrevious) {
+            ImageRequest.Builder(context).data(url).memoryCacheKey("$profile:$url:$revision")
+                .crossfade(if (keepPrevious) 0 else 180).build()
+        }
+    }, imageLoader = vm.imageLoader, contentDescription = title,
         placeholder = if (keepPrevious) previous ?: fallback else fallback, error = fallback, fallback = fallback,
         onSuccess = { if (keepPrevious) previous = it.painter },
         contentScale = contentScale, modifier = modifier.clip(RoundedCornerShape(10.dp)))
 }
 @Composable
-internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
+internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, albumArtist: String? = null, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
     val current = state.current?.id == track.id
     val preparing = state.preparingTrackId == track.id
     val album = state.collection == "albums" || state.albumFilter != null
@@ -1618,11 +1689,13 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             onLongClickLabel = select?.let { stringResource(R.string.track_select_multiple) },
             onLongClick = select,
         )
-    Row(Modifier.fillMaxWidth().heightIn(min = size.rowDp.dp).testTag("catalog-item-$index")
+    val sameArtist = album && albumArtist != null && track.artists.singleOrNull() == albumArtist &&
+        (track.artistCredit.isBlank() || track.artistCredit == albumArtist)
+    val compact = !columns && sameArtist && track.unavailableReason == null && metric == null
+    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else size.rowDp.dp).testTag("catalog-item-$index")
         .background(if (current || checked == true) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
         .then(interaction)
-        .padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (current) Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(1.5.dp)).background(MaterialTheme.colorScheme.primary).padding(end = 6.dp))
+        .padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val preparingIndicator: @Composable () -> Unit = {
             val label = stringResource(R.string.preparing)
             Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
@@ -1634,11 +1707,17 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             else Text(track.trackNumber?.toString()?.padStart(2, '0') ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
         } else Box(Modifier.size(size.coverDp.dp).clip(RoundedCornerShape(10.dp)).testTag("track-cover-$index"), contentAlignment = Alignment.Center) {
             Cover(vm, track.coverId, track.title, Modifier.fillMaxSize())
-            if (preparing) preparingIndicator() else if (current) PlaybackIndicator(state.playing, state.buffering)
+            if (preparing) preparingIndicator() else if (current) {
+                // Preserve contrast over artwork and the similarly coloured fallback logo.
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .94f)),
+                    contentAlignment = Alignment.Center) {
+                    PlaybackIndicator(state.playing, state.buffering)
+                }
+            }
         }
         Column(Modifier.weight(if (columns) 2.4f else 1f).padding(start = 14.dp, end = 8.dp)) {
             Text(track.title, Modifier.testTag("track-title-$index"), color = if (!track.isAvailable) Muted else MaterialTheme.colorScheme.onSurface, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val subtitle = listOfNotNull(track.unavailableReason, if (album && state.discs.size > 1 && state.sort !in listOf("title", "track_number")) "Disc ${track.discNumber ?: 1}" else null, if (!columns) track.artist else null, metric).joinToString(" · ")
+            val subtitle = listOfNotNull(track.unavailableReason, if (album && state.discs.size > 1 && state.sort !in listOf("title", "track_number")) "Disc ${track.discNumber ?: 1}" else null, if (!columns && !sameArtist) track.artist else null, metric).joinToString(" · ")
             if (subtitle.isNotBlank()) Text(subtitle, Modifier.testTag("track-subtitle-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1647,9 +1726,12 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
         }
-        if (current) Icon(Icons.Default.GraphicEq, null, Modifier.size(18.dp).padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
         if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
-        else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) {
+            Icon(if (track.isPodcast) Icons.Default.MoreVert else Icons.Outlined.Info,
+                stringResource(if (track.isPodcast) R.string.track_actions_named else R.string.song_info_named, track.title),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -1663,7 +1745,7 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tagPrefix-artist-$index")
             .then(if (selectionMode) Modifier else Modifier.combinedClickable(enabled = artists.isNotEmpty(), role = Role.Button,
                 onLongClick = select, onLongClickLabel = selectLabel,
-                onClick = { if (artists.size == 1) vm.openArtistName(artists.single()) else artistMenu = true }
+                onClick = { if (artists.size == 1) vm.openArtistName(artists.single(), libraryId = track.libraryId) else artistMenu = true }
             )).semantics { contentDescription = artistLabel }.padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (artists.isNotEmpty()) Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Muted)
@@ -1672,7 +1754,7 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
         DropdownMenu(artistMenu, { artistMenu = false }) {
             artists.forEachIndexed { artistIndex, name ->
                 DropdownMenuItem(text = { Text(name) }, modifier = Modifier.testTag("$tagPrefix-artist-choice-$index-$artistIndex"),
-                    onClick = { artistMenu = false; vm.openArtistName(name) })
+                    onClick = { artistMenu = false; vm.openArtistName(name, libraryId = track.libraryId) })
             }
         }
     }
@@ -1688,12 +1770,47 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
 }
 
 @Composable
+private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modifier: Modifier = Modifier) {
+    val activeChip = remember(role) { BringIntoViewRequester() }
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            "album_artist" to R.string.album_artists,
+            "artist" to R.string.artists,
+            "vocalist" to R.string.vocalists,
+            "lyricist" to R.string.lyricists,
+            "composer" to R.string.composers,
+            "arranger" to R.string.arrangers,
+        ).forEach { (key, label) ->
+            val selected = role == key
+            FilterChip(
+                selected = selected,
+                onClick = { onRoleSelected(key) },
+                label = { Text(stringResource(label)) },
+                modifier = Modifier.testTag("artist-role-$key")
+                    .then(if (selected) Modifier.bringIntoViewRequester(activeChip) else Modifier),
+            )
+        }
+    }
+    LaunchedEffect(activeChip) {
+        withFrameNanos { }
+        activeChip.bringIntoView()
+    }
+}
+
+@Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
     download: () -> Unit, edit: () -> Unit, order: () -> Unit, delete: () -> Unit,
-    albumLyrics: (() -> Unit)? = null, albumRefresh: (() -> Unit)? = null) {
+    ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
+    val filter = when {
+        state.tagFilter != null -> stringResource(R.string.track_info_filter_tag, state.tagFilter)
+        state.genreFilter != null -> stringResource(R.string.track_info_filter_genre, state.genreFilter)
+        state.labelFilter != null -> stringResource(R.string.track_info_filter_label, state.labelFilter)
+        else -> null
+    }
     var more by remember { mutableStateOf(false) }
-    val showMore = state.collection != null || state.albumFilter != null || albumLyrics != null || albumRefresh != null
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).testTag("catalog-toolbar")) {
+    val album = state.collection == "albums" || state.albumFilter != null
+    val showMore = state.collection != null && !album
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar")) {
         // Measure the current labels with the actual font scale. Use one row
         // whenever all controls and the full count fit, including the rail gutter.
         val measurer = rememberTextMeasurer()
@@ -1706,11 +1823,13 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
             state.total > MUSIC_QUEUE_LIMIT -> R.string.play_from_start
             else -> R.string.play_all
         })
-        val countLabel = stringResource(R.string.track_count, state.total)
+        val countInHeader = album
+        val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 50.dp) +
-            textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (showMore) 64.dp else 16.dp) +
+            textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (album) textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp else if (showMore) 64.dp else 16.dp) +
+            (if (ask != null) 48.dp else 0.dp) +
             (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + 36.dp) else 0.dp)
         val stacked = maxWidth < requiredWidth
         val playback: @Composable RowScope.() -> Unit = {
@@ -1718,17 +1837,28 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
                 Text(playLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            Text(countLabel, Modifier.padding(start = 8.dp).weight(1f).testTag("catalog-count"),
-                style = MaterialTheme.typography.labelMedium, color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            if (countInHeader) Spacer(Modifier.weight(1f))
+            else Text(countLabel, Modifier.padding(start = 8.dp).weight(1f).testTag("catalog-count"),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
         val actions: @Composable RowScope.() -> Unit = {
             if (state.collection != "playlists") CatalogSortControls(state, sort, reverse, if (stacked) Modifier.weight(1f) else Modifier)
+            ask?.let { open ->
+                IconButton(open, Modifier.testTag("catalog-ask-assistant")) {
+                    Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
+                }
+            }
+            if (album) {
+                TextButton(onClick = download, enabled = state.total > 0 && !state.collecting,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("album-download")) {
+                    Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.info_download), maxLines = 1)
+                }
+            }
             if (showMore) Box {
                 IconButton({ more = true }, Modifier.testTag("catalog-more")) { Icon(Icons.Default.MoreVert, stringResource(R.string.list_actions)) }
                 DropdownMenu(more, { more = false }) {
-                    albumLyrics?.let { open -> DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_scan)) }, leadingIcon = { Icon(Icons.Default.Lyrics, null) }, onClick = { more = false; open() }) }
-                    albumRefresh?.let { update -> DropdownMenuItem(text = { Text(stringResource(R.string.album_refresh)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { more = false; update() }) }
-                    if (albumLyrics != null || albumRefresh != null) HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.multi_select_add)) }, onClick = { more = false; multi() })
                     DropdownMenuItem(text = { Text(stringResource(R.string.offline_save)) }, onClick = { more = false; download() }, enabled = !state.collecting)
                     state.activePlaylist?.takeIf { it.kind != "favorites" }?.let { playlist ->
@@ -1739,39 +1869,58 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                 }
             }
         }
-        if (stacked) Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = playback)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
-        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            playback(); actions()
+        Column {
+            if (filter != null) {
+                InputChip(
+                    selected = true,
+                    onClick = clearMetadataFilter,
+                    label = { Text(filter, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.track_info_clear_filter), Modifier.size(18.dp)) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("catalog-metadata-filter"),
+                )
+            }
+            if (stacked) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = playback)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                playback(); actions()
+            }
         }
     }
 }
 @Composable
 private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, landscape: Boolean, landscapeWindow: Boolean, tabletWindow: Boolean, lyrics: Boolean, queue: Boolean, rotation: PlaybackRotation,
-    dragOffset: State<Float>, onUpdateDrag: (Float, Boolean) -> Unit,
-    onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
-    onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
+    onUpdateDrag: (Float, Boolean) -> Unit,
+    onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
+    onInfo: () -> Unit, onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val sleep by vm.sleep.state.collectAsStateWithLifecycle()
     val sleepActive = sleep.deadline != null || sleep.entryId != null
     val feedback = LocalTactileFeedback.current
-    val track = state.current ?: return
-    // Draw the drag offset without moving pointer hit targets during the gesture. The empty
-    // pointer handler keeps touches from reaching the catalog composed beneath the player.
-    val playerModifier = Modifier.fillMaxSize().pointerInput(Unit) {}.drawWithContent {
-        withTransform({ translate(top = dragOffset.value.coerceAtLeast(0f)) }) {
-            this@drawWithContent.drawContent()
+    val track = state.current
+    // Keep touches from reaching the catalog composed beneath the player.
+    val playerModifier = Modifier.fillMaxSize().pointerInput(Unit) {}
+    if (track == null) {
+        val castState by vm.cast.state.collectAsStateWithLifecycle()
+        if (castState.remoteTrackId == null) return
+        Column(playerModifier.background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                PlayerCollapseButton(onBack)
+                CastHeaderButton(vm, onCast)
+            }
+            Spacer(Modifier.weight(1f))
+            PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue)
         }
+        return
     }
     if (track.isPodcast) {
         Box(playerModifier) {
             PodcastPlayerScreen(vm, state, landscape || wide, !queue,
-                onBack, onDismiss, onUpdateDrag, onQueue, onSleep, onOpenShow)
+                onBack, onDismiss, onUpdateDrag, onQueue, onSleep, onOpenShow, onCast)
         }
         return
     }
-    var artworkPreview by rememberSaveable { mutableStateOf(false) }
+    var artworkPreview by rememberSaveable(track.id) { mutableStateOf(false) }
     val showArtwork = remember { { artworkPreview = true } }
     val dismissArtwork = remember { { artworkPreview = false } }
     val spinning = state.playing && !state.buffering && state.playbackError == null && !artworkPreview
@@ -1808,19 +1957,32 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     if (preferences.playbackStyle == "vinyl") {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
     } else {
-        ArtworkBackdrop(vm, track)
+        ArtworkBackdrop(vm, track, fluidCover = preferences.playbackStyle == "cover",
+            playing = spinning && preferences.interfaceAnimations)
     }
     // The cassette deck in landscape moves the top actions to a side rail and gives that height to the cassette.
     val deckLayout = landscapeWindow && preferences.playbackStyle == "cassette"
     Column(Modifier.testTag(if (wide) "player-tablet" else if (landscape) "player-landscape" else "player-phone")
         .fillMaxSize()
         // The landscape deck is full-bleed like a fullscreen video: it draws behind the cutout and keeps only its content clear of it.
-        .then(if (deckLayout) Modifier else Modifier.safeDrawingPadding().padding(horizontal = if (wide) 34.dp else 20.dp))) {
-        if (!deckLayout) Row(Modifier.fillMaxWidth().dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            PlayerCollapseButton(onBack)
-            Spacer(Modifier.weight(1f))
-            PlayerMoreButton(onAdd)
+        .then(if (deckLayout) Modifier else Modifier.safeDrawingPadding().padding(horizontal = if (wide) 24.dp else 20.dp))) {
+        val split = wide && preferences.playbackStyle != "cassette"
+        val header: @Composable () -> Unit = {
+            PlayerColumnHeader(
+                modifier = Modifier.testTag("music-player-header").dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick),
+                navigation = {
+                    PlayerCollapseButton(onBack)
+                    CastHeaderButton(vm, onCast)
+                },
+            ) {
+                IconButton(tactile(onSleep), Modifier.testTag("music-sleep-timer").semantics { selected = sleepActive }) {
+                    Icon(Icons.Default.Bedtime, stringResource(R.string.sleep_timer), tint = if (sleepActive) Accent else Muted)
+                }
+                PlayerInfoButton(onInfo)
+                PlayerMoreButton(onAdd)
+            }
         }
+        if (!deckLayout && !split) header()
         val openQueueOnSwipeUp = { if (!queue) onQueue() }
         if (deckLayout) CassetteDeckScreen(vm, track, state, spinning, rotation, queue, lyrics, sleepActive, tabletWindow,
             stageGestures = Modifier
@@ -1830,7 +1992,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     onPrevious = { feedback(TactileKind.Tap); vm.previous() },
                     onNext = { feedback(TactileKind.Tap); vm.next() }),
             onBack = { if (vm.playerLandscape.value) vm.playerLandscape.value = false else onBack() },
-            onLyrics = onLyrics, onQueue = onQueue, onSleep = onSleep, onMore = onAdd, onAlbum = onAlbum, onArtist = onArtist, onArtwork = showArtwork)
+            onLyrics = onLyrics, onQueue = onQueue, onCast = onCast, onSleep = onSleep, onInfo = onInfo, onMore = onAdd, onAlbum = onAlbum, onArtist = onArtist, onArtwork = showArtwork)
         else if (landscape) Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag("player-visual-stage")
                 .pointerInput(onLyrics, showArtwork, queue) {
@@ -1850,21 +2012,21 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                 }
             }
             Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
-                    PlaybackControls(vm, state, onQueue, onAlbum, onArtist, compact = true, queueOpen = queue)
+                    PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, compact = true, queueOpen = queue)
             }
-        } else if (wide && preferences.playbackStyle != "cassette") Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        } else if (split) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(
-                Modifier.widthIn(max = 1120.dp).fillMaxSize().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(56.dp),
+                Modifier.fillMaxSize().padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
-                    Modifier.weight(0.95f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.Center,
+                    Modifier.weight(1f).fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    header()
                     BoxWithConstraints(
-                        Modifier.weight(1f, fill = false).fillMaxWidth().testTag("player-visual-stage-tablet")
+                        Modifier.weight(1f).widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().testTag("player-visual-stage-tablet")
                             .dismissPlayerSwipe(!lyrics && !queue, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)
                             .trackSwipeGestures(
                                 !lyrics && !queue,
@@ -1873,21 +2035,21 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val visualSize = minOf(480.dp, maxWidth, maxHeight)
+                        val visualSize = minOf(maxWidth, maxHeight)
                         PlaybackVisual(
                             vm, track, preferences.playbackStyle, spinning, true, state.duration, rotation,
                             Modifier.size(visualSize), showArtwork,
                         ) { if (queue) onQueue() }
                     }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(10.dp))
                     PlaybackControls(
-                        vm, state, onQueue, onAlbum, onArtist,
+                        vm, state, onQueue, onCast, onAlbum, onArtist,
                         queueOpen = queue,
-                        modifier = Modifier.widthIn(max = 480.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp),
+                        modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp),
                     )
                 }
                 Column(
-                    Modifier.weight(1.05f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp),
+                    Modifier.weight(1.25f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     LyricsPanel(vm, state, Modifier.weight(1f).fillMaxWidth(), onArtwork = showArtwork)
@@ -1919,8 +2081,8 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         Modifier.size(visualSize), showArtwork, onLyrics)
                 }
             }
-            PlaybackControls(vm, state, onQueue, onAlbum, onArtist, queueOpen = queue,
-                modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
+            PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue,
+                modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 400.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
         }
     }
     AnimatedVisibility(landscapePrompt, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 4.dp), enter = fadeIn(), exit = fadeOut()) {
@@ -1936,7 +2098,24 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
 }
 
 @Composable private fun PlayerCollapseButton(onBack: () -> Unit, modifier: Modifier = Modifier) = IconButton(onBack, modifier) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_collapse)) }
+@Composable private fun PlayerInfoButton(onInfo: () -> Unit) {
+    IconButton(onInfo, Modifier.testTag("player-info")) {
+        Icon(Icons.Outlined.Info, stringResource(R.string.current_song_info), tint = Muted)
+    }
+}
 @Composable private fun PlayerMoreButton(onAdd: () -> Unit) = IconButton(onAdd) { Icon(Icons.Default.MoreVert, stringResource(R.string.current_track_actions)) }
+
+@Composable
+internal fun CastHeaderButton(vm: MusicViewModel, onCast: () -> Unit) {
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    IconButton(tactile(onCast), Modifier.testTag("player-cast-button")) {
+        Icon(
+            if (castState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
+            stringResource(R.string.cast_output_aria),
+            tint = if (castState.isCasting) Accent else Muted,
+        )
+    }
+}
 
 @Composable
 private fun PlaybackModeButton(vm: MusicViewModel, state: MusicState) {
@@ -1947,24 +2126,31 @@ private fun PlaybackModeButton(vm: MusicViewModel, state: MusicState) {
 }
 
 @Composable
-private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onAlbum: () -> Unit,
+private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit,
     onArtist: (String) -> Unit = {}, compact: Boolean = false, queueOpen: Boolean = false, modifier: Modifier = Modifier) {
-    if (state.current == null) return
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val castingMusic = castState.isCasting && state.current?.isPodcast != true
+    val effectiveDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration
+    val remotePosition = if (castingMusic) castState.activeState?.positionMs else null
     Column(modifier.fillMaxWidth()) {
-        PlaybackHeader(vm, state, onAlbum, onArtist, compact)
+        PlaybackHeader(vm, state, onAlbum, onArtist, compact, castState = castState, onCast = onCast)
         Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-        PlaybackSeekSection(vm, state.duration)
-        PlaybackTransport(vm, state, onQueue, compact, queueOpen)
+        PlaybackSeekSection(vm, effectiveDuration, remotePositionMs = remotePosition)
+        PlaybackTransport(vm, state, onQueue, compact, queueOpen, castState = castState)
     }
 }
 
 /** Title, favorite, artists, album and quality badge. */
 @Composable
-private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, showQuality: Boolean = true, showFavorite: Boolean = true) {
-    val track = state.current ?: return
+private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, showQuality: Boolean = true, showFavorite: Boolean = true, castState: com.wildstring.app.cast.CastUiState? = null, onCast: (() -> Unit)? = null) {
+    val track = state.current
+    if (track == null) {
+        Text(stringResource(R.string.cast_remote_playback), style = MaterialTheme.typography.titleLarge)
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(track.title, fontFamily = FontFamily.Serif, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Medium, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Text(track.title, fontFamily = FontFamily.Serif, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Medium, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp).playerElement("title"))
             if (showFavorite) FavoriteControl(track.loved, track.id in state.pendingFavorites, tactile { vm.favorite(track) })
         }
         Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
@@ -2078,19 +2264,63 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                 }
             }
         }
+        val activeCast = castState?.takeIf { it.isCasting && !track.isPodcast }?.activeTarget
+        if (activeCast != null) {
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("player-cast-chip")
+                    .clickable(enabled = onCast != null) { onCast?.invoke() },
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        Icons.Default.CastConnected,
+                        contentDescription = null,
+                        tint = Accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (castState.errorCode == "device_offline") {
+                            "${activeCast.displayName} · ${stringResource(R.string.cast_device_offline_short)}"
+                        } else {
+                            stringResource(R.string.cast_casting_to, activeCast.displayName)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
 /** Mode, previous, play/pause, next and queue; also shows the playback error. */
 @Composable
-private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean = false) {
+private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean = false, castState: com.wildstring.app.cast.CastUiState? = null) {
+    val casting = castState?.isCasting == true && state.current?.isPodcast != true
+    val effectivePlaying = if (casting) castState.activeState?.state in setOf("playing", "buffering") else state.playing
+    val effectiveBuffering = if (casting) castState.activeState?.state == "buffering" || castState.busy else state.buffering
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             PlaybackModeButton(vm, state)
             IconButton(tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(30.dp)) }
-            FilledIconButton(tactile(vm::toggle), Modifier.size(if (compact) 56.dp else 64.dp)) {
+            FilledIconButton(
+                tactile(vm::toggle),
+                Modifier.size(if (compact) 56.dp else 64.dp),
+                enabled = castState?.waitingForDirectStart != true,
+                colors = playbackButtonColors(),
+            ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (delayed(state.buffering, 300)) {
+                    if (castState?.waitingForDirectStart == true || delayed(effectiveBuffering, 300)) {
                         CircularProgressIndicator(
                             Modifier.size(if (compact) 46.dp else 52.dp),
                             color = LocalContentColor.current.copy(alpha = 0.88f),
@@ -2098,8 +2328,8 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                             strokeWidth = 2.dp,
                         )
                     }
-                    Crossfade(state.playing, animationSpec = tween(130), label = "play-pause") { playing ->
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp))
+                    Crossfade(effectivePlaying, animationSpec = tween(130), label = "play-pause") { playing ->
+                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp).offset(x = if (playing) 0.dp else 1.dp))
                     }
                 }
             }
@@ -2112,13 +2342,28 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                 )
             }
         }
-        state.playbackError?.let { ErrorMessage(it) { vm.toggle() } }
+        val castErr = if (casting) {
+            when {
+                castState.errorCode == "device_offline" -> stringResource(R.string.cast_device_offline)
+                castState.directPlaybackNotice != null -> null
+                !castState.error.isNullOrBlank() -> castState.error
+                else -> null
+            }
+        } else null
+        when {
+            castErr != null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(castErr, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton({ vm.selectCastLocal() }) { Text(stringResource(R.string.cast_back_to_local)) }
+            }
+            else -> state.playbackError?.let { ErrorMessage(it) { vm.toggle() } }
+        }
     }
 }
 
 @Composable
-internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boolean = false) {
-    val position by vm.position.collectAsStateWithLifecycle()
+internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boolean = false, remotePositionMs: Long? = null) {
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val position = remotePositionMs ?: localPosition
     var scrub by remember { mutableStateOf<Float?>(null) }
     val feedback = LocalTactileFeedback.current
     val elapsed = formatTime(scrub?.toLong() ?: position)
@@ -2144,10 +2389,15 @@ internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boo
 @Composable
 private fun CassetteDeckScreen(vm: MusicViewModel, track: Track, state: MusicState, playing: Boolean, rotation: PlaybackRotation,
     queue: Boolean, lyrics: Boolean, sleepActive: Boolean, tabletWindow: Boolean, stageGestures: Modifier,
-    onBack: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onSleep: () -> Unit, onMore: () -> Unit,
+    onBack: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onSleep: () -> Unit, onInfo: () -> Unit, onMore: () -> Unit,
     onAlbum: () -> Unit, onArtist: (String) -> Unit, onArtwork: () -> Unit) {
     val dark = LocalDarkAppearance.current
     val immersive by vm.playerLandscape.collectAsStateWithLifecycle()
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val castingMusic = castState.isCasting && !track.isPodcast
+    val deckPlaying = if (castingMusic) castState.activeState?.state in setOf("playing", "buffering") else playing
+    val deckDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration
+    val deckRemotePos = if (castingMusic) castState.activeState?.positionMs else null
     Box(Modifier.fillMaxSize().testTag("cassette-deck")
         .background(Brush.verticalGradient(if (dark) listOf(Color(0xFF2B2822), Color(0xFF211F1A)) else listOf(Color(0xFFE9E6DA), Color(0xFFDAD6C7))))) {
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(if (immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
@@ -2161,20 +2411,22 @@ private fun CassetteDeckScreen(vm: MusicViewModel, track: Track, state: MusicSta
         Row(Modifier.fillMaxHeight().widthIn(max = 1120.dp).fillMaxWidth().align(Alignment.Center).padding(pad), horizontalArrangement = Arrangement.spacedBy(gap)) {
             Column(Modifier.width(leftWidth).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(stageGestures.size(side, side * .62f).testTag("player-visual-stage")) {
-                    CassetteStage(vm, track, playing, state.duration, rotation, side, onArtwork, onLyrics)
+                    CassetteStage(vm, track, deckPlaying, deckDuration, rotation, side, onArtwork, onLyrics)
                 }
                 Spacer(Modifier.height(4.dp))
-                PlaybackSeekSection(vm, state.duration, inline = true)
+                PlaybackSeekSection(vm, deckDuration, inline = true, remotePositionMs = deckRemotePos)
                 Spacer(Modifier.height(6.dp))
-                DeckKeys(vm, track, state, queue, sleepActive, wrapKeys, onQueue, onSleep)
+                DeckKeys(vm, track, state, queue, sleepActive, wrapKeys, onQueue, onSleep, castState = castState)
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    CastHeaderButton(vm, onCast)
                     PlaybackModeButton(vm, state)
+                    PlayerInfoButton(onInfo)
                     PlayerMoreButton(onMore)
                     PlayerCollapseButton(onBack)
                 }
-                PlaybackHeader(vm, state, onAlbum, onArtist, compact = true, showQuality = false, showFavorite = false)
+                PlaybackHeader(vm, state, onAlbum, onArtist, compact = true, showQuality = false, showFavorite = false, castState = castState, onCast = onCast)
                 Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp).testTag("cassette-deck-lyrics")) {
                     if (lyrics || (tabletWindow && (state.lyricsLoading || state.lyricsError != null || state.lyrics.lines.isNotEmpty()))) {
                         LyricsPanel(vm, state, Modifier.fillMaxSize(), if (tabletWindow) ({}) else onLyrics, onArtwork)
@@ -2191,16 +2443,19 @@ private val FavoriteRed = Color(0xFFE5534B)
 /** Previous, play/pause, next, queue, favorite and sleep timer; state shows in the icon (pause glyph, accent queue/sleep, red heart). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueOpen: Boolean, sleepActive: Boolean, wrap: Boolean, onQueue: () -> Unit, onSleep: () -> Unit) {
+private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueOpen: Boolean, sleepActive: Boolean, wrap: Boolean, onQueue: () -> Unit, onSleep: () -> Unit, castState: com.wildstring.app.cast.CastUiState? = null) {
     val pending = track.id in state.pendingFavorites
     val favorite = tactile { if (!pending) vm.favorite(track) }
+    val casting = castState?.isCasting == true && !track.isPodcast
+    val effectivePlaying = if (casting) castState.activeState?.state in setOf("playing", "buffering") else state.playing
+    val effectiveBuffering = if (casting) castState.activeState?.state == "buffering" || castState.busy else state.buffering
     Column(Modifier.fillMaxWidth()) {
         FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wrap) 3 else 6, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val key = Modifier.weight(1f).height(54.dp)
             DeckKey(stringResource(R.string.previous_track), key, onClick = tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, null) }
-            DeckKey(stringResource(if (state.playing) R.string.pause else R.string.play), key, onClick = tactile(vm::toggle)) {
-                if (delayed(state.buffering, 300)) CircularProgressIndicator(Modifier.size(30.dp), color = Accent.copy(alpha = .7f), strokeWidth = 2.dp)
-                Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(28.dp))
+            DeckKey(stringResource(if (effectivePlaying) R.string.pause else R.string.play), key, enabled = castState?.waitingForDirectStart != true, onClick = tactile(vm::toggle)) {
+                if (castState?.waitingForDirectStart == true || delayed(effectiveBuffering, 300)) CircularProgressIndicator(Modifier.size(30.dp), color = Accent.copy(alpha = .7f), strokeWidth = 2.dp)
+                Icon(if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(28.dp))
             }
             DeckKey(stringResource(R.string.next_track), key, onClick = tactile(vm::next)) { Icon(Icons.Default.SkipNext, null) }
             DeckKey(stringResource(R.string.play_queue), key, active = queueOpen, onClick = tactile(onQueue)) { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = if (queueOpen) Accent else LocalContentColor.current) }
@@ -2217,7 +2472,7 @@ private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueO
 
 /** A raised key: it travels down 3dp while pressed and springs back; state is shown by the icon, not by latching. The travel is a transform, so reduced motion only shortens it. */
 @Composable
-private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     val dark = LocalDarkAppearance.current
     val source = remember { MutableInteractionSource() }
     val held by source.collectIsPressedAsState()
@@ -2232,7 +2487,7 @@ private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, 
         Box(Modifier.fillMaxSize().padding(bottom = 3.dp).graphicsLayer { translationY = travel.toPx() }.clip(shape)
             .background(Brush.verticalGradient(if (down) listOf(bottom, top) else listOf(top, bottom)))
             .border(.75.dp, Color.White.copy(alpha = if (dark) .10f else .55f), shape)
-            .clickable(source, null, role = Role.Button, onClick = onClick)
+            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label; if (active != null) selected = active },
             contentAlignment = Alignment.Center, content = content)
     }
@@ -2325,7 +2580,11 @@ private fun FreedomVerse(index: Int, motion: Boolean, alignStart: Boolean) {
 
 @Composable
 private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifier, onBlank: () -> Unit = {}, onArtwork: () -> Unit = {}) {
-    val position by vm.position.collectAsStateWithLifecycle()
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val position = castState.activeState?.takeIf {
+        castState.remoteTrackId == state.current?.id
+    }?.positionMs ?: localPosition
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     Box(modifier, contentAlignment = Alignment.Center) {
         when {
@@ -2346,7 +2605,7 @@ private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifie
 }
 
 @Composable
-private fun ErrorMessage(message: String, retry: () -> Unit) {
+internal fun ErrorMessage(message: String, retry: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) { Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }; TextButton(retry) { Text(stringResource(R.string.retry)) } }
 }
 @Composable
@@ -2355,3 +2614,6 @@ private fun NameDialog(title: String, initial: String, dismiss: () -> Unit, save
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { OutlinedTextField(name, { name = it.take(100) }, label = { Text(stringResource(R.string.playlist_name)) }, singleLine = true) },
         confirmButton = { TextButton({ save(name.trim()) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save)) } }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } })
 }
+
+internal fun showBookMiniPlayer(state: MusicState, bookPlaying: Boolean): Boolean =
+    (state.bookBarActive || state.current == null) && (bookPlaying || (!state.playing && !state.buffering))

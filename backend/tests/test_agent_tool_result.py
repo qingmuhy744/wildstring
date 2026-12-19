@@ -21,4 +21,5 @@ def test_search_page_keeps_a_prefix_when_the_payload_is_too_long():
 
 def test_small_tool_result_is_unchanged():
     result = {"items": [{"id": "one", "title": "浅唱"}], "total": 1}
-    assert fit_tool_result(result) is result
+    original = encoded(result)
+    assert encoded(fit_tool_result(result)) == original

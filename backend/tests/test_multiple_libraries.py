@@ -1029,3 +1029,44 @@ def test_duplicate_favorites_playlists_across_libraries_are_deduplicated(catalog
     favorites = [item for item in items if item["kind"] == "favorites"]
     assert len(favorites) == 1
     assert favorites[0]["track_count"] == 2
+
+
+def test_browse_scope_and_session_refresh_after_external_writes(settings, catalog):
+    client, first, second, tracks, _ = catalog
+    other, user_id = listener(client, [first["id"], second["id"]])
+    first_track = next(t for t in tracks if t["library_id"] == first["id"])
+    second_track = next(t for t in tracks if t["library_id"] == second["id"])
+    database = Database(settings.data_dir)
+    try:
+        assert other.get("/api/v1/tracks").json()["total"] == 2
+        with database.connect(write=True) as db:
+            db.execute("UPDATE tracks SET status='unreadable' WHERE id=?", (second_track["id"],))
+            db.execute(
+                "INSERT INTO user_track_state(user_id,track_id,loved) VALUES (?,?,1)",
+                (user_id, first_track["id"]),
+            )
+        visible = other.get("/api/v1/tracks").json()
+        assert visible["total"] == 1 and visible["items"][0]["loved"]
+        assert not client.get("/api/v1/tracks").json()["items"][0]["loved"]
+        show_all = {"kind": "tracks", "include_unavailable": "true"}
+        assert other.get("/api/v1/browse-index", params=show_all).json()["total"] == 2
+        assert (
+            other.get(
+                "/api/v1/tracks", params={"library_id": second["id"], "include_unavailable": "true"}
+            ).json()["items"][0]["id"]
+            == second_track["id"]
+        )
+
+        with database.connect(write=True) as db:
+            db.execute(
+                "DELETE FROM user_library_access WHERE user_id=? AND library_id=?",
+                (user_id, second["id"]),
+            )
+        assert other.get("/api/v1/browse-index", params=show_all).json()["total"] == 1
+        assert other.get(f"/api/v1/tracks/{second_track['id']}/stream").status_code == 404
+
+        with database.connect(write=True) as db:
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        assert other.get("/api/v1/tracks").status_code == 401
+    finally:
+        other.close()

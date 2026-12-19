@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentConnection, BookCurationJob } from './agent-api';
+import type { OpenDrafts, AgentConnection, BookCurationJob } from './agent-api';
 import { api, errorCodeMessage } from './api';
+import { openModalDialog } from './modal-dialog';
 import { connectionLabel } from './model-connection';
 import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
@@ -160,7 +161,7 @@ export function BookCurationBatchStatus({
 }: {
   batch: ReturnType<typeof useBookCurationBatch>;
   scan?: boolean;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
 }) {
   const { t } = useTranslation();
   const { running, job, error } = batch;
@@ -180,9 +181,20 @@ export function BookCurationBatchStatus({
       <p role="status" className="tnum">
         {t('bookCurationBatch.drafts', { count: job.draft_ids.length })}
       </p>
+      {job.summary && <p>{job.summary}</p>}
       {onOpenDrafts && (
-        <button type="button" onClick={onOpenDrafts}>
-          {t('bookCurationBatch.openDrafts')}
+        <button
+          type="button"
+          onClick={() =>
+            onOpenDrafts({
+              draftIds: job.draft_ids,
+              title: t(scan || job.mode === 'scan' ? 'review.scan' : 'review.batch'),
+              summary: job.summary,
+              traceId: job.trace_id ?? undefined,
+            })
+          }
+        >
+          {t('bookCurationBatch.openDrafts', { count: job.draft_ids.length })}
         </button>
       )}
     </div>
@@ -200,7 +212,7 @@ export function BookCurationBatchDialog({
   connections: AgentConnection[];
   batch: ReturnType<typeof useBookCurationBatch>;
   onClose: () => void;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -217,9 +229,7 @@ export function BookCurationBatchDialog({
     mixed || !libraryId || books.length > 50 || !connectionId || parsedMaxCalls === null;
   const completed = batch.job?.status === 'completed';
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   function submit(event: FormEvent) {
     event.preventDefault();

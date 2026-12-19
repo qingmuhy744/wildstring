@@ -1,10 +1,34 @@
-import { section, test } from './helpers';
+import { captureExperience, captureThemes, expectInstantFormFocus, section, test } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login, audio } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 const localSources = ['personal', 'community', 'discovery', 'revisit'];
 
 async function fixture(page: Page, waitForAI?: () => Promise<void>) {
+  const connection = (id: string, scope: string, shared: boolean) => ({
+    id,
+    name: id === 'mine' ? '我的连接' : '全站共享',
+    scope,
+    shared,
+    model: 'synthetic-model',
+    enabled: true,
+    daily_call_budget: 20,
+    daily_calls_used: 4,
+    daily_calls_remaining: 16,
+    my_usage: { calls: 2 },
+    read_only: id !== 'mine',
+    can_manage: id === 'mine',
+  });
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [connection('mine', 'personal', false), connection('shared', 'instance', true)],
+        total: 2,
+        limit: 100,
+        offset: 0,
+      },
+    }),
+  );
   await login(page);
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
   let preferences: any = {
@@ -44,30 +68,6 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
     external: 0,
     rank: [] as string[],
   };
-  const connection = (id: string, scope: string, shared: boolean) => ({
-    id,
-    name: id === 'mine' ? '我的连接' : '全站共享',
-    scope,
-    shared,
-    model: 'synthetic-model',
-    enabled: true,
-    daily_call_budget: 20,
-    daily_calls_used: 4,
-    daily_calls_remaining: 16,
-    my_usage: { calls: 2 },
-    read_only: id !== 'mine',
-    can_manage: id === 'mine',
-  });
-  await page.route('**/api/v1/agent/connections?*', (route) =>
-    route.fulfill({
-      json: {
-        items: [connection('mine', 'personal', false), connection('shared', 'instance', true)],
-        total: 2,
-        limit: 100,
-        offset: 0,
-      },
-    }),
-  );
   await page.route('**/api/v1/recommendations/preferences', (route) => {
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON();
@@ -128,7 +128,9 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
     path: `../../artifacts/recommendations-daily-${info.project.name}-light.png`,
     fullPage: true,
   });
+  await captureExperience(page, 'discover');
   await panel.locator('.ai-discover > summary').click();
+  await captureExperience(page, 'discover-open');
   const selector = panel.getByLabel('这次找歌使用的连接', { exact: true });
   await expect(selector).toHaveValue('local');
   await expect(selector.locator('option')).toHaveCount(3);
@@ -137,6 +139,15 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   await panel.getByText('推荐偏好', { exact: true }).click();
   await expect(panel.getByLabel('找歌与推荐模型连接', { exact: true })).toHaveValue('shared');
   await panel.getByLabel('我常听', { exact: true }).uncheck();
+  const online = panel.getByRole('group', { name: '本库推荐的可选联网来源' });
+  const apple = online.getByLabel('Apple Music 地区榜单');
+  const similar = online.getByLabel('ListenBrainz 相似艺人');
+  await expect(apple).not.toBeChecked();
+  await expect(similar).not.toBeChecked();
+  await apple.check();
+  await similar.check();
+  await online.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-providers');
   await panel.getByLabel('Last.fm 公共标签', { exact: true }).check();
   await panel
     .getByLabel('Last.fm 推荐标签', { exact: true })
@@ -146,6 +157,12 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   );
   await panel.getByLabel('每日首数', { exact: true }).fill('12');
   await panel.getByLabel('启用库外收歌建议', { exact: true }).check();
+  const outside = panel.getByRole('group', { name: '库外推荐，留给自己慢慢收' });
+  await expect(outside.getByLabel('Apple Music 地区榜单')).not.toBeChecked();
+  await expect(outside.getByLabel('ListenBrainz 相似艺人')).toHaveCount(0);
+  await outside.getByLabel('Apple Music 地区榜单').check();
+  await outside.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-external-sources');
   await panel.getByLabel('收歌建议更新频率', { exact: true }).selectOption('14');
   await panel.getByRole('button', { name: '保存推荐偏好', exact: true }).click();
   await expect(panel.getByRole('status').first()).toContainText('偏好已保存');
@@ -161,6 +178,10 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
     external_use_ai: false,
   });
   expect(getPreferences().sources).not.toContain('personal');
+  expect(getPreferences().sources).toEqual(
+    expect.arrayContaining(['apple_music_charts', 'listenbrainz_artists']),
+  );
+  expect(getPreferences().external_sources).toContain('apple_music_charts');
   const refresh = panel.getByRole('button', { name: '换一批', exact: true });
   await refresh.click();
   await expect.poll(() => calls.daily.length).toBe(1);
@@ -186,10 +207,187 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   const preview = panel.getByLabel('歌单候选预览');
   await preview.getByText('部分来源不可用，查看推荐依据', { exact: true }).click();
   await expect(preview).toContainText('模型额度不足');
+  await preview.getByRole('button', { name: '修改需求' }).click();
   await selector.selectOption('local');
   await expect(panel.getByLabel('找歌与推荐模型连接', { exact: true })).toHaveValue('local');
   await expect(panel.getByLabel('使用已选模型整理收歌建议')).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('长歌单预览压缩行高，调序和移除后试听与保存使用相同顺序', async ({ page }, info) => {
+  const { tracks, daily } = await fixture(page);
+  const items = Array.from({ length: 30 }, (_, i) => ({
+    track:
+      i < 2
+        ? tracks[i]
+        : {
+            ...tracks[i % 2],
+            id: 'draft-' + i,
+            title: i === 2 ? '长歌名与现场版特别收录曲目'.repeat(9) : '第' + (i + 1) + '首试音曲',
+            duration_ms: (178 + i) * 1000,
+          },
+    reason:
+      i === 2
+        ? '很长的推荐依据'.repeat(20)
+        : i % 2
+          ? '来自曲库用户近30天的实际收听热度'
+          : '探索曲库中尚未听过的歌曲',
+    source_ids: [i % 2 ? 'community' : 'discovery'],
+  }));
+  await page.route('**/api/v1/ai/discover', (route) =>
+    route.fulfill({
+      json: {
+        ...daily,
+        title: '周末出发',
+        mode: 'ai',
+        items,
+        degraded: true,
+        warnings: [{ source: 'ai', code: 'daily_budget_exceeded' }],
+      },
+    }),
+  );
+  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  await panel.locator('.ai-discover > summary').click();
+  const prompt = panel.getByLabel('找歌或生成歌单', { exact: true });
+  await prompt.fill('选一些适合周末出行的歌，优先选我曲库里的。');
+  await panel.getByRole('button', { name: '生成候选', exact: true }).click();
+  const preview = panel.getByRole('region', { name: '歌单候选预览' });
+  const rows = preview.locator('.discovery-track');
+  await expect(rows).toHaveCount(30);
+  await expect(prompt).toBeHidden();
+  await expect(preview.getByRole('status')).toContainText('30 首');
+  const save = preview.getByRole('button', { name: '确认保存歌单' });
+  const name = preview.getByLabel('候选歌单名称');
+  await expect(save).toBeInViewport();
+  await expect(name).toHaveValue('周末出发');
+  await captureExperience(page, 'candidate-list', [1728, 900]);
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: width === 900 ? 720 : 900 });
+    await expect(save).toBeInViewport();
+    expect(
+      await rows.evaluateAll((nodes) =>
+        nodes.every((n) => n.clientHeight <= 76 && n.scrollWidth <= n.clientWidth + 1),
+      ),
+    ).toBe(true);
+    expect(await preview.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBe(true);
+    await expect(rows.nth(3)).toBeInViewport({ ratio: 1 });
+    const bounds = await rows.evaluateAll((nodes) => {
+      const list = nodes[0].parentElement!.getBoundingClientRect();
+      return nodes
+        .map((node) => node.getBoundingClientRect().bottom)
+        .some((bottom) => Math.abs(list.bottom - bottom) < 1);
+    });
+    expect(bounds).toBe(true);
+    await expect(rows.last()).not.toBeInViewport();
+  }
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(save).toBeInViewport();
+  await expect(rows.last().getByRole('button', { name: /候选下移/ })).toBeDisabled();
+  await rows
+    .last()
+    .getByRole('button', { name: /更多操作/ })
+    .click();
+  await page.getByRole('menuitem', { name: '从候选中移除' }).click();
+  await expect(rows).toHaveCount(29);
+  await expect(preview.getByRole('status')).toContainText('29 首');
+  await rows.first().scrollIntoViewIfNeeded();
+  await expect(rows.first().getByRole('button', { name: /候选上移/ })).toBeDisabled();
+  await rows
+    .first()
+    .getByRole('button', { name: /候选下移/ })
+    .press('Enter');
+  await expect(rows.first().locator('strong')).toHaveText(tracks[1].title);
+  await name.fill('');
+  await expect(save).toBeDisabled();
+  await name.fill('周末路上听');
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await expect(name).toHaveValue('周末路上听');
+  await expect(rows).toHaveCount(29);
+  await expect(rows.first().locator('strong')).toHaveText(tracks[1].title);
+  await preview.getByRole('button', { name: '修改需求' }).click();
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveValue('选一些适合周末出行的歌，优先选我曲库里的。');
+  await preview.getByRole('button', { name: '收起输入' }).click();
+  await expect(name).toHaveValue('周末路上听');
+  await preview.getByRole('button', { name: '试听候选' }).click();
+  await expect.poll(async () => (await audio(page)).source).toContain(tracks[1].id);
+  await expect(rows.first().getByRole('button', { name: /^播放 / })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await rows.first().hover();
+  await captureThemes(page, preview, info, 'candidate-playing');
+  let saved: string[] = [];
+  let creates = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/api/v1/playlists')) creates++;
+  });
+  await page.route('**/api/v1/playlists', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ json: { id: 'preview-test', version: 1, name: '周末路上听' } })
+      : route.continue(),
+  );
+  await page.route('**/api/v1/playlists/preview-test/tracks', (route) => {
+    saved = route.request().postDataJSON().track_ids;
+    return route.fulfill({ json: { id: 'preview-test', version: 2, name: '周末路上听' } });
+  });
+  await page.route('**/api/v1/playlists/preview-test/tracks', (route) => route.abort(), {
+    times: 1,
+  });
+  await save.click();
+  await expect(preview.getByRole('alert')).toContainText('歌单已建立');
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await preview.getByRole('button', { name: '重试保存' }).click();
+  await expect(preview).toHaveCount(0);
+  expect(creates).toBe(1);
+  expect(saved).toEqual([tracks[1].id, tracks[0].id, ...items.slice(2, -1).map((i) => i.track.id)]);
+});
+
+test('找歌无匹配、连接权限不足和移除末曲都能继续修改原需求', async ({ page }, info) => {
+  const { daily } = await fixture(page);
+  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  await panel.locator('.ai-discover > summary').click();
+  const prompt = panel.getByLabel('找歌或生成歌单', { exact: true });
+  const submit = panel.getByRole('button', { name: '生成候选' });
+  const preview = panel.getByLabel('歌单候选预览');
+  const url = '**/api/v1/ai/discover';
+  await prompt.fill('周末的歌');
+  await page.route(
+    url,
+    (route) => route.fulfill({ status: 403, json: { detail: 'permission_required' } }),
+    { times: 1 },
+  );
+  await submit.click();
+  await expect(panel.getByRole('alert')).toContainText('没有操作权限');
+  await expect(prompt).toHaveValue('周末的歌');
+  await expect(submit).toBeEnabled();
+  await page.route(
+    url,
+    (route) =>
+      route.fulfill({
+        json: { title: '周末', mode: 'local', items: [], warning: 'no_local_matches' },
+      }),
+    { times: 1 },
+  );
+  await submit.click();
+  await expect(preview).toContainText('没有匹配的本地曲目');
+  await expect(preview.getByRole('button', { name: '确认保存歌单' })).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await captureThemes(page, preview, info, 'candidate-empty');
+  await page.route(
+    url,
+    (route) =>
+      route.fulfill({ json: { title: '周末', mode: 'local', items: daily.items.slice(0, 1) } }),
+    { times: 1 },
+  );
+  await submit.click();
+  await preview.getByRole('button', { name: /更多操作/ }).click();
+  await page.getByRole('menuitem', { name: '从候选中移除' }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(prompt).toHaveValue('周末的歌');
+  await expect(submit).toBeEnabled();
 });
 
 test('个人与大家排行按真实范围请求，跨页队列完整且不展示账号', async ({ page }) => {
@@ -234,7 +432,11 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
   await panel.getByLabel('排行时间范围').selectOption('7d');
   await panel.getByLabel('排行指标').selectOption('listened_ms');
   await expect.poll(() => calls.rank.at(-1)).toContain('metric=listened_ms');
-  await expect(panel).toContainText('不展示个人记录');
+  await expect(panel).not.toContainText('不展示个人记录');
+  await expect(
+    panel.getByRole('button', { name: '大家常听', exact: true }),
+  ).toHaveAccessibleDescription(/不展示个人记录/);
+  await captureExperience(page, 'rankings');
   await expect(panel).not.toContainText('qingmuhy');
   await panel.getByRole('button', { name: '播放排行', exact: true }).click();
   await expect
@@ -248,6 +450,21 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
   await panel.getByRole('button', { name: '查看更多排行 · 20 / 23', exact: true }).click();
   await expect(panel.locator('.ranking-track')).toHaveCount(23);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('库外推荐未开启时保留设置入口', async ({ page }, info) => {
+  await fixture(page);
+  await page.getByRole('button', { name: '库外推荐', exact: true }).click();
+  await expect(page.getByRole('button', { name: '设置收歌建议' })).toBeVisible();
+  await captureExperience(page, 'external-off');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const preferences = page.locator('#recommendation-preferences');
+  await expectInstantFormFocus(
+    page.getByRole('button', { name: '设置收歌建议' }),
+    preferences,
+    preferences.locator('summary'),
+  );
+  await captureThemes(page, preferences, info, 'preferences', { viewport: true });
 });
 
 test('库外收歌建议只给线索，想收跨批保留，失败回滚与库内播放区分', async ({ page }, info) => {
@@ -315,7 +532,16 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
     batch = {
       ...batch,
       id: 'external-2',
-      items: [{ ...outside, external_id: 'lastfm:another', name: '下一盒磁带的声音' }],
+      items: [
+        {
+          ...outside,
+          external_id: 'apple_music:another',
+          name: '下一盒磁带的声音',
+          source_url: 'https://music.apple.com/tw/album/synthetic/1?i=2',
+          reason: 'Apple Music 台湾榜；尚未与本库精确匹配',
+          evidence: [{ source: 'apple_music_charts', summary: 'Apple Music 台湾榜' }],
+        },
+      ],
     };
     return route.fulfill({ json: { ...batch, wanted_items: wanted } });
   });
@@ -337,6 +563,7 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   await page.getByRole('button', { name: '库外推荐', exact: true }).click();
   const panel = page.getByRole('region', { name: '库外推荐', exact: true });
   await expect(panel.locator('.external-suggestion')).toHaveCount(1);
+  await captureExperience(page, 'external');
   const card = panel
     .locator('.external-suggestion')
     .filter({ has: page.getByRole('heading', { name: outside.name, exact: true }) });
@@ -387,8 +614,25 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   const other = panel
     .locator('.external-suggestion')
     .filter({ has: page.getByRole('heading', { name: '下一盒磁带的声音', exact: true }) });
+  await expect(other.getByRole('link', { name: '在 Apple Music 查看 ↗' })).toHaveAttribute(
+    'href',
+    'https://music.apple.com/tw/album/synthetic/1?i=2',
+  );
+  await expect(other.getByRole('link', { name: /Last.fm/ })).toHaveCount(0);
+  if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {
+    const initial = page.viewportSize()!;
+    for (const width of [1360, 900]) {
+      await page.setViewportSize({ width, height: width === 900 ? 720 : 900 });
+      await other.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await captureExperience(page, 'recommendation-apple-card', [width]);
+    }
+    await page.setViewportSize(initial);
+  }
   await other.getByRole('button', { name: '不再推荐', exact: true }).click();
-  await expect(panel.getByRole('alert')).toContainText('trace-external-feedback');
+  await expect(
+    panel.getByRole('alert').getByRole('button', { name: '复制诊断编号' }),
+  ).toBeVisible();
+  await expect(panel.getByRole('alert')).not.toContainText('trace-external-feedback');
   await expect(other).toBeVisible();
   await expect(panel.getByRole('button', { name: '我想收 · 3', exact: true })).toBeVisible();
   await panel.getByText('推荐来自哪里', { exact: true }).click();
@@ -536,6 +780,8 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
     },
   });
   expect(model.ok()).toBe(true);
+  // The API setup happened outside the tab. Refresh the account snapshot on focus.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const preferences = await (await page.request.get('/api/v1/recommendations/preferences')).json();
   expect(
     (
@@ -582,6 +828,27 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   await expect(panel.getByLabel('找歌与推荐模型连接')).toHaveValue('local');
 });
 
+test('每日推荐点播后台记录接受反馈，成功不留回执，失败仍提示', async ({ page }, info) => {
+  const { tracks } = await fixture(page);
+  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  let count = 0;
+  await page.route('**/api/v1/recommendations/feedback', (route) =>
+    route.fulfill(++count === 1 ? { status: 204 } : { status: 503, json: {} }),
+  );
+  const accepted = page.waitForResponse('**/api/v1/recommendations/feedback');
+  await panel.getByRole('button', { name: '播放 ' + tracks[0].title, exact: true }).click();
+  expect((await accepted).request().postDataJSON()).toMatchObject({
+    action: 'accept',
+    track_id: tracks[0].id,
+  });
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await expect(panel.locator(':scope > [role="status"]')).toHaveCount(0);
+  await captureThemes(page, panel, info, 'recommendation-play', { viewport: true });
+  await panel.getByRole('button', { name: '播放 ' + tracks[1].title, exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('偏好未保存');
+  await expect(panel.locator('.daily-track')).toHaveCount(2);
+});
+
 test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并保存自选歌单', async ({ page }, info) => {
   const { tracks } = await fixture(page);
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
@@ -599,7 +866,8 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
     .filter({ has: page.getByRole('button', { name: `播放 ${tracks[0].title}`, exact: true }) });
   if (info.project.name === 'desktop') await first.click({ button: 'right' });
   else await first.getByRole('button', { name: /更多操作/ }).click();
-  await page.getByRole('menuitem', { name: '查看歌词', exact: true }).click();
+  const firstMenu = page.getByRole('menu', { name: tracks[0].title + '的操作', exact: true });
+  await firstMenu.getByRole('menuitem', { name: '查看歌词', exact: true }).click();
   const lyrics = page.getByRole('dialog', { name: `歌词 · ${tracks[0].title}` });
   await expect(lyrics).toContainText('第一行');
   await page.getByRole('button', { name: '关闭歌词预览' }).click();
@@ -609,16 +877,27 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
 
   await panel
     .locator('.daily-track')
-    .last()
+    .filter({ has: page.getByRole('button', { name: '播放 ' + tracks[1].title, exact: true }) })
     .getByRole('button', { name: /更多操作/ })
     .click();
-  await page.getByRole('menuitem', { name: '下一首播放', exact: true }).click();
+  const secondMenu = page.getByRole('menu', { name: tracks[1].title + '的操作', exact: true });
+  await secondMenu.getByRole('menuitem', { name: '下一首播放', exact: true }).click();
+  await expect(firstMenu).toBeHidden();
   await expect
     .poll(async () => (await savedQueue())?.tracks.map((track: any) => track.id))
     .toEqual([tracks[0].id, tracks[1].id, tracks[1].id]);
   await panel.getByRole('button', { name: '挑选歌曲', exact: true }).click();
-  await panel.getByRole('checkbox', { name: `选择 ${tracks[1].title}`, exact: true }).check();
-  await panel.getByRole('checkbox', { name: `选择 ${tracks[0].title}`, exact: true }).check();
+  const selectionName = '选择 ' + tracks[1].title;
+  const toggle = panel.getByRole('button', { name: selectionName, exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByRole('checkbox', { name: selectionName, exact: true })).toBeChecked();
+  await expect(panel.getByRole('group', { name: '挑选推荐歌曲' })).toContainText('已选 1 首');
+  expect((await audio(page)).source).toBe(before.source);
+  expect((await audio(page)).paused).toBe(true);
+  await captureThemes(page, panel, info, 'daily-select', { viewport: true });
+  await panel.getByRole('checkbox', { name: '选择 ' + tracks[0].title, exact: true }).check();
   await panel
     .getByRole('group', { name: '挑选推荐歌曲' })
     .getByRole('button', { name: '加入播放队列', exact: true })
@@ -652,6 +931,9 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
     path: `../../artifacts/daily-actions-${info.project.name}.png`,
     fullPage: true,
   });
+  await panel.getByRole('button', { name: '播放 ' + tracks[1].title, exact: true }).press('Enter');
+  await expect.poll(async () => (await audio(page)).source).not.toBe(before.source);
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
 });
 
 test('每日推荐加入已有歌单失败保留所选，可重试且不重复创建歌单', async ({ page }) => {
@@ -699,4 +981,129 @@ test('每日推荐加入已有歌单失败保留所选，可重试且不重复�
   await expect(dialog).not.toBeVisible();
   expect(creates).toBe(1);
   expect(writes).toBe(2);
+});
+
+test('找歌首次拼音选词不重写面板，支持续输、插入、清空和切页恢复', async ({ page }) => {
+  const { calls } = await fixture(page);
+  const panel = page.locator('.ai-discover');
+  await panel.locator('summary').click();
+  const input = panel.getByLabel('找歌或生成歌单', { exact: true });
+  await input.click();
+  const changes = await input.evaluateHandle((el) => {
+    const writes: string[] = [];
+    const observer = new MutationObserver((entries) => {
+      for (const entry of entries) writes.push(entry.attributeName ?? entry.type);
+    });
+    observer.observe(el.closest('details')!, { attributeFilter: ['open'] });
+    observer.observe(el, { childList: true });
+    return writes;
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const compose = async (pinyin: string, text: string) => {
+    await cdp.send('Input.imeSetComposition', {
+      text: pinyin,
+      selectionStart: pinyin.length,
+      selectionEnd: pinyin.length,
+    });
+    await cdp.send('Input.insertText', { text });
+  };
+  await compose('xusong', '许嵩');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveJSProperty('selectionStart', 2);
+  await compose('dege', '的歌');
+  await input.press('ArrowLeft');
+  await compose('xin', '新');
+  await expect(input).toHaveValue('许嵩的新歌');
+  await expect(input).toHaveJSProperty('selectionStart', 4);
+  expect(await changes.jsonValue()).toEqual([]);
+  await changes.dispose();
+  await input.fill('');
+  await expect(input).toBeFocused();
+  await expect(panel.getByRole('button', { name: '生成候选' })).toBeDisabled();
+  await compose('xusong', '许嵩');
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await expect(input).toHaveValue('许嵩');
+  expect(calls.discover).toHaveLength(0);
+});
+
+test('找歌仅在 Last.fm 返回 33 时说明应用密钥的 Pro 限制', async ({ page }) => {
+  const { daily } = await fixture(page);
+  const sources = ['lastfm_similar', 'lastfm_charts'];
+  let code = 'lastfm_error_33';
+  await page.route('**/api/v1/ai/discover', (route) =>
+    route.fulfill({
+      json: {
+        ...daily,
+        title: '本地结果',
+        mode: 'local',
+        degraded: true,
+        source_status: [
+          ...daily.source_status,
+          ...sources.map((id) => ({ id, status: 'unavailable', error_code: code, matched: 0 })),
+        ],
+        warnings: sources.map((source) => ({ source, code })),
+      },
+    }),
+  );
+  const panel = page.locator('.ai-discover');
+  await panel.locator('summary').click();
+  await panel.locator('textarea').fill('许嵩');
+  const generate = panel.getByRole('button', { name: '生成候选', exact: true });
+  await generate.click();
+  const provenance = panel.locator('.recommendation-provenance');
+  await provenance.locator('summary').click();
+  await expect(provenance.getByText(/API Key.*Pro/)).toHaveCount(1);
+  await expect(provenance).not.toContainText('本次来源查询未完成');
+  await expect(panel.getByRole('button', { name: '试听候选' })).toBeEnabled();
+  code = 'provider_request_timeout';
+  await panel.getByRole('button', { name: '修改需求' }).click();
+  await generate.click();
+  await expect(provenance).toContainText('本次来源查询未完成');
+  await expect(provenance).not.toContainText('Pro');
+});
+
+test('相似艺人未获授权或未找到唯一艺人时说明下一步，保留本库试听', async ({ page }) => {
+  const { daily } = await fixture(page);
+  const warnings = [
+    { source: 'apple_music_charts', code: 'provider_disabled' },
+    { source: 'listenbrainz_artists', code: 'musicbrainz_disabled' },
+    { source: 'listenbrainz_artists', code: 'musicbrainz_no_match' },
+    { source: 'listenbrainz_artists', code: 'listenbrainz_empty_seed' },
+    { source: 'apple_music_charts', code: 'source_call_budget_exhausted' },
+  ];
+  await page.route('**/api/v1/ai/discover', (route) =>
+    route.fulfill({
+      json: {
+        ...daily,
+        title: '本地结果',
+        mode: 'local',
+        degraded: true,
+        source_status: [
+          ...daily.source_status,
+          { id: 'apple_music_charts', status: 'unavailable', matched: 0 },
+          { id: 'listenbrainz_artists', status: 'unavailable', matched: 0 },
+        ],
+        warnings,
+      },
+    }),
+  );
+  const panel = page.locator('.ai-discover');
+  await panel.locator('summary').click();
+  await panel.locator('textarea').fill('找歌');
+  await panel.getByRole('button', { name: '生成候选', exact: true }).click();
+  const provenance = panel.locator('.recommendation-provenance');
+  await provenance.locator('summary').click();
+  for (const reason of [
+    '启用联网资料',
+    '启用 MusicBrainz',
+    '未能确认唯一艺人',
+    '先收听或收藏',
+    '联网次数或时间已用完',
+  ])
+    await expect(provenance).toContainText(reason);
+  await expect(provenance).not.toContainText('Pro');
+  await expect(panel.getByRole('button', { name: '试听候选' })).toBeEnabled();
+  await provenance.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-source-failures');
 });

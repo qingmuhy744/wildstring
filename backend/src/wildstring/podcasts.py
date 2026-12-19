@@ -6,7 +6,6 @@ import ipaddress
 import json
 import logging
 import os
-import queue
 import re
 import shutil
 import socket
@@ -18,15 +17,15 @@ from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event, RLock, Thread, get_ident
+from threading import Condition, Event, RLock, Thread, get_ident
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -41,6 +40,13 @@ from wildstring.podcast_access import (
     require_episode,
     require_programme,
 )
+from wildstring.podcast_catalog import (
+    EpisodeAction,
+    EpisodePageQuery,
+    EpisodeSelection,
+    episode_page,
+    select_episodes,
+)
 from wildstring.podcast_catalog_policy import PodcastCatalogPolicy
 from wildstring.podcast_download_settings import (
     DownloadSettingsUpdate,
@@ -49,7 +55,13 @@ from wildstring.podcast_download_settings import (
 )
 from wildstring.podcast_follows import FollowUpdate, follow, followed_ids
 from wildstring.podcast_identity import feed_keys, normalize_feed_url
-from wildstring.podcast_progress import ProgressState, ProgressWrite, get_progress, save_progress
+from wildstring.podcast_progress import (
+    ProgressState,
+    ProgressWrite,
+    get_progress,
+    mark_episodes,
+    save_progress,
+)
 from wildstring.podcast_publishers import (
     PodcastPublishers,
     PublisherAssignment,
@@ -502,6 +514,16 @@ class PodcastEpisodeResponse(BaseModel):
     loved: bool = False
 
 
+class EpisodeDetailResponse(PodcastEpisodeResponse):
+    podcast_title: str
+    author: str
+    cover_url: str
+
+
+class EpisodeSnippet(PodcastEpisodeResponse):
+    description_truncated: bool
+
+
 class EpisodeFavoriteUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     loved: bool | None = None
@@ -559,6 +581,15 @@ class PodcastSummaryResponse(BaseModel):
 class PodcastDetailResponse(BaseModel):
     podcast: PodcastSummaryResponse
     episodes: list[PodcastEpisodeResponse]
+
+
+class EpisodePageResponse(BaseModel):
+    podcast: PodcastSummaryResponse
+    episodes: list[EpisodeSnippet]
+    resume_episode: EpisodeSnippet | None
+    saved_episodes: int
+    total: int
+    next_cursor: str | None
 
 
 class PublisherDetailResponse(BaseModel):
@@ -805,48 +836,35 @@ def _parse_atom_feed(root: ET.Element, feed_url: str) -> dict[str, Any]:
 
 
 class _EpisodeLaneQueue:
-    """Thread-safe priority queue (priority=0 for interactive saves/playback, 1 for background)."""
+    """Interactive saves precede background work. Each group stays FIFO."""
 
-    def __init__(self) -> None:
-        self._q: queue.PriorityQueue[tuple[int, int, str]] = queue.PriorityQueue()
-        self._seq = 0
-        self._lock = RLock()
-
-    def put(self, episode_id: str, *, priority: bool = False) -> None:
-        with self._lock:
-            self._seq += 1
-            seq = self._seq
-        self._q.put((0 if priority else 1, seq, episode_id))
-
-    def get(self, timeout: float = 1.0) -> str:
-        _, _, episode_id = self._q.get(timeout=timeout)
-        return episode_id
-
-    def task_done(self) -> None:
-        self._q.task_done()
-
-    def qsize(self) -> int:
-        return self._q.qsize()
-
-
-class _CombinedQueueView:
-    """Combined queue facade so callers checking _download_queue.qsize() see both lanes."""
-
-    def __init__(self, fast: _EpisodeLaneQueue, slow: _EpisodeLaneQueue) -> None:
-        self._fast = fast
-        self._slow = slow
+    def __init__(self, stopping: Event) -> None:
+        self._stopping = stopping
+        self._ready = Condition()
+        self._interactive: deque[str] = deque()
+        self._background: deque[str] = deque()
 
     def put(self, episode_id: str, *, priority: bool = False) -> None:
-        self._fast.put(episode_id, priority=priority)
+        with self._ready:
+            (self._interactive if priority else self._background).append(episode_id)
+            self._ready.notify()
 
-    def get(self, timeout: float = 1.0) -> str:
-        return self._fast.get(timeout=timeout)
+    def get(self) -> str | None:
+        with self._ready:
+            self._ready.wait_for(
+                lambda: self._stopping.is_set() or self._interactive or self._background
+            )
+            if self._stopping.is_set():
+                return None
+            return (self._interactive or self._background).popleft()
 
-    def task_done(self) -> None:
-        self._fast.task_done()
+    def wake_on_stop(self) -> None:
+        with self._ready:
+            self._ready.notify_all()
 
     def qsize(self) -> int:
-        return self._fast.qsize() + self._slow.qsize()
+        with self._ready:
+            return len(self._interactive) + len(self._background)
 
 
 class PodcastManager:
@@ -868,11 +886,8 @@ class PodcastManager:
         self.identity_backfill: Any | None = None
 
         # Download queue & workers (Fast Lane: 2 workers, Slow Lane: 1 dedicated worker)
-        self._fast_download_queue = _EpisodeLaneQueue()
-        self._slow_download_queue = _EpisodeLaneQueue()
-        self._download_queue = _CombinedQueueView(
-            self._fast_download_queue, self._slow_download_queue
-        )
+        self._fast_download_queue = _EpisodeLaneQueue(self.stopping)
+        self._slow_download_queue = _EpisodeLaneQueue(self.stopping)
         self._queued_episodes: dict[str, dict[str, Any]] = {}
         self._active_downloads: dict[str, dict[str, Any]] = {}
         self._recent_completed: deque[dict[str, Any]] = deque(maxlen=40)
@@ -1026,6 +1041,8 @@ class PodcastManager:
 
     def stop(self):
         self.stopping.set()
+        self._fast_download_queue.wake_on_stop()
+        self._slow_download_queue.wake_on_stop()
         if self.identity_backfill is not None and hasattr(self.identity_backfill, "shutdown"):
             self.identity_backfill.shutdown()
         if self.thread is not None:
@@ -1038,16 +1055,10 @@ class PodcastManager:
 
     def _download_worker_loop(self, slow_lane: bool = False):
         lane_queue = self._slow_download_queue if slow_lane else self._fast_download_queue
-        while not self.stopping.is_set():
-            try:
-                episode_id = lane_queue.get(timeout=1)
-            except queue.Empty:
-                continue
-
+        while (episode_id := lane_queue.get()) is not None:
             with self._queue_lock:
                 if episode_id in self._cancelled_downloads:
                     self._cancelled_downloads.discard(episode_id)
-                    lane_queue.task_done()
                     continue
                 info = self._queued_episodes.pop(episode_id, None)
 
@@ -1065,7 +1076,6 @@ class PodcastManager:
                 self._slow_download_queue.put(
                     episode_id, priority=bool(info and info.get("interactive_priority"))
                 )
-                lane_queue.task_done()
                 continue
 
             max_retries = int(info.get("max_retries", 3)) if info else 3
@@ -1112,13 +1122,7 @@ class PodcastManager:
                                         "error": f"第 {attempt}/{max_retries} 次重试等待中 ({backoff_sec}s): {last_error}",
                                     }
                                 )
-                        # 支持快速退出的平缓休眠
-                        for _ in range(int(backoff_sec * 10)):
-                            if self.stopping.is_set():
-                                break
-                            time.sleep(0.1)
-
-                        if self.stopping.is_set():
+                        if self.stopping.wait(backoff_sec):
                             break
 
                     with self._queue_lock:
@@ -1199,13 +1203,8 @@ class PodcastManager:
                             "failed_at": datetime.now(UTC).isoformat(),
                         }
             finally:
-                if slow_lane and is_slow and not self.stopping.is_set():
-                    # 慢速防限流平缓模式：单集之间平缓延时 4 秒，防止源站并发触发频率限制
-                    for _ in range(40):
-                        if self.stopping.is_set():
-                            break
-                        time.sleep(0.1)
-                lane_queue.task_done()
+                if slow_lane and is_slow:
+                    self.stopping.wait(4)
 
     def _scheduler_loop(self):
         self.stopping.wait(timeout=5)
@@ -1954,13 +1953,6 @@ class PodcastManager:
                     except OSError:
                         continue
 
-        def human_size(n: int) -> str:
-            for unit in ["B", "KB", "MB", "GB", "TB"]:
-                if n < 1024.0:
-                    return f"{n:.1f} {unit}"
-                n /= 1024.0
-            return f"{n:.1f} PB"
-
         return {
             "podcast_id": podcast_id,
             "podcast_title": podcast_title,
@@ -1969,7 +1961,7 @@ class PodcastManager:
             "total_episodes": ep_rows["total"] or 0,
             "downloaded_episodes": ep_rows["downloaded"] or 0,
             "disk_usage_bytes": total_bytes,
-            "disk_usage_human": human_size(total_bytes),
+            "disk_usage_human": format_bytes_human(total_bytes),
         }
 
     def clean_downloaded_files(self, podcast_id: str) -> dict[str, Any]:
@@ -2372,11 +2364,9 @@ class PodcastManager:
                 if visible is None or r["id"] in visible
             ]
 
-    def get_podcast_detail(self, podcast_id: str, user_id: str | None) -> dict[str, Any]:
-        saved = self.resources.saved_ids(user_id)
-        automatic = self.resources.automatic_ids(user_id)
-        playback = self.resources.playback_ids(user_id)
-        favorites = set(self.favorite_ids(user_id)) if user_id is not None else set()
+    def get_podcast_detail(
+        self, podcast_id: str, user_id: str | None, page: EpisodePageQuery | None = None
+    ) -> dict[str, Any]:
         policy = self.auto_downloads.settings(user_id, podcast_id)
         with self.database.connect() as conn:
             if user_id is not None:
@@ -2408,6 +2398,36 @@ class PodcastManager:
             if not p:
                 raise HTTPException(status_code=404, detail="podcast_not_found")
 
+            podcast = {
+                "id": p["id"],
+                "title": p["title"],
+                "author": p["author"],
+                "description": p["description"],
+                "feed_url": p["feed_url"],
+                "cover_url": p["cover_url"],
+                "auto_update": bool(p["auto_update"]),
+                "update_interval_minutes": p["update_interval_minutes"],
+                "download_policy": policy["download_policy"],
+                "retention_policy": policy["retention_policy"],
+                "slow_download": bool(p["slow_download"]),
+                "max_retries": int(p["max_retries"]),
+                "retry_backoff_base": int(p["retry_backoff_base"]),
+                "last_updated_at": p["last_updated_at"],
+                "created_at": p["created_at"],
+                "total_episodes": p["total_episodes"] or 0,
+                "unplayed_episodes": p["unplayed_episodes"] or 0,
+                "downloaded_episodes": p["downloaded_episodes"] or 0,
+                "storage_path": podcast_folder_name(p["id"]),
+                **publisher_fields(p),
+                "followed": podcast_id in followed_ids(self.database, user_id),
+            }
+            if page is not None:
+                return {"podcast": podcast, **episode_page(conn, podcast_id, user_id, page)}
+
+            saved = self.resources.saved_ids(user_id)
+            automatic = self.resources.automatic_ids(user_id)
+            playback = self.resources.playback_ids(user_id)
+            favorites = set(self.favorite_ids(user_id)) if user_id is not None else set()
             ep_rows = conn.execute(
                 """
                 SELECT
@@ -2454,29 +2474,7 @@ class PodcastManager:
             sorted_ep_rows = sorted(ep_rows, key=ep_sort_key, reverse=True)
 
             return {
-                "podcast": {
-                    "id": p["id"],
-                    "title": p["title"],
-                    "author": p["author"],
-                    "description": p["description"],
-                    "feed_url": p["feed_url"],
-                    "cover_url": p["cover_url"],
-                    "auto_update": bool(p["auto_update"]),
-                    "update_interval_minutes": p["update_interval_minutes"],
-                    "download_policy": policy["download_policy"],
-                    "retention_policy": policy["retention_policy"],
-                    "slow_download": bool(p["slow_download"]),
-                    "max_retries": int(p["max_retries"]),
-                    "retry_backoff_base": int(p["retry_backoff_base"]),
-                    "last_updated_at": p["last_updated_at"],
-                    "created_at": p["created_at"],
-                    "total_episodes": p["total_episodes"] or 0,
-                    "unplayed_episodes": p["unplayed_episodes"] or 0,
-                    "downloaded_episodes": p["downloaded_episodes"] or 0,
-                    "storage_path": podcast_folder_name(p["id"]),
-                    **publisher_fields(p),
-                    "followed": podcast_id in followed_ids(self.database, user_id),
-                },
+                "podcast": podcast,
                 "episodes": [
                     {
                         "id": ep["id"],
@@ -2551,6 +2549,7 @@ class PodcastManager:
             row = conn.execute(
                 """
                 SELECT
+                    p.title AS podcast_title, p.author, p.cover_url,
                     e.id, e.podcast_id, e.guid, e.title, e.description, e.audio_url,
                     e.duration_seconds, e.pub_date, e.episode_number, e.season_number, e.created_at,
                     COALESCE(e.local_path, '') AS local_path,
@@ -2558,7 +2557,7 @@ class PodcastManager:
                     pr.last_listened_at,
                     COALESCE(pr.position_seconds, 0) AS position_seconds,
                     COALESCE(pr.completed, 0) AS completed
-                FROM podcast_episodes e
+                FROM podcast_episodes e JOIN podcasts p ON p.id = e.podcast_id
                 LEFT JOIN podcast_progress pr ON pr.episode_id = e.id AND pr.user_id = ?
                 WHERE e.id = ?
                 """,
@@ -2577,6 +2576,9 @@ class PodcastManager:
             return {
                 "id": row["id"],
                 "podcast_id": row["podcast_id"],
+                "podcast_title": row["podcast_title"],
+                "author": row["author"],
+                "cover_url": row["cover_url"],
                 "guid": row["guid"],
                 "title": row["title"],
                 "description": row["description"],
@@ -2669,38 +2671,81 @@ class PodcastManager:
             podcast_id = require_episode(db, user_id, episode_id)
             if favorite:
                 admit(db, user_id, podcast_id)
-                db.execute(
-                    "INSERT OR IGNORE INTO podcast_episode_favorites(user_id, episode_id, created_at) VALUES (?, ?, ?)",
-                    (user_id, episode_id, datetime.now(UTC).isoformat()),
-                )
-                db.execute(
-                    "INSERT OR IGNORE INTO podcast_resource_state(episode_id) VALUES (?)",
-                    (episode_id,),
-                )
-                db.execute(
-                    "UPDATE podcast_resource_state SET zero_since=NULL WHERE episode_id=?",
-                    (episode_id,),
-                )
-            else:
-                db.execute(
-                    "DELETE FROM podcast_episode_favorites WHERE user_id=? AND episode_id=?",
-                    (user_id, episode_id),
-                )
-                stamp = time.time()
-                db.execute(
-                    """UPDATE podcast_resource_state SET zero_since=COALESCE(zero_since, ?)
-                    WHERE episode_id=?
-                      AND NOT EXISTS(SELECT 1 FROM podcast_resource_refs WHERE episode_id=?)
-                      AND NOT EXISTS(SELECT 1 FROM podcast_episode_favorites WHERE episode_id=?)""",
-                    (stamp, episode_id, episode_id, episode_id),
-                )
+            self._write_favorite(db, episode_id, user_id, favorite)
         return {"episode_id": episode_id, "favorite": favorite, "loved": favorite}
+
+    def _write_favorite(self, db, episode_id, user_id, favorite):
+        if favorite:
+            db.execute(
+                "INSERT OR IGNORE INTO podcast_episode_favorites(user_id, episode_id, created_at) VALUES (?, ?, ?)",
+                (user_id, episode_id, datetime.now(UTC).isoformat()),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO podcast_resource_state(episode_id) VALUES (?)",
+                (episode_id,),
+            )
+            db.execute(
+                "UPDATE podcast_resource_state SET zero_since=NULL WHERE episode_id=?",
+                (episode_id,),
+            )
+        else:
+            db.execute(
+                "DELETE FROM podcast_episode_favorites WHERE user_id=? AND episode_id=?",
+                (user_id, episode_id),
+            )
+            stamp = time.time()
+            db.execute(
+                """UPDATE podcast_resource_state SET zero_since=COALESCE(zero_since, ?)
+                WHERE episode_id=?
+                  AND NOT EXISTS(SELECT 1 FROM podcast_resource_refs WHERE episode_id=?)
+                  AND NOT EXISTS(SELECT 1 FROM podcast_episode_favorites WHERE episode_id=?)""",
+                (stamp, episode_id, episode_id, episode_id),
+            )
+
+    def apply_episode_action(self, podcast_id: str, user_id: str, request: EpisodeAction):
+        ids = list(dict.fromkeys(request.episode_ids))
+        action = request.action
+        downloads = []
+        progress = []
+        conflicts = {}
+        with self.database.connect(write=True) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_programme(db, user_id, podcast_id)
+            rows = db.execute(
+                """SELECT e.id,e.duration_seconds,e.local_path,e.download_status
+                   FROM json_each(?) item JOIN podcast_episodes e ON e.id=item.value
+                   WHERE e.podcast_id=? ORDER BY item.key""",
+                (json.dumps(ids), podcast_id),
+            ).fetchall()
+            if len(rows) != len(ids):
+                raise HTTPException(404, "episode_not_found")
+            if action not in ("unfavorite", "release"):
+                admit(db, user_id, podcast_id)
+            if action in ("complete", "uncomplete"):
+                progress, conflicts = mark_episodes(
+                    db, user_id, rows, request.versions, request.device_id, action == "complete"
+                )
+            elif action in ("favorite", "unfavorite"):
+                for key in ids:
+                    self._write_favorite(db, key, user_id, action == "favorite")
+            elif action == "release":
+                for key in ids:
+                    self.resources.release_manual(db, key, user_id)
+            elif action == "save":
+                downloads = [
+                    row["id"] for row in rows if not self.resources.retain(db, row, user_id)
+                ]
+        if progress:
+            self.auto_downloads.reconcile(user_id, podcast_id)
+        for key in downloads:
+            self.queue_download_episode(key)
+        return {"progress": progress, "conflicts": conflicts}
 
 
 def podcast_router(
-    manager: PodcastManager, auth: Auth, *, search: Any, identity_backfill: Any
+    manager: PodcastManager, auth: Auth, *, search: Any, identity_backfill: Any, events
 ) -> APIRouter:
-    from wildstring import podcast_opml
+    from wildstring import podcast_opml, podcast_people
 
     router = APIRouter(prefix="/api/v1/podcasts", tags=["podcasts"])
     publishers = PodcastPublishers(manager.database)
@@ -2710,6 +2755,7 @@ def podcast_router(
     identity_backfill.routes(router, auth)
     # The application lifespan schedules the automatic start-up run on this instance.
     manager.identity_backfill = identity_backfill
+    podcast_people.routes(router, auth, manager.database)
     podcast_opml.routes(
         router,
         auth,
@@ -3020,6 +3066,69 @@ def podcast_router(
     ):
         return save_resume_preference(manager.database, user["id"], payload)
 
+    @router.get("/{podcast_id}/episodes", response_model=EpisodePageResponse)
+    def get_episode_page(
+        podcast_id: str,
+        user: Annotated[dict, Depends(auth.require_session)],
+        page: Annotated[EpisodePageQuery, Query()],
+    ):
+        return manager.get_podcast_detail(podcast_id, user["id"], page)
+
+    @router.get("/{podcast_id}/episode-selection")
+    def get_episode_selection(
+        podcast_id: str,
+        user: Annotated[dict, Depends(auth.require_session)],
+        query: Annotated[EpisodeSelection, Query()],
+    ):
+        with manager.database.connect() as db:
+            require_programme(db, user["id"], podcast_id)
+            rows, *_ = select_episodes(db, podcast_id, user["id"], query)
+            return [
+                {
+                    "id": row["id"],
+                    "version": row["progress_version"],
+                    "saved": bool(row["resource_saved"]),
+                    "completed": bool(row["completed"]),
+                    "favorite": bool(row["favorite"]),
+                }
+                for row in rows
+            ]
+
+    @router.post("/{podcast_id}/episode-actions", dependencies=[Depends(auth.require_client)])
+    def episode_actions(
+        podcast_id: str,
+        body: EpisodeAction,
+        user: Annotated[dict, Depends(auth.require_session)],
+    ):
+        return manager.apply_episode_action(podcast_id, user["id"], body)
+
+    @router.get("/{podcast_id}/playback")
+    def get_playback_order(podcast_id: str, user: Annotated[dict, Depends(auth.require_session)]):
+        with manager.database.connect() as db:
+            require_programme(db, user["id"], podcast_id)
+            podcast = db.execute(
+                "SELECT id,title,author,cover_url FROM podcasts WHERE id=?", (podcast_id,)
+            ).fetchone()
+            episodes = db.execute(
+                """
+                SELECT e.id,e.title,e.duration_seconds,e.pub_date,e.episode_number,e.season_number,
+                       e.created_at,COALESCE(pr.position_seconds,0) AS position_seconds,
+                       COALESCE(pr.completed,0) AS completed,f.episode_id IS NOT NULL AS favorite
+                FROM podcast_episodes e
+                LEFT JOIN podcast_progress pr ON pr.episode_id=e.id AND pr.user_id=:user
+                LEFT JOIN podcast_episode_favorites f ON f.episode_id=e.id AND f.user_id=:user
+                WHERE e.podcast_id=:show
+                """,
+                {"user": user["id"], "show": podcast_id},
+            )
+            return {
+                "podcast": dict(podcast),
+                "episodes": [
+                    {**row, "favorite": bool(row["favorite"]), "completed": bool(row["completed"])}
+                    for row in episodes
+                ],
+            }
+
     @router.get("/{podcast_id}", response_model=PodcastDetailResponse)
     def get_podcast(
         podcast_id: str,
@@ -3057,7 +3166,7 @@ def podcast_router(
             raise HTTPException(status_code=404, detail="podcast_not_found")
         return {"status": "deleted", "id": podcast_id}
 
-    @router.get("/episodes/{episode_id}", response_model=PodcastEpisodeResponse)
+    @router.get("/episodes/{episode_id}", response_model=EpisodeDetailResponse)
     def get_episode(
         episode_id: str,
         user: Annotated[dict, Depends(auth.require_session)],
@@ -3091,14 +3200,12 @@ def podcast_router(
         )
         if local_response is not None:
             return local_response
-        if download or request.query_params.get("proxy") == "1":
-            return manager.stream_remote_audio(
-                ep["audio_url"],
-                request.headers.get("range"),
-                download_title=ep["title"] if download else None,
-                head_only=head_only,
-            )
-        return RedirectResponse(url=ep["audio_url"], status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return manager.stream_remote_audio(
+            ep["audio_url"],
+            request.headers.get("range"),
+            download_title=ep["title"] if download else None,
+            head_only=head_only,
+        )
 
     @router.post(
         "/episodes/{episode_id}/download",
@@ -3145,7 +3252,10 @@ def podcast_router(
         episode_id: str,
         payload: ProgressWrite,
         user: Annotated[dict, Depends(auth.require_session)],
+        x_wildstring_handoff: Annotated[Literal["queue", "show", "off"] | None, Header()] = None,
     ):
-        return save_progress(manager, user["id"], episode_id, payload)
+        return save_progress(
+            manager, user["id"], episode_id, payload, x_wildstring_handoff, events=events
+        )
 
     return router

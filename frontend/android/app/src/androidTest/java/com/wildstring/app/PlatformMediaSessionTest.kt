@@ -60,6 +60,77 @@ class PlatformMediaSessionTest {
                 else state.state == PlaybackState.STATE_PLAYING && state.playbackSpeed > 0f)
         }
     }
+    @Test fun podcastCastAdvertisesTheSpeakerAndRoutesSystemControls() {
+        val vm = onMain { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        PodcastCastFixture().use { fixture ->
+            try {
+                val login = onMain { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                await("Cast account ready") { login.isCompleted && vm.state.value.connected && onMain { vm.controller != null } }
+                onMain { vm.play(fixture.tracks, index = 1, autoplay = false) }
+                await("Episode queue ready") { vm.state.value.current?.id == fixture.tracks[1].id }
+                onMain { vm.selectCastBridge(fixture.speaker) }
+                await("Speaker playback") { vm.cast.state.value.activeState?.state == "playing" }
+                val system = platform()
+                progress(system, paused = false, atLeast = 2_900)
+                assertEquals(fixture.tracks[1].title, system.metadata!!.getString(MediaMetadata.METADATA_KEY_TITLE))
+                system.transportControls.seekTo(6_000)
+                await("Remote seek") { fixture.commands.any { it.action == "seek" && it.positionMs == 6_000L } }
+                system.transportControls.pause()
+                progress(system, paused = true, atLeast = 5_900)
+                system.transportControls.play()
+                await("Remote resume") { fixture.commands.any { it.action == "resume" } }
+                system.transportControls.skipToPrevious()
+                await("Previous episode starts from a prepared bookmark") {
+                    fixture.commands.any { it.action == "play_queue" && it.startIndex == 0 }
+                }
+                system.transportControls.stop()
+                await("Remote stop") { fixture.commands.any { it.action == "stop" } }
+                assertFalse(onMain { vm.controller!!.playWhenReady })
+            } finally {
+                onMain { vm.cast.reset(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
+    @Test fun confirmedCastEndStartsPreparedNextEpisode() = castEnd(false)
+    @Test fun castEndTakeoverKeepsUpcomingAndStopsOnCurrentEpisode() = castEnd(true)
+
+    private fun castEnd(takeover: Boolean) {
+        val vm = onMain { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        PodcastCastFixture().use { fixture ->
+            fixture.denyCompletion = takeover
+            fixture.nextBookmark = 8L
+            try {
+                val login = onMain { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                await("Account ready") { login.isCompleted && vm.state.value.connected && onMain { vm.controller != null } }
+                onMain { vm.play(fixture.tracks, index = 0, autoplay = false) }
+                await("Local queue ready") { vm.state.value.current?.id == fixture.tracks.first().id }
+                onMain { vm.selectCastBridge(fixture.speaker) }
+                await("First episode ready") { vm.cast.state.value.activeState?.state == "playing" &&
+                    vm.cast.state.value.podcastSessionId != null && fixture.writes.isNotEmpty() }
+                fixture.playback = fixture.playback.copy(state = "stopped", stopReason = "ended", positionMs = 12_000,
+                    queueIndex = null)
+                await("Ended submitted") { fixture.writes.any { (id, update) ->
+                    id == "episode-0" && update.event == "ended" && update.positionSeconds == 12L
+                } }
+                if (takeover) {
+                    await("Lost ownership") { vm.podcastProgress.conflict.value }
+                    assertEquals(0, fixture.queueWrites)
+                    assertEquals(1, fixture.commands.count { it.action == "play_queue" })
+                    assertEquals("stopped", vm.cast.state.value.activeState?.state)
+                } else {
+                    await("Explicit next episode") { fixture.commands.any {
+                        it.action == "play_queue" && it.startIndex == 1 && it.positionMs == 8_000L
+                    } }
+                    assertEquals(1, fixture.queueWrites)
+                    assertEquals(1, fixture.writes.count { it.second.event == "ended" })
+                }
+            } finally {
+                onMain { vm.cast.reset(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
     @Test fun originalChunkedAacSeekPauseAndBackgroundExposePlatformProgress() {
         val vm = onMain { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val assets = instrumentation.context.assets

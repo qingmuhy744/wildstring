@@ -9,19 +9,30 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from wildstring import agent_book_curation
+from wildstring import (
+    agent_book_curation,
+    agent_book_transcript,
+    agent_lyrics_review,
+    agent_podcast_review,
+)
 from wildstring.agent_ai import Assistant
-from wildstring.agent_application import Application
+from wildstring.agent_application import Application, record_application
 from wildstring.agent_automation import Automation
 from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
 from wildstring.agent_book_models import SKIPPED_TOOL
 from wildstring.agent_common import (
     LIBRARY_TARGET_REQUIRED,
+    REQUIRED_TOOL_FIELDS,
     TOOLS,
+    TRACK_FILTER_LENGTHS,
+    TRACK_SEARCH_ROLES,
     Actor,
+    AgentInputError,
     digest,
     encoded,
     future,
+    input_error,
+    tool_definition,
     tool_definitions,
     validate,
 )
@@ -33,18 +44,74 @@ from wildstring.agent_music_models import DEFINITIONS as MUSIC_TOOLS
 from wildstring.agent_notifications import Notifications
 from wildstring.agent_research import Research
 from wildstring.agent_review import Review
+from wildstring.library import album_metadata
 from wildstring.library.edits import MetadataEditor, MetadataUpdate
 from wildstring.library.playlists import PlaylistStore
 from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
 
-BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
-PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS)
+BOOK_DRAFTS = {agent_book_transcript.KIND, "book_curation", "book_curation_batch", "book_rule"}
+TRANSCRIPT_REVIEW = agent_podcast_review.KIND
+LYRICS_REVISION = agent_lyrics_review.KIND
+REVIEWS = {TRANSCRIPT_REVIEW, LYRICS_REVISION, agent_book_transcript.KIND}
+NON_MUSIC_DRAFTS = BOOK_DRAFTS | {TRANSCRIPT_REVIEW}
+PREVIEW_REQUIRED = frozenset(
+    {"cover", "album_metadata", "metadata_batch", "lyrics_batch", LYRICS_REVISION}
+    | NON_MUSIC_DRAFTS
+)
+DESTRUCTIVE_TOOLS = frozenset(
+    {
+        "create_draft",
+        "apply_draft",
+        "reject_draft",
+        "revert_draft",
+        "cancel_task",
+        "clear_album_release_lock",
+        "set_album_release_lock",
+        "set_gain_settings",
+        "adjust_gain",
+        "set_import_settings",
+        "discover_imports",
+        "set_lyric_scan_settings",
+        "control_lyric_scan",
+        "resume_task",
+    }
+)
+
+
+def _check_arguments_dict(arguments: object) -> dict:
+    if not isinstance(arguments, dict):
+        raise input_error("$", "dict_type", "Input should be a valid dictionary")
+    if len(encoded(arguments).encode()) > 100000:
+        raise input_error("$", "value_error", "Arguments exceed maximum allowed size")
+    return arguments
 
 
 class Core:
     @staticmethod
-    def tool_catalog(actor):
+    def _tool_visible(actor, tool, effective_scopes=None) -> bool:
+        if tool["scope"] not in actor.scopes:
+            return False
+        if actor.profile != "owner" and (
+            tool["name"] in ADMIN_TOOLS | {"get_metadata_suggestions", "request_metadata_refresh"}
+            or tool["scope"] == "diagnostics:read"
+        ):
+            return False
+        if tool["scope"] == "web:search" and "library:read" not in actor.scopes:
+            return False
+        if tool["name"] == SKIPPED_TOOL:
+            resolved = scopes_for(actor) if effective_scopes is None else effective_scopes
+            return "books:manage_libraries" in resolved
+        return True
+
+    @classmethod
+    def tool_allowed(cls, actor, name: str) -> bool:
+        tool = tool_definition(name)
+        return tool is not None and cls._tool_visible(actor, tool)
+
+    @classmethod
+    def tool_catalog(cls, actor):
+        effective_scopes = scopes_for(actor)
         return [
             {
                 "name": tool["name"],
@@ -52,7 +119,7 @@ class Core:
                 "inputSchema": tool["input_schema"],
                 "annotations": {
                     "readOnlyHint": tool["read_only"],
-                    "destructiveHint": False,
+                    "destructiveHint": tool["name"] in DESTRUCTIVE_TOOLS,
                     "idempotentHint": tool["read_only"] or tool["name"] == "apply_draft",
                     "openWorldHint": tool["name"]
                     in NETWORK_TOOLS
@@ -65,15 +132,7 @@ class Core:
                 },
             }
             for tool in tool_definitions()
-            if tool["scope"] in actor.scopes
-            and (
-                actor.profile == "owner"
-                or tool["name"]
-                not in ADMIN_TOOLS | {"get_metadata_suggestions", "request_metadata_refresh"}
-                and tool["scope"] != "diagnostics:read"
-            )
-            and (tool["scope"] != "web:search" or "library:read" in actor.scopes)
-            and (tool["name"] != SKIPPED_TOOL or "books:manage_libraries" in scopes_for(actor))
+            if cls._tool_visible(actor, tool, effective_scopes)
         ]
 
     def actor(self, request, *, session_only=False):
@@ -115,23 +174,27 @@ class Core:
         )
 
     def refresh_actor(self, actor):
-        current = self.current_actor(
-            actor.user_id, scopes=actor.scopes, credential_id=actor.credential_id
+        if not actor.credential_id:
+            return self.current_actor(actor.user_id, scopes=actor.scopes, credential_id=None)
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT u.*, c.scopes AS credential_scopes "
+                "FROM users u JOIN agent_credentials c ON c.user_id=u.id "
+                "WHERE u.id=? AND u.enabled=1 AND u.password_hash IS NOT NULL "
+                "AND c.id=? AND c.revoked_at IS NULL AND c.expires_at>?",
+                (actor.user_id, actor.credential_id, now()),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(403, "agent_authorization_revoked")
+        return Actor(
+            actor.user_id,
+            row["version"],
+            actor.scopes.intersection(scopes_for(row)).intersection(
+                json.loads(row["credential_scopes"])
+            ),
+            actor.credential_id,
+            profile=profile_for(row),
         )
-        if actor.credential_id:
-            with self.database.connect() as connection:
-                row = connection.execute(
-                    "SELECT scopes FROM agent_credentials WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?",
-                    (actor.credential_id, actor.user_id, now()),
-                ).fetchone()
-            if row is None:
-                raise HTTPException(403, "agent_authorization_revoked")
-            current = self.current_actor(
-                actor.user_id,
-                scopes=actor.scopes.intersection(json.loads(row["scopes"])),
-                credential_id=actor.credential_id,
-            )
-        return current
 
     def repository_for(self, actor):
         return self.repository.for_user(actor.user_id)
@@ -169,6 +232,12 @@ class Core:
         }
 
     def create_credential(self, actor, body):
+        if {"books:review", "books:text"}.intersection(
+            body.scopes
+        ) and "books:write" not in scopes_for(actor):
+            raise HTTPException(403, "permission_required")
+        if "lyrics:review" in body.scopes and "lyrics:write" not in scopes_for(actor):
+            raise HTTPException(403, "permission_required")
         if (
             "diagnostics:read" in body.scopes
             and actor.profile != "owner"
@@ -223,6 +292,14 @@ class Core:
             "play_count",
             "listened_ms",
             "last_played_at",
+            "tags",
+            "genres",
+            "label",
+            "catalog_number",
+            "composers",
+            "lyricists",
+            "arrangers",
+            "vocalists",
         )
         return {key: track[key] for key in keys if key in track}
 
@@ -278,9 +355,11 @@ class Core:
 
         actor.require("library:read")
         if rules is not None and (not isinstance(rules, list) or set(rules) - RULES.keys()):
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error(
+                "rules", "value_error", "Input should be a list of known inspection rule codes"
+            )
         if severity not in {None, "info", "warning"}:
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error("severity", "literal_error", "Input should be 'info' or 'warning'")
         if not 1 <= limit <= 5000:
             raise HTTPException(422, "inspection_limit")
         repository = self.repository_for(actor)
@@ -501,6 +580,13 @@ class Core:
         )
 
     def check_draft_payload(self, actor, kind, payload):
+        if kind == LYRICS_REVISION:
+            actor.require("lyrics:review")
+            return agent_lyrics_review.check(self.repository_for(actor), payload)
+        if kind == agent_book_transcript.KIND:
+            return agent_book_transcript.check(self, actor, payload)
+        if kind == TRANSCRIPT_REVIEW:
+            return agent_podcast_review.check(self, actor, payload)
         if kind == "book_rule":
             return agent_book_curation.check_rule(self, actor, payload)
         if kind == "book_curation_batch":
@@ -517,22 +603,29 @@ class Core:
 
             return check(self, actor, kind, payload)
         if kind == "playlist":
+            from wildstring.library.scope import current_library, visible_libraries
+
+            context = current_library.get()
+            scope_user_id = context.user_id if context else self.database.user_id
             body = validate(PlaylistPayload, payload)
             if body.operation == "patch":
                 adds = body.add_track_ids or []
                 removes = body.remove_track_ids or []
-                with self.database.connect() as connection:
-                    for identity in (*adds, *removes):
-                        if (
-                            connection.execute(
-                                "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
-                                (identity,),
-                            ).fetchone()
-                            is None
-                        ):
+                unique_ids = list(dict.fromkeys((*adds, *removes)))
+                with self.database.connect(scoped=False) as connection:
+                    visible_json = json.dumps(sorted(visible_libraries(connection, scope_user_id)))
+                    if unique_ids:
+                        found = connection.execute(
+                            "SELECT count(*) FROM tracks "
+                            "WHERE id IN (SELECT value FROM json_each(?)) "
+                            "AND library_id IN (SELECT value FROM json_each(?)) "
+                            "AND status='available'",
+                            (json.dumps(unique_ids), visible_json),
+                        ).fetchone()[0]
+                        if found != len(unique_ids):
                             raise HTTPException(404, "track_not_found")
                     store = PlaylistStore(repository)
-                    record = store.get(body.playlist_id)
+                    record = store._record(connection, body.playlist_id)
                     if record["kind"] != "manual":
                         raise HTTPException(409, "playlist_kind_immutable")
                     if body.playlist_version != record["version"]:
@@ -541,9 +634,18 @@ class Core:
                         "SELECT count(*) FROM playlist_tracks WHERE playlist_id=?",
                         (body.playlist_id,),
                     ).fetchone()[0]
-                visible_ids = [
-                    track["id"] for track in store.tracks(body.playlist_id, limit=5000)["items"]
-                ]
+                    visible_ids = [
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT pt.track_id FROM playlist_tracks pt "
+                            "JOIN tracks t ON t.id=pt.track_id "
+                            "WHERE pt.playlist_id=? "
+                            "AND t.library_id IN (SELECT value FROM json_each(?)) "
+                            "AND t.status='available' "
+                            "ORDER BY pt.position LIMIT 5000",
+                            (body.playlist_id, visible_json),
+                        ).fetchall()
+                    ]
                 visible_set = set(visible_ids)
                 if set(removes) - visible_set:
                     raise HTTPException(404, "playlist_track_not_found")
@@ -561,35 +663,61 @@ class Core:
                 }
             if len(body.track_ids) != len(set(body.track_ids)):
                 raise HTTPException(422, "duplicate_track_id")
-            with self.database.connect() as connection:
-                for identity in body.track_ids:
-                    if (
-                        not isinstance(identity, str)
-                        or connection.execute(
-                            "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
-                            (identity,),
-                        ).fetchone()
-                        is None
-                    ):
-                        raise HTTPException(404, "track_not_found")
+            if any(not isinstance(identity, str) for identity in body.track_ids):
+                raise HTTPException(404, "track_not_found")
             before = {}
-            if body.playlist_id:
-                store = PlaylistStore(repository)
-                record = store.get(body.playlist_id)
-                if record["kind"] != "manual":
-                    raise HTTPException(409, "playlist_kind_immutable")
-                if body.playlist_version != record["version"]:
-                    raise HTTPException(409, "playlist_version_conflict")
-                before = {
-                    "name": record["name"],
-                    "track_ids": [
-                        track["id"] for track in store.tracks(body.playlist_id, limit=5000)["items"]
-                    ],
-                }
+            with self.database.connect(scoped=False) as connection:
+                visible_json = json.dumps(sorted(visible_libraries(connection, scope_user_id)))
+                if body.track_ids:
+                    found = connection.execute(
+                        "SELECT count(*) FROM tracks "
+                        "WHERE id IN (SELECT value FROM json_each(?)) "
+                        "AND library_id IN (SELECT value FROM json_each(?)) "
+                        "AND status='available'",
+                        (json.dumps(body.track_ids), visible_json),
+                    ).fetchone()[0]
+                    if found != len(body.track_ids):
+                        raise HTTPException(404, "track_not_found")
+                if body.playlist_id:
+                    store = PlaylistStore(repository)
+                    record = store._record(connection, body.playlist_id)
+                    if record["kind"] != "manual":
+                        raise HTTPException(409, "playlist_kind_immutable")
+                    if body.playlist_version != record["version"]:
+                        raise HTTPException(409, "playlist_version_conflict")
+                    before = {
+                        "name": record["name"],
+                        "track_ids": [
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT pt.track_id FROM playlist_tracks pt "
+                                "JOIN tracks t ON t.id=pt.track_id "
+                                "WHERE pt.playlist_id=? "
+                                "AND t.library_id IN (SELECT value FROM json_each(?)) "
+                                "AND t.status='available' "
+                                "ORDER BY pt.position LIMIT 5000",
+                                (body.playlist_id, visible_json),
+                            ).fetchall()
+                        ],
+                    }
             return body.model_dump(exclude_none=True), before
         actor.require("drafts:write", admin=True)
-        if set(payload) != {"track_id", "metadata_version", "overrides"}:
-            raise HTTPException(422, "agent_invalid_input")
+        if kind == "album_metadata":
+            return self.review_album_metadata(repository, payload)
+        expected = {"track_id", "metadata_version", "overrides"}
+        if set(payload) != expected:
+            issues = [
+                {"field": f"payload.{key}", "type": "missing", "message": "Field required"}
+                for key in sorted(expected - set(payload))
+            ] + [
+                {
+                    "field": f"payload.{key}",
+                    "type": "extra_forbidden",
+                    "message": "Extra inputs are not permitted",
+                }
+                for key in sorted(set(payload) - expected)
+            ]
+            raise AgentInputError.from_issues(issues)
         body = validate(
             MetadataUpdate,
             {"version": payload["metadata_version"], "overrides": payload["overrides"]},
@@ -614,6 +742,32 @@ class Core:
             "overrides": body.overrides.model_dump(exclude_unset=True),
         }, record["effective"]
 
+    @staticmethod
+    def _creation_fingerprint(kind, library_id, title, payload):
+        return digest(
+            json.dumps([kind, library_id, title, payload], sort_keys=True, separators=(",", ":"))
+        )
+
+    def _existing_creation_draft(self, actor, creation_key, fingerprint, connection):
+        row = connection.execute(
+            "SELECT * FROM agent_drafts WHERE user_id=? AND creation_key=?",
+            (actor.user_id, creation_key),
+        ).fetchone()
+        if row is None:
+            return None
+        existing = row["creation_fingerprint"]
+        # Older rows contain only the normalized draft, which may have been edited.
+        if existing is None and row["version"] == 1:
+            existing = self._creation_fingerprint(
+                row["kind"],
+                None if row["kind"] in BOOK_DRAFTS else row["library_id"],
+                row["title"],
+                json.loads(row["payload"]),
+            )
+        if existing != fingerprint:
+            raise HTTPException(409, "draft_idempotency_conflict")
+        return self.draft(actor, row["id"], connection)
+
     def create_draft(
         self,
         actor,
@@ -627,6 +781,18 @@ class Core:
         rule_version=None,
     ):
         actor.require("drafts:write")
+        creation_key = body.idempotency_key
+        if body.kind in REVIEWS and not body.evidence:
+            raise input_error("evidence", "missing", "Review requires evidence")
+        library_id = None if body.kind in NON_MUSIC_DRAFTS else self.library_id
+        fingerprint = self._creation_fingerprint(body.kind, library_id, body.title, body.payload)
+        if creation_key:
+            with self.database.connect() as connection:
+                existing = self._existing_creation_draft(
+                    actor, creation_key, fingerprint, connection
+                )
+                if existing is not None:
+                    return existing
         if body.kind == "cover" and set(body.payload) - {
             "suggestion_id",
             "metadata_version",
@@ -637,40 +803,70 @@ class Core:
             raise HTTPException(422, "cover_snapshot_server_owned")
         if body.kind == "metadata_batch" and "cover_snapshot" in body.payload:
             raise HTTPException(422, "cover_snapshot_server_owned")
-        payload, before = self.check_draft_payload(actor, body.kind, body.payload)
+        try:
+            payload, before = self.check_draft_payload(actor, body.kind, body.payload)
+        except HTTPException as exc:
+            if creation_key and exc.status_code == 409:
+                with self.database.connect() as connection:
+                    existing = self._existing_creation_draft(
+                        actor, creation_key, fingerprint, connection
+                    )
+                    if existing is not None:
+                        return existing
+            raise
         from wildstring.diagnostics import trace_id as current_trace
 
         identity, trace_id = uuid4().hex, trace_id or current_trace()
-        library_id = before["library_id"] if body.kind in BOOK_DRAFTS else self.library_id
-        if body.kind not in BOOK_DRAFTS | {"playlist"} and library_id is None:
+        if body.kind in BOOK_DRAFTS:
+            library_id = before["library_id"]
+        if body.kind not in NON_MUSIC_DRAFTS | {"playlist"} and library_id is None:
             raise HTTPException(409, "music_library_required")
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if body.kind == "book_rule":
+            if body.kind in REVIEWS | {"book_rule"}:
                 self.check_application_actor(actor, connection)
+            if body.kind == "book_rule":
                 library = agent_book_curation.rule_library(connection, actor, library_id)
                 if library["version"] != payload["version"] or (
                     rule_version is not None and library["version"] != rule_version
                 ):
+                    if creation_key:
+                        existing = self._existing_creation_draft(
+                            actor, creation_key, fingerprint, connection
+                        )
+                        if existing is not None:
+                            return existing
                     raise HTTPException(409, "book_rule_preview_stale")
-            connection.execute(
-                "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,idempotency_key,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    identity,
-                    actor.user_id,
-                    library_id,
-                    body.kind,
-                    body.title,
-                    encoded(payload),
-                    encoded([e.model_dump() for e in body.evidence]),
-                    encoded(before),
-                    now(),
-                    now(),
-                    trace_id,
-                    application_key,
-                    "preview" if cover_preview else "pending",
-                ),
-            )
+            try:
+                connection.execute(
+                    "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,idempotency_key,creation_key,creation_fingerprint,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identity,
+                        actor.user_id,
+                        library_id,
+                        body.kind,
+                        body.title,
+                        encoded(payload),
+                        encoded([e.model_dump() for e in body.evidence]),
+                        encoded(before),
+                        now(),
+                        now(),
+                        trace_id,
+                        application_key,
+                        creation_key,
+                        fingerprint,
+                        "preview" if cover_preview else "pending",
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                connection.rollback()
+                if creation_key:
+                    existing = self._existing_creation_draft(
+                        actor, creation_key, fingerprint, connection
+                    )
+                    if existing is not None:
+                        return existing
+                raise
         result = (
             self.maybe_apply_created_draft(actor, identity)
             if auto_apply and not cover_preview
@@ -697,19 +893,27 @@ class Core:
             with self.database.connect() as connection:
                 return self.draft(actor, identity, connection)
         row = connection.execute(
-            "SELECT * FROM agent_drafts WHERE id=? AND user_id=? AND (kind IN ('book_curation','book_curation_batch','book_rule') OR (kind='playlist' AND library_id IS NULL) OR library_id=?)",
+            "SELECT * FROM agent_drafts WHERE id=? AND user_id=? AND (kind IN ('book_transcript_review','book_curation','book_curation_batch','book_rule','podcast_transcript_review') OR (kind='playlist' AND library_id IS NULL) OR library_id=?)",
             (identity, actor.user_id, self.repository.library_id()),
         ).fetchone()
         if row is None or (row["status"] == "preview" and actor.credential_id):
             raise HTTPException(404, "draft_not_found")
-        if row["kind"] == "book_rule":
+        if row["kind"] == agent_book_transcript.KIND:
+            actor.require("books:review")
+        if row["kind"] == LYRICS_REVISION:
+            actor.require("lyrics:review")
+        if row["kind"] == TRANSCRIPT_REVIEW:
+            agent_podcast_review.require_manager(connection, actor)
+        elif row["kind"] == "book_rule":
             agent_book_curation.rule_library(connection, actor, row["library_id"])
-        elif row["kind"] in {"book_curation", "book_curation_batch"}:
+        elif row["kind"] in {agent_book_transcript.KIND, "book_curation", "book_curation_batch"}:
             agent_book_curation.require_curation_draft_access(connection, actor, row)
-        return self.draft_public(row)
+        return self.draft_public(row, actor)
 
     @staticmethod
-    def draft_public(row):
+    def draft_public(row, actor):
+        from wildstring.permissions import scopes_for
+
         keys = set(row.keys())
         result = {
             key: row[key]
@@ -722,18 +926,149 @@ class Core:
                 "before_values",
                 "revert_values",
                 "idempotency_key",
+                "creation_key",
+                "creation_fingerprint",
             }
         }
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
-        result["revertible"] = bool(
-            row["status"] == "applied" and ("revert_values" in keys and row["revert_values"])
-        )
-        result.setdefault("reverted_at", None)
         if result["kind"] in PREVIEW_REQUIRED:
             result["preview_digest"] = digest(encoded(result["payload"]))
+        if result["kind"] in {"book_curation", "book_curation_batch"} and (
+            "books:manage_libraries" not in scopes_for(actor)
+        ):
+            before = result["before"]
+            payload = result["payload"]
+            batch = result["kind"] == "book_curation_batch"
+            for snapshot in before["items"] if batch else [before]:
+                for item in snapshot.get("skipped_files", []):
+                    item.pop("cleaned_preview", None)
+            for change in payload["items"] if batch else [payload]:
+                for item in change.get("skipped_files", []):
+                    if item["action"] == "absorb_description":
+                        # Stored drafts do not distinguish overrides from copied previews.
+                        item.pop("description", None)
+        revert_values_raw = row["revert_values"] if "revert_values" in keys else None
+        has_snapshot = bool(revert_values_raw)
+        result["revertible"] = bool(row["status"] == "applied" and has_snapshot)
+        result["mcp_revertible"] = Core._is_mcp_revertible(
+            row["kind"],
+            row["status"],
+            has_snapshot,
+            row["updated_at"],
+            revert_values_raw=revert_values_raw,
+        )
+        result.setdefault("reverted_at", None)
         return result
+
+    @staticmethod
+    def _is_mcp_revertible(
+        kind: str,
+        status: str,
+        has_snapshot: bool,
+        updated_at: str | None,
+        *,
+        applied_at: str | None = None,
+        revert_values_raw: str | None = None,
+    ) -> bool:
+        from datetime import UTC, datetime
+
+        from wildstring.agent_revert import MCP_REVERT_WINDOW, MCP_REVERTIBLE_KINDS, _parse_iso
+
+        if status != "applied" or not has_snapshot or kind not in MCP_REVERTIBLE_KINDS:
+            return False
+        stamp = applied_at
+        if stamp is None and revert_values_raw:
+            try:
+                snapshot = json.loads(revert_values_raw)
+            except (ValueError, TypeError):
+                snapshot = None
+            if isinstance(snapshot, dict):
+                stamp = snapshot.get("applied_at")
+        parsed = _parse_iso(stamp or updated_at)
+        return parsed is not None and datetime.now(UTC) - parsed <= MCP_REVERT_WINDOW
+
+    @staticmethod
+    def draft_result_summary(result):
+        if not isinstance(result, dict):
+            return result
+        omitted = {
+            "track_ids",
+            "metadata_versions",
+            "versions",
+            "book_ids",
+            "library_ids",
+            "superseded_draft_ids",
+            "rules",
+        }
+        summary = {key: value for key, value in result.items() if key not in omitted}
+        track_ids = result.get("track_ids")
+        metadata_versions = result.get("metadata_versions")
+        versions = result.get("versions")
+        if isinstance(track_ids, list):
+            summary["track_count"] = len(track_ids)
+        elif isinstance(metadata_versions, dict):
+            summary["track_count"] = len(metadata_versions)
+        elif isinstance(versions, dict):
+            summary["track_count"] = len(versions)
+        if isinstance(result.get("book_ids"), list):
+            summary["book_count"] = len(result["book_ids"])
+        if isinstance(result.get("library_ids"), list):
+            summary["library_count"] = len(result["library_ids"])
+        if isinstance(result.get("superseded_draft_ids"), list):
+            summary["superseded_count"] = len(result["superseded_draft_ids"])
+        return summary
+
+    @staticmethod
+    def draft_tool_summary(draft: dict) -> dict:
+        summary = {
+            "id": draft["id"],
+            "kind": draft["kind"],
+            "title": draft["title"],
+            "status": draft["status"],
+            "version": draft["version"],
+            "approved_version": draft.get("approved_version"),
+            "created_at": draft["created_at"],
+            "updated_at": draft["updated_at"],
+            "trace_id": draft["trace_id"],
+            "result": Core.draft_result_summary(draft.get("result")),
+            "revertible": bool(draft.get("revertible", False)),
+            "mcp_revertible": bool(draft.get("mcp_revertible", False)),
+            "reverted_at": draft.get("reverted_at"),
+        }
+        if "preview_digest" in draft:
+            summary["preview_digest"] = draft["preview_digest"]
+        if draft["status"] in {"pending", "approved"}:
+            kind, payload = draft["kind"], draft["payload"]
+            if kind == "metadata_batch" and "cover" in draft["before"]:
+                metadata_ids = {item["track_id"] for item in payload["items"]}
+                cover_ids = {item["track_id"] for item in draft["before"]["cover"]["items"]}
+                summary["track_count"] = len(metadata_ids | cover_ids)
+            elif kind in {"metadata_batch", "lyrics_batch"}:
+                summary["track_count"] = len(payload["items"])
+            elif kind == "cover" and "targets" in payload:
+                summary["track_count"] = len(payload["targets"])
+            elif kind == "playlist" and "track_ids" in payload:
+                summary["track_count"] = len(payload["track_ids"])
+            elif kind == "book_curation_batch":
+                summary["book_count"] = len(payload["items"])
+            elif kind == LYRICS_REVISION:
+                summary.update(track_id=payload["track_id"], patch_count=len(payload["patches"]))
+            elif kind == agent_book_transcript.KIND:
+                summary.update(
+                    book_id=payload["book_id"],
+                    chapter_index=payload["chapter_index"],
+                    patch_count=len(payload["patches"]),
+                )
+            elif kind == TRANSCRIPT_REVIEW:
+                summary.update(
+                    episode_id=payload["episode_id"],
+                    review_scope=payload["review_scope"],
+                    patch_count=len(payload["patches"]),
+                    alias_count=len(payload["speaker_aliases"]),
+                )
+        return summary
 
     @staticmethod
     def draft_summary(row):
@@ -743,7 +1078,8 @@ class Core:
             if "has_revert_snapshot" in keys
             else ("revert_values" in keys and bool(row["revert_values"]))
         )
-        return {
+        revert_applied_at = row["revert_applied_at"] if "revert_applied_at" in keys else None
+        summary = {
             "id": row["id"],
             "kind": row["kind"],
             "title": row["title"],
@@ -753,17 +1089,34 @@ class Core:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "trace_id": row["trace_id"],
-            "result": json.loads(row["result"]) if row["result"] else None,
+            "result": Core.draft_result_summary(json.loads(row["result"]))
+            if row["result"]
+            else None,
             "revertible": bool(row["status"] == "applied" and has_snapshot),
+            "mcp_revertible": Core._is_mcp_revertible(
+                row["kind"],
+                row["status"],
+                has_snapshot,
+                row["updated_at"],
+                applied_at=revert_applied_at,
+                revert_values_raw=row["revert_values"] if "revert_values" in keys else None,
+            ),
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
+        for count in ("track_count", "book_count", "patch_count", "alias_count"):
+            if count in keys and row[count] is not None:
+                summary[count] = row[count]
+        return summary
 
     def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
+        from wildstring.library.scope import current_library, visible_libraries
         from wildstring.permissions import scopes_for
 
+        context = current_library.get()
+        scope_user_id = context.user_id if context else self.database.user_id
         books_readable = int("books:read" in scopes_for(actor))
         visible = """ FROM agent_drafts WHERE user_id=? AND (
-            (kind IN ('book_curation','book_curation_batch') AND ?=1 AND
+            (kind IN ('book_transcript_review','book_curation','book_curation_batch') AND ?=1 AND (kind!='book_transcript_review' OR ?=1) AND
                 COALESCE(json_array_length(CASE WHEN agent_drafts.library_id IS NULL
                     THEN json_extract(agent_drafts.before_values,'$.library_ids')
                     ELSE json_array(agent_drafts.library_id) END), 0) > 0
@@ -784,26 +1137,54 @@ class Core:
                 (?='owner' OR l.default_access='all' OR EXISTS (SELECT 1 FROM book_library_access a
                 WHERE a.library_id=l.id AND a.user_id=agent_drafts.user_id))))
             OR (kind='playlist' AND library_id IS NULL)
-            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule') AND library_visible(library_id)))
+            OR (kind='podcast_transcript_review' AND ?=1)
+            OR (kind NOT IN ('book_transcript_review','book_curation','book_curation_batch','book_rule','podcast_transcript_review')
+                AND (kind!='lyrics_revision' OR ?=1)
+                AND library_id IN (SELECT value FROM json_each(?))))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
             AND status IN ('approved','applied','rejected','reverted')))"""
-        params = (
-            actor.user_id,
-            books_readable,
-            actor.profile,
-            actor.profile,
-            actor.profile,
-            status,
-            status,
-            status,
-        )
         columns = (
             "id,kind,title,status,version,approved_version,created_at,updated_at,"
-            "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot"
+            "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot,"
+            "json_extract(revert_values,'$.applied_at') AS revert_applied_at,"
+            """CASE WHEN status IN ('pending','approved') THEN
+                CASE
+                  WHEN kind='metadata_batch' AND json_type(before_values,'$.cover.items')='array'
+                  THEN (SELECT count(*) FROM (
+                      SELECT json_extract(value,'$.track_id') FROM json_each(payload,'$.items')
+                      UNION
+                      SELECT json_extract(value,'$.track_id') FROM json_each(before_values,'$.cover.items')
+                  ))
+                  WHEN kind IN ('metadata_batch','lyrics_batch') THEN json_array_length(payload,'$.items')
+                  WHEN kind='cover' THEN json_array_length(payload,'$.targets')
+                  WHEN kind='playlist' THEN json_array_length(payload,'$.track_ids')
+                END
+            END AS track_count,
+            CASE WHEN status IN ('pending','approved') AND kind='book_curation_batch'
+                 THEN json_array_length(payload,'$.items') END AS book_count,
+            CASE WHEN kind IN ('book_transcript_review','podcast_transcript_review','lyrics_revision')
+                 THEN json_array_length(payload,'$.patches') END AS patch_count,
+            CASE WHEN kind='podcast_transcript_review'
+                 THEN json_array_length(payload,'$.speaker_aliases') END AS alias_count"""
             if summary
             else "*"
         )
-        with self.database.connect() as connection:
+        with self.database.connect(scoped=False) as connection:
+            visible_json = json.dumps(sorted(visible_libraries(connection, scope_user_id)))
+            params = (
+                actor.user_id,
+                books_readable,
+                int("books:review" in actor.scopes),
+                actor.profile,
+                actor.profile,
+                actor.profile,
+                int("library:manage" in actor.scopes),
+                int("lyrics:review" in actor.scopes),
+                visible_json,
+                status,
+                status,
+                status,
+            )
             rows = connection.execute(
                 f"SELECT {columns}"
                 + visible
@@ -812,7 +1193,10 @@ class Core:
                 (*params, limit, offset),
             ).fetchall()
             total = connection.execute("SELECT count(*)" + visible, params).fetchone()[0]
-            items = [self.draft_summary(row) if summary else self.draft_public(row) for row in rows]
+            items = [
+                self.draft_summary(row) if summary else self.draft_public(row, actor)
+                for row in rows
+            ]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def patch_draft(self, actor, identity, body):
@@ -840,6 +1224,8 @@ class Core:
         ):
             raise HTTPException(422, "cover_snapshot_server_owned")
         proposal = body.payload if body.payload is not None else existing["payload"]
+        if existing["kind"] in REVIEWS and body.evidence == []:
+            raise input_error("evidence", "missing", "Review requires evidence")
         if existing["kind"] == "book_rule":
             if proposal.get("library_id") != existing["payload"]["library_id"]:
                 raise HTTPException(422, "book_rule_library_mismatch")
@@ -862,7 +1248,7 @@ class Core:
             ):
                 raise HTTPException(409, "draft_version_conflict")
             connection.execute(
-                "UPDATE agent_drafts SET payload=?,before_values=?,library_id=CASE WHEN kind IN ('book_curation','book_curation_batch','book_rule') THEN ? ELSE library_id END,title=?,evidence=?,version=version+1,status='pending',approved_version=NULL,approved_by=NULL,result=NULL,updated_at=? WHERE id=?",
+                "UPDATE agent_drafts SET payload=?,before_values=?,library_id=CASE WHEN kind IN ('book_transcript_review','book_curation','book_curation_batch','book_rule') THEN ? ELSE library_id END,title=?,evidence=?,version=version+1,status='pending',approved_version=NULL,approved_by=NULL,result=NULL,updated_at=? WHERE id=?",
                 (
                     encoded(payload),
                     encoded(before),
@@ -884,10 +1270,27 @@ class Core:
             record = self.draft(actor, identity, connection)
             if record["kind"] in BOOK_DRAFTS:
                 self.check_application_actor(actor, connection)
+                needs_management = record["kind"] == "book_rule"
+                if not reject and not needs_management:
+                    payload = record["payload"]
+                    changes = (
+                        payload["items"] if record["kind"] == "book_curation_batch" else [payload]
+                    )
+                    needs_management = any(item.get("skipped_files") for item in changes)
                 agent_book_curation.book_user(
                     actor,
-                    "books:manage_libraries" if record["kind"] == "book_rule" else "books:write",
+                    "books:manage_libraries" if needs_management else "books:write",
                 )
+            elif record["kind"] == LYRICS_REVISION:
+                self.check_application_actor(actor, connection)
+                if not reject:
+                    if actor.credential_id:
+                        raise HTTPException(403, "draft_approval_required")
+                    agent_lyrics_review.check_current(self.repository_for(actor), record["payload"])
+            elif record["kind"] == TRANSCRIPT_REVIEW:
+                self.check_application_actor(actor, connection)
+                if not reject:
+                    agent_podcast_review.require_current_version(connection, record["payload"])
             elif record["kind"] != "playlist" and actor.profile != "owner":
                 raise HTTPException(403, "admin_required")
             if (
@@ -917,10 +1320,12 @@ class Core:
                 self.settle_draft_notifications(connection, identity, stamp=stamp)
         return self.draft(actor, identity)
 
-    def apply_draft(self, actor, identity, body, *, accept=False):
+    def apply_draft(self, actor, identity, body, *, accept=False, via_tool=False):
         actor = self.refresh_actor(actor)
         actor.require("drafts:apply")
         existing = self.draft(actor, identity)
+        if existing["kind"] == LYRICS_REVISION and (via_tool or actor.credential_id):
+            raise HTTPException(403, "draft_apply_session_required")
         locked_version = existing["version"]
         lock = (
             agent_book_curation.write_lock(self, actor, existing)
@@ -938,7 +1343,10 @@ class Core:
                 connection.execute("BEGIN IMMEDIATE")
                 self.check_application_actor(actor, connection)
                 record = self.draft(actor, identity, connection)
-                if record["kind"] not in BOOK_DRAFTS | {"playlist"} and actor.profile != "owner":
+                if (
+                    record["kind"] not in NON_MUSIC_DRAFTS | {"playlist", LYRICS_REVISION}
+                    and actor.profile != "owner"
+                ):
                     raise HTTPException(403, "admin_required")
                 raw = connection.execute(
                     "SELECT * FROM agent_drafts WHERE id=?", (identity,)
@@ -1000,28 +1408,59 @@ class Core:
                     result, books = agent_book_curation.apply_batch(
                         self, actor, connection, payload
                     )
+                elif record["kind"] == LYRICS_REVISION:
+                    result, revert_snapshot = agent_lyrics_review.apply(
+                        connection, self.repository_for(actor), actor.user_id, identity, payload
+                    )
+                elif record["kind"] == agent_book_transcript.KIND:
+                    result, revert_snapshot = agent_book_transcript.apply(
+                        connection, actor, payload
+                    )
+                elif record["kind"] == TRANSCRIPT_REVIEW:
+                    result, revert_snapshot = agent_podcast_review.apply(connection, payload)
+                elif record["kind"] == "album_metadata":
+                    album_id = payload["album_id"]
+                    saved = album_metadata.save(
+                        connection,
+                        raw["library_id"],
+                        album_id,
+                        payload["description"],
+                        payload["metadata_version"],
+                        user_id=actor.user_id,
+                        source="agent_draft",
+                        source_ref=identity,
+                    )
+                    result = {"album_id": album_id, "metadata_version": saved["version"]}
+                    revert_snapshot = {
+                        "kind": "album_metadata",
+                        "album_id": album_id,
+                        "before_description": record["before"]["description"],
+                        "before_version": payload["metadata_version"],
+                        "applied_version": saved["version"],
+                    }
+                    refresh_ids = album_metadata.track_ids(connection, raw["library_id"], album_id)
                 elif record["kind"] in {"cover", "metadata_batch"}:
                     from wildstring.agent_curation import apply
 
                     result, revert_snapshot = agent_revert.apply_curation(
-                        self, actor, connection, record["kind"], payload, apply
+                        self, actor, connection, record["kind"], payload, apply, draft_id=identity
                     )
                 elif record["kind"] in {"intake", "lyrics", "lyrics_batch"}:
                     from wildstring.agent_music_drafts import apply
 
                     if record["kind"] == "lyrics":
                         result, revert_snapshot = agent_revert.apply_lyrics(
-                            self, actor, connection, payload, apply
+                            self, actor, connection, payload, apply, draft_id=identity
                         )
                     elif record["kind"] == "lyrics_batch":
                         result, revert_snapshot = agent_revert.apply_lyrics_batch(
-                            self, actor, connection, payload, apply
+                            self, actor, connection, payload, apply, draft_id=identity
                         )
                     else:
                         result = apply(self, actor, connection, record["kind"], payload)
                 else:
                     result, revert_snapshot = agent_revert.apply_metadata(
-                        self, actor, connection, payload
+                        self, actor, connection, payload, draft_id=identity
                     )
                 result["application_mode"] = "automatic" if automatic else "manual"
                 if automatic:
@@ -1030,24 +1469,13 @@ class Core:
                     result.get("book_ids")
                     or result.get("track_ids")
                     or [
-                        result.get("book_id")
+                        result.get("episode_id")
+                        or result.get("book_id")
+                        or result.get("album_id")
                         or result.get("playlist_id", result.get("track_id", result.get("item_id")))
                         or result.get("library_id")
                     ]
                 )
-                for object_id in object_ids:
-                    connection.execute(
-                        "INSERT INTO agent_audit VALUES (?,?,?,?,?,?,?)",
-                        (
-                            uuid4().hex,
-                            actor.user_id,
-                            identity,
-                            "apply",
-                            object_id,
-                            record["trace_id"],
-                            now(),
-                        ),
-                    )
                 if books or record["kind"] == "book_rule":
                     superseded = agent_book_curation.retire_stale_drafts(
                         self,
@@ -1061,39 +1489,28 @@ class Core:
                     )
                     if superseded:
                         result["superseded_draft_ids"] = superseded
-                stamp = now()
-                if revert_snapshot is not None:
-                    revert_snapshot["applied_at"] = stamp
-                connection.execute(
-                    "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=?,revert_values=? WHERE id=?",
-                    (
-                        encoded(result),
-                        body.idempotency_key,
-                        stamp,
-                        encoded(revert_snapshot) if revert_snapshot is not None else None,
-                        identity,
-                    ),
-                )
-                self.settle_draft_notifications(connection, identity, stamp=stamp)
-                self.emit(
+                record_application(
+                    self,
                     connection,
                     actor.user_id,
-                    "draft.applied",
-                    f"apply:{identity}",
-                    "草案已应用",
-                    record["title"],
-                    draft_id=identity,
-                    trace_id=record["trace_id"],
+                    record,
+                    object_ids,
+                    result,
+                    revert_snapshot,
+                    idempotency_key=body.idempotency_key,
                     read=not automatic and not actor.credential_id,
                 )
                 for book in books:
                     agent_book_curation.export(self, connection, book)
         except sqlite3.IntegrityError:
             raise HTTPException(409, "agent_idempotency_conflict") from None
-        if record["kind"] not in BOOK_DRAFTS | {"playlist", "intake"}:
+        if record["kind"] not in NON_MUSIC_DRAFTS | {"playlist", "intake"}:
             from wildstring.library.sidecar import refresh_music_tracks
 
-            refresh_music_tracks(self.repository_for(actor), object_ids)
+            refresh_music_tracks(
+                self.repository_for(actor),
+                refresh_ids if record["kind"] == "album_metadata" else object_ids,
+            )
         return self.draft(actor, identity)
 
     def revert_draft(self, actor, identity, version, *, via_mcp=False):
@@ -1200,22 +1617,40 @@ class Core:
         )
         return {"playlist_id": identity}
 
-    def execute_tool(self, actor, name, arguments):
-        actor = self.refresh_actor(actor)
+    def execute_tool(self, actor, name, arguments, *, request_authenticated=False):
+        tool = tool_definition(name) if request_authenticated else None
+        # Personal-library reads can initialize favorites. Network tools can fetch or cache data.
+        if (
+            tool is None
+            or not tool["read_only"]
+            or name in NETWORK_TOOLS
+            or name in {"get_personal_library", "get_playlist"}
+        ):
+            actor = self.refresh_actor(actor)
         from wildstring.library.scope import actor_library_scope
 
-        if not isinstance(arguments, dict) or len(encoded(arguments).encode()) > 100000:
-            raise HTTPException(422, "agent_invalid_input")
+        arguments = _check_arguments_dict(arguments)
         if name in BOOK_TOOLS:
             return agent_book_curation.execute(self, actor, name, arguments)
-        if name == "create_draft" and arguments.get("kind") in BOOK_DRAFTS:
-            return self.create_draft(actor, validate(DraftCreate, arguments))
+        if name in agent_podcast_review.DEFINITIONS:
+            return agent_podcast_review.execute(self, actor, name, arguments)
+        if name == "create_draft" and arguments.get("kind") in NON_MUSIC_DRAFTS:
+            summary = arguments.get("summary", True)
+            if not isinstance(summary, bool):
+                raise input_error("summary", "bool_type", "Input should be a valid boolean")
+            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+            created = self.create_draft(actor, validate(DraftCreate, draft_args))
+            return self.draft_tool_summary(created) if summary else created
         scoped_arguments = dict(arguments)
         library_id = scoped_arguments.pop("library_id", None)
         if library_id is not None and (
             not isinstance(library_id, str) or not 1 <= len(library_id) <= 128
         ):
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error(
+                "library_id",
+                "string_type" if not isinstance(library_id, str) else "value_error",
+                "Input should be a string between 1 and 128 characters",
+            )
         with actor_library_scope(
             self.database,
             actor,
@@ -1229,24 +1664,34 @@ class Core:
         if name in MUSIC_TOOLS:
             from wildstring.agent_music_tools import execute
 
-            if not isinstance(arguments, dict) or len(encoded(arguments).encode()) > 100000:
-                raise HTTPException(422, "agent_invalid_input")
+            arguments = _check_arguments_dict(arguments)
             return execute(self, actor, name, arguments)
         if name not in TOOLS:
             raise HTTPException(404, "agent_tool_not_found")
         _, scope, _, properties = TOOLS[name]
         actor.require(scope)
-        if (
-            not isinstance(arguments, dict)
-            or set(arguments) - set(properties)
-            or len(encoded(arguments).encode()) > 100000
-        ):
-            raise HTTPException(422, "agent_invalid_input")
-        required = next(
-            item["input_schema"]["required"] for item in tool_definitions() if item["name"] == name
-        )
-        if set(required) - set(arguments):
-            raise HTTPException(422, "agent_invalid_input")
+        arguments = _check_arguments_dict(arguments)
+        extra_keys = sorted(set(arguments) - set(properties))
+        if extra_keys:
+            raise AgentInputError.from_issues(
+                [
+                    {
+                        "field": key,
+                        "type": "extra_forbidden",
+                        "message": "Extra inputs are not permitted",
+                    }
+                    for key in extra_keys
+                ]
+            )
+        required = REQUIRED_TOOL_FIELDS.get(name, ())
+        missing_keys = sorted(set(required) - set(arguments))
+        if missing_keys:
+            raise AgentInputError.from_issues(
+                [
+                    {"field": key, "type": "missing", "message": "Field required"}
+                    for key in missing_keys
+                ]
+            )
         for key, value in arguments.items():
             expected = properties[key]
             valid_type = (
@@ -1263,25 +1708,38 @@ class Core:
                 else False
             )
             if not valid_type:
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error(
+                    key, f"{expected}_type", f"Input should be a valid {expected} within bounds"
+                )
         repository = self.repository_for(actor)
         limit = arguments.get("limit", 50)
         offset = arguments.get("offset", 0)
-        if (
-            not isinstance(limit, int)
-            or isinstance(limit, bool)
-            or not 1 <= limit <= 100
-            or not isinstance(offset, int)
-            or isinstance(offset, bool)
-            or not 0 <= offset <= 1000000
-        ):
-            raise HTTPException(422, "agent_invalid_input")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise input_error(
+                "limit",
+                "less_than_equal"
+                if isinstance(limit, int) and limit > 100
+                else "greater_than_equal",
+                "Input should be an integer between 1 and 100",
+            )
+        if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= 1000000:
+            raise input_error(
+                "offset",
+                "value_error",
+                "Input should be an integer between 0 and 1000000",
+            )
         if name == "request_metadata_refresh":
             actor.require("library:read", admin=True)
             ids = arguments.get("track_ids")
             force = arguments.get("force", False)
-            if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or not isinstance(force, bool):
-                raise HTTPException(422, "agent_invalid_input")
+            if not isinstance(ids, list) or not 1 <= len(ids) <= 100:
+                raise input_error(
+                    "track_ids",
+                    "too_long" if isinstance(ids, list) and len(ids) > 100 else "value_error",
+                    "track_ids must contain 1..100 track IDs",
+                )
+            if not isinstance(force, bool):
+                raise input_error("force", "bool_type", "Input should be a valid boolean")
             for identity in ids:
                 if not isinstance(identity, str) or repository.track(identity) is None:
                     raise HTTPException(404, "track_not_found")
@@ -1325,24 +1783,48 @@ class Core:
         if name.startswith("search_"):
             query = arguments.get("q", "")
             if not isinstance(query, str) or len(query) > 256:
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error("q", "string_type", "q must be a string up to 256 characters")
             filters: dict[str, object] = {}
             if name == "search_tracks" and "album_id" in arguments:
                 album_id = arguments["album_id"]
                 if not isinstance(album_id, str) or not 1 <= len(album_id) <= 128:
-                    raise HTTPException(422, "agent_invalid_input")
+                    raise input_error(
+                        "album_id",
+                        "string_type",
+                        "album_id must be a string between 1 and 128 characters",
+                    )
                 filters["album_id"] = album_id
             if name in {"search_tracks", "search_albums"}:
                 if "artist_id" in arguments:
                     artist_id = arguments["artist_id"]
                     if not isinstance(artist_id, str) or not 1 <= len(artist_id) <= 128:
-                        raise HTTPException(422, "agent_invalid_input")
+                        raise input_error(
+                            "artist_id",
+                            "string_type",
+                            "artist_id must be a string between 1 and 128 characters",
+                        )
                     filters["artist_id"] = artist_id
                 for flag in ("missing_cover", "missing_release_date"):
                     if flag in arguments:
                         if not isinstance(arguments[flag], bool):
-                            raise HTTPException(422, "agent_invalid_input")
+                            raise input_error(flag, "bool_type", "Input should be a valid boolean")
                         filters[flag] = arguments[flag]
+            if name == "search_tracks":
+                for key, length in TRACK_FILTER_LENGTHS.items():
+                    if key in arguments:
+                        value = arguments[key]
+                        if not isinstance(value, str):
+                            raise input_error(key, "string_type", "Input should be a valid string")
+                        if len(value) > length:
+                            raise input_error(key, "string_too_long", f"Maximum length is {length}")
+                        filters[key] = value
+                if "role" in arguments:
+                    role = arguments["role"]
+                    if role not in TRACK_SEARCH_ROLES:
+                        raise input_error(
+                            "role", "literal_error", "Expected " + ", ".join(TRACK_SEARCH_ROLES)
+                        )
+                    filters["role"] = role
             method = {
                 "search_tracks": repository.tracks,
                 "search_albums": repository.albums,
@@ -1355,7 +1837,9 @@ class Core:
         if name == "get_track":
             identity = arguments.get("track_id")
             if not isinstance(identity, str) or len(identity) > 128:
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error(
+                    "track_id", "string_type", "track_id must be a string up to 128 characters"
+                )
             return self.get_track(actor, identity)
         if name == "get_personal_library":
             kind = arguments.get("kind")
@@ -1375,7 +1859,11 @@ class Core:
                 )
                 tracks = store.tracks(favorites["id"], limit=limit, offset=offset)
             elif kind != "history":
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error(
+                    "kind",
+                    "literal_error",
+                    "Input should be 'playlists', 'favorites' or 'history'",
+                )
             tracks["items"] = [self.projection(track) for track in tracks["items"]]
             return tracks
         if name == "inspect_library":
@@ -1383,21 +1871,38 @@ class Core:
         if name == "get_application_policy":
             actor.require("drafts:write")
             if arguments:
-                raise HTTPException(422, "agent_invalid_input")
+                raise AgentInputError.from_issues(
+                    [
+                        {
+                            "field": key,
+                            "type": "extra_forbidden",
+                            "message": "Extra inputs are not permitted",
+                        }
+                        for key in sorted(arguments)
+                    ]
+                )
             return self.application_policy(actor)
         if name == "create_draft":
-            return self.create_draft(actor, validate(DraftCreate, arguments))
+            summary = arguments.get("summary", True)
+            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+            created = self.create_draft(actor, validate(DraftCreate, draft_args))
+            return self.draft_tool_summary(created) if summary else created
         if name == "get_draft":
             return self.draft(actor, arguments.get("draft_id"))
         if name == "apply_draft":
             from wildstring.agent_models import Apply
 
             identity = arguments["draft_id"]
-            return self.apply_draft(
+            summary = arguments.get("summary", True)
+            applied = self.apply_draft(
                 actor,
                 identity,
-                validate(Apply, {k: v for k, v in arguments.items() if k != "draft_id"}),
+                validate(
+                    Apply, {k: v for k, v in arguments.items() if k not in {"draft_id", "summary"}}
+                ),
+                via_tool=True,
             )
+            return self.draft_tool_summary(applied) if summary else applied
         if name == "submit_inspection":
             from wildstring.agent_models import Inspection
 

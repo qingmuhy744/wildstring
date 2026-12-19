@@ -15,7 +15,7 @@ import type {
 } from './agent-api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   StateBadge,
   useWorkspaceResource,
@@ -51,7 +51,7 @@ export function AgentConnections({ user }: { user: User }) {
   const [form, setForm] = useState({ ...empty }),
     [editing, setEditing] = useState<AgentConnection | null>(null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [test, setTest] = useState<{ id: string; value: Record<string, unknown> } | null>(null),
     [hosts, setHosts] = useState(''),
@@ -106,7 +106,7 @@ export function AgentConnections({ user }: { user: User }) {
       setNotice(t('agentSettings.saveSuccessNotice'));
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -133,7 +133,7 @@ export function AgentConnections({ user }: { user: User }) {
       }
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -155,7 +155,7 @@ export function AgentConnections({ user }: { user: User }) {
       setNotice(t('agentSettings.policySavedNotice'));
       await policy.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -171,8 +171,8 @@ export function AgentConnections({ user }: { user: User }) {
           {t('agentSettings.refresh')}
         </button>
       </div>
-      <WorkspaceNotice error={error || list.error} notice={notice} unavailable={list.unsupported} />
-      {!list.unsupported && (
+      <WorkspaceNotice error={error || list.error} notice={notice} />
+      {!list.error && (
         <>
           <div>
             {list.items.map((item) => (
@@ -537,7 +537,7 @@ function Capabilities({ value }: { value: Record<string, unknown> }) {
           ) : key.includes('_at') ? (
             <span>{localDate(String(item))}</span>
           ) : key === 'trace_id' ? (
-            <DiagnosticId id={String(item)} />
+            <DiagnosticId expanded id={String(item)} />
           ) : (
             <span>{String(item)}</span>
           )}
@@ -548,6 +548,9 @@ function Capabilities({ value }: { value: Record<string, unknown> }) {
 }
 export const scopeKeys: Record<string, string> = {
   'library:read': 'agentSettings.scopeLibraryRead',
+  'lyrics:review': 'lyricsRevision.scope',
+  'books:review': 'bookStage.scope',
+  'books:text': 'bookStage.textScope',
   'library:manage': 'agentSettings.scopeLibraryManage',
   'personal:write': 'agentSettings.scopePersonalWrite',
   'web:search': 'agentSettings.scopeWebSearch',
@@ -569,7 +572,7 @@ function OAuthConnections() {
   >('client_secret_post');
   const [created, setCreated] = useState<OAuthClient | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<React.ReactNode>('');
   const [notice, setNotice] = useState('');
   const mcpUrl = new URL('mcp', document.baseURI).href;
 
@@ -593,7 +596,7 @@ function OAuthConnections() {
       setNotice(t('oauth.grantRevokedNotice'));
       await grants.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -628,7 +631,7 @@ function OAuthConnections() {
       setRedirectText('');
       await clients.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -645,7 +648,7 @@ function OAuthConnections() {
       setNotice(t('oauth.clientDeletedNotice'));
       await Promise.all([clients.reload(), grants.reload()]);
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -817,7 +820,7 @@ export function ToolCredentials({ user }: { user: User }) {
     [selected, setSelected] = useState<string[]>(['library:read']),
     [token, setToken] = useState(''),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   async function copyToken() {
     if (await copyTextToClipboard(token)) {
@@ -842,7 +845,7 @@ export function ToolCredentials({ user }: { user: User }) {
       setName('');
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -857,7 +860,7 @@ export function ToolCredentials({ user }: { user: User }) {
       setNotice(t('agentSettings.tokenRevokedNotice'));
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -912,7 +915,11 @@ export function ToolCredentials({ user }: { user: User }) {
                   {Object.keys(scopeKeys)
                     .filter(
                       (key) =>
-                        isOwner(user) || !['diagnostics:read', 'library:manage'].includes(key),
+                        isOwner(user) ||
+                        (key !== 'diagnostics:read' &&
+                          (!['lyrics:review', 'books:review', 'books:text'].includes(key) ||
+                            user.profile !== 'listener') &&
+                          (key !== 'library:manage' || user.profile === 'librarian')),
                     )
                     .map((key) => (
                       <label className="workspace-check" key={key}>
@@ -929,6 +936,18 @@ export function ToolCredentials({ user }: { user: User }) {
                       </label>
                     ))}
                 </div>
+                {selected.includes('books:text') && (
+                  <p className="muted">{t('bookStage.textDisclosure')}</p>
+                )}
+                {selected.includes('books:review') && (
+                  <p className="muted">{t('bookStage.disclosure')}</p>
+                )}
+                {selected.includes('lyrics:review') && (
+                  <p className="muted">{t('lyricsRevision.disclosure')}</p>
+                )}
+                {selected.includes('library:manage') && (
+                  <p className="muted">{t('transcriptReview.disclosure')}</p>
+                )}
               </fieldset>
               <div className="span-all">
                 <button className="primary" disabled={busy || !selected.length}>
@@ -973,7 +992,7 @@ export function AssistantPreferences() {
   const [days, setDays] = useState(30),
     [chatMaxCalls, setChatMaxCalls] = useState(12),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (prefs.value && !edited.current) {
@@ -1000,7 +1019,7 @@ export function AssistantPreferences() {
         clear ? t('agentSettings.clearHistoryNotice') : t('agentSettings.saveHistoryNotice'),
       );
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }

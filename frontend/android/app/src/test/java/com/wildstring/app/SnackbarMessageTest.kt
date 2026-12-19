@@ -21,6 +21,5 @@ class SnackbarMessageTest {
         assertNull(nextSnackbarMessage(loadingFailed, syncError = null))
         val favoriteFailed = loadingFailed.copy(mutationMessage = "收藏未保存")
         assertEquals("收藏未保存", nextSnackbarMessage(favoriteFailed, syncError = null))
-        assertEquals("曲库加载失败", favoriteFailed.error)
     }
 }

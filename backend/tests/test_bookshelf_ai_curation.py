@@ -7,21 +7,65 @@ import shutil
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_bookshelf import create_library
 from test_mcp_http import rpc
 from test_mcp_music import BASE, create_token, result, tool
 from test_multiple_libraries import HEADERS, listener
 
+from wildstring import agent_book_curation
+from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration
 from wildstring.agent_models import Evidence
 from wildstring.library import sidecar
 
 FIXTURE = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
+CATALOG_URL = "https://example.com/O'Brien/books/123"
+PUBLISHER_URL = "https://catalog.example.com/books/456"
+ARCHIVE_ROOT = "/Volumes/Book Archive"
+ARCHIVE_PATH = f"{ARCHIVE_ROOT}/作者/未发布.txt"
+DRAFT_TITLE = (
+    f"请整理{ARCHIVE_ROOT}下的书目。位于{ARCHIVE_ROOT}（原始资料）和"
+    f"{ARCHIVE_PATH}（原始资料）。简体/繁体见 '{CATALOG_URL}'（官方）"
+)
+REDACTED_DRAFT_TITLE = (
+    "请整理[redacted]下的书目。位于[redacted]（原始资料）和"
+    f"[redacted]（原始资料）。简体/繁体见 '{CATALOG_URL}'（官方）"
+)
+PATH_TITLE = (
+    "/books-old/作者/未发布.txt /books.2026/作者/未发布.txt 位于file:///C:/Book Archive/作者/未发布.txt "
+    f"/bookshelf file://{ARCHIVE_PATH}。简体/繁体见 '{CATALOG_URL}'（官方）"
+)
+REDACTED_PATH_TITLE = f"[redacted] [redacted] 位于[redacted] [redacted] [redacted]。简体/繁体见 '{CATALOG_URL}'（官方）"
+UNICODE_SIBLINGS = "/books备份/作者/未发布.txt file:///books备份/作者/未发布.txt"
+DRAFT_PROJECTIONS = [
+    pytest.param(True, DRAFT_TITLE, REDACTED_DRAFT_TITLE, id="compact"),
+    pytest.param(False, DRAFT_TITLE, REDACTED_DRAFT_TITLE, id="full"),
+    pytest.param("true", DRAFT_TITLE, REDACTED_DRAFT_TITLE, id="string"),
+    pytest.param(True, PATH_TITLE, REDACTED_PATH_TITLE, id="compact-paths"),
+    pytest.param(False, PATH_TITLE, REDACTED_PATH_TITLE, id="full-paths"),
+    pytest.param(True, UNICODE_SIBLINGS, "[redacted] [redacted]", id="compact-unicode-siblings"),
+    pytest.param(False, UNICODE_SIBLINGS, "[redacted] [redacted]", id="full-unicode-siblings"),
+]
+IMPORTED_DESCRIPTION = (
+    r"科幻/悬疑 · 2026/12/12 · 3/4 · A / B. /书库/有声书/foo.txt "
+    r"/Users/张/音乐/章节.txt C:\音乐\foo \\书房\共享\索引.txt "
+    """"/作者 书库/作品/note.txt" '/Library 1/有声书/chapter' """
+    r"""file:///Users/作者/Downloads/info.txt "file:/作者 书库/作品/info.txt" """
+    r"""'~/我的 目录/文件' "C:\个人 书库\章节" '\\书房\共享 文件\索引.txt'"""
+)
+REDACTED_DESCRIPTION = "科幻/悬疑 · 2026/12/12 · 3/4 · A / B. " + " ".join(["[redacted]"] * 11)
 BOOK_TOOLS = {
     "list_book_libraries",
     "list_books",
     "get_book_detail",
     "list_book_skipped_files",
+}
+SUMMARY_BOOL_ERROR = {
+    "error_code": "agent_invalid_input",
+    "validation_errors": [
+        {"field": "summary", "type": "bool_type", "message": "Input should be a valid boolean"}
+    ],
 }
 
 
@@ -29,13 +73,14 @@ BOOK_TOOLS = {
 def shelf(settings, authenticated_client, tmp_path):
     source = tmp_path / "physical-source"
     folder = source / "Tide Archive"
-    folder.mkdir(parents=True)
-    for name in ("01.mp3", "02.mp3", "03.mp3"):
+    disc = folder / "Disc 2"
+    disc.mkdir(parents=True)
+    for name in ("01.mp3", "02.mp3", "Disc 2/03.mp3"):
         shutil.copyfile(FIXTURE, folder / name)
     (folder / "metadata.json").write_text('{"title":"Tide Archive","author":"Old Author"}')
     (folder / "Note.txt").write_text("[b]A record of the coast.[/b]\nFor preview use only.")
     (folder / "Release.txt").write_text("Temporary information.")
-    (folder / "RELEASE.TXT").write_text("Duplicate temporary information.")
+    (disc / "RELEASE.TXT").write_text("Duplicate temporary information.")
     other = source / "Another"
     other.mkdir()
     shutil.copyfile(FIXTURE, other / "01.mp3")
@@ -100,6 +145,82 @@ def no_paths(value, shelf):
         shelf[2]["managed_root"],
     ):
         assert forbidden not in raw
+
+
+def add_redaction_roots(service, library):
+    with service.database.connect(write=True) as db:
+        db.executemany(
+            "INSERT INTO book_library_sources(library_id,id,root) VALUES (?,?,?)",
+            [
+                (library["id"], "catalog", "/books"),
+                (library["id"], "archive", ARCHIVE_ROOT),
+                (library["id"], "windows", r"C:\Book Archive"),
+            ],
+        )
+
+
+def test_curation_redaction_distinguishes_quoted_urls_and_adjacent_local_paths():
+    sanitize = agent_book_curation.path_sanitizer(["/books"])
+    assert sanitize(f"'{CATALOG_URL}','/books/作者 目录/note.txt'") == (
+        f"'{CATALOG_URL}',[redacted]"
+    )
+    assert sanitize(f"({CATALOG_URL}); file:/Users/作者/info.txt") == (
+        f"({CATALOG_URL}); [redacted]"
+    )
+    assert sanitize("目录 /作者，标签 科幻/悬疑 · 3/4 · A / B") == (
+        "目录 [redacted]，标签 科幻/悬疑 · 3/4 · A / B"
+    )
+    evidence_url = CATALOG_URL + "'(附录。)/books/123."
+    evidence = {"evidence": [{"url": evidence_url, "summary": 'From: "/作者 书库/简介"'}]}
+    assert sanitize(evidence) == {
+        "evidence": [{"url": evidence_url, "summary": "From: [redacted]"}]
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (f"请整理{ARCHIVE_ROOT}下的书目", "请整理[redacted]下的书目"),
+        (f"位于{ARCHIVE_ROOT}（原始资料）", "位于[redacted]（原始资料）"),
+        (f"位于{ARCHIVE_PATH}（原始资料）", "位于[redacted]（原始资料）"),
+        (f"路径 {ARCHIVE_PATH}", "路径 [redacted]"),
+        (f"file://{ARCHIVE_PATH}", "[redacted]"),
+        (f"位于file://{ARCHIVE_ROOT}/a.txt", "位于[redacted]"),
+        ("/books备份/作者/未发布.txt", "[redacted]"),
+        ("file:///books备份/作者/未发布.txt", "[redacted]"),
+        ("/bookshelf", "[redacted]"),
+        ("/books-old/作者/未发布.txt", "[redacted]"),
+        ("/books.2026/作者/未发布.txt", "[redacted]"),
+        ("位于file:///C:/Book Archive/作者/未发布.txt", "位于[redacted]"),
+        ("位于file:///tmp/a.txt", "位于[redacted]"),
+        ("profile:/tmp/a.txt", "profile:/tmp/a.txt"),
+        (CATALOG_URL, CATALOG_URL),
+        ("http://example.com/O'Brien/books/123", "http://example.com/O'Brien/books/123"),
+        (f"'{CATALOG_URL}'（官方）", f"'{CATALOG_URL}'（官方）"),
+        (f"'{CATALOG_URL}'（见{ARCHIVE_PATH}）", f"'{CATALOG_URL}'（见[redacted]）"),
+        ("简体/繁体 · 作词/作曲 · 华语流行/中国风", "简体/繁体 · 作词/作曲 · 华语流行/中国风"),
+        (r"位于C:\Book Archive\作者\未发布.txt（原始资料）", "位于[redacted]（原始资料）"),
+        ("位于C:/Book Archive/作者/未发布.txt（原始资料）", "位于[redacted]（原始资料）"),
+    ],
+)
+def test_curation_redaction_in_cjk_prose(value, expected):
+    sanitize = agent_book_curation.path_sanitizer(
+        [f" {ARCHIVE_ROOT}/ ", "/books", " C:\\Book Archive\\ "]
+    )
+    assert sanitize(value) == expected
+
+
+def test_curation_redaction_prefers_longest_configured_root():
+    nested_root = f"{ARCHIVE_ROOT}/Author Folder"
+    sanitize = agent_book_curation.path_sanitizer(
+        ["", "   ", "/", "/Volumes/Book", ARCHIVE_ROOT, f" {ARCHIVE_ROOT}/ ", nested_root, "/books"]
+    )
+    assert sanitize(f"位于 {nested_root}/目录/文件.txt，标签 科幻/悬疑") == (
+        "位于 [redacted]，标签 科幻/悬疑"
+    )
+    assert sanitize(f'"{nested_root}/新 目录/文件.txt" /bookshelf file://{ARCHIVE_PATH}') == (
+        "[redacted] [redacted] [redacted]"
+    )
 
 
 def test_book_tools_http_mcp_paging_and_visibility(shelf):
@@ -393,8 +514,16 @@ def test_book_draft_stays_visible_when_switching_music_libraries(shelf, tmp_path
     assert read.status_code == 200, read.text
 
 
-def test_model_tool_loop_is_single_book_session_and_manual(shelf):
-    api, service, _, book, _ = shelf
+@pytest.mark.parametrize(("summary", "title", "redacted_title"), DRAFT_PROJECTIONS)
+def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary, title, redacted_title):
+    api, service, library, book, source = shelf
+    add_redaction_roots(service, library)
+    seeded = api.patch(
+        f"/api/v1/books/{book['id']}/metadata",
+        json={"description": f"{IMPORTED_DESCRIPTION} {PUBLISHER_URL} {title}"},
+        headers=HEADERS,
+    )
+    assert seeded.status_code == 200, seeded.text
     configured = api.post(
         BASE + "/connections",
         headers=HEADERS,
@@ -440,30 +569,64 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf):
         if last["role"] == "user":
             message = model_call("get_book_detail", {"book_id": book["id"]})
         elif last["tool_call_id"] == "get_book_detail":
+            no_paths(last, shelf)
             detail = json.loads(last["content"])
+            assert detail["book"]["description"] == (
+                f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {redacted_title}"
+            )
             message = model_call(
                 "create_draft",
                 {
                     "kind": "book_curation",
-                    "title": "AI proposal",
+                    "title": title,
+                    "evidence": [
+                        {
+                            "source": "Book",
+                            "summary": f"From {ARCHIVE_PATH}",
+                            "url": CATALOG_URL,
+                        }
+                    ],
+                    "summary": summary,
                     "payload": {
                         "book_id": book["id"],
                         "state_digest": detail["state_digest"],
-                        "metadata": {"title": "AI reviewed"},
+                        "metadata": {"description": f"AI reviewed {source}/draft.txt"},
                     },
                 },
             )
         else:
-            assert json.loads(last["content"])["status"] == "pending"
-            message = {"content": "Draft ready for review."}
+            feedback = json.loads(last["content"])
+            if isinstance(summary, bool):
+                assert feedback["status"] == "pending"
+                assert feedback["kind"] == "book_curation"
+                assert feedback["preview_digest"]
+                assert ("payload" in feedback) is (not summary)
+                assert ("before" in feedback) is (not summary)
+                no_paths(feedback, shelf)
+                assert feedback["title"] == redacted_title
+                if not summary:
+                    assert feedback["payload"]["book_id"] == book["id"]
+                    assert feedback["payload"]["metadata"]["description"].startswith("AI reviewed ")
+                    assert feedback["before"]["metadata"]["description"] == (
+                        f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {redacted_title}"
+                    )
+                    assert feedback["evidence"][0]["summary"] == "From [redacted]"
+                    assert feedback["evidence"][0]["url"] == CATALOG_URL
+                message = {"content": "Draft ready for review."}
+            else:
+                assert feedback == SUMMARY_BOOL_ERROR
+                message = {"content": "The draft needs a boolean summary option."}
         return {"choices": [{"message": message}]}
 
     service.transport = transport
     response = api.post(url, json=payload, headers=HEADERS)
     assert response.status_code == 200, response.text
     run = response.json()
-    assert run["draft"]["status"] == "pending" and run["tool_calls"] == 2 and run["trace_id"]
-    no_paths(run, shelf)
+    assert run["tool_calls"] == 2 and run["trace_id"]
+    if isinstance(summary, bool):
+        assert run["draft"]["status"] == "pending"
+    else:
+        assert run["draft"] is None
     service.transport = lambda *_, **__: {
         "choices": [{"message": {"content": "No changes needed."}}]
     }
@@ -494,6 +657,197 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf):
     assert disabled.status_code == 200, disabled.text
     failure = api.post(url, json=payload, headers=HEADERS)
     assert failure.status_code == 403 and failure.json()["detail"] == "ai_connection_disabled"
+
+
+@pytest.mark.parametrize("kind", ["book_curation", "book_curation_batch"])
+def test_curation_idempotent_retry_rejects_retargeted_draft(shelf, monkeypatch, kind):
+    api, service, library, book, _ = shelf
+    other = next(
+        item for item in api.get("/api/v1/books").json()["items"] if item["id"] != book["id"]
+    )
+    actor = service.current_actor(api.get("/api/v1/auth/status").json()["user"]["id"])
+    monkeypatch.setattr(service, "connection_for", lambda *_: {})
+    trace_id = "retargeted-draft"
+    job = {"library_id": library["id"], "job_id": trace_id, "trace_id": trace_id}
+
+    def model_loop(current, *_args, tool_dispatch, **_kwargs):
+        detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
+        item = {
+            "book_id": book["id"],
+            "state_digest": detail["state_digest"],
+            "metadata": {"title": "First title"},
+        }
+        original = {
+            "title": "Original",
+            "kind": kind,
+            "idempotency_key": "retargeted-draft",
+            "payload": {"items": [item]} if kind == "book_curation_batch" else item,
+        }
+        created = api.post(BASE + "/drafts", json=original, headers=HEADERS)
+        assert created.status_code == 200, created.text
+        existing = created.json()
+        changed = {"book_id": other["id"], "metadata": {"title": "Other title"}}
+        edited = api.patch(
+            BASE + f"/drafts/{existing['id']}",
+            headers=HEADERS,
+            json={
+                "version": existing["version"],
+                "payload": {"items": [changed]} if kind == "book_curation_batch" else changed,
+            },
+        )
+        assert edited.status_code == 200, edited.text
+        with pytest.raises(HTTPException, match="book_curation_conflict") as exc:
+            tool_dispatch(current, "create_draft", original | {"summary": False})
+        assert exc.value.status_code == 409
+        return {"content": "No draft in scope", "tool_calls": 2}
+
+    monkeypatch.setattr(service, "model_loop", model_loop)
+    if kind == "book_curation":
+        outcome = agent_book_curation.generate(
+            service, actor, book["id"], GenerateBookCuration(connection_id="synthetic"), trace_id
+        )
+        assert outcome["draft"] is None
+    else:
+        body = CurateBatchRequest(mode="selection", book_ids=[book["id"]])
+        service.book_curation_jobs[trace_id] = actor.user_id, job
+        agent_book_curation._run_batch(service, actor, body, {}, job, [{"book_id": book["id"]}], {})
+        assert job["status"] == "completed"
+        assert job["draft_ids"] == []
+
+
+def test_single_book_cached_retry_checks_revoked_library_grant(shelf, monkeypatch):
+    api, service, library, book, _ = shelf
+    member, user_id = listener(api, [], profile="editor")
+    with member:
+        grant(api, library, user_id)
+        actor = service.current_actor(user_id)
+        monkeypatch.setattr(service, "connection_for", lambda *_: {})
+
+        def model_loop(current, *_args, tool_dispatch, **_kwargs):
+            detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
+            proposal = {
+                "title": "Original",
+                "kind": "book_curation",
+                "payload": {
+                    "book_id": book["id"],
+                    "state_digest": detail["state_digest"],
+                    "metadata": {"title": "Proposed title"},
+                },
+            }
+            assert tool_dispatch(current, "create_draft", proposal)["status"] == "pending"
+            grant(api, library, user_id, False)
+            with pytest.raises(HTTPException, match="draft_not_found") as exc:
+                tool_dispatch(
+                    service.refresh_actor(current), "create_draft", proposal | {"summary": False}
+                )
+            assert exc.value.status_code == 404
+            return {"content": "Access revoked", "tool_calls": 3}
+
+        monkeypatch.setattr(service, "model_loop", model_loop)
+        with pytest.raises(HTTPException, match="draft_not_found") as exc:
+            agent_book_curation.generate(
+                service,
+                actor,
+                book["id"],
+                GenerateBookCuration(connection_id="synthetic"),
+                "revoked",
+            )
+        assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_cached_draft_hides_skipped_preview_after_librarian_downgrade(shelf, monkeypatch, batch):
+    api, service, library, book, _ = shelf
+    member, user_id = listener(api, [], profile="librarian")
+    grant(api, library, user_id)
+    actor = service.current_actor(user_id)
+    monkeypatch.setattr(service, "connection_for", lambda *_: {})
+    job = {"library_id": library["id"], "job_id": "downgrade", "trace_id": "downgrade"}
+
+    def skipped_item(draft, field):
+        section = draft[field]
+        item = section["items"][0] if batch else section
+        return item["skipped_files"][0]
+
+    def assert_preview_hidden(draft):
+        assert "cleaned_preview" not in skipped_item(draft, "before")
+        assert "description" not in skipped_item(draft, "payload")
+        assert "A record of the coast." not in json.dumps(draft)
+
+    def model_loop(current, *_args, tool_dispatch, **_kwargs):
+        detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
+        skipped = next(
+            file for file in detail["skipped_files"] if file["relative_path"].endswith("Note.txt")
+        )
+        item = {
+            "book_id": book["id"],
+            "state_digest": detail["state_digest"],
+            "skipped_files": [{"item_id": skipped["id"], "action": "absorb_description"}],
+        }
+        proposal = {
+            "title": "Absorb reviewed note",
+            "kind": "book_curation_batch" if batch else "book_curation",
+            "payload": {"items": [item]} if batch else item,
+            "idempotency_key": "downgrade-test",
+            "summary": False,
+        }
+        first = tool_dispatch(current, "create_draft", proposal)
+        assert skipped_item(first, "before")["cleaned_preview"] == "A record of the coast."
+        assert skipped_item(first, "payload")["description"] == "A record of the coast."
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE users SET profile='editor' WHERE id=?", (user_id,))
+        current = service.refresh_actor(current)
+        detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
+        assert detail["skipped_files"] == []
+        retried = tool_dispatch(current, "create_draft", proposal)
+        assert retried["id"] == first["id"]
+        assert retried["preview_digest"] == first["preview_digest"]
+        assert skipped_item(retried, "before")["id"] == skipped["id"]
+        assert skipped_item(retried, "payload")["item_id"] == skipped["id"]
+        assert_preview_hidden(retried)
+        return {"content": "Ready", "tool_calls": 4}
+
+    monkeypatch.setattr(service, "model_loop", model_loop)
+    with member:
+        if batch:
+            service.book_curation_jobs[job["job_id"]] = actor.user_id, job
+            body = CurateBatchRequest(mode="selection", book_ids=[book["id"]])
+            agent_book_curation._run_batch(
+                service, actor, body, {}, job, [{"book_id": book["id"]}], {}
+            )
+            assert job["status"] == "completed", job
+            identity = job["draft_ids"][0]
+        else:
+            response = agent_book_curation.generate(
+                service,
+                actor,
+                book["id"],
+                GenerateBookCuration(connection_id="synthetic"),
+                "downgrade",
+            )
+            assert_preview_hidden(response["draft"])
+            identity = response["draft"]["id"]
+        read = member.get(BASE + f"/drafts/{identity}", headers=HEADERS)
+        assert read.status_code == 200, read.text
+        draft = read.json()
+        assert_preview_hidden(draft)
+        approval = {"preview_digest": draft["preview_digest"]}
+        denied = decision(member, draft, "approve", **approval)
+        assert denied.status_code == 403, denied.text
+        assert denied.json() == {"detail": "permission_required"}
+        assert member.get(BASE + f"/drafts/{identity}").json()["status"] == "pending"
+
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE users SET profile='librarian' WHERE id=?", (user_id,))
+        approved = decision(member, draft, "approve", **approval)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "approved"
+
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE users SET profile='editor' WHERE id=?", (user_id,))
+        rejected = decision(member, draft, "reject")
+        assert rejected.status_code == 200, rejected.text
+        assert rejected.json()["status"] == "rejected"
 
 
 @pytest.mark.parametrize("url", ["", "  \t\n"])
@@ -819,12 +1173,14 @@ def test_book_curation_drafts_require_all_book_libraries(shelf):
         assert member.get(BASE + f"/drafts/{single['id']}").status_code == 404
 
 
-def test_batch_jobs_scan_selection_and_model_privacy(shelf):
+@pytest.mark.parametrize(("summary", "title", "redacted_title"), DRAFT_PROJECTIONS)
+def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary, title, redacted_title):
     import time
 
     api, service, library, book, source = shelf
     url = BASE + f"/book-libraries/{library['id']}/curate-batch"
     clean = create_library(api, "Clean library")
+    add_redaction_roots(service, library)
     sent = []
 
     def transport(_url, *, payload, **kwargs):
@@ -838,25 +1194,55 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf):
             call, arguments = "get_book_detail", {"book_id": candidates[0]["book_id"]}
         elif last["tool_call_id"] == "get_book_detail":
             detail = json.loads(last["content"])
+            assert detail["book"]["description"] == (
+                f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {redacted_title} 科幻 / 悬疑"
+            )
             call, arguments = (
                 "create_draft",
                 {
                     "kind": "book_curation_batch",
-                    "title": "AI batch",
+                    "title": title,
+                    "evidence": [
+                        {"source": "Catalog", "summary": f"From {ARCHIVE_PATH}", "url": CATALOG_URL}
+                    ],
+                    "summary": summary,
                     "payload": {
                         "items": [
                             {
                                 "book_id": detail["book"]["id"],
                                 "state_digest": detail["state_digest"],
-                                "metadata": {"series_name": "Reviewed by AI"},
+                                "metadata": {"description": "Reviewed by AI"},
                             }
                         ]
                     },
                 },
             )
         else:
-            assert json.loads(last["content"])["status"] == "pending"
-            return {"choices": [{"message": {"content": "Review prepared"}}]}
+            feedback = json.loads(last["content"])
+            if isinstance(summary, bool):
+                assert feedback["status"] == "pending"
+                assert feedback["kind"] == "book_curation_batch"
+                assert feedback["preview_digest"]
+                assert feedback["title"] == redacted_title
+                if summary:
+                    assert feedback["book_count"] == 1
+                    assert "payload" not in feedback and "before" not in feedback
+                else:
+                    assert (
+                        feedback["payload"]["items"][0]["metadata"]["description"]
+                        == "Reviewed by AI"
+                    )
+                    description = feedback["before"]["items"][0]["metadata"]["description"]
+                    assert description == (
+                        f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {redacted_title} 科幻 / 悬疑"
+                    )
+                    assert feedback["evidence"][0]["summary"] == "From [redacted]"
+                    assert feedback["evidence"][0]["url"] == CATALOG_URL
+                content = "Review prepared"
+            else:
+                assert feedback == SUMMARY_BOOL_ERROR
+                content = "The draft needs a boolean summary option."
+            return {"choices": [{"message": {"content": content}}]}
         return {
             "choices": [
                 {
@@ -911,7 +1297,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf):
         api.patch(
             f"/api/v1/books/{book['id']}/metadata",
             headers=HEADERS,
-            json={"description": f"科幻 / 悬疑 Imported from {source}/example.txt"},
+            json={"description": f"{IMPORTED_DESCRIPTION} {PUBLISHER_URL} {title} 科幻 / 悬疑"},
         ).status_code
         == 200
     )
@@ -938,8 +1324,14 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf):
                 time.sleep(0.02)
                 job = api.get(address).json()
             assert job["status"] == "completed", job
-            assert job["tool_calls"] == 2 and len(job["draft_ids"]) == 1
-            assert api.get(BASE + f"/drafts/{job['draft_ids'][0]}").json()["status"] == "pending"
+            assert job["tool_calls"] == 2
+            if isinstance(summary, bool):
+                assert len(job["draft_ids"]) == 1
+                assert (
+                    api.get(BASE + f"/drafts/{job['draft_ids'][0]}").json()["status"] == "pending"
+                )
+            else:
+                assert job["draft_ids"] == []
     assert "科幻 / 悬疑" in json.dumps(sent, ensure_ascii=False)
 
 

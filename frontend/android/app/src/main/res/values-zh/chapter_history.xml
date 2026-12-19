@@ -1,0 +1,15 @@
+<resources>
+    <string name="haptics_preview">试试触感</string>
+    <string name="haptics_preview_hint">点按下方操作体验反馈。实际触感取决于设备和系统设置。</string>
+    <string name="haptics_tap">轻点 · 继续播放</string>
+    <string name="haptics_select">切换 · 选择章节</string>
+    <string name="haptics_confirm">确认 · 添加书签</string>
+    <string name="chapter_unknown">无记录</string>
+    <string name="chapter_unread">未读</string>
+    <string name="chapter_finished_reading">已读完</string>
+    <string name="chapter_read_percent">读至 %1$d%%</string>
+    <string name="chapter_opened">已打开</string>
+    <string name="chapter_unheard">未听</string>
+    <string name="chapter_finished_listening">已听完</string>
+    <string name="chapter_listened">听至 %1$s / %2$s</string>
+</resources>

@@ -1,0 +1,699 @@
+import { useModelConnections } from './model-connection';
+import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { ListeningRecap } from './book-listening-recap';
+import { Icon } from './icons';
+import { api, time } from './api';
+import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
+import { AudioChapterList } from './book-chapter-list';
+import { matchingChapter, type EbookChapter } from './book-reader';
+import { openModalDialog } from './modal-dialog';
+import { visibleInterval } from './visible-interval';
+import type { ContentMode } from './podcast-transcription';
+import { TranscriptionMode } from './transcription-mode';
+import type { Segment } from './podcast-transcript';
+import './book-stage.css';
+
+type ChapterData = {
+  can_transcribe: boolean;
+  content_mode?: ContentMode;
+  configured: boolean;
+  remote: boolean;
+  segments: Segment[] | null;
+  job: {
+    id: string;
+    status: string;
+    stage: string;
+    progress_chunk: number;
+    total_chunks: number;
+  } | null;
+};
+type Paragraph = { text: string; start?: number; end?: number };
+
+function alignedParagraphs(blocks: Paragraph[], segments: Segment[]) {
+  // Match unique anchors in reading order. No interpolation across omissions or repeated lines.
+  if (!segments.length) return blocks;
+  const clean = (text: string) =>
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\p{P}\p{Z}\s]/gu, '');
+  const lines = blocks.map((block) => clean(block.text));
+  const anchors = new Map<string, number>();
+  for (const [i, line] of lines.entries()) {
+    for (let j = 0; j + 8 <= line.length; j++) {
+      const anchor = line.slice(j, j + 8);
+      anchors.set(anchor, anchors.has(anchor) ? -1 : i);
+    }
+  }
+  const result = blocks.map(({ text }): Paragraph => ({ text }));
+  // A stray shared phrase can point far ahead. Keep the longest ordered chain of anchors.
+  const hits: { paragraph: number; row: Segment; previous: number }[] = [];
+  const tails: number[] = [];
+  for (const row of segments) {
+    const line = clean(row.text);
+    const matches = new Set<number>();
+    for (let j = 0; j + 8 <= line.length; j++) {
+      const index = anchors.get(line.slice(j, j + 8));
+      if (index !== undefined && index >= 0) matches.add(index);
+    }
+    if (matches.size !== 1) continue;
+    const [paragraph] = matches;
+    let lo = 0,
+      hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (hits[tails[mid]].paragraph <= paragraph) lo = mid + 1;
+      else hi = mid;
+    }
+    hits.push({ paragraph, row, previous: tails[lo - 1] ?? -1 });
+    tails[lo] = hits.length - 1;
+  }
+  for (let hit = tails.at(-1) ?? -1; hit >= 0; hit = hits[hit].previous) {
+    const { paragraph, row } = hits[hit];
+    const block = result[paragraph];
+    block.start = row.start;
+    block.end ??= row.end;
+  }
+  return result;
+}
+
+function FollowText({
+  rows,
+  session,
+  children,
+}: {
+  rows: Paragraph[];
+  session: BookAudioSession;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const body = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(true);
+  const clock = session.positionMs;
+  const timed = useMemo(
+    () =>
+      rows.flatMap((row, i) =>
+        row.start === undefined ? [] : [{ i, start: row.start, end: row.end! }],
+      ),
+    [rows],
+  );
+  useEffect(() => {
+    const root = body.current!;
+    let current: Element | undefined;
+    function update() {
+      const now = clock.read() / 1000;
+      let lo = 0,
+        hi = timed.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (timed[mid].start <= now) lo = mid + 1;
+        else hi = mid;
+      }
+      const line = timed[lo - 1];
+      const next = line && line.end > now ? root.children[line.i] : undefined;
+      if (next === current) return;
+      current?.removeAttribute('aria-current');
+      current = next;
+      current?.setAttribute('aria-current', 'time');
+      if (current && following) {
+        const delta =
+          current.getBoundingClientRect().top -
+          root.getBoundingClientRect().top -
+          Math.max(0, (root.clientHeight - current.clientHeight) / 2);
+        root.scrollBy({
+          top: delta,
+          behavior:
+            Math.abs(delta) > root.clientHeight ||
+            matchMedia('(prefers-reduced-motion: reduce)').matches
+              ? 'instant'
+              : 'smooth',
+        });
+      }
+    }
+    update();
+    const stop = clock.subscribe(update);
+    return () => {
+      stop();
+      current?.removeAttribute('aria-current');
+    };
+  }, [clock, timed, following]);
+  return (
+    <>
+      {(timed.length > 0 || children) && (
+        <div className="book-stage-actions">
+          {children}
+          {timed.length > 0 && (
+            <button
+              className="text-button book-follow"
+              type="button"
+              aria-pressed={following}
+              onClick={() => setFollowing(!following)}
+            >
+              {t(following ? 'podcastStage.follow' : 'podcastStage.return')}
+            </button>
+          )}
+        </div>
+      )}
+      <div
+        className="book-follow-body"
+        ref={body}
+        tabIndex={0}
+        onWheel={() => setFollowing(false)}
+        onTouchMove={() => setFollowing(false)}
+        onKeyDown={(e) => {
+          if (['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key))
+            setFollowing(false);
+        }}
+      >
+        {rows.map(({ start, text }, i) =>
+          start === undefined ? (
+            <p key={i}>{text}</p>
+          ) : (
+            <button
+              type="button"
+              key={i}
+              disabled={!session.canSeek}
+              onClick={() => session.seekToChapterMs(Math.round(start * 1000))}
+            >
+              <time>{time(start)}</time>
+              <span>{text}</span>
+            </button>
+          ),
+        )}
+      </div>
+    </>
+  );
+}
+
+const ChapterReading = memo(function ChapterReading({
+  book,
+  chapter,
+  session,
+  original,
+}: {
+  book: Book;
+  chapter: AudioChapter;
+  session: BookAudioSession;
+  original: boolean;
+}) {
+  const { t } = useTranslation();
+  const [data, setData] = useState<ChapterData>();
+  const [text, setText] = useState<{
+    title: string;
+    blocks: Paragraph[];
+    spine_index: number;
+  } | null>();
+  const [error, setError] = useState('');
+  const [originalError, setOriginalError] = useState(false);
+  const [summary, setSummary] = useState('');
+  useEffect(() => {
+    if (!summary) return;
+    const timer = window.setTimeout(() => setSummary(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [summary]);
+  const [busy, setBusy] = useState(false);
+  const [reload, refresh] = useState(0);
+  const [mode, setMode] = useState<ContentMode>();
+  const [force, setForce] = useState(false);
+  const [spines, setSpines] = useState<EbookChapter[]>([]);
+  const [spine, chooseSpine] = useState<number>();
+  const [batch, setBatch] = useState(false);
+  const [selected, select] = useState<number[]>([]);
+  const base = '/books/' + encodeURIComponent(book.id);
+  const index = chapter.chapter_index;
+  const chosenMode = mode ?? data?.content_mode ?? 'audiobook';
+  const status = data?.job?.status;
+  const pending = status === 'queued' || status === 'running';
+  useEffect(() => {
+    const request = new AbortController();
+    const signal = request.signal;
+    const load = async () => {
+      try {
+        const next = await api<ChapterData>(base + '/audiobook/transcripts/' + index, { signal });
+        if (!signal.aborted) {
+          setData(next);
+          setError('');
+        }
+      } catch {
+        if (!signal.aborted) setError(t('podcastStage.loadTranscriptFailed'));
+      }
+    };
+    void load();
+    const stop = pending ? visibleInterval(load, 5000) : undefined;
+    return () => {
+      request.abort();
+      stop?.();
+    };
+  }, [base, index, pending, reload, t]);
+  useEffect(() => {
+    if (!original) return;
+    const request = new AbortController();
+    const signal = request.signal;
+    setText(undefined);
+    void (async () => {
+      const { chapters } = await api<{ chapters: EbookChapter[] }>(base + '/ebook/manifest', {
+        signal,
+      });
+      if (signal.aborted) return;
+      const readable = chapters.filter((c) => !c.is_group);
+      setSpines(readable);
+      const candidate = matchingChapter(readable, chapter.title, index);
+      const match =
+        readable.find((c) => c.spine_index === spine) ??
+        (candidate.method === 'title' ? candidate.chapter : readable[index]) ??
+        readable[0];
+      if (!match) {
+        setText(null);
+        return;
+      }
+      const content = await api<{ title: string; blocks: Paragraph[]; spine_index: number }>(
+        base + '/ebook/chapters/' + match.spine_index,
+        { signal },
+      );
+      if (!signal.aborted) setText(content);
+    })().catch(() => {
+      if (!signal.aborted) setOriginalError(true);
+    });
+    return () => request.abort();
+  }, [base, chapter.title, index, original, reload, spine, t]);
+  const rows = useMemo(
+    () =>
+      original
+        ? text &&
+          alignedParagraphs(
+            text.blocks.filter((b) => b.text),
+            data?.segments ?? [],
+          )
+        : data?.segments,
+    [text, data?.segments, original],
+  );
+  async function submit(ids?: number[]) {
+    setBusy(true);
+    try {
+      if (ids) {
+        const r = await api<{ queued: number; skipped: number }>(base + '/audiobook/transcribe', {
+          method: 'POST',
+          body: JSON.stringify({ chapters: ids, content_mode: chosenMode, force }),
+        });
+        if (batch) setSummary(t('bookStage.queued', r));
+        setBatch(false);
+        setForce(false);
+      } else await api('/compute/jobs/' + data!.job!.id + '/cancel', { method: 'POST' });
+      refresh((n) => n + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('common.actionError'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const job = data?.job;
+  if (error || originalError)
+    return (
+      <p role="alert">
+        {error || t('bookStage.failed')}{' '}
+        <button
+          type="button"
+          onClick={() => {
+            setError('');
+            setOriginalError(false);
+            refresh((n) => n + 1);
+          }}
+        >
+          {t('bookshelf.retry')}
+        </button>
+      </p>
+    );
+  if (!data || (original && text === undefined)) return <p role="status">{t('common.loading')}</p>;
+  if (original && !text) return <p role="status">{t('bookStage.noMatch')}</p>;
+  const available = session.chapters?.filter((c) => !c.hidden) ?? [];
+  if (batch)
+    return (
+      <>
+        <div className="book-stage-actions">
+          <TranscriptionMode value={chosenMode} change={setMode} disabled={busy} />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setBatch(false);
+              setForce(false);
+            }}
+          >
+            {t('common.cancel')}
+          </button>
+          {available.length <= 500 && (
+            <button
+              type="button"
+              onClick={() =>
+                select(
+                  selected.length === available.length ? [] : available.map((c) => c.chapter_index),
+                )
+              }
+            >
+              {t(selected.length === available.length ? 'bookStage.none' : 'bookStage.all')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="primary"
+            disabled={!selected.length || busy}
+            onClick={() => void submit(selected)}
+          >
+            {t('bookStage.start', { total: selected.length })}
+          </button>
+        </div>
+        <label className="book-stage-actions">
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={force}
+            onChange={(e) => setForce(e.target.checked)}
+          />
+          {t('bookStage.overwrite')}
+          {force && <small>{t('bookStage.confirm')}</small>}
+        </label>
+        <div className="book-stage-list">
+          {available.map((c) => (
+            <label key={c.chapter_index}>
+              <input
+                type="checkbox"
+                checked={selected.includes(c.chapter_index)}
+                disabled={busy || (!selected.includes(c.chapter_index) && selected.length >= 500)}
+                onChange={(e) =>
+                  select(
+                    e.target.checked
+                      ? [...selected, c.chapter_index]
+                      : selected.filter((x) => x !== c.chapter_index),
+                  )
+                }
+              />
+              {c.title}
+            </label>
+          ))}
+        </div>
+      </>
+    );
+  const actions = original ? (
+    <>
+      {text && (
+        <select
+          aria-label={t('bookStage.originalChapter')}
+          value={text.spine_index}
+          onChange={(e) => chooseSpine(Number(e.target.value))}
+        >
+          {spines.map((c) => (
+            <option key={c.spine_index} value={c.spine_index}>
+              {c.title}
+            </option>
+          ))}
+        </select>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          chooseSpine(undefined);
+          refresh((n) => n + 1);
+          setSummary(t('bookStage.available'));
+        }}
+      >
+        {t('bookStage.rematch')}
+      </button>
+      {summary && <span role="status">{summary}</span>}
+    </>
+  ) : (
+    data.can_transcribe &&
+    (pending || data.configured || summary) && (
+      <>
+        {!pending && data.configured && (
+          <TranscriptionMode value={chosenMode} change={setMode} disabled={busy} />
+        )}
+        {rows && pending && (
+          <span role="status">
+            {status === 'queued' ? t('podcastStage.transcriptQueued') : t('workerLoad.processing')}
+          </span>
+        )}
+        {rows && status === 'failed' && <span role="alert">{t('bookStage.kept')}</span>}
+        {rows &&
+          !pending &&
+          data.configured &&
+          (force ? (
+            <>
+              <span>{t('bookStage.confirm')}</span>
+              <button type="button" disabled={busy} onClick={() => setForce(false)}>
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="primary"
+                onClick={() => void submit([index])}
+              >
+                {t('bookStage.rerun')}
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={() => setForce(true)}>
+              {t('bookStage.rerun')}
+            </button>
+          ))}
+        {pending ? (
+          <button type="button" disabled={busy} onClick={() => void submit()}>
+            {t('podcastStage.cancelTranscript')}
+          </button>
+        ) : (
+          !rows &&
+          data.configured && (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void submit([index])}
+            >
+              {t(status === 'failed' ? 'podcastStage.retry' : 'podcastStage.generateTranscript')}
+            </button>
+          )
+        )}
+        {data.configured && !force && (
+          <button
+            type="button"
+            onClick={() => {
+              setSummary('');
+              setBatch(true);
+            }}
+          >
+            {t('bookStage.batch')}
+          </button>
+        )}
+        {summary && <span role="status">{summary}</span>}
+      </>
+    )
+  );
+  return (
+    <>
+      {rows?.length ? (
+        <FollowText session={session} rows={rows}>
+          {actions}
+        </FollowText>
+      ) : (
+        <>
+          {actions && <div className="book-stage-actions">{actions}</div>}
+          {pending && job ? (
+            <div role="status">
+              {status === 'queued'
+                ? t('podcastStage.transcriptQueued')
+                : t('workerLoad.stages.' + job.stage, { defaultValue: t('workerLoad.processing') })}
+              {job.total_chunks > 0 && (
+                <progress
+                  aria-label={t('podcastStage.transcript')}
+                  max={job.total_chunks}
+                  value={job.progress_chunk}
+                />
+              )}
+            </div>
+          ) : (
+            <p role="status">
+              {t(
+                original
+                  ? 'bookStage.noMatch'
+                  : status === 'failed'
+                    ? 'bookStage.failed'
+                    : !data.can_transcribe
+                      ? 'bookStage.readOnly'
+                      : data.remote
+                        ? 'bookStage.remote'
+                        : !data.configured
+                          ? 'bookStage.noWorker'
+                          : 'bookStage.empty',
+              )}
+            </p>
+          )}
+        </>
+      )}
+    </>
+  );
+});
+
+export default function BookStage({
+  book,
+  session,
+  close,
+}: {
+  book: Book;
+  session: BookAudioSession;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [back, setBack] = useState<{ index: number; ms: number }>();
+  const [tab, setTab] = useState<'chapters' | 'original' | 'transcript' | 'recap'>('chapters');
+  const { models } = useModelConnections();
+  const hasAI = models.length > 0;
+  useEffect(() => {
+    if (tab === 'recap' && !hasAI) setTab('transcript');
+  }, [hasAI, tab]);
+  const [pdf, setPdf] = useState(book.ebook_summary?.format === 'pdf');
+  const [paired, setPaired] = useState(book.has_ebook);
+  const [check, setCheck] = useState('');
+  async function openOriginal() {
+    setCheck(t('common.loading'));
+    try {
+      const detail = await api<Book>('/books/' + encodeURIComponent(book.id));
+      if (detail.ebook_summary?.format === 'pdf') {
+        setPdf(true);
+        setCheck('');
+        return;
+      }
+      setPaired(detail.has_ebook);
+      setCheck(detail.has_ebook ? '' : t('bookStage.waiting'));
+      if (detail.has_ebook) setTab('original');
+    } catch {
+      setCheck(t('bookStage.failed'));
+    }
+  }
+  useEffect(() => openModalDialog(dialog.current), []);
+  const chapter = session.current;
+  return createPortal(
+    <dialog className="book-stage" ref={dialog} aria-label={t('bookStage.open')} onCancel={close}>
+      <header>
+        <button
+          data-initial-focus
+          className="collapse-player"
+          onClick={close}
+          type="button"
+          aria-label={t('nowPlaying.collapsePlayer')}
+        >
+          <Icon name="down" />
+          <span>{t('nowPlaying.collapse')}</span>
+        </button>
+        <span>{t('bookshelf.audiobook')}</span>
+      </header>
+      <div className="book-stage-layout">
+        <section className="book-stage-left">
+          <div className="book-stage-art">
+            {book.has_cover ? (
+              <img src={'/api/v1/books/' + encodeURIComponent(book.id) + '/cover'} alt="" />
+            ) : (
+              <span>{book.title}</span>
+            )}
+          </div>
+          <div>
+            <h2>{chapter?.title ?? book.title}</h2>
+            {book.title !== chapter?.title || book.narrators?.length || book.authors?.length ? (
+              <p>
+                {[
+                  book.title !== chapter?.title && book.title,
+                  book.authors?.join('、'),
+                  book.narrators?.join('、'),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            ) : null}
+          </div>
+          <BookAudio book={book} session={session} expanded />
+        </section>
+        <section className="book-stage-sheet">
+          <nav>
+            {(['chapters', 'original', 'transcript', 'recap'] as const).map((name) =>
+              (name === 'recap' && !hasAI) || (name === 'original' && pdf) ? null : name ===
+                  'original' && !paired ? (
+                <button key={name} type="button" onClick={() => void openOriginal()}>
+                  {t('bookStage.refreshText')}
+                </button>
+              ) : (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={tab === name}
+                  onClick={() => {
+                    setCheck('');
+                    setTab(name);
+                  }}
+                >
+                  {t('bookStage.' + name)}
+                </button>
+              ),
+            )}
+          </nav>
+          {check && <span role="status">{check}</span>}
+          {back && (
+            <div className="book-stage-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  session.choose(back.index, session.playing, back.ms);
+                  setBack(undefined);
+                }}
+              >
+                {t('bookStage.backToListening', {
+                  number: back.index + 1,
+                  time: time(back.ms / 1000),
+                })}
+              </button>
+            </div>
+          )}
+          {!chapter || !session.chapters ? (
+            <p role="status">{session.error || t('common.loading')}</p>
+          ) : tab === 'chapters' ? (
+            <div className="book-stage-chapters">
+              <AudioChapterList
+                inPlayer
+                bookId={book.id}
+                currentIndex={session.index}
+                clock={session.positionMs}
+                chapters={session.chapters}
+                playing={session.playing}
+                onChoose={(i, ms) => session.choose(i, true, ms)}
+              />
+            </div>
+          ) : chapter.hidden ? (
+            <p>{t('bookStage.hidden')}</p>
+          ) : tab === 'recap' && hasAI ? (
+            <ListeningRecap
+              key={chapter.chapter_index}
+              bookId={book.id}
+              session={session}
+              onTranscript={() => setTab('transcript')}
+              onJump={(index, ms) => {
+                setBack(back ?? { index: session.index, ms: session.positionMs.read() });
+                session.choose(index, session.playing, ms);
+                setTab('transcript');
+              }}
+            />
+          ) : (
+            <ChapterReading
+              key={chapter.chapter_index + tab}
+              book={book}
+              chapter={chapter}
+              session={session}
+              original={tab === 'original'}
+            />
+          )}
+        </section>
+      </div>
+    </dialog>,
+    document.body,
+  );
+}

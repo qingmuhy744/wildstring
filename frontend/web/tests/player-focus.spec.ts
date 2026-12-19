@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import { login, manageTab } from './helpers';
+import { captureExperience, login, manageTab, mockAssistantModel, section } from './helpers';
 
 async function expectFocusAbovePlayer(page: Page) {
   await expect
@@ -105,3 +105,48 @@ for (const theme of ['light', 'dark'] as const) {
     });
   });
 }
+
+test('专辑菜单、普通队列与助手示例保留键盘上下文', async ({ page }) => {
+  await mockAssistantModel(page);
+  await login(page);
+  await section(page, '专辑');
+  const trigger = page.locator('.album-card-action').first();
+  if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {
+    for (const width of [1360, 900]) {
+      await page.setViewportSize({ width, height: width === 900 ? 720 : 900 });
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await trigger.press('Enter');
+      await expect(page.getByRole('menuitem').first()).toBeFocused();
+      await captureExperience(page, 'album-menu', [width]);
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await trigger.press('Enter');
+  const options = page.getByRole('menuitem');
+  await expect(options.first()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(options.last()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(options.first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  const queue = page.locator('.player').getByRole('button', { name: '播放队列', exact: true });
+  await queue.press('Enter');
+  await expect(page.locator('.queue-panel .queue-heading button')).toBeFocused();
+  await expect(page.locator('.notification-entry')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(queue).toBeFocused();
+  await captureExperience(page, 'albums');
+  await section(page, '助手');
+  const example = page.locator('.workspace-prompts button').first();
+  await captureExperience(page, 'assistant');
+  await example.click();
+  const input = page.locator('.assistant-page textarea');
+  await expect(input).toHaveValue('来几首节奏舒缓的歌，适合现在听');
+  await expect(input).toBeFocused();
+  await input.fill('自己的问题');
+  await expect(example).toBeDisabled();
+  await expect(input).toHaveValue('自己的问题');
+});

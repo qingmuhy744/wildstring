@@ -51,6 +51,7 @@ data class BookCarrierProgress(
     @SerializedName("chapter_index") val chapterIndex: Int? = null,
     @SerializedName("chapter_position_ms") val chapterPositionMs: Long = 0,
     @SerializedName("updated_at") val updatedAt: Double = 0.0,
+    @SerializedName("spine_index") val spineIndex: Int? = null,
 )
 data class BookLibrary(
     val id: String,
@@ -103,13 +104,44 @@ data class BookAudioSummary(
     @SerializedName("chapter_count") val chapterCount: Int,
     @SerializedName("codec_summary") val codecSummary: String?,
 )
-data class BookChapter(@SerializedName("spine_index") val index: Int, val title: String, val level: Int? = null)
+data class BookChapter(
+    @SerializedName("spine_index") val index: Int,
+    val title: String,
+    val level: Int? = null,
+    @SerializedName("is_group") val isGroup: Boolean = false,
+    @SerializedName("target_spine_index") val targetSpineIndex: Int? = null,
+    @SerializedName("block_count") val blockCount: Int? = null,
+    @SerializedName("start_global_char") val startGlobalChar: Int = 0,
+) {
+    val contentsTarget: Int get() = if (isGroup) targetSpineIndex ?: index else index
+}
+
+data class PdfStroke(
+    @SerializedName("tool") val tool: String,
+    @SerializedName("points") val points: List<List<Float>>,
+)
+data class PdfInk(
+    @SerializedName("version") val version: Int,
+    @SerializedName("strokes") val strokes: List<PdfStroke>,
+)
+
 data class BookManifest(
     val chapters: List<BookChapter>,
     val sha256: String,
     @SerializedName("content_revision") val contentRevision: String? = null,
+    @SerializedName("last_readable_spine_index") val lastReadableSpineIndex: Int? = null,
+    @SerializedName("total_chars") val totalChars: Int = 0,
 ) {
     val cacheKey: String get() = if (contentRevision == null) sha256 else "$sha256:$contentRevision"
+
+    val completionSpine: Int? get() = lastReadableSpineIndex ?: chapters.lastOrNull()?.index
+
+    // Search, progress and annotations address the original spine, including headings.
+    internal fun readingOrder(): List<Int> {
+        val last = completionSpine ?: return emptyList()
+        return chapters.filter { it.index <= last && !it.isGroup && it.blockCount != 0 }
+            .map { it.index }.ifEmpty { listOf(last) }
+    }
 }
 
 internal fun List<BookChapter>.ebookContents(): List<BookChapter> =
@@ -158,6 +190,32 @@ data class BookAudioChapter(
 ) {
     val resolvedDurationMs: Long get() = if (durationMs > 0L) durationMs else (end - start).coerceAtLeast(0L)
 }
+data class BookCastClip(
+    val bookId: String,
+    val fileIndex: Int,
+    val clipStartMs: Long,
+    val clipEndMs: Long,
+) {
+    val fileId: String get() = "book_file_${bookId}_$fileIndex"
+
+    fun streamUrl(base: okhttp3.HttpUrl): okhttp3.HttpUrl =
+        base.newBuilder().addPathSegments("api/v1/books").addPathSegment(bookId)
+            .addPathSegments("audiobook/files/$fileIndex/stream").build()
+
+    fun relative(position: Long) = (position - clipStartMs).coerceIn(0L, clipEndMs - clipStartMs)
+}
+
+internal fun BookSummary.castChapter(chapter: BookAudioChapter) = Track(
+    id = "book_ch_${id}_${chapter.index}",
+    title = chapter.title.ifBlank { title },
+    artists = authors.ifEmpty { listOf(title) },
+    album = title,
+    durationMs = chapter.resolvedDurationMs,
+    hasCover = hasCover,
+    format = audiobookSummary?.codecSummary.orEmpty().substringBefore(',').trim(),
+    bookClip = BookCastClip(id, chapter.fileIndex, chapter.start, chapter.end),
+)
+
 internal fun List<BookAudioChapter>.audioSections(): List<String?> =
     map { it.sectionTitle?.takeIf(String::isNotBlank) }.distinct()
         .takeIf { sections -> sections.any { it != null } }.orEmpty()
@@ -178,14 +236,36 @@ internal fun List<BookAudioChapter>.filterAudioChapters(
 internal fun List<BookAudioChapter>.nextAudioChapter(index: Int): BookAudioChapter? =
     firstOrNull { it.index > index && !it.hidden }
 
-internal fun List<BookAudioChapter>.remainingAudioMs(index: Int, positionMs: Long): Long =
-    sumOf { chapter ->
-        when {
-            chapter.index == index -> (chapter.resolvedDurationMs - positionMs).coerceAtLeast(0L)
-            chapter.index > index && !chapter.hidden -> chapter.resolvedDurationMs
-            else -> 0L
-        }
+/** Whole-book positions omit hidden chapters. A boundary belongs to the next chapter. */
+internal class BookTimeline(chapters: List<BookAudioChapter>) {
+    private val visible = chapters.filterNot { it.hidden }
+    private val starts = visible.runningFold(0L) { sum, chapter -> sum + chapter.resolvedDurationMs }
+    private val offsets = visible.mapIndexed { i, chapter -> chapter.index to starts[i] }.toMap()
+    val available = visible.size > 1 && visible.all { it.resolvedDurationMs > 0 }
+    val total = starts.last()
+
+    fun elapsed(index: Int, position: Long) = offsets.getValue(index) + position
+
+    fun locate(ms: Long): Pair<Int, Long> {
+        val value = ms.coerceIn(0, total)
+        val i = starts.binarySearch(value).let { if (it < 0) -it - 2 else it }.coerceAtMost(visible.lastIndex)
+        return visible[i].index to value - starts[i]
     }
+}
+
+internal data class AudioTimeRemaining(val currentMs: Long, val followingMs: Long?) {
+    fun at(positionMs: Long): Long = (currentMs - positionMs).coerceAtLeast(0L) + (followingMs ?: 0L)
+}
+
+internal fun List<BookAudioChapter>.audioTimeRemaining(index: Int): AudioTimeRemaining {
+    var current = 0L
+    var following: Long? = null
+    for (chapter in this) {
+        if (chapter.index == index) current = chapter.resolvedDurationMs
+        else if (chapter.index > index && !chapter.hidden) following = (following ?: 0L) + chapter.resolvedDurationMs
+    }
+    return AudioTimeRemaining(current, following)
+}
 
 data class BookMetadataCandidate(
     val provider: String = "",
@@ -193,6 +273,18 @@ data class BookMetadataCandidate(
     @SerializedName("external_id") val externalId: String = "",
     val fields: JsonObject = JsonObject(),
 )
+data class ChapterVisit(
+    @SerializedName("position_ms") val positionMs: Long = 0,
+    val fraction: Float = 0f,
+    val completed: Boolean = false,
+)
+
+data class BookChapterHistory(
+    val reading: Map<Int, ChapterVisit>?,
+    val listening: Map<Int, ChapterVisit>?,
+    val incomplete: Set<String>?,
+)
+
 data class BookCheckpoint(
     val version: Int = 0,
     @SerializedName("spine_index") val spine: Int = 0,
@@ -221,6 +313,7 @@ internal fun BookSummary.withSavedProgress(progress: SavedBookProgress, chapterT
         overallRatio = if (reading) saved.overallRatio else if (total > 0) (saved.bookPosition.toDouble() / total).coerceIn(0.0, 1.0) else 0.0,
         completed = saved.completed,
         chapterIndex = saved.chapter.takeUnless { reading },
+        spineIndex = saved.spine.takeIf { reading },
         chapterPositionMs = saved.position,
         updatedAt = saved.updatedAt,
     )
@@ -249,6 +342,30 @@ data class BookEntity(val owner: String, val bookId: String, val payload: String
 data class BookEbookChapterMetaEntity(
     val owner: String, val bookId: String, val spineIndex: Int, val title: String, val cacheKey: String,
 )
+
+// Revisioned rows already store chapter JSON in the title column. Keep the
+// manifest's completion marker on the first row without changing Room keys.
+internal fun BookManifest.cacheRows(owner: String, bookId: String, gson: Gson) = chapters.mapIndexed { i, chapter ->
+    val title = when {
+        contentRevision == null -> chapter.title
+        i == 0 && lastReadableSpineIndex != null -> gson.toJsonTree(chapter).asJsonObject.apply {
+            addProperty("last_readable_spine_index", lastReadableSpineIndex)
+        }.toString()
+        else -> gson.toJson(chapter)
+    }
+    BookEbookChapterMetaEntity(owner, bookId, chapter.index, title, cacheKey)
+}
+
+internal fun List<BookEbookChapterMetaEntity>.cachedManifest(gson: Gson): BookManifest {
+    val key = first().cacheKey
+    if (':' !in key) return BookManifest(map { BookChapter(it.spineIndex, it.title) }, key)
+    val last = gson.fromJson(first().title, JsonObject::class.java)["last_readable_spine_index"]?.asInt
+    return BookManifest(
+        map { gson.fromJson(it.title, BookChapter::class.java) },
+        key.substringBefore(':'), key.substringAfter(':'), last,
+    )
+}
+
 @Entity(tableName = "bookshelf_audio_chapters", primaryKeys = ["owner", "bookId", "chapterIndex"])
 data class BookAudiobookChapterEntity(val owner: String, val bookId: String, val chapterIndex: Int, val payload: String)
 @Entity(tableName = "bookshelf_progress", primaryKeys = ["owner", "bookId", "kind"])
@@ -389,108 +506,113 @@ internal class BookSync(
         val checkpoint: BookCheckpoint? = null,
         val pendingPayload: JsonObject? = null,
         val baseVersion: Int = 0,
+        val earlierChapters: List<JsonObject>? = null,
     )
 
-    suspend fun load(): BookCheckpoint {
-        val localRow = owner?.let { repository.database.books().progress(it, id, kind) }
-        val localStored = localRow?.let { runCatching { gson.fromJson(it.payload, StoredProgress::class.java) }.getOrNull() }
-        val localFallback = localRow?.let { runCatching { gson.fromJson(it.payload, BookCheckpoint::class.java) }.getOrNull() }
-        return try {
-            val fresh = repository.api().bookProgress(id, kind, RequestOwner(profile))
-            version = fresh.version
-            val pending = localStored?.pendingPayload
-            var preservePending = false
-            val effective = if (pending != null && localStored.baseVersion == fresh.version) {
-                try {
-                    val push = pending.deepCopy().apply {
-                        addProperty("session_id", session)
-                        addProperty("device_id", device)
-                        addProperty("base_version", fresh.version)
-                        addProperty("sequence", ++sequence)
-                        addProperty("intent", "resume")
-                    }
-                    repository.api().saveBookProgress(id, kind, push, RequestOwner(profile)).also {
-                        version = it.version
-                        conflict = false
-                    }
-                } catch (_: IOException) {
-                    preservePending = true
-                    localStored.checkpoint ?: fresh
-                } catch (cause: HttpException) {
-                    when {
-                        cause.code() == 409 -> {
-                            blocked = true
-                            conflict = true
-                            repository.bookSyncConflict.value = id
-                            preservePending = true
-                            localStored.checkpoint ?: fresh
-                        }
-                        cause.code() == 408 || cause.code() == 429 || cause.code() >= 500 -> {
-                            preservePending = true
-                            localStored.checkpoint ?: fresh
-                        }
-                        else -> fresh
-                    }
-                }
-            } else {
-                fresh
-            }
-            if (owner != null && !preservePending) {
-                repository.database.books().saveProgress(
-                    BookProgressSyncEntity(owner, id, kind, gson.toJson(StoredProgress(checkpoint = effective))),
-                )
-            }
-            effective
-        } catch (cause: IOException) {
-            val offline = localStored?.checkpoint ?: localFallback ?: BookCheckpoint()
-            version = offline.version
-            offline
-        }
+    // One position per chapter. Reinsert a revisited chapter last so the final
+    // write restores the user's actual resume point even when reading backwards.
+    private val pending = linkedMapOf<Int, JsonObject>()
+
+    private fun enqueue(value: JsonObject) {
+        val index = value[if (kind == "reading") "spine_index" else "chapter_index"].asInt
+        pending.remove(index)
+        pending[index] = value
     }
 
-    suspend fun save(value: JsonObject) {
-        mutex.withLock {
-            if (blocked || profile != repository.session.cacheScope()) return
-            val intent = pendingIntent
-            pendingIntent = "resume"
-            val payload = value.deepCopy().apply {
+    private suspend fun store(checkpoint: BookCheckpoint) {
+        if (owner == null) return
+        val snapshot = StoredProgress(
+            checkpoint = checkpoint.copy(version = version),
+            pendingPayload = pending.values.lastOrNull(),
+            baseVersion = version,
+            earlierChapters = if (pending.size > 1) pending.values.toList().dropLast(1) else null,
+        )
+        repository.database.books().saveProgress(BookProgressSyncEntity(owner, id, kind, gson.toJson(snapshot)))
+    }
+
+    private suspend fun sendPending(intent: String, handoff: String? = null): BookCheckpoint {
+        val iterator = pending.values.iterator()
+        var nextIntent = intent
+        while (true) {
+            val payload = iterator.next().deepCopy().apply {
                 addProperty("session_id", session)
                 addProperty("device_id", device)
                 addProperty("base_version", version)
                 addProperty("sequence", ++sequence)
-                addProperty("intent", intent)
+                addProperty("intent", nextIntent)
             }
-            try {
-                val saved = repository.api().saveBookProgress(id, kind, payload, RequestOwner(profile))
-                version = saved.version
-                conflict = false
-                if (owner != null) {
-                    repository.database.books().saveProgress(
-                        BookProgressSyncEntity(owner, id, kind, gson.toJson(StoredProgress(checkpoint = saved))),
-                    )
-                }
-                repository.bookProgressSaved.emit(SavedBookProgress(profile, id, kind, saved))
+            // Replaying an older chapter must never generate a new handoff notification.
+            val saved = repository.api().saveBookProgress(
+                id, kind, payload, RequestOwner(profile), handoff.takeUnless { iterator.hasNext() },
+            )
+            version = saved.version
+            conflict = false
+            iterator.remove()
+            if (!iterator.hasNext()) return saved
+            nextIntent = "resume"
+        }
+    }
+
+    suspend fun load(): BookCheckpoint {
+        val localRow = owner?.let { repository.database.books().progress(it, id, kind) }
+        val local = localRow?.let { runCatching { gson.fromJson(it.payload, StoredProgress::class.java) }.getOrNull() }
+        local?.earlierChapters?.forEach(::enqueue)
+        local?.pendingPayload?.let(::enqueue)
+        val fresh = try {
+            repository.api().bookProgress(id, kind, RequestOwner(profile))
+        } catch (_: IOException) {
+            val offline = local?.checkpoint ?: localRow?.let {
+                runCatching { gson.fromJson(it.payload, BookCheckpoint::class.java) }.getOrNull()
+            } ?: BookCheckpoint()
+            version = offline.version
+            return offline
+        }
+        version = fresh.version
+        if (local?.baseVersion != version) pending.clear()
+        val effective = if (pending.isEmpty()) fresh else try {
+            sendPending("resume").also {
+                repository.bookProgressSaved.emit(SavedBookProgress(profile, id, kind, it))
+            }
+        } catch (_: IOException) {
+            local?.checkpoint ?: fresh
+        } catch (cause: HttpException) {
+            handleFailure(cause)
+            if (pending.isEmpty()) fresh else local?.checkpoint ?: fresh
+        }
+        store(effective)
+        return effective
+    }
+
+    private fun handleFailure(cause: HttpException) {
+        when (cause.code()) {
+            409 -> {
+                blocked = true
+                conflict = true
+                repository.bookSyncConflict.value = id
+            }
+            408, 429, in 500..599 -> Unit
+            else -> pending.clear()
+        }
+    }
+
+    suspend fun save(value: JsonObject, handoff: String? = null) {
+        mutex.withLock {
+            if (blocked || profile != repository.session.cacheScope()) return
+            val intent = pendingIntent
+            pendingIntent = "resume"
+            enqueue(value)
+            val saved = try {
+                sendPending(intent, handoff)
             } catch (cause: IOException) {
-                if (owner != null) {
-                    val localSnapshot = gson.fromJson(value, BookCheckpoint::class.java).copy(version = version)
-                    repository.database.books().saveProgress(
-                        BookProgressSyncEntity(
-                            owner,
-                            id,
-                            kind,
-                            gson.toJson(StoredProgress(checkpoint = localSnapshot, pendingPayload = value, baseVersion = version)),
-                        ),
-                    )
-                }
+                store(gson.fromJson(value, BookCheckpoint::class.java))
                 throw cause
             } catch (cause: HttpException) {
-                if (cause.code() == 409) {
-                    blocked = true
-                    conflict = true
-                    repository.bookSyncConflict.value = id
-                }
+                handleFailure(cause)
+                if (pending.isNotEmpty() && !blocked) store(gson.fromJson(value, BookCheckpoint::class.java))
                 throw cause
             }
+            store(saved)
+            repository.bookProgressSaved.emit(SavedBookProgress(profile, id, kind, saved))
         }
     }
 }

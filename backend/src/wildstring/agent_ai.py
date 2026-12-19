@@ -7,6 +7,7 @@ import re
 import socket
 import tempfile
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,6 +20,8 @@ from wildstring.agent_common import encoded, future, tool_definitions
 from wildstring.agent_models import MessageCreate
 from wildstring.agent_research import SEARCH_TOOLS, public_url
 from wildstring.agent_stream import RunTimeline, event_frame, event_response
+from wildstring.books import recap
+from wildstring.books.transcripts import transcript_coverage
 from wildstring.library.repository import now
 from wildstring.model_protocol import continuation
 from wildstring.model_protocol import parse as parse_model
@@ -40,6 +43,7 @@ MODEL_TOOLS = {
     "get_inspection_rules",
     "get_cover_candidates",
     "get_library_summary",
+    "list_metadata_values",
     "list_music_libraries",
     "get_playlist",
 } | BOOK_TOOLS.keys()
@@ -821,6 +825,10 @@ class Assistant:
         tool_dispatch=None,
         timeline=None,
     ):
+        # External review grants do not authorize the configured chat model.
+        reviews = {"lyrics:review", "books:review", "books:text"}
+        if not reviews.isdisjoint(actor.scopes):
+            actor = replace(actor, scopes=frozenset(actor.scopes) - reviews)
         definitions = [
             item
             for item in tool_definitions()
@@ -843,6 +851,14 @@ class Assistant:
             }
             for item in definitions
         ]
+        book_chat = allowed_tools is None and not background and tool_dispatch is None
+        if book_chat:
+            for tool in tools:
+                if tool["function"]["name"] == "get_book_detail":
+                    tool["function"]["description"] = (
+                        "读取书目和分页章节。有声书逐字稿覆盖数见 transcript_coverage。"
+                        "本次只提供数量，不提供正文。"
+                    )
         search = self.search_settings(actor) if allowed_tools is None else {}
         # Background inspections retain their existing authorization and scope.
         web_allowed = (
@@ -857,6 +873,12 @@ class Assistant:
             {"role": "system", "content": SYSTEM_PROMPT + "\n当前UTC时间：" + now()},
             *messages,
         ]
+        if book_chat:
+            context[0]["content"] += (
+                "\n讨论有声书先用 get_book_detail 核对 transcript_coverage。"
+                "ready_chapters 是有稿的可见章节数，未提供统计时不能推断没有逐字稿。"
+                "仅见书介时说明依据，不声称读过逐字稿。需要按收听进度查证时引导到播放器的「问 AI」。"
+            )
         from wildstring.model_protocol import options
 
         if not web_allowed and not (
@@ -1041,6 +1063,15 @@ class Assistant:
                     else:
                         dispatch = tool_dispatch or self.execute_tool
                         result = dispatch(self.refresh_actor(actor), name, arguments)
+                        if (
+                            book_chat
+                            and name == "get_book_detail"
+                            and result["book"]["has_audiobook"]
+                        ):
+                            with self.database.connect(scoped=False) as db:
+                                result["transcript_coverage"] = transcript_coverage(
+                                    db, result["book"]["id"]
+                                )
                     if name == "create_draft":
                         draft_ids.append(result["id"])
                 except HTTPException as failure:
@@ -1158,7 +1189,7 @@ class Assistant:
         return [dict(row) for row in rows]
 
     def create_conversation(self, actor, body):
-        selected = None if body.connection_id == "local" else body.connection_id
+        selected = body.connection_id
         if selected:
             self.connection_for(actor, selected)
         identity = uuid4().hex
@@ -1194,7 +1225,21 @@ class Assistant:
                 "SELECT s.message_id,s.sources FROM agent_message_sources s JOIN agent_messages m ON m.id=s.message_id WHERE m.conversation_id=?",
                 (identity,),
             ).fetchall()
-        source_map = {item["message_id"]: json.loads(item["sources"]) for item in source_rows}
+        attachments = {}
+        for item in source_rows:
+            sources = json.loads(item["sources"])
+            kind = sources[0].get("kind") if sources else None
+            if kind == "reader":
+                attachments[item["message_id"]] = {"reader": sources[0]["scope"]}
+            elif kind == "reader_card":
+                attachments[item["message_id"]] = {
+                    "card": sources[0]["card"],
+                    "passages": sources[1:],
+                }
+            elif kind == "book_passage":
+                attachments[item["message_id"]] = {"passages": sources}
+            else:
+                attachments[item["message_id"]] = {"sources": sources}
         with self.chat_progress_lock:
             progress = dict(self.chat_progress)
         running = {run["id"] for run in runs if run["status"] == "running"}
@@ -1211,7 +1256,8 @@ class Assistant:
             "messages": [
                 dict(message)
                 | {
-                    "sources": source_map.get(message["id"], []),
+                    "sources": [],
+                    **attachments.get(message["id"], {}),
                     "partial": message["role"] == "assistant" and message["run_id"] in streaming,
                 }
                 for message in messages
@@ -1293,14 +1339,31 @@ class Assistant:
                 update={"max_calls": self.assistant_preferences(actor)["chat_max_calls"]}
             )
         conversation = self.conversation(actor, identity)
+        scope = recap.resolve(body.reader, conversation, retry_id)
+        prepared = None
+        if scope:
+            question = (
+                body.content
+                if not retry_id
+                else next(
+                    m["content"]
+                    for m in conversation["messages"]
+                    if m["run_id"] == retry_id and m["role"] == "user"
+                )
+            )
+            prepared = (
+                *recap.prepare(self, actor, scope, question),
+                recap.history_for(conversation, scope, retry_id),
+            )
+            body = body.model_copy(update={"reader": scope})
         connection_id = (
             body.connection_id
             if "connection_id" in body.model_fields_set
             else conversation["connection_id"]
         )
-        if connection_id == "local":
-            connection_id = None
-        configuration = self.connection_for(actor, connection_id) if connection_id else None
+        if not connection_id:
+            raise HTTPException(422, "ai_connection_required")
+        configuration = self.connection_for(actor, connection_id)
         from wildstring.diagnostics import trace_id as current_trace
 
         run_id, message_id, trace_id = uuid4().hex, uuid4().hex, current_trace()
@@ -1334,9 +1397,7 @@ class Assistant:
                     ).fetchone()
                     if previous["status"] not in {"failed", "interrupted"} or original is None:
                         raise HTTPException(409, "ai_run_not_retryable")
-                    body = MessageCreate.model_construct(
-                        **body.model_dump(), content=original["content"]
-                    )
+                    body = MessageCreate.model_construct(**dict(body), content=original["content"])
                     previous_drafts = json.loads(previous["draft_ids"])
                     replaced = connection.execute(
                         "DELETE FROM agent_messages WHERE conversation_id=? AND run_id=? AND role='assistant' RETURNING rowid AS position,id",
@@ -1357,10 +1418,20 @@ class Assistant:
                         for message in conversation["messages"]
                         if message["run_id"] != retry_id and not message["partial"]
                     ]
+                    user_message_id = original["id"]
                 else:
+                    user_message_id = uuid4().hex
                     connection.execute(
                         "INSERT INTO agent_messages VALUES (?,?,?,?,?,?)",
-                        (uuid4().hex, identity, "user", body.content, now(), run_id),
+                        (user_message_id, identity, "user", body.content, now(), run_id),
+                    )
+                if scope:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO agent_message_sources VALUES (?,?)",
+                        (
+                            user_message_id,
+                            encoded([{"kind": "reader", "scope": scope.model_dump()}]),
+                        ),
                     )
                 connection.execute(
                     "INSERT INTO agent_runs(id,conversation_id,status,connection_id,connection_version,trace_id,created_at,updated_at,lease_until) VALUES (?,?,'running',?,?,?,?,?,?)",
@@ -1368,11 +1439,11 @@ class Assistant:
                         run_id,
                         identity,
                         connection_id,
-                        configuration["version"] if configuration else None,
+                        configuration["version"],
                         trace_id,
                         now(),
                         now(),
-                        future(configuration["timeout"] + 60 if configuration else 180),
+                        future(configuration["timeout"] + 60),
                     ),
                 )
                 connection.execute(
@@ -1417,6 +1488,7 @@ class Assistant:
                     previous_drafts,
                     events,
                     stream,
+                    prepared,
                 )
 
         if stream:
@@ -1443,6 +1515,7 @@ class Assistant:
         previous_drafts,
         events,
         streaming,
+        prepared,
     ):
         timeline = RunTimeline(events)
         initial_title = conversation["title"]
@@ -1482,7 +1555,9 @@ class Assistant:
 
         status, error = "succeeded", None
         try:
-            if configuration:
+            if prepared:
+                result = recap.answer(self, actor, body, configuration, prepared)
+            else:
                 deadline = time.monotonic() + max(180, configuration["timeout"] * 2)
                 messages, summary_calls = self.context_messages(
                     actor, conversation, configuration, body
@@ -1497,33 +1572,6 @@ class Assistant:
                     deadline=deadline,
                     on_text=progress,
                     timeline=timeline,
-                )
-            else:
-                status = "local_fallback"
-                candidates = self.repository_for(actor).tracks(q=body.content[:256], limit=10)[
-                    "items"
-                ]
-                prefix = localized_message(
-                    body.locale,
-                    "本次使用本地关键词检索，未调用模型。",
-                    "Local keyword search. No model was called.",
-                )
-                empty = localized_message(
-                    body.locale,
-                    "没有找到匹配歌曲；可以使用更短的歌名或艺人关键词。",
-                    "No matching tracks. Try a shorter title or artist keyword.",
-                )
-                result["content"] = (
-                    prefix
-                    + "\n"
-                    + (
-                        "\n".join(
-                            f"{track['title']} · {' / '.join(track['artists'])}"
-                            for track in candidates
-                        )
-                        if candidates
-                        else empty
-                    )
                 )
         except HTTPException as failure:
             status, error = "failed", str(failure.detail)

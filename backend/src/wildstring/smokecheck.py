@@ -46,6 +46,11 @@ def main(argv: list[str] | None = None) -> None:
     arguments = parser.parse_args(argv)
     if os.getuid() == 0:
         raise SystemExit("Container must run as a non-root user")
+    tmpdir = os.environ.get("TMPDIR")
+    if tmpdir != "/data/.tmp":
+        raise SystemExit("Set TMPDIR to /data/.tmp in the API container")
+    with TemporaryFile(dir=tmpdir) as probe:
+        probe.write(b"upload-temp-write-check")
     settings = Settings()
     with _open("http://127.0.0.1:8000/health/ready", {}) as response:
         if json.load(response).get("status") != "ok":
