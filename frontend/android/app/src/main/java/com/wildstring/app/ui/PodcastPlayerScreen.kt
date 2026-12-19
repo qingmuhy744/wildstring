@@ -621,6 +621,7 @@ private fun PodcastSeekSection(
         Text(
             formatPodcastTime(scrub?.toLong() ?: position),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
         )
@@ -628,6 +629,7 @@ private fun PodcastSeekSection(
         Text(
             formatPodcastTime(duration),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
         )

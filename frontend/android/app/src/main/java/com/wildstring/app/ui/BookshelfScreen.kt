@@ -848,7 +848,7 @@ internal fun BookshelfScreen(
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(hit.bookTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(hit.bookTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(stringResource(R.string.pdf_page_number_label, hit.page + 1), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 Text(stringResource(R.string.search_local_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                                             }
@@ -877,13 +877,13 @@ internal fun BookshelfScreen(
                                 ) {
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (thumb != null) {
-                                            Box(Modifier.size(72.dp, 46.dp).background(Color.White, RoundedCornerShape(6.dp)).padding(4.dp)) {
+                                            Box(Modifier.size(72.dp, 46.dp).background(Color(0xFFFAF9F4), RoundedCornerShape(6.dp)).padding(4.dp)) {
                                                 Image(checkNotNull(thumb).asImageBitmap(), null, Modifier.fillMaxSize())
                                             }
                                         }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(hit.bookTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(hit.bookTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(
                                                     when {
                                                         hit.page != null -> stringResource(R.string.pdf_page_number_label, hit.page + 1)

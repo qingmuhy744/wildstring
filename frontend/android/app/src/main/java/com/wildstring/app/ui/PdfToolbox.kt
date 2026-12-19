@@ -84,7 +84,7 @@ internal fun PdfToolbox(
         Surface(
             modifier = Modifier.offset { IntOffset(x, if (above) y - extra else y) }
                 .width(rail).height(barHeight).testTag("pdf-tools"),
-            shape = RoundedCornerShape(24.dp), color = scheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh,
             shadowElevation = 3.dp,
         ) {
             Box(Modifier.padding(4.dp)) {
@@ -186,7 +186,7 @@ internal fun PdfToolbox(
             val panelX = with(density) { if (pens.x < .5f) x + 64.dp.roundToPx() else x - panel.roundToPx() - 8.dp.roundToPx() }
             Surface(Modifier.offset { IntOffset(panelX.coerceIn(0, (width - panel.roundToPx()).coerceAtLeast(0)), 0) }
                 .align(Alignment.CenterStart).padding(top = topInset).width(panel).testTag("pdf-options"),
-                shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHigh, shadowElevation = 4.dp) {
+                shape = RoundedCornerShape(16.dp), color = scheme.surfaceContainerHigh, shadowElevation = 4.dp) {
                 key(pens.library, pens.selected, pens.tool) { PdfOptions(pens) }
             }
         }

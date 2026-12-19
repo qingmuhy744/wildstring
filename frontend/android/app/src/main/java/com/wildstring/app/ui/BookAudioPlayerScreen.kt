@@ -425,21 +425,38 @@ private fun ColumnScope.BookPlayerTransport(
             colors = playbackButtonColors(),
             modifier = Modifier.size(if (compact) 52.dp else 64.dp).testTag("book-audio-play-toggle").semantics { stateDescription = playbackState },
         ) {
+            val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
             Box(contentAlignment = Alignment.Center) {
                 if (bookState.loading || waitingForSpeaker || delayed(bookState.buffering, 300)) {
-                    CircularProgressIndicator(
-                        Modifier.size(48.dp),
-                        color = LocalContentColor.current.copy(alpha = 0.88f),
-                        trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                        strokeWidth = 2.dp,
-                    )
+                    val spinnerMod = Modifier.size(48.dp)
+                    if (motionAllowed) {
+                        CircularProgressIndicator(
+                            spinnerMod,
+                            color = LocalContentColor.current.copy(alpha = 0.88f),
+                            trackColor = LocalContentColor.current.copy(alpha = 0.2f),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            progress = { .75f },
+                            modifier = spinnerMod,
+                            color = LocalContentColor.current.copy(alpha = 0.88f),
+                            trackColor = LocalContentColor.current.copy(alpha = 0.2f),
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
-                Crossfade(bookState.playing, animationSpec = tween(130), label = "book-play-pause") { playing ->
+                val playPauseIcon: @Composable (Boolean) -> Unit = { playing ->
                     Icon(
                         if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                         if (playing) stringResource(R.string.pause) else stringResource(R.string.play),
                         Modifier.size(34.dp).offset(x = if (playing) 0.dp else 1.dp),
                     )
+                }
+                if (!motionAllowed) {
+                    playPauseIcon(bookState.playing)
+                } else {
+                    Crossfade(bookState.playing, animationSpec = tween(130), label = "book-play-pause", content = playPauseIcon)
                 }
             }
         }

@@ -259,7 +259,7 @@ internal fun PodcastTranscript(
                 items(timeline) { (position, label) ->
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = tactile { vm.seek(position) })
                         .heightIn(min = 48.dp).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(formatTime(position), Modifier.width(timeWidth).alignByBaseline(), style = MaterialTheme.typography.labelLarge,
+                        Text(formatTime(position), Modifier.width(timeWidth).alignByBaseline(), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.tertiary, fontFamily = FontFamily.Monospace)
                         Text(label, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -24,13 +24,14 @@ import kotlin.math.sin
     val resources = androidx.compose.ui.platform.LocalResources.current
     val pull = state.distanceFraction.coerceIn(0f, 1f)
     if (!refreshing && pull <= 0f) return
-    val phase = rememberWildStringPhase()
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    val phase = if (refreshing && motionAllowed) rememberWildStringPhase().value else 0f
     Surface(modifier.padding(top = 12.dp).size(48.dp).graphicsLayer {
         alpha = if (refreshing) 1f else pull
         scaleX = .75f + .25f * pull; scaleY = scaleX
     }.testTag("wildstring-refresh").semantics { contentDescription = if (refreshing) resources.getString(R.string.refreshing) else resources.getString(R.string.release_to_refresh) },
         shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        WildStrings(Modifier.fillMaxSize().padding(10.dp)) { if (refreshing) phase.value else pull * 3 }
+        WildStrings(Modifier.fillMaxSize().padding(10.dp)) { if (refreshing) phase else pull * 3 }
     }
 }
 

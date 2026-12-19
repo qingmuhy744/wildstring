@@ -107,6 +107,7 @@ class BookTranscriptAlignmentUiTest {
             add("before", JsonObject().apply {
                 addProperty("book_title", "盗墓笔记1七星鲁王宫")
                 addProperty("chapter_title", "七星鲁王宫01")
+                addProperty("reference_book_title", "盗墓笔记")
                 add("patches", JsonArray().apply {
                     add(JsonObject().apply { addProperty("start", 4.0); addProperty("end", 9.0); addProperty("speaker", "演播"); addProperty("text", "无邪翻开爷爷留下的战国帛书。") })
                     add(JsonObject().apply { addProperty("start", 9.0); addProperty("end", 13.0); addProperty("speaker", "演播"); addProperty("text", "第一章 七星鲁王公") })

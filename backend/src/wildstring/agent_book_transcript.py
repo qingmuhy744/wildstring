@@ -103,6 +103,13 @@ def check(service, actor, payload):
             "SELECT title FROM book_audiobook_chapters WHERE book_id=? AND chapter_index=?",
             (body.book_id, body.chapter_index),
         ).fetchone()
+        ref_title = None
+        if body.reference_book_id:
+            ref_row = db.execute(
+                "SELECT title FROM books WHERE id=?", (body.reference_book_id,)
+            ).fetchone()
+            if ref_row and ref_row["title"]:
+                ref_title = ref_row["title"]
     segments = result.get("polished") or result["raw"]
     previous = []
     for i, patch in enumerate(body.patches):
@@ -114,12 +121,15 @@ def check(service, actor, payload):
                 f"patches.{i}.text", "value_error", "Blank, unchanged or truncated segment"
             )
         previous.append(old)
-    return payload, {
+    before = {
         "library_id": book["library_id"],
         "book_title": book["title"],
         "chapter_title": chapter["title"],
         "patches": previous,
     }
+    if ref_title:
+        before["reference_book_title"] = ref_title
+    return payload, before
 
 
 def apply(db, actor, payload):

@@ -3,7 +3,7 @@ package com.wildstring.app.ui
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -20,12 +20,31 @@ import androidx.compose.ui.unit.dp
 
 @Composable internal fun FavoriteControl(loved: Boolean, pending: Boolean, click: () -> Unit) {
     val resources = androidx.compose.ui.platform.LocalResources.current
-    val color by animateColorAsState(if (loved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, label = "favorite-color")
-    val scale by animateFloatAsState(if (loved) 1.12f else 1f, label = "favorite-scale")
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    val targetColor = if (loved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val animatedColor by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "favorite-color",
+    )
+    val color = if (motionAllowed) animatedColor else targetColor
+    val scale = remember { Animatable(1f) }
+    var previousLoved by remember { mutableStateOf(loved) }
+    val pulseSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(loved, motionAllowed) {
+        if (!motionAllowed) {
+            scale.snapTo(1f)
+        } else if (loved && !previousLoved) {
+            scale.snapTo(1f)
+            scale.animateTo(1.15f, pulseSpec)
+            scale.animateTo(1f, pulseSpec)
+        }
+        previousLoved = loved
+    }
     Box(contentAlignment = Alignment.Center) {
         IconButton(click, enabled = !pending, modifier = Modifier.semantics { stateDescription = if (pending) resources.getString(R.string.favorite_saving) else if (loved) resources.getString(R.string.favorite_saved) else resources.getString(R.string.favorite_not_saved) }) {
             Icon(if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (loved) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add),
-                Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, tint = color)
+                Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }, tint = color)
         }
         if (pending) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 1.dp, color = color.copy(alpha = .4f))
     }

@@ -1,6 +1,7 @@
 package com.wildstring.app.ui
 
 import com.wildstring.app.R
+import com.wildstring.app.data.Track
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -11,6 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -89,13 +91,16 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
         if (currentQueueIndex >= 0) history.index = currentQueueIndex
         history.direction = slideDirection
     }
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
     var rawDragX by remember { mutableFloatStateOf(0f) }
     var draggingX by remember { mutableStateOf(false) }
+    val targetDragX = if (draggingX) rawDragX * 0.35f else 0f
     val animatedDragX = animateFloatAsState(
-        targetValue = if (draggingX) rawDragX * 0.35f else 0f,
-        animationSpec = if (draggingX) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = targetDragX,
+        animationSpec = if (!motionAllowed || draggingX) snap() else spring(stiffness = Spring.StiffnessMediumLow),
         label = "mini-player-drag-x",
     )
+    val dragX = if (motionAllowed) animatedDragX.value else targetDragX
     val previousTrack = tactile {
         history.direction = -1
         vm.previous()
@@ -122,27 +127,14 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
         remotePositionMs = remotePosition,
         durationMs = effectiveDuration,
         metadata = { coverGap ->
-            AnimatedContent(
-                targetState = track,
-                modifier = Modifier.fillMaxWidth().testTag("mini-player-open")
-                    .drawWithContent {
-                        withTransform({ translate(left = animatedDragX.value) }) {
-                            this@drawWithContent.drawContent()
-                        }
+            val trackModifier = Modifier.fillMaxWidth().testTag("mini-player-open")
+                .drawWithContent {
+                    withTransform({ translate(left = dragX) }) {
+                        this@drawWithContent.drawContent()
                     }
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = tactile(expand)),
-                transitionSpec = {
-                    val dir = slideDirection
-                    if (casting) {
-                        return@AnimatedContent androidx.compose.animation.EnterTransition.None
-                            .togetherWith(androidx.compose.animation.ExitTransition.None)
-                    }
-                    (fadeIn(tween(220)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { fullWidth -> dir * (fullWidth / 4) })
-                        .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { fullWidth -> -dir * (fullWidth / 4) })
-                },
-                contentKey = { it?.id },
-                label = "mini-player-track",
-            ) { currentTrack ->
+                }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = tactile(expand))
+            val trackContent: @Composable (Track?) -> Unit = { currentTrack ->
                 val title = currentTrack?.title ?: stringResource(R.string.cast_remote_playback)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -174,6 +166,21 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                         )
                     }
                 }
+            }
+            if (!motionAllowed || casting) {
+                Box(trackModifier) { trackContent(track) }
+            } else {
+                AnimatedContent(
+                    targetState = track,
+                    modifier = trackModifier,
+                    transitionSpec = {
+                        val dir = slideDirection
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { fullWidth -> dir * (fullWidth / 4) })
+                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { fullWidth -> -dir * (fullWidth / 4) })
+                    },
+                    contentKey = { it?.id },
+                    label = "mini-player-track",
+                ) { trackContent(it) }
             }
         },
         transport = { expanded ->
@@ -329,6 +336,7 @@ private fun MiniPlaybackButton(
         playing -> R.string.playback_playing
         else -> R.string.playback_paused
     })
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
     FilledIconButton(
         onClick = tactile(onToggle),
         modifier = modifier.size(48.dp).semantics {
@@ -343,17 +351,33 @@ private fun MiniPlaybackButton(
     ) {
         if (waiting || delayed(buffering, 300)) {
             val indicator = Modifier.size(18.dp).clearAndSetSemantics {}
-            if (playbackMotionAllowed()) {
+            if (motionAllowed) {
                 CircularProgressIndicator(indicator, color = LocalContentColor.current, strokeWidth = 2.dp)
             } else {
                 CircularProgressIndicator(progress = { .75f }, modifier = indicator, color = LocalContentColor.current, strokeWidth = 2.dp)
             }
         } else {
-            Icon(
-                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                null,
-                Modifier.size(22.dp).offset(x = if (playing) 0.dp else 1.dp),
-            )
+            val glyph: @Composable (Boolean) -> Unit = { isPlaying ->
+                Icon(
+                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    null,
+                    Modifier.size(22.dp).offset(x = if (isPlaying) 0.dp else 1.dp),
+                )
+            }
+            if (!motionAllowed) {
+                glyph(playing)
+            } else {
+                val fade = tween<Float>(240, easing = FastOutSlowInEasing)
+                AnimatedContent(
+                    targetState = playing,
+                    contentAlignment = Alignment.Center,
+                    transitionSpec = {
+                        (fadeIn(fade) + scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = .88f))
+                            .togetherWith(fadeOut(fade)).using(null)
+                    },
+                    label = "mini-playback-icon",
+                ) { glyph(it) }
+            }
         }
     }
 }
@@ -393,6 +417,16 @@ internal fun BookMiniPlayer(
     val selectNext = tactile(vm.bookPlayback::nextChapter)
     val waiting = bookState.loading || (bookState.casting && castState.waitingForDirectStart)
     val canSeek = bookState.activeChapter != null && !waiting && bookState.canSeek
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    val chapterHistory = remember(book.id) { QueueHistory(bookState.index) }
+    val previousIndex = chapterHistory.index
+    val chapterSlideDirection = if (bookState.index >= 0 && previousIndex >= 0 && bookState.index != previousIndex) {
+        if (bookState.index < previousIndex) -1 else 1
+    } else chapterHistory.direction
+    SideEffect {
+        if (bookState.index >= 0) chapterHistory.index = bookState.index
+        chapterHistory.direction = chapterSlideDirection
+    }
     MiniPlayerBar(
         modifier = Modifier
             .fillMaxWidth()
@@ -408,43 +442,61 @@ internal fun BookMiniPlayer(
         positionMs = vm.bookPlayback.positionMs,
         durationMs = bookState.durationMs.takeIf { it > 0L } ?: bookState.activeChapter?.resolvedDurationMs ?: 0L,
         metadata = { coverGap ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("book-mini-player-open")
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = tactile(expand),
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(coverGap),
-            ) {
-                BookCoverThumb(
-                    vm = vm,
-                    book = book,
-                    modifier = Modifier.size(width = 32.dp, height = 44.dp),
-                    cornerRadius = 6.dp,
-                    monogramSize = 16.sp,
+            val metadataModifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("book-mini-player-open")
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = tactile(expand),
                 )
-                Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
-                    Text(
-                        chapterTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            val metadataContent: @Composable (String) -> Unit = { displayTitle ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(coverGap),
+                ) {
+                    BookCoverThumb(
+                        vm = vm,
+                        book = book,
+                        modifier = Modifier.size(width = 32.dp, height = 44.dp),
+                        cornerRadius = 6.dp,
+                        monogramSize = 16.sp,
                     )
-                    if (subtitle.isNotBlank()) {
+                    Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                         Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
+                            displayTitle,
+                            style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
+            }
+            if (!motionAllowed || bookState.casting) {
+                Box(metadataModifier) { metadataContent(chapterTitle) }
+            } else {
+                AnimatedContent(
+                    targetState = bookState.index to chapterTitle,
+                    modifier = metadataModifier,
+                    transitionSpec = {
+                        val dir = chapterSlideDirection
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { fullWidth -> dir * (fullWidth / 4) })
+                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { fullWidth -> -dir * (fullWidth / 4) })
+                    },
+                    contentKey = { (idx, title) -> "${book.id}:$idx:$title" },
+                    label = "book-mini-player-chapter",
+                ) { (_, displayTitle) -> metadataContent(displayTitle) }
             }
         },
         transport = { expanded ->

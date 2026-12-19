@@ -58,6 +58,20 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  transform-origin: bottom right;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cast-output-popover {
+    transition:
+      opacity 180ms var(--ease-out),
+      transform 180ms var(--ease-out);
+  }
+  @starting-style {
+    .cast-output-popover {
+      opacity: 0;
+      transform: scale(0.96) translateY(6px);
+    }
+  }
 }
 
 .cast-output-popover button:focus-visible,
@@ -533,6 +547,7 @@
 .fullscreen-player .cast-output-popover {
   left: min(24px, 3vw);
   right: auto;
+  transform-origin: bottom left;
 }
 .fullscreen-quality .cast-output-wrap {
   min-width: 0;

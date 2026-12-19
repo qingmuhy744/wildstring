@@ -129,14 +129,14 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                     (if (expanded) rows else rows.take(5)).forEachIndexed { index, track ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text((index + 1).toString(), fontFamily = FontFamily.Monospace)
+                            Text((index + 1).toString(), style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace)
                             if (track == null) Text(stringResource(R.string.ask_unavailable))
                             else {
                                 Column(Modifier.weight(1f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Text(formatTime(track.durationMs), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                Text(formatTime(track.durationMs), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
                                 IconButton({ vm.play(listOf(track), 0) }) {
                                     Icon(Icons.Default.PlayArrow, stringResource(R.string.ask_play_one, track.title))
                                 }

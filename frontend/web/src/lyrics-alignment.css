@@ -57,7 +57,7 @@
   color: var(--muted);
 }
 .lyrics-alignment li strong {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .lyrics-alignment summary {
   cursor: pointer;

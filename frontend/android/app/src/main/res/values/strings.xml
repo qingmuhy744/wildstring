@@ -675,7 +675,7 @@
     <string name="agent_ws_applied_by_auto_policy">Applied according to your auto-curation settings.</string>
     <string name="agent_ws_assistant_history">Assistant history</string>
     <string name="agent_ws_assistant_intro">Find music, organize playlists or compare built-in track references.</string>
-    <string name="agent_ws_assistant_prompt_examples_heading">💡 Try asking me:</string>
+    <string name="agent_ws_assistant_prompt_examples_heading">Try asking</string>
     <string name="agent_ws_assistant_title">WildString Assistant</string>
     <string name="agent_ws_automatic_apply_error">Auto-apply incomplete: %1$s. Draft retained.</string>
     <string name="agent_ws_back">Back</string>
@@ -732,7 +732,7 @@
     <string name="agent_ws_draft_status_pending">Pending</string>
     <string name="agent_ws_draft_status_rejected">Rejected</string>
     <string name="agent_ws_draft_status_reverted">Reverted</string>
-    <string name="agent_ws_draft_version_hint">Version %1$d · Import only copies files; metadata and lyrics updates are stored in-app and not written back to audio files.</string>
+    <string name="agent_ws_draft_version_hint">Version %1$d</string>
     <string name="agent_ws_drafts_hint">Applied and rejected drafts are automatically archived into history, sorted by recent activity, preserving diffs and evidence.</string>
     <string name="agent_ws_drafts_tab_history">History · %1$d</string>
     <string name="agent_ws_drafts_tab_pending">Pending · %1$d</string>
@@ -792,7 +792,10 @@
     <string name="agent_ws_new_chat">New chat</string>
     <string name="agent_ws_no_channel_configured">No AI channel configured · Please add a model in account settings</string>
     <string name="agent_ws_no_deliveries">No external deliveries yet. Not configuring Telegram does not affect in-app notifications.</string>
-    <string name="agent_ws_not_revertible_hint">One-click revert is not available for this record.</string>
+    <string name="agent_ws_not_revertible_hint">Revert is not available for this record.</string>
+    <string name="agent_ws_run_failed">Generation failed. Retry or check your AI model settings.</string>
+    <string name="agent_ws_run_interrupted">Generation was interrupted. Send your message again to continue.</string>
+    <string name="agent_ws_unnamed_track">Untitled track</string>
     <string name="agent_ws_not_set">Not set</string>
     <string name="agent_ws_notifications">Notifications</string>
     <string name="agent_ws_notifications_with_count">Notifications · %1$d</string>

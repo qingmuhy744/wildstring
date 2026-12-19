@@ -1069,7 +1069,7 @@ dialog.book-edit-panel {
 }
 .reader-sources button {
   font-size: inherit;
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 0.35rem 0.5rem;
 }
 .reader-facts section + section {
@@ -1190,7 +1190,7 @@ dialog.book-edit-panel {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 12px 32px rgba(24, 22, 20, 0.14);
+  box-shadow: var(--modal-shadow);
 }
 .book-reader.book-reader-dark .book-reader-drawer {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
@@ -1223,7 +1223,7 @@ dialog.book-edit-panel {
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: 0 8px 24px rgba(24, 22, 20, 0.16);
+  box-shadow: var(--modal-shadow);
 }
 .book-highlight-bar.is-above {
   transform: translate(-50%, -100%);

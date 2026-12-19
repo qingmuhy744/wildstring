@@ -377,7 +377,7 @@ internal fun PdfUnifiedSearchPane(
                                     }.onSuccess { value = it }
                                 }
                                 if (thumb != null) {
-                                    Box(Modifier.size(84.dp, 46.dp).background(Color.White, MaterialTheme.shapes.small).padding(4.dp)) {
+                                    Box(Modifier.size(84.dp, 46.dp).background(Color(0xFFFAF9F4), MaterialTheme.shapes.small).padding(4.dp)) {
                                         Image(checkNotNull(thumb).asImageBitmap(), null, Modifier.fillMaxSize())
                                     }
                                 } else Icon(Icons.Default.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

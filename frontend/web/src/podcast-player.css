@@ -561,13 +561,13 @@
     inset 0 -2px 0 rgb(0 0 0 / 22%),
     0 2px 0 #1b0d0b,
     0 3px 4px rgb(0 0 0 / 30%);
-  transition: transform 110ms ease;
+  transition: transform 110ms var(--ease-out);
 }
 .fullscreen-player[data-player-kind='podcast'] .retro-keys button:hover:not(:disabled) {
   filter: brightness(1.08);
 }
 .fullscreen-player[data-player-kind='podcast'] .retro-keys button:active:not(:disabled) {
-  transform: none;
+  transform: translateY(1px);
   box-shadow:
     inset 0 1px 0 rgb(255 226 170 / 18%),
     inset 0 2px 4px rgb(0 0 0 / 35%),
@@ -587,7 +587,7 @@
 }
 .fullscreen-player[data-player-kind='podcast'] .retro-keys .retro-power[aria-pressed='true'],
 .fullscreen-player[data-player-kind='podcast'] .retro-keys .retro-power:active {
-  transform: none;
+  transform: translateY(1px);
   background: linear-gradient(180deg, #c9a46b, #a98150);
   box-shadow:
     inset 0 2px 4px rgb(70 38 16 / 45%),
@@ -1370,18 +1370,18 @@
   .playback-rate-control
   :is(select, .cast-fixed-rate) {
   min-height: 36px;
-  padding: 7px 24px 7px 10px;
+  padding: 7px 36px 7px 10px;
   border: 1px solid color-mix(in srgb, var(--paper-line) 78%, transparent);
   border-radius: 9px;
   color: var(--paper-ink);
-  background: color-mix(in srgb, var(--paper-ink) 5%, transparent);
+  background-color: color-mix(in srgb, var(--paper-ink) 5%, transparent);
 }
 .fullscreen-player[data-player-kind='podcast']
   .fullscreen-options
   .playback-rate-control
   select:hover {
   color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 .fullscreen-player[data-player-kind='podcast']

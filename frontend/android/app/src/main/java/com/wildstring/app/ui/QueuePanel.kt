@@ -341,9 +341,10 @@ internal fun PodcastQueueRows(
                     },
                 )
                 val onDismiss = remember { { value: SwipeToDismissBoxValue -> dismissAction.value(value) } }
+                val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
                 SwipeToDismissBox(
                     state = dismissState,
-                    modifier = Modifier.animateItem(placementSpec = if (active) null else androidx.compose.animation.core.spring())
+                    modifier = Modifier.animateItem(placementSpec = if (!motionAllowed || active) null else MaterialTheme.motionScheme.defaultSpatialSpec())
                         .fillMaxWidth().zIndex(if (active) 1f else 0f)
                         .graphicsLayer {
                             translationY = if (active) drag.top - (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.episodeId }?.offset ?: 0) else 0f
@@ -531,7 +532,8 @@ internal fun QueueList(
                 val current = row.entryId == currentEntry
                 val canSwipe = onSwipeRemove != null && allowRemove && !current && !active
                 DisposableEffect(row.entryId) { onDispose { handles.remove(row.entryId) } }
-                val rowModifier = Modifier.animateItem(placementSpec = if (active) null else androidx.compose.animation.core.spring())
+                val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+                val rowModifier = Modifier.animateItem(placementSpec = if (!motionAllowed || active) null else MaterialTheme.motionScheme.defaultSpatialSpec())
                     .fillMaxWidth().zIndex(if (active) 1f else 0f)
                     .graphicsLayer {
                         translationY = if (active) drag.top - (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.entryId }?.offset ?: 0) else 0f

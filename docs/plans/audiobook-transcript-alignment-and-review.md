@@ -22,4 +22,4 @@
 - [x] `make check`、Web `make build-web` + Playwright `bookshelf.spec.ts --project=desktop` 通过。
 - [x] Android `BookTranscriptAlignmentUiTest`、`PdfSyncIndicatorTest`、`PdfInputFrameTest`、`BookshelfRealBackendTest` 全通过，新截图通过视觉复检。
 - [x] `make android-ci` 通过（454/454 单测、`lintDebug`、`lintRelease`、`assembleRelease` R8）。
-- [ ] 本地提交并发布 Dev 1268 验证冷启动冒烟。
+- [x] 本地提交并发布 Dev 1268 验证冷启动冒烟。
