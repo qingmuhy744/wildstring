@@ -3,6 +3,7 @@
 ## 1. 定位与文档
 
 - 产品定位为 AI native 的自托管音乐与播客播放器，覆盖 Python 后端及 Web、Android 客户端（原生 macOS 与 iOS 客户端已暂时归档）。
+- **1.0 前的兼容策略**：优先保证架构清晰、产品逻辑一致，允许不兼容变更（Breaking Change）。默认直接替换旧接口、配置和行为，不为未正式发布的版本保留别名、双轨逻辑或回退分支。同步更新受影响的调用方、契约和测试，交付时说明升级影响。涉及已有用户数据时，保留必要的迁移路径。
 - 动手前先读 `docs/product/scope.md`、`DESIGN.md` 和相关契约。文档中的计划不代表已实现，交付时分别说明实现与验证状态。活动树只保留现行文档与未结束方案；历史方案、审计和批次细节通过 Git 查询，发布记录保留在 `docs/releases/`。
 - 文档职责：`AGENTS.md` 管工作流程与验收，`DESIGN.md` 管视觉与布局规范（数值只在这里维护，技能与其他文档引用而不复制），产品范围以 `docs/product/scope.md` 为准，开发运维入口见 `docs/development.md`，版本记录见 `docs/releases/`，实现状态以其引用契约为准。命令以 `Makefile`、schema 以代码常量为准，其他文档链接而不复制易变数值。
 - 新增或修改 MCP 工具、草案、Prompt 或 Resource 前，先按 `docs/architecture/mcp-design.md` 完成准入评审并同步更新对应契约。
