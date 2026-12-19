@@ -553,12 +553,18 @@ export default function BookStage({
   useEffect(() => {
     if (tab === 'recap' && !hasAI) setTab('transcript');
   }, [hasAI, tab]);
+  const [pdf, setPdf] = useState(book.ebook_summary?.format === 'pdf');
   const [paired, setPaired] = useState(book.has_ebook);
   const [check, setCheck] = useState('');
   async function openOriginal() {
     setCheck(t('common.loading'));
     try {
       const detail = await api<Book>('/books/' + encodeURIComponent(book.id));
+      if (detail.ebook_summary?.format === 'pdf') {
+        setPdf(true);
+        setCheck('');
+        return;
+      }
       setPaired(detail.has_ebook);
       setCheck(detail.has_ebook ? '' : t('bookStage.waiting'));
       if (detail.has_ebook) setTab('original');
@@ -611,7 +617,8 @@ export default function BookStage({
         <section className="book-stage-sheet">
           <nav>
             {(['chapters', 'original', 'transcript', 'recap'] as const).map((name) =>
-              name === 'recap' && !hasAI ? null : name === 'original' && !paired ? (
+              (name === 'recap' && !hasAI) || (name === 'original' && pdf) ? null : name ===
+                  'original' && !paired ? (
                 <button key={name} type="button" onClick={() => void openOriginal()}>
                   {t('bookStage.refreshText')}
                 </button>

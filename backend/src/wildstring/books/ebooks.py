@@ -617,6 +617,10 @@ def parse_ebook(stream, suffix):
     validate_upload(f"book{suffix}", "", data)
     stream.seek(0)
     try:
+        if suffix == ".pdf":
+            from wildstring.books.pdf import parse_pdf
+
+            return parse_pdf(stream, MAX_EBOOK_BYTES)
         return parse_epub(stream) if suffix == ".epub" else parse_txt(stream)
     except (
         BadZipFile,

@@ -63,7 +63,7 @@ from wildstring.library.sidecar import (
     write_asset,
 )
 
-EBOOK_SUFFIXES = {".epub", ".txt"}
+EBOOK_SUFFIXES = {".epub", ".txt", ".pdf"}
 BOOK_AUDIO_SUFFIXES = AUDIO_SUFFIXES & {".m4b", ".m4a", ".mp3", ".flac", ".ogg", ".opus"}
 DESCRIPTION_NAMES = ("desc.txt",)
 METADATA_TEXT_NAMES = {*DESCRIPTION_NAMES, "reader.txt"}
@@ -895,7 +895,8 @@ class Books:
                 if digest(saved) != value:
                     raise HTTPException(409, "book_file_conflict")
         try:
-            self.cache(key, chapters, images)
+            if suffix != ".pdf":
+                self.cache(key, chapters, images)
             stamp = time.time()
             char_count = 0
             rows = []
@@ -2011,7 +2012,7 @@ class Books:
         ebook_entry = manifest.get("ebook")
         if isinstance(ebook_entry, dict) and isinstance(ebook_entry.get("sha256"), str):
             fmt = ebook_entry.get("format")
-            if fmt in {"epub", "txt"}:
+            if f".{fmt}" in EBOOK_SUFFIXES:
                 for entry in sorted(book_dir.iterdir(), key=lambda p: p.name):
                     if (
                         entry.is_file()

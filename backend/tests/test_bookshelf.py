@@ -4074,3 +4074,64 @@ def test_chapter_progress_is_personal_sparse_and_versioned(
         assert client.get(history).json()["incomplete"] == ["listening"]
         client.delete(prefix + "/progress", headers=HEADERS).raise_for_status()
         assert not client.get(history).json()["incomplete"]
+
+
+def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "pdf"
+    source.mkdir()
+    path = source / "pages.pdf"
+    Image.new("RGB", (240, 320), "white").save(
+        path, save_all=True, append_images=[Image.new("RGB", (400, 200), "blue")]
+    )
+    with authenticated_client(settings) as owner:
+        library = create_library(owner, "Pages", source_roots=[str(source)], default_access="all")
+        scan = owner.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS)
+        assert scan.json()["added_books"] == 1, scan.text
+        book = owner.get("/api/v1/books").json()["items"][0]
+        root = f"/api/v1/books/{book['id']}"
+        manifest = owner.get(root + "/ebook/manifest").json()
+        assert manifest["format"] == "pdf" and len(manifest["chapters"]) == 2
+        pdf = root + "/ebook/pdf/" + manifest["sha256"]
+        assert owner.get(pdf + "/1/page.jpg").content.startswith(b"\xff\xd8")
+        assert owner.get(pdf + "/2/page.jpg").status_code == 404
+        progress = owner.put(
+            root + "/reading-progress",
+            headers=HEADERS,
+            json={
+                "session_id": "abcdefghijklmnop",
+                "device_id": "tablet",
+                "sequence": 1,
+                "base_version": 0,
+                "spine_index": 0,
+                "block_index": 0,
+                "char_offset": 0,
+                "reading_mode": "paginated",
+            },
+        )
+        assert progress.json()["overall_ratio"] == 0.5, progress.text
+        ink = pdf + "/0/ink"
+        body = {"version": 0, "strokes": [{"tool": "pen", "points": [[0.25, 0.75], [1, 0]]}]}
+        assert owner.put(ink, json=body, headers=HEADERS).json() == {"version": 1}
+        assert owner.put(ink, json=body, headers=HEADERS).status_code == 409
+        assert owner.get(ink).json() == body | {"version": 1}
+        reader, _ = listener(owner, [])
+        assert reader.get(ink).json() == {"version": 0, "strokes": []}
+        assert reader.get(pdf + "/0/page.jpg").status_code == 200
+        assert (
+            owner.put(
+                ink,
+                json={"version": 1, "strokes": [{"tool": "marker", "points": [[-1, 2]]}]},
+                headers=HEADERS,
+            ).status_code
+            == 422
+        )
+        assert owner.get(root + "/ebook/download").content == path.read_bytes()
+        for payload, expected in [(b"%PDF-broken", 422), (path.read_bytes(), 201)]:
+            uploaded = owner.post(
+                "/api/v1/books/upload",
+                headers=HEADERS,
+                files={"file": ("book.pdf", payload, "application/pdf")},
+            )
+            assert uploaded.status_code == expected, uploaded.text

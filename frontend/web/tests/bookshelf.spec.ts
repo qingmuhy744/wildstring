@@ -3117,3 +3117,81 @@ test('笔记区分加载、失败、重试后为空与权限不足', async ({ pa
   await expect(panel.getByRole('button', { name: '重试' })).toHaveCount(0);
   await captureExperience(page, 'notes-denied');
 });
+
+test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码', async ({ page }, info) => {
+  await login(page);
+  const source = await page.context().newPage();
+  await source.setContent(
+    '<style>body{padding:50px;font:22px Georgia;color:#243842}h1{font-size:36px}section{break-before:page}</style><h1>Field Notes</h1><p>01 &nbsp; Sunlight and shadows</p><hr/><p>Observe how the direction of the light changes.</p><section><h1>Evening studies</h1></section>',
+  );
+  const buffer = await source.pdf({ format: 'A5' });
+  await source.close();
+  const library = await page.request.post('/api/v1/book-libraries', {
+    headers: bookClientHeaders,
+    data: { name: 'PDF sample' },
+  });
+  const { id: libraryId } = await library.json();
+  const upload = await page.request.post('/api/v1/books/upload', {
+    headers: bookClientHeaders,
+    multipart: {
+      library_id: libraryId,
+      file: { name: 'Field Notes.pdf', mimeType: 'application/pdf', buffer },
+    },
+  });
+  expect(upload.status()).toBe(201);
+  const { id } = await upload.json();
+  const root = '/api/v1/books/' + id;
+  const { sha256 } = await (await page.request.get(root + '/ebook/manifest')).json();
+  const ink = root + '/ebook/pdf/' + sha256 + '/0/ink';
+  expect(
+    (
+      await page.request.put(ink, {
+        headers: bookClientHeaders,
+        data: {
+          version: 0,
+          strokes: [
+            {
+              tool: 'pen',
+              points: [
+                [0.12, 0.2],
+                [0.33, 0.21],
+                [0.54, 0.19],
+              ],
+            },
+          ],
+        },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  let writes = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/ink') && r.method() === 'PUT') writes++;
+  });
+  await section(page, '书架');
+  await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+  await page
+    .locator('.bookshelf-grid')
+    .getByRole('button', { name: /Field Notes/ })
+    .click();
+  await page.getByRole('button', { name: '阅读', exact: true }).click();
+  const reader = page.locator('.pdf-reader');
+  const stroke = reader.locator('polyline');
+  await expect(stroke).toHaveCount(1);
+  for (const width of [1360, 1024]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, reader, info, 'pdf-' + width);
+  }
+  await reader.getByRole('button', { name: '放大' }).click();
+  await expect(stroke).toHaveCount(1);
+  await reader.getByRole('button', { name: '下一页' }).click();
+  await expect(reader.getByRole('img', { name: '第 2 页' })).toBeVisible();
+  await expect(stroke).toHaveCount(0);
+  await expect
+    .poll(
+      async () => (await (await page.request.get(root + '/reading-progress')).json()).spine_index,
+    )
+    .toBe(1);
+  await reader.getByRole('button', { name: '返回书籍' }).click();
+  await expect(reader).toHaveCount(0);
+  expect(writes).toBe(0);
+});

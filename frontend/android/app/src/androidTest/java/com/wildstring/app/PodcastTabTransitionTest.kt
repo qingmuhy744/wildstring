@@ -301,8 +301,9 @@ class PodcastTabTransitionTest {
         assertTrue("Reading tabs belong inside the reading column",
             article.contains(notes.center) && article.contains(transcript.center) && notes.bottom <= bounds("podcast-article")!!.top)
         assertTrue("Sleep belongs above the transport", header.contains(bounds("podcast-sleep-timer")!!.center))
-        assertEquals("Playback toolbar and transport share a column", controls.left, header.left, 1f)
-        assertEquals("Playback toolbar and transport share a column", controls.right, header.right, 1f)
+        assertTrue("Navigation stays at the safe left margin", header.left <= with(compose.density) { 24.dp.toPx() } + 1f)
+        assertEquals("Transport stays centered under the toolbar", controls.center.x, header.center.x, 1f)
+        assertTrue(header.right < article.left)
         assertTrue("The controls must sit beside the article, not under it", controls.right <= article.left + 1f)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.waitForIdle(300, 5_000)

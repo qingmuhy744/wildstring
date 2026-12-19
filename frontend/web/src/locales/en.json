@@ -1,4 +1,16 @@
 {
+  "pdf": {
+    "less": "Zoom out",
+    "fit": "Reset width",
+    "more": "Zoom in",
+    "prev": "Previous",
+    "next": "Next",
+    "choose": "Go to page",
+    "page": "Page {{number}}",
+    "pages": "{{count}} pages",
+    "loading": "Loading page…",
+    "failed": "Could not load the page or its annotations. Try again."
+  },
   "podcastPeople": {
     "directory": "Show speakers",
     "people": "People",
@@ -1538,7 +1550,8 @@
     "rebind_selection_required": "Select one track and one source file.",
     "rebind_source_in_use": "This source file is bound to another track in the library. Choose a different file.",
     "audio_upload_forbidden": "Add audiobooks through a library source folder.",
-    "unsupported_ebook_format": "Choose an EPUB or TXT ebook.",
+    "ebook_invalid": "Cannot read this ebook. Check the file and use a PDF that requires no password.",
+    "unsupported_ebook_format": "Choose an EPUB, TXT or PDF ebook.",
     "book_progress_conflict": "Another device updated this book. Reopen it to resume from the saved position.",
     "insufficient_storage": "Free space on the managed volume before migrating.",
     "account_session_changed": "The account changed on another page. Please sign in again.",

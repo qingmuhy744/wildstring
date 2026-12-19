@@ -107,7 +107,7 @@ Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架
 
 所选目录首次树扫描、后续变更同步入库。电子书首次解析在有体积上限的临时文件中进行，章节和图片落在 `book_cache`，日常阅读只读本机缓存。电子书原文件以及有声书分章播放走同源既有端点，有声书头部和容器末尾按需通过 Range 获取，需探测 M4B 章节时使用临时文件。远端文件移出或删除时，已解析电子书仍可阅读，受影响的原书下载或有声文件播放需要重新同步或恢复原文件。多文件有声书重新同步时按保留的文件更新章节表。
 
-云端书库的 EPUB/TXT 直传仅向已授权的 `drive.file` 托管书库开放，仍使用 `POST /api/v1/books/upload` 或 `POST /api/v1/books/{id}/ebook`。云端上传需由所有者显式选定书库。省略 `library_id` 的上传继续选择本地独立副本书库。有声书由目录同步入库。配对与拆分转移服务端载体引用和个人状态，源文件继续存放在原 Drive 路径。
+云端书库的 EPUB/TXT/PDF 直传仅向已授权的 `drive.file` 托管书库开放，仍使用 `POST /api/v1/books/upload` 或 `POST /api/v1/books/{id}/ebook`。云端上传需由所有者显式选定书库。省略 `library_id` 的上传继续选择本地独立副本书库。有声书由目录同步入库。配对与拆分转移服务端载体引用和个人状态，源文件继续存放在原 Drive 路径。
 
 ## 载体、上传与阅读协议
 
@@ -115,11 +115,11 @@ Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标
 
 同一本书可含电子书、有声书或两者。扫描同库识别配对，同文件夹已有外部上传书籍或候选歧义时保持独立，多文件有声书目录追加文件增量保留书目与进度；有管理权限的账号可显式配对（迁移并清理被并入目录的托管副本与侧车）或拆分。章节和媒体请求按书籍真实所属库授权，未授权时返回 404。有声书独立播放和记录进度，音乐和播客继续使用各自的队列、接续和统计。
 
-上传入口只收 EPUB、TXT 和书籍封面（上传封面限制体积与像素解码边界）。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。有声书通过只读扫描来源进入书库。
+上传入口只收 EPUB、TXT、PDF 和书籍封面（上传封面限制体积与像素解码边界）。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 
-阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。正文与图片放入 `book_cache`，缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
+EPUB、TXT 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。正文与图片放入 `book_cache`，缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
 
 `GET /api/v1/books/{book_id}/ebook/manifest` 逐章返回 `is_group` 与可空 `target_spine_index`。TXT 仅季或卷层级的单标题块、EPUB 仅含标题块的页面在后面有可读章时视作分组。连续分组指向之后首个非空可读章的原始 `spine_index`。普通章、无标题续段、卷首正文、纯图封面与无后继的尾页返回 false 和 null。客户端目录与顺序导航可跳转到目标，恢复、搜索、书签、批注仍使用原锚点，不重排或删除章节。
 
@@ -174,6 +174,15 @@ Web 提供双栏章节与音轨管理器，窄屏使用「章节 / 音轨」标�
 `state_digest` 由服务端计算，覆盖元数据、人工覆盖与锁定字段、全部有声书章节的状态及关联或未归属待确认文件的状态。创建时校验客户端提供的摘要，缺省时取当前值，应用时在事务内重算。摘要失配返回 409 `book_curation_conflict`。本地便携侧车超过大小上限时返回 422 `sidecar_manifest_too_large` 并回滚应用。只读导入源保持原样。
 
 `POST /api/v1/agent/books/{book_id}/curation-draft` 需要 Cookie 会话、`X-Wildstring-Client`、书目可见性和 `books:write`。传入 `{connection_id,instructions?,max_calls?,locale?}`，说明至多 1,000 字符，模型调用预算为 1 至 8 次，默认 4 次，语言为 `zh` 或 `en`。模型只能读取当前书与获准查看的待确认文件，最多创建一份待确认草案。返回 `{draft,summary,tool_calls,trace_id}`，没有改动时 `draft` 为 `null`。Web 有已启用模型连接时才显示单书入口，确认后刷新书目、播放器目录及待确认队列。
+
+## PDF 原版阅读
+
+服务端识别 PDF 并用第一页生成封面。每个物理页占用一个从零开始的 spine 序号，章节标题为从一开始的页码。沿用阅读进度接口，块和字符偏移固定为 0，进度按当前页号除以总页数计算。PDF 无重排正文，阅读器不调用文本选段、AI 摘录或有声书原文对齐。
+
+- 读取 manifest 后，使用其 sha256 和从零开始的页序号访问 GET /api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/page.jpg，按需呈现原版页面。文件上限 256 MiB，最多 5000 页。需要书库读取权限。
+- 同一路径下的 GET /ink 和 PUT /ink 分别读取、替换当前账号当前页的笔迹。每个页面初始 version 为 0。提交 version 与 strokes，成功返回新的 version。版本冲突返回 409，禁止静默覆盖。文件换版后旧 URL 不可读。沿用个人数据读写权限和客户端标头。
+- 每笔包含 tool（pen 或 marker）和 points（相对页面左上角的 x、y 坐标对，分别按页宽与页高归一化到 0 至 1）。使用页面宽度的 2.5/800 和 16/800 作为笔宽，分别呈现蓝色实线和半透明黄色。每页最多 512 笔、64000 点，单笔最多 4096 点。共享书库不共享个人笔迹。
+- Android 平板接受手写笔，手指负责浏览。手机和 Web 仅显示笔迹。客户端通过独立图层呈现，下载保留原 PDF。跨设备查看可重新打开页面。
 
 ## 个人状态与同步
 

@@ -397,12 +397,12 @@ internal fun PodcastPlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Column(Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxSize()) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                         PlayerColumnHeader(Modifier.testTag("podcast-player-header").then(swipeModifier), navigation) { timer() }
-                        Box(Modifier.weight(1f).fillMaxWidth()) { coverPane() }
+                        Box(Modifier.weight(1f).widthIn(max = PlayerColumnMaxWidth).fillMaxWidth()) { coverPane() }
                         PodcastPlayerControls(
                             vm, state, duration, onQueue, onCast, compact = false, motionAllowed = motionAllowed,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
+                            modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
                         )
                     }
                 }
