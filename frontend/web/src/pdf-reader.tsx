@@ -4,7 +4,7 @@ import { api } from './api';
 import { type Book, useCheckpoint } from './book-session';
 import './pdf-reader.css';
 
-type Ink = { tool: 'pen' | 'marker'; points: [number, number][] };
+type Ink = { color?: number; width?: number; tool: 'pen' | 'marker'; points: [number, number][] };
 type PageMark = {
   spine_index: number;
   block_index: number;
@@ -84,6 +84,53 @@ export function PdfReader({
       window.removeEventListener('focus', load);
     };
   }, [path, reload]);
+  // Keep the preview and ink in place while PDFium redraws only the visible rectangle.
+  const detail = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const frame = viewport.current;
+    const layer = detail.current;
+    const paper = layer?.parentElement;
+    if (!frame || !layer || !paper || !path || !size) return;
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const box = paper.getBoundingClientRect();
+        const view = frame.getBoundingClientRect();
+        const left = Math.max(0, (view.left - box.left) / box.width);
+        const top = Math.max(0, (view.top - box.top) / box.height);
+        const right = Math.min(1, (view.left + frame.clientWidth - box.left) / box.width);
+        const bottom = Math.min(1, (view.top + frame.clientHeight - box.top) / box.height);
+        const ratio = Math.min(
+          window.devicePixelRatio * 1.2,
+          3200 / Math.max(view.width, view.height),
+        );
+        const edge = Math.min(24576, Math.ceil(Math.max(box.width, box.height) * ratio));
+        if (edge <= Math.max(size.width, size.height) || right <= left || bottom <= top) {
+          layer.removeAttribute('src');
+          return;
+        }
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries({ edge, left, top, right, bottom }))
+          params.set(key, String(value));
+        layer.hidden = true;
+        layer.style.left = left * 100 + '%';
+        layer.style.top = top * 100 + '%';
+        layer.style.width = (right - left) * 100 + '%';
+        layer.style.height = (bottom - top) * 100 + '%';
+        layer.src = '/api/v1' + path + '/detail.png?' + params;
+      }, 160);
+    };
+    const observer = new ResizeObserver(refresh);
+    observer.observe(paper);
+    observer.observe(frame);
+    frame.addEventListener('scroll', refresh);
+    return () => {
+      frame.removeEventListener('scroll', refresh);
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [path, size]);
   function go(next: number) {
     if (next === page || next < 0 || next >= count) return;
     setSize(undefined);
@@ -184,17 +231,33 @@ export function PdfReader({
               }}
             />
             {size && (
+              <img
+                className="pdf-detail"
+                ref={detail}
+                alt=""
+                hidden
+                onLoad={(e) => {
+                  e.currentTarget.hidden = false;
+                }}
+              />
+            )}
+            {size && (
               <svg viewBox={'0 0 ' + size.width + ' ' + size.height} aria-hidden="true">
-                {ink.map(({ tool, points }, i) => {
+                {ink.map(({ tool, points, color, width }, i) => {
                   const line = points.map(([x, y]) => [x * size.width, y * size.height].join(','));
                   return (
                     <polyline
                       key={i}
                       points={line.length === 1 ? line[0] + ' ' + line[0] : line.join(' ')}
                       fill="none"
-                      stroke={tool === 'pen' ? '#2455ab' : '#ffb400'}
+                      stroke={
+                        '#' +
+                        (color ?? (tool === 'pen' ? 0x2455ab : 0xffb400))
+                          .toString(16)
+                          .padStart(6, '0')
+                      }
                       strokeOpacity={tool === 'pen' ? 1 : 0.42}
-                      strokeWidth={(tool === 'pen' ? 2.5 : 16) * scale}
+                      strokeWidth={(width ?? (tool === 'pen' ? 2.5 : 16)) * scale}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />

@@ -1,26 +1,36 @@
 package com.wildstring.app.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.horizontalScroll
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,12 +46,48 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
     var page by remember { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
-    var pen by remember { mutableStateOf("pen") }
-    var dirty by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val pens = remember { PdfPens(context.getSharedPreferences("pdf-tools", 0)) }
+    var fitWidth by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val path = edition?.let { "api/v1/books/${book.id}/ebook/pdf/${it.sha256}/$page" }
+    val ink = remember(path) {
+        PdfInkState(scope) { value ->
+            withContext(Dispatchers.IO) {
+                repository.api().savePdfInk("$path/ink", value, owner).get("version").asInt
+            }
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, ink) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) ink.flush()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    fun move(target: Int) {
+        pens.settings = false
+        ink.flush { page = target }
+    }
     var jump by remember { mutableStateOf(false) }
     var resetZoom by remember { mutableIntStateOf(0) }
     val count = edition?.chapters?.size ?: 0
-    BackHandler { if (!dirty) close() }
+    var immersive by remember { mutableStateOf(false) }
+    var gestures by remember { mutableStateOf(false) }
+    val window = LocalActivity.current?.window
+    DisposableEffect(immersive, window) {
+        if (!immersive || window == null) return@DisposableEffect onDispose {}
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val previous = controller.systemBarsBehavior
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = previous
+        }
+    }
+    BackHandler { if (immersive) immersive = false else ink.flush(close) }
     LaunchedEffect(attempt) {
         error = null
         try {
@@ -53,16 +99,49 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
         catch (e: Exception) { error = friendlyError(e) }
     }
     Surface(Modifier.fillMaxSize().testTag("pdf-reader")) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(close, enabled = !dirty) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+        Column(Modifier.fillMaxSize().windowInsetsPadding(if (immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
+            if (!immersive) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ ink.flush(close) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                    }
+                    Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium)
+                    if (count > 0) {
+                        val number = stringResource(R.string.pdf_page, page + 1, count)
+                        TextButton({ jump = true }, Modifier.testTag("pdf-page-number").semantics {
+                            contentDescription = number
+                        },
+                            contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text("${page + 1} / $count", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if ((pad || ink.dirty) && ink.ready) {
+                        val (icon, label) = when {
+                            ink.error != 0 -> Icons.Default.CloudOff to ink.error
+                            ink.dirty -> Icons.Default.Sync to R.string.pdf_saving
+                            else -> Icons.Default.CloudDone to R.string.pdf_synced
+                        }
+                        Icon(icon, stringResource(label), Modifier.padding(horizontal = 12.dp).testTag("pdf-sync"),
+                            tint = when {
+                                ink.error != 0 -> MaterialTheme.colorScheme.error
+                                ink.dirty -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            })
+                    }
+                    IconButton({ fitWidth = true; resetZoom++ }, Modifier.testTag("pdf-fit-width")) {
+                        Icon(Icons.Default.SwapHoriz, stringResource(R.string.pdf_fit_width))
+                    }
+                    IconButton({ fitWidth = false; resetZoom++ }) {
+                        Icon(Icons.Default.ZoomOutMap, stringResource(R.string.pdf_reset))
+                    }
+                    IconButton({ gestures = true }, Modifier.testTag("pdf-gestures")) {
+                        Icon(Icons.Default.Settings, stringResource(R.string.pdf_gestures))
+                    }
                 }
-                Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium)
-                IconButton({ resetZoom++ }) { Icon(Icons.Default.ZoomOutMap, stringResource(R.string.pdf_reset)) }
+                HorizontalDivider()
             }
-            HorizontalDivider()
             val document = edition
             if (document == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -72,20 +151,15 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
                 return@Column
             }
             key(document.sha256, page) {
-                PdfPage(repository, owner, sync, book.id, document, page, pad, pen, resetZoom,
-                    choose = { pen = it }, changed = { dirty = it })
-            }
-            HorizontalDivider()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton({ page-- }, enabled = !dirty && page > 0) { Text(stringResource(R.string.pdf_previous)) }
-                TextButton({ jump = true }, enabled = !dirty) {
-                    Text("${page + 1} / $count", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
+                    pad, pens, ink, resetZoom, fitWidth, { fitWidth = it }, immersive) { delta ->
+                    if (delta == 0) immersive = !immersive
+                    else if (page + delta in 0 until count) move(page + delta)
                 }
-                TextButton({ page++ }, enabled = !dirty && page + 1 < count) { Text(stringResource(R.string.pdf_next)) }
             }
         }
     }
+    if (gestures) PdfGestureSettings(pens) { gestures = false }
     if (jump) {
         var target by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { jump = false },
@@ -96,126 +170,109 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
             },
             confirmButton = {
-                TextButton({ page = target.toInt() - 1; jump = false }, enabled = (target.toIntOrNull() ?: 0) in 1..count) {
+                TextButton({ move(target.toInt() - 1); jump = false }, enabled = (target.toIntOrNull() ?: 0) in 1..count) {
                     Text(stringResource(R.string.pdf_go))
                 }
             })
     }
 }
 
+private suspend fun Api.bitmap(url: String, owner: RequestOwner): Bitmap = withContext(Dispatchers.IO) {
+    pdfPage(url, owner).use { BitmapFactory.decodeStream(it.byteStream()) ?: throw IOException() }
+}
+
 @Composable
 private fun ColumnScope.PdfPage(
-    repository: Repository, owner: RequestOwner, sync: BookSync, bookId: String,
-    manifest: BookManifest, page: Int, pad: Boolean, pen: String, resetZoom: Int,
-    choose: (String) -> Unit, changed: (Boolean) -> Unit,
+    repository: Repository, owner: RequestOwner, sync: BookSync, path: String, page: Int,
+    last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
+    fitWidth: Boolean, fit: (Boolean) -> Unit, immersive: Boolean, navigate: (Int) -> Unit,
 ) {
-    val path = "api/v1/books/$bookId/ebook/pdf/${manifest.sha256}/$page"
-    var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var version by remember { mutableIntStateOf(0) }
-    var strokes by remember { mutableStateOf(emptyList<PdfStroke>()) }
-    val undo = remember { mutableStateListOf<List<PdfStroke>>() }
-    val redo = remember { mutableStateListOf<List<PdfStroke>>() }
+    var image by remember { mutableStateOf<Bitmap?>(null) }
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var progressError by remember { mutableStateOf<String?>(null) }
-    var savingError by remember { mutableIntStateOf(0) }
-    var edit by remember { mutableIntStateOf(0) }
-    var saved by remember { mutableIntStateOf(0) }
-    var send by remember { mutableIntStateOf(0) }
-    var full by remember { mutableStateOf(false) }
-    fun update(value: List<PdfStroke>) {
-        strokes = value
-        full = false
-        edit++
-        changed(true)
-    }
+    var region by remember { mutableStateOf<PdfRegion?>(null) }
+    var detail by remember { mutableStateOf<Pair<PdfRegion, Bitmap>?>(null) }
+    var refineError by remember { mutableStateOf(false) }
+    var refineRetry by remember { mutableIntStateOf(0) }
+    var lines by remember { mutableStateOf(emptyList<List<Float>>()) }
     LaunchedEffect(retry) {
         failed = false
         try {
             val api = repository.api()
-            val ink = api.pdfInk("$path/ink", owner)
-            val bitmap = withContext(Dispatchers.IO) {
-                api.pdfPage("$path/page.jpg", owner).use { BitmapFactory.decodeStream(it.byteStream()) }
-            }
-            version = ink.version
-            strokes = ink.strokes
-            image = checkNotNull(bitmap)
+            val current = api.pdfInk("$path/ink", owner)
+            val bitmap = api.bitmap("$path/page.jpg", owner)
+            ink.load(current)
+            image = bitmap
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true; return@LaunchedEffect }
         try {
             sync.save(jsonBody("spine_index" to page, "block_index" to 0, "char_offset" to 0,
-                "reading_mode" to "paginated", "completed" to (page == manifest.chapters.lastIndex)))
+                "reading_mode" to "paginated", "completed" to last))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { progressError = friendlyError(e) }
     }
-    // Serialize writes. If another stroke arrives during a save, send the latest page next.
-    LaunchedEffect(send) {
-        savingError = 0
-        snapshotFlow { edit }.collect { revision ->
-            if (revision <= saved || savingError != 0) return@collect
-            try {
-                val response = repository.api().savePdfInk("$path/ink", PdfInk(version, strokes), owner)
-                version = response.get("version").asInt
-                saved = revision
-                changed(saved != edit)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                savingError = if (e is HttpException && e.code() == 409) R.string.pdf_conflict else R.string.pdf_unsaved
-            }
+    val useLines = pad && pens.snapText && pens.mode != MarkerMode.Free && image != null
+    LaunchedEffect(useLines) {
+        if (useLines) {
+            // A missing text layer must not block freehand or horizontal highlighting.
+            lines = try { repository.api().pdfLines("$path/lines", owner) }
+            catch (_: IOException) { emptyList() }
+            catch (_: HttpException) { emptyList() }
         }
     }
-    if (pad) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            for ((id, label) in listOf("pen" to R.string.pdf_pen, "marker" to R.string.pdf_marker, "eraser" to R.string.pdf_eraser)) {
-                FilterChip(pen == id, { choose(id) }, { Text(stringResource(label)) }, Modifier.testTag("pdf-$id"))
-            }
-            TextButton({ redo.add(strokes); update(undo.removeAt(undo.lastIndex)) }, enabled = undo.isNotEmpty()) {
-                Text(stringResource(R.string.pdf_undo))
-            }
-            TextButton({ undo.add(strokes); update(redo.removeAt(redo.lastIndex)) }, enabled = redo.isNotEmpty()) {
-                Text(stringResource(R.string.pdf_redo))
-            }
-            if (edit != saved && savingError == 0) Text(stringResource(R.string.pdf_saving), style = MaterialTheme.typography.labelMedium)
+    LaunchedEffect(region, refineRetry) {
+        refineError = false
+        val request = region
+        if (request == null) {
+            detail = null
+            return@LaunchedEffect
         }
+        try {
+            detail = request to repository.api().bitmap("$path/detail.png?${request.query}", owner)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { refineError = true }
     }
+
     progressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (full) Text(stringResource(R.string.pdf_full))
-    if (savingError != 0) {
+    if (ink.full) Text(stringResource(R.string.pdf_full))
+    if (ink.error != 0) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text(stringResource(savingError), color = MaterialTheme.colorScheme.error)
+            Text(stringResource(ink.error), color = MaterialTheme.colorScheme.error)
             Row {
-                if (savingError != R.string.pdf_conflict) TextButton({ send++ }) { Text(stringResource(R.string.books_retry)) }
+                if (ink.error != R.string.pdf_conflict) TextButton(ink::retry) { Text(stringResource(R.string.books_retry)) }
                 TextButton({
                     image = null
-                    undo.clear()
-                    redo.clear()
-                    saved = edit
-                    changed(false)
-                    savingError = 0
+                    region = null
+                    ink.discard()
                     retry++
                 }) { Text(stringResource(R.string.pdf_discard)) }
             }
         }
     }
-    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
         val bitmap = image
         if (failed) TextButton({ retry++ }) { Text(stringResource(R.string.pdf_failed)) }
         else if (bitmap == null) CircularProgressIndicator()
-        else AndroidView(
-            factory = { PdfPageView(it, bitmap) },
-            modifier = Modifier.fillMaxSize().testTag("pdf-surface"),
-            update = { view ->
-                view.show(strokes, if (pad) pen else null, resetZoom) { next ->
-                    if (next.size > 512 || next.sumOf { it.points.size } > 64000) full = true
-                    else {
-                        if (undo.size == 32) undo.removeAt(0)
-                        undo.add(strokes)
-                        redo.clear()
-                        update(next)
+        else {
+            val previous = stringResource(R.string.pdf_previous)
+            val next = stringResource(R.string.pdf_next)
+            val toggle = stringResource(if (immersive) R.string.books_exit_fullscreen else R.string.books_fullscreen)
+            AndroidView(
+                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, fit, ink::edit) },
+                modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
+                    customActions = buildList {
+                        add(CustomAccessibilityAction(toggle) { navigate(0); true })
+                        if (page > 0) add(CustomAccessibilityAction(previous) { navigate(-1); true })
+                        if (!last) add(CustomAccessibilityAction(next) { navigate(1); true })
                     }
-                }
-            },
-        )
+                },
+                update = { view -> view.show(ink.strokes, pad, resetZoom, fitWidth, lines, detail) },
+            )
+            if (pad) PdfToolbox(pens, ink)
+            if (refineError) FilledTonalButton({ refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
+                Text(stringResource(R.string.pdf_detail_failed))
+            }
+        }
     }
 }

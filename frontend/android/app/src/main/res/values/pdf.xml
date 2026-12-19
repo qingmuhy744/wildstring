@@ -8,7 +8,6 @@
     <string name="pdf_eraser">Eraser</string>
     <string name="pdf_undo">Undo</string>
     <string name="pdf_redo">Redo</string>
-    <string name="pdf_saving">Saving…</string>
     <string name="pdf_unsaved">Ink has not synced. Try again.</string>
     <string name="pdf_conflict">This page changed on another device. Reloading will discard your unsaved strokes.</string>
     <string name="pdf_discard">Discard changes</string>
@@ -18,4 +17,44 @@
     <string name="pdf_reset">Reset zoom</string>
     <string name="pdf_full">Page full. Erase a few strokes first.</string>
     <string name="pdf_invalid">Cannot open this file. Choose a valid, unencrypted PDF.</string>
+    <string name="pdf_saving">Syncing ink</string>
+    <string name="pdf_synced">Ink synced</string>
+    <string name="pdf_fit_width">Fit width</string>
+    <string name="pdf_settings">Pen settings</string>
+    <string name="pdf_expand">Show pens</string>
+    <string name="pdf_collapse">Collapse pens</string>
+    <string name="pdf_ink_width">Stroke width</string>
+    <string name="pdf_line_mode">Straighten highlights</string>
+    <string name="pdf_hold">Hold</string>
+    <string name="pdf_auto">Auto</string>
+    <string name="pdf_free">Free</string>
+    <string name="pdf_hold_time">Hold time</string>
+    <string name="pdf_snap">Snap to text</string>
+    <string name="pdf_snap_zoom">Snap zoom</string>
+    <string name="pdf_wait">%1$d ms</string>
+    <string name="pdf_detail_failed">High resolution unavailable. Retry</string>
+    <string-array name="pdf_colors">
+        <item>Ink</item>
+        <item>Blue</item>
+        <item>Green</item>
+        <item>Red</item>
+        <item>Violet</item>
+        <item>Gold</item>
+        <item>Orange</item>
+        <item>Mint</item>
+        <item>Sky</item>
+        <item>Pink</item>
+    </string-array>
+    <string name="pdf_gestures">Reading gestures</string>
+    <string name="pdf_both">Both</string>
+    <string name="pdf_tap">Tap</string>
+    <string name="pdf_swipe">Swipe</string>
+    <string name="pdf_center">Full screen</string>
+    <string name="pdf_edge">Side zone</string>
+    <string name="pdf_swipe_distance">Swipe distance</string>
+    <string name="pdf_off">Off</string>
+    <string name="pdf_snap_distance">Text snap radius</string>
+    <string name="pdf_line_unit">%1$d%% of text height</string>
+    <string name="pdf_restore">Reset gestures</string>
+    <string name="pdf_restore_marker">Reset highlight gestures</string>
 </resources>

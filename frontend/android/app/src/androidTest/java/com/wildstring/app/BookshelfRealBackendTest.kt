@@ -2,6 +2,9 @@ package com.wildstring.app
 
 import android.content.ComponentName
 import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -418,6 +421,12 @@ class BookshelfRealBackendTest {
                 sheet.canvas.drawText("Field notes   /   $i", 32f, 70f, paint)
                 paint.textSize = 14f
                 sheet.canvas.drawText("Latitude and longitude", 32f, 110f, paint)
+                paint.textSize = 20f
+                sheet.canvas.drawText("Spring field observations", 94f, 281f, paint)
+                paint.textSize = 7f
+                for (row in 1..9) {
+                    sheet.canvas.drawText("Small type $row    North / East    1234    1.25 mm", 94f, 285f + row * 10, paint)
+                }
                 pdf.finishPage(sheet)
             }
             pdf.writeTo(data)
@@ -435,6 +444,26 @@ class BookshelfRealBackendTest {
                 compose.waitUntil(15_000) { compose.onAllNodesWithTag("pdf-surface").fetchSemanticsNodes().isNotEmpty() }
                 return compose.onNodeWithTag("pdf-surface")
             }
+            compose.onNodeWithTag("pdf-gestures").performClick()
+            compose.onNodeWithTag("pdf-turn-Tap").performClick().assertIsSelected()
+            compose.onNodeWithTag("pdf-turn-Both").performClick().assertIsSelected()
+            capture("pdf-gestures.png")
+            compose.onNodeWithText(uiString(R.string.close)).performClick()
+            surface().performTouchInput { click(center) }
+            compose.onNodeWithTag("pdf-page-number").assertDoesNotExist()
+            if (compose.activity.resources.configuration.smallestScreenWidthDp >= 600) {
+                compose.onNodeWithTag("pdf-marker").assertIsDisplayed()
+            }
+            compose.waitUntil(5_000) {
+                compose.runOnUiThread {
+                    val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    insets?.isVisible(WindowInsetsCompat.Type.statusBars()) == false
+                }
+            }
+            capture("pdf-immersive.png")
+            surface().performTouchInput { click(center) }
+            compose.onNodeWithTag("pdf-page-number").assertIsDisplayed()
+            compose.waitForIdle()
             val bounds = surface().fetchSemanticsNode().boundsInRoot
             val pad = compose.activity.resources.configuration.smallestScreenWidthDp >= 600
             val edition = runBlocking { api.bookManifest(id) }
@@ -454,26 +483,90 @@ class BookshelfRealBackendTest {
             if (pad) {
                 compose.onNodeWithTag("pdf-marker").assertIsDisplayed()
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
-                compose.onNodeWithText(uiString(R.string.pdf_undo)).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.pdf_undo)).performClick()
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.isEmpty() } }
-                compose.onNodeWithText(uiString(R.string.pdf_redo)).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.pdf_redo)).performClick()
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
                 compose.onNodeWithTag("pdf-eraser").performClick().assertIsSelected()
                 compose.waitForIdle()
                 draw("stylus")
                 capture("pdf-erased.png")
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.isEmpty() } }
-                compose.onNodeWithText(uiString(R.string.pdf_undo)).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.pdf_undo)).performClick()
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
+
+                val handle = compose.onNodeWithTag("pdf-handle")
+                val before = handle.fetchSemanticsNode().boundsInRoot
+                handle.performTouchInput { swipe(center, center + Offset(290f, 76f), 320) }
+                assertTrue(handle.fetchSemanticsNode().boundsInRoot.left > before.left + 120f)
+                handle.performClick()
+                compose.onNodeWithTag("pdf-marker").assertDoesNotExist()
+                capture("pdf-collapsed.png")
+                handle.performClick()
+                compose.onNodeWithTag("pdf-marker").performClick()
+                compose.onNodeWithTag("pdf-settings").performClick()
+                compose.onNodeWithTag("pdf-color-7").performClick()
+                compose.onNodeWithTag("pdf-width-1").performClick()
+                capture("pdf-palette.png")
+                compose.onNodeWithTag("pdf-close-options").performClick()
+                compose.waitForIdle()
+
+                // Move slightly off horizontal, hold still at the end, and turn the page immediately.
+                val start = SystemClock.uptimeMillis()
+                val stylus = MotionEvent.PointerProperties().apply { this.id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+                fun sample(action: Int, dx: Float, dy: Float) {
+                    val point = MotionEvent.PointerCoords().apply {
+                        x = bounds.center.x + dx
+                        y = bounds.center.y + dy
+                        pressure = 1f
+                    }
+                    val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 1, arrayOf(stylus),
+                        arrayOf(point), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+                    try { assertTrue(instrument.uiAutomation.injectInputEvent(event, true)) }
+                    finally { event.recycle() }
+                }
+                sample(MotionEvent.ACTION_DOWN, -100f, 0f)
+                sample(MotionEvent.ACTION_MOVE, 0f, 6f)
+                sample(MotionEvent.ACTION_MOVE, 100f, 12f)
+                SystemClock.sleep(500)
+                sample(MotionEvent.ACTION_UP, 100f, 12f)
             } else {
                 compose.onNodeWithTag("pdf-marker").assertDoesNotExist()
                 assertTrue(runBlocking { api.pdfInk(path, owner).strokes.isEmpty() })
             }
-            compose.onNodeWithText(uiString(R.string.pdf_next)).performClick()
+            surface().performTouchInput { click(Offset(width * .92f, centerY)) }
             surface()
             compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
-            compose.onNodeWithText(uiString(R.string.pdf_previous)).performClick()
+            if (pad) {
+                val mark = runBlocking { api.pdfInk(path, owner).strokes.last() }
+                assertTrue("styled marker", mark.tool == "marker" && mark.color == 0x33C697 && mark.width == 10f)
+                assertTrue("hold should straighten", mark.points.size == 2 && mark.points[0][1] == mark.points[1][1])
+                assertTrue("snap to text above the starting point", mark.points[0][1] in .47f.. .4999f)
+                compose.onNodeWithTag("pdf-fit-width").performClick()
+            }
+            surface().performTouchInput { swipeRight() }
+            compose.waitUntil(10_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 0 } }
             surface()
+            if (pad) {
+                compose.waitUntil(10_000) {
+                    val frame = instrument.uiAutomation.takeScreenshot()
+                    val wide = frame.getPixel(15, frame.height / 2) == android.graphics.Color.WHITE
+                    frame.recycle()
+                    wide
+                }
+                capture("pdf-width.png")
+                if (bounds.width > bounds.height) {
+                    surface().performTouchInput { swipeUp() }
+                    compose.waitForIdle()
+                    val header = compose.onNodeWithTag("pdf-page-number").fetchSemanticsNode().boundsInRoot
+                    val frame = instrument.uiAutomation.takeScreenshot()
+                    val top = frame.getPixel(frame.width / 2, header.center.y.toInt())
+                    frame.recycle()
+                    assertTrue("PDF must be clipped below the toolbar", top != android.graphics.Color.WHITE)
+                    capture("pdf-pan.png")
+                }
+                compose.onNodeWithContentDescription(uiString(R.string.pdf_reset)).performClick()
+            }
             capture("pdf-page.png") { frame ->
                 // Wait for AndroidView to draw the white fixture, not just for the Compose node.
                 frame.getPixel(frame.width / 2, frame.height * 2 / 5) == android.graphics.Color.WHITE

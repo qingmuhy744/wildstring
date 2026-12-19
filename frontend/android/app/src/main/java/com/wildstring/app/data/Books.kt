@@ -119,6 +119,8 @@ data class BookChapter(
 data class PdfStroke(
     @SerializedName("tool") val tool: String,
     @SerializedName("points") val points: List<List<Float>>,
+    @SerializedName("color") val color: Int? = null,
+    @SerializedName("width") val width: Float? = null,
 )
 data class PdfInk(
     @SerializedName("version") val version: Int,

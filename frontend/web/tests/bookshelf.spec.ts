@@ -3142,6 +3142,8 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   const { id } = await upload.json();
   const root = '/api/v1/books/' + id;
   const { sha256 } = await (await page.request.get(root + '/ebook/manifest')).json();
+  const lines = await (await page.request.get(root + '/ebook/pdf/' + sha256 + '/0/lines')).json();
+  expect(lines.some(([x, y, r, b]: number[]) => x < r && y < b && y < 0.3)).toBeTruthy();
   const ink = root + '/ebook/pdf/' + sha256 + '/0/ink';
   expect(
     (
@@ -3152,6 +3154,8 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
           strokes: [
             {
               tool: 'pen',
+              color: 0x19734a,
+              width: 4,
               points: [
                 [0.12, 0.2],
                 [0.33, 0.21],
@@ -3181,7 +3185,19 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
     await captureThemes(page, reader, info, 'pdf-' + width);
   }
-  await reader.getByRole('button', { name: '放大' }).click();
+  await expect(stroke).toHaveAttribute('stroke', '#19734a');
+  const zoomIn = reader.getByRole('button', { name: '放大' });
+  for (let i = 0; i < 4; i++) await zoomIn.click();
+  const detail = reader.locator('.pdf-detail');
+  await expect(detail).toBeVisible();
+  await expect
+    .poll(() => detail.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(1000);
+  const first = await detail.getAttribute('src');
+  await reader.locator('.pdf-viewport').evaluate((el) => el.scrollTo(200, 300));
+  await expect(detail).not.toHaveAttribute('src', first!);
+  await expect(detail).toBeVisible();
+  await captureThemes(page, reader, info, 'pdf-detail');
   await expect(stroke).toHaveCount(1);
   await reader.getByRole('button', { name: '下一页' }).click();
   await expect(reader.getByRole('img', { name: '第 2 页' })).toBeVisible();
