@@ -66,19 +66,29 @@ internal object InkCodec {
 
     fun buildBatch(samples: List<InkSample>, aspect: Float): MutableStrokeInputBatch {
         val batch = MutableStrokeInputBatch()
+        if (samples.isEmpty() || !aspect.isFinite() || aspect <= 0f) return batch
         val scratch = StrokeInput()
+        val baseTime = samples.first().timeMs
         var lastTime = 0L
+        var lastX = Float.NaN
+        var lastY = Float.NaN
         samples.forEachIndexed { index, sample ->
-            val time = if (index == 0) 0L else maxOf(lastTime, sample.timeMs)
-            lastTime = time
+            val sx = (if (sample.x.isFinite()) sample.x.coerceIn(0f, 1f) else 0f) * INK_STROKE_SPACE
+            val sy = (if (sample.y.isFinite()) sample.y.coerceIn(0f, 1f) else 0f) * aspect * INK_STROKE_SPACE
+            val time = if (index == 0) 0L else maxOf(lastTime, sample.timeMs - baseTime)
+            if (index > 0 && sx == lastX && sy == lastY && time == lastTime) return@forEachIndexed
+            val pressure = if (sample.pressure.isFinite()) sample.pressure.coerceIn(0f, 1f) else 0.5f
             scratch.update(
-                x = sample.x.coerceIn(0f, 1f) * INK_STROKE_SPACE,
-                y = sample.y.coerceIn(0f, 1f) * aspect * INK_STROKE_SPACE,
+                x = sx,
+                y = sy,
                 elapsedTimeMillis = time,
                 toolType = InputToolType.STYLUS,
-                pressure = sample.pressure.coerceIn(0f, 1f),
+                pressure = pressure,
             )
             batch.add(scratch)
+            lastX = sx
+            lastY = sy
+            lastTime = time
         }
         return batch
     }

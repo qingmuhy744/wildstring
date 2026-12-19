@@ -737,14 +737,17 @@ internal class PdfPageView(
                 append(event.getX(pointer), event.getY(pointer), pressure, event.eventTime, tilt, released)
                 if (Build.VERSION.SDK_INT >= 34 && predicting && action == MotionEvent.ACTION_MOVE) {
                     predictor?.predict(System.nanoTime() + 8_000_000L)?.let {
-                        predicted = InkSample(
-                            ((it.x - paper.left) / paper.width()).coerceIn(0f, 1f),
-                            ((it.y - paper.top) / paper.height()).coerceIn(0f, 1f),
-                            event.eventTime + 8L,
-                            (pressure / pressureRange).coerceIn(0f, 1f),
-                        )
+                        if (it.x.isFinite() && it.y.isFinite() && paper.width() > 0f && paper.height() > 0f) {
+                            val safePressure = if (pressure.isFinite()) (pressure / pressureRange).coerceIn(0f, 1f) else 0.5f
+                            predicted = InkSample(
+                                ((it.x - paper.left) / paper.width()).coerceIn(0f, 1f),
+                                ((it.y - paper.top) / paper.height()).coerceIn(0f, 1f),
+                                event.eventTime + 8L,
+                                safePressure,
+                            )
+                            pens.observe(R.string.pen_seen_predict)
+                        }
                         it.recycle()
-                        pens.observe(R.string.pen_seen_predict)
                     }
                 }
                 if (straight != null) {
