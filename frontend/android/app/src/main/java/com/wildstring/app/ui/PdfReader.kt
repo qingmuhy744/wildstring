@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -204,7 +205,14 @@ internal fun PdfReader(
                 if (document == null || pages == null || ink == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         if (error == null) CircularProgressIndicator()
-                        else TextButton({ attempt++ }) { Text(error.orEmpty() + " · " + stringResource(R.string.books_retry)) }
+                        else Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(24.dp),
+                        ) {
+                            Text(error.orEmpty(), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                            TextButton({ attempt++ }) { Text(stringResource(R.string.books_retry)) }
+                        }
                     }
                 } else {
                     // Page container never resizes when overlay chrome toggles: 0px layout shift.

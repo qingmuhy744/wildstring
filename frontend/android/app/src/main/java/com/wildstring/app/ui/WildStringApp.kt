@@ -266,26 +266,31 @@ fun WildStringApp(model: MusicViewModel) {
                 LaunchedEffect(state.playing, state.handoff?.pauseEvent()) {
                     if (state.playing && state.current != null && state.handoff != null) model.dismissHandoff()
                 }
+                val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
                 AnimatedVisibility(
                     visible = state.handoff != null && !state.playing && !state.readingBook,
-                    enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                        scaleIn(
-                            initialScale = 0.86f,
-                            transformOrigin = TransformOrigin(0.5f, 1f),
-                            animationSpec = tween(260, easing = FastOutSlowInEasing),
-                        ) +
-                        slideInVertically(
-                            animationSpec = tween(260, easing = FastOutSlowInEasing),
-                        ) { it / 2 },
-                    exit = fadeOut(tween(240, easing = FastOutSlowInEasing)) +
-                        scaleOut(
-                            targetScale = 0.80f,
-                            transformOrigin = TransformOrigin(0.5f, 1f),
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        ) +
-                        slideOutVertically(
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        ) { it / 2 },
+                    enter = if (motionAllowed) {
+                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            scaleIn(
+                                initialScale = 0.95f,
+                                transformOrigin = TransformOrigin(0.5f, 1f),
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            ) +
+                            slideInVertically(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            ) { it / 2 }
+                    } else EnterTransition.None,
+                    exit = if (motionAllowed) {
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            scaleOut(
+                                targetScale = 0.95f,
+                                transformOrigin = TransformOrigin(0.5f, 1f),
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            ) +
+                            slideOutVertically(
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            ) { it / 2 }
+                    } else ExitTransition.None,
                 ) {
                     state.handoff?.let { saved ->
                         val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
@@ -1168,12 +1173,16 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         if (!showPlayer || !playerVisibleState.isIdle || playerDismissY.floatValue > 0.5f) drawContent()
                     },
             ) {
-                AnimatedContent(baseDestination, transitionSpec = {
-                    if (targetState == "settings" || initialState == "settings") {
-                        (fadeIn(tween(180)) + slideInHorizontally(tween(240)) { if (targetState == "settings") it / 6 else -it / 12 }) togetherWith fadeOut(tween(120))
-                    } else fadeIn(tween(140)) togetherWith fadeOut(tween(120))
-                }, label = "app-destination") { currentDestination ->
-                    BaseDestination(currentDestination)
+                if (!motionAllowed) {
+                    BaseDestination(baseDestination)
+                } else {
+                    AnimatedContent(baseDestination, transitionSpec = {
+                        if (targetState == "settings" || initialState == "settings") {
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (targetState == "settings") it / 6 else -it / 12 }) togetherWith fadeOut(tween(120, easing = FastOutSlowInEasing))
+                        } else fadeIn(tween(140, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120, easing = FastOutSlowInEasing))
+                    }, label = "app-destination") { currentDestination ->
+                        BaseDestination(currentDestination)
+                    }
                 }
             }
             AnimatedVisibility(
@@ -1628,10 +1637,11 @@ private fun BoxScope.PlayerQueueOverlay(
     }
     val animatedQueueRevealPx = animateFloatAsState(
         targetValue = targetQueueRevealPx,
-        animationSpec = if (isActivelyDraggingQueue) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (!motionAllowed || isActivelyDraggingQueue) snap() else spring(stiffness = Spring.StiffnessMediumLow),
         label = "queue-sheet-reveal",
     )
-    val sheetRevealed by remember(animatedQueueRevealPx) { computedStateOf { animatedQueueRevealPx.value > 0.5f } }
+    val effectiveQueueRevealPx = if (motionAllowed) animatedQueueRevealPx.value else targetQueueRevealPx
+    val sheetRevealed by remember(effectiveQueueRevealPx) { computedStateOf { effectiveQueueRevealPx > 0.5f } }
     if (usePhoneQueueSheet && (queue || sheetRevealed)) {
         val queueDismissModifier = Modifier.dismissPlayerSwipe(
             enabled = queue,
@@ -1643,7 +1653,7 @@ private fun BoxScope.PlayerQueueOverlay(
             Modifier.fillMaxSize()
                 .then(if (!queue) Modifier.clearAndSetSemantics {} else Modifier)
                 .drawBehind {
-                    val reveal = (animatedQueueRevealPx.value / maxQueueSheetPx).coerceIn(0f, 1f)
+                    val reveal = (effectiveQueueRevealPx / maxQueueSheetPx).coerceIn(0f, 1f)
                     drawRect(Color.Black, alpha = reveal * 0.45f)
                 }
                 .pointerInput(queue) {
@@ -1658,7 +1668,7 @@ private fun BoxScope.PlayerQueueOverlay(
                     .onSizeChanged { if (it.height > 0) measuredQueueSheetPx = it.height.toFloat() }
                     .graphicsLayer {
                         val sheetH = if (size.height > 1f) size.height else maxQueueSheetPx
-                        translationY = (sheetH - animatedQueueRevealPx.value).coerceAtLeast(0f)
+                        translationY = (sheetH - effectiveQueueRevealPx).coerceAtLeast(0f)
                     }
                     .pointerInput(Unit) { detectTapGestures {} },
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -2410,17 +2420,34 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                 enabled = castState?.waitingForDirectStart != true,
                 colors = playbackButtonColors(),
             ) {
+                val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
                 Box(contentAlignment = Alignment.Center) {
                     if (castState?.waitingForDirectStart == true || delayed(effectiveBuffering, 300)) {
-                        CircularProgressIndicator(
-                            Modifier.size(if (compact) 46.dp else 52.dp),
-                            color = LocalContentColor.current.copy(alpha = 0.88f),
-                            trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                            strokeWidth = 2.dp,
-                        )
+                        val spinnerMod = Modifier.size(if (compact) 46.dp else 52.dp)
+                        if (motionAllowed) {
+                            CircularProgressIndicator(
+                                spinnerMod,
+                                color = LocalContentColor.current.copy(alpha = 0.88f),
+                                trackColor = LocalContentColor.current.copy(alpha = 0.2f),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                progress = { .75f },
+                                modifier = spinnerMod,
+                                color = LocalContentColor.current.copy(alpha = 0.88f),
+                                trackColor = LocalContentColor.current.copy(alpha = 0.2f),
+                                strokeWidth = 2.dp,
+                            )
+                        }
                     }
-                    Crossfade(effectivePlaying, animationSpec = tween(130), label = "play-pause") { playing ->
+                    val playPauseIcon: @Composable (Boolean) -> Unit = { playing ->
                         Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp).offset(x = if (playing) 0.dp else 1.dp))
+                    }
+                    if (!motionAllowed) {
+                        playPauseIcon(effectivePlaying)
+                    } else {
+                        Crossfade(effectivePlaying, animationSpec = tween(130), label = "play-pause", content = playPauseIcon)
                     }
                 }
             }
@@ -2459,7 +2486,7 @@ internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boo
     val feedback = LocalTactileFeedback.current
     val elapsed = formatTime(scrub?.toLong() ?: position)
     val total = formatTime(duration)
-    val timeStyle = @Composable { text: String -> Text(text, color = Muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+    val timeStyle = @Composable { text: String -> Text(text, color = Muted, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
     val buffered by vm.buffered.collectAsStateWithLifecycle()
     val slider = @Composable { modifier: Modifier ->
         PlaybackSlider(value = scrub ?: position.coerceAtMost(duration).toFloat(), onValueChange = { scrub = it }, bufferedValue = buffered.toFloat(), modifier = modifier,
@@ -2568,7 +2595,14 @@ private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, 
     val source = remember { MutableInteractionSource() }
     val held by source.collectIsPressedAsState()
     val down = held
-    val travel by animateDpAsState(if (down) 3.dp else 0.dp, tween(if (playbackMotionAllowed()) 90 else 0), label = "deck-key")
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    val targetTravel = if (down) 3.dp else 0.dp
+    val animatedTravel by animateDpAsState(
+        targetValue = targetTravel,
+        animationSpec = if (down) tween(90) else MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "deck-key",
+    )
+    val travel = if (motionAllowed) animatedTravel else targetTravel
     val top = if (dark) Color(0xFF3B372F) else Color(0xFFF6F3ED)
     val bottom = if (dark) Color(0xFF2A2722) else Color(0xFFD8D4C5)
     val shape = RoundedCornerShape(9.dp)
@@ -2606,14 +2640,19 @@ private fun LyricPreview(vm: MusicViewModel, trackId: String, lyrics: Lyrics, lo
     var verse by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(trackId) { verse = deck.next() }
     val lines = remember(lyrics) { lyrics.lines.filter { it.timeMs != null && it.text.isNotBlank() } }
-    val motion = playbackMotionAllowed()
+    val motion = LocalWaveformMotion.current && playbackMotionAllowed()
     val phase = when { lines.isNotEmpty() -> 2; loading -> 0; else -> 1 }
-    Crossfade(phase, modifier.clipToBounds(), animationSpec = tween(if (motion) 220 else 0), label = "lyric-preview") { current ->
+    val previewContent: @Composable (Int) -> Unit = { current ->
         when (current) {
             0 -> LyricSkeletonBars()
             1 -> FreedomVerse(verse, motion, alignStart)
             else -> SyncedLyricLines(vm, lines, alignStart)
         }
+    }
+    if (!motion) {
+        Box(modifier.clipToBounds()) { previewContent(phase) }
+    } else {
+        Crossfade(phase, modifier.clipToBounds(), animationSpec = tween(220), label = "lyric-preview", content = previewContent)
     }
 }
 
@@ -2657,13 +2696,18 @@ private fun FreedomVerse(index: Int, motion: Boolean, alignStart: Boolean) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = horizontal) {
             Text(stringResource(R.string.no_lyrics), Modifier.fillMaxWidth(), color = Muted, fontSize = 13.sp, textAlign = textAlign)
             Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
-            Crossfade(index % verses.size, Modifier.fillMaxWidth(), animationSpec = tween(if (motion) 400 else 0), label = "freedom-verse") { i ->
+            val verseContent: @Composable (Int) -> Unit = { i ->
                 val parts = verses[i].lines()
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = horizontal) {
                     Text(parts.dropLast(1).joinToString("\n"), Modifier.fillMaxWidth(), fontFamily = FontFamily.Serif, fontSize = if (compact) 15.sp else 17.sp,
                         lineHeight = if (compact) 22.sp else 28.sp, textAlign = textAlign, color = LocalContentColor.current.copy(alpha = .78f))
                     if (!compact) Text(parts.last(), Modifier.fillMaxWidth().padding(top = 8.dp), fontSize = 12.sp, textAlign = textAlign, color = Muted)
                 }
+            }
+            if (!motion) {
+                Box(Modifier.fillMaxWidth()) { verseContent(index % verses.size) }
+            } else {
+                Crossfade(index % verses.size, Modifier.fillMaxWidth(), animationSpec = tween(400), label = "freedom-verse", content = verseContent)
             }
         }
     }

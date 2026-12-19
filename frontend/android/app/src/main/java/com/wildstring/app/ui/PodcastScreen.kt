@@ -1706,8 +1706,8 @@ internal fun EpisodeRowItem(
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PodcastArticleText(episode.description.ifBlank { stringResource(R.string.pod_scr_no_episode_intro) }, Modifier.fillMaxWidth())
-                    if (episode.pubDate.isNotBlank()) Text(stringResource(R.string.pod_scr_pub_date, episode.pubDate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (durationText.isNotBlank()) Text(stringResource(R.string.pod_scr_duration, durationText), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (episode.pubDate.isNotBlank()) Text(stringResource(R.string.pod_scr_pub_date, episode.pubDate), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (durationText.isNotBlank()) Text(stringResource(R.string.pod_scr_duration, durationText), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = { Button(onClick = { details = false; onPlay() }) { Text(stringResource(R.string.pod_scr_play_episode_btn)) } },

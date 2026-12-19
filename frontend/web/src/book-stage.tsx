@@ -587,7 +587,6 @@ export default function BookStage({
     <dialog className="book-stage" ref={dialog} aria-label={t('bookStage.open')} onCancel={close}>
       <header>
         <button
-          data-initial-focus
           className="collapse-player"
           onClick={close}
           type="button"
@@ -651,6 +650,7 @@ export default function BookStage({
             <div className="book-stage-actions">
               <button
                 type="button"
+                className="tnum"
                 onClick={() => {
                   session.choose(back.index, session.playing, back.ms);
                   setBack(undefined);
@@ -664,7 +664,19 @@ export default function BookStage({
             </div>
           )}
           {!chapter || !session.chapters ? (
-            <p role="status">{session.error || t('common.loading')}</p>
+            session.error ? (
+              <div className="error" role="alert">
+                <span>{session.error}</span>
+                <button
+                  type="button"
+                  onClick={() => (session.streamFailed ? session.togglePlay() : session.open(book))}
+                >
+                  {t('bookshelf.retry')}
+                </button>
+              </div>
+            ) : (
+              <p role="status">{t('common.loading')}</p>
+            )
           ) : tab === 'chapters' ? (
             <div className="book-stage-chapters">
               <AudioChapterList

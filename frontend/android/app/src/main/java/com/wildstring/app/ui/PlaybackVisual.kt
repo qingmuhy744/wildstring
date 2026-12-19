@@ -92,7 +92,7 @@ internal val playbackStyles: List<Pair<String, String>>
 
 @Composable internal fun PlaybackVisual(vm: MusicViewModel, track: Track, style: String, playing: Boolean,
     visible: Boolean, duration: Long, phase: PlaybackRotation, modifier: Modifier, onArtwork: () -> Unit, onLyrics: () -> Unit) {
-    val motionAllowed = playbackMotionAllowed()
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
     val moving = playing && visible && style != "cover" && motionAllowed
     LaunchedEffect(moving) {
         if (!moving) return@LaunchedEffect
@@ -102,9 +102,11 @@ internal val playbackStyles: List<Pair<String, String>>
             previous = now
         }
     }
-    val arm by animateFloatAsState(if (playing) 8f else 1f, tween(if (motionAllowed) 350 else 0), label = "tonearm")
+    val targetArm = if (playing) 8f else 1f
+    val animatedArm by animateFloatAsState(targetArm, tween(350), label = "tonearm")
+    val arm = if (motionAllowed) animatedArm else targetArm
     val stateDesc = if (moving) stringResource(R.string.pb_vis_state_spinning) else stringResource(R.string.pb_vis_state_still)
-    Crossfade(style, modifier.testTag("playback-visual-$style").semantics {
+    val visualModifier = modifier.testTag("playback-visual-$style").semantics {
         stateDescription = stateDesc
     }.combinedClickable(
         interactionSource = remember { MutableInteractionSource() },
@@ -114,7 +116,8 @@ internal val playbackStyles: List<Pair<String, String>>
         onLongClick = onArtwork,
         hapticFeedbackEnabled = false,
         onClick = onLyrics,
-    ), tween(if (motionAllowed) 200 else 0), label = "playback-style") { selection ->
+    )
+    val visualContent: @Composable (String) -> Unit = { selection ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val side = minOf(maxWidth, maxHeight)
             when (selection) {
@@ -204,6 +207,11 @@ internal val playbackStyles: List<Pair<String, String>>
                 else -> Cover(vm, track.coverId, track.title, Modifier.playerElement("cover").size(side), keepPrevious = true)
             }
         }
+    }
+    if (!motionAllowed) {
+        Box(visualModifier) { visualContent(style) }
+    } else {
+        Crossfade(style, visualModifier, tween(200), label = "playback-style", content = visualContent)
     }
 }
 

@@ -76,7 +76,7 @@ export function QueuePanel({
   }
   return (
     <motion.aside
-      {...overlay}
+      {...(embedded ? {} : overlay)}
       onKeyDown={(event) => {
         if (!embedded && event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault();

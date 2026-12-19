@@ -148,7 +148,8 @@ internal class LyricTimeline(lyrics: Lyrics) {
     val smoothPosition = remember(lyrics) { mutableLongStateOf(position) }
     val smoothBase = remember(lyrics) { mutableLongStateOf(position) }
     val clock by rememberUpdatedState(playbackClock)
-    val wordSweepAllowed = playbackMotionAllowed()
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    val wordSweepAllowed = motionAllowed
     LaunchedEffect(lyrics, playing, position, wordSweepAllowed) {
         smoothBase.longValue = position
         smoothPosition.longValue = position
@@ -273,13 +274,14 @@ internal class LyricTimeline(lyrics: Lyrics) {
         }
         var initialPlaced by remember(lyrics) { mutableStateOf(false) }
         suspend fun centerLine(index: Int, animate: Boolean = true) {
+            val shouldAnimate = animate && motionAllowed
             val layout = snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
             val shouldStayAtTop = isShortLyrics || index <= 0 || lineCenterFromTop(index) <= topRestCenterPx
             if (shouldStayAtTop) {
                 val (targetIndex, targetOffset) = scrollPosForOffsetFromTop(topRestScrollPx)
                 val item0 = layout.visibleItemsInfo.firstOrNull { it.index == 0 }
-                if (!animate) {
+                if (!shouldAnimate) {
                     if (item0 != null) {
                         val distance = item0.offset + topRestScrollPx
                         if (abs(distance) > .5f) list.scrollBy(distance)
@@ -299,7 +301,7 @@ internal class LyricTimeline(lyrics: Lyrics) {
                 return
             }
             val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
-            if (!animate) {
+            if (!shouldAnimate) {
                 if (item != null) {
                     val distance = item.offset + item.size / 2f - center
                     if (abs(distance) > .5f) list.scrollBy(distance)

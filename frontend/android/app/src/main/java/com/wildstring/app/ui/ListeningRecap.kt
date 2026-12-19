@@ -482,7 +482,7 @@ internal fun OriginalTextFollowView(
     val accent = MaterialTheme.colorScheme.primary
     val spanStart = spanRange?.getOrNull(0)
     val spanEnd = spanRange?.getOrNull(1)
-    val hasMultiSpan = spanStart != null && spanEnd != null && spanEnd > spanStart
+    val multiSpan = if (spanStart != null && spanEnd != null && spanEnd > spanStart) spanStart to spanEnd else null
 
     Column(modifier) {
         Row(
@@ -495,9 +495,9 @@ internal fun OriginalTextFollowView(
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (hasMultiSpan && spanStart != null && spanEnd != null) {
+            multiSpan?.let { (start, end) ->
                 Text(
-                    stringResource(R.string.book_ref_span, spanStart + 1, spanEnd + 1),
+                    stringResource(R.string.book_ref_span, start + 1, end + 1),
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.testTag("book-original-span"),
@@ -567,7 +567,7 @@ internal fun OriginalTextFollowView(
                 }
             }
         }
-        if (hasMultiSpan && spanEnd != null && currentSpine != null && currentSpine < spanEnd && onNextSpine != null) {
+        if (multiSpan != null && currentSpine != null && currentSpine < multiSpan.second && onNextSpine != null) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(

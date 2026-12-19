@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { motion, useIsPresent } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { useOverlayMotion } from './overlay-motion';
 import { useLyricPreferences } from './lyric-preferences';
 import {
@@ -98,6 +98,7 @@ export function NowPlaying({
   onTrackInfo: (track: Track) => void;
 }) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
   const dialog = useRef<HTMLElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const queueToggle = useRef<HTMLButtonElement>(null);
@@ -484,29 +485,47 @@ export function NowPlaying({
         ) : (
           <p className="lyric-empty">{t('nowPlaying.playFirst')}</p>
         )}
-        {current && !isPodcast && queueOpen && (
-          <>
-            <button
-              type="button"
-              className="fullscreen-queue-scrim"
-              aria-label={t('nowPlaying.closeQueue')}
-              tabIndex={-1}
-              onClick={() => setQueueOpen(false)}
-            />
-            <div className="fullscreen-queue-popover">
-              <QueuePanel
-                player={player}
-                cast={cast}
-                embedded
-                onNotice={toast}
-                onClose={() => {
-                  setQueueOpen(false);
-                  queueToggle.current?.focus({ preventScroll: true });
-                }}
+        <AnimatePresence>
+          {current && !isPodcast && queueOpen && (
+            <>
+              <button
+                type="button"
+                className="fullscreen-queue-scrim"
+                aria-label={t('nowPlaying.closeQueue')}
+                tabIndex={-1}
+                onClick={() => setQueueOpen(false)}
               />
-            </div>
-          </>
-        )}
+              <motion.div
+                className="fullscreen-queue-popover"
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={
+                  reducedMotion
+                    ? { opacity: 0, transition: { duration: 0 } }
+                    : {
+                        opacity: 0,
+                        scale: 0.96,
+                        transition: { duration: 0.14, ease: [0.23, 1, 0.32, 1] },
+                      }
+                }
+                transition={
+                  reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.23, 1, 0.32, 1] }
+                }
+              >
+                <QueuePanel
+                  player={player}
+                  cast={cast}
+                  embedded
+                  onNotice={toast}
+                  onClose={() => {
+                    setQueueOpen(false);
+                    queueToggle.current?.focus({ preventScroll: true });
+                  }}
+                />
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
         <footer className="fullscreen-controls">
           <div className="fullscreen-quality">
             {current && <span className="format">{current.format.toUpperCase()}</span>}

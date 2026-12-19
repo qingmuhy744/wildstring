@@ -142,7 +142,12 @@
   box-shadow: 3px 3px 5px #0007;
   transform-origin: 50% 2%;
   transform: rotate(-12deg);
-  transition: transform 350ms ease;
+  transition: transform 350ms var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .visual-vinyl .tonearm {
+    transition: none;
+  }
 }
 .visual-vinyl[data-engaged='true'] .tonearm {
   /* Stylus lands on the outer grooves, clear of the label artwork. */

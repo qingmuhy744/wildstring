@@ -330,7 +330,7 @@ private fun NoteRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            Modifier.size(96.dp, 60.dp).background(Color.White, MaterialTheme.shapes.small).padding(6.dp),
+            Modifier.size(96.dp, 60.dp).background(Color(0xFFFAF9F4), MaterialTheme.shapes.small).padding(6.dp),
             contentAlignment = Alignment.Center,
         ) {
             val image = preview
@@ -339,7 +339,7 @@ private fun NoteRow(
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.pdf_page_number_label, note.page + 1), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.pdf_page_number_label, note.page + 1), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                 if (stored?.edited == true) {
                     Text(
                         stringResource(R.string.ink_edited),

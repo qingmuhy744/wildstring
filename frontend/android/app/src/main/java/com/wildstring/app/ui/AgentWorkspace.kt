@@ -693,7 +693,7 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                 Column(Modifier.heightIn(max = 500.dp).verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(draftLabel(draft.text("status")), color = MaterialTheme.colorScheme.tertiary)
                     if (draft.objectOrNull("result")?.text("application_mode") == "automatic") Text(stringResource(R.string.agent_ws_applied_by_auto_policy), style = MaterialTheme.typography.bodySmall)
-                    if (draft.text("kind") == "metadata") Text(stringResource(R.string.agent_ws_track_label, tracks[payload.text("track_id")] ?: payload.text("track_id")))
+                    if (draft.text("kind") == "metadata") Text(stringResource(R.string.agent_ws_track_label, tracks[payload.text("track_id")] ?: stringResource(R.string.agent_ws_unnamed_track)))
                     if (draft.text("kind") == "intake") Text(stringResource(R.string.agent_ws_intake_source_hint, before.text("source_path")))
                     if (draft.text("kind") == "lyrics") {
                         Text(stringResource(R.string.agent_ws_lyrics_song_source, before.text("title"), before.text("provider")))
@@ -718,7 +718,7 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                     } else changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "lyrics_batch", "cover", "metadata_batch", "book_transcript_review", "podcast_transcript_review") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
                         Text(fieldName(field), fontWeight = FontWeight.Medium)
                         if (field in listOf("track_ids", "add_track_ids", "remove_track_ids")) {
-                            value.asJsonArray.forEachIndexed { index, id -> Text("${index + 1}. ${tracks[id.asString] ?: id.asString}", style = MaterialTheme.typography.bodySmall) }
+                            value.asJsonArray.forEachIndexed { index, id -> Text("${index + 1}. ${tracks[id.asString] ?: stringResource(R.string.agent_ws_unnamed_track)}", style = MaterialTheme.typography.bodySmall) }
                         } else Text(stringResource(R.string.agent_ws_field_value_change, displayValue(before.get(field)), displayValue(value)), style = MaterialTheme.typography.bodyMedium)
                     }
                     draft.objects("evidence").forEach { evidence -> Text(stringResource(R.string.agent_ws_evidence_format, evidence.text("source"), evidence.text("summary")), style = MaterialTheme.typography.bodySmall); evidence.text("url").takeIf { it.isNotBlank() }?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.labelSmall) } } }
@@ -770,7 +770,7 @@ internal fun TranscriptReviewDraftBody(draft: JsonObject, modifier: Modifier = M
     val beforePatches = before.objects("patches")
     val aliases = payload.objects("speaker_aliases")
     val beforeAliases = before.objects("speaker_aliases")
-    val refBookId = payload.text("reference_book_id")
+    val refBookTitle = before.text("reference_book_title")
     Column(modifier.fillMaxWidth().testTag("transcript-review-body"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val header = listOf(container, unit).filter { it.isNotBlank() }.joinToString(" · ")
         if (header.isNotBlank()) Text(header, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -779,9 +779,9 @@ internal fun TranscriptReviewDraftBody(draft: JsonObject, modifier: Modifier = M
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (refBookId.isNotBlank()) {
+        if (refBookTitle.isNotBlank()) {
             Text(
-                stringResource(R.string.book_review_reference_tag, refBookId),
+                stringResource(R.string.book_review_reference_tag, refBookTitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1196,7 +1196,7 @@ internal fun catalogGapArtist(content: String): String? {
                         if (conversation == null && topic == null) item {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1216,7 +1216,7 @@ internal fun catalogGapArtist(content: String): String? {
                                         ).forEach { prompt ->
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .heightIn(min = 48.dp)
@@ -1283,14 +1283,20 @@ internal fun catalogGapArtist(content: String): String? {
                                     SelectionContainer { AssistantMarkdown(message.text("content")) }
                                     message.objects("sources").forEach { source ->
                                         source.text("url").takeIf { it.startsWith("https://") }?.let { url ->
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                modifier = Modifier.clickable { runCatching { links.openUri(url) }.onFailure { action.message = AppLanguage.string(R.string.agent_ws_cannot_open_source) } },
+                                            Box(
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .clickable { runCatching { links.openUri(url) }.onFailure { action.message = AppLanguage.string(R.string.agent_ws_cannot_open_source) } },
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Icon(Icons.Default.Public, null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
-                                                    Text(stringResource(R.string.agent_ws_source_label, source.text("title").ifBlank { url }), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                ) {
+                                                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Icon(Icons.Default.Public, null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+                                                        Text(stringResource(R.string.agent_ws_source_label, source.text("title").ifBlank { url }), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1331,10 +1337,19 @@ internal fun catalogGapArtist(content: String): String? {
                             }
                         }
                         conversation?.objects("runs")?.forEach { run ->
-                            val failed = run.text("error_code").isNotBlank() || run.text("status") in setOf("failed", "interrupted")
+                            val runStatus = run.text("status")
+                            val errorCode = run.text("error_code")
+                            val failed = errorCode.isNotBlank() || runStatus in setOf("failed", "interrupted")
                             if (!failed) return@forEach
                             item(key = "run-${run.text("id")}") {
-                                Text(stringResource(R.string.agent_ws_run_failed_status, run.text("status"), run.text("error_code")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                val mapped = if (errorCode.isNotBlank()) agentError(0, errorCode) else ""
+                                val generic = AppLanguage.string(R.string.agent_plat_err_generic, 0)
+                                val message = when {
+                                    mapped.isNotBlank() && mapped != generic -> mapped
+                                    runStatus == "interrupted" -> stringResource(R.string.agent_ws_run_interrupted)
+                                    else -> stringResource(R.string.agent_ws_run_failed)
+                                }
+                                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 AgentTrace(run)
                             }
                         }
