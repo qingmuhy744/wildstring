@@ -3,11 +3,19 @@ package com.wildstring.app.ui
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -24,6 +32,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -45,6 +54,7 @@ import com.wildstring.app.R
 import com.wildstring.app.data.*
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
@@ -276,23 +286,16 @@ internal fun PdfReader(
                                     }
                                 }
                                 if (pad && ink != null && (ink.ready || pending.isNotEmpty())) {
-                                    val (icon, label) = when {
-                                        problem != null -> Icons.Default.CloudOff to problem.second.error
-                                        pending.isNotEmpty() -> Icons.Default.Sync to R.string.pdf_saving
-                                        else -> Icons.Default.CloudDone to R.string.pdf_synced
-                                    }
-                                    IconButton(
-                                        { problem?.let { move(it.first) } },
-                                        enabled = problem != null,
-                                        modifier = Modifier.testTag("pdf-sync"),
-                                    ) {
-                                        Icon(
-                                            icon,
-                                            stringResource(label),
-                                            tint = when {
-                                                problem != null -> MaterialTheme.colorScheme.error
-                                                pending.isNotEmpty() -> MaterialTheme.colorScheme.primary
-                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    key(edition?.sha256) {
+                                        PdfSyncIndicator(
+                                            hasPending = pending.isNotEmpty(),
+                                            problemLabel = problem?.second?.error,
+                                            motionAllowed = animateChrome,
+                                            onProblemClick = {
+                                                problem?.let { (errPage, errState) ->
+                                                    if (errPage != page) move(errPage)
+                                                    else if (errState.error != R.string.pdf_conflict) errState.retry()
+                                                }
                                             },
                                         )
                                     }
@@ -510,6 +513,126 @@ private fun MagnifyPenIcon(contentDescription: String) {
         val y1 = size.height * 0.32f
         drawLine(tint, Offset(x0, y0), Offset(x1, y1), stroke, StrokeCap.Round)
         drawLine(tint, Offset(x0 - 1.dp.toPx(), y0 + 1.dp.toPx()), Offset(x0 + arm * 0.35f, y0 - arm * 0.08f), stroke * 0.8f, StrokeCap.Round)
+    }
+}
+
+internal enum class PdfSyncVisual { Syncing, JustSynced, Idle, Failed }
+
+private enum class PdfSyncGlyph { Syncing, Done, Failed }
+
+@Composable
+internal fun PdfSyncIndicator(
+    hasPending: Boolean,
+    problemLabel: Int?,
+    motionAllowed: Boolean,
+    onProblemClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    syncedHoldMs: Long = 1800L,
+    onVisualChange: ((PdfSyncVisual) -> Unit)? = null,
+) {
+    val hasProblem = problemLabel != null
+    var sawPending by remember { mutableStateOf(false) }
+    var justSynced by remember { mutableStateOf(false) }
+    LaunchedEffect(hasPending, hasProblem) {
+        when {
+            hasProblem -> {
+                justSynced = false
+                sawPending = true
+            }
+            hasPending -> {
+                sawPending = true
+                justSynced = false
+            }
+            sawPending -> {
+                sawPending = false
+                justSynced = true
+                delay(syncedHoldMs)
+                justSynced = false
+            }
+        }
+    }
+    val visual = when {
+        hasProblem -> PdfSyncVisual.Failed
+        hasPending -> PdfSyncVisual.Syncing
+        justSynced -> PdfSyncVisual.JustSynced
+        else -> PdfSyncVisual.Idle
+    }
+    if (onVisualChange != null) SideEffect { onVisualChange(visual) }
+    val glyph = when (visual) {
+        PdfSyncVisual.Failed -> PdfSyncGlyph.Failed
+        PdfSyncVisual.Syncing -> PdfSyncGlyph.Syncing
+        PdfSyncVisual.JustSynced, PdfSyncVisual.Idle -> PdfSyncGlyph.Done
+    }
+    val label = stringResource(
+        when {
+            problemLabel != null -> problemLabel
+            hasPending -> R.string.pdf_saving
+            else -> R.string.pdf_synced
+        },
+    )
+    val targetTint = when (visual) {
+        PdfSyncVisual.Failed -> MaterialTheme.colorScheme.error
+        PdfSyncVisual.Syncing -> WarnColor
+        PdfSyncVisual.JustSynced -> SuccessColor
+        PdfSyncVisual.Idle -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val animatedTint by animateColorAsState(
+        targetValue = targetTint,
+        animationSpec = when {
+            !motionAllowed -> snap()
+            visual == PdfSyncVisual.Idle -> tween(450, easing = FastOutSlowInEasing)
+            else -> tween(220, easing = FastOutSlowInEasing)
+        },
+        label = "pdf-sync-tint",
+    )
+    val tint = if (motionAllowed) animatedTint else targetTint
+    // Defer frame phase reads into graphicsLayer so spinning never triggers recompositions.
+    val spinning = glyph == PdfSyncGlyph.Syncing && motionAllowed
+    var spinPhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(spinning) {
+        if (!spinning) {
+            spinPhase = 0f
+            return@LaunchedEffect
+        }
+        var start = 0L
+        while (true) withInfiniteAnimationFrameNanos { now ->
+            if (start == 0L) start = now
+            spinPhase = ((now - start) % 1_200_000_000L) / 1_200_000_000f
+        }
+    }
+    IconButton(
+        onClick = onProblemClick,
+        enabled = hasProblem,
+        modifier = modifier.testTag("pdf-sync").semantics { contentDescription = label },
+    ) {
+        val drawGlyph: @Composable (PdfSyncGlyph) -> Unit = { state ->
+            when (state) {
+                PdfSyncGlyph.Failed -> Icon(Icons.Default.CloudOff, null, tint = tint)
+                PdfSyncGlyph.Done -> Icon(Icons.Default.CloudDone, null, tint = tint)
+                PdfSyncGlyph.Syncing -> Icon(
+                    Icons.Default.Sync,
+                    null,
+                    // Material Sync arrows point counter-clockwise.
+                    modifier = Modifier.graphicsLayer { rotationZ = if (spinning) -360f * spinPhase else 0f },
+                    tint = tint,
+                )
+            }
+        }
+        Box(Modifier.size(24.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            // Match PodcastPlayerScreen: reduced motion renders directly so 0ms AnimatedContent never keeps a departing frame.
+            if (!motionAllowed) drawGlyph(glyph)
+            else AnimatedContent(
+                targetState = glyph,
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+                transitionSpec = {
+                    val spec = tween<Float>(240, easing = FastOutSlowInEasing)
+                    (fadeIn(spec) + scaleIn(spec, initialScale = .88f))
+                        .togetherWith(fadeOut(spec)).using(null)
+                },
+                label = "pdf-sync-glyph",
+            ) { drawGlyph(it) }
+        }
     }
 }
 
