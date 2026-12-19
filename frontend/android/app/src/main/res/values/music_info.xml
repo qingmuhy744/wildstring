@@ -1,6 +1,5 @@
 <resources>
     <string name="album_info">Album details</string>
-    <string name="song_info_named">Song details for %1$s</string>
     <string name="current_song_info">Current song details</string>
     <string name="info_copy_album">Copy album title</string>
     <string name="info_copy_song">Copy song title</string>

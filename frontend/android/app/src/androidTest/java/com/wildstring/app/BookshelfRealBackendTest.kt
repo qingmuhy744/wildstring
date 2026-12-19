@@ -488,6 +488,7 @@ class BookshelfRealBackendTest {
                         automation.setRotation((original + 1) % 4)
                         compose.waitUntil(8000) { compose.activity.resources.configuration.screenWidthDp < compose.activity.resources.configuration.screenHeightDp }
                         compose.onNodeWithTag("pdf-thumb-0", useUnmergedTree = true).assertExists()
+                        automation.waitForIdle(500, 5_000)
                         capture("pdf-rotated.png")
                     } finally {
                         automation.setRotation(original)
@@ -495,6 +496,7 @@ class BookshelfRealBackendTest {
                         automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
                     }
                     compose.onNodeWithTag("pdf-thumb-0", useUnmergedTree = true).assertExists()
+                    automation.waitForIdle(500, 5_000)
                 }
                 capture("pdf-inline.png")
             } else compose.onNodeWithTag("pdf-detail-contents").assertIsDisplayed()
@@ -514,7 +516,7 @@ class BookshelfRealBackendTest {
             capture("pdf-gestures.png")
             compose.onNodeWithText(uiString(R.string.close)).performClick()
             surface().performTouchInput { click(center) }
-            compose.onNodeWithTag("pdf-page-number").assertDoesNotExist()
+            compose.waitUntil(2000) { compose.onAllNodesWithTag("pdf-page-number").fetchSemanticsNodes().isEmpty() }
             if (compose.activity.resources.configuration.smallestScreenWidthDp >= 600) {
                 compose.onNodeWithTag("pdf-marker").assertIsDisplayed()
             }
@@ -526,6 +528,7 @@ class BookshelfRealBackendTest {
             }
             capture("pdf-immersive.png")
             surface().performTouchInput { click(center) }
+            compose.waitUntil(2000) { compose.onAllNodesWithTag("pdf-page-number").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("pdf-page-number").assertIsDisplayed()
             compose.waitForIdle()
             val bounds = surface().fetchSemanticsNode().boundsInRoot
@@ -589,7 +592,9 @@ class BookshelfRealBackendTest {
                 compose.onNodeWithTag("pdf-add-pen").performClick()
                 compose.onAllNodesWithText(uiString(R.string.pdf_fountain)).onLast().performClick()
                 compose.onNodeWithText(uiString(R.string.pdf_pressure)).assertExists()
+                compose.onNodeWithText(uiString(R.string.pen_ink)).performScrollTo().performClick().assertIsSelected()
                 capture("pdf-fountain.png")
+                compose.onNodeWithTag("pdf-close-options").performScrollTo()
                 compose.onNodeWithTag("pdf-close-options").performClick()
                 var start = SystemClock.uptimeMillis()
                 val stylus = MotionEvent.PointerProperties().apply { this.id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
@@ -664,12 +669,12 @@ class BookshelfRealBackendTest {
             }
             if (pad) compose.onNodeWithTag("pdf-marker").performClick()
             surface().performTouchInput { click(Offset(width * .92f, centerY)) }
+            compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
             surface()
             if (pad) {
                 compose.onNodeWithTag("pdf-options").assertIsDisplayed()
                 compose.onNodeWithTag("pdf-close-options").performClick()
             }
-            compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
             if (pad) {
                 compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes.lastOrNull()?.tool == "marker" } }
                 val mark = runBlocking { api.pdfInk(path, owner).strokes.last() }

@@ -406,6 +406,8 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("daily-recommendations").performScrollToIndex(0)
                 compose.onNodeWithTag("daily-more-actions").performClick()
                 compose.onNodeWithTag("daily-rankings").performClick()
+                compose.onNode(hasText(uiString(R.string.listening_rankings)) and
+                    hasAnyAncestor(hasTestTag("feature-daily"))).assertIsDisplayed()
                 compose.onNodeWithText("大家常听", substring = false).performClick()
                 compose.waitUntil(10_000) { fixture.requests.any { it.first.contains("/rankings?") && it.first.contains("scope=community") } }
                 val privacy = uiString(R.string.rec_panel_rankings_community_hint)
@@ -455,7 +457,9 @@ class RecommendationExperienceTest {
                 capture("recommendation-selection-queue.png")
                 compose.onNodeWithTag("daily-selection").assertDoesNotExist()
                 compose.onNode(hasTestTag("mini-player-open") and hasAnyAncestor(hasTestTag("daily-mini-player"))).performClick()
-                compose.waitUntil(5_000) { compose.onAllNodesWithTag("player-visual-stage").fetchSemanticsNodes().isNotEmpty() }
+                val stage = hasTestTag("player-visual-stage") or hasTestTag("player-visual-stage-tablet")
+                compose.waitUntil(5_000) { compose.onAllNodes(stage).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(stage).assertIsDisplayed()
                 compose.onNodeWithTag("feature-daily").assertDoesNotExist()
                 compose.onNodeWithTag("recommendation-lyrics").assertDoesNotExist()
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }

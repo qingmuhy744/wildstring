@@ -56,7 +56,7 @@ def rankings(repository, scope="personal", period="30d", metric="plays", limit=2
     stats = statistics(repository, scope, period, use_browsing_scope=scope == "personal")
     field = "play_count" if metric == "plays" else "listened_ms"
     identities = sorted(
-        stats,
+        (key for key, values in stats.items() if values[field] > 0),
         key=lambda identity: (-stats[identity][field], -stats[identity]["listened_ms"], identity),
     )
     if is_english_user(repository):

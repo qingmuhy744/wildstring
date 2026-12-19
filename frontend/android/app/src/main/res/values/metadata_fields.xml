@@ -1,0 +1,9 @@
+<resources>
+    <string name="metadata_title_required">Enter a title.</string>
+    <string name="metadata_more_fields">More fields</string>
+    <string name="metadata_credits">Credits</string>
+    <string name="metadata_file_info">File and saving details</string>
+    <string name="metadata_expand">Expand</string>
+    <string name="metadata_collapse">Collapse</string>
+    <string name="metadata_remaining_tracks">+%1$d more</string>
+</resources>

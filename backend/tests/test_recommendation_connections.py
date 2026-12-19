@@ -182,6 +182,7 @@ def test_recent_rankings_use_actual_session_window_and_no_account_details(
             )
             for user_id, track, ago, count, duration in [
                 ("admin", first, 100, 1, 60000),
+                ("admin", old, 200, 0, 2300),
                 (account["id"], second, 200, 1, 90000),
                 (account["id"], second, 300, 1, 40000),
                 ("admin", old, 40 * 86400, 1, 100000),
@@ -199,6 +200,9 @@ def test_recent_rankings_use_actual_session_window_and_no_account_details(
         )
         personal = admin.get(BASE + "/recommendations/rankings?scope=personal&period=7d").json()
         assert [item["track"]["id"] for item in personal["items"]] == [first["id"]]
+        assert personal["total"] == 1
+        timed = admin.get(BASE + "/recommendations/rankings?period=7d&metric=listened_ms").json()
+        assert [item["listened_ms"] for item in timed["items"]] == [60000, 2300]
         cumulative = admin.get(BASE + "/recommendations/rankings?scope=personal&period=all").json()
         assert cumulative["items"][0]["track"]["id"] == old["id"]
         assert cumulative["evidence"] == "all_time_aggregate"

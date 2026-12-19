@@ -1,0 +1,9 @@
+<resources>
+    <string name="metadata_title_required">请填写歌曲名称。</string>
+    <string name="metadata_more_fields">更多字段</string>
+    <string name="metadata_credits">演唱与创作</string>
+    <string name="metadata_file_info">文件与保存说明</string>
+    <string name="metadata_expand">展开</string>
+    <string name="metadata_collapse">收起</string>
+    <string name="metadata_remaining_tracks">另有 %1$d 首</string>
+</resources>

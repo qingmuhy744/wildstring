@@ -4,6 +4,7 @@ import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.ui.PdfInkState
 import com.wildstring.app.ui.PdfTrace
+import com.wildstring.app.ui.tidyStroke
 import com.wildstring.app.ui.selectInk
 import androidx.compose.ui.geometry.Offset
 import com.wildstring.app.ui.cut
@@ -36,6 +37,29 @@ class PdfInkTest {
         assertEquals(0f, moved[1].points.last()[1])
         assertSame(outsideTriangle, moved[2])
         assertNull(selectInk(strokes, listOf(Offset.Zero, Offset.Zero, Offset.Zero)))
+    }
+
+    @Test fun screenTapsOverlapAndStopAtBothEndsBeforeTurning() {
+        val prefs = PdfGestures()
+        assertEquals(-850f, prefs.screenTop(1, 0f, 2100f, 1000f))
+        assertEquals(-1100f, prefs.screenTop(1, -850f, 2100f, 1000f))
+        assertNull(prefs.screenTop(1, -1100f, 2100f, 1000f))
+        assertEquals(-250f, prefs.screenTop(-1, -1100f, 2100f, 1000f))
+        assertNull(prefs.screenTop(-1, 0f, 2100f, 1000f))
+        assertNull(prefs.copy(screens = false).screenTop(1, 0f, 2100f, 1000f))
+    }
+
+    @Test fun shapeAssistKeepsAmbiguousWritingAndNormalizesHeldShapes() {
+        fun shape(vararg points: Pair<Float, Float>) = tidyStroke(points.map { listOf(it.first, it.second) }, 1f)
+        assertEquals(listOf(.8f, .2f), shape(.1f to .2f, .8f to .23f)?.last())
+        assertEquals(5, shape(.1f to .2f, .8f to .2f, .8f to .6f, .1f to .6f, .1f to .2f)?.size)
+        assertEquals(5, shape(.1f to .2f, .8f to .2f, .65f to .1f, .8f to .2f, .65f to .3f)?.size)
+        assertNull(shape(.1f to .2f, .7f to .3f, .4f to .6f, .6f to .6f))
+        val oval = List(17) { n ->
+            val angle = Math.PI * n / 8
+            listOf(.5f + .4f * kotlin.math.cos(angle).toFloat(), .5f + .2f * kotlin.math.sin(angle).toFloat())
+        }
+        assertEquals(65, tidyStroke(oval, 1f)?.size)
     }
 
     @Test fun texturedPensRetainValidWidthsOnSparseStylusEvents() {

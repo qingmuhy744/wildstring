@@ -314,6 +314,7 @@ private fun PenCase(pens: PdfPens) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun PdfOptions(pens: PdfPens) {
     val marker = pens.tool == "marker"
     val brush = pens.current
@@ -396,12 +397,27 @@ private fun PdfOptions(pens: PdfPens) {
             pens.configure(pens.current.copy(opacity = it))
         }
         if (!marker) {
-            OptionSwitch(R.string.pdf_pressure, brush.pressure) { pens.configure(brush.copy(pressure = it)) }
+            FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((key, label) in listOf("raw" to R.string.pen_raw, "natural" to R.string.pen_natural,
+                    "steady" to R.string.pen_steady, "ink" to R.string.pen_ink)) {
+                    FilterChip(brush.feel == key, {
+                        val preset = when (key) {
+                            "raw" -> brush.copy(smoothing = 0, pressure = false)
+                            "steady" -> brush.copy(smoothing = 65, pressure = false)
+                            "ink" -> brush.copy(smoothing = 35, pressure = true, response = 90)
+                            else -> brush.copy(smoothing = 25, pressure = defaults.pressure, response = 60)
+                        }
+                        pens.configure(preset.copy(feel = key))
+                    }, { Text(stringResource(label)) }, Modifier.weight(1f))
+                }
+            }
+            OptionSwitch(R.string.pen_shape, brush.shapes) { pens.configure(brush.copy(shapes = it)) }
+            OptionSwitch(R.string.pdf_pressure, brush.pressure) { pens.configure(brush.copy(pressure = it, feel = null)) }
             if (brush.pressure) PdfRange(R.string.pdf_response, brush.response, 10..100, 5,
                 stringResource(when { brush.response < 40 -> R.string.pdf_light; brush.response < 75 -> R.string.pdf_medium; else -> R.string.pdf_strong }),
-                defaults.response) { pens.configure(pens.current.copy(response = it)) }
+                defaults.response) { pens.configure(pens.current.copy(response = it, feel = null)) }
             PdfRange(R.string.pdf_smoothing, brush.smoothing, 0..80, 5, stringResource(when { brush.smoothing < 20 -> R.string.pdf_direct; brush.smoothing < 50 -> R.string.pdf_medium; else -> R.string.pdf_smooth }), defaults.smoothing) {
-                pens.configure(pens.current.copy(smoothing = it))
+                pens.configure(pens.current.copy(smoothing = it, feel = null))
             }
         }
         if (marker) {
@@ -438,7 +454,7 @@ private fun PdfOptions(pens: PdfPens) {
 }
 
 @Composable
-private fun OptionSwitch(label: Int, value: Boolean, change: (Boolean) -> Unit) {
+internal fun OptionSwitch(label: Int, value: Boolean, change: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(stringResource(label), Modifier.weight(1f))
         Switch(value, change)

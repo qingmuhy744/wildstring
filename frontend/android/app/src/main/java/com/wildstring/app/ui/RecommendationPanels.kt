@@ -9,9 +9,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -35,6 +39,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -100,7 +106,7 @@ internal fun recommendationIssue(code: String): String = when {
     }
 }
 
-@Composable internal fun DailyPanel(vm: MusicViewModel, openPlayer: () -> Unit, openQueue: () -> Unit) {
+@Composable internal fun DailyPanel(vm: MusicViewModel, subpage: String?, show: (String?) -> Unit, openPlayer: () -> Unit, openQueue: () -> Unit) {
     val current by vm.state.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     val scope = rememberCoroutineScope(); val action = remember { FeatureAction() }
@@ -112,7 +118,7 @@ internal fun recommendationIssue(code: String): String = when {
     var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
     var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var connectionsError by remember { mutableStateOf<String?>(null) }
-    var settings by remember { mutableStateOf(false) }; var rankings by remember { mutableStateOf(false) }; var external by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf(setOf<String>()) }
     var evidence by remember { mutableStateOf(false) }
     var panelMenu by remember { mutableStateOf(false) }
@@ -121,8 +127,10 @@ internal fun recommendationIssue(code: String): String = when {
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var playlistTracks by remember { mutableStateOf<List<Track>?>(null) }
     var lyricTrack by remember { mutableStateOf<Track?>(null) }
-    LaunchedEffect(owner, current.selectedLibraryId) {
-        vm.loadDaily()
+    LaunchedEffect(owner, current.selectedLibraryId) { vm.loadDaily() }
+    // The discovery settings can change the same preference record.
+    LaunchedEffect(owner, current.selectedLibraryId, subpage == "external") {
+        if (subpage == "external") return@LaunchedEffect
         try {
             preferences = vm.repository.api().recommendationPreferences()
             connections = vm.agent.all("connections")
@@ -132,16 +140,12 @@ internal fun recommendationIssue(code: String): String = when {
             connectionsError = friendlyError(error)
         }
     }
-    if (rankings) { RankingsPanel(vm) { rankings = false }; return }
-    if (external) { ExternalMusicPanel(vm) {
-        external = false
-        // Both settings panels edit the same versioned preference resource.
-        scope.launch {
-            try { preferences = vm.repository.api().recommendationPreferences() }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) { action.message = friendlyError(error) }
-        }
-    }; return }
+    val list = rememberLazyListState()
+    if (subpage != null) {
+        BackHandler { show(null) }
+        if (subpage == "rankings") RankingsPanel(vm) else ExternalMusicPanel(vm)
+        return
+    }
     val entries = daily?.items.orEmpty().filter { it.track.id !in rejected }
     val selectedTracks = entries.map { it.track }.filter { it.id in selectedIds }
     fun endSelection() { selecting = false; selectedIds = emptySet() }
@@ -160,7 +164,6 @@ internal fun recommendationIssue(code: String): String = when {
         }
     }
     BackHandler(enabled = selecting) { endSelection() }
-    Column(Modifier.fillMaxSize()) {
     LaunchedEffect(batch?.generation, current.libraries) {
         rejected = emptySet()
         endSelection()
@@ -168,12 +171,27 @@ internal fun recommendationIssue(code: String): String = when {
         playlistTracks = null
         lyricTrack = null
     }
-    val pull = rememberPullToRefreshState()
-    val refreshing = loading && daily != null
-    PullToRefreshBox(refreshing, { vm.loadDaily() }, Modifier.weight(1f).fillMaxWidth(), state = pull,
-        indicator = { WildRefreshIndicator(refreshing, pull, Modifier.align(Alignment.TopCenter)) }) {
-    LazyColumn(Modifier.fillMaxSize().testTag("daily-recommendations"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val recommendations: LazyListScope.(Boolean) -> Unit = { columns ->
         item {
+            val actions: @Composable () -> Unit = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Button({
+                        vm.play(entries.map { it.track })
+                        entries.firstOrNull()?.let { first -> scope.launch { runCatching { vm.repository.feedback(RecommendationFeedback(trackId = first.track.id, action = "accept")).close() } } }
+                    }, Modifier.testTag("daily-play"), enabled = entries.isNotEmpty()) {
+                        Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.play_all))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalIconButton({ action.message = null; vm.loadDaily(refresh = true) },
+                            Modifier.testTag("daily-refresh"), enabled = !loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh)) }
+                        FilledTonalIconButton({ scope.launch { action.run {
+                            saveRecommendations(vm, resources.getString(R.string.daily_playlist_name, daily?.date.orEmpty()), entries); action.message = resources.getString(R.string.daily_saved)
+                        } } }, Modifier.testTag("daily-save"), enabled = !action.busy && entries.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.daily_save)) }
+                    }
+                }
+            }
             Surface(Modifier.fillMaxWidth().padding(bottom = 12.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -184,6 +202,7 @@ internal fun recommendationIssue(code: String): String = when {
                             Text((listOf(stringResource(R.string.daily_summary, entries.size)) + sources).joinToString(" · "),
                                 Modifier.testTag("daily-summary"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
+                        if (columns) actions()
                         Box {
                             IconButton({ panelMenu = true }, Modifier.testTag("daily-more-actions")) { Icon(Icons.Default.MoreVert, stringResource(R.string.daily_more)) }
                             DropdownMenu(panelMenu, { panelMenu = false }) {
@@ -192,31 +211,19 @@ internal fun recommendationIssue(code: String): String = when {
                                 DropdownMenuItem(text = { Text(stringResource(if (evidence) R.string.recommendation_evidence_hide else R.string.recommendation_evidence)) }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
                                     onClick = { panelMenu = false; evidence = !evidence }, modifier = Modifier.testTag("recommendation-evidence"))
                                 HorizontalDivider()
-                                DropdownMenuItem(text = { Text(stringResource(R.string.listening_rankings)) }, leadingIcon = { Icon(Icons.Default.Leaderboard, null) }, onClick = { panelMenu = false; rankings = true }, modifier = Modifier.testTag("daily-rankings"))
-                                DropdownMenuItem(text = { Text(stringResource(R.string.discover_new_music)) }, leadingIcon = { Icon(Icons.Default.Public, null) }, onClick = { panelMenu = false; external = true }, modifier = Modifier.testTag("daily-external"))
+                                DropdownMenuItem(text = { Text(stringResource(R.string.listening_rankings)) }, leadingIcon = { Icon(Icons.Default.Leaderboard, null) }, onClick = { panelMenu = false; show("rankings") }, modifier = Modifier.testTag("daily-rankings"))
+                                DropdownMenuItem(text = { Text(stringResource(R.string.discover_new_music)) }, leadingIcon = { Icon(Icons.Default.Public, null) }, onClick = { panelMenu = false; show("external") }, modifier = Modifier.testTag("daily-external"))
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button({
-                            vm.play(entries.map { it.track })
-                            entries.firstOrNull()?.let { first -> scope.launch { runCatching { vm.repository.feedback(RecommendationFeedback(trackId = first.track.id, action = "accept")).close() } } }
-                        }, Modifier.weight(1f).testTag("daily-play"), enabled = entries.isNotEmpty()) {
-                            Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.play_all))
-                        }
-                        FilledTonalIconButton({ action.message = null; vm.loadDaily(refresh = true) },
-                            Modifier.testTag("daily-refresh"), enabled = !loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh)) }
-                        FilledTonalIconButton({ scope.launch { action.run {
-                            saveRecommendations(vm, resources.getString(R.string.daily_playlist_name, daily?.date.orEmpty()), entries); action.message = resources.getString(R.string.daily_saved)
-                        } } }, Modifier.testTag("daily-save"), enabled = !action.busy && entries.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.daily_save)) }
-                    }
+                    if (!columns) actions()
                     ActionStatus(action)
-                    if (loading && daily == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    batch?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    batch?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                     if (evidence) daily?.let { RecommendationEvidence(it.sourceStatus, it.warnings, it.degraded, it.engine) }
                 }
             }
         }
+        if (loading && daily == null) recommendationPlaceholders(columns)
         itemsIndexed(entries, key = { _, entry -> entry.track.id }, contentType = { _, _ -> "track" }) { index, item ->
             val track = item.track
             val active = current.current?.id == track.id
@@ -229,18 +236,27 @@ internal fun recommendationIssue(code: String): String = when {
                     onLongClick = { if (selecting) selectTrack(track.id) else { selecting = true; selectedIds = setOf(track.id) } })
                 .padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.width(if (selecting) 40.dp else 28.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(if (selecting) 48.dp else 28.dp), contentAlignment = Alignment.Center) {
                     if (selecting) Checkbox(chosen, { selectTrack(track.id) }, Modifier.testTag("daily-select-${track.id}"))
                     else if (active) PlaybackIndicator(current.playing, current.buffering)
                     else Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Cover(vm, track.coverId, track.title, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                    // The source label says why the song is here; the album fills in when no source is known.
-                    val source = item.sourceIds.orEmpty().firstNotNullOfOrNull { recommendationSourceLabels[it] }?.let { stringResource(it) }
-                    Text(listOfNotNull(track.artist, source ?: track.album?.takeIf(String::isNotBlank)).joinToString(" · "),
+                val source = item.sourceIds.orEmpty().firstNotNullOfOrNull { recommendationSourceLabels[it] }?.let { stringResource(it) }
+                Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                    val subtitle = if (columns) source else listOfNotNull(track.artist, source ?: track.album?.takeIf(String::isNotBlank)).joinToString(" · ")
+                    if (!subtitle.isNullOrBlank()) Text(subtitle,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (columns) {
+                    Text(track.artist, Modifier.weight(1.4f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(localizeRecommendationReason(item.reason).ifBlank { track.album.orEmpty() }, Modifier.weight(1.7f),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    Text(formatTime(track.durationMs), Modifier.widthIn(min = 52.dp), textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!selecting) Box {
                     IconButton({ trackMenu = track.id }, Modifier.testTag("daily-more-${track.id}")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title)) }
@@ -263,12 +279,18 @@ internal fun recommendationIssue(code: String): String = when {
         }
         if (entries.isEmpty() && !loading && batch?.error == null && !action.busy) item { Text(stringResource(R.string.daily_empty), Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
-    }
-    if (selecting) DailySelectionBar(selectedTracks.size, allSelected = selectedTracks.size == entries.size,
-        close = ::endSelection, toggleAll = { if (selectedTracks.size == entries.size) endSelection() else selectedIds = entries.map { it.track.id }.toSet() },
-        playNext = { enqueue(selectedTracks, true) }, enqueue = { enqueue(selectedTracks) }, addToPlaylist = { playlistTracks = selectedTracks })
-    // The dialog covers the app shell, so it carries the same mini player instead of a lookalike.
-    else Box(Modifier.testTag("daily-mini-player")) { MiniPlayer(vm, current, onQueue = openQueue, expand = openPlayer) }
+    Column(Modifier.fillMaxSize()) {
+        val pull = rememberPullToRefreshState()
+        val refreshing = loading && daily != null
+        PullToRefreshBox(refreshing, { vm.loadDaily() }, Modifier.weight(1f).fillMaxWidth(), state = pull,
+            indicator = { WildRefreshIndicator(refreshing, pull, Modifier.align(Alignment.TopCenter)) }) {
+            RecommendationList(Modifier.testTag("daily-recommendations"), list, recommendations)
+        }
+        if (selecting) DailySelectionBar(selectedTracks.size, allSelected = selectedTracks.size == entries.size,
+            close = ::endSelection, toggleAll = { if (selectedTracks.size == entries.size) endSelection() else selectedIds = entries.map { it.track.id }.toSet() },
+            playNext = { enqueue(selectedTracks, true) }, enqueue = { enqueue(selectedTracks) }, addToPlaylist = { playlistTracks = selectedTracks })
+        // The dialog covers the app shell, so it carries the same mini player instead of a lookalike.
+        else Box(Modifier.testTag("daily-mini-player")) { MiniPlayer(vm, current, onQueue = openQueue, expand = openPlayer) }
     }
     playlistTracks?.let { tracks -> RecommendationPlaylistDialog(vm, tracks, { playlistTracks = null }) {
         playlistTracks = null; endSelection(); action.message = it
@@ -277,6 +299,40 @@ internal fun recommendationIssue(code: String): String = when {
     if (settings) preferences?.let { original -> RecommendationSettings(original, connections, connectionsError, action.busy, action.message, { settings = false }) { updated ->
         scope.launch { action.run { preferences = vm.repository.api().saveRecommendationPreferences(updated); settings = false; action.message = AppLanguage.string(R.string.rec_panel_prefs_saved) } }
     } }
+}
+
+@Composable
+private fun RecommendationList(
+    modifier: Modifier,
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.(columns: Boolean) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
+        LazyColumn(
+            modifier.fillMaxSize(), state = state,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) { content(columns) }
+    }
+}
+
+private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
+    items(6) {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SkeletonLine(Modifier.width(28.dp))
+            SkeletonBlock(Modifier.size(48.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SkeletonLine(widthFraction = .72f)
+                SkeletonLine(widthFraction = .48f)
+            }
+            if (columns) {
+                SkeletonLine(Modifier.weight(.6f))
+                SkeletonLine(Modifier.weight(.8f))
+            }
+        }
+    }
 }
 
 @Composable private fun dailyDate(date: String?): String {
@@ -302,15 +358,19 @@ internal fun recommendationIssue(code: String): String = when {
 
 @Composable private fun DailySelectionBar(count: Int, allSelected: Boolean, close: () -> Unit, toggleAll: () -> Unit, playNext: () -> Unit, enqueue: () -> Unit, addToPlaylist: () -> Unit) {
     Surface(Modifier.fillMaxWidth().testTag("daily-selection"), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(close) { Icon(Icons.Default.Close, stringResource(R.string.done)) }
-                Text(stringResource(R.string.daily_selected, count), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                IconButton(toggleAll) { Icon(if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll, stringResource(if (allSelected) R.string.select_none else R.string.select_all)) }
-                IconButton(playNext, Modifier.testTag("daily-selection-play-next")) { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.play_next)) }
-                IconButton(enqueue, Modifier.testTag("daily-selection-queue")) { Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.queue_add)) }
-                IconButton(addToPlaylist, Modifier.testTag("daily-selection-playlist")) { Icon(Icons.Default.LibraryAdd, stringResource(R.string.playlist_add)) }
+            FlowRow(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(close) { Icon(Icons.Default.Close, stringResource(R.string.done)) }
+                    Text(stringResource(R.string.daily_selected, count), style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                    IconButton(toggleAll) { Icon(if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll, stringResource(if (allSelected) R.string.select_none else R.string.select_all)) }
+                }
+                Row {
+                    IconButton(playNext, Modifier.testTag("daily-selection-play-next")) { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.play_next)) }
+                    IconButton(enqueue, Modifier.testTag("daily-selection-queue")) { Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.queue_add)) }
+                    IconButton(addToPlaylist, Modifier.testTag("daily-selection-playlist")) { Icon(Icons.Default.LibraryAdd, stringResource(R.string.playlist_add)) }
+                }
             }
         }
     }
@@ -394,41 +454,133 @@ internal fun recommendationIssue(code: String): String = when {
     }
 }
 
-@Composable internal fun RankingsPanel(vm: MusicViewModel, back: (() -> Unit)? = null) {
-    var scope by remember { mutableStateOf("personal") }; var period by remember { mutableStateOf("30d") }; var metric by remember { mutableStateOf("plays") }
-    var ranking by remember { mutableStateOf<ListeningRankings?>(null) }; val action = remember { FeatureAction() }; val coroutine = rememberCoroutineScope()
-    suspend fun load() { ranking = vm.repository.api().listeningRankings(scope, period, metric) }
-    LaunchedEffect(scope, period, metric) { action.run { ranking = null; load() }; if (action.message == DONE_STATUS) action.message = null }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("listening-rankings")) {
-        back?.let { TextButton(it) { Text(stringResource(R.string.rec_panel_back_daily_rec)) } }
-        PrimaryTabRow(if (scope == "personal") 0 else 1) {
-            Tab(scope == "personal", { scope = "personal" }, text = { Text(stringResource(R.string.rec_panel_ranking_personal)) })
-            val community = stringResource(R.string.rec_panel_ranking_community)
-            val privacy = stringResource(R.string.rec_panel_rankings_community_hint)
-            Tab(scope == "community", { scope = "community" },
-                modifier = Modifier.semantics { contentDescription = "$community · $privacy" },
-                text = { Text(community) })
+@Composable internal fun RankingsPanel(vm: MusicViewModel) {
+    val current by vm.state.collectAsStateWithLifecycle()
+    var scope by remember { mutableStateOf("personal") }
+    var period by remember { mutableStateOf("30d") }
+    var metric by remember { mutableStateOf("plays") }
+    var refresh by remember { mutableIntStateOf(0) }
+    val action = remember { FeatureAction() }
+    var ranking by remember(current.selectedLibraryId, scope, period, metric) { mutableStateOf<ListeningRankings?>(null) }
+    LaunchedEffect(current.selectedLibraryId, scope, period, metric, refresh) {
+        action.run { ranking = vm.repository.api().listeningRankings(scope, period, metric) }
+        if (action.message == DONE_STATUS) action.message = null
+    }
+    val entries = ranking?.items.orEmpty()
+    val colors = MaterialTheme.colorScheme
+    RecommendationList(Modifier.testTag("listening-rankings")) { columns ->
+        item {
+            Column {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val privacy = stringResource(R.string.rec_panel_rankings_community_hint)
+                        for ((id, label) in listOf("personal" to R.string.rec_panel_ranking_personal, "community" to R.string.rec_panel_ranking_community)) {
+                            val title = stringResource(label)
+                            FilterChip(
+                                selected = scope == id, onClick = { scope = id }, label = { Text(title) },
+                                modifier = if (id == "community") Modifier.semantics { contentDescription = "$title · $privacy" } else Modifier,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.onSurface, selectedLabelColor = colors.surface),
+                            )
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        SimpleRecommendationChoice(listOf(
+                            "7d" to stringResource(R.string.rec_panel_ranking_7d),
+                            "30d" to stringResource(R.string.rec_panel_ranking_30d),
+                            "90d" to stringResource(R.string.rec_panel_ranking_90d),
+                            "all" to stringResource(R.string.rec_panel_ranking_all),
+                        ), period, colors.onSurfaceVariant) { period = it }
+                        SimpleRecommendationChoice(listOf(
+                            "plays" to stringResource(R.string.rec_panel_metric_plays),
+                            "listened_ms" to stringResource(R.string.rec_panel_metric_duration),
+                        ), metric, colors.onSurfaceVariant) { metric = it }
+                        IconButton({ refresh++ }, enabled = !action.busy) {
+                            Icon(Icons.Default.Refresh, stringResource(R.string.rec_panel_refresh_rankings))
+                        }
+                    }
+                    if (entries.isNotEmpty()) FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button({ vm.play(entries.map { it.track }) }) {
+                            Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.rec_panel_play_rankings))
+                        }
+                        Text(stringResource(R.string.rec_panel_top_count, entries.size),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                    }
+                }
+                if (ranking != null || !action.busy) ActionStatus(action)
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SimpleRecommendationChoice(listOf("7d" to stringResource(R.string.rec_panel_ranking_7d), "30d" to stringResource(R.string.rec_panel_ranking_30d), "90d" to stringResource(R.string.rec_panel_ranking_90d), "all" to stringResource(R.string.rec_panel_ranking_all)), period) { period = it }
-            SimpleRecommendationChoice(listOf("plays" to stringResource(R.string.rec_panel_metric_plays), "listened_ms" to stringResource(R.string.rec_panel_metric_duration)), metric) { metric = it }
-            IconButton({ coroutine.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.rec_panel_refresh_rankings)) }
+        if (ranking == null && action.busy) recommendationPlaceholders(columns)
+        if (ranking != null && entries.isEmpty()) item {
+            Text(stringResource(R.string.rec_panel_no_listening_records), Modifier.padding(vertical = 16.dp), color = colors.onSurfaceVariant)
         }
-        ActionStatus(action)
-        ranking?.let { page ->
-            Row { Button({ vm.play(page.items.map { it.track }) }, enabled = page.items.isNotEmpty()) { Text(stringResource(R.string.rec_panel_play_rankings)) }
-                Text(stringResource(R.string.rec_panel_top_count, page.items.size), Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall) }
-            LazyColumn(Modifier.weight(1f)) {
-                items(page.items, key = { it.track.id }) { item -> ListItem(headlineContent = { Text(item.track.title) }, supportingContent = { Text(stringResource(R.string.rec_panel_track_ranking_summary, item.track.artist, item.playCount, item.listenedMs / 60000)) }, leadingContent = { Text(item.rank.toString()) }, modifier = Modifier.clickable { vm.play(page.items.map { it.track }, page.items.indexOf(item)) }) }
-                if (page.items.isEmpty()) item { Text(stringResource(R.string.rec_panel_no_listening_records), Modifier.padding(16.dp)) }
+        itemsIndexed(entries, key = { _, item -> item.track.id }) { index, item ->
+            val track = item.track
+            val active = current.current?.id == track.id
+            val count = stringResource(R.string.play_count_value, item.playCount)
+            val minutes = item.listenedMs / 60_000
+            val duration = when {
+                item.listenedMs in 1L..999L -> "<${stringResource(R.string.seconds_value, 1)}"
+                minutes == 0L -> stringResource(R.string.seconds_value, item.listenedMs / 1000)
+                minutes < 60 -> stringResource(R.string.minutes_value, minutes)
+                else -> stringResource(R.string.statistics_hours_minutes, minutes / 60, minutes % 60)
+            }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("ranking-track-${track.id}")
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (active) colors.primary.copy(alpha = .08f) else Color.Transparent)
+                    .semantics { selected = active }
+                    .clickable(onClickLabel = stringResource(R.string.play_named, track.title), onClick = tactile { vm.play(entries.map { it.track }, index) })
+                    .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(item.rank.toString().padStart(2, '0'), Modifier.width(28.dp), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                Cover(vm, track.coverId, "", Modifier.size(48.dp))
+                Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                    if (!columns) {
+                        Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            RankingMetric(count, metric == "plays")
+                            RankingMetric(duration, metric == "listened_ms")
+                        }
+                    }
+                }
+                if (columns) {
+                    Text(track.artist, Modifier.weight(1.4f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    RankingMetric(count, metric == "plays", Modifier.weight(1f))
+                    RankingMetric(duration, metric == "listened_ms", Modifier.weight(1.4f))
+                }
             }
         }
     }
 }
 
-@Composable internal fun SimpleRecommendationChoice(options: List<Pair<String, String>>, selected: String, choose: (String) -> Unit) {
+@Composable private fun RankingMetric(value: String, emphasized: Boolean, modifier: Modifier = Modifier) {
+    Text(value, modifier, textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+        fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable internal fun SimpleRecommendationChoice(
+    options: List<Pair<String, String>>, selected: String, color: Color = MaterialTheme.colorScheme.primary, choose: (String) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
-    Box { TextButton({ open = true }) { Text(options.firstOrNull { it.first == selected }?.second ?: selected); Icon(Icons.Default.ArrowDropDown, null) }
-        DropdownMenu(open, { open = false }) { options.forEach { (id, title) -> DropdownMenuItem(text = { Text(title) }, onClick = { choose(id); open = false }) } }
+    Box {
+        TextButton({ open = true }, colors = ButtonDefaults.textButtonColors(contentColor = color)) {
+            Text(options.firstOrNull { it.first == selected }?.second ?: selected)
+            Icon(Icons.Default.ArrowDropDown, null)
+        }
+        DropdownMenu(open, { open = false }) {
+            options.forEach { (id, title) ->
+                DropdownMenuItem(text = { Text(title) }, onClick = { choose(id); open = false })
+            }
+        }
     }
 }

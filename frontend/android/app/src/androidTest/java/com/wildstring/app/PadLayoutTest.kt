@@ -264,6 +264,7 @@ class PadLayoutTest {
             compose.waitUntil(15_000) { vm.state.value.collection == null && !vm.state.value.loading }
             compose.onNodeWithTag("track-album-0", useUnmergedTree = true).assertHasClickAction().performClick()
             compose.waitUntil(15_000) { vm.state.value.collectionId == "album" && !vm.state.value.loading }
+            compose.onNodeWithTag("track-album-0", useUnmergedTree = true).assertDoesNotExist()
             compose.runOnIdle { vm.back() }
             compose.waitUntil(15_000) { vm.state.value.collection == null && !vm.state.value.loading }
             compose.onNodeWithTag("track-artist-1", useUnmergedTree = true).performClick()
@@ -532,6 +533,12 @@ class PadLayoutTest {
                 assertEquals(rail.bottom, bar.top)
                 assertTrue(kotlin.math.abs(bounds("mini-player-cover").center.x - rail.center.x) < 1f)
                 assertTrue(bounds("mini-player-title").left > rail.right)
+                if (width >= 840) {
+                    assertEquals(bar.center.x, bounds("mini-player-toggle").center.x, 1f)
+                    assertTrue(bounds("mini-player-title").right <= bounds("mini-player-previous").left)
+                    assertTrue(bounds("mini-player-next").right < bounds("mini-player-cast").left)
+                } else compose.onNodeWithTag("mini-player-previous").assertDoesNotExist()
+                appearance(vm, "light")
                 capture("pad-$name-miniplayer-light")
                 appearance(vm, "dark")
                 capture("pad-$name-miniplayer-dark")

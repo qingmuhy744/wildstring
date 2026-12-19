@@ -72,8 +72,10 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    fun move(target: Int) {
+    var atBottom by remember { mutableStateOf(false) }
+    fun move(target: Int, bottom: Boolean = false) {
         ink?.flush {
+            atBottom = bottom
             direction = if (target < page) -1 else 1
             page = target
         }
@@ -167,6 +169,7 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
                     Column(Modifier.fillMaxSize()) {
                         PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
                             pad, pens, ink, resetZoom, scale, { scale = it }, immersive, pages, direction,
+                            enterAtBottom = atBottom, previousScreen = { if (page > 0) move(page - 1, true) },
                             discard = { drafts.discard(book.id, document.sha256, page) }) { delta ->
                             if (delta == 0) immersive = !immersive
                             else if (page + delta in 0 until count) move(page + delta)
@@ -243,6 +246,7 @@ private fun ColumnScope.PdfPage(
     repository: Repository, owner: RequestOwner, sync: BookSync, path: String, page: Int,
     last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
     scale: Float, fit: (Float) -> Unit, immersive: Boolean, pages: PdfPages, direction: Int,
+    enterAtBottom: Boolean, previousScreen: () -> Unit,
     discard: suspend () -> Unit, navigate: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -328,8 +332,9 @@ private fun ColumnScope.PdfPage(
             val previous = stringResource(R.string.pdf_previous)
             val next = stringResource(R.string.pdf_next)
             val toggle = stringResource(if (immersive) R.string.books_exit_fullscreen else R.string.books_fullscreen)
+            val animate = LocalWaveformMotion.current && playbackMotionAllowed()
             AndroidView(
-                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, fit, ink) },
+                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, previousScreen, fit, ink, enterAtBottom) },
                 modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
                     customActions = buildList {
                         add(CustomAccessibilityAction(toggle) { navigate(0); true })
@@ -337,7 +342,10 @@ private fun ColumnScope.PdfPage(
                         if (!last) add(CustomAccessibilityAction(next) { navigate(1); true })
                     }
                 },
-                update = { view -> view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail) },
+                update = { view ->
+                    view.animate = animate
+                    view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail)
+                },
             )
             if (refineError) FilledTonalButton({ refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
                 Text(stringResource(R.string.pdf_detail_failed))

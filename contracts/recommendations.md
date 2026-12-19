@@ -38,7 +38,7 @@ Apple Music 和 ListenBrainz 默认关闭。用户按用途选择，管理员需
 
 ## 排行榜
 
-`GET /recommendations/rankings?scope=personal|community&period=7d|30d|90d|all&metric=plays|listened_ms&limit=20&offset=0`，limit 最大 100。
+`GET /recommendations/rankings?scope=personal|community&period=7d|30d|90d|all&metric=plays|listened_ms&limit=20&offset=0`，limit 最大 100。仅所选指标大于零的曲目参与排名和分页计数。
 
 响应 `{items:[{rank,track,play_count,listened_ms,reason}],total,limit,offset,scope,period,metric,generated_at,evidence}`。近期使用服务端收听 session 的开始时间窗口和实际 counted/reported_ms；all 才使用累计聚合值。个人排行与曲库浏览范围一致。只返回曲目与汇总，不返回其他账号 ID、用户名或个人播放明细。
 

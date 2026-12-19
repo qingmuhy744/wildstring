@@ -256,7 +256,10 @@ fun WildStringApp(model: MusicViewModel) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
                         ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
                     } else {
-                        ProvideAssistantModels(model) { LibraryApp(model, state) }
+                        val indication = ListFeedback(MaterialTheme.colorScheme.onSurface)
+                        CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication) {
+                            ProvideAssistantModels(model) { LibraryApp(model, state) }
+                        }
                     }
                 } }
                 if (state.connected) UpdatePrompt()
@@ -1122,8 +1125,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
                                             albumArtist = albumDetail?.album?.artists?.singleOrNull(),
                                             actions = {
-                                                val target = SongActionTarget(it, fromPlayer = false)
-                                                if (it.isPodcast) actions = target else trackInfoTarget = target
+                                                actions = SongActionTarget(it, fromPlayer = false)
                                             }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
                                     }
                                 }
@@ -1157,7 +1159,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, sharedElements = playerState.current?.isPodcast == false) { base ->
             Box(
                 base.fillMaxSize()
-                    .then(if (showPlayer) Modifier.clearAndSetSemantics {} else Modifier)
+                    .then(if (showPlayer || destination == "book-player") Modifier.clearAndSetSemantics {} else Modifier)
                     .drawWithContent {
                         if (!showPlayer || !playerVisibleState.isIdle || playerDismissY.floatValue > 0.5f) drawContent()
                     },
@@ -1332,6 +1334,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     openTrackAlbum(track)
                 }
             },
+            onEdit = { featureTrack = track; feature = "metadata" },
             onMore = { actions = target }, onPlaylist = { addSongToPlaylist(track) },
             onArtist = { name, role -> openTrackArtist(track, name, role) },
             onTag = { tag -> openTrackDestination { _, opened -> vm.openTagFilter(tag, opened) } },
@@ -1746,21 +1749,20 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
                 style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (columns) {
-            TrackMetadataColumns(vm, track, "track", index.toString(), select, selectionMode = checked != null)
+            TrackMetadataColumns(vm, track, "track", index.toString(), select, selectionMode = checked != null, showAlbum = !album)
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
         }
         if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
         else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) {
-            Icon(if (track.isPodcast) Icons.Default.MoreVert else Icons.Outlined.Info,
-                stringResource(if (track.isPodcast) R.string.track_actions_named else R.string.song_info_named, track.title),
+            Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tagPrefix: String, index: String, select: (() -> Unit)? = null, selectionMode: Boolean = false) {
+internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tagPrefix: String, index: String, select: (() -> Unit)? = null, selectionMode: Boolean = false, showAlbum: Boolean = true) {
     var artistMenu by remember(track.id) { mutableStateOf(false) }
     val artists = track.artists.filter { it.isNotBlank() }
     val artistLabel = stringResource(R.string.open_artist_named, track.artist)
@@ -1782,6 +1784,7 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
             }
         }
     }
+    if (!showAlbum) return
     val albumLabel = listOfNotNull(stringResource(R.string.open_album), track.album?.takeIf { it.isNotBlank() }).joinToString(" · ")
     Row(Modifier.weight(1.7f).heightIn(min = 48.dp).testTag("$tagPrefix-album-$index")
         .then(if (selectionMode) Modifier else Modifier.combinedClickable(enabled = !track.album.isNullOrBlank() || !track.albumId.isNullOrBlank(), role = Role.Button,

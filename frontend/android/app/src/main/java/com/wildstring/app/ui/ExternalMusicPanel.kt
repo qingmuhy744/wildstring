@@ -58,7 +58,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     runCatching { val uri = java.net.URI(it); uri.scheme == "https" && uri.host in setOf("music.apple.com", "last.fm", "www.last.fm") && uri.userInfo == null }.getOrDefault(false)
 }
 
-@Composable internal fun ExternalMusicPanel(vm: MusicViewModel, back: (() -> Unit)? = null) {
+@Composable internal fun ExternalMusicPanel(vm: MusicViewModel) {
     var result by remember { mutableStateOf<ExternalMusicResult?>(null) }; var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
     var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var connectionsError by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(false) }; var wantedOnly by remember { mutableStateOf(false) }
@@ -78,8 +78,6 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     val entries = result?.items.orEmpty().filter { if (wantedOnly) it.wanted else !it.inLibrary }
     LazyColumn(Modifier.fillMaxSize().testTag("external-music"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            back?.let { TextButton(it) { Text(stringResource(R.string.ext_music_back_daily_rec)) } }
-            if (back != null) Text(stringResource(R.string.discover_new_music), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ scope.launch { action.run { result = vm.repository.agentApi().refreshExternalMusic() } } }, enabled = !action.busy && preferences?.externalEnabled == true) { Text(if (action.busy) stringResource(R.string.ext_music_discovering) else stringResource(R.string.ext_music_refresh_batch)) }
                 FilterChip(wantedOnly, { wantedOnly = !wantedOnly }, label = { Text(stringResource(R.string.ext_music_want_to_listen)) })
