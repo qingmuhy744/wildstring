@@ -643,7 +643,7 @@ function DraftDetail({
         permitted &&
         draft.preview_digest && (
           <LyricsAlignment
-            key={draft.id}
+            key={`alignment:${draft.id}`}
             trackId={String(draft.payload.track_id)}
             revision={{
               draft_id: draft.id,

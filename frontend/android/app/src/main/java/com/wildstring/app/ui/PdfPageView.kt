@@ -12,6 +12,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import com.wildstring.app.data.PdfStroke
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 
 /** One page transform for the bitmap, saved strokes, and live stylus input. */
@@ -27,6 +28,7 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
     private var strokes = emptyList<PdfStroke>()
     private var paths = emptyList<Path>()
     private var onChange: (List<PdfStroke>) -> Unit = {}
+    private val erased = mutableSetOf<Int>()
     private val live = mutableListOf<List<Float>>()
     private val path = Path()
     private var lastX = 0f
@@ -85,7 +87,9 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
         canvas.clipRect(paper)
         canvas.translate(paper.left, paper.top)
         canvas.scale(paper.width(), paper.width())
-        paths.forEachIndexed { i, saved -> stroke(canvas, saved, strokes[i].tool, strokes[i].points) }
+        paths.forEachIndexed { i, saved ->
+            if (i !in erased) stroke(canvas, saved, strokes[i].tool, strokes[i].points)
+        }
         if (live.isNotEmpty()) stroke(canvas, path, pen, live)
         canvas.restore()
     }
@@ -113,19 +117,23 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
 
     private fun erase(x: Float, y: Float) {
         val radius = 12 * resources.displayMetrics.density
-        val hit = strokes.indexOfLast { stroke ->
+        val hit = strokes.indices.lastOrNull { index ->
+            if (index in erased) return@lastOrNull false
+            val stroke = strokes[index]
             var last = stroke.points.first()
             stroke.points.any { point ->
                 val dx = (point[0] - last[0]) * paper.width()
                 val dy = (point[1] - last[1]) * paper.height()
-                val ax = x - paper.left - last[0] * paper.width()
-                val ay = y - paper.top - last[1] * paper.height()
+                val ax = (x - paper.left) - (last[0] * paper.width())
+                val ay = (y - paper.top) - (last[1] * paper.height())
                 last = point
-                val t = ((ax * dx + ay * dy) / (dx * dx + dy * dy).coerceAtLeast(.01f)).coerceIn(0f, 1f)
-                (ax - t * dx) * (ax - t * dx) + (ay - t * dy) * (ay - t * dy) <= radius * radius
+                val squaredLength = (dx * dx) + (dy * dy)
+                val projection = (ax * dx) + (ay * dy)
+                val t = (projection / squaredLength.coerceAtLeast(.01f)).coerceIn(0f, 1f)
+                hypot(ax - (t * dx), ay - (t * dy)) <= radius
             }
         }
-        if (hit >= 0) onChange(strokes.filterIndexed { index, _ -> index != hit })
+        if (hit != null) erased.add(hit)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -135,6 +143,7 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
         val tool = event.getToolType(index)
         if (action == MotionEvent.ACTION_DOWN) {
             stylusId = MotionEvent.INVALID_POINTER_ID
+            erased.clear()
             parent.requestDisallowInterceptTouchEvent(true)
         }
         if (down && pen != null && paper.contains(event.getX(index), event.getY(index)) &&
@@ -150,9 +159,15 @@ internal class PdfPageView(context: Context, private val bitmap: Bitmap) : View(
                 (action == MotionEvent.ACTION_POINTER_UP && index == pointer)
             if (action == MotionEvent.ACTION_CANCEL || pen == null) {
                 live.clear()
+                erased.clear()
                 stylusId = MotionEvent.INVALID_POINTER_ID
             } else if (pen == "eraser" || event.getToolType(pointer) == MotionEvent.TOOL_TYPE_ERASER) {
-                if (down || action == MotionEvent.ACTION_MOVE) erase(event.getX(pointer), event.getY(pointer))
+                erase(event.getX(pointer), event.getY(pointer))
+                // A whole eraser gesture is one edit, even across many motion events.
+                if (released && erased.isNotEmpty()) {
+                    onChange(strokes.filterIndexed { i, _ -> i !in erased })
+                    erased.clear()
+                }
             } else {
                 for (i in 0 until event.historySize) {
                     append(event.getHistoricalX(pointer, i), event.getHistoricalY(pointer, i))
