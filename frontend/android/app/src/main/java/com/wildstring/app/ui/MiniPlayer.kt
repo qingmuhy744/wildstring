@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal val CatalogRailWidth = 80.dp
+
 private class QueueHistory(var index: Int, var direction: Int = 1)
 
 @Composable internal fun MiniPlayer(
@@ -50,6 +52,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
     onQueue: () -> Unit,
     onCast: (() -> Unit)? = null,
     includeBottomInset: Boolean = false,
+    underRail: Boolean = false,
     expand: () -> Unit,
 ) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
@@ -128,7 +131,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                                 Modifier
                             }
                         )
-                        .padding(start = 16.dp, end = if (wide) 16.dp else 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = if (underRail) (CatalogRailWidth - 44.dp) / 2 else 16.dp, end = if (wide) 16.dp else 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AnimatedContent(
@@ -156,10 +159,10 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (underRail) (CatalogRailWidth - 44.dp) / 2 + 16.dp else 12.dp),
                         ) {
                             Surface(
-                                modifier = Modifier.playerElement("cover"),
+                                modifier = Modifier.playerElement("cover").testTag("mini-player-cover"),
                                 shape = RoundedCornerShape(8.dp),
                                 color = colors.surfaceContainerHighest,
                                 border = BorderStroke(1.dp, colors.outlineVariant),
@@ -167,7 +170,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                                 Cover(vm, currentTrack?.coverId, title, Modifier.size(44.dp))
                             }
                             Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
-                                Text(title, Modifier.playerElement("title"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(title, Modifier.playerElement("title").testTag("mini-player-title"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val castingLabel = if (casting) {
                                     stringResource(R.string.cast_casting_to, checkNotNull(castTarget).displayName)
                                 } else {
@@ -297,6 +300,7 @@ internal fun BookMiniPlayer(
     vm: MusicViewModel,
     bookState: BookPlaybackState,
     includeBottomInset: Boolean = false,
+    underRail: Boolean = false,
     onCast: () -> Unit,
     onChapters: () -> Unit,
     expand: () -> Unit,
@@ -342,7 +346,7 @@ internal fun BookMiniPlayer(
                                 Modifier
                             },
                         )
-                        .padding(start = 16.dp, end = if (wide) 16.dp else 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = if (underRail) (CatalogRailWidth - 32.dp) / 2 else 16.dp, end = if (wide) 16.dp else 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
@@ -356,7 +360,7 @@ internal fun BookMiniPlayer(
                                 onClick = tactile(expand),
                             ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (underRail) (CatalogRailWidth - 32.dp) / 2 + 16.dp else 12.dp),
                     ) {
                         BookCoverThumb(
                             vm = vm,

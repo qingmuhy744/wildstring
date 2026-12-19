@@ -102,7 +102,7 @@ internal val playbackStyles: List<Pair<String, String>>
             previous = now
         }
     }
-    val arm by animateFloatAsState(if (playing) 26f else 8f, tween(if (motionAllowed) 350 else 0), label = "tonearm")
+    val arm by animateFloatAsState(if (playing) 8f else 1f, tween(if (motionAllowed) 350 else 0), label = "tonearm")
     val stateDesc = if (moving) stringResource(R.string.pb_vis_state_spinning) else stringResource(R.string.pb_vis_state_still)
     Crossfade(style, modifier.testTag("playback-visual-$style").semantics {
         stateDescription = stateDesc
@@ -119,6 +119,7 @@ internal val playbackStyles: List<Pair<String, String>>
             val side = minOf(maxWidth, maxHeight)
             when (selection) {
                 "vinyl" -> {
+                    val label = .58f
                     Canvas(Modifier.offset(side * .05f, side * .08f).size(side * .88f)) {
                         val radius = size.minDimension / 2
                         val shadowCenter = center + Offset(radius * .035f, radius * .05f)
@@ -130,25 +131,25 @@ internal val playbackStyles: List<Pair<String, String>>
                             val radius = size.minDimension / 2
                             drawCircle(Brush.radialGradient(listOf(Color(0xFF2E2A25), Color(0xFF0F0D0B), Color(0xFF221E1A))))
                             // Irregular hairline grooves: alpha and spacing drift so the disc reads as pressed, not printed.
-                            repeat(64) { groove ->
+                            repeat(48) { groove ->
                                 val fine = ((groove * 37) % 11) / 10f
-                                drawCircle(Color(0xFFC8BFB2).copy(alpha = .028f + fine * .05f), radius * (.455f + groove * .0082f + fine * .0012f), style = Stroke(.5.dp.toPx()))
+                                drawCircle(Color(0xFFC8BFB2).copy(alpha = .028f + fine * .05f), radius * (label + .018f + groove * .008f + fine * .0012f), style = Stroke(.5.dp.toPx()))
                             }
-                            listOf(.50f, .67f, .84f).forEach { ring -> drawCircle(Color(0xFF060905).copy(alpha = .22f), radius * ring, style = Stroke(radius * .04f)) }
-                            drawCircle(Color(0xFF0A0D08).copy(alpha = .65f), radius * .44f + 1.dp.toPx(), style = Stroke(2.dp.toPx()))
-                            drawCircle(Color(0xFFDCE2CD).copy(alpha = .10f), radius * .44f + 2.5.dp.toPx(), style = Stroke(1.dp.toPx()))
+                            listOf(.64f, .78f, .91f).forEach { ring -> drawCircle(Color(0xFF060905).copy(alpha = .22f), radius * ring, style = Stroke(radius * .04f)) }
+                            drawCircle(Color(0xFF0A0D08).copy(alpha = .65f), radius * label + 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+                            drawCircle(Color(0xFFDCE2CD).copy(alpha = .10f), radius * label + 2.5.dp.toPx(), style = Stroke(1.dp.toPx()))
                             drawCircle(Color(0xFF0A0D08).copy(alpha = .55f), radius - 1.5.dp.toPx(), style = Stroke(3.dp.toPx()))
                             drawCircle(Color(0xFFC8BFB2).copy(alpha = .10f), radius - .5.dp.toPx(), style = Stroke(.75.dp.toPx()))
                         }
                         Cover(vm, track.coverId, track.title,
-                            Modifier.align(Alignment.Center).playerElement("cover").fillMaxSize(.44f).clip(CircleShape))
+                            Modifier.align(Alignment.Center).playerElement("cover").fillMaxSize(label).clip(CircleShape))
                     }
                     // Fixed room light: two point-symmetric soft wedges (DESIGN.md §6.7), never rotated with the platter.
                     Canvas(Modifier.offset(side * .05f, side * .08f).size(side * .88f).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
                         val radius = size.minDimension / 2
                         drawCircle(Brush.sweepGradient(colorStops = vinylSheenStops))
                         drawCircle(Brush.radialGradient(
-                            0f to Color.Transparent, .46f to Color.Transparent, .55f to Color.Black, .85f to Color.Black, .99f to Color.Transparent,
+                            0f to Color.Transparent, .60f to Color.Transparent, .68f to Color.Black, .85f to Color.Black, .99f to Color.Transparent,
                             center = center, radius = radius,
                         ), blendMode = BlendMode.DstIn)
                     }

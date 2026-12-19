@@ -48,6 +48,14 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val pens = remember { PdfPens(context.getSharedPreferences("pdf-tools", 0)) }
+    val feedback = remember { SnackbarHostState() }
+    val restored = stringResource(R.string.pdf_restored)
+    val undo = stringResource(R.string.pdf_undo)
+    LaunchedEffect(pens.undoReset) {
+        val action = pens.undoReset ?: return@LaunchedEffect
+        if (feedback.showSnackbar(restored, undo, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) action()
+        pens.undoReset = null
+    }
     var scale by remember { mutableFloatStateOf(1f) }
     var direction by remember { mutableIntStateOf(1) }
     val path = edition?.let { "api/v1/books/${book.id}/ebook/pdf/${it.sha256}/$page" }
@@ -65,7 +73,6 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
         onDispose { lifecycle.removeObserver(observer) }
     }
     fun move(target: Int) {
-        pens.settings = false
         ink?.flush {
             direction = if (target < page) -1 else 1
             page = target
@@ -123,7 +130,9 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (pad && ink != null && ink.ready) {
+                    if (pad && ink != null && !ink.ready && pending.isEmpty()) {
+                        Spacer(Modifier.size(48.dp))
+                    } else if (pad && ink != null) {
                         val (icon, label) = when {
                             problem != null -> Icons.Default.CloudOff to problem.second.error
                             pending.isNotEmpty() -> Icons.Default.Sync to R.string.pdf_saving
@@ -153,13 +162,19 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
                 }
                 return@Column
             }
-            key(document.sha256, page) {
-                PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
-                    pad, pens, ink, resetZoom, scale, { scale = it }, immersive, pages, direction,
-                    discard = { drafts.discard(book.id, document.sha256, page) }) { delta ->
-                    if (delta == 0) immersive = !immersive
-                    else if (page + delta in 0 until count) move(page + delta)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                key(document.sha256, page) {
+                    Column(Modifier.fillMaxSize()) {
+                        PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
+                            pad, pens, ink, resetZoom, scale, { scale = it }, immersive, pages, direction,
+                            discard = { drafts.discard(book.id, document.sha256, page) }) { delta ->
+                            if (delta == 0) immersive = !immersive
+                            else if (page + delta in 0 until count) move(page + delta)
+                        }
+                    }
                 }
+                if (pad) PdfToolbox(pens, ink)
+                SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -314,7 +329,7 @@ private fun ColumnScope.PdfPage(
             val next = stringResource(R.string.pdf_next)
             val toggle = stringResource(if (immersive) R.string.books_exit_fullscreen else R.string.books_fullscreen)
             AndroidView(
-                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, fit, ink::edit) },
+                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, fit, ink) },
                 modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
                     customActions = buildList {
                         add(CustomAccessibilityAction(toggle) { navigate(0); true })
@@ -324,7 +339,6 @@ private fun ColumnScope.PdfPage(
                 },
                 update = { view -> view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail) },
             )
-            if (pad && ink.ready) PdfToolbox(pens, ink)
             if (refineError) FilledTonalButton({ refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
                 Text(stringResource(R.string.pdf_detail_failed))
             }

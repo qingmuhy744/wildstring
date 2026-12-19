@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -90,6 +88,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
@@ -175,7 +174,7 @@ internal fun BookshelfScreen(
     }
     DisposableEffect(coverLoader) { onDispose { coverLoader.shutdown() } }
 
-    val gridState = key(owner) { rememberLazyGridState() }
+    val gridState = key(owner) { rememberLazyListState() }
     var books by remember(owner) { mutableStateOf<List<BookSummary>?>(null) }
     var bookLibraries by remember(owner) { mutableStateOf<List<BookLibrary>>(emptyList()) }
     var librariesLoaded by remember(owner) { mutableStateOf(false) }
@@ -790,124 +789,129 @@ internal fun BookshelfScreen(
                         Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else if (entries != null) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(260.dp),
-                        state = gridState,
-                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("books-grid"),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(
-                            entries,
-                            key = {
-                                when (it) {
-                                    is ShelfGridEntry.Series -> "series:${it.group.key}"
-                                    is ShelfGridEntry.Book -> it.book.id
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val columns = ((maxWidth + 12.dp) / 272.dp).toInt().coerceAtLeast(1)
+                        val rows = remember(entries, columns) { entries.chunked(columns) }
+                        LazyColumn(
+                            state = gridState,
+                            modifier = Modifier.fillMaxSize().testTag("books-grid"),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(rows, key = { row ->
+                                when (val first = row.first()) {
+                                    is ShelfGridEntry.Series -> "series:${first.group.key}"
+                                    is ShelfGridEntry.Book -> first.book.id
                                 }
-                            },
-                        ) { entry ->
-                            when (entry) {
-                                is ShelfGridEntry.Series -> {
-                                    val group = entry.group
-                                    val activeBook = bookPlaybackState.book
-                                    val isActiveAudio = bookPlaybackState.playing && group.books.any { it.id == activeBook?.id }
-                                    val targetResume = (activeBook?.takeIf { isActiveAudio } ?: group.resumeBook)
-                                    val showListeningResume = targetResume != null &&
-                                        (targetResume.resumeKind == "listening" || targetResume.id == activeBook?.id) &&
-                                        targetResume.hasAudiobook
-                                    val showReadingResume = targetResume != null &&
-                                        !showListeningResume &&
-                                        targetResume.resumeKind == "reading" &&
-                                        targetResume.hasEbook
-                                    val meta = listOfNotNull(
-                                        stringResource(R.string.books_series_book_count, group.books.size),
-                                        stringResource(R.string.books_ebook).takeIf { group.hasEbook },
-                                        stringResource(R.string.books_audiobook).takeIf { group.hasAudiobook },
-                                    ).joinToString(" · ")
-                                    BookshelfGridCard(
-                                        vm = vm,
-                                        coverBook = group.coverBook,
-                                        coverRevision = coverRev,
-                                        title = group.seriesName,
-                                        subtitle = group.authors.joinToString(" · "),
-                                        meta = meta,
-                                        status = progressStatusLabel(group.progressStatus),
-                                        highlighted = isActiveAudio || group.progressStatus == "in_progress",
-                                        isActiveAudio = isActiveAudio,
-                                        cardTag = "series-card-${group.key}",
-                                        onClick = { seriesFilterKey = group.key },
-                                        resumeBook = targetResume,
-                                        showListeningResume = showListeningResume,
-                                        showReadingResume = showReadingResume,
-                                        resumeTag = "series-card-resume-${group.key}",
-                                        showDrillChevron = true,
-                                        onResumeListen = { target ->
-                                            actionError = null
-                                            if (bookPlaybackState.book?.id == target.id && bookPlaybackState.playing) {
-                                                vm.bookPlayback.togglePlay()
-                                            } else {
-                                                vm.bookPlayback.open(target, autoplay = true)
+                            }) { row ->
+                                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    row.forEach { entry ->
+                                        when (entry) {
+                                            is ShelfGridEntry.Series -> {
+                                                val group = entry.group
+                                                val activeBook = bookPlaybackState.book
+                                                val isActiveAudio = bookPlaybackState.playing && group.books.any { it.id == activeBook?.id }
+                                                val targetResume = (activeBook?.takeIf { isActiveAudio } ?: group.resumeBook)
+                                                val showListeningResume = targetResume != null &&
+                                                    (targetResume.resumeKind == "listening" || targetResume.id == activeBook?.id) &&
+                                                    targetResume.hasAudiobook
+                                                val showReadingResume = targetResume != null &&
+                                                    !showListeningResume &&
+                                                    targetResume.resumeKind == "reading" &&
+                                                    targetResume.hasEbook
+                                                val meta = listOfNotNull(
+                                                    stringResource(R.string.books_series_book_count, group.books.size),
+                                                    stringResource(R.string.books_ebook).takeIf { group.hasEbook },
+                                                    stringResource(R.string.books_audiobook).takeIf { group.hasAudiobook },
+                                                ).joinToString(" · ")
+                                                BookshelfGridCard(
+                                                    vm = vm,
+                                                    coverBook = group.coverBook,
+                                                    coverRevision = coverRev,
+                                                    title = group.seriesName,
+                                                    subtitle = group.authors.joinToString(" · "),
+                                                    meta = meta,
+                                                    status = progressStatusLabel(group.progressStatus),
+                                                    highlighted = isActiveAudio || group.progressStatus == "in_progress",
+                                                    isActiveAudio = isActiveAudio,
+                                                    cardTag = "series-card-${group.key}",
+                                                    onClick = { seriesFilterKey = group.key },
+                                                    resumeBook = targetResume,
+                                                    showListeningResume = showListeningResume,
+                                                    showReadingResume = showReadingResume,
+                                                    resumeTag = "series-card-resume-${group.key}",
+                                                    showDrillChevron = true,
+                                                    onResumeListen = { target ->
+                                                        actionError = null
+                                                        if (bookPlaybackState.book?.id == target.id && bookPlaybackState.playing) {
+                                                            vm.bookPlayback.togglePlay()
+                                                        } else {
+                                                            vm.bookPlayback.open(target, autoplay = true)
+                                                        }
+                                                    },
+                                                    onResumeRead = { target ->
+                                                        actionError = null
+                                                        selectedId = target.id
+                                                        initialSpine = if (target.readingProgress?.completed == true) 0 else null
+                                                        reading = true
+                                                    },
+                                                )
                                             }
-                                        },
-                                        onResumeRead = { target ->
-                                            actionError = null
-                                            selectedId = target.id
-                                            initialSpine = if (target.readingProgress?.completed == true) 0 else null
-                                            reading = true
-                                        },
-                                    )
-                                }
-                                is ShelfGridEntry.Book -> {
-                                    val item = entry.book
-                                    val isActiveAudio = bookPlaybackState.book?.id == item.id && bookPlaybackState.playing
-                                    val statusText = progressStatusLabel(item.progressStatus)
-                                    val volumeLabel = if (activeSeries != null) {
-                                        item.seriesIndex?.let {
-                                            stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
+                                            is ShelfGridEntry.Book -> {
+                                                val item = entry.book
+                                                val isActiveAudio = bookPlaybackState.book?.id == item.id && bookPlaybackState.playing
+                                                val statusText = progressStatusLabel(item.progressStatus)
+                                                val volumeLabel = if (activeSeries != null) {
+                                                    item.seriesIndex?.let {
+                                                        stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
+                                                    }
+                                                } else null
+                                                val meta = listOfNotNull(
+                                                    volumeLabel,
+                                                    stringResource(R.string.books_ebook).takeIf { item.hasEbook },
+                                                    stringResource(R.string.books_audiobook).takeIf { item.hasAudiobook },
+                                                ).joinToString(" · ")
+                                                val showReadingResume = item.resumeKind == "reading" && item.hasEbook
+                                                val showListeningResume = (item.resumeKind == "listening" || isActiveAudio) && item.hasAudiobook
+                                                BookshelfGridCard(
+                                                    vm = vm,
+                                                    coverBook = item,
+                                                    coverRevision = coverRev,
+                                                    title = item.title,
+                                                    subtitle = item.authors.joinToString(" · "),
+                                                    meta = meta,
+                                                    status = statusText,
+                                                    highlighted = isActiveAudio || item.progressStatus == "in_progress",
+                                                    isActiveAudio = isActiveAudio,
+                                                    cardTag = "book-card-${item.id}",
+                                                    onClick = {
+                                                        selectedId = item.id
+                                                        initialSpine = null
+                                                        reading = false
+                                                        actionError = null
+                                                    },
+                                                    resumeBook = item,
+                                                    showListeningResume = showListeningResume,
+                                                    showReadingResume = showReadingResume,
+                                                    resumeTag = "book-card-resume-${item.id}",
+                                                    showDrillChevron = false,
+                                                    onResumeListen = { target ->
+                                                        actionError = null
+                                                        if (isActiveAudio) vm.bookPlayback.togglePlay()
+                                                        else vm.bookPlayback.open(target, autoplay = true)
+                                                    },
+                                                    onResumeRead = { target ->
+                                                        actionError = null
+                                                        selectedId = target.id
+                                                        initialSpine = if (target.readingProgress?.completed == true) 0 else null
+                                                        reading = true
+                                                    },
+                                                )
+                                            }
                                         }
-                                    } else null
-                                    val meta = listOfNotNull(
-                                        volumeLabel,
-                                        stringResource(R.string.books_ebook).takeIf { item.hasEbook },
-                                        stringResource(R.string.books_audiobook).takeIf { item.hasAudiobook },
-                                    ).joinToString(" · ")
-                                    val showReadingResume = item.resumeKind == "reading" && item.hasEbook
-                                    val showListeningResume = (item.resumeKind == "listening" || isActiveAudio) && item.hasAudiobook
-                                    BookshelfGridCard(
-                                        vm = vm,
-                                        coverBook = item,
-                                        coverRevision = coverRev,
-                                        title = item.title,
-                                        subtitle = item.authors.joinToString(" · "),
-                                        meta = meta,
-                                        status = statusText,
-                                        highlighted = isActiveAudio || item.progressStatus == "in_progress",
-                                        isActiveAudio = isActiveAudio,
-                                        cardTag = "book-card-${item.id}",
-                                        onClick = {
-                                            selectedId = item.id
-                                            initialSpine = null
-                                            reading = false
-                                            actionError = null
-                                        },
-                                        resumeBook = item,
-                                        showListeningResume = showListeningResume,
-                                        showReadingResume = showReadingResume,
-                                        resumeTag = "book-card-resume-${item.id}",
-                                        showDrillChevron = false,
-                                        onResumeListen = { target ->
-                                            actionError = null
-                                            if (isActiveAudio) vm.bookPlayback.togglePlay()
-                                            else vm.bookPlayback.open(target, autoplay = true)
-                                        },
-                                        onResumeRead = { target ->
-                                            actionError = null
-                                            selectedId = target.id
-                                            initialSpine = if (target.readingProgress?.completed == true) 0 else null
-                                            reading = true
-                                        },
-                                    )
+                                    }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
@@ -961,7 +965,7 @@ private fun ShelfFilter(
 }
 
 @Composable
-private fun BookshelfGridCard(
+private fun RowScope.BookshelfGridCard(
     vm: MusicViewModel,
     coverBook: BookSummary,
     coverRevision: Int,
@@ -986,7 +990,7 @@ private fun BookshelfGridCard(
     val dual = reading != null && listening != null && (showListeningResume || showReadingResume)
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag(cardTag),
+        modifier = Modifier.weight(1f).fillMaxHeight().testTag(cardTag),
         shape = RoundedCornerShape(14.dp),
         color = if (isActiveAudio) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
@@ -1007,11 +1011,11 @@ private fun BookshelfGridCard(
                 monogramSize = 20.sp,
                 cacheRevision = coverRevision,
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -1067,7 +1071,7 @@ private fun BookshelfGridCard(
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(48.dp).padding(14.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1081,6 +1085,7 @@ private fun BookshelfGridCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.weight(1f))
                 if (resumeBook != null) BookProgressLines(resumeBook)
                 if (dual) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1482,7 +1487,7 @@ private fun BookDetailScreen(
             if (editing && (canEdit || canUpload)) {
                 BookEditDialog(
                     vm, book, allBooks, canEdit, canManage, canUpload, canAttachEbook,
-                    uploading, onPickCover, onAttachEbook, onRefreshBook, close = { editing = false },
+                    uploading, coverRevision, onPickCover, onAttachEbook, onRefreshBook, close = { editing = false },
                 )
             }
         }
@@ -1644,15 +1649,26 @@ private fun BookDetailScreen(
                 }
             }
         }
-        if (sideBySide) {
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(.38f).verticalScroll(rememberScrollState()),
+        // Keep both panes in the same composition slots so rotation retains the loaded directory.
+        androidx.compose.ui.layout.Layout(
+            modifier = if (sideBySide) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
+            content = {
+                Column(if (sideBySide) Modifier.verticalScroll(rememberScrollState()) else Modifier,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) { overview() }
-                Column(Modifier.weight(.62f).verticalScroll(rememberScrollState())) { chapters() }
+                Column(if (sideBySide) Modifier.verticalScroll(rememberScrollState()) else Modifier) { chapters() }
+            },
+        ) { panes, constraints ->
+            val width = constraints.maxWidth
+            val gap = if (sideBySide) 20.dp.roundToPx() else 12.dp.roundToPx()
+            val firstWidth = if (sideBySide) ((width - gap) * .38f).toInt() else width
+            val secondWidth = if (sideBySide) width - gap - firstWidth else width
+            val first = panes[0].measure(constraints.copy(minWidth = firstWidth, maxWidth = firstWidth))
+            val second = panes[1].measure(constraints.copy(minWidth = secondWidth, maxWidth = secondWidth))
+            layout(width, if (sideBySide) constraints.maxHeight else first.height + gap + second.height) {
+                first.placeRelative(0, 0)
+                if (sideBySide) second.placeRelative(firstWidth + gap, 0)
+                else second.placeRelative(0, first.height + gap)
             }
-        } else {
-            overview()
-            chapters()
         }
     }
 
@@ -1719,6 +1735,7 @@ private fun BookEditDialog(
     canUpload: Boolean,
     canAttachEbook: Boolean,
     uploading: Boolean,
+    coverRevision: Int,
     onPickCover: () -> Unit,
     onAttachEbook: () -> Unit,
     onSaved: () -> Unit,
@@ -1864,8 +1881,30 @@ private fun BookEditDialog(
     val dirty = comparison != null || draft.any { (key, value) -> value != snapshot?.fields?.get(key) }
 
     @Composable
+    fun CoverPicker() {
+        val label = stringResource(R.string.books_cover)
+        Box(
+            Modifier.size(84.dp, 120.dp).clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .testTag("books-cover-picker").semantics { contentDescription = label }
+                .clickable(enabled = !uploading && !busy, role = Role.Button, onClick = onPickCover),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (book.hasCover) BookCoverThumb(vm, book, Modifier.fillMaxSize(), cacheRevision = coverRevision)
+            when {
+                uploading -> CircularProgressIndicator(Modifier.size(24.dp))
+                book.hasCover -> Icon(Icons.Default.Edit, null, Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape).padding(6.dp).size(16.dp))
+                else -> Icon(Icons.Default.AddPhotoAlternate, null, Modifier.size(32.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    @Composable
     fun EditorFields() {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (canUpload && !canEdit) CoverPicker()
             if (canEdit) {
                 if (snapshot == null) {
                     if (metadataError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -1892,6 +1931,7 @@ private fun BookEditDialog(
                     BookMetadataEditor(
                         snapshot = snapshot,
                         audio = book.hasAudiobook,
+                        cover = if (canUpload) ({ CoverPicker() }) else null,
                         draft = draft,
                         onChange = { field, value -> draft = draft + (field to value) },
                         enabled = !busy && retryMetadata == null,
@@ -2057,33 +2097,16 @@ private fun BookEditDialog(
                 }
             }
 
-            if (canUpload) {
+            if (canUpload && !book.hasEbook) {
                 HorizontalDivider()
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                if (canAttachEbook) {
                     OutlinedButton(
                         enabled = !uploading && !busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
-                        onClick = onPickCover,
-                    ) {
-                        Text(stringResource(R.string.books_cover))
-                    }
-                    if (!book.hasEbook && canAttachEbook) {
-                        OutlinedButton(
-                            enabled = !uploading && !busy,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            onClick = onAttachEbook,
-                        ) {
-                            Text(stringResource(R.string.books_attach_ebook))
-                        }
-                    }
-                }
-                if (!book.hasEbook && !canAttachEbook) {
+                        onClick = onAttachEbook,
+                    ) { Text(stringResource(R.string.books_attach_ebook)) }
+                } else {
                     Text(
                         stringResource(R.string.books_attach_drive_unavailable),
                         style = MaterialTheme.typography.bodySmall,
@@ -2558,6 +2581,7 @@ private val bookMetadataFields = mapOf(
 
 @Composable
 private fun BookMetadataEditor(
+    cover: (@Composable () -> Unit)?,
     snapshot: BookMetadataSnapshot,
     draft: Map<String, String>,
     enabled: Boolean,
@@ -2588,8 +2612,13 @@ private fun BookMetadataEditor(
 
     val showNarrator = audio || !original["narrators"].isNullOrBlank()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        field("title")
-        field("authors")
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            cover?.invoke()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                field("title")
+                field("authors")
+            }
+        }
         if (showNarrator) field("narrators")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             field("series_name", Modifier.weight(2f))
@@ -3122,9 +3151,12 @@ private fun BookReading(
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .onGloballyPositioned { readerCoordinates = it },
             ) {
+                val readerFocus = androidx.compose.ui.platform.LocalFocusManager.current
                 val handleStageTap: (Boolean) -> Unit = { hadSelectionBeforeTap ->
                     clearSelection()
-                    if (!hadSelectionBeforeTap) {
+                    if (showPanel && panelMode == PanelMode.RECAP) {
+                        readerFocus.clearFocus()
+                    } else if (!hadSelectionBeforeTap) {
                         if (showTools) showTools = false else immersive = !immersive
                     }
                 }
@@ -3703,10 +3735,11 @@ private fun BookReading(
 
                     }
 
+                val tabletCompanion = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && panelMode == PanelMode.RECAP
                 fun jumpFromPanel(target: Int, block: Int = 0, offset: Int = 0) {
                     rememberJump(target, aligned = false)
                     moveTo(target, block, offset)
-                    if (!pinned) showPanel = false
+                    if (!pinned && !tabletCompanion) showPanel = false
                 }
 
                 val panelTitle = when (panelMode) {
@@ -3719,10 +3752,11 @@ private fun BookReading(
                 }
 
                 BookReaderPanel(
-                    showPanel, canPin, animateReaderUi, panelTitle,
+                    showPanel, canPin || tabletCompanion, animateReaderUi, panelTitle,
                     close = { showPanel = false },
                     pinned = pinned,
                     bottomSheet = panelMode == PanelMode.CONTENTS,
+                    companion = panelMode == PanelMode.RECAP,
                     onPin = if (canPin) ({ pinPanel = !pinPanel }) else null,
                 ) {
                     Column {
@@ -3737,12 +3771,9 @@ private fun BookReading(
                         }
                         when (panelMode) {
                             PanelMode.RECAP -> readingQuestion?.let { question ->
-                                if (question.allows(spine, anchor, charOffset)) {
-                                    key(question) {
-                                        ReadingCompanion(vm, question, ::jumpFromPanel)
-                                    }
-                                } else {
-                                    TextButton({ askReader(null) }) { Text(stringResource(R.string.book_recall_here)) }
+                                key(question) {
+                                    ReadingCompanion(vm, question, question.allows(spine, anchor, charOffset),
+                                        restart = { askReader(null) }, jump = ::jumpFromPanel)
                                 }
                             }
                             PanelMode.CONTENTS -> {

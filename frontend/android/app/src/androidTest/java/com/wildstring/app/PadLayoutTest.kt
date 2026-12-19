@@ -525,6 +525,13 @@ class PadLayoutTest {
                 window(width, height)
                 compose.onNodeWithTag("navigation-rail").assertIsDisplayed()
                 compose.onNodeWithTag("mini-player").assertIsDisplayed()
+                fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                val rail = bounds("navigation-rail")
+                val bar = bounds("mini-player")
+                assertEquals(rail.left, bar.left)
+                assertEquals(rail.bottom, bar.top)
+                assertTrue(kotlin.math.abs(bounds("mini-player-cover").center.x - rail.center.x) < 1f)
+                assertTrue(bounds("mini-player-title").left > rail.right)
                 capture("pad-$name-miniplayer-light")
                 appearance(vm, "dark")
                 capture("pad-$name-miniplayer-dark")

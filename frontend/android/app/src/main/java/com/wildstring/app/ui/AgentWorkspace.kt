@@ -134,8 +134,8 @@ internal fun SimpleNotificationsSheet(
     val initialLoading = state.loading && !action.busy &&
         (!valid || (state.supported == null && state.items.isEmpty()))
     LaunchedEffect(owner) { vm.agent.refreshInbox() }
-    Box(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.fillMaxSize().testTag("agent-notifications"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxWidth().testTag("agent-notifications"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (valid && state.unread > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -38,6 +38,8 @@ private val penColors = listOf(0x292824, 0x2455AB, 0x19734A, 0xBE372B, 0x834B9F,
 
 @Composable
 internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
+    LaunchedEffect(ink, pens.selecting) { ink.selection = null }
+    BackHandler(ink.selection != null) { ink.selection = null }
     BackHandler(pens.settings) { pens.settings = false }
     BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
         val density = LocalDensity.current
@@ -51,15 +53,16 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
         val y = (pens.y * freeY).roundToInt()
         val expanded = !pens.collapsed
         val drag = Modifier.pointerInput(freeX, freeY) {
-            detectDragGestures { change, delta ->
+            detectDragGestures(onDragEnd = pens::savePosition) { change, delta ->
                 change.consume()
                 pens.x = (pens.x + delta.x / freeX).coerceIn(0f, 1f)
                 pens.y = (pens.y + delta.y / freeY).coerceIn(0f, 1f)
             }
         }
         val scheme = MaterialTheme.colorScheme
-        val pinned = pens.pinned.let { if (pens.selected in it) it else it.take(4) + pens.selected }
-        val desired = with(density) { (48.dp * (pinned.size + 4) + 2.dp).roundToPx() }
+        val pinned = pens.pinned
+        val toolCount = pinned.size + listOf(pens.showEraser, pens.showSelection).count { it }
+        val desired = with(density) { (48.dp * (toolCount + 3) + 2.dp).roundToPx() }
         val above = y > freeY / 2 && desired > freeY - y
         val room = if (above) y else freeY - y
         val target = if (expanded) 1f else 0f
@@ -79,9 +82,11 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
                 val label = if (expanded) R.string.pdf_collapse else R.string.pdf_expand
                 IconButton({
                     pens.collapsed = expanded
+                    pens.savePosition()
                     pens.settings = false
                 }, drag.align(if (above) Alignment.BottomCenter else Alignment.TopCenter).testTag("pdf-handle")) {
                     if (expanded) Icon(Icons.Default.DragHandle, stringResource(label))
+                    else if (pens.selecting) Icon(Icons.Default.SelectAll, stringResource(label))
                     else if (pens.erasing) EraserIcon(stringResource(label))
                     else PenIcon(pens.current, stringResource(label))
                 }
@@ -92,7 +97,7 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
                 ) {
                     pinned.forEach { index ->
                         val brush = pens.brushes[index]
-                        val chosen = !pens.erasing && pens.selected == index
+                        val chosen = !pens.selecting && !pens.erasing && pens.selected == index
                         val tag = when {
                             index == 0 && brush.nib == Nib.Ballpoint -> "pdf-pen"
                             brush.nib == Nib.Marker && index == pinned.first { pens.brushes[it].nib == Nib.Marker } -> "pdf-marker"
@@ -102,22 +107,32 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
                             .background(if (chosen) scheme.primaryContainer else Color.Transparent)
                             .semantics { selected = chosen }
                             .combinedClickable(role = Role.Button,
-                                onLongClick = { pens.choose(index); pens.library = true; pens.settings = true },
+                                onLongClick = { pens.choose(index); pens.library = false; pens.settings = true },
                                 onClick = {
-                                    pens.settings = chosen && !pens.settings
+                                    pens.settings = chosen && (pens.library || !pens.settings)
                                     pens.library = false
                                     pens.choose(index)
                                 }), contentAlignment = Alignment.Center) {
-                            PenIcon(brush, stringResource(brush.nib.label))
+                            PenIcon(brush, brush.name ?: stringResource(brush.nib.label))
                         }
                     }
-                    IconButton({
-                        pens.settings = pens.erasing && !pens.settings
+                    if (pens.showEraser) IconButton({
+                        pens.settings = pens.erasing && (pens.library || !pens.settings)
+                        pens.selecting = false
                         pens.erasing = true
                         pens.library = false
                     }, Modifier.testTag("pdf-eraser").semantics { selected = pens.erasing }
                         .background(if (pens.erasing) scheme.primaryContainer else Color.Transparent, CircleShape)) {
                         EraserIcon(stringResource(R.string.pdf_eraser))
+                    }
+                    if (pens.showSelection) IconButton({
+                        pens.settings = !pens.selecting || pens.library || !pens.settings
+                        pens.library = false
+                        pens.selecting = true
+                        pens.erasing = false
+                    }, Modifier.testTag("pdf-select").semantics { selected = pens.selecting }
+                        .background(if (pens.selecting) scheme.primaryContainer else Color.Transparent, CircleShape)) {
+                        Icon(if (pens.lasso) Icons.Default.Gesture else Icons.Default.SelectAll, stringResource(R.string.pdf_selection))
                     }
                     HorizontalDivider(Modifier.width(28.dp))
                     IconButton(ink::undo, enabled = ink.canUndo) {
@@ -128,21 +143,37 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
                     }
                     HorizontalDivider(Modifier.width(28.dp))
                     IconButton({
-                        pens.library = false
-                        pens.settings = !pens.settings
-                    }, Modifier.testTag("pdf-settings")) {
-                        Icon(Icons.Default.Tune, stringResource(R.string.pdf_settings))
+                        pens.settings = !pens.library || !pens.settings
+                        pens.library = true
+                    }, Modifier.testTag("pdf-case")) {
+                        Icon(Icons.Default.Inventory2, stringResource(R.string.pdf_manage))
                     }
                 }
             }
         }
+        val group = ink.selection
+        if (group != null && pens.selecting && !pens.settings) {
+            Surface(Modifier.align(Alignment.TopCenter).testTag("pdf-selection-actions"),
+                shape = MaterialTheme.shapes.extraLarge, color = scheme.surfaceContainerHigh, shadowElevation = 3.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({
+                        val b = group.bounds
+                        ink.shift(Offset(if (b.right > .96f) -.04f else .04f, if (b.bottom > .96f) -.04f else .04f), duplicate = true)
+                    }, Modifier.testTag("pdf-copy")) { Icon(Icons.Default.ContentCopy, stringResource(R.string.pdf_copy)) }
+                    IconButton({ ink.edit(ink.strokes.filterIndexed { i, _ -> i !in group.indices }) }, Modifier.testTag("pdf-delete")) {
+                        Icon(Icons.Default.DeleteOutline, stringResource(R.string.delete), tint = scheme.error)
+                    }
+                    IconButton({ ink.selection = null }) { Icon(Icons.Default.Close, stringResource(R.string.pdf_clear)) }
+                }
+            }
+        }
         if (pens.settings && expanded) {
-            val panel = 272.dp
+            val panel = if (pens.library) 320.dp else 272.dp
             val panelX = with(density) { if (pens.x < .5f) x + 64.dp.roundToPx() else x - panel.roundToPx() - 8.dp.roundToPx() }
             Surface(Modifier.offset { IntOffset(panelX.coerceIn(0, (width - panel.roundToPx()).coerceAtLeast(0)), 0) }
                 .align(Alignment.CenterStart).width(panel).testTag("pdf-options"),
                 shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHigh, shadowElevation = 4.dp) {
-                PdfOptions(pens)
+                key(pens.library, pens.selected, pens.tool) { PdfOptions(pens) }
             }
         }
     }
@@ -167,6 +198,10 @@ private fun PenIcon(brush: PdfBrush, name: String) {
         Nib.Fountain -> Icons.Default.Draw
         Nib.Fineliner -> Icons.Default.EditNote
         Nib.Marker -> Icons.Default.BorderColor
+        Nib.Pencil -> Icons.Default.Create
+        Nib.Brush -> Icons.Default.Brush
+        Nib.Paint -> Icons.Default.FormatPaint
+        Nib.Dashed -> Icons.Default.MoreHoriz
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Icon(icon, name, Modifier.size(21.dp))
@@ -194,40 +229,88 @@ private fun PenCase(pens: PdfPens) {
         }
     }
     val colors = stringArrayResource(R.array.pdf_colors)
+    var rename by remember { mutableStateOf<Int?>(null) }
+    val scheme = MaterialTheme.colorScheme
     pens.brushes.forEachIndexed { index, brush ->
-        val chosen = !pens.erasing && pens.selected == index
-        var open by remember(index) { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .background(if (chosen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable { pens.choose(index); pens.library = false }
-            .padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PenIcon(brush, stringResource(brush.nib.label))
-            Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                Text(stringResource(brush.nib.label), style = MaterialTheme.typography.bodyMedium)
-                Text("${colors[penColors.indexOf(brush.color).coerceAtLeast(0)]} · ${brush.width}",
-                    style = MaterialTheme.typography.bodySmall)
+        val chosen = !pens.selecting && !pens.erasing && pens.selected == index
+        var open by remember { mutableStateOf(false) }
+        var drag by remember { mutableFloatStateOf(0f) }
+        val name = brush.name ?: stringResource(brush.nib.label)
+        Row(Modifier.fillMaxWidth().offset { IntOffset(0, drag.roundToInt()) }.clip(MaterialTheme.shapes.medium)
+            .background(if (chosen || drag != 0f) scheme.secondaryContainer else Color.Transparent)
+            .clickable {
+                if (!brush.pinned) {
+                    pens.brushes[index] = brush.copy(pinned = true)
+                    pens.saveBox()
+                }
+                pens.choose(index)
+                pens.library = false
+            }, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).pointerInput(index, brush) {
+                detectDragGestures(onDragCancel = { drag = 0f }, onDragEnd = {
+                    val dest = (index + (drag / size.height).roundToInt()).coerceIn(0, pens.brushes.lastIndex)
+                    drag = 0f
+                    if (dest != index) pens.move(index, dest)
+                }) { change, delta -> change.consume(); drag += delta.y }
+            }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.DragIndicator, stringResource(R.string.pdf_sort), tint = scheme.outline)
             }
-            val pin = if (brush.pinned) R.string.pdf_unpin else R.string.pdf_pin
+            PenIcon(brush, name)
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text("${colors[penColors.indexOf(brush.color).coerceAtLeast(0)]} · ${brush.width}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
             IconButton({
                 pens.brushes[index] = brush.copy(pinned = !brush.pinned)
+                if (!pens.current.pinned) pens.choose(pens.pinned.first())
                 pens.saveBox()
-            }, enabled = brush.pinned || pens.pinned.size < 5) {
-                Icon(Icons.Default.PushPin, stringResource(pin), tint = if (brush.pinned)
-                    MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+            }, enabled = !brush.pinned || pens.pinned.size > 1, modifier = Modifier.testTag("pdf-pin-$index")) {
+                Icon(if (brush.pinned) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    stringResource(if (brush.pinned) R.string.pdf_unpin else R.string.pdf_pin),
+                    tint = if (brush.pinned) scheme.primary else scheme.outline)
             }
             Box {
                 IconButton({ open = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.pdf_settings)) }
                 DropdownMenu(open, { open = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.pdf_rename)) }, onClick = { open = false; rename = index })
                     DropdownMenuItem(text = { Text(stringResource(R.string.pdf_duplicate)) },
-                        onClick = { open = false; pens.add(brush) })
+                        onClick = { open = false; pens.add(brush); pens.library = false })
                     DropdownMenuItem(text = { Text(stringResource(R.string.pdf_up)) }, enabled = index > 0,
-                        onClick = { open = false; pens.moveUp(index) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, enabled = pens.brushes.size > 1,
+                        onClick = { open = false; pens.move(index, index - 1) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.pdf_down)) }, enabled = index < pens.brushes.lastIndex,
+                        onClick = { open = false; pens.move(index, index + 1) })
+                    if (brush.custom) DropdownMenuItem(text = { Text(stringResource(R.string.delete)) },
                         onClick = { open = false; pens.remove(index) })
                 }
             }
         }
     }
+    rename?.let { index ->
+        val brush = pens.brushes[index]
+        var text by remember { mutableStateOf(brush.name.orEmpty()) }
+        AlertDialog(onDismissRequest = { rename = null }, text = {
+            OutlinedTextField(text, { text = it.take(32) }, singleLine = true,
+                label = { Text(stringResource(R.string.pdf_rename)) }, placeholder = { Text(stringResource(brush.nib.label)) })
+        }, confirmButton = { TextButton({
+            pens.brushes[index] = brush.copy(name = text.trim().ifEmpty { null })
+            pens.saveBox()
+            rename = null
+        }) { Text(stringResource(R.string.save)) } }, dismissButton = {
+            TextButton({ rename = null }) { Text(stringResource(R.string.cancel)) }
+        })
+    }
+    HorizontalDivider()
+    OptionSwitch(R.string.pdf_eraser, pens.showEraser) {
+        pens.showEraser = it
+        if (!it && pens.erasing) pens.choose(pens.selected)
+        pens.saveBox()
+    }
+    OptionSwitch(R.string.pdf_selection, pens.showSelection) {
+        pens.showSelection = it
+        if (!it && pens.selecting) pens.choose(pens.selected)
+        pens.saveBox()
+    }
+    TextButton(pens::resetBox, Modifier.testTag("pdf-reset-box")) { Text(stringResource(R.string.pdf_reset_case)) }
 }
 
 @Composable
@@ -238,11 +321,12 @@ private fun PdfOptions(pens: PdfPens) {
     val names = stringArrayResource(R.array.pdf_colors)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(when {
-                pens.library -> R.string.pdf_case
-                pens.erasing -> R.string.pdf_eraser
-                else -> brush.nib.label
-            }),
+            Text(when {
+                pens.library -> stringResource(R.string.pdf_case)
+                pens.selecting -> stringResource(R.string.pdf_selection)
+                pens.erasing -> stringResource(R.string.pdf_eraser)
+                else -> brush.name ?: stringResource(brush.nib.label)
+            },
                 Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             IconButton({ pens.settings = false }, Modifier.testTag("pdf-close-options")) {
                 Icon(Icons.Default.Close, stringResource(R.string.close))
@@ -252,10 +336,22 @@ private fun PdfOptions(pens: PdfPens) {
             PenCase(pens)
             return@Column
         }
-        TextButton({ pens.library = true }, Modifier.testTag("pdf-case")) {
-            Icon(Icons.Default.Inventory2, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.pdf_case))
+        if (pens.selecting) {
+            for (lasso in listOf(false, true)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .testTag(if (lasso) "pdf-lasso" else "pdf-rectangle")
+                    .selectable(pens.lasso == lasso, role = Role.RadioButton) {
+                        pens.lasso = lasso
+                        pens.saveBox()
+                        pens.settings = false
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(pens.lasso == lasso, null, Modifier.padding(end = 12.dp))
+                    Text(stringResource(if (lasso) R.string.pdf_lasso else R.string.pdf_rectangle))
+                }
+            }
+            Text(stringResource(R.string.pdf_move), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@Column
         }
         if (pens.erasing) {
             for (partial in listOf(false, true)) {
@@ -264,6 +360,7 @@ private fun PdfOptions(pens: PdfPens) {
             }
             return@Column
         }
+        PenSample(brush)
         for (row in 0..1) Row {
             for (i in row * 5 until row * 5 + 5) {
                 val selected = brush.color == penColors[i]
@@ -277,7 +374,7 @@ private fun PdfOptions(pens: PdfPens) {
                 }
             }
         }
-        val widths = if (marker) listOf(6f, 10f, 16f, 22f, 30f) else listOf(1f, 1.5f, 2.5f, 4f, 6f)
+        val widths = if (marker || brush.nib == Nib.Paint) listOf(6f, 10f, 16f, 22f, 30f) else listOf(1f, 1.5f, 2.5f, 4f, 6f)
         Row {
             widths.forEachIndexed { i, size ->
                 val selected = size == brush.width
@@ -285,7 +382,7 @@ private fun PdfOptions(pens: PdfPens) {
                 Canvas(Modifier.size(48.dp).testTag("pdf-width-$i").clip(CircleShape)
                     .selectable(selected, role = Role.RadioButton) { pens.configure(brush.copy(width = size)) }
                     .semantics { contentDescription = "$label $size" }) {
-                    val thickness = if (marker) size * .55f else size
+                    val thickness = if (marker || brush.nib == Nib.Paint) size * .55f else size
                     drawLine(ink, center - Offset(9.dp.toPx(), 0f), center + Offset(9.dp.toPx(), 0f),
                         thickness.dp.toPx(), StrokeCap.Round)
                     if (selected) drawCircle(ink, 21.dp.toPx(), style = Stroke(1.5.dp.toPx()))
@@ -293,14 +390,17 @@ private fun PdfOptions(pens: PdfPens) {
             }
         }
         HorizontalDivider()
-        PdfRange(R.string.pdf_opacity, brush.opacity, 10..100, 5, stringResource(R.string.pdf_percent, brush.opacity)) {
+        val defaults = PdfBrush.create(brush.nib)
+        PdfRange(R.string.pdf_opacity, brush.opacity, 10..100, 5,
+            stringResource(R.string.pdf_percent, brush.opacity), defaults.opacity) {
             pens.configure(pens.current.copy(opacity = it))
         }
         if (!marker) {
             OptionSwitch(R.string.pdf_pressure, brush.pressure) { pens.configure(brush.copy(pressure = it)) }
             if (brush.pressure) PdfRange(R.string.pdf_response, brush.response, 10..100, 5,
-                stringResource(R.string.pdf_percent, brush.response)) { pens.configure(pens.current.copy(response = it)) }
-            PdfRange(R.string.pdf_smoothing, brush.smoothing, 0..80, 5, stringResource(R.string.pdf_percent, brush.smoothing)) {
+                stringResource(when { brush.response < 40 -> R.string.pdf_light; brush.response < 75 -> R.string.pdf_medium; else -> R.string.pdf_strong }),
+                defaults.response) { pens.configure(pens.current.copy(response = it)) }
+            PdfRange(R.string.pdf_smoothing, brush.smoothing, 0..80, 5, stringResource(when { brush.smoothing < 20 -> R.string.pdf_direct; brush.smoothing < 50 -> R.string.pdf_medium; else -> R.string.pdf_smooth }), defaults.smoothing) {
                 pens.configure(pens.current.copy(smoothing = it))
             }
         }
@@ -333,7 +433,7 @@ private fun PdfOptions(pens: PdfPens) {
                 pens.update(pens.gestures.copy(linePercent = PdfGestures().linePercent))
             }) { Text(stringResource(R.string.pdf_restore_marker)) }
         }
-
+        TextButton(pens::resetBrush, Modifier.testTag("pdf-reset-brush")) { Text(stringResource(R.string.pdf_reset_brush)) }
     }
 }
 

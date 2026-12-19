@@ -319,11 +319,18 @@ class AgentWorkspaceTest {
         val vm = vm()
         Fixture().use { fixture -> try {
             connect(vm, fixture)
-            openNotifications()
+            val config = compose.activity.resources.configuration
+            val popup = config.screenWidthDp >= 600 && config.screenWidthDp > config.screenHeightDp
+            if (popup) compose.onNodeWithTag("open-notifications").performClick() else openNotifications()
             // A refresh keeps cached rows visible while the action is disabled.
             val markAllRead = hasText(uiString(R.string.agent_ws_mark_all_read)) and isEnabled()
             compose.waitUntil(15_000) { compose.onNode(markAllRead).isDisplayed() }
             compose.onNodeWithText("新草案待确认").assertExists()
+            if (popup) {
+                val panel = compose.onNodeWithTag("feature-notifications").fetchSemanticsNode()
+                assertTrue(panel.size.width < compose.activity.window.decorView.width * .8f)
+                capture("tablet-notifications.png")
+            }
             fixture.rejectReadAll = true
             compose.onNode(markAllRead).performClick()
             compose.waitUntil(15_000) { fixture.requests.count { it.first == "POST /api/v1/agent/notifications/read-all" } == 1 }

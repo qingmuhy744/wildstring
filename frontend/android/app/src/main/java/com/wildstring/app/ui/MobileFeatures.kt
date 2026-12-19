@@ -91,6 +91,31 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
         "lyric-scans" -> stringResource(R.string.lyrics_scan); "gain" -> stringResource(R.string.playback_gain); "source-plugins" -> stringResource(R.string.source_zip_plugins); "management" -> stringResource(R.string.library_management); "album-edit" -> stringResource(R.string.album_edit)
         "metadata" -> stringResource(R.string.track_edit); "lyrics" -> stringResource(R.string.lyrics_edit); "suggestions" -> stringResource(R.string.metadata_suggestions); else -> stringResource(R.string.library_management)
     }
+    val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    if (route == "notifications" && LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad &&
+        windowSize.width > windowSize.height) {
+        androidx.compose.ui.window.Popup(
+            alignment = Alignment.TopEnd,
+            onDismissRequest = dismiss,
+            properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+        ) {
+            Box(Modifier.safeDrawingPadding().padding(top = 56.dp, end = 16.dp, bottom = 16.dp)) {
+                Surface(Modifier.width(420.dp).heightIn(max = 560.dp).testTag("feature-notifications"),
+                    shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            IconButton(dismiss) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
+                        }
+                        HorizontalDivider()
+                        Box(Modifier.weight(1f, fill = false)) { SimpleNotificationsSheet(vm, onOpenAction) }
+                    }
+                }
+            }
+        }
+        return
+    }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = androidx.compose.ui.platform.LocalView.current
         val darkBars = LocalDarkAppearance.current

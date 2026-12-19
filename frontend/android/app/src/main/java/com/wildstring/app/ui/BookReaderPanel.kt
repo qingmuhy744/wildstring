@@ -10,6 +10,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -88,6 +96,7 @@ internal fun BoxScope.BookReaderPanel(
     close: () -> Unit,
     pinned: Boolean = false,
     bottomSheet: Boolean = false,
+    companion: Boolean = false,
     onPin: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
@@ -124,13 +133,32 @@ internal fun BoxScope.BookReaderPanel(
 
     BackHandler(visible && !pinned, close)
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
-    Box(Modifier.matchParentSize()) {
-        if (!pinned) Box(Modifier.matchParentSize().drawBehind { drawRect(Color.Black, alpha = 0.2f * progress.value) }
+    var horizontal by rememberSaveable { mutableFloatStateOf(1f) }
+    var vertical by rememberSaveable { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.matchParentSize().then(if (companion && !pinned) Modifier.imePadding().padding(12.dp) else Modifier)) {
+        val floating = companion && !pinned
+        val windowWidth = minOf(maxWidth, 392.dp)
+        val windowHeight = minOf(maxHeight, 740.dp, maxOf(460.dp, maxHeight * .85f))
+        val freeX = with(LocalDensity.current) { (maxWidth - windowWidth).toPx() }
+        val freeY = with(LocalDensity.current) { (maxHeight - windowHeight).toPx() }
+        val move = if (!floating) Modifier else Modifier.testTag("reading-drag")
+            .pointerInput(freeX, freeY) {
+                detectDragGestures { change, delta ->
+                    change.consume()
+                    if (freeX > 0f) horizontal = (horizontal + delta.x / freeX).coerceIn(0f, 1f)
+                    if (freeY > 0f) vertical = (vertical + delta.y / freeY).coerceIn(0f, 1f)
+                }
+            }
+        if (!pinned && !companion) Box(Modifier.matchParentSize().drawBehind { drawRect(Color.Black, alpha = 0.2f * progress.value) }
             .then(if (visible) Modifier.pointerInput(close) { detectTapGestures { close() } } else Modifier))
         Surface(
             Modifier.align(Alignment.TopEnd)
-                .then(if (pinned) Modifier.width(pinnedPanelWidth).fillMaxHeight()
-                    else Modifier.padding(top = 24.dp, end = 24.dp).width(360.dp).heightIn(max = 520.dp))
+                .then(when {
+                    pinned -> Modifier.width(pinnedPanelWidth).fillMaxHeight()
+                    floating -> Modifier.offset { IntOffset(((horizontal - 1f) * freeX).roundToInt(), (vertical * freeY).roundToInt()) }
+                        .size(windowWidth, windowHeight)
+                    else -> Modifier.padding(top = 24.dp, end = 24.dp).width(360.dp).heightIn(max = 520.dp)
+                })
                 .graphicsLayer { alpha = progress.value; translationX = (1f - alpha) * travel }
                 .testTag("book-reader-panel"),
             shape = MaterialTheme.shapes.large,
@@ -141,10 +169,14 @@ internal fun BoxScope.BookReaderPanel(
             Column(access.then(if (visible) Modifier.pointerInput(Unit) { detectTapGestures {} } else Modifier)
                 .fillMaxWidth().padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).then(move), verticalAlignment = Alignment.CenterVertically) {
+                        if (floating) Icon(Icons.Default.DragIndicator, stringResource(R.string.book_drag_panel),
+                            Modifier.padding(end = 6.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                    }
                     closeButton()
                 }
-                Box(Modifier.weight(1f, fill = false)) { content() }
+                Box(Modifier.weight(1f, fill = companion)) { content() }
             }
         }
     }

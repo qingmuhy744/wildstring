@@ -12,6 +12,31 @@ import org.junit.Test
 class PdfToolboxMotionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun resetsAreScopedAndCustomPensSurvive() {
+        val store = compose.activity.getSharedPreferences("reset-test", 0)
+        store.edit().clear().apply()
+        val pens = PdfPens(store)
+        val custom = PdfBrush.create(Nib.Fountain).copy(name = "Personal", width = 6f, custom = true)
+        pens.add(custom)
+        pens.resetBrush()
+        assertEquals(4f, pens.current.width)
+        pens.undoReset!!()
+        assertEquals(custom, pens.current)
+        pens.resetBox()
+        assertEquals(custom.copy(pinned = false), PdfPens(store).brushes.last())
+        pens.undoReset!!()
+        assertEquals(custom, pens.current)
+        pens.update(PdfGestures(edgePercent = 34))
+        pens.x = .9f
+        pens.resetReader()
+        assertEquals(0f, pens.x)
+        assertEquals(PdfGestures(), pens.gestures)
+        pens.undoReset!!()
+        assertEquals(34, PdfPens(store).gestures.edgePercent)
+        assertEquals(.9f, PdfPens(store).x)
+        assertEquals(custom, PdfPens(store).current)
+    }
+
     @Test fun foldingKeepsTheHandleAnchoredAndCanReverse() {
         val pens = PdfPens(compose.activity.getSharedPreferences("fixture-pens", 0))
         var animate by mutableStateOf(true)

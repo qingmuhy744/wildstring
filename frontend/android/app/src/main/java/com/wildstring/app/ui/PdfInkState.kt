@@ -24,6 +24,7 @@ internal class PdfInkState(
         private set
     private val undo = mutableStateListOf<List<PdfStroke>>()
     private val redo = mutableStateListOf<List<PdfStroke>>()
+    var selection by mutableStateOf<InkSelection?>(null)
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()
     var error by mutableIntStateOf(0)
@@ -43,6 +44,7 @@ internal class PdfInkState(
     private var urgent = false
 
     fun load(ink: PdfInk) {
+        selection = null
         ready = true
         strokes = ink.strokes
         version = ink.version
@@ -80,6 +82,13 @@ internal class PdfInkState(
         replace(value)
     }
 
+    fun shift(delta: androidx.compose.ui.geometry.Offset, duplicate: Boolean = false) {
+        val group = selection ?: return
+        val before = strokes.size
+        edit(group.translated(strokes, delta, duplicate))
+        if (!full) selection = InkSelection(if (duplicate) (before until strokes.size).toSet() else group.indices, strokes)
+    }
+
     fun undo() {
         if (!canUndo) return
         redo.add(strokes)
@@ -93,6 +102,7 @@ internal class PdfInkState(
     }
 
     private fun replace(value: List<PdfStroke>) {
+        selection = null
         strokes = value
         full = false
         dirty = true
