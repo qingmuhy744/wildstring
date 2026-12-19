@@ -43,6 +43,14 @@ internal enum class UnifiedSearchScope(val label: Int) {
     Bookmarks(R.string.search_scope_bookmarks),
 }
 
+private val PdfSearchScopes = listOf(
+    UnifiedSearchScope.All,
+    UnifiedSearchScope.Body,
+    UnifiedSearchScope.Notes,
+    UnifiedSearchScope.Outline,
+    UnifiedSearchScope.Bookmarks,
+)
+
 private data class PdfSearchResult(
     val id: String,
     val scope: UnifiedSearchScope,
@@ -257,11 +265,11 @@ internal fun PdfUnifiedSearchPane(
                     }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            FlowRow(
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                UnifiedSearchScope.entries.forEach { item ->
+                PdfSearchScopes.forEach { item ->
                     FilterChip(
                         selected = scopeFilter == item,
                         onClick = { scopeFilter = item },

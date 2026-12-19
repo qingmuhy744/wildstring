@@ -134,10 +134,11 @@ internal fun PdfNotes(
             if (thisBookRunning) vm.inkRecognition.collapseBook()
             close()
         },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(
-            Modifier.padding(16.dp).widthIn(max = 600.dp).fillMaxWidth().fillMaxHeight(.85f)
+            Modifier.safeDrawingPadding().imePadding().padding(16.dp)
+                .widthIn(max = 600.dp).heightIn(max = 640.dp).fillMaxWidth().fillMaxHeight()
                 .testTag("pdf-notebook"),
             shape = MaterialTheme.shapes.extraLarge,
         ) {

@@ -88,6 +88,7 @@ internal class PdfPageView(
         style = Paint.Style.STROKE
         color = 0x8CBC5438.toInt()
         strokeWidth = 1.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
     }
     private val highlightFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
