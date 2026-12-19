@@ -81,9 +81,9 @@ def ebook_record(db, identity):
 
 def router(database, settings, auth, transcoding, remote_storage=None):
     router = APIRouter()
-    router.include_router(transcripts.router(database, auth))
     service = Books(database, settings)
-    router.include_router(pdf.router(database, auth, remote_storage))
+    router.include_router(transcripts.router(database, auth, cache_root=service.cache_root))
+    router.include_router(pdf.router(database, auth, remote_storage, cache_root=service.cache_root))
     read = Annotated[dict, Depends(dependency(auth, "books:read"))]
     upload = Annotated[dict, Depends(dependency(auth, "books:upload_ebook"))]
     manage = Annotated[dict, Depends(dependency(auth, "books:manage_libraries"))]

@@ -118,6 +118,7 @@ dependencies {
     implementation(libs.ink.authoring)
     implementation(libs.ink.brush)
     implementation(libs.ink.strokes)
+    implementation(libs.ink.storage)
     implementation(libs.ink.geometry)
     implementation(libs.ink.rendering)
     implementation(libs.ink.recognition)

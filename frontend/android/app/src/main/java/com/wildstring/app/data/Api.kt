@@ -108,9 +108,29 @@ interface Api {
     @GET suspend fun pdfPage(@Url url: String, @Tag owner: RequestOwner): ResponseBody
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/outline")
     suspend fun pdfOutline(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<BookChapter>
+    @GET("api/v1/books/{id}/ebook/pdf/{sha}/search")
+    suspend fun pdfSearch(@Path("id") id: String, @Path("sha") sha: String, @Query("q") query: String, @Tag owner: RequestOwner): BookItems<PdfSearchHit>
     @GET suspend fun pdfLines(@Url url: String, @Tag owner: RequestOwner): List<List<Float>>
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/ink-pages")
     suspend fun inkPages(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<InkPageSummary>
+    @GET("api/v1/books/{id}/ebook/pdf/{sha}/ink-notes")
+    suspend fun pdfInkNotes(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): BookItems<PdfInkNote>
+    @PUT("api/v1/books/{id}/ebook/pdf/{sha}/{page}/ink-note")
+    suspend fun savePdfInkNote(@Path("id") id: String, @Path("sha") sha: String, @Path("page") page: Int, @Body body: JsonObject, @Tag owner: RequestOwner): PdfInkNote
+    @DELETE("api/v1/books/{id}/ebook/pdf/{sha}/{page}/ink-note")
+    suspend fun deletePdfInkNote(@Path("id") id: String, @Path("sha") sha: String, @Path("page") page: Int, @Tag owner: RequestOwner): retrofit2.Response<Unit>
+    @GET("api/v1/books/note-settings")
+    suspend fun bookNoteSettings(@Tag owner: RequestOwner): BookNoteSettings
+    @PUT("api/v1/books/note-settings")
+    suspend fun updateBookNoteSettings(@Body body: BookNoteSettings, @Tag owner: RequestOwner): BookNoteSettings
+    @GET("api/v1/books/notes/search")
+    suspend fun searchBookNotes(
+        @Query("q") query: String,
+        @Query("library_id") libraryId: String? = null,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0,
+        @Tag owner: RequestOwner,
+    ): BookNoteSearchResponse
     @GET suspend fun pdfInk(@Url url: String, @Tag owner: RequestOwner): PdfInk
     @PUT suspend fun savePdfInk(@Url url: String, @Body ink: PdfInk, @Tag owner: RequestOwner): JsonObject
     @GET("api/v1/books/{id}/ebook/manifest") suspend fun bookManifest(@Path("id") id: String): BookManifest
@@ -122,6 +142,13 @@ interface Api {
     ): BookItems<JsonObject>
     @GET("api/v1/books/{id}/audiobook/transcripts/{chapter}")
     suspend fun audioTranscript(@Path("id") id: String, @Path("chapter") chapter: Int, @Tag owner: RequestOwner): BookTranscript
+    @GET("api/v1/books/{id}/audiobook/transcripts/{chapter}/reference")
+    suspend fun audioTranscriptReference(
+        @Path("id") id: String,
+        @Path("chapter") chapter: Int,
+        @Query("reference_book_id") referenceBookId: String? = null,
+        @Tag owner: RequestOwner,
+    ): TranscriptReferenceMatch
     @POST("api/v1/books/{id}/audiobook/transcribe")
     suspend fun transcribeChapter(@Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner): JsonObject
     @POST("api/v1/books/{id}/audiobook/recap")

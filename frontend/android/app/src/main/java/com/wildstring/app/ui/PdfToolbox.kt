@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
@@ -37,8 +38,16 @@ private val penColors = listOf(0x292824, 0x2455AB, 0x19734A, 0xBE372B, 0x834B9F,
     0xFFB400, 0xF47421, 0x33C697, 0x4BBDF4, 0xFD70A6)
 
 @Composable
-internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState, aspect: Float = 1f) {
-    LaunchedEffect(ink, pens.selecting) { ink.selection = null }
+internal fun PdfToolbox(
+    pens: PdfPens,
+    ink: PdfInkState,
+    aspect: Float = 1f,
+    topInset: Dp = 0.dp,
+    onConvert: (List<com.wildstring.app.data.PdfStroke>) -> Unit = {},
+) {
+    LaunchedEffect(pens.selecting) {
+        if (!pens.selecting) ink.selection = null
+    }
     BackHandler(ink.selection != null) { ink.selection = null }
     BackHandler(pens.settings) { pens.settings = false }
     BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
@@ -153,17 +162,15 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState, aspect: Float = 1f) {
         }
         val group = ink.selection
         if (group != null && pens.selecting && !pens.settings) {
-            val picked = remember(group) { ink.strokes.filterIndexed { index, _ -> index in group.indices } }
-            var convert by remember { mutableStateOf(false) }
-            if (convert) RecognizeInk(picked, aspect) { convert = false }
-            Surface(Modifier.align(Alignment.TopCenter).testTag("pdf-selection-actions"),
+            val picked = remember(group, ink.strokes) { ink.strokes.filterIndexed { index, _ -> index in group.indices } }
+            Surface(Modifier.align(Alignment.TopCenter).padding(top = topInset).testTag("pdf-selection-actions"),
                 shape = MaterialTheme.shapes.extraLarge, color = scheme.surfaceContainerHigh, shadowElevation = 3.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton({
                         val b = group.bounds
-                        ink.shift(Offset(if (b.right > .96f) -.04f else .04f, if (b.bottom > .96f) -.04f else .04f), duplicate = true)
+                        ink.shift(Offset(if (b.right > .96f) -.04f else .04f, if (b.bottom > .96f) -.04f else .04f), aspect, duplicate = true)
                     }, Modifier.testTag("pdf-copy")) { Icon(Icons.Default.ContentCopy, stringResource(R.string.pdf_copy)) }
-                    IconButton({ convert = true }, Modifier.testTag("pdf-to-text"), enabled = picked.any { it.tool == "pen" }) {
+                    IconButton({ onConvert(picked) }, Modifier.testTag("pdf-to-text"), enabled = picked.any { it.tool == "pen" }) {
                         Icon(Icons.Default.TextFields, stringResource(R.string.ink_convert))
                     }
                     InkDragHandle(picked, aspect, stringResource(R.string.ink_drag), stringResource(R.string.ink_drag_failed))
@@ -178,7 +185,7 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState, aspect: Float = 1f) {
             val panel = if (pens.library) 320.dp else 272.dp
             val panelX = with(density) { if (pens.x < .5f) x + 64.dp.roundToPx() else x - panel.roundToPx() - 8.dp.roundToPx() }
             Surface(Modifier.offset { IntOffset(panelX.coerceIn(0, (width - panel.roundToPx()).coerceAtLeast(0)), 0) }
-                .align(Alignment.CenterStart).width(panel).testTag("pdf-options"),
+                .align(Alignment.CenterStart).padding(top = topInset).width(panel).testTag("pdf-options"),
                 shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHigh, shadowElevation = 4.dp) {
                 key(pens.library, pens.selected, pens.tool) { PdfOptions(pens) }
             }

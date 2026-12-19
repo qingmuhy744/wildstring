@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
@@ -58,12 +59,20 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     About(R.string.settings_group_about, R.string.settings_about_summary, Icons.Default.Info),
 }
 
-@Composable internal fun SettingsScreen(vm: MusicViewModel, wide: Boolean = false, bottomBar: @Composable () -> Unit = {}, back: () -> Unit) {
+@Composable internal fun SettingsScreen(
+    vm: MusicViewModel,
+    wide: Boolean = false,
+    initialSection: SettingsSection? = null,
+    highlightLanguage: String? = null,
+    bottomBar: @Composable () -> Unit = {},
+    back: () -> Unit,
+) {
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val settingsOwner = vm.repository.session.cacheScope()
-    var section by rememberSaveable(settingsOwner) { mutableStateOf<SettingsSection?>(null) }
+    var section by rememberSaveable(settingsOwner, initialSection) { mutableStateOf<SettingsSection?>(initialSection) }
     val activeSection = section ?: if (wide) SettingsSection.Account else null
+    val modelStates by vm.handwritingModels.states.collectAsStateWithLifecycle()
     val sidebarScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
@@ -86,7 +95,10 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     var savingPodcastPlayback by remember(settingsOwner) { mutableStateOf(false) }
     val inbox by vm.agent.inbox.collectAsStateWithLifecycle()
     LaunchedEffect(activeSection, preferences, clearing, feature, state.current?.id) {
-        if (activeSection == SettingsSection.Storage) usage = vm.cacheUsage()
+        if (activeSection == SettingsSection.Storage) {
+            usage = vm.cacheUsage()
+            vm.handwritingModels.refresh()
+        }
     }
     LaunchedEffect(settingsOwner, activeSection) {
         vm.podcastProgress.refreshMode()
@@ -307,6 +319,61 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     SettingsGroup(stringResource(R.string.settings_downloads)) {
                         SettingsAction(stringResource(R.string.offline_music), Icons.Default.Download,
                             subtitle = stringResource(R.string.settings_downloads_summary), tag = "downloads") { feature = "offline" }
+                    }
+                    SettingsGroup(stringResource(R.string.ink_model_group)) {
+                        HANDWRITING_LANGUAGES.forEachIndexed { idx, lang ->
+                            if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            val packState = modelStates[lang] ?: ModelPackState.Unknown
+                            val langName = stringResource(if (lang == "zh-Hans") R.string.ink_language_cn else R.string.ink_language_en)
+                            val statusText = when (packState) {
+                                ModelPackState.Unknown -> stringResource(R.string.ink_model_status_unknown)
+                                ModelPackState.NotDownloaded -> stringResource(R.string.ink_model_status_not_downloaded)
+                                ModelPackState.Downloading -> stringResource(R.string.ink_model_status_downloading)
+                                ModelPackState.Downloaded -> stringResource(R.string.ink_model_status_downloaded)
+                                is ModelPackState.Failed -> stringResource(R.string.ink_model_status_failed)
+                            }
+                            val highlighted = highlightLanguage == lang
+                            ListItem(
+                                modifier = Modifier.testTag("ink-model-row-$lang").then(
+                                    if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
+                                    else Modifier
+                                ),
+                                headlineContent = { Text(langName) },
+                                supportingContent = {
+                                    Text(
+                                        statusText,
+                                        color = if (packState is ModelPackState.Failed) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                leadingContent = { Icon(Icons.Default.Translate, null) },
+                                trailingContent = {
+                                    when (packState) {
+                                        ModelPackState.Downloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                        ModelPackState.Downloaded -> TextButton(
+                                            onClick = { vm.handwritingModels.remove(lang) },
+                                            modifier = Modifier.testTag("ink-model-remove-$lang"),
+                                        ) { Text(stringResource(R.string.ink_model_remove)) }
+                                        is ModelPackState.Failed -> TextButton(
+                                            onClick = { vm.handwritingModels.download(lang) },
+                                            modifier = Modifier.testTag("ink-model-retry-$lang"),
+                                        ) { Text(stringResource(R.string.books_retry)) }
+                                        else -> TextButton(
+                                            onClick = { vm.handwritingModels.download(lang) },
+                                            modifier = Modifier.testTag("ink-model-download-$lang"),
+                                        ) { Text(stringResource(R.string.ink_model_download)) }
+                                    }
+                                },
+                            )
+                        }
+                        if (modelStates.values.any { it is ModelPackState.Downloading }) {
+                            Text(
+                                stringResource(R.string.ink_model_bg_hint),
+                                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 SettingsSection.Assistant -> {

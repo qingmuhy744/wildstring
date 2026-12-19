@@ -28,6 +28,7 @@ ink-strokes = { module = "androidx.ink:ink-strokes", version.ref = "ink" }
 ink-geometry = { module = "androidx.ink:ink-geometry", version.ref = "ink" }
 ink-authoring = { module = "androidx.ink:ink-authoring", version.ref = "ink" }
 ink-rendering = { module = "androidx.ink:ink-rendering", version.ref = "ink" }
+ink-storage = { module = "androidx.ink:ink-storage", version.ref = "ink" }
 ink-recognition = { module = "com.google.mlkit:digital-ink-recognition", version.ref = "digitalInk" }
 core = { module = "androidx.core:core-ktx", version.ref = "core" }
 commonmark = { module = "org.commonmark:commonmark", version = "0.33.0" }

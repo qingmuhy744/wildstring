@@ -3,8 +3,7 @@ package com.wildstring.app.ui
 import android.content.ClipData
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.Matrix
 import android.graphics.RectF
 import android.view.View
 import android.widget.ImageView
@@ -25,44 +24,54 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import com.wildstring.app.data.PdfStroke
 import java.io.File
 import java.io.IOException
-import java.util.Collections
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
 internal class InkTransferProvider : FileProvider()
 
-/** Tight crop in page-width units, including the round tips of single-point strokes. */
+/** Tight transparent PNG crop rendered directly via Jetpack CanvasStrokeRenderer. */
 internal fun inkBitmap(strokes: List<PdfStroke>, aspect: Float, maxEdge: Int): Bitmap {
+    val jetStrokes = strokes.map { it to InkCodec.toJetStroke(it) }
     val bounds = RectF()
-    val paths = strokes.map { stroke ->
-        val widths = stroke.widths ?: Collections.nCopies(stroke.points.size,
-            stroke.width ?: if (stroke.tool == "marker") 16f else 2.5f)
-        Path().apply {
-            stroke.points.forEachIndexed { i, (x, y) ->
-                val r = widths[i] / 1600f
-                bounds.union(x - r, y * aspect - r, x + r, y * aspect + r)
-                outlineSample(aspect, stroke.points, widths, i)
+    var hasBounds = false
+    for ((stroke, _) in jetStrokes) {
+        val r = stroke.size * 0.55f
+        for (sample in InkCodec.samples(stroke, aspect)) {
+            val sx = sample.x * INK_STROKE_SPACE
+            val sy = sample.y * aspect * INK_STROKE_SPACE
+            if (!hasBounds) {
+                bounds.set(sx - r, sy - r, sx + r, sy + r)
+                hasBounds = true
+            } else {
+                bounds.union(sx - r, sy - r, sx + r, sy + r)
             }
         }
     }
-    val scale = (maxEdge - 4) / maxOf(bounds.width(), bounds.height())
-    val bitmap = Bitmap.createBitmap((bounds.width() * scale).roundToInt() + 4,
-        (bounds.height() * scale).roundToInt() + 4, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    canvas.translate(2f, 2f)
-    canvas.scale(scale, scale)
-    canvas.translate(-bounds.left, -bounds.top)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    strokes.forEachIndexed { i, stroke ->
-        val marker = stroke.tool == "marker"
-        val color = stroke.color ?: if (marker) 0xFFB400 else 0x2455AB
-        val alpha = stroke.opacity?.let { (it * 255).roundToInt() } ?: if (marker) 107 else 255
-        paint.color = color or (alpha shl 24)
-        canvas.drawPath(paths[i], paint)
+    if (!hasBounds || bounds.width() <= 0f || bounds.height() <= 0f) {
+        return Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
     }
+    val pad = 4f
+    val scale = (maxEdge - pad * 2) / maxOf(bounds.width(), bounds.height())
+    val width = (bounds.width() * scale + pad * 2).roundToInt().coerceAtLeast(4)
+    val height = (bounds.height() * scale + pad * 2).roundToInt().coerceAtLeast(4)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val matrix = Matrix().apply {
+        setTranslate(-bounds.left, -bounds.top)
+        postScale(scale, scale)
+        postTranslate(pad, pad)
+    }
+    val renderer = CanvasStrokeRenderer.create()
+    val save = canvas.save()
+    canvas.concat(matrix)
+    for ((_, jet) in jetStrokes) {
+        renderer.draw(canvas, jet, matrix)
+    }
+    canvas.restoreToCount(save)
     return bitmap
 }
 

@@ -138,14 +138,29 @@ private fun PageTurns(pens: PdfPens) {
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close: () -> Unit) {
+internal fun PdfGestureSettings(
+    vm: MusicViewModel? = null,
+    pens: PdfPens,
+    openModels: ((String) -> Unit)? = null,
+    clear: suspend () -> Unit,
+    close: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var cleared by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var noteSettings by remember { mutableStateOf<com.wildstring.app.data.BookNoteSettings?>(null) }
+    var savingNoteSettings by remember { mutableStateOf(false) }
     val prefs = pens.gestures
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val tabs = ReaderTab.entries.filter { pad || it != ReaderTab.Pen }
     var tab by remember(pad) { mutableStateOf(ReaderTab.Turn) }
+    LaunchedEffect(tab, vm) {
+        if (tab == ReaderTab.Pen && vm != null) {
+            val owner = com.wildstring.app.data.RequestOwner(vm.repository.session.cacheScope())
+            runCatching { vm.repository.api().bookNoteSettings(owner) }
+                .onSuccess { noteSettings = it }
+        }
+    }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 600.dp).fillMaxHeight().wrapContentHeight(Alignment.Top),
             shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -181,11 +196,37 @@ internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close:
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             ReaderTab.Pen -> {
-                                PreferenceSwitch(R.string.ink_engine, prefs.jetInk, R.string.ink_engine_detail) {
-                                    pens.update(prefs.copy(jetInk = it))
-                                }
                                 PreferenceSwitch(R.string.ink_scratch, prefs.scratch, R.string.ink_scratch_detail) {
                                     pens.update(prefs.copy(scratch = it))
+                                }
+                                PreferenceSwitch(R.string.ink_auto_recognize, prefs.autoRecognize, R.string.ink_auto_recognize_detail) {
+                                    pens.update(prefs.copy(autoRecognize = it))
+                                }
+                                val currentNotes = noteSettings
+                                if (vm != null && currentNotes != null) {
+                                    fun saveNotes(next: com.wildstring.app.data.BookNoteSettings) {
+                                        if (savingNoteSettings) return
+                                        savingNoteSettings = true
+                                        noteSettings = next
+                                        scope.launch {
+                                            val owner = com.wildstring.app.data.RequestOwner(vm.repository.session.cacheScope())
+                                            runCatching { vm.repository.api().updateBookNoteSettings(next, owner) }
+                                                .onSuccess { noteSettings = it }
+                                                .onFailure { noteSettings = currentNotes }
+                                            savingNoteSettings = false
+                                        }
+                                    }
+                                    PreferenceSwitch(R.string.ink_sync_notes, currentNotes.syncRecognizedNotes, R.string.ink_sync_notes_detail) {
+                                        saveNotes(currentNotes.copy(syncRecognizedNotes = it))
+                                    }
+                                    PreferenceSwitch(R.string.ink_worker_notes, currentNotes.allowWorkerNoteProcessing, R.string.ink_worker_notes_detail) {
+                                        saveNotes(currentNotes.copy(allowWorkerNoteProcessing = it))
+                                    }
+                                }
+                                if (openModels != null) {
+                                    TextButton({ close(); openModels("zh-Hans") }) {
+                                        Text(stringResource(R.string.ink_model_group))
+                                    }
                                 }
                                 PreferenceSwitch(R.string.pen_hover, prefs.hover) { pens.update(prefs.copy(hover = it)) }
                                 PreferenceSwitch(R.string.pen_side, prefs.sideErase) { pens.update(prefs.copy(sideErase = it)) }

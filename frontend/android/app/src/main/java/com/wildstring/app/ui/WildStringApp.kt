@@ -504,6 +504,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var catalogBottomPx by remember { mutableIntStateOf(0) }
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var readerModelsLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val castState by vm.cast.state.collectAsStateWithLifecycle()
     val remoteTrackId = castState.remoteTrackId
@@ -968,6 +969,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         onAsk = if (hasAI) ::askAssistant else null,
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,
+                                        openHandwritingModels = { lang -> readerModelsLanguage = lang },
                                         onCloseDetail = {
                                             bookDetailReturnTab?.let(vm::navigate)
                                             bookDetailReturnTab = null
@@ -1225,6 +1227,22 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 bookOutput = outputPicker == OutputPicker.Book,
                 onDismiss = { outputPicker = null },
             )
+        }
+        // Overlay keeps PdfReader alive underneath so page, zoom, and ink.selection survive returning from Settings.
+        readerModelsLanguage?.let { lang ->
+            BackHandler(enabled = true) { readerModelsLanguage = null }
+            Surface(
+                Modifier.fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                SettingsScreen(
+                    vm = vm,
+                    wide = rail && safeWidth >= 840.dp,
+                    initialSection = SettingsSection.Storage,
+                    highlightLanguage = lang,
+                ) { readerModelsLanguage = null }
+            }
         }
     }
     val playerFeedback = ((expanded && hasPlayback) || (bookExpanded && bookState.book != null)) && !settings

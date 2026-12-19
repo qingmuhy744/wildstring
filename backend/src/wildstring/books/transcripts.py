@@ -174,7 +174,7 @@ def listening_answer(content, passages):
     return {"summary": answer, "passages": sources}
 
 
-def router(database, auth):
+def router(database, auth, cache_root=None):
     api = APIRouter(prefix="/books/{book_id}/audiobook")
     read = Annotated[dict, Depends(dependency(auth, "books:read"))]
     edit = Annotated[dict, Depends(dependency(auth, "books:write"))]
@@ -207,6 +207,73 @@ def router(database, auth):
                 }
                 response["segments"] = completed_segments(db, book_id, row)
             return response
+
+    @api.get("/transcripts/{chapter_index}/reference")
+    def match_reference(
+        book_id: str,
+        chapter_index: int,
+        user: read,
+        reference_book_id: str | None = None,
+    ):
+        from wildstring.books.recap import chapter_data
+        from wildstring.books.references import edition, locate
+
+        with database.connect(scoped=False) as db:
+            book_record(db, book_id, user)
+            row = db.execute(
+                CHAPTER + " AND c.chapter_index=?", (book_id, chapter_index)
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "book_chapter_not_found")
+            segments = completed_segments(db, book_id, row)
+            if not segments:
+                return {"status": "no_transcript", "chapters": []}
+            target_id = reference_book_id or book_id
+            ref_book = book_record(db, target_id, user)
+            try:
+                ebook, revision = edition(db, user, target_id, None)
+            except HTTPException as error:
+                if error.status_code == 404 and reference_book_id is None:
+                    return {"status": "no_reference", "chapters": []}
+                raise
+            if ebook["format"] == "pdf":
+                return {
+                    "reference_book_id": target_id,
+                    "reference_book_title": ref_book["title"],
+                    "reference_revision": revision,
+                    "status": "unsupported",
+                    "chapters": [],
+                }
+            chapter_rows = db.execute(
+                "SELECT spine_index, title FROM book_ebook_chapters "
+                "WHERE book_id=? ORDER BY spine_index",
+                (target_id,),
+            ).fetchall()
+        chapters_meta = [
+            {"spine_index": r["spine_index"], "title": r["title"]} for r in chapter_rows
+        ]
+        if cache_root is None:
+            return {
+                "reference_book_id": target_id,
+                "reference_book_title": ref_book["title"],
+                "reference_revision": revision,
+                "status": "insufficient",
+                "sampled": 0,
+                "hits": 0,
+                "range": None,
+                "anchors": [],
+                "chapters": chapters_meta,
+            }
+        chapter_iter = (
+            (i, chapter_data(cache_root, ebook, i)["blocks"]) for i in range(ebook["spine_count"])
+        )
+        matched = locate(segments, chapter_iter)
+        return {
+            "reference_book_id": target_id,
+            "reference_book_title": ref_book["title"],
+            "reference_revision": revision,
+            "chapters": chapters_meta,
+        } | matched
 
     @api.post("/recap", dependencies=[Depends(auth.require_client)])
     def recap(book_id: str, body: RecapRequest, user: read, request: Request):

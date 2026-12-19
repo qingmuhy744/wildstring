@@ -1,38 +1,44 @@
 package com.wildstring.app.ui
 
-import com.wildstring.app.data.PdfStroke
-import kotlin.math.sqrt
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import kotlin.math.sqrt
 
-/** Split at eraser-circle intersections, including the middle of a two-point straight highlight. */
-internal fun PdfStroke.cut(x: Float, y: Float, radius: Float, w: Float, h: Float): List<PdfStroke> {
-    val fragments = mutableListOf<PdfStroke>()
-    val part = mutableListOf<List<Float>>()
-    val sizes = widths?.let { mutableListOf<Float>() }
+/** Split normalized [InkSample] stroke at eraser-circle intersections. */
+internal fun List<InkSample>.cut(
+    x: Float,
+    y: Float,
+    radius: Float,
+    w: Float,
+    h: Float,
+): List<List<InkSample>> {
+    if (isEmpty()) return emptyList()
+    val fragments = mutableListOf<List<InkSample>>()
+    val part = mutableListOf<InkSample>()
     fun finish() {
-        if (part.isNotEmpty()) fragments.add(copy(points = part.toList(), widths = sizes?.toList()))
+        if (part.isNotEmpty()) fragments.add(part.toList())
         part.clear()
-        sizes?.clear()
-    }
-    fun add(i: Int) {
-        part.add(points[i])
-        sizes?.add(checkNotNull(widths)[i])
     }
     fun boundary(i: Int, t: Float) {
-        val a = points[i - 1]
-        val b = points[i]
-        part.add(List(2) { a[it] + (b[it] - a[it]) * t })
-        if (widths != null) sizes?.add(widths[i - 1] + (widths[i] - widths[i - 1]) * t)
+        val a = this[i - 1]
+        val b = this[i]
+        part.add(
+            InkSample(
+                x = a.x + (b.x - a.x) * t,
+                y = a.y + (b.y - a.y) * t,
+                timeMs = a.timeMs + ((b.timeMs - a.timeMs) * t).toLong(),
+                pressure = a.pressure + (b.pressure - a.pressure) * t,
+            )
+        )
     }
-    var px = points.first()[0] * w - x
-    var py = points.first()[1] * h - y
+    var px = first().x * w - x
+    var py = first().y * h - y
     val r2 = radius * radius
-    if (px * px + py * py >= r2) add(0)
+    if (px * px + py * py >= r2) part.add(first())
     var changed = part.isEmpty()
-    for (i in 1..points.lastIndex) {
-        val nx = points[i][0] * w - x
-        val ny = points[i][1] * h - y
+    for (i in 1..lastIndex) {
+        val nx = this[i].x * w - x
+        val ny = this[i].y * h - y
         val dx = nx - px
         val dy = ny - py
         val length2 = dx * dx + dy * dy
@@ -49,7 +55,7 @@ internal fun PdfStroke.cut(x: Float, y: Float, radius: Float, w: Float, h: Float
                 if (leave < 1f) boundary(i, leave)
             }
         }
-        if (nx * nx + ny * ny >= r2) add(i)
+        if (nx * nx + ny * ny >= r2) part.add(this[i])
         px = nx
         py = ny
     }
@@ -59,65 +65,77 @@ internal fun PdfStroke.cut(x: Float, y: Float, radius: Float, w: Float, h: Float
 }
 
 /** A selection owns whole strokes on one page, including lines whose endpoints lie outside. */
-internal class InkSelection(val indices: Set<Int>, strokes: List<PdfStroke>) {
+internal class InkSelection(val indices: Set<Int>, sampleGroups: List<List<InkSample>>) {
     val bounds: Rect
+
     init {
         var left = 1f
         var right = 0f
         var top = 1f
         var bottom = 0f
         indices.forEach { id ->
-            for ((x, y) in strokes[id].points) {
-                left = minOf(left, x)
-                right = maxOf(right, x)
-                top = minOf(top, y)
-                bottom = maxOf(bottom, y)
+            for (p in sampleGroups[id]) {
+                left = minOf(left, p.x)
+                right = maxOf(right, p.x)
+                top = minOf(top, p.y)
+                bottom = maxOf(bottom, p.y)
             }
         }
-        bounds = Rect(left, top, right, bottom)
+        bounds = if (left <= right && top <= bottom) Rect(left, top, right, bottom) else Rect.Zero
     }
 
-    fun clamp(delta: Offset) = Offset(delta.x.coerceIn(-bounds.left, 1f - bounds.right),
-        delta.y.coerceIn(-bounds.top, 1f - bounds.bottom))
+    fun clamp(delta: Offset) = Offset(
+        delta.x.coerceIn(-bounds.left, 1f - bounds.right),
+        delta.y.coerceIn(-bounds.top, 1f - bounds.bottom),
+    )
 
-    fun translated(strokes: List<PdfStroke>, delta: Offset, duplicate: Boolean = false): List<PdfStroke> {
+    fun translateSamples(groups: List<List<InkSample>>, delta: Offset): Map<Int, List<InkSample>> {
         val by = clamp(delta)
-        fun shifted(stroke: PdfStroke) = stroke.copy(points = stroke.points.map { (x, y) ->
-            listOf((x + by.x).coerceIn(0f, 1f), (y + by.y).coerceIn(0f, 1f))
-        })
-        return if (duplicate) strokes + indices.sorted().map { shifted(strokes[it]) }
-        else strokes.mapIndexed { i, stroke -> if (i in indices) shifted(stroke) else stroke }
+        return indices.associateWith { id ->
+            groups[id].map { s ->
+                s.copy(x = (s.x + by.x).coerceIn(0f, 1f), y = (s.y + by.y).coerceIn(0f, 1f))
+            }
+        }
     }
 }
 
-internal fun selectInk(strokes: List<PdfStroke>, polygon: List<Offset>): InkSelection? {
+internal fun selectInk(sampleGroups: List<List<InkSample>>, polygon: List<Offset>): InkSelection? {
     if (polygon.size < 3) return null
-    val box = Rect(polygon.minOf { it.x }, polygon.minOf { it.y }, polygon.maxOf { it.x }, polygon.maxOf { it.y })
+    val box = Rect(
+        polygon.minOf { it.x },
+        polygon.minOf { it.y },
+        polygon.maxOf { it.x },
+        polygon.maxOf { it.y },
+    )
     if (box.isEmpty) return null
     fun side(a: Offset, b: Offset, c: Offset) =
         (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     fun hit(p: Offset, q: Offset): Boolean {
         if (maxOf(p.x, q.x) < box.left || minOf(p.x, q.x) > box.right ||
-            maxOf(p.y, q.y) < box.top || minOf(p.y, q.y) > box.bottom) return false
+            maxOf(p.y, q.y) < box.top || minOf(p.y, q.y) > box.bottom
+        ) return false
         var inside = false
         var a = polygon.last()
         for (b in polygon) {
-            if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) * (b.x - a.x) / (b.y - a.y)) inside = !inside
+            if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+                inside = !inside
+            }
             if (maxOf(p.x, q.x) >= minOf(a.x, b.x) && minOf(p.x, q.x) <= maxOf(a.x, b.x) &&
                 maxOf(p.y, q.y) >= minOf(a.y, b.y) && minOf(p.y, q.y) <= maxOf(a.y, b.y) &&
-                side(a, b, p) * side(a, b, q) <= 0f && side(p, q, a) * side(p, q, b) <= 0f) return true
+                side(a, b, p) * side(a, b, q) <= 0f && side(p, q, a) * side(p, q, b) <= 0f
+            ) return true
             a = b
         }
         return inside
     }
-    val ids = strokes.indices.filterTo(mutableSetOf()) { index ->
+    val ids = sampleGroups.indices.filterTo(mutableSetOf()) { index ->
         var previous: Offset? = null
-        strokes[index].points.any { (x, y) ->
-            val next = Offset(x, y)
+        sampleGroups[index].any { s ->
+            val next = Offset(s.x, s.y)
             val found = hit(previous ?: next, next)
             previous = next
             found
         }
     }
-    return if (ids.isEmpty()) null else InkSelection(ids, strokes)
+    return ids.takeIf { it.isNotEmpty() }?.let { InkSelection(it, sampleGroups) }
 }

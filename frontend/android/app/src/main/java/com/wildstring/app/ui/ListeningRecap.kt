@@ -87,7 +87,93 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
     }
     lines?.let { segments ->
         val position = vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
-        TranscriptReader(segments, false, { position.value }, vm.bookPlayback::seekTo, state.activeChapter?.title.orEmpty()) {}
+        var showOriginal by remember(id, state.index) { mutableStateOf(false) }
+        var refBookId by remember(id) { mutableStateOf<String?>(null) }
+        var refMatch by remember(id, state.index, refBookId) { mutableStateOf<TranscriptReferenceMatch?>(null) }
+        var refBooks by remember { mutableStateOf<List<BookSummary>>(emptyList()) }
+        var pickRefBook by remember { mutableStateOf(false) }
+        var pickedSpine by remember(refMatch) { mutableStateOf<Int?>(null) }
+        var refText by remember(refMatch, pickedSpine) { mutableStateOf<List<BookBlock>?>(null) }
+
+        LaunchedEffect(owner, id, state.index, refBookId) {
+            refMatch = runCatching {
+                vm.repository.api().audioTranscriptReference(id, state.index, refBookId, owner)
+            }.getOrNull()
+        }
+        LaunchedEffect(refMatch, pickedSpine, showOriginal) {
+            if (!showOriginal) return@LaunchedEffect
+            val match = refMatch ?: return@LaunchedEffect
+            val targetBook = match.referenceBookId ?: return@LaunchedEffect
+            val spine = pickedSpine ?: match.range?.firstOrNull() ?: return@LaunchedEffect
+            refText = runCatching { vm.repository.api().bookChapter(targetBook, spine).blocks }.getOrNull()
+        }
+
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(!showOriginal, { showOriginal = false }, { Text(stringResource(R.string.book_ref_transcript)) })
+                FilterChip(showOriginal, { showOriginal = true }, { Text(stringResource(R.string.book_ref_original)) })
+                Spacer(Modifier.weight(1f))
+                TextButton({
+                    pickRefBook = true
+                    scope.launch {
+                        refBooks = runCatching { vm.repository.api().books().items.filter { it.hasEbook && it.ebookSummary?.format != "pdf" } }
+                            .getOrDefault(emptyList())
+                    }
+                }) { Text(stringResource(R.string.book_ref_pick)) }
+            }
+            if (!showOriginal) {
+                TranscriptReader(segments, false, { position.value }, vm.bookPlayback::seekTo, state.activeChapter?.title.orEmpty()) {}
+            } else {
+                val match = refMatch
+                if (match == null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    if (match.status == "insufficient" || pickedSpine == null && match.range == null) {
+                        Text(stringResource(R.string.book_ref_insufficient), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (match.chapters.isNotEmpty()) {
+                        var chapterMenu by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton({ chapterMenu = true }) {
+                                val currentSpine = pickedSpine ?: match.range?.firstOrNull()
+                                Text(match.chapters.firstOrNull { it.index == currentSpine }?.title ?: stringResource(R.string.book_ref_pick_chapter))
+                            }
+                            DropdownMenu(chapterMenu, { chapterMenu = false }) {
+                                match.chapters.forEach { ch ->
+                                    DropdownMenuItem(text = { Text(ch.title) }, onClick = { chapterMenu = false; pickedSpine = ch.index })
+                                }
+                            }
+                        }
+                    }
+                    val blocks = refText
+                    if (blocks != null) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            blocks.forEach { block ->
+                                Text(block.text, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    } else {
+                        TranscriptReader(segments, false, { position.value }, vm.bookPlayback::seekTo, state.activeChapter?.title.orEmpty()) {}
+                    }
+                }
+            }
+        }
+        if (pickRefBook) {
+            AlertDialog(
+                onDismissRequest = { pickRefBook = false },
+                title = { Text(stringResource(R.string.book_ref_pick)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        refBooks.forEach { item ->
+                            TextButton({ refBookId = item.id; pickRefBook = false; showOriginal = true }, Modifier.fillMaxWidth()) {
+                                Text(item.title)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton({ pickRefBook = false }) { Text(stringResource(R.string.close)) } },
+            )
+        }
     }
 }
 

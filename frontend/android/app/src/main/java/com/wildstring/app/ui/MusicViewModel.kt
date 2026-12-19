@@ -257,6 +257,8 @@ class MusicViewModel @Inject constructor(
     suspend fun cacheUsage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { val (metadata, art) = repository.cache.usage(); Triple(metadata, art + repository.bookCacheBytes(), audioCache.bytes()) }
     internal val bookDirectories = BookDirectories()
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
+    internal val handwritingModels = HandwritingModelManager(viewModelScope)
+    internal val inkRecognition = InkRecognitionCoordinator(viewModelScope, context, repository, handwritingModels)
 
     fun clearCache() = viewModelScope.launch {
         val owner = repository.session.cacheScope()
@@ -337,6 +339,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { repository.session.profiles.collect { owner ->
             bookDirectories.clear()
             pdfDrafts.changeOwner()
+            inkRecognition.changeOwner()
             clearDaily()
             localTranscript.value = null
             mutableOfflineConfirmation.update { it?.takeIf { request -> request.owner == owner } }

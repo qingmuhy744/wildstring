@@ -412,6 +412,23 @@ export function Bookshelf({
   const [editingChapters, setEditingChapters] = useState(false);
   const [filter, setFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
+  const [searchMode, setSearchMode] = useState<'books' | 'notes'>('books');
+  const [noteResults, setNoteResults] = useState<
+    | {
+        id: string;
+        kind: 'pdf_ink' | 'annotation_note' | 'highlight' | 'bookmark';
+        book_id: string;
+        book_title: string;
+        chapter_title: string | null;
+        page: number | null;
+        spine_index: number | null;
+        edited: boolean;
+        excerpt: string;
+      }[]
+    | null
+  >(null);
+  const [noteSearchError, setNoteSearchError] = useState(false);
+  const [noteSearching, setNoteSearching] = useState(false);
   const [format, setFormat] = useState('all');
   const [status, setStatus] = useState('all');
   const [error, setError] = useState('');
@@ -552,6 +569,35 @@ export function Bookshelf({
     const timer = window.setTimeout(() => setDebouncedFilter(filter), 200);
     return () => window.clearTimeout(timer);
   }, [filter]);
+
+  useEffect(() => {
+    if (searchMode !== 'notes') return;
+    const term = debouncedFilter.trim();
+    if (!term) {
+      setNoteResults(null);
+      setNoteSearchError(false);
+      setNoteSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    setNoteSearching(true);
+    setNoteSearchError(false);
+    const params = new URLSearchParams({ q: term });
+    if (libraryId) params.set('library_id', libraryId);
+    void api<{
+      items: NonNullable<typeof noteResults>;
+    }>(`/books/notes/search?${params.toString()}`, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setNoteResults(res.items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNoteSearchError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setNoteSearching(false);
+      });
+    return () => controller.abort();
+  }, [searchMode, debouncedFilter, libraryId]);
 
   useEffect(
     () => () => {
@@ -2675,8 +2721,12 @@ export function Bookshelf({
             <input
               ref={searchRef}
               type="search"
-              aria-label={t('bookshelf.find')}
-              placeholder={t('bookshelf.find')}
+              aria-label={t(
+                searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
+              )}
+              placeholder={t(
+                searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
+              )}
               value={filter}
               disabled={pending}
               onChange={(event) => {
@@ -2684,6 +2734,22 @@ export function Bookshelf({
                 setFilter(event.target.value);
               }}
             />
+            <div className="bookshelf-view-toggle" role="group" aria-label={t('pdf.search')}>
+              <button
+                type="button"
+                aria-pressed={searchMode === 'books'}
+                onClick={() => setSearchMode('books')}
+              >
+                {t('pdf.modeBooks')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={searchMode === 'notes'}
+                onClick={() => setSearchMode('notes')}
+              >
+                {t('pdf.modeNotes')}
+              </button>
+            </div>
             <select
               aria-label={t('bookshelf.format')}
               value={format}
@@ -2878,7 +2944,60 @@ export function Bookshelf({
               onSave={(metadata) => runBatch('metadata', metadata)}
             />
           )}
-          {loading ? (
+          {searchMode === 'notes' ? (
+            noteSearching ? (
+              <p role="status" className="muted">
+                {t('bookshelf.loading')}
+              </p>
+            ) : noteSearchError ? (
+              <p role="alert" className="workspace-empty">
+                {t('pdf.noteSearchError')}
+              </p>
+            ) : !debouncedFilter.trim() ? (
+              <p className="workspace-empty">{t('pdf.noteSearchEmpty')}</p>
+            ) : !noteResults?.length ? (
+              <p className="workspace-empty">{t('pdf.noteSearchNoMatches')}</p>
+            ) : (
+              <ul className="bookshelf-note-search-list">
+                {noteResults.map((hit) => (
+                  <li key={hit.id}>
+                    <button
+                      type="button"
+                      className="bookshelf-note-search-card"
+                      onClick={() => {
+                        void api<Book>(`/books/${hit.book_id}`).then((book) => {
+                          setSelected(book);
+                          enterReading(book, hit.page ?? hit.spine_index ?? 0);
+                        });
+                      }}
+                    >
+                      <div className="bookshelf-note-search-meta">
+                        <strong>{hit.book_title}</strong>
+                        <span className="tnum muted">
+                          {hit.page !== null
+                            ? t('pdf.page', { number: hit.page + 1 })
+                            : (hit.chapter_title ?? '')}
+                        </span>
+                        <span className="bookshelf-note-kind">
+                          {t(
+                            hit.kind === 'pdf_ink'
+                              ? 'pdf.noteKindInk'
+                              : hit.kind === 'annotation_note'
+                                ? 'pdf.noteKindNote'
+                                : hit.kind === 'highlight'
+                                  ? 'pdf.noteKindHighlight'
+                                  : 'pdf.noteKindBookmark',
+                          )}
+                          {hit.edited ? ` · ${t('pdf.noteEdited')}` : ''}
+                        </span>
+                      </div>
+                      <p>{hit.excerpt}</p>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : loading ? (
             <div className="bookshelf-loading">
               <p role="status" className="muted">
                 {t('bookshelf.loading')}

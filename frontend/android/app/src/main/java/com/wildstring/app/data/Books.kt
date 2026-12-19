@@ -124,15 +124,74 @@ data class InkPageSummary(
 
 data class PdfStroke(
     @SerializedName("tool") val tool: String,
-    @SerializedName("points") val points: List<List<Float>>,
-    @SerializedName("color") val color: Int? = null,
-    @SerializedName("width") val width: Float? = null,
-    @SerializedName("widths") val widths: List<Float>? = null,
-    @SerializedName("opacity") val opacity: Float? = null,
+    @SerializedName("family") val family: String,
+    @SerializedName("color") val color: Int,
+    @SerializedName("size") val size: Float,
+    @SerializedName("epsilon") val epsilon: Float = 0.05f,
+    @SerializedName("opacity") val opacity: Float = 1f,
+    @SerializedName("inputs") val inputs: String,
 )
 data class PdfInk(
     @SerializedName("version") val version: Int,
     @SerializedName("strokes") val strokes: List<PdfStroke>,
+    @SerializedName("format") val format: String = "google_ink_v1",
+)
+data class PdfSearchHit(
+    @SerializedName("page") val page: Int,
+    @SerializedName("excerpt") val excerpt: String,
+    @SerializedName("rects") val rects: List<List<Float>> = emptyList(),
+)
+data class PdfInkNote(
+    @SerializedName("page") val page: Int,
+    @SerializedName("language") val language: String,
+    @SerializedName("ink_version") val inkVersion: Int,
+    @SerializedName("recognized_text") val recognizedText: String,
+    @SerializedName("manual_text") val manualText: String? = null,
+    @SerializedName("effective_text") val effectiveText: String,
+    @SerializedName("edited") val edited: Boolean = false,
+    @SerializedName("bboxes") val bboxes: List<List<Float>>? = null,
+    @SerializedName("updated_at") val updatedAt: Double = 0.0,
+)
+data class BookNoteSettings(
+    @SerializedName("sync_recognized_notes") val syncRecognizedNotes: Boolean = false,
+    @SerializedName("allow_worker_note_processing") val allowWorkerNoteProcessing: Boolean = false,
+)
+data class BookNoteSearchHit(
+    @SerializedName("id") val id: String,
+    @SerializedName("kind") val kind: String,
+    @SerializedName("match_kind") val matchKind: String = "exact",
+    @SerializedName("book_id") val bookId: String,
+    @SerializedName("book_title") val bookTitle: String,
+    @SerializedName("library_id") val libraryId: String? = null,
+    @SerializedName("book_format") val bookFormat: String? = null,
+    @SerializedName("spine_index") val spineIndex: Int? = null,
+    @SerializedName("block_index") val blockIndex: Int? = null,
+    @SerializedName("char_offset") val charOffset: Int? = null,
+    @SerializedName("chapter_title") val chapterTitle: String? = null,
+    @SerializedName("page") val page: Int? = null,
+    @SerializedName("sha256") val sha256: String? = null,
+    @SerializedName("ink_version") val inkVersion: Int? = null,
+    @SerializedName("edited") val edited: Boolean = false,
+    @SerializedName("bboxes") val bboxes: List<List<Float>>? = null,
+    @SerializedName("color") val color: String? = null,
+    @SerializedName("excerpt") val excerpt: String,
+    @SerializedName("updated_at") val updatedAt: Double = 0.0,
+)
+data class BookNoteSearchResponse(
+    @SerializedName("items") val items: List<BookNoteSearchHit>,
+    @SerializedName("total") val total: Int,
+    @SerializedName("has_more") val hasMore: Boolean,
+    @SerializedName("semantic_available") val semanticAvailable: Boolean = false,
+)
+data class TranscriptReferenceMatch(
+    @SerializedName("reference_book_id") val referenceBookId: String? = null,
+    @SerializedName("reference_book_title") val referenceBookTitle: String? = null,
+    @SerializedName("reference_revision") val referenceRevision: String? = null,
+    @SerializedName("status") val status: String,
+    @SerializedName("sampled") val sampled: Int = 0,
+    @SerializedName("hits") val hits: Int = 0,
+    @SerializedName("range") val range: List<Int>? = null,
+    @SerializedName("chapters") val chapters: List<BookChapter> = emptyList(),
 )
 
 data class BookManifest(

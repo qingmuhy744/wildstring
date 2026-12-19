@@ -46,7 +46,7 @@
     <string name="pdf_both">Tap or swipe</string>
     <string name="pdf_tap">Tap only</string>
     <string name="pdf_swipe">Swipe only</string>
-    <string name="pdf_center">Full screen</string>
+    <string name="pdf_center">Show/hide controls</string>
     <string name="pdf_edge">Tap area on each side</string>
     <string name="pdf_swipe_distance">Minimum swipe distance</string>
     <string name="pdf_off">Off</string>
@@ -119,7 +119,7 @@
     <string name="pdf_long_swipe">Long</string>
     <string name="pdf_tap_previous">Back</string>
     <string name="pdf_tap_next">Next</string>
-    <string name="pdf_tap_hint">Tap the centre for full screen. Swipe left for the next page, right to go back.</string>
+    <string name="pdf_tap_hint">Tap the centre to show or hide controls. Swipe left for the next page, right to go back.</string>
     <string name="pdf_swipe_hint">Swipe left for the next page, right to go back.</string>
     <string name="pdf_screens_hint">Tap the right edge to move down. Tap again at the bottom for the next page.</string>
     <string name="pdf_screens_off">Tap either edge to turn a full page.</string>
