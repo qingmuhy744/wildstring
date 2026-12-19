@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from wildstring.books.access import book_record
@@ -189,7 +189,7 @@ def router(database, auth, cache_root=None):
             if not row:
                 raise HTTPException(404, "book_chapter_not_found")
             job = db.execute(
-                """SELECT id,status,stage,progress_chunk,total_chunks,extra_options_json
+                """SELECT id,status,stage,progress_chunk,total_chunks,version,extra_options_json
                 FROM compute_jobs WHERE book_id=? AND chapter_index=? ORDER BY rowid DESC LIMIT 1""",
                 (book_id, chapter_index),
             ).fetchone()
@@ -203,7 +203,8 @@ def router(database, auth, cache_root=None):
             if job and signature(json.loads(job["extra_options_json"])) == signature(row):
                 response["content_mode"] = json.loads(job["extra_options_json"])["content_mode"]
                 response["job"] = {
-                    k: job[k] for k in ("id", "status", "stage", "progress_chunk", "total_chunks")
+                    k: job[k]
+                    for k in ("id", "status", "stage", "progress_chunk", "total_chunks", "version")
                 }
                 response["segments"] = completed_segments(db, book_id, row)
             return response
@@ -214,9 +215,10 @@ def router(database, auth, cache_root=None):
         chapter_index: int,
         user: read,
         reference_book_id: str | None = None,
+        reference_spine: int | None = Query(default=None, ge=0),
     ):
         from wildstring.books.recap import chapter_data
-        from wildstring.books.references import edition, locate
+        from wildstring.books.references import align_chapter_blocks, edition, locate
 
         with database.connect(scoped=False) as db:
             book_record(db, book_id, user)
@@ -227,14 +229,24 @@ def router(database, auth, cache_root=None):
                 raise HTTPException(404, "book_chapter_not_found")
             segments = completed_segments(db, book_id, row)
             if not segments:
-                return {"status": "no_transcript", "chapters": []}
+                return {
+                    "status": "no_transcript",
+                    "chapters": [],
+                    "aligned_spine": None,
+                    "paragraph_anchors": [],
+                }
             target_id = reference_book_id or book_id
             ref_book = book_record(db, target_id, user)
             try:
                 ebook, revision = edition(db, user, target_id, None)
             except HTTPException as error:
                 if error.status_code == 404 and reference_book_id is None:
-                    return {"status": "no_reference", "chapters": []}
+                    return {
+                        "status": "no_reference",
+                        "chapters": [],
+                        "aligned_spine": None,
+                        "paragraph_anchors": [],
+                    }
                 raise
             if ebook["format"] == "pdf":
                 return {
@@ -243,6 +255,8 @@ def router(database, auth, cache_root=None):
                     "reference_revision": revision,
                     "status": "unsupported",
                     "chapters": [],
+                    "aligned_spine": None,
+                    "paragraph_anchors": [],
                 }
             chapter_rows = db.execute(
                 "SELECT spine_index, title FROM book_ebook_chapters "
@@ -263,16 +277,32 @@ def router(database, auth, cache_root=None):
                 "range": None,
                 "anchors": [],
                 "chapters": chapters_meta,
+                "aligned_spine": None,
+                "paragraph_anchors": [],
             }
         chapter_iter = (
             (i, chapter_data(cache_root, ebook, i)["blocks"]) for i in range(ebook["spine_count"])
         )
         matched = locate(segments, chapter_iter)
+        target_spine = (
+            reference_spine
+            if reference_spine is not None
+            else (matched["range"][0] if matched.get("range") else None)
+        )
+        if target_spine is not None and 0 <= target_spine < ebook["spine_count"]:
+            p_anchors = align_chapter_blocks(
+                segments, chapter_data(cache_root, ebook, target_spine)["blocks"]
+            )
+        else:
+            target_spine = None
+            p_anchors = []
         return {
             "reference_book_id": target_id,
             "reference_book_title": ref_book["title"],
             "reference_revision": revision,
             "chapters": chapters_meta,
+            "aligned_spine": target_spine,
+            "paragraph_anchors": p_anchors,
         } | matched
 
     @api.post("/recap", dependencies=[Depends(auth.require_client)])

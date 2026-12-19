@@ -32,6 +32,7 @@ data class TranscriptionJobState(
     val stage: String = "none",
     @SerializedName("progress_chunk") val progressChunk: Int = 0,
     @SerializedName("total_chunks") val totalChunks: Int = 0,
+    val version: Int = 1,
     @SerializedName("error_code") val errorCode: String? = null,
     @SerializedName("error_detail") val errorDetail: String? = null,
 )

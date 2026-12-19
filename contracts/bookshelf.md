@@ -250,14 +250,14 @@ POST `rules/preview` 接收 `{rules, apply_to_existing}`。响应含 `scope=seri
 
 Web 播放条的封面或章节名展开双栏播放器，书名返回书籍详情。收起播放器保留同一条音频会话。目录按现有章节顺序和访问记录展示。没有电子书时可以生成并跟读逐字稿，点击带时间的发言定位到本章内，手动浏览后可回到当前句。
 
-已配对时另有「原文」。优先匹配同名章节，找不到时按排除分组后的章节顺序选取供对照。可手动选章，跨章演播时可切到下一段原文。补齐或换版后，检查配对原文或重新匹配即可复用现有稿件，无需重新转写。界面仅为按顺序匹配到唯一段落的转写片段提供时间锚点。去掉标点和空白后，以连续八个字符为匹配依据，保留最长的非递减段落序列，避免一个提前出现的短语阻断后文。没有匹配的段落保留原文，演播增补留在逐字稿中。不对缺失段落推算时间，不覆盖电子书或改写阅读断点。
+已配对时另有「原文」。优先匹配服务端返回的对齐章节，也可手动选章，跨章演播时可切到下一段原文。补齐或换版后，检查配对原文或重新匹配即可复用现有稿件，无需重新转写。后端采用两阶段确定性对齐：先做全局唯一 8 字短语与严格递增序列（LIS）快匹配，不足时在 3-gram IDF 加权候选窗口内做局部 5-gram / 3-gram 容错精对齐（容忍一定程度的中文同音错字及一轨跨多章／多轨合一章）；证据不足时诚实返回 `insufficient` 而不瞎猜。Web 与 Android 共用服务端返回的 `paragraph_anchors` 为已对齐段落提供时间锚点与点击跳听，未匹配段落保留原文，不对缺失段落推算时间，不覆盖电子书或改写阅读断点。
 
 Android 手机上从播放器顶部点击或左右滑动切换封面、逐字稿和「问 AI」。「章节」打开独立的底部目录，宽屏在播放器右侧切换。听书逐字稿只显示起始时间和有意义的角色名，匿名编号不占一行。逐字稿使用本章任务，允许具有编辑权限的用户在已授权的本地书库发起生成。当前句高亮、点击跳转和恢复跟读沿用播客组件。整本进度按可见音轨时长累加，落在章节边界时定位到下一可见章节。音轨时长不全或正在播放隐藏章节时只提供本章进度。整本切换只改变定位方式，存储和跨设备接续仍按章记录。
 
 Web 和 Android 的阅读与听书「问 AI」仅在有可用模型连接时展示。听书支持回顾近期情节或提出一个具体问题，点击发送时按当前章内位置确定截止点。引用默认折叠，点开可回听并返回原位置，保留播放或暂停状态。回退至截止点之前、切换章节或离开问答页后清除旧结果。位置限制不等于实际听过，跳过的前文也可能入选。
 
 - `POST /api/v1/books/{book_id}/audiobook/recap` 需要 `books:read`、书库可见性和已启用的模型连接。提交 `chapter_index`、`position_ms`、`connection_id`，可附 `question`（最多 500 字，留空回顾）和 `locale`（`zh` 或 `en`）。只用音频签名仍一致的成功稿件，优先校订层。从当前位置向前最多五分钟，必要时延伸至上一可见章末尾，保留窗口内已结束的句子。最多 60 段、共 3200 字，每段最多 240 字。模型只接收问题和标有章节的编号片段，不带书名、电子书、历史、工具或联网搜索。返回 `summary` 和去重后的引用 `passages`（`chapter_index`、`start_ms`、`text`）。无片段时不调用模型。没有可核对的编号时只展示片段，摘要为空。
-- `GET /api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}` 读取从零开始的章节。需要 `books:read` 和书库可见性。返回任务状态、授权节点是否已配置和可用稿件。时间码以章首为零，单位为秒。
-- `GET /api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}/reference?reference_book_id=...` 为已完成转写的有声章节定位配对（或手动指定参考书的）电子书章节锚点，返回 `status`、`reference_book_id`、`reference_book_title`、`reference_revision`、`chapters` 及命中段落锚点；PDF 参考书返回 `status="unsupported"`，无匹配或证据不足时保留带时间逐字稿并允许手选章节。
+- `GET /api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}` 读取从零开始的章节。需要 `books:read` 和书库可见性。返回任务状态（含 `version`）、授权节点是否已配置和可用稿件。时间码以章首为零，单位为秒。
+- `GET /api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}/reference?reference_book_id=...&reference_spine=...` 为已完成转写的有声章节定位配对（或手动指定参考书的）电子书章节锚点，返回 `status`、`reference_book_id`、`reference_book_title`、`reference_revision`、`chapters`、命中段落锚点 `anchors`、`aligned_spine` 与单章段落时间锚点 `paragraph_anchors`（`{block_index, segment_index, start_ms, end_ms}`，供 Web 与 Android 共用，不插值缺失段落）；PDF 参考书返回 `status="unsupported"`，无匹配或证据不足时保留带时间逐字稿并允许手选章节。
 - `POST /api/v1/books/{book_id}/audiobook/transcribe` 需要 `books:write`，`chapters` 一次接受 1 至 500 个章节索引。整批检查可见性和隐藏状态，任一无效则不入队。重复索引只计一次。默认跳过已有稿件，`force=true` 可重新转写。进行中的任务始终跳过。新稿成功前仍可读上次成功稿，失败或取消不清除旧稿。提交成功后，旧版本校对不能套用到新稿。支持 `content_mode`，默认为 `audiobook`。返回 `queued` 与 `skipped`。可从[通用任务接口](compute.md)取消当前任务。
 - 目前限本地托管书库。在同库手动配对或拆分时，录音、转写任务、稿件和已应用的校对一起迁移。按原任务撤销时核验新书目和稿件版本。章节重建或移除载体会随对应章节记录删除任务和稿件。书架权限独立于音乐库。详情见[有声书逐字稿校对](agent-platform.md#有声书逐字稿校对)。

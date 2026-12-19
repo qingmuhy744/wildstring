@@ -29,55 +29,19 @@ type ChapterData = {
     total_chunks: number;
   } | null;
 };
-type Paragraph = { text: string; start?: number; end?: number };
-
-function alignedParagraphs(blocks: Paragraph[], segments: Segment[]) {
-  // Match unique anchors in reading order. No interpolation across omissions or repeated lines.
-  if (!segments.length) return blocks;
-  const clean = (text: string) =>
-    text
-      .normalize('NFKC')
-      .toLowerCase()
-      .replace(/[\p{P}\p{Z}\s]/gu, '');
-  const lines = blocks.map((block) => clean(block.text));
-  const anchors = new Map<string, number>();
-  for (const [i, line] of lines.entries()) {
-    for (let j = 0; j + 8 <= line.length; j++) {
-      const anchor = line.slice(j, j + 8);
-      anchors.set(anchor, anchors.has(anchor) ? -1 : i);
-    }
-  }
-  const result = blocks.map(({ text }): Paragraph => ({ text }));
-  // A stray shared phrase can point far ahead. Keep the longest ordered chain of anchors.
-  const hits: { paragraph: number; row: Segment; previous: number }[] = [];
-  const tails: number[] = [];
-  for (const row of segments) {
-    const line = clean(row.text);
-    const matches = new Set<number>();
-    for (let j = 0; j + 8 <= line.length; j++) {
-      const index = anchors.get(line.slice(j, j + 8));
-      if (index !== undefined && index >= 0) matches.add(index);
-    }
-    if (matches.size !== 1) continue;
-    const [paragraph] = matches;
-    let lo = 0,
-      hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (hits[tails[mid]].paragraph <= paragraph) lo = mid + 1;
-      else hi = mid;
-    }
-    hits.push({ paragraph, row, previous: tails[lo - 1] ?? -1 });
-    tails[lo] = hits.length - 1;
-  }
-  for (let hit = tails.at(-1) ?? -1; hit >= 0; hit = hits[hit].previous) {
-    const { paragraph, row } = hits[hit];
-    const block = result[paragraph];
-    block.start = row.start;
-    block.end ??= row.end;
-  }
-  return result;
-}
+type Paragraph = { text: string; block_index?: number; start?: number; end?: number };
+type ParagraphAnchor = {
+  block_index: number;
+  segment_index: number;
+  start_ms: number;
+  end_ms: number;
+};
+type ReferenceMatch = {
+  status: string;
+  range?: [number, number] | null;
+  aligned_spine?: number | null;
+  paragraph_anchors?: ParagraphAnchor[];
+};
 
 function FollowText({
   rows,
@@ -219,6 +183,7 @@ const ChapterReading = memo(function ChapterReading({
   const [force, setForce] = useState(false);
   const [spines, setSpines] = useState<EbookChapter[]>([]);
   const [spine, chooseSpine] = useState<number>();
+  const [refMatch, setRefMatch] = useState<ReferenceMatch | null>(null);
   const [batch, setBatch] = useState(false);
   const [selected, select] = useState<number[]>([]);
   const base = '/books/' + encodeURIComponent(book.id);
@@ -252,43 +217,79 @@ const ChapterReading = memo(function ChapterReading({
     const request = new AbortController();
     const signal = request.signal;
     setText(undefined);
+    setRefMatch(null);
     void (async () => {
-      const { chapters } = await api<{ chapters: EbookChapter[] }>(base + '/ebook/manifest', {
+      const manifestPromise = api<{ chapters: EbookChapter[] }>(base + '/ebook/manifest', {
         signal,
       });
+      const refUrl =
+        base +
+        '/audiobook/transcripts/' +
+        index +
+        '/reference' +
+        (spine !== undefined ? '?reference_spine=' + encodeURIComponent(String(spine)) : '');
+      const refPromise = api<ReferenceMatch>(refUrl, { signal }).catch(() => null);
+      const [{ chapters }, initialRef] = await Promise.all([manifestPromise, refPromise]);
       if (signal.aborted) return;
       const readable = chapters.filter((c) => !c.is_group);
       setSpines(readable);
       const candidate = matchingChapter(readable, chapter.title, index);
       const match =
         readable.find((c) => c.spine_index === spine) ??
+        readable.find((c) => c.spine_index === initialRef?.aligned_spine) ??
         (candidate.method === 'title' ? candidate.chapter : readable[index]) ??
         readable[0];
       if (!match) {
         setText(null);
         return;
       }
-      const content = await api<{ title: string; blocks: Paragraph[]; spine_index: number }>(
-        base + '/ebook/chapters/' + match.spine_index,
-        { signal },
-      );
-      if (!signal.aborted) setText(content);
+      const needsRefetch =
+        initialRef !== null &&
+        initialRef.status !== 'no_transcript' &&
+        initialRef.aligned_spine !== match.spine_index &&
+        (data?.segments?.length ?? 0) > 0;
+      const [content, resolvedRef] = await Promise.all([
+        api<{ title: string; blocks: Paragraph[]; spine_index: number }>(
+          base + '/ebook/chapters/' + match.spine_index,
+          { signal },
+        ),
+        needsRefetch
+          ? api<ReferenceMatch>(
+              base +
+                '/audiobook/transcripts/' +
+                index +
+                '/reference?reference_spine=' +
+                encodeURIComponent(String(match.spine_index)),
+              { signal },
+            ).catch(() => initialRef)
+          : Promise.resolve(initialRef),
+      ]);
+      if (!signal.aborted) {
+        setRefMatch(resolvedRef);
+        setText(content);
+      }
     })().catch(() => {
       if (!signal.aborted) setOriginalError(true);
     });
     return () => request.abort();
-  }, [base, chapter.title, index, original, reload, spine, t]);
-  const rows = useMemo(
-    () =>
-      original
-        ? text &&
-          alignedParagraphs(
-            text.blocks.filter((b) => b.text),
-            data?.segments ?? [],
-          )
-        : data?.segments,
-    [text, data?.segments, original],
-  );
+  }, [base, chapter.title, data?.segments?.length, index, original, reload, spine, t]);
+  const rows = useMemo(() => {
+    if (!original) return data?.segments;
+    if (!text) return text;
+    const anchorMap = new Map<number, ParagraphAnchor>();
+    for (const anchor of refMatch?.paragraph_anchors ?? []) {
+      anchorMap.set(anchor.block_index, anchor);
+    }
+    return text.blocks
+      .filter((b) => b.text)
+      .map((block): Paragraph => {
+        const anchor =
+          block.block_index !== undefined ? anchorMap.get(block.block_index) : undefined;
+        return anchor
+          ? { text: block.text, start: anchor.start_ms / 1000, end: anchor.end_ms / 1000 }
+          : { text: block.text };
+      });
+  }, [text, data?.segments, original, refMatch]);
   async function submit(ids?: number[]) {
     setBusy(true);
     try {
@@ -409,6 +410,14 @@ const ChapterReading = memo(function ChapterReading({
             </option>
           ))}
         </select>
+      )}
+      {refMatch?.range && refMatch.range[1] > refMatch.range[0] && (
+        <span className="muted tnum">
+          {t('bookStage.chapterSpan', {
+            start: refMatch.range[0] + 1,
+            end: refMatch.range[1] + 1,
+          })}
+        </span>
       )}
       <button
         type="button"

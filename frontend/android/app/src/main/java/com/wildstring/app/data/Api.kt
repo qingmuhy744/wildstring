@@ -147,6 +147,7 @@ interface Api {
         @Path("id") id: String,
         @Path("chapter") chapter: Int,
         @Query("reference_book_id") referenceBookId: String? = null,
+        @Query("reference_spine") referenceSpine: Int? = null,
         @Tag owner: RequestOwner,
     ): TranscriptReferenceMatch
     @POST("api/v1/books/{id}/audiobook/transcribe")

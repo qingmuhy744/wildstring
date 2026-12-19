@@ -4671,7 +4671,8 @@
     "available": "Text match refreshed",
     "waiting": "No paired text. You can still use the transcript.",
     "kept": "Transcription failed. Previous text kept. You can retry.",
-    "originalChapter": "Choose text chapter"
+    "originalChapter": "Choose text chapter",
+    "chapterSpan": "Spans chapters {{start}}–{{end}}"
   },
   "podcastStage": {
     "notes": "Notes",

@@ -429,3 +429,367 @@ def test_listening_window_stops_at_cutoff_and_uses_only_needed_chapter_tail(monk
     assert all(p["chapter_index"] == 1 for p in current)
     assert current[0]["start_ms"] == 120_000
     assert transcripts.listening_answer("臆测 [94]", current)["summary"] is None
+
+
+def test_locate_and_align_handle_homophone_typos():
+    from wildstring.books.references import align_chapter_blocks, locate
+
+    orig_blocks = [
+        "夜色渐深众人围坐在破庙的篝火旁边低声商议明天的行程安排。",
+        "吴邪翻开爷爷留下的战国帛书仔细辨认上面模糊不清的古老篆文。",
+        "王胖子拿着手电筒照向墙角的青铜鼎发现底座刻着奇怪的云纹符号。",
+        "闷油瓶默默站起身子走到庙门边侧耳倾听外面山风吹过树林的动静。",
+        "远处突然传来几声沉闷的响动像是有什么重物滚下了陡峭的山坡。",
+        "大家立刻熄灭篝火紧握工具小心翼翼地朝着声音传来的方向挪动。",
+        "借着微弱的月光他们看见石碑后面露出了一道狭窄而漆黑的盗洞。",
+        "那洞口边缘的泥土显然刚被翻动不久还留着清晰的铲痕与新鲜脚印。",
+        "吴邪蹲下身子用指尖捻起一点湿润的黄土闻到一股浓重的铁锈气味。",
+        "王胖子压低嗓音提醒众人先检查装备绳索与备用电池再决定是否下去。",
+        "闷油瓶没有多说一句话只是解下腰间的登山绳牢牢系在旁边的古树上。",
+        "山风卷着落叶掠过荒草地众人深吸一口气准备踏入未知的地下墓室。",
+    ]
+    # Replace roughly every 5th char with a homophone typo so no 8-char exact span survives.
+    typo_segments = [
+        "夜色渐身众人围作在破庙的篝火旁边滴声商议明天的行城安排",
+        "无邪翻开爷爷流下的战国帛书仔细变认上面模糊不请的古老篆文",
+        "王胖子拿着手电通照向墙脚的青铜鼎发现底座克着奇怪的云纹符好",
+        "闷油瓶默默站起生子走到庙门边侧耳轻听外面山风吹国树林的动静",
+        "远处突然传来几声沉闷的象动像是有什么重物滚下了陡峭的山泊",
+        "大家立刻熄灭篝火紧握工具小心奕奕地朝着声音传来的方像挪动",
+        "借着微弱的月光他们看见石碑后面露出了一道狭窄而漆黑的道洞",
+        "那洞口边缘的泥土显然刚被翻动不久还留着请晰的铲痕与新鲜脚印",
+        "无邪蹲下身子用指尖捻起一点湿润的黄土文到一股浓重的铁锈气位",
+        "王胖子压低嗓音提醒众人先检查装备绳索与被用电池再决定是否夏去",
+        "闷油瓶没有多说一句话只是解下腰间的登山绳牢牢系在旁边的古树桑",
+        "山风卷着落叶掠过荒草地众人深吸一口气准备踏入未知的地下幕室",
+    ]
+    chapters = [
+        (i, [{"block_index": 0, "text": f"无关的第{i}章开篇内容讲述江南水乡集市热闹非凡的景象。"}])
+        for i in range(4)
+    ]
+    chapters.append((4, [{"block_index": i, "text": t} for i, t in enumerate(orig_blocks)]))
+    chapters.extend(
+        (i, [{"block_index": 0, "text": f"无关的第{i}章结尾描述秋日草原牧羊人归途所见的落日。"}])
+        for i in range(5, 10)
+    )
+    segments = [
+        {"start": i * 5.0, "end": (i + 1) * 5.0, "text": t} for i, t in enumerate(typo_segments)
+    ]
+    matched = locate(segments, chapters)
+    assert matched["status"] == "matched", matched
+    assert matched["range"] == [4, 4]
+    anchors = align_chapter_blocks(segments, chapters[4][1])
+    assert len(anchors) >= 10
+    assert [a["block_index"] for a in anchors] == sorted(a["block_index"] for a in anchors)
+    assert [a["start_ms"] for a in anchors] == sorted(a["start_ms"] for a in anchors)
+
+
+def test_locate_handles_multi_chapter_track_and_multi_track_chapter():
+    from wildstring.books.references import align_chapter_blocks, locate
+
+    ch1 = [
+        {"block_index": 0, "text": "清晨的码头飘着咸湿海雾，旧渔船在木桩边缓缓摇晃。"},
+        {"block_index": 1, "text": "老周把铁锚收进舱底，又仔细擦亮了铜制罗盘的玻璃面。"},
+    ]
+    ch2 = [
+        {"block_index": 0, "text": "正午时分船队穿过礁石海峡，白色海鸥贴着浪尖盘旋鸣叫。"},
+        {"block_index": 1, "text": "甲板上的年轻水手第一次望见远方起伏的火山岛轮廓。"},
+        {"block_index": 2, "text": "傍晚暴雨骤降，帆布在强风里剧烈抖动发出低沉轰响。"},
+        {"block_index": 3, "text": "众人齐心收拢主帆，靠着灯塔微光安全驶入避风港湾。"},
+    ]
+    ch3 = [
+        {"block_index": 0, "text": "次日天色放晴，港湾集市上摆满了晒干的海带与青瓷碗。"},
+        {"block_index": 1, "text": "老周在茶馆里展开泛黄海图，指着北侧的暗礁标记停顿良久。"},
+    ]
+    book = [
+        (0, [{"block_index": 0, "text": "序言介绍群岛气候与航海季风的季节变化规律。"}]),
+        (1, ch1),
+        (2, ch2),
+        (3, ch3),
+    ]
+
+    multi_ch_segs = [
+        {"start": i * 4.0, "end": (i + 1) * 4.0, "text": t}
+        for i, t in enumerate([b["text"] for b in ch1 + ch2[:2] + ch3])
+    ]
+    span = locate(multi_ch_segs, book)
+    assert span["status"] == "matched"
+    assert span["range"] == [1, 3]
+
+    track_a = [
+        {"start": i * 3.0, "end": (i + 1) * 3.0, "text": b["text"]} for i, b in enumerate(ch2[:2])
+    ]
+    track_b = [
+        {"start": i * 3.0, "end": (i + 1) * 3.0, "text": b["text"]} for i, b in enumerate(ch2[2:])
+    ]
+    a_blocks = {a["block_index"] for a in align_chapter_blocks(track_a, ch2)}
+    b_blocks = {a["block_index"] for a in align_chapter_blocks(track_b, ch2)}
+    assert a_blocks == {0, 1}
+    assert b_blocks == {2, 3}
+    assert a_blocks.isdisjoint(b_blocks)
+
+
+def test_align_skips_abridged_blocks_without_interpolation():
+    from wildstring.books.references import align_chapter_blocks
+
+    blocks = [
+        {"block_index": 0, "text": "他推开斑驳的木门走进寂静的旧书库。"},
+        {"block_index": 1, "text": "窗台上积着厚厚的灰尘，阳光照见飞舞的细屑。"},
+        {"block_index": 2, "text": "被演播删节的一段关于馆长年轻时在北平求学的往事。"},
+        {"block_index": 3, "text": "另一段删节内容详述书库建筑在上世纪三十年代的修缮。"},
+        {"block_index": 4, "text": "最终他在最底层的橡木柜里摸到了那本蓝色硬皮日记。"},
+    ]
+    segments = [
+        {"start": 0.0, "end": 4.0, "text": blocks[0]["text"]},
+        {"start": 4.0, "end": 8.0, "text": blocks[1]["text"]},
+        {"start": 8.0, "end": 12.0, "text": blocks[4]["text"]},
+    ]
+    aligned = align_chapter_blocks(segments, blocks)
+    assert [a["block_index"] for a in aligned] == [0, 1, 4]
+
+
+def test_locate_rejects_heavily_rewritten_pingshu_and_unrelated_book():
+    from wildstring.books.references import locate
+
+    ebook = [
+        (
+            i,
+            [
+                {"block_index": 0, "text": f"朝廷下旨征调粮草，大军连夜拔营奔赴边关要塞第{i}回。"},
+                {"block_index": 1, "text": f"将军在帐中审视兵书与舆图，思考破敌之策第{i}段。"},
+            ],
+        )
+        for i in range(5)
+    ]
+    pingshu = [
+        {"start": i * 5.0, "end": (i + 1) * 5.0, "text": text}
+        for i, text in enumerate(
+            [
+                "各位听众朋友大家好欢迎继续收听今天的原创脱口秀节目。",
+                "说到吃饭这件事呀咱们南方人和北方人的口味差别可真不小。",
+                "昨天我去菜市场买了几斤西红柿回来顺手炖了一锅土豆牛腩。",
+                "吃完饭下楼散步正好遇见隔壁老李牵着他的金毛犬在遛弯呢。",
+                "大家如果喜欢这段闲聊记得点赞收藏我们下周同一时间再见。",
+            ]
+        )
+    ]
+    res = locate(pingshu, ebook)
+    assert res["status"] == "insufficient"
+    assert res["range"] is None
+    assert res["anchors"] == []
+
+
+def test_locate_541_chapter_omnibus_performance():
+    import time
+
+    from wildstring.books.references import locate
+
+    # Build 541 chapters with distinct lexical fingerprints so IDF behaves realistically.
+    chapters = []
+    for sp in range(541):
+        blocks = [
+            {
+                "block_index": bi,
+                "text": (
+                    f"第{sp}卷第{bi}节记录了学者在序号{sp}号观测站观察气象变化的过程，"
+                    f"风速指标为{sp * 7 + bi}，气压读数波动并配合云层记录。"
+                ),
+            }
+            for bi in range(15)
+        ]
+        chapters.append((sp, blocks))
+    target = 317
+    segments = [
+        {
+            "start": bi * 4.0,
+            "end": (bi + 1) * 4.0,
+            "text": (
+                f"第{target}卷第{bi}节纪录了学者在序好{target}号观测站观查气象变化的过成，"
+                f"风速指票为{target * 7 + bi}，气压度数波动并配和云层纪录。"
+            ),
+        }
+        for bi in range(15)
+    ]
+    started = time.perf_counter()
+    res = locate(segments, chapters)
+    elapsed = time.perf_counter() - started
+    assert res["status"] == "matched", res
+    assert res["range"] == [target, target]
+    assert elapsed < 1.5, f"541-chapter locate took {elapsed:.3f}s"
+
+
+def test_builtin_chat_inherits_account_review_scopes(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+
+    source = tmp_path / "audio_chat"
+    folder = source / "ChatBook"
+    folder.mkdir(parents=True)
+    shutil.copyfile(
+        Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3",
+        folder / "1.mp3",
+    )
+    with authenticated_client(settings) as client:
+        library = create_library(
+            client, "ChatAudio", source_roots=[str(source)], default_access="all"
+        )["id"]
+        assert client.post(f"/api/v1/book-libraries/{library}/scan", headers=HEADERS).is_success
+        book = client.get(
+            "/api/v1/books", params={"library_id": library, "format": "audiobook"}
+        ).json()["items"][0]["id"]
+        ebook = client.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": library},
+            files={
+                "file": (
+                    "ref.txt",
+                    "第一章\n他们曾经在港口看着轮船缓缓离开。".encode(),
+                    "text/plain",
+                )
+            },
+        ).json()["id"]
+        worker = client.post(
+            "/api/v1/podcasts/transcription-workers", headers=HEADERS, json={"name": "chat-worker"}
+        ).json()
+        w_headers = {
+            "Authorization": "Bearer " + worker["token"],
+            "X-WildString-Worker-Protocol": "1",
+        }
+        assert client.put(
+            f"/api/v1/podcasts/transcription-workers/{worker['worker']['id']}/book-libraries",
+            headers=HEADERS,
+            json={"library_ids": [library]},
+        ).is_success
+        # Announce audiobook capability before enqueueing.
+        assert (
+            client.post(
+                "/api/v1/podcasts/transcription-jobs/claim",
+                headers=w_headers,
+                json={"capabilities": {"job_types": ["audiobook"]}},
+            ).status_code
+            == 204
+        )
+        enq = client.post(
+            f"/api/v1/books/{book}/audiobook/transcribe", headers=HEADERS, json={"chapters": [0]}
+        )
+        assert enq.is_success, enq.text
+        job = client.post(
+            "/api/v1/podcasts/transcription-jobs/claim",
+            headers=w_headers,
+            json={"capabilities": {"job_types": ["audiobook"]}},
+        ).json()
+        assert client.post(
+            f"/api/v1/podcasts/transcription-jobs/{job['job_id']}/complete",
+            headers=w_headers | {"Idempotency-Key": "chat-complete"},
+            json={
+                "job_type": "transcribe",
+                "segments": [
+                    {"start": 0.0, "end": 3.0, "text": "第一章", "speaker": "A"},
+                    {
+                        "start": 3.0,
+                        "end": 6.0,
+                        "text": "他们曾经在港口看着轮船缓缓离开。",
+                        "speaker": "A",
+                    },
+                ],
+            },
+        ).is_success
+
+        service = client.app.state.agent_platform
+        with service.database.connect() as db:
+            owner_id = db.execute("SELECT id FROM users WHERE profile='owner'").fetchone()[0]
+            owner_actor = service.current_actor(owner_id)
+        seen = {}
+
+        def owner_model(actor, config, messages, **options):
+            if len(seen) == 0:
+                seen["step"] = 1
+                return {
+                    "tool_calls": [
+                        {
+                            "id": "read_t",
+                            "type": "function",
+                            "function": {
+                                "name": "get_book_detail",
+                                "arguments": json.dumps(
+                                    {
+                                        "book_id": book,
+                                        "transcript_chapter": 0,
+                                        "reference_book_id": ebook,
+                                    }
+                                ),
+                            },
+                        }
+                    ]
+                }
+            payload = json.loads(messages[-1]["content"])
+            seen["page"] = payload
+            if seen.get("step") == 1:
+                seen["step"] = 2
+                return {
+                    "tool_calls": [
+                        {
+                            "id": "draft_t",
+                            "type": "function",
+                            "function": {
+                                "name": "create_draft",
+                                "arguments": json.dumps(
+                                    {
+                                        "kind": "book_transcript_review",
+                                        "title": "聊天校订",
+                                        "payload": {
+                                            "book_id": book,
+                                            "chapter_index": 0,
+                                            "job_id": payload["job_id"],
+                                            "transcript_version": payload["transcript_version"],
+                                            "patches": [{"index": 0, "text": "第一章 启程"}],
+                                        },
+                                        "evidence": [{"source": "原文对照", "summary": "补全章名"}],
+                                    }
+                                ),
+                            },
+                        }
+                    ]
+                }
+            return {"content": "已提交校订草案。"}
+
+        monkeypatch.setattr(service, "model_request", owner_model)
+        ans = service.model_loop(
+            owner_actor, {"timeout": 30}, [{"role": "user", "content": "校订第 0 章"}], max_calls=3
+        )
+        assert ans["content"] == "已提交校订草案。"
+        assert (
+            seen["page"].get("kind") == "book_transcript_review"
+            or len(ans.get("draft_ids", [])) == 1
+        )
+
+        # Listener cannot invoke transcript review via built-in chat.
+        listener(client, [])
+        with service.database.connect() as db:
+            listener_id = db.execute("SELECT id FROM users WHERE profile='listener'").fetchone()[0]
+        listener_actor = service.current_actor(listener_id)
+        denied = {}
+
+        def listener_model(actor, config, messages, **options):
+            if "error" not in denied and messages[-1]["role"] != "tool":
+                return {
+                    "tool_calls": [
+                        {
+                            "id": "try_t",
+                            "type": "function",
+                            "function": {
+                                "name": "get_book_detail",
+                                "arguments": json.dumps({"book_id": book, "transcript_chapter": 0}),
+                            },
+                        }
+                    ]
+                }
+            denied["result"] = json.loads(messages[-1]["content"])
+            return {"content": "无权限。"}
+
+        monkeypatch.setattr(service, "model_request", listener_model)
+        service.model_loop(
+            listener_actor, {"timeout": 30}, [{"role": "user", "content": "看逐字稿"}], max_calls=2
+        )
+        assert denied["result"]["error_code"] == "agent_scope_required"
