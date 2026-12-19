@@ -22,3 +22,5 @@ tests
 .DS_Store
 
 benchmarks
+backend-rs/target
+cast-bridge/target

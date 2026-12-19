@@ -78,16 +78,20 @@ def targets(value):
         name, separator, spec = entry.partition("=")
         fields = spec.split(",")
         if not separator or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", name) or len(fields) > 3:
-            raise ValueError("Use NAME=IMAGE[,sqlite|postgres[,WORKERS]] for each target")
+            raise ValueError(
+                "Use NAME=IMAGE[,sqlite|sqlite-native|postgres[,WORKERS]] for each target"
+            )
         image = fields[0]
         backend = fields[1] if len(fields) >= 2 else "postgres" if name == "go-pg" else "sqlite"
         workers = fields[2] if len(fields) == 3 else "2" if name == "python-2w" else "1"
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]*", image):
             raise ValueError(f"Invalid image reference for {name}")
-        if backend not in {"sqlite", "postgres"} or not re.fullmatch(r"[1-9][0-9]?", workers):
+        if backend not in {"sqlite", "sqlite-native", "postgres"} or not re.fullmatch(
+            r"[1-9][0-9]?", workers
+        ):
             raise ValueError(f"Invalid backend or worker count for {name}")
-        if backend == "postgres" and workers != "1":
-            raise ValueError(f"{name}: the PostgreSQL adapter uses the image's native command")
+        if backend in {"postgres", "sqlite-native"} and workers != "1":
+            raise ValueError(f"{name}: the {backend} adapter uses the image's native command")
         result.append(Target(name, image, backend, int(workers)))
     if not result or len({target.name for target in result}) != len(result):
         raise ValueError("Specify at least one target and use unique target names")
@@ -366,7 +370,7 @@ def start_postgres(stack, network, prefix, password, image):
     return name
 
 
-def db_microbenchmark(api, pg):
+def db_microbenchmark(api, pg, backend="sqlite"):
     if pg:
         run = command(
             [
@@ -387,6 +391,11 @@ def db_microbenchmark(api, pg):
         )
         samples = [float(v) for v in re.findall(r"bench_ms:([\d.]+)", run.stderr)]
         engine = "postgresql"
+    elif backend == "sqlite-native":
+        result = json.loads(docker("exec", api, "wildstring-rs", "bench-db"))
+        if result["journal_mode"] != "wal":
+            raise RuntimeError("SQLite benchmark requires WAL")
+        samples, engine = result["samples_ms"], "sqlite-wal"
     else:
         result = json.loads(docker("exec", api, "python", "-c", SQLITE_BENCH))
         if result["journal_mode"] != "wal":
@@ -510,7 +519,7 @@ def benchmark(args, target, source, expected, sizes, report):
         options = [value for key, val in env.items() for value in ("-e", f"{key}={val}")]
         runtime = (
             []
-            if pg
+            if target.backend in {"postgres", "sqlite-native"}
             else [
                 "uvicorn",
                 "wildstring.main:create_app",
@@ -573,7 +582,7 @@ def benchmark(args, target, source, expected, sizes, report):
         duration = import_fixture(url, password, args.timeout)
         report["import"] = {"seconds": duration, "tracks_per_second": expected["tracks"] / duration}
         report["loaded"] = cgroup(names)
-        report["database"] = db_microbenchmark(api, pg)
+        report["database"] = db_microbenchmark(api, pg, target.backend)
         before = cgroup(names)
         code = run_k6(stack, args, prefix, target, network, url, password, expected, capture=report)
         after = cgroup(names)

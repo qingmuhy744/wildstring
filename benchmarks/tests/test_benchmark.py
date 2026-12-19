@@ -47,9 +47,11 @@ def test_encoded_fixture_and_cache_are_deterministic(tmp_path):
 
 
 def test_targets_and_default_adapters():
-    result = run.targets("python-1w=wildstring:dev python-2w=wildstring:py-opt go-pg=example/go:1")
-    assert [entry.backend for entry in result] == ["sqlite", "sqlite", "postgres"]
-    assert [entry.workers for entry in result] == [1, 2, 1]
+    result = run.targets(
+        "python-1w=wildstring:dev python-2w=wildstring:py-opt go-pg=example/go:1 rust=example/rs:1,sqlite-native"
+    )
+    assert [entry.backend for entry in result] == ["sqlite", "sqlite", "postgres", "sqlite-native"]
+    assert [entry.workers for entry in result] == [1, 2, 1, 1]
     assert run.targets("other=demo,sqlite,3")[0].workers == 3
 
 
@@ -63,6 +65,7 @@ def test_targets_and_default_adapters():
         "x=image,redis,1",
         "x=image,sqlite,0",
         "x=image,postgres,2",
+        "x=image,sqlite-native,2",
         "x=image,sqlite,1,extra",
     ],
 )

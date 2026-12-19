@@ -395,3 +395,11 @@ test-research: ## Verify model protocols, live-search contracts, summaries and u
 .PHONY: test-mcp-setup
 test-mcp-setup: ## Check external-client MCP templates without credentials or external services
 	node --experimental-strip-types --test frontend/web/tests/mcp-setup.node.mjs
+
+.PHONY: rust-check rust-test
+rust-check: ## Check formatting and Clippy lints for the pure-Rust backend
+	cargo fmt --manifest-path backend-rs/Cargo.toml --check
+	cargo check --manifest-path backend-rs/Cargo.toml --workspace --all-targets
+
+rust-test: ## Run all pure-Rust backend unit and integration tests
+	cargo test --manifest-path backend-rs/Cargo.toml --workspace
