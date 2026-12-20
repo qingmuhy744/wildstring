@@ -355,6 +355,10 @@ internal class PdfPageView(
         }
     }
 
+    fun prepareDetach() {
+        jet.hideFront()
+    }
+
     override fun onDetachedFromWindow() {
         removeCallbacks(refine)
         removeCallbacks(hold)

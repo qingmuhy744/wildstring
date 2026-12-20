@@ -8,7 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -218,6 +221,7 @@ fun PodcastChannelPage(
                                         loading = detailLoading,
                                         loadError = browser.detailErrors[selectedPodcast.id].takeIf { browser.owner == owner },
                                         onBack = vm::back,
+                                        showBack = !split,
                                         onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
                                         onPlayEpisode = { ep ->
                                             if (ep.id == currentEpisode) vm.toggle() else vm.playPodcastEpisode(ep, selectedPodcast)
@@ -480,229 +484,320 @@ private fun PodcastUnifiedQueueSheet(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-                .testTag("podcast-unified-queue-dialog")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 840.dp)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        val darkBars = LocalDarkAppearance.current
+        LaunchedEffect(view, darkBars) {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
+                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
+                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkBars
+                    isAppearanceLightNavigationBars = !darkBars
+                }
+            }
+        }
+        val headerRow: @Composable (Boolean) -> Unit = { widePad ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(
+                    horizontal = if (widePad) 12.dp else 0.dp,
+                    vertical = if (widePad) 10.dp else 0.dp,
+                ),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pod_scr_close))
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pod_scr_close))
+                }
+                Text(
+                    text = stringResource(R.string.podcast_queue_unified_title),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = if (widePad) FontFamily.Serif else FontFamily.Default,
+                    ),
+                    fontWeight = if (widePad) FontWeight.Medium else FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if ((widePad || sheetTab == "episodes") && pendingRows.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = onPlayAll,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-play-all-pending"),
+                    ) {
+                        Text("▶ " + stringResource(R.string.podcast_play_all), fontSize = 13.sp, maxLines = 1, softWrap = false)
                     }
-                    Text(
-                        text = stringResource(R.string.podcast_queue_unified_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (sheetTab == "episodes" && pendingRows.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = onPlayAll,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-play-all-pending")
+                }
+            }
+        }
+        val episodesPane: @Composable (Modifier, Boolean) -> Unit = { paneModifier, showRulesShortcut ->
+            PodcastQueueRows(
+                rows = pendingRows,
+                currentEpisodeId = playingEpisodeId,
+                playing = playing,
+                buffering = buffering,
+                onPlay = { row ->
+                    vm.playPodcastPendingQueue(row.episodeId)
+                    onDismiss()
+                },
+                onRemove = { vm.removePodcastQueueEpisode(it.episodeId) },
+                onRestore = vm::restorePodcastQueueRow,
+                onReorder = vm::reorderPodcastPending,
+                modifier = paneModifier,
+                horizontalContentPadding = 0.dp,
+                empty = {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("▶ " + stringResource(R.string.podcast_play_all), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                            Text(
+                                text = stringResource(R.string.podcast_unified_queue_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
+                                if (showRulesShortcut && followedShows.isNotEmpty()) {
+                                    TextButton(onClick = { sheetTab = "rules" }) { Text(stringResource(R.string.pod_scr_configure_rules)) }
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        val rulesPane: @Composable (Modifier) -> Unit = { paneModifier ->
+            LazyColumn(
+                modifier = paneModifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (sortedShows.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.pod_scr_no_followed_shows),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = onBrowse) {
+                                    Text(stringResource(R.string.podcast_browse_shows))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(sortedShows, key = { it.id }) { show ->
+                        val pref = cloud.preferences?.let { effectiveShowPreference(it, show.id) }
+                        val currentAction = normalizeDeliveryAction(pref?.action ?: "queue_last")
+                        var menuOpen by remember(show.id) { mutableStateOf(false) }
+                        val actionLabelRes = when (currentAction) {
+                            "queue_next" -> R.string.podcast_action_queue_next_short
+                            "ignore" -> R.string.podcast_action_ignore_short
+                            else -> R.string.podcast_action_queue_last_short
+                        }
+                        val isActiveRule = currentAction != "ignore"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PodcastArtworkImage(vm, show, Modifier.fillMaxSize())
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = show.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (show.author.isNotBlank()) {
+                                        Text(
+                                            text = show.author,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Box {
+                                    if (isActiveRule) {
+                                        FilledTonalButton(
+                                            onClick = { menuOpen = true },
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
+                                            modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
+                                        ) {
+                                            Text(stringResource(actionLabelRes), fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { menuOpen = true },
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
+                                            modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
+                                        ) {
+                                            Text(stringResource(actionLabelRes), fontSize = 13.sp, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        listOf(
+                                            "queue_last" to R.string.podcast_action_queue_last,
+                                            "queue_next" to R.string.podcast_action_queue_next,
+                                            "ignore" to R.string.podcast_action_ignore,
+                                        ).forEach { (action, labelRes) ->
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(labelRes)) },
+                                                leadingIcon = if (currentAction == action) {
+                                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                } else null,
+                                                onClick = {
+                                                    menuOpen = false
+                                                    onUpdateShowDelivery(show.id, action)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-
-                val tabs = listOf(
-                    Triple("episodes", "${stringResource(R.string.podcast_pending_episodes_title)} (${pendingRows.size})", "podcast-queue-tab-episodes"),
-                    Triple("rules", "${stringResource(R.string.podcast_rules_tab)} (${followedShows.size})", "podcast-queue-tab-rules"),
-                )
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    tabs.forEachIndexed { index, (key, label, tag) ->
-                        SegmentedButton(
-                            selected = sheetTab == key,
-                            onClick = { sheetTab = key },
-                            shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
-                            label = { Text(label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag(tag),
-                        )
-                    }
-                }
-
-                cloud.syncError?.let {
-                    PodcastStatusCard(it, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
-                }
-
-                if (cloud.queueFull) PodcastQueueFullNote()
-                if (sheetTab == "episodes") {
-                    PodcastQueueRows(
-                        rows = pendingRows,
-                        currentEpisodeId = playingEpisodeId,
-                        playing = playing,
-                        buffering = buffering,
-                        onPlay = { row ->
-                            vm.playPodcastPendingQueue(row.episodeId)
-                            onDismiss()
-                        },
-                        onRemove = { vm.removePodcastQueueEpisode(it.episodeId) },
-                        onRestore = vm::restorePodcastQueueRow,
-                        onReorder = vm::reorderPodcastPending,
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalContentPadding = 0.dp,
-                        empty = {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val widePad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 840.dp
+            if (widePad) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .safeDrawingPadding()
+                            .padding(24.dp)
+                            .widthIn(max = 1000.dp)
+                            .heightIn(max = 760.dp)
+                            .fillMaxSize()
+                            .pointerInput(Unit) { detectTapGestures {} }
+                            .testTag("podcast-unified-queue-dialog"),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    ) {
+                        Column(Modifier.fillMaxSize()) {
+                            headerRow(true)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            cloud.syncError?.let {
+                                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    PodcastStatusCard(it, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
+                                }
+                            }
+                            if (cloud.queueFull) {
+                                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    PodcastQueueFullNote()
+                                }
+                            }
+                            Row(Modifier.weight(1f).fillMaxWidth()) {
                                 Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    Modifier.weight(0.56f).fillMaxHeight().padding(16.dp).testTag("podcast-queue-episodes-pane"),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.podcast_unified_queue_empty),
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        "${stringResource(R.string.podcast_pending_episodes_title)} (${pendingRows.size})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TextButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
-                                        if (followedShows.isNotEmpty()) {
-                                            TextButton(onClick = { sheetTab = "rules" }) { Text(stringResource(R.string.pod_scr_configure_rules)) }
-                                        }
-                                    }
+                                    episodesPane(Modifier.fillMaxWidth().weight(1f), false)
+                                }
+                                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                Column(
+                                    Modifier.weight(0.44f).fillMaxHeight().padding(16.dp).testTag("podcast-queue-rules-pane"),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        "${stringResource(R.string.podcast_rules_tab)} (${followedShows.size})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    rulesPane(Modifier.fillMaxWidth().weight(1f))
                                 }
                             }
-                        },
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (sortedShows.isEmpty()) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.pod_scr_no_followed_shows),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        TextButton(onClick = onBrowse) {
-                                            Text(stringResource(R.string.podcast_browse_shows))
-                                        }
-                                    }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("podcast-unified-queue-dialog"),
+                ) {
+                    Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            headerRow(false)
+                            val tabs = listOf(
+                                Triple("episodes", "${stringResource(R.string.podcast_pending_episodes_title)} (${pendingRows.size})", "podcast-queue-tab-episodes"),
+                                Triple("rules", "${stringResource(R.string.podcast_rules_tab)} (${followedShows.size})", "podcast-queue-tab-rules"),
+                            )
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                tabs.forEachIndexed { index, (key, label, tag) ->
+                                    SegmentedButton(
+                                        selected = sheetTab == key,
+                                        onClick = { sheetTab = key },
+                                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                                        label = { Text(label, maxLines = 1, softWrap = false) },
+                                        modifier = Modifier.testTag(tag),
+                                    )
                                 }
                             }
-                        } else {
-                            items(sortedShows, key = { it.id }) { show ->
-                                val pref = cloud.preferences?.let { effectiveShowPreference(it, show.id) }
-                                val currentAction = normalizeDeliveryAction(pref?.action ?: "queue_last")
-                                var menuOpen by remember(show.id) { mutableStateOf(false) }
-                                val actionLabelRes = when (currentAction) {
-                                    "queue_next" -> R.string.podcast_action_queue_next_short
-                                    "ignore" -> R.string.podcast_action_ignore_short
-                                    else -> R.string.podcast_action_queue_last_short
-                                }
-                                val isActiveRule = currentAction != "ignore"
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            PodcastArtworkImage(vm, show, Modifier.fillMaxSize())
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = show.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (show.author.isNotBlank()) {
-                                                Text(
-                                                    text = show.author,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Box {
-                                            if (isActiveRule) {
-                                                FilledTonalButton(
-                                                    onClick = { menuOpen = true },
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
-                                                    modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
-                                                ) {
-                                                    Text(stringResource(actionLabelRes), fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
-                                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                }
-                                            } else {
-                                                OutlinedButton(
-                                                    onClick = { menuOpen = true },
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
-                                                    modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
-                                                ) {
-                                                    Text(stringResource(actionLabelRes), fontSize = 13.sp, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                            }
-                                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                                listOf(
-                                                    "queue_last" to R.string.podcast_action_queue_last,
-                                                    "queue_next" to R.string.podcast_action_queue_next,
-                                                    "ignore" to R.string.podcast_action_ignore,
-                                                ).forEach { (action, labelRes) ->
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(labelRes)) },
-                                                        leadingIcon = if (currentAction == action) {
-                                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                                        } else null,
-                                                        onClick = {
-                                                            menuOpen = false
-                                                            onUpdateShowDelivery(show.id, action)
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            cloud.syncError?.let {
+                                PodcastStatusCard(it, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
+                            }
+                            if (cloud.queueFull) PodcastQueueFullNote()
+                            if (sheetTab == "episodes") {
+                                episodesPane(Modifier.fillMaxWidth().weight(1f), true)
+                            } else {
+                                rulesPane(Modifier.fillMaxWidth().weight(1f))
                             }
                         }
                     }
@@ -1061,6 +1156,7 @@ private fun PodcastDetailView(
     loading: Boolean,
     loadError: String?,
     onBack: () -> Unit,
+    showBack: Boolean = true,
     onRefresh: () -> Unit,
     onPlayEpisode: (PodcastEpisode) -> Unit,
     onRestartEpisode: (PodcastEpisode) -> Unit,
@@ -1121,17 +1217,21 @@ private fun PodcastDetailView(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.pod_scr_back))
+            if (showBack) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.pod_scr_back))
+                }
+                Text(
+                    text = podcast.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
-            Text(
-                text = podcast.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
             Box {
                 IconButton(
                     onClick = { headerActionsExpanded = true },
@@ -1190,11 +1290,12 @@ private fun PodcastDetailView(
                             ) {
                                 Text(
                                     text = podcast.title,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp),
                                     fontWeight = FontWeight.SemiBold,
                                     fontFamily = FontFamily.Serif,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
                                 )
                                 Text(
                                     text = podcast.author.ifBlank { stringResource(R.string.pod_scr_unknown_creator) },

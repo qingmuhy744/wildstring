@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
     notifications: (() -> Unit)? = null,
     assistant: (() -> Unit)? = null,
     openSearch: (() -> Unit)? = null,
+    showSettings: Boolean = true,
 ) {
     val title: @Composable () -> Unit = {
         val albumDetail = state.collection == "albums" || state.albumFilter != null
@@ -57,7 +58,7 @@ import androidx.compose.ui.unit.dp
         notifications?.let { open -> IconButton(open, Modifier.testTag("open-notifications")) {
             BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) { Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications)) }
         } }
-        IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
+        if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
     }
     val barColors = TopAppBarDefaults.topAppBarColors(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -69,21 +70,35 @@ import androidx.compose.ui.unit.dp
     else MediumTopAppBar(title, actions = actions, colors = barColors, windowInsets = WindowInsets(0, 0, 0, 0))
 }
 
-@Composable internal fun LibraryTabs(kind: String, change: (String) -> Unit) {
+@Composable internal fun LibraryTabs(kind: String, change: (String) -> Unit, openSearch: (() -> Unit)? = null) {
     val tabs = listOf("albums" to stringResource(R.string.albums), "tracks" to stringResource(R.string.tracks), "artists" to stringResource(R.string.artists))
     val feedback = LocalTactileFeedback.current
-    CompositionLocalProvider(LocalRippleConfiguration provides null) {
-        PrimaryTabRow(tabs.indexOfFirst { it.first == kind }.coerceAtLeast(0)) {
-            tabs.forEach { (id, label) ->
-                Tab(
-                    selected = kind == id,
-                    onClick = {
-                        if (kind != id) feedback(TactileKind.Tap)
-                        change(id)
-                    },
-                    text = { Text(label) },
-                    modifier = Modifier.testTag("catalog-$id"),
-                )
+    val tabRow: @Composable (Modifier) -> Unit = { modifier ->
+        CompositionLocalProvider(LocalRippleConfiguration provides null) {
+            PrimaryTabRow(tabs.indexOfFirst { it.first == kind }.coerceAtLeast(0), modifier = modifier) {
+                tabs.forEach { (id, label) ->
+                    Tab(
+                        selected = kind == id,
+                        onClick = {
+                            if (kind != id) feedback(TactileKind.Tap)
+                            change(id)
+                        },
+                        text = { Text(label) },
+                        modifier = Modifier.testTag("catalog-$id"),
+                    )
+                }
+            }
+        }
+    }
+    if (openSearch == null) {
+        tabRow(Modifier.fillMaxWidth())
+    } else {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                tabRow(Modifier.weight(1f))
+                IconButton(openSearch, Modifier.padding(end = 8.dp).testTag("music-open-search")) {
+                    Icon(Icons.Default.Search, stringResource(R.string.search_music))
+                }
             }
         }
     }

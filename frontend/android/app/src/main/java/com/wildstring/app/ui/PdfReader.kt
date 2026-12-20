@@ -128,6 +128,11 @@ internal fun PdfReader(
     var fullscreen by remember { mutableStateOf(false) }
     var gestures by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    fun requestClose() {
+        closing = true
+        if (ink == null) close() else ink.flush(close)
+    }
     var searchQuery by remember { mutableStateOf("") }
     var searchReturnPage by remember { mutableStateOf<Int?>(null) }
     var highlightPage by remember { mutableIntStateOf(-1) }
@@ -180,8 +185,8 @@ internal fun PdfReader(
                 fullscreen = false
                 chromeVisible = true
             }
-            ink == null -> close()
-            else -> ink.flush(close)
+            ink == null -> requestClose()
+            else -> requestClose()
         }
     }
     LaunchedEffect(attempt) {
@@ -227,6 +232,7 @@ internal fun PdfReader(
                                 previousScreen = { if (page > 0) move(page - 1, true) },
                                 discard = { drafts.discard(book.id, document.sha256, page) },
                                 chromeTopInset = if (chromeVisible) 52.dp else 0.dp,
+                                closing = closing,
                             ) { delta ->
                                 if (delta == 0) chromeVisible = !chromeVisible
                                 else if (page + delta in 0 until count) move(page + delta)
@@ -247,7 +253,7 @@ internal fun PdfReader(
                                 Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton({ if (ink == null) close() else ink.flush(close) }) {
+                                IconButton(::requestClose) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                                 }
                                 Text(
@@ -689,7 +695,7 @@ private fun ColumnScope.PdfPage(
     scale: Float, fit: (Float) -> Unit, fullscreen: Boolean, pages: PdfPages, direction: Int,
     magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
     enterAtBottom: Boolean, highlights: List<List<Float>>, previousScreen: () -> Unit,
-    discard: suspend () -> Unit, chromeTopInset: Dp = 0.dp, navigate: (Int) -> Unit,
+    discard: suspend () -> Unit, chromeTopInset: Dp = 0.dp, closing: Boolean = false, navigate: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var image by remember { mutableStateOf(pages.cached(page)) }
@@ -792,6 +798,7 @@ private fun ColumnScope.PdfPage(
                     }
                 },
                 update = { view ->
+                    if (closing) view.prepareDetach()
                     view.lens(lens)
                     view.highlights(highlights)
                     view.animate = animate

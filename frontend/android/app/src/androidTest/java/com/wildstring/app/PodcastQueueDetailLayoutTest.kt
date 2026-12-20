@@ -271,4 +271,54 @@ class PodcastQueueDetailLayoutTest {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }
         } }
     }
+
+    @Test fun unifiedQueueDialogSplitsIntoTwoPanesOnWidePadAndCentersOnPhone() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            compose.runOnIdle { vm.settings.appearance("light"); vm.settings.orientation("auto") }
+            window(1100, 900)
+            val address = fixture.server.url("/").toString()
+            val login = compose.runOnIdle { vm.connect(address, "qa", "synthetic-password", true) }
+            compose.waitUntil(60_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+            compose.onNodeWithTag("nav-podcast").performClick()
+            compose.waitUntil(30_000) { compose.onAllNodesWithTag("podcast-show-show-0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("podcast-show-show-0").performClick()
+            compose.waitUntil(30_000) { vm.podcastBrowser.state.value.details["show-0"]?.episodes?.size == 3 }
+            compose.onAllNodesWithText(uiString(R.string.podcast_queue_add)).onFirst().performClick()
+            compose.waitUntil(30_000) { vm.podcastCloud.value.queue.size == 1 }
+
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-queue-banner").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("podcast-queue-banner").performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(width * 0.35f, centerY))
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-unified-queue-dialog").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-queue-episodes-pane").fetchSemanticsNodes().isNotEmpty() }
+
+            val dialogNode = compose.onNodeWithTag("podcast-unified-queue-dialog").assertIsDisplayed().fetchSemanticsNode()
+            val episodesBounds = compose.onNodeWithTag("podcast-queue-episodes-pane").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val rulesBounds = compose.onNodeWithTag("podcast-queue-rules-pane").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val dialogLeft = dialogNode.positionOnScreen.x
+            val dialogRight = dialogLeft + dialogNode.boundsInRoot.width
+            val screenRight = compose.runOnIdle { activity().window.decorView.width.toFloat() }
+            assertTrue("wide Pad queue workbench must be centered inside window: left=$dialogLeft right=$dialogRight screen=$screenRight",
+                dialogLeft > 0f && dialogRight < screenRight)
+            assertTrue("episodes and rules panes must sit side by side: episodes=$episodesBounds rules=$rulesBounds",
+                episodesBounds.right <= rulesBounds.left + 1f)
+
+            appearance(vm, "light")
+            capture("podcast-queue-workbench-1100-light")
+            appearance(vm, "dark")
+            capture("podcast-queue-workbench-1100-dark")
+            appearance(vm, "light")
+
+            window(390, 844)
+            compose.onNodeWithTag("podcast-queue-tab-episodes").assertIsDisplayed()
+            compose.onNodeWithTag("podcast-queue-tab-rules").assertIsDisplayed()
+            compose.onNodeWithTag("podcast-queue-rules-pane").assertDoesNotExist()
+            capture("podcast-queue-390-light")
+        } finally {
+            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }
+        } }
+    }
 }

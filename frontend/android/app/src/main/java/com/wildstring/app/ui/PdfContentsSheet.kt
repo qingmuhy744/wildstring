@@ -1,10 +1,14 @@
 package com.wildstring.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import android.graphics.Bitmap
@@ -13,7 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -121,25 +125,52 @@ internal fun PdfContents(
                 LaunchedEffect(query) {
                     scroll.scrollToItem(if (query.isBlank()) all.indexOfFirst { it.index == current }.coerceAtLeast(0) else 0)
                 }
-                LazyColumn(Modifier.weight(1f, fill = all.size > 6), state = scroll) {
+                LazyColumn(
+                    Modifier.weight(1f, fill = all.size > 6),
+                    state = scroll,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     if (filtered.isEmpty()) item { Text(stringResource(R.string.books_no_matching_chapters)) }
-                    items(filtered) { chapter ->
+                    itemsIndexed(filtered) { index, chapter ->
                         val active = chapter.index == current && !shared
-                        Surface(shape = MaterialTheme.shapes.small,
-                            color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .semantics { selected = active }
-                                .clickable { close?.invoke(); select(chapter.index) }
-                                .padding(start = (12 + (chapter.level ?: 0).coerceAtMost(4) * 12).dp,
-                                    end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        val nextActive = index < filtered.lastIndex &&
+                            filtered[index + 1].index == current && !shared
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                    .semantics { selected = active }
+                                    .clickable { close?.invoke(); select(chapter.index) }
+                                    .padding(
+                                        start = (12 + (chapter.level ?: 0).coerceAtMost(4) * 12).dp,
+                                        end = 12.dp, top = 10.dp, bottom = 10.dp,
+                                    ),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(chapter.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(stringResource(R.string.pdf_page_number_label, chapter.index + 1),
-                                    color = if (chapter.index == current) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (chapter.index == current) FontWeight.Bold else FontWeight.Normal,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    chapter.title,
+                                    Modifier.weight(1f),
+                                    color = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    stringResource(R.string.pdf_page_number_label, chapter.index + 1),
+                                    color = if (chapter.index == current) MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (chapter.index == current) FontWeight.SemiBold else FontWeight.Normal,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            if (index < filtered.lastIndex && !active && !nextActive) {
+                                HorizontalDivider(
+                                    Modifier.padding(horizontal = 12.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                )
                             }
                         }
                     }

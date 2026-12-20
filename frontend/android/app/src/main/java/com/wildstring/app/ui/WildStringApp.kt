@@ -233,7 +233,12 @@ fun WildStringApp(model: MusicViewModel) {
     val dark = when (preferences.appearance) { "light" -> false; "dark" -> true; else -> systemDark }
     val window = LocalActivity.current?.window
     val view = androidx.compose.ui.platform.LocalView.current
+    var appliedWindowBgDark by remember { mutableStateOf<Boolean?>(null) }
     SideEffect {
+        if (appliedWindowBgDark != dark) {
+            appliedWindowBgDark = dark
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (dark) 0xFF181614.toInt() else 0xFFF6F3ED.toInt()))
+        }
         if (!(state.tab == "books" && state.readingBook)) {
             window?.let { WindowCompat.getInsetsController(it, view).apply {
                 isAppearanceLightStatusBars = !dark
@@ -890,9 +895,25 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 ) { padding ->
                     Row(Modifier.fillMaxSize().padding(padding)) {
                         if (rail && !readingBook) NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
-                            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(vertical = 24.dp).size(36.dp), tint = Color.Unspecified)
+                            Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(top = 20.dp, bottom = 16.dp).size(36.dp), tint = Color.Unspecified)
                                 RailItems(state, ::selectTab)
+                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.weight(1f))
+                                Column(
+                                    Modifier.padding(bottom = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    IconButton({ feature = "notifications" }, Modifier.testTag("open-notifications")) {
+                                        BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) {
+                                            Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications))
+                                        }
+                                    }
+                                    IconButton({ settings = true }, Modifier.testTag("rail-settings")) {
+                                        Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
+                                    }
+                                }
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -947,22 +968,24 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                             } else if (state.tab != "assistant" &&
                                 !readingBook &&
-                                (state.tab != "podcast" || state.podcastId == null || rail)
+                                (!rail || state.canGoBack) &&
+                                (state.tab != "podcast" || state.podcastId == null)
                             ) {
                                 CatalogTopBar(
-                                    state = if (rail && state.kind == "podcast") state.copy(canGoBack = false) else state,
+                                    state = state,
                                     back = vm::back,
                                     settings = { settings = true },
                                     compact = true,
                                     unread = unread,
-                                    notifications = { feature = "notifications" },
-                                    openSearch = if (state.tab == "library" && state.collection == null) ({
+                                    notifications = if (rail) null else ({ feature = "notifications" }),
+                                    openSearch = if (!rail && state.tab == "library" && state.collection == null) ({
                                         focusSearch = true
                                         selectTab("search")
                                         val restored = vm.state.value
                                         if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
                                     }) else null,
                                     assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
+                                    showSettings = !rail,
                                 )
                             }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -984,14 +1007,26 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                             } else if (state.kind == "assistant" && hasAI) {
                                 savedPages.SaveableStateProvider("assistant") {
-                                MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
+                                MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread,
+                                    onNotifications = if (rail) null else ({ feature = "notifications" }),
+                                    onSettings = if (rail) null else ({ settings = true }),
+                                    onBack = if (!rail) ::exitAssistant else null) {
                                     playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                 }
                                 }
                             } else {
                             Column(Modifier.fillMaxSize()) {
                                 MusicLibraryChoice(vm)
-                                if (state.tab == "library" && state.collection == null) LibraryTabs(state.kind, vm::kind)
+                                if (state.tab == "library" && state.collection == null) LibraryTabs(
+                                    state.kind,
+                                    vm::kind,
+                                    openSearch = if (rail) ({
+                                        focusSearch = true
+                                        selectTab("search")
+                                        val restored = vm.state.value
+                                        if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
+                                    }) else null,
+                                )
                                 // Keep the editor outside query-keyed pages and discover/result branches.
                                 if (state.tab == "search" && state.collection == null && state.kind != "recent") {
                                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1505,12 +1540,12 @@ private fun SongAction(label: String, icon: ImageVector, navigate: Boolean = fal
 
 
 @Composable
-private fun MobileAssistantPage(vm: MusicViewModel, topic: AssistantTopic?, consumed: () -> Unit, unread: Int, onNotifications: () -> Unit, onSettings: () -> Unit, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
+private fun MobileAssistantPage(vm: MusicViewModel, topic: AssistantTopic?, consumed: () -> Unit, unread: Int, onNotifications: (() -> Unit)?, onSettings: (() -> Unit)?, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<String?>(null) }
     AgentChat(vm, onNotifications, onSettings, unread,
         onPlayer = onPlayer.takeIf { state.current != null && !state.playing && !state.buffering },
-        onBack = onBack, incoming = topic, consumed = consumed) { draft = it }
+        onBack = onBack, incoming = topic, consumed = consumed, standalone = true) { draft = it }
     draft?.let { FeatureDialog(vm, "drafts", initialBatchId = it) { draft = null } }
 }
 
@@ -1575,10 +1610,13 @@ private fun BoxScope.PlayerQueueOverlay(
     )
     val popupExiting by remember(animatedQueuePopupProgress) { computedStateOf { animatedQueuePopupProgress.value > 0.001f } }
     if (floatingQueue && (queue || motionAllowed && popupExiting)) {
+        val darkAppearance = LocalDarkAppearance.current
+        val scrimColor = if (darkAppearance) Color.Black else Color(0xFF181614)
+        val scrimAlpha = if (darkAppearance) 0.30f else 0.08f
         val popupSlidePx = with(LocalDensity.current) { 20.dp.toPx() }
         Box(
             Modifier.fillMaxSize()
-                .drawBehind { drawRect(Color.Black, alpha = 0.2f * if (motionAllowed) animatedQueuePopupProgress.value else 1f) }
+                .drawBehind { drawRect(scrimColor, alpha = scrimAlpha * if (motionAllowed) animatedQueuePopupProgress.value else 1f) }
                 .then(
                     if (queue) Modifier.pointerInput(Unit) { detectTapGestures { dismiss() } }
                     else Modifier
@@ -1586,28 +1624,34 @@ private fun BoxScope.PlayerQueueOverlay(
                 .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)),
         ) {
             Surface(
-                Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp)
-                    .width(360.dp).heightIn(max = 520.dp)
+                Modifier.align(Alignment.CenterEnd)
+                    .padding(top = 16.dp, bottom = 16.dp, end = 24.dp)
+                    .width(400.dp)
+                    .fillMaxHeight()
                     .graphicsLayer {
                         val queuePopupProgress = if (motionAllowed) animatedQueuePopupProgress.value else 1f
                         alpha = queuePopupProgress
                         translationY = (1f - queuePopupProgress) * popupSlidePx
-                        val scale = 0.96f + 0.04f * queuePopupProgress
+                        val scale = 0.97f + 0.03f * queuePopupProgress
                         scaleX = scale
                         scaleY = scale
-                        transformOrigin = TransformOrigin(1f, 1f)
+                        transformOrigin = TransformOrigin(1f, 0.5f)
                     }
                     .testTag("player-queue-popup")
                     .then(
                         if (queue) Modifier.pointerInput(Unit) { detectTapGestures {} }
                         else Modifier
                     ),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 14.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             ) {
                 Box(if (!queue) Modifier.clearAndSetSemantics {} else Modifier) {
-                    QueuePanel(vm, playerState, Modifier.fillMaxWidth(), onClose = dismiss)
+                    QueuePanel(
+                        vm, playerState, Modifier.fillMaxSize(), onClose = dismiss,
+                        flatRows = true, panelColor = MaterialTheme.colorScheme.surface,
+                    )
                 }
             }
         }
@@ -1690,6 +1734,8 @@ private fun BoxScope.PlayerQueueOverlay(
                         onClose = dismiss,
                         // Rows scroll to the sheet edge; only the end of the list clears the gesture bar.
                         bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                        flatRows = true,
+                        panelColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     )
                 }
             }
@@ -2149,8 +2195,16 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp),
                     )
                 }
+                val rightLyricsMotion = preferences.interfaceAnimations && playbackMotionAllowed()
+                val rightLyricsAlpha by animateFloatAsState(
+                    targetValue = if (queue) 0f else 1f,
+                    animationSpec = if (rightLyricsMotion) tween(180, easing = FastOutSlowInEasing) else snap(),
+                    label = "player-split-lyrics-alpha",
+                )
                 Column(
-                    Modifier.weight(1.25f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp),
+                    Modifier.weight(1.25f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp)
+                        .graphicsLayer { alpha = if (rightLyricsMotion) rightLyricsAlpha else if (queue) 0f else 1f }
+                        .then(if (queue) Modifier.clearAndSetSemantics {} else Modifier),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     LyricsPanel(vm, state, Modifier.weight(1f).fillMaxWidth(), onArtwork = showArtwork)

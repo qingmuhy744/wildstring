@@ -227,8 +227,13 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
         strokeHasTilt = false
     }
 
-    fun dispose() {
+    fun hideFront() {
         cancel()
+        front.visibility = android.view.View.GONE
+    }
+
+    fun dispose() {
+        hideFront()
         host.removeView(front)
     }
 
