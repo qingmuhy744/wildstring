@@ -2,7 +2,54 @@ import { type FormEvent, useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { type Book, useCheckpoint } from './book-session';
+import { readPreference, writePreference } from './user-preferences';
 import './pdf-reader.css';
+
+const PDF_ZOOM_KEY = 'reader-pdf-zoom';
+const PDF_ZOOM_MIN = 0.5;
+const PDF_ZOOM_MAX = 3;
+const PDF_ZOOM_MAX_ENTRIES = 100;
+
+function normalizePdfZoom(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  const clamped = Math.min(PDF_ZOOM_MAX, Math.max(PDF_ZOOM_MIN, value));
+  const rounded = Math.round(clamped * 100) / 100;
+  return Math.abs(rounded - 1) < 0.005 ? 1 : rounded;
+}
+
+function loadPdfZoomMap(): Record<string, number> {
+  const raw = readPreference(PDF_ZOOM_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, number> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      const normalized = normalizePdfZoom(value);
+      if (normalized !== 1) result[id] = normalized;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function readBookPdfZoom(bookId: string): number {
+  return loadPdfZoomMap()[bookId] ?? 1;
+}
+
+function saveBookPdfZoom(bookId: string, zoom: number) {
+  const entries = loadPdfZoomMap();
+  delete entries[bookId];
+  const normalized = normalizePdfZoom(zoom);
+  if (normalized !== 1) entries[bookId] = normalized;
+  const keys = Object.keys(entries);
+  while (keys.length > PDF_ZOOM_MAX_ENTRIES) {
+    const oldest = keys.shift();
+    if (oldest !== undefined) delete entries[oldest];
+  }
+  writePreference(PDF_ZOOM_KEY, JSON.stringify(entries));
+}
 
 type Ink = {
   tool: 'pen' | 'marker';
@@ -202,7 +249,12 @@ export function PdfReader({
   const root = '/books/' + book.id;
   const [page, setPage] = useState(0);
   const [edition, setEdition] = useState<string>();
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoomState] = useState(() => readBookPdfZoom(book.id));
+  const setZoom = (next: number) => {
+    const normalized = normalizePdfZoom(next);
+    setZoomState(normalized);
+    saveBookPdfZoom(book.id, normalized);
+  };
   const [reload, setReload] = useState(0);
   const [failure, setFailure] = useState(false);
   const [size, setSize] = useState<{ width: number; height: number }>();
