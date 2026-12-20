@@ -188,3 +188,120 @@ def test_android_package_rejects_invalid_build_number_without_injection(monkeypa
     (output / "output-metadata.json").write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match="positive integer"):
         package_android.main()
+
+
+def test_android_package_supports_universal_and_abi_splits(monkeypatch, tmp_path):
+    monkeypatch.setattr(package_android, "__file__", str(tmp_path / "scripts/package_android.py"))
+    monkeypatch.setattr(sys, "argv", ["package_android.py", "--variant", "release"])
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "88")
+    output = tmp_path / "frontend/android/app/build/outputs/apk/release"
+    output.mkdir(parents=True)
+    mapping = tmp_path / "frontend/android/app/build/outputs/mapping/release/mapping.txt"
+    mapping.parent.mkdir(parents=True)
+    mapping.write_text("mapping")
+
+    abis = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    elements = [
+        {
+            "versionName": "0.9.2",
+            "versionCode": 88,
+            "outputFile": "app-universal-release.apk",
+            "filters": [],
+        }
+    ]
+    with ZipFile(output / "app-universal-release.apk", "w") as archive:
+        archive.writestr("AndroidManifest.xml", "manifest")
+        archive.writestr("classes.dex", "code")
+        for abi in abis:
+            archive.writestr(f"lib/{abi}/libink.so", abi)
+
+    for abi in abis:
+        fname = f"app-{abi}-release.apk"
+        elements.append(
+            {
+                "versionName": "0.9.2",
+                "versionCode": 88,
+                "outputFile": fname,
+                "filters": [{"filterType": "ABI", "value": abi}],
+            }
+        )
+        with ZipFile(output / fname, "w") as archive:
+            archive.writestr("AndroidManifest.xml", "manifest")
+            archive.writestr("classes.dex", "code")
+            archive.writestr(f"lib/{abi}/libink.so", abi)
+
+    (output / "output-metadata.json").write_text(
+        json.dumps(
+            {
+                "applicationId": "com.wildstring.app",
+                "variantName": "release",
+                "elements": elements,
+            }
+        )
+    )
+    package_android.main()
+    dest = tmp_path / "artifacts/android-release"
+    expected_apks = [
+        "wildstring-0.9.2-release.apk",
+        *(f"wildstring-0.9.2-{abi}-release.apk" for abi in sorted(abis)),
+    ]
+    for name in expected_apks:
+        assert (dest / name).is_file()
+    sums = (dest / "SHA256SUMS").read_text()
+    assert [line.split()[-1] for line in sums.splitlines()] == [
+        *expected_apks,
+        "wildstring-0.9.2-mapping.txt",
+    ]
+
+    # Cross-ABI native library leakage must be rejected.
+    with ZipFile(output / "app-arm64-v8a-release.apk", "a") as archive:
+        archive.writestr("lib/x86_64/libink.so", "wrong")
+    with pytest.raises(ValueError, match="unexpected native libs"):
+        package_android.main()
+
+    # Missing universal APK must be rejected.
+    (output / "output-metadata.json").write_text(
+        json.dumps(
+            {
+                "applicationId": "com.wildstring.app",
+                "variantName": "release",
+                "elements": elements[1:],
+            }
+        )
+    )
+    with ZipFile(output / "app-arm64-v8a-release.apk", "w") as archive:
+        archive.writestr("AndroidManifest.xml", "manifest")
+        archive.writestr("classes.dex", "code")
+        archive.writestr("lib/arm64-v8a/libink.so", "ok")
+    with pytest.raises(ValueError, match="Universal APK output is required"):
+        package_android.main()
+
+
+def test_release_checks_multiple_apks(monkeypatch, tmp_path):
+    monkeypatch.setattr(package_release, "ROOT", tmp_path)
+    tools = tmp_path / "sdk/build-tools/36.1.0"
+    tools.mkdir(parents=True)
+    (tools / "aapt2").touch()
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "sdk"))
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "150")
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend/pyproject.toml").write_text('[project]\nversion = "0.9.2"\n')
+    (tmp_path / "frontend/web").mkdir(parents=True)
+    (tmp_path / "frontend/web/package.json").write_text('{"version": "0.9.2"}')
+    android = tmp_path / package_release.ANDROID_CONFIG
+    android.parent.mkdir(parents=True)
+    android.write_text('versionName = "0.9.2"\nversionCode = buildNumber\n')
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["package_release.py", "--tag", "v0.9.2", "--check-only", "--apk", "u.apk", "arm64.apk"],
+    )
+    seen: list[str] = []
+
+    def badging(command, **kwargs):
+        seen.append(command[-1])
+        return "package: name='com.wildstring.app' versionCode='150' versionName='0.9.2'\n"
+
+    monkeypatch.setattr(package_release.subprocess, "check_output", badging)
+    package_release.main()
+    assert seen == ["u.apk", "arm64.apk"]

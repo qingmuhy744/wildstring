@@ -63,7 +63,8 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 
 发布产物：
 
-- `wildstring-X.Y.Z-release.apk`：固定签名、R8 优化、无内置测试曲库的 Android 安装包。
+- `wildstring-X.Y.Z-release.apk`：固定签名、R8 优化、启用 `.so` 压缩、无内置测试曲库的通用（universal）Android 安装包，推荐默认下载，并兼容旧版内置更新器。
+- `wildstring-X.Y.Z-{arm64-v8a,armeabi-v7a,x86_64,x86}-release.apk`：同签名、同构建号的按架构分包（体积更小，新版内置更新器会自动匹配当前设备架构，缺失时回退至通用包）。
 - `wildstring-X.Y.Z-mapping.txt`：对应正式包的 R8 混淆映射，用于还原崩溃堆栈。
 - `wildstring-web-vX.Y.Z.zip`：Web 静态文件、LICENSE 与使用说明；运行时需要后端。
 - 数据源插件 ZIP：按各插件独立版本打包。
