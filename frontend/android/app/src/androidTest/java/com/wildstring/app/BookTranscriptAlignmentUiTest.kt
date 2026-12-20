@@ -84,8 +84,12 @@ class BookTranscriptAlignmentUiTest {
                 }
             }
         }
+        val list = compose.onAllNodesWithTag("book-original-blocks")[0]
+        list.performScrollToNode(hasTestTag("book-original-block-1"))
         compose.onAllNodesWithTag("book-original-block-1")[0].assertIsSelected().performClick()
+        list.performScrollToNode(hasTestTag("book-original-block-3"))
         compose.onAllNodesWithTag("book-original-block-3")[0].assertIsNotSelected().performClick()
+        list.performScrollToNode(hasTestTag("book-original-block-2"))
         compose.onAllNodesWithTag("book-original-block-2")[0].assertHasNoClickAction()
         compose.onAllNodesWithTag("book-original-span")[0].assertIsDisplayed()
         compose.onAllNodesWithTag("book-original-next-chapter")[0].performClick()
