@@ -1,4 +1,4 @@
--- WildString SQLite Schema v86 (dumped directly from origin/main Database.initialize())
+-- WildString SQLite Schema v87 (dumped from feat/pdf-ink-tools 2e5a671e Database.initialize())
 
 CREATE TABLE IF NOT EXISTS admin_jobs (
     id TEXT PRIMARY KEY,
@@ -403,9 +403,23 @@ CREATE TABLE IF NOT EXISTS book_pdf_ink (
             book_id TEXT NOT NULL REFERENCES book_ebooks(book_id) ON DELETE CASCADE ON UPDATE CASCADE,
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             sha256 TEXT NOT NULL, page INTEGER NOT NULL,
-            strokes_json TEXT NOT NULL, version INTEGER NOT NULL,
+            strokes_json TEXT NOT NULL, version INTEGER NOT NULL, format TEXT NOT NULL DEFAULT 'google_ink_v1',
             PRIMARY KEY(book_id,user_id,sha256,page)
         );
+
+CREATE TABLE IF NOT EXISTS book_pdf_ink_notes (
+        book_id TEXT NOT NULL REFERENCES book_ebooks(book_id) ON DELETE CASCADE ON UPDATE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sha256 TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        language TEXT NOT NULL DEFAULT 'zh-Hans',
+        ink_version INTEGER NOT NULL,
+        recognized_text TEXT NOT NULL DEFAULT '',
+        manual_text TEXT,
+        bboxes_json TEXT,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY(book_id,user_id,sha256,page)
+    );
 
 CREATE TABLE IF NOT EXISTS book_reading_history (
     user_id TEXT NOT NULL, book_id TEXT NOT NULL, spine_index INTEGER NOT NULL,
@@ -1422,6 +1436,13 @@ CREATE TABLE IF NOT EXISTS user_library_access (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         library_id TEXT NOT NULL REFERENCES libraries(id), PRIMARY KEY(user_id,library_id));
 
+CREATE TABLE IF NOT EXISTS user_note_settings (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        sync_recognized_notes INTEGER NOT NULL DEFAULT 0 CHECK(sync_recognized_notes IN (0,1)),
+        allow_worker_note_processing INTEGER NOT NULL DEFAULT 0 CHECK(allow_worker_note_processing IN (0,1)),
+        updated_at REAL NOT NULL
+    );
+
 CREATE TABLE IF NOT EXISTS user_track_state (
     user_id TEXT NOT NULL REFERENCES users(id),
     track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -1493,6 +1514,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS book_library_migration_active
 
 CREATE UNIQUE INDEX IF NOT EXISTS book_library_migration_target
         ON book_library_migrations(target_root) WHERE status IN ('queued','running');
+
+CREATE INDEX IF NOT EXISTS book_pdf_ink_notes_by_user ON book_pdf_ink_notes(user_id,book_id);
 
 CREATE INDEX IF NOT EXISTS book_scan_skipped_by_library_status
            ON book_scan_skipped_files(library_id,status,book_id);
@@ -1698,26 +1721,15 @@ FROM tracks t LEFT JOIN user_track_state s ON s.track_id=t.id AND s.user_id=acti
 
 
 -- Initial default rows
-
 INSERT OR IGNORE INTO "agent_policy" ("id", "allowed_hosts", "allow_private") VALUES (1, '[]', 0);
-
 INSERT OR IGNORE INTO "lyric_scan_settings" ("id", "default_profile", "low_seconds", "medium_seconds", "high_seconds", "version") VALUES (1, 'low', 10, 5, 2, 1);
-
 INSERT OR IGNORE INTO "podcast_catalog_settings" ("id", "allow_user_subscriptions", "version") VALUES (1, 0, 1);
-
 INSERT OR IGNORE INTO "podcast_resource_settings" ("id", "enabled", "retention_days", "version") VALUES (1, 0, 7, 1);
-
 INSERT OR IGNORE INTO "podcast_search_settings" ("id", "regions", "filter_explicit", "version", "updated_at") VALUES (1, NULL, 0, 1, NULL);
-
 INSERT OR IGNORE INTO "provider_settings" ("id", "enabled", "auto_new", "musicbrainz", "lastfm", "caa", "public_url", "proxy_mode", "version", "acoustid", "priority") VALUES (1, 0, 1, 1, 1, 1, '', 'environment', 1, 0, '["musicbrainz","lastfm"]');
-
-INSERT OR IGNORE INTO "server_settings" ("id", "instance_id", "name", "connection_policy") VALUES (1, 'a16553b2-4252-46ff-b359-3bf3f4f0bf65', NULL, NULL);
-
+INSERT OR IGNORE INTO "server_settings" ("id", "instance_id", "name", "connection_policy") VALUES (1, lower(hex(randomblob(16))), NULL, NULL);
 INSERT OR IGNORE INTO "site_access" ("id", "enabled", "hosts", "version") VALUES (1, 0, '[]', 1);
-
 INSERT OR IGNORE INTO "transcoding_settings" ("id", "retention_days", "max_size_mb", "max_concurrent", "version", "generation") VALUES (1, 7, 10240, 2, 1, 0);
-
 INSERT OR IGNORE INTO "users" ("id", "username", "password_hash", "enabled", "version", "profile", "display_name", "email", "language") VALUES ('admin', 'admin', NULL, 1, 1, 'owner', '', '', 'auto');
 
-
-PRAGMA user_version = 86;
+PRAGMA user_version = 87;

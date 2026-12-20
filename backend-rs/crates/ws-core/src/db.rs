@@ -14,8 +14,8 @@ use serde::Serialize;
 use crate::error::{ApiError, ApiResult};
 use crate::timing;
 
-pub const SCHEMA_VERSION: i64 = 86;
-const SCHEMA_SQL: &str = include_str!("schema_v86.sql");
+pub const SCHEMA_VERSION: i64 = 87;
+const SCHEMA_SQL: &str = include_str!("schema_v87.sql");
 
 #[derive(Debug, Clone)]
 pub struct SqlScope {
