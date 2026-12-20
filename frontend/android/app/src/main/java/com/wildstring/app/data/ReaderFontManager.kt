@@ -23,11 +23,13 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
-sealed class FontDownloadState {
-    data object NotDownloaded : FontDownloadState()
-    data object Downloading : FontDownloadState()
-    data object Downloaded : FontDownloadState()
-    data class Failed(val message: String) : FontDownloadState()
+sealed interface FontDownloadState {
+    // A data object generates equals() that checkcasts and discards the value.
+    // CodeQL reports that temporary as an unread local (alert 416).
+    object NotDownloaded : FontDownloadState
+    object Downloading : FontDownloadState
+    object Downloaded : FontDownloadState
+    data class Failed(val message: String) : FontDownloadState
 }
 
 data class ReaderFontsUiState(

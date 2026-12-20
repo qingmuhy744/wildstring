@@ -117,7 +117,9 @@ internal fun selectInk(sampleGroups: List<List<InkSample>>, polygon: List<Offset
         var inside = false
         var a = polygon.last()
         for (b in polygon) {
-            if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (((q.y - a.y) * (b.x - a.x)) / (b.y - a.y))) {
+            val aAbove = a.y > q.y
+            val bAbove = b.y > q.y
+            if (aAbove != bAbove && q.x < a.x + (((q.y - a.y) * (b.x - a.x)) / (b.y - a.y))) {
                 inside = !inside
             }
             if (maxOf(p.x, q.x) >= minOf(a.x, b.x) && minOf(p.x, q.x) <= maxOf(a.x, b.x) &&
