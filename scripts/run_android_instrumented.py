@@ -55,6 +55,11 @@ ERROR_WINDOW_PATTERN = re.compile(
 NODE_PATTERN = re.compile(r"<node\b[^>]*>")
 BOUNDS_PATTERN = re.compile(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
 PROTECTED_SYSTEM_PACKAGES = frozenset({"android", "com.android.systemui"})
+ANIMATION_SCALE_KEYS = (
+    "window_animation_scale",
+    "transition_animation_scale",
+    "animator_duration_scale",
+)
 
 
 @dataclass
@@ -187,6 +192,28 @@ def suppress_system_dialogs() -> None:
         adb("shell", "wm", "dismiss-keyguard", timeout=10, check=False)
     except Exception:  # nosec B110
         pass
+
+
+def read_animation_scales() -> dict[str, str]:
+    """Read global animation scale settings, normalizing empty/'null' to '1.0'."""
+    scales: dict[str, str] = {}
+    for key in ANIMATION_SCALE_KEYS:
+        raw = adb("shell", "settings", "get", "global", key, timeout=10, check=False).strip()
+        scales[key] = raw if raw and raw.lower() != "null" else "1.0"
+    return scales
+
+
+def apply_animation_scales(scales: dict[str, str]) -> None:
+    """Write global animation scale settings (best-effort)."""
+    for key in ANIMATION_SCALE_KEYS:
+        value = scales.get(key)
+        if value is not None:
+            adb("shell", "settings", "put", "global", key, value, timeout=10, check=False)
+
+
+def disable_animations() -> None:
+    """Match CI android-emulator-runner disable-animations: true."""
+    apply_animation_scales(dict.fromkeys(ANIMATION_SCALE_KEYS, "0.0"))
 
 
 def _tap_error_dialog_button(hierarchy: str) -> bool:
@@ -565,6 +592,11 @@ def main() -> None:
     parser.add_argument("--test-package", default="com.wildstring.app.dev.test")
     parser.add_argument("--no-install", action="store_true", help="Reuse installed APKs")
     parser.add_argument(
+        "--disable-animations",
+        action="store_true",
+        help="Set global animation scales to 0.0 during the run (matching CI) and restore them afterward",
+    )
+    parser.add_argument(
         "--arg",
         action="append",
         default=[],
@@ -619,36 +651,46 @@ def main() -> None:
         )
     options.output.mkdir(parents=True, exist_ok=True)
 
-    prepare_device(options)
-    classes = select(discover(options.runner, options.extras), options.classes)
-    classes = shard(classes, options.shard_index, options.shard_count)
-    if not classes:
+    saved_scales: dict[str, str] | None = None
+    if options.disable_animations:
+        adb("wait-for-device", timeout=300)
+        saved_scales = read_animation_scales()
+    try:
+        prepare_device(options)
+        classes = select(discover(options.runner, options.extras), options.classes)
+        classes = shard(classes, options.shard_index, options.shard_count)
+        if not classes:
+            print(
+                f"No instrumented test classes in shard {options.shard_index}/{options.shard_count}",
+                flush=True,
+            )
+            return
+        total = sum(len(names) for names in classes.values())
         print(
-            f"No instrumented test classes in shard {options.shard_index}/{options.shard_count}",
+            f"Discovered {total} tests in {len(classes)} classes"
+            f" (shard {options.shard_index}/{options.shard_count})",
             flush=True,
         )
-        return
-    total = sum(len(names) for names in classes.values())
-    print(
-        f"Discovered {total} tests in {len(classes)} classes"
-        f" (shard {options.shard_index}/{options.shard_count})",
-        flush=True,
-    )
 
-    runs: list[ClassRun] = []
-    try:
-        execute(options, classes, runs)
+        runs: list[ClassRun] = []
+        try:
+            execute(options, classes, runs)
+        finally:
+            # Always leave a summary behind, whatever stopped the loop.
+            ok = summarize(runs, options)
+        if not ok:
+            sys.exit(1)
     finally:
-        # Always leave a summary behind, whatever stopped the loop.
-        ok = summarize(runs, options)
-    if not ok:
-        sys.exit(1)
+        if saved_scales is not None and not DEVICE_TROUBLE:
+            apply_animation_scales(saved_scales)
 
 
 def prepare_device(options: argparse.Namespace) -> None:
     """Wait for the emulator, dismiss dialogs, install APKs, and pin the Chinese app locale."""
     adb("wait-for-device", timeout=300)
     suppress_system_dialogs()
+    if getattr(options, "disable_animations", False):
+        disable_animations()
     if not options.no_install:
         for apk in (options.app_apk, options.test_apk):
             if not apk.is_file():
