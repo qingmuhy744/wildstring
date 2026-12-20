@@ -349,6 +349,7 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
       await row.locator('.row-menu-trigger').click();
       await expect(page.getByRole('menuitem', { name: '取消收藏' })).toBeVisible();
       await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
     }
   });
 });
