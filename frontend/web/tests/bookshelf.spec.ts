@@ -3418,4 +3418,7 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   }
   await panel.getByRole('button', { name: /Observation guide/ }).click();
   await expect(reader.getByRole('img', { name: '第 1 页' })).toBeVisible();
+  await expect(reader.getByRole('button', { name: '恢复页宽' })).toHaveText('200%');
+  await reader.getByRole('button', { name: '恢复页宽' }).click();
+  await expect(reader.getByRole('button', { name: '恢复页宽' })).toHaveText('100%');
 });

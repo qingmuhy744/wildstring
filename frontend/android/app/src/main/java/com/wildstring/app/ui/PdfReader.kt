@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -72,7 +73,13 @@ internal fun PdfReader(
     val repository = vm.repository
     val drafts = vm.pdfDrafts
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-    val wide = pad && LocalConfiguration.current.screenWidthDp >= 840
+    val configuration = LocalConfiguration.current
+    val wide = pad && configuration.screenWidthDp >= 840
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        (configuration.orientation == Configuration.ORIENTATION_UNDEFINED &&
+            configuration.screenWidthDp > configuration.screenHeightDp)
+    val latestLandscape by rememberUpdatedState(landscape)
+    val zoomScope = remember(repository) { repository.session.storageScope() ?: "default" }
     val owner = remember { RequestOwner(repository.session.cacheScope()) }
     val sync = remember { BookSync(repository, book.id, "reading",
         initialIntent = if (book.readingProgress?.completed == true) "restart" else "resume") }
@@ -92,7 +99,9 @@ internal fun PdfReader(
         if (feedback.showSnackbar(restored, undo, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) action()
         pens.undoReset = null
     }
-    var scale by remember { mutableFloatStateOf(1f) }
+    var scale by remember(zoomScope, book.id, landscape) {
+        mutableFloatStateOf(pens.bookZoom(zoomScope, book.id, landscape))
+    }
     var direction by remember { mutableIntStateOf(1) }
     val path = edition?.let { "api/v1/books/${book.id}/ebook/pdf/${it.sha256}/$page" }
     val ink = remember(path) { edition?.let { drafts.page(book.id, it.sha256, page, owner) } }
@@ -122,6 +131,15 @@ internal fun PdfReader(
     var outline by remember { mutableStateOf(false) }
     var jump by remember { mutableStateOf(false) }
     var resetZoom by remember { mutableIntStateOf(0) }
+    // Fold orientation into the reset token so rotating the device (with configChanges)
+    // synchronously re-applies the restored zoom for the new orientation with zero race against onSizeChanged.
+    val zoomResetToken = (resetZoom shl 1) or (if (landscape) 1 else 0)
+    fun updateScale(next: Float, reset: Boolean = false) {
+        val normalized = normalizePdfZoom(next)
+        scale = normalized
+        pens.saveBookZoom(zoomScope, book.id, latestLandscape, normalized)
+        if (reset) resetZoom++
+    }
     val count = edition?.chapters?.size ?: 0
     // Decoupled overlay chrome visibility (center tap) and true fullscreen (explicit button).
     var chromeVisible by remember { mutableStateOf(true) }
@@ -225,7 +243,7 @@ internal fun PdfReader(
                         Column(Modifier.fillMaxSize()) {
                             PdfPage(
                                 repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
-                                pad, pens, ink, resetZoom, scale, { scale = it }, fullscreen, pages, direction,
+                                pad, pens, ink, zoomResetToken, scale, { updateScale(it) }, fullscreen, pages, direction,
                                 magnify = magnify && pad, dismissLens = { magnify = false }, onAspect = { aspect = it },
                                 enterAtBottom = atBottom,
                                 highlights = if (highlightPage == page) highlightRects else emptyList(),
@@ -319,7 +337,7 @@ internal fun PdfReader(
                                         MagnifyPenIcon(stringResource(R.string.ink_magnify))
                                     }
                                 }
-                                PdfZoom(scale) { scale = it; resetZoom++ }
+                                PdfZoom(scale) { updateScale(it, reset = true) }
                                 IconButton(
                                     onClick = {
                                         fullscreen = !fullscreen
@@ -788,8 +806,9 @@ private fun ColumnScope.PdfPage(
             val next = stringResource(R.string.pdf_next)
             val toggle = stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)
             val animate = LocalWaveformMotion.current && playbackMotionAllowed()
+            val currentFit by rememberUpdatedState(fit)
             AndroidView(
-                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, previousScreen, fit, ink, enterAtBottom) },
+                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, previousScreen, { next -> currentFit(next) }, ink, enterAtBottom) },
                 modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
                     customActions = buildList {
                         add(CustomAccessibilityAction(toggle) { navigate(0); true })

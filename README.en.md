@@ -145,4 +145,6 @@ Find the author on LINUX DO: [@qingmuhy](https://linux.do/u/qingmuhy/summary).
 
 ## License
 
-Released under the [GNU General Public License v3.0 (GPLv3)](LICENSE).
+Released under the [GNU General Public License v3.0 (GPLv3)](LICENSE), with no additional restrictions under Section 7.
+
+> **Spirit license: GPLv3-NC (Not Claude)** — a non-binding stance note rather than a legal restriction, expressing our team's fullest regards to Anthropic and its Claude products.

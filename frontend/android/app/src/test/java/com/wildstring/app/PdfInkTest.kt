@@ -218,4 +218,46 @@ class PdfInkTest {
         assertNull(both.snap(2.11f, 2f))
         assertNull(both.copy(zoomPercent = 0).snap(1.01f, 2f))
     }
+
+    @Test fun pdfZoomMemorySeparatesBooksAndOrientationsAndCleansDefaults() {
+        val memory = PdfZoomMemory()
+        assertEquals(PDF_ZOOM_DEFAULT, memory.get("s1", "a", landscape = true), 0f)
+        assertTrue(memory.set("s1", "a", landscape = true, scale = PDF_ZOOM_FIT_WIDTH))
+        assertTrue(memory.set("s1", "a", landscape = false, scale = PDF_ZOOM_ACTUAL))
+        assertTrue(memory.set("s1", "b", landscape = true, scale = 2.35f))
+        assertTrue(memory.set("s2", "a", landscape = true, scale = 1.75f))
+
+        val reloaded = PdfZoomMemory(memory.encode())
+        assertEquals(PDF_ZOOM_FIT_WIDTH, reloaded.get("s1", "a", landscape = true), 0f)
+        assertEquals(PDF_ZOOM_ACTUAL, reloaded.get("s1", "a", landscape = false), 0f)
+        assertEquals(2.35f, reloaded.get("s1", "b", landscape = true), .0001f)
+        assertEquals(1.75f, reloaded.get("s2", "a", landscape = true), .0001f)
+        assertEquals(PDF_ZOOM_DEFAULT, reloaded.get("s1", "b", landscape = false), 0f)
+
+        assertTrue(reloaded.set("s1", "a", landscape = true, scale = 1.002f))
+        assertEquals(PDF_ZOOM_DEFAULT, reloaded.get("s1", "a", landscape = true), 0f)
+        assertFalse(reloaded.set("s1", "a", landscape = true, scale = PDF_ZOOM_DEFAULT))
+        assertTrue(reloaded.set("s1", "a", landscape = false, scale = PDF_ZOOM_DEFAULT))
+        assertTrue(reloaded.set("s1", "b", landscape = true, scale = PDF_ZOOM_DEFAULT))
+        assertTrue(reloaded.set("s2", "a", landscape = true, scale = PDF_ZOOM_DEFAULT))
+        assertTrue(reloaded.isEmpty)
+
+        assertEquals(PDF_ZOOM_DEFAULT, normalizePdfZoom(Float.NaN), 0f)
+        assertEquals(PDF_ZOOM_DEFAULT, normalizePdfZoom(Float.POSITIVE_INFINITY), 0f)
+        assertEquals(PDF_ZOOM_DEFAULT, normalizePdfZoom(-2f), 0f)
+        assertEquals(PDF_ZOOM_DEFAULT, normalizePdfZoom(0.4f), 0f)
+        assertEquals(0f, normalizePdfZoom(-0.0f), 0f)
+        assertEquals(10f, normalizePdfZoom(15f), 0f)
+        assertTrue(PdfZoomMemory("not-json").isEmpty)
+
+        val lru = PdfZoomMemory(maxEntries = 2)
+        lru.set("s1", "first", landscape = true, scale = 1.5f)
+        lru.set("s1", "second", landscape = true, scale = 2.0f)
+        // Re-setting an older entry moves it to MRU so the untouched entry is evicted next.
+        assertTrue(lru.set("s1", "first", landscape = true, scale = 1.5f))
+        lru.set("s1", "third", landscape = true, scale = 2.5f)
+        assertEquals(1.5f, lru.get("s1", "first", landscape = true), .0001f)
+        assertEquals(PDF_ZOOM_DEFAULT, lru.get("s1", "second", landscape = true), 0f)
+        assertEquals(2.5f, lru.get("s1", "third", landscape = true), .0001f)
+    }
 }

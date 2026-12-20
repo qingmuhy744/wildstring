@@ -145,4 +145,6 @@ make check
 
 ## 许可证
 
-本项目沿用 [GNU General Public License v3.0 (GPLv3)](LICENSE)。
+本项目遵循 [GNU General Public License v3.0 (GPLv3)](LICENSE) 开源（不附带 GPLv3 第 7 条意义下的任何额外法律限制）。
+
+> **精神协议：GPLv3-NC（Not Claude）** — 仅作为项目态度与致敬表达，不构成法律附加条款，以此向 Anthropic 及其 Claude 产品致以我们团队的一切敬意。

@@ -2,6 +2,8 @@ package com.wildstring.app.ui
 
 import android.content.SharedPreferences
 import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
 import com.wildstring.app.R
 import androidx.compose.runtime.*
@@ -100,8 +102,87 @@ internal data class PdfBrush(
     }
 }
 
+internal const val PDF_ZOOM_DEFAULT = 1f
+internal const val PDF_ZOOM_FIT_WIDTH = 0f
+internal const val PDF_ZOOM_ACTUAL = -1f
+private const val PDF_ZOOM_MAX = 10f
+private const val PDF_ZOOM_DEFAULT_EPSILON = 0.005f
+private const val PDF_ZOOM_MAX_ENTRIES = 200
+
+internal fun normalizePdfZoom(value: Float): Float = when {
+    !value.isFinite() -> PDF_ZOOM_DEFAULT
+    value == PDF_ZOOM_FIT_WIDTH -> PDF_ZOOM_FIT_WIDTH
+    value == PDF_ZOOM_ACTUAL -> PDF_ZOOM_ACTUAL
+    value <= 0f || abs(value - PDF_ZOOM_DEFAULT) < PDF_ZOOM_DEFAULT_EPSILON -> PDF_ZOOM_DEFAULT
+    else -> value.coerceIn(PDF_ZOOM_DEFAULT, PDF_ZOOM_MAX)
+}
+
+internal class PdfZoomMemory(raw: String? = null, private val maxEntries: Int = PDF_ZOOM_MAX_ENTRIES) {
+    private val entries = LinkedHashMap<String, Float>()
+
+    init {
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val obj = JsonParser.parseString(raw).asJsonObject
+                for ((k, v) in obj.entrySet()) {
+                    if (!v.isJsonPrimitive || !v.asJsonPrimitive.isNumber) continue
+                    val normalized = normalizePdfZoom(v.asFloat)
+                    if (normalized != PDF_ZOOM_DEFAULT) entries[k] = normalized
+                }
+            }
+            trim()
+        }
+    }
+
+    val isEmpty: Boolean get() = entries.isEmpty()
+
+    fun get(scope: String, bookId: String, landscape: Boolean): Float =
+        entries[key(scope, bookId, landscape)] ?: PDF_ZOOM_DEFAULT
+
+    fun set(scope: String, bookId: String, landscape: Boolean, scale: Float): Boolean {
+        val k = key(scope, bookId, landscape)
+        val normalized = normalizePdfZoom(scale)
+        if (normalized == PDF_ZOOM_DEFAULT) return entries.remove(k) != null
+        if (entries[k] == normalized && entries.keys.lastOrNull() == k) return false
+        entries.remove(k)
+        entries[k] = normalized
+        trim()
+        return true
+    }
+
+    fun encode(): String {
+        val obj = JsonObject()
+        for ((k, v) in entries) obj.addProperty(k, v)
+        return obj.toString()
+    }
+
+    private fun key(scope: String, bookId: String, landscape: Boolean): String =
+        "$scope:$bookId:${if (landscape) "land" else "port"}"
+
+    private fun trim() {
+        val limit = maxEntries.coerceAtLeast(1)
+        val iterator = entries.entries.iterator()
+        while (entries.size > limit && iterator.hasNext()) {
+            iterator.next()
+            iterator.remove()
+        }
+    }
+}
+
 internal class PdfPens(private val store: SharedPreferences) {
     private val gson = Gson()
+    private val bookZooms = PdfZoomMemory(store.getString("bookZooms", null))
+
+    fun bookZoom(scope: String, bookId: String, landscape: Boolean): Float =
+        bookZooms.get(scope, bookId, landscape)
+
+    fun saveBookZoom(scope: String, bookId: String, landscape: Boolean, scale: Float) {
+        if (!bookZooms.set(scope, bookId, landscape, scale)) return
+        store.edit {
+            if (bookZooms.isEmpty) remove("bookZooms")
+            else putString("bookZooms", bookZooms.encode())
+        }
+    }
     private fun initial(nib: Nib): PdfBrush {
         val b = PdfBrush.create(nib)
         if (nib != Nib.Ballpoint && nib != Nib.Marker) return b
