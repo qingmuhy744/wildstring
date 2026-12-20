@@ -46,6 +46,9 @@ val robolectricSdk = configurations.create("robolectricSdk") {
     isCanBeConsumed = false
     isTransitive = false
 }
+val enableAbiSplits = providers.gradleProperty("wildstring.abiSplits")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
 android {
     namespace = "com.wildstring.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -99,7 +102,18 @@ android {
     sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")
     testOptions.unitTests.isIncludeAndroidResources = true
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    splits {
+        abi {
+            isEnable = enableAbiSplits
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = true
+        }
+    }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
     lint { abortOnError = true }
 }
 tasks.withType<Test>().configureEach {

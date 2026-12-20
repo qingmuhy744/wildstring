@@ -188,4 +188,27 @@ class UpdatePolicyTest {
             api.begin(); assertThrows(UpdateFailure::class.java) { api.download(release.apk, output) { _, _ -> api.cancel() } }; assertTrue(api.wasCancelled())
         } finally { output.delete() }
     }
+
+    @Test fun selectReleasePrefersMatchingAbiAndFallsBackToUniversal() {
+        val version = "0.9.2"
+        val repo = UpdatePolicy.REPOSITORY
+        val raw = """{
+            "tag_name":"v$version","draft":false,"prerelease":false,"body":"Split release",
+            "assets":[
+                {"name":"wildstring-$version-release.apk","browser_download_url":"$repo/releases/download/v$version/wildstring-$version-release.apk","size":20,"state":"uploaded","digest":"sha256:$hash"},
+                {"name":"wildstring-$version-arm64-v8a-release.apk","browser_download_url":"$repo/releases/download/v$version/wildstring-$version-arm64-v8a-release.apk","size":10,"state":"uploaded","digest":"sha256:$hash"},
+                {"name":"wildstring-$version-x86_64-release.apk","browser_download_url":"$repo/releases/download/v$version/wildstring-$version-x86_64-release.apk","size":12,"state":"uploaded","digest":"sha256:$hash"},
+                {"name":"SHA256SUMS","browser_download_url":"$repo/releases/download/v$version/SHA256SUMS","size":100,"state":"uploaded"}
+            ]}"""
+        val arm = checkNotNull(UpdatePolicy.selectRelease(raw, UpdateChannel.Stable, "0.9.1", listOf("arm64-v8a", "armeabi-v7a")))
+        assertEquals("wildstring-$version-arm64-v8a-release.apk", arm.apk.name)
+        assertTrue(UpdatePolicy.allowedUrl(arm.apk.url, arm.apk))
+        val fallback = checkNotNull(UpdatePolicy.selectRelease(raw, UpdateChannel.Stable, "0.9.1", listOf("armeabi-v7a", "riscv64")))
+        assertEquals("wildstring-$version-release.apk", fallback.apk.name)
+        val unknownAbi = arm.apk.copy(
+            name = "wildstring-$version-riscv64-release.apk",
+            url = "$repo/releases/download/v$version/wildstring-$version-riscv64-release.apk",
+        )
+        assertFalse(UpdatePolicy.allowedUrl(unknownAbi.url, unknownAbi))
+    }
 }

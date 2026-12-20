@@ -89,7 +89,13 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=ROOT / "artifacts")
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--build-number", type=int, help="Override the injected build number")
-    parser.add_argument("--apk", type=Path, help="Verify the signed APK manifest using aapt")
+    parser.add_argument(
+        "--apk",
+        nargs="+",
+        type=Path,
+        default=[],
+        help="Verify signed APK manifest(s) using aapt",
+    )
     arguments = parser.parse_args()
     if arguments.build_number is not None:
         os.environ["WILDSTRING_BUILD_NUMBER"] = str(arguments.build_number)
@@ -118,14 +124,20 @@ def main() -> None:
             aapt = next(
                 (p for p in (tools / "aapt2", tools / "aapt") if p.is_file()), tools / "aapt"
             )
-            badging = subprocess.check_output(
-                [str(aapt), "dump", "badging", str(arguments.apk)], text=True
-            )  # nosec B603
-            package = re.search(
-                r"^package: .*versionCode='(\d+)' versionName='([^']*)'", badging, re.MULTILINE
-            )
-            if package is None or (int(package[1]), package[2]) != (expected_code, expected_web):
-                raise ValueError("APK manifest version or build number does not match")
+            for apk_path in arguments.apk:
+                badging = subprocess.check_output(
+                    [str(aapt), "dump", "badging", str(apk_path)], text=True
+                )  # nosec B603
+                package = re.search(
+                    r"^package: .*versionCode='(\d+)' versionName='([^']*)'", badging, re.MULTILINE
+                )
+                if package is None or (int(package[1]), package[2]) != (
+                    expected_code,
+                    expected_web,
+                ):
+                    raise ValueError(
+                        f"APK manifest version or build number does not match: {apk_path}"
+                    )
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if arguments.check_only:

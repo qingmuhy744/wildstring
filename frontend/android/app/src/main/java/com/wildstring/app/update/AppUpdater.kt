@@ -72,7 +72,7 @@ class AppUpdater internal constructor(
         val checkedAt = cache.getLong("checked", 0)
         val release = cache.getString("metadata", null)
             ?.takeIf { System.currentTimeMillis() - checkedAt in 0 until CACHE_TTL }
-            ?.let { runCatching { UpdatePolicy.selectRelease(it, channel, BuildConfig.VERSION_NAME) }.getOrNull() }
+            ?.let { runCatching { UpdatePolicy.selectRelease(it, channel, BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList()) }.getOrNull() }
         mutable.value = UpdateState(
             phase = if (release == null) UpdatePhase.Idle else UpdatePhase.Available,
             release = release,
@@ -116,7 +116,7 @@ class AppUpdater internal constructor(
                 checkClient.begin()
                 val metadata = checkClient.metadata(before.channel, cache.getString("etag", null))
                 val body = metadata.body ?: cache.getString("metadata", null) ?: throw UpdateFailure("release_invalid")
-                val release = UpdatePolicy.selectRelease(body, before.channel, BuildConfig.VERSION_NAME)
+                val release = UpdatePolicy.selectRelease(body, before.channel, BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList())
                 val checkedAt = System.currentTimeMillis()
                 cache.edit().putString("metadata", body).putString("etag", metadata.etag).putLong("checked", checkedAt).apply()
                 val keepReady = before.phase == UpdatePhase.Ready && release != null &&

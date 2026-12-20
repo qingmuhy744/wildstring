@@ -118,10 +118,12 @@ android-ci: ## Check, test and package the native Android application
 	$(ANDROID) :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:assembleRelease :app:lintRelease
 	$(PYTHON) scripts/package_android.py
 
-android-release: ## Build and verify a signed release APK (requires ANDROID signing environment)
+android-release: ## Build and verify signed universal and per-ABI release APKs (requires ANDROID signing environment)
 	@test -n "$$ANDROID_KEYSTORE_PATH" -a -n "$$ANDROID_KEYSTORE_PASSWORD" -a -n "$$ANDROID_KEY_ALIAS" -a -n "$$ANDROID_KEY_PASSWORD" || (echo "Missing Android release signing configuration" >&2; exit 1)
-	$(ANDROID) :app:assembleRelease :app:lintRelease
-	"$(ANDROID_HOME)/build-tools/36.1.0/apksigner" verify --verbose --print-certs frontend/android/app/build/outputs/apk/release/app-release.apk
+	$(ANDROID) -Pwildstring.abiSplits=true :app:assembleRelease :app:lintRelease
+	@for apk in frontend/android/app/build/outputs/apk/release/*.apk; do \
+		"$(ANDROID_HOME)/build-tools/36.1.0/apksigner" verify --verbose --print-certs "$$apk"; \
+	done
 	$(PYTHON) scripts/package_android.py --variant release
 
 android-release-smoke: ## Install and smoke-test the signed release APK on a disposable device

@@ -25,6 +25,7 @@ object UpdatePolicy {
     const val MAX_APK = 200L * 1024 * 1024
     const val MAX_METADATA = 2L * 1024 * 1024
     const val MAX_CHECKSUMS = 128L * 1024
+    val SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
     private enum class Stage(val channel: UpdateChannel?) {
         Dev(null), Alpha(UpdateChannel.Alpha), Beta(UpdateChannel.Beta), Rc(UpdateChannel.Beta), Stable(UpdateChannel.Stable)
@@ -72,7 +73,12 @@ object UpdatePolicy {
 
     private fun assetUrl(tag: String, name: String) = "$REPOSITORY/releases/download/$tag/$name"
 
-    fun selectRelease(json: String, channel: UpdateChannel, installed: String): AppRelease? {
+    fun selectRelease(
+        json: String,
+        channel: UpdateChannel,
+        installed: String,
+        supportedAbis: List<String> = emptyList(),
+    ): AppRelease? {
         val current = parse(installed) ?: throw UpdateFailure("release_invalid")
         val root = try {
             JsonParser.parseString(json)
@@ -104,7 +110,12 @@ object UpdatePolicy {
             if (version <= selectedVersion) continue
             foundNewer = true
             val assets = release["assets"]?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
-            val apk = readAsset(assets, tag, "wildstring-$name-release.apk", MAX_APK) ?: continue
+            val apk = supportedAbis.asSequence()
+                .filter { it in SUPPORTED_ABIS }
+                .mapNotNull { abi -> readAsset(assets, tag, "wildstring-$name-$abi-release.apk", MAX_APK) }
+                .firstOrNull()
+                ?: readAsset(assets, tag, "wildstring-$name-release.apk", MAX_APK)
+                ?: continue
             val checksums = readAsset(assets, tag, "SHA256SUMS", MAX_CHECKSUMS) ?: continue
             selected = AppRelease(name, tag, release.stringField("body").orEmpty().take(16000), apk, checksums)
             selectedVersion = version
@@ -130,8 +141,10 @@ object UpdatePolicy {
         val original = asset.url.toHttpUrlOrNull() ?: return false
         val tag = original.pathSegments.getOrNull(4) ?: return false
         val releaseVersion = tag.removePrefix("v")
+        val validApkNames = setOf("wildstring-$releaseVersion-release.apk") +
+            SUPPORTED_ABIS.map { "wildstring-$releaseVersion-$it-release.apk" }
         if (!tag.startsWith("v") || !accepts(UpdateChannel.Alpha, releaseVersion) ||
-            asset.name !in setOf("SHA256SUMS", "wildstring-$releaseVersion-release.apk") || asset.url != assetUrl(tag, asset.name)
+            (asset.name != "SHA256SUMS" && asset.name !in validApkNames) || asset.url != assetUrl(tag, asset.name)
         ) return false
         if (url.host == "github.com") return value == asset.url
         return url.host in setOf("release-assets.githubusercontent.com", "github-releases.githubusercontent.com", "objects.githubusercontent.com")
