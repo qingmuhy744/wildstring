@@ -96,8 +96,14 @@ export function ReaderFontsManager({
 
   async function upload(file: File) {
     if (busy) return;
+    if (!/\.(ttf|otf)$/i.test(file.name)) {
+      setError(t('errors.invalid_font_file'));
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
     if (file.size > 30 * 1024 * 1024) {
       setError(t('errors.font_too_large'));
+      if (fileRef.current) fileRef.current.value = '';
       return;
     }
     setBusy(true);

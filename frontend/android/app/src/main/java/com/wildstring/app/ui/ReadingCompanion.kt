@@ -123,6 +123,7 @@ internal fun ReadingCompanion(
     var session by remember(question.book) { mutableStateOf<String?>(null) }
     var history by remember(question.book) { mutableStateOf<List<JsonObject>>(emptyList()) }
     var historyLoading by remember(question.book) { mutableStateOf(false) }
+    var historyError by remember(question.book) { mutableStateOf<String?>(null) }
     var historyOpen by remember(question.book) { mutableStateOf(false) }
     var ephemeral by remember(question.book) { mutableStateOf(false) }
     var initializedBook by remember(question.book) { mutableStateOf(false) }
@@ -151,10 +152,12 @@ internal fun ReadingCompanion(
                 query = mapOf("scope" to "book", "book_id" to question.book, "limit" to "50"),
             ).objects()
             history = loaded
+            historyError = null
             loaded
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            historyError = friendlyError(e)
             history
         }
     }
@@ -365,6 +368,24 @@ internal fun ReadingCompanion(
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                     if (historyLoading && history.isEmpty()) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (history.isEmpty() && historyError != null) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                historyError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        historyLoading = true
+                                        refreshHistory()
+                                        historyLoading = false
+                                    }
+                                },
+                                enabled = !busy,
+                            ) { Text(stringResource(R.string.books_retry)) }
+                        }
                     } else if (history.isEmpty()) {
                         Text(
                             stringResource(R.string.book_chat_history_empty),

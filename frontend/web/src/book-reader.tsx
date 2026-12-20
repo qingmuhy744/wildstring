@@ -2165,7 +2165,15 @@ export function BookReader({
       {fontsDialogOpen && (
         <ReaderFontsDialog
           onClose={() => setFontsDialogOpen(false)}
-          onChanged={(next) => setFontsData(next)}
+          onChanged={(next) => {
+            setFontsData(next);
+            if (
+              font.startsWith('custom:') &&
+              !next.items.some((item) => `custom:${item.id}` === font)
+            ) {
+              changeType({ font: 'serif' });
+            }
+          }}
         />
       )}
       <footer className="book-reader-footer">

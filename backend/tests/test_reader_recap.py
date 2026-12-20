@@ -201,6 +201,7 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
                 "locale": "zh",
                 "history": [
                     {"role": "user", "content": "过去的问题", "end": end},
+                    {"role": "assistant", "content": "缺少位置标记不应传入"},
                     {
                         "role": "assistant",
                         "content": "未来剧透不应传入",
@@ -216,7 +217,30 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
         assert eph_body["card"] is None
         prompt_text = str(captured_history[-1])
         assert "过去的问题" in prompt_text
+        assert "缺少位置标记不应传入" not in prompt_text
         assert "未来剧透不应传入" not in prompt_text
+        eph_full = api.post(
+            "/api/v1/agent/reader/ask",
+            headers=HEADERS,
+            json={
+                "content": "全文模式下继续追问",
+                "reader": scope | {"mode": "full"},
+                "connection_id": "fixture",
+                "locale": "zh",
+                "history": [
+                    {"role": "assistant", "content": "缺少位置标记不应传入"},
+                    {
+                        "role": "assistant",
+                        "content": "未来剧透不应传入",
+                        "end": end | {"char_offset": len(block["text"])},
+                    },
+                ],
+            },
+        )
+        assert eph_full.status_code == 200, eph_full.text
+        full_prompt_text = str(captured_history[-1])
+        assert "缺少位置标记不应传入" in full_prompt_text
+        assert "未来剧透不应传入" in full_prompt_text
         after_count = api.get(
             BASE, headers=HEADERS, params={"scope": "book", "book_id": book}
         ).json()["total"]
@@ -271,3 +295,40 @@ def test_migration_v87_backfills_legacy_reader_conversations_and_creates_reader_
             ).fetchone()
             assert tuple(row_global) == ("assistant", None)
             conn.execute("SELECT id FROM reader_fonts LIMIT 0")
+
+
+def test_deleting_book_or_library_removes_scoped_book_conversations(authenticated_client, settings):
+    with authenticated_client(settings) as api:
+        lib1 = create_library(api, "DelBookLib")
+        lib2 = create_library(api, "DelLib")
+        b1 = api.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": lib1["id"]},
+            files={"file": ("b1.txt", "第一章\n内容一。".encode(), "text/plain")},
+        ).json()["id"]
+        b2 = api.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": lib2["id"]},
+            files={"file": ("b2.txt", "第一章\n内容二。".encode(), "text/plain")},
+        ).json()["id"]
+        global_conv = api.post(
+            BASE, headers=HEADERS, json={"title": "全局对话", "scope": "assistant"}
+        ).json()["id"]
+        c1 = api.post(
+            BASE, headers=HEADERS, json={"title": "书一对话", "scope": "book", "book_id": b1}
+        ).json()["id"]
+        c2 = api.post(
+            BASE, headers=HEADERS, json={"title": "书二对话", "scope": "book", "book_id": b2}
+        ).json()["id"]
+        assert api.delete(f"/api/v1/books/{b1}", headers=HEADERS).status_code == 204
+        assert api.get(f"{BASE}/{c1}", headers=HEADERS).status_code == 404
+        assert api.get(f"{BASE}/{c2}", headers=HEADERS).status_code == 200
+        assert api.get(f"{BASE}/{global_conv}", headers=HEADERS).status_code == 200
+        assert api.delete(f"/api/v1/book-libraries/{lib2['id']}", headers=HEADERS).status_code in (
+            200,
+            204,
+        )
+        assert api.get(f"{BASE}/{c2}", headers=HEADERS).status_code == 404
+        assert api.get(f"{BASE}/{global_conv}", headers=HEADERS).status_code == 200

@@ -1366,7 +1366,8 @@ class Assistant:
         history = [
             {"role": turn.role, "content": turn.content[:1200]}
             for turn in body.history
-            if turn.end is None or turn.end.key() <= body.reader.end.key()
+            if body.reader.mode == "full"
+            or (turn.end is not None and turn.end.key() <= body.reader.end.key())
         ][-6:]
         result = recap.answer(self, actor, body, configuration, (title, quote, passages, history))
         sources = result.get("sources") or []

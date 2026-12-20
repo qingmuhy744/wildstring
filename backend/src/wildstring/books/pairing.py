@@ -228,6 +228,10 @@ def router(database, settings, auth):
                         f"UPDATE books SET {assignments} WHERE id=?",  # nosec B608
                         (*updates.values(), target_id),
                     )
+                    db.execute(
+                        "UPDATE agent_conversations SET book_id=? WHERE scope='book' AND book_id=?",
+                        (target_id, other_id),
+                    )
                     db.execute("DELETE FROM books WHERE id=?", (other_id,))
             except FileExistsError as error:
                 for path in published:

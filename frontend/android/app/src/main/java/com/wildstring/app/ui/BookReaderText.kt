@@ -91,10 +91,11 @@ internal fun ReaderSettings(
     change: (ReaderTypography) -> Unit,
 ) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val activeCustomFont = type.fontId != null && fontsState.items.any { it.id == type.fontId }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.books_font), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             listOf(true, false).forEach { serif ->
-                val active = type.fontId == null && type.serif == serif
+                val active = !activeCustomFont && type.serif == serif
                 TextButton(
                     onClick = { change(type.copy(serif = serif, fontId = null)) },
                     modifier = Modifier.semantics { selected = active },

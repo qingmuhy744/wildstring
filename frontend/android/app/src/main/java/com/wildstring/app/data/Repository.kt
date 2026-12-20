@@ -870,6 +870,12 @@ fun friendlyError(error: Throwable): String = when (error) {
                     AppLanguage.string(R.string.cast_err_invalid_name)
                 detail?.contains("invalid_cast_command") == true ->
                     AppLanguage.string(R.string.cast_err_command_failed)
+                detail?.contains("invalid_font_file") == true ->
+                    AppLanguage.string(R.string.agent_plat_err_invalid_font_file)
+                detail?.contains("font_too_large") == true ->
+                    AppLanguage.string(R.string.agent_plat_err_font_too_large)
+                detail?.contains("invalid_conversation_scope") == true ->
+                    AppLanguage.string(R.string.agent_plat_err_invalid_conversation_scope)
                 else -> AppLanguage.string(R.string.repo_invalid_input_server)
             }
             401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
@@ -882,6 +888,7 @@ fun friendlyError(error: Throwable): String = when (error) {
             )
             404 -> when {
                 detail?.contains("cast_device_not_found") == true -> AppLanguage.string(R.string.cast_err_device_not_found)
+                detail?.contains("font_not_found") == true -> AppLanguage.string(R.string.agent_plat_err_font_not_found)
                 else -> AppLanguage.string(R.string.repo_not_found)
             }
             409 -> {
@@ -893,6 +900,7 @@ fun friendlyError(error: Throwable): String = when (error) {
                         detail?.contains("scan_busy") == true -> R.string.books_scan_busy
                         detail?.contains("library_migration_busy") == true -> R.string.books_migration_busy
                         detail?.contains("cast_node_offline") == true -> R.string.cast_err_node_offline
+                        detail?.contains("font_already_exists") == true -> R.string.agent_plat_err_font_already_exists
                         else -> R.string.repo_content_changed
                     },
                 )

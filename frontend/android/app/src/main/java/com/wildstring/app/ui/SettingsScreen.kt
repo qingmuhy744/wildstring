@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -402,7 +403,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                 val statusText = when (dl) {
                                     FontDownloadState.Downloading -> stringResource(R.string.reader_fonts_downloading)
                                     FontDownloadState.Downloaded -> stringResource(R.string.reader_fonts_cached)
-                                    is FontDownloadState.Failed -> stringResource(R.string.reader_fonts_failed)
+                                    is FontDownloadState.Failed -> dl.message.ifBlank { stringResource(R.string.reader_fonts_failed) }
                                     FontDownloadState.NotDownloaded -> stringResource(R.string.reader_fonts_not_downloaded)
                                 }
                                 ListItem(
@@ -411,6 +412,9 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                     supportingContent = {
                                         Text(
                                             "${font.format.uppercase()} · ${mb(font.fileSize)} · $statusText",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                             color = if (dl is FontDownloadState.Failed) MaterialTheme.colorScheme.error
                                             else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
