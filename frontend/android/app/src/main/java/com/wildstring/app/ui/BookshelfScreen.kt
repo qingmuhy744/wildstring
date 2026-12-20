@@ -62,6 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -284,11 +286,27 @@ internal fun BookshelfScreen(
         }
     }
 
+    fun openReader(bookId: String, spine: Int?) {
+        actionError = null
+        selectedId = bookId
+        initialSpine = spine
+        reading = true
+        vm.setReadingBook(true)
+    }
+
+    fun exitReader(refresh: Boolean = true) {
+        reading = false
+        initialSpine = null
+        vm.setReadingBook(false)
+        if (refresh) reload++
+    }
+
     LaunchedEffect(vmState.focusedBookId) {
         val target = vmState.focusedBookId ?: return@LaunchedEffect
         selectedId = target
         reading = false
         initialSpine = null
+        vm.setReadingBook(false)
         vm.consumeFocusedBook()
     }
 
@@ -462,6 +480,7 @@ internal fun BookshelfScreen(
         selectedId = null
         initialSpine = null
         actionError = null
+        vm.setReadingBook(false)
         onCloseDetail()
     }
     BackHandler(selectedId != null && !reading) { closeDetail() }
@@ -472,35 +491,13 @@ internal fun BookshelfScreen(
     val directory = remember(directoryOwner, book?.id, book?.ebookSummary, coverRev) {
         book?.let { vm.bookDirectories.select(directoryOwner, it.id) }
     }
-    if (book != null && reading) {
-        if (book.ebookSummary?.format == "pdf") {
-            androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
-                PdfReader(vm, book, checkNotNull(directory), initialSpine, openHandwritingModels = openHandwritingModels) {
-                    reading = false
-                    initialSpine = null
-                    reload++
-                }
-            }
-            return
-        }
-        BookReading(
-            vm = vm,
-            directory = checkNotNull(directory),
-            book = book,
-            images = coverLoader,
-            initialSpine = initialSpine,
-            suppressSystemBars = suppressSystemBars,
-            onExpandAudioPlayer = onExpandBookPlayer,
-            onBack = {
-                reading = false
-                initialSpine = null
-                reload++
-            },
-        )
-        return
-    }
-
-    Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp)
+            .then(if (isActivelyReading) Modifier.clearAndSetSemantics {} else Modifier)
+            .drawWithContent { if (!isActivelyReading) drawContent() },
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Column(
             Modifier.widthIn(max = 1180.dp).fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -525,8 +522,7 @@ internal fun BookshelfScreen(
                         coverRevision = coverRev,
                         onBack = ::closeDetail,
                         onRead = { spineIndex ->
-                            initialSpine = spineIndex
-                            reading = true
+                            openReader(book.id, spineIndex)
                         },
                         onListen = { target ->
                             vm.bookPlayback.open(book, targetChapterIndex = target?.chapter, targetPositionMs = target?.positionMs ?: 0L)
@@ -838,9 +834,7 @@ internal fun BookshelfScreen(
                             items(localNoteHits, key = { "local-${it.bookId}-${it.sha256}-${it.page}" }) { hit ->
                                 Surface(
                                     Modifier.fillMaxWidth().clickable {
-                                        selectedId = hit.bookId
-                                        initialSpine = hit.page
-                                        reading = true
+                                        openReader(hit.bookId, hit.page)
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -868,9 +862,7 @@ internal fun BookshelfScreen(
                                 }
                                 Surface(
                                     Modifier.fillMaxWidth().testTag("books-note-hit-${hit.id}").clickable {
-                                        selectedId = hit.bookId
-                                        initialSpine = hit.page ?: hit.spineIndex ?: 0
-                                        reading = true
+                                        openReader(hit.bookId, hit.page ?: hit.spineIndex ?: 0)
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -996,10 +988,7 @@ internal fun BookshelfScreen(
                                                         }
                                                     },
                                                     onResumeRead = { target ->
-                                                        actionError = null
-                                                        selectedId = target.id
-                                                        initialSpine = if (target.readingProgress?.completed == true) 0 else null
-                                                        reading = true
+                                                        openReader(target.id, if (target.readingProgress?.completed == true) 0 else null)
                                                     },
                                                 )
                                             }
@@ -1047,10 +1036,7 @@ internal fun BookshelfScreen(
                                                         else vm.bookPlayback.open(target, autoplay = true)
                                                     },
                                                     onResumeRead = { target ->
-                                                        actionError = null
-                                                        selectedId = target.id
-                                                        initialSpine = if (target.readingProgress?.completed == true) 0 else null
-                                                        reading = true
+                                                        openReader(target.id, if (target.readingProgress?.completed == true) 0 else null)
                                                     },
                                                 )
                                             }
@@ -1064,6 +1050,29 @@ internal fun BookshelfScreen(
                 }
             }
         }
+    }
+    if (book != null && reading) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+            if (book.ebookSummary?.format == "pdf") {
+                androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
+                    PdfReader(vm, book, checkNotNull(directory), initialSpine, openHandwritingModels = openHandwritingModels) {
+                        exitReader()
+                    }
+                }
+            } else {
+                BookReading(
+                    vm = vm,
+                    directory = checkNotNull(directory),
+                    book = book,
+                    images = coverLoader,
+                    initialSpine = initialSpine,
+                    suppressSystemBars = suppressSystemBars,
+                    onExpandAudioPlayer = onExpandBookPlayer,
+                    onBack = { exitReader() },
+                )
+            }
+        }
+    }
     }
 }
 

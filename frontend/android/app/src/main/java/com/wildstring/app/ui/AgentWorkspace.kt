@@ -914,6 +914,7 @@ internal fun catalogGapArtist(content: String): String? {
     onBack: (() -> Unit)? = null,
     incoming: AssistantTopic? = null,
     consumed: () -> Unit = {},
+    standalone: Boolean = false,
     openDraft: (String) -> Unit,
 ) {
     val links = LocalUriHandler.current
@@ -987,7 +988,7 @@ internal fun catalogGapArtist(content: String): String? {
             }
         }
     }
-    val pageChrome = onNotifications != null || onSettings != null
+    val pageChrome = standalone || onNotifications != null || onSettings != null
     val historyContent: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(modifier.testTag("agent-history"), state = historyScroll) {
             item {
