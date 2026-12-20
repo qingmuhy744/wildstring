@@ -3,14 +3,14 @@
 //! Zero Python or Node runtime. Legacy Python-only `api_version: 2` archives without a `.wasm`
 //! or native binary entrypoint are rejected with HTTP 422 (`python_plugin_runtime_removed`).
 
+use std::collections::HashMap;
 use std::io::{Cursor, Read};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::{
     body::Bytes,
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -20,17 +20,37 @@ use regex::Regex;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
 use ws_core::{ApiError, ApiResult, AppState, AuthUser};
 use zip::ZipArchive;
 
-use crate::common::{now_unix, parse_json_value, sha256_hex};
+use crate::common::{ensure_provider_settings_row, now_unix, parse_json_value, sha256_hex};
+use crate::plugin_host::{
+    run_native_invocation, run_wasm_invocation, validate_allow_hosts, HostFetchConfig,
+};
 
 pub const MAX_PLUGIN_ZIP_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_PLUGIN_STDIO_BYTES: usize = 2 * 1024 * 1024;
-pub const PLUGIN_TIMEOUT: Duration = Duration::from_secs(10);
-pub const WASM_FUEL_LIMIT: u64 = 50_000_000;
+pub const PLUGIN_API_VERSION: i64 = 3;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PluginNetworkSpec {
+    #[serde(default)]
+    pub allow_hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSettingSpec {
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_setting_type", rename = "type")]
+    pub kind: String, // "text" | "secret" | "boolean" | "select"
+    #[serde(default)]
+    pub required: bool,
+}
+
+fn default_setting_type() -> String {
+    "text".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginManifest {
@@ -39,11 +59,17 @@ pub struct PluginManifest {
     pub version: String,
     pub api_version: i64,
     #[serde(default)]
-    pub runtime: Option<String>, // "wasm" | "binary" | "native"
+    pub runtime: Option<String>, // "wasm" | "native"
     #[serde(default)]
     pub entrypoint: Option<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub network: PluginNetworkSpec,
+    #[serde(default)]
+    pub request_pacing: bool,
+    #[serde(default)]
+    pub settings: Vec<PluginSettingSpec>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -105,15 +131,26 @@ pub struct PluginSettingsUpdate {
     #[serde(default)]
     pub config: Option<Value>,
     #[serde(default)]
+    pub clear_secrets: Option<Vec<String>>,
+    #[serde(default)]
     pub version: Option<i64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct PluginTestBody {
     #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
     pub action: Option<String>,
     #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(default)]
     pub payload: Option<Value>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UninstallQuery {
+    pub version: Option<i64>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -138,6 +175,45 @@ fn plugins_dir(state: &AppState) -> PathBuf {
     state.config.data_dir.join("source_plugins")
 }
 
+fn plugin_state_dir(state: &AppState, plugin_id: &str) -> PathBuf {
+    state
+        .config
+        .data_dir
+        .join("source_plugins")
+        .join(plugin_id)
+        .join("state")
+}
+
+fn plugin_secrets_path(state: &AppState, plugin_id: &str) -> PathBuf {
+    plugins_dir(state).join(plugin_id).join("secrets.json")
+}
+
+fn load_plugin_secrets(state: &AppState, plugin_id: &str) -> HashMap<String, String> {
+    let path = plugin_secrets_path(state, plugin_id);
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_plugin_secrets(
+    state: &AppState,
+    plugin_id: &str,
+    secrets: &HashMap<String, String>,
+) -> ApiResult<()> {
+    let dir = plugins_dir(state).join(plugin_id);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("secrets.json");
+    let data = serde_json::to_vec(secrets)?;
+    std::fs::write(&path, data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
 fn plugin_id_valid(id: &str) -> bool {
     let re = Regex::new(r"^[a-z0-9][a-z0-9_-]{1,47}$").expect("valid regex");
     re.is_match(id)
@@ -147,7 +223,9 @@ fn validate_safe_rel_path(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains('\0') {
         return false;
     }
-    !path.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    !path
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
 }
 
 /// Validate a plugin archive or standalone `.wasm` module and extract metadata.
@@ -159,7 +237,7 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
     if bytes.len() > MAX_PLUGIN_ZIP_BYTES {
         return Err(ApiError::Custom {
             status: StatusCode::PAYLOAD_TOO_LARGE,
-            detail: "plugin_package_too_large".to_string(),
+            detail: "source_plugin_zip_too_large".to_string(),
         });
     }
 
@@ -172,10 +250,13 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
             id,
             name: format!("WASM Plugin {}", &digest[..8]),
             version: "1.0.0".to_string(),
-            api_version: 3,
+            api_version: PLUGIN_API_VERSION,
             runtime: Some("wasm".to_string()),
             entrypoint: Some("plugin.wasm".to_string()),
             capabilities: vec!["metadata".to_string(), "lyrics".to_string()],
+            network: PluginNetworkSpec::default(),
+            request_pacing: false,
+            settings: Vec::new(),
             description: "Standalone WASM v3 plugin".to_string(),
             homepage: String::new(),
         };
@@ -183,14 +264,13 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
     }
 
     let cursor = Cursor::new(bytes);
-    let mut archive = ZipArchive::new(cursor)
-        .map_err(|_| ApiError::unprocessable("invalid_plugin_archive"))?;
+    let mut archive =
+        ZipArchive::new(cursor).map_err(|_| ApiError::unprocessable("invalid_plugin_archive"))?;
 
     let mut has_py = false;
     let mut has_wasm = false;
     let mut wasm_entry_name: Option<String> = None;
     let mut manifest_raw: Option<String> = None;
-    let mut entry_names = Vec::new();
 
     for i in 0..archive.len() {
         let mut file = archive
@@ -200,7 +280,6 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
         if !validate_safe_rel_path(&name) && !name.ends_with('/') {
             return Err(ApiError::unprocessable("unsafe_plugin_archive_path"));
         }
-        entry_names.push(name.clone());
         if name == "manifest.json" || name.ends_with("/manifest.json") {
             let mut s = String::new();
             file.read_to_string(&mut s)
@@ -231,28 +310,30 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
         return Err(ApiError::unprocessable("invalid_plugin_id"));
     }
 
-    // Legacy Python-only v2 plugin without WASM or native binary entrypoint -> clean 422
     let explicit_runtime = manifest.runtime.as_deref().unwrap_or("");
     let explicit_entry = manifest.entrypoint.as_deref().unwrap_or("");
     let is_wasm_entry = explicit_entry.ends_with(".wasm") || explicit_runtime == "wasm";
-    let is_bin_entry = explicit_runtime == "binary"
+    let is_native_entry = matches!(explicit_runtime, "native" | "binary")
         || (!explicit_entry.is_empty()
             && !explicit_entry.ends_with(".py")
             && !explicit_entry.ends_with(".js")
             && !explicit_entry.ends_with(".ts")
             && !explicit_entry.ends_with(".wasm"));
 
-    if manifest.api_version == 2 && !has_wasm && !is_bin_entry {
+    if manifest.api_version == 2 && !has_wasm && !is_native_entry {
         return Err(ApiError::unprocessable("python_plugin_runtime_removed"));
     }
-    if (explicit_runtime == "python" || explicit_runtime == "node" || explicit_entry.ends_with(".py"))
-        && !has_wasm
+    if matches!(explicit_runtime, "python" | "node")
+        || (explicit_entry.ends_with(".py") && !has_wasm)
     {
         return Err(ApiError::unprocessable("python_plugin_runtime_removed"));
     }
-    if manifest.api_version != 3 && !(has_wasm && manifest.api_version == 2) {
+    if manifest.api_version != PLUGIN_API_VERSION {
         return Err(ApiError::unprocessable("unsupported_plugin_api_version"));
     }
+
+    // Validate `network.allow_hosts`: exact hostnames, no wildcards/schemes/paths.
+    manifest.network.allow_hosts = validate_allow_hosts(&manifest.network.allow_hosts)?;
 
     if is_wasm_entry || has_wasm {
         let entry = if !explicit_entry.is_empty() && explicit_entry.ends_with(".wasm") {
@@ -272,7 +353,7 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
         return Ok((manifest, "wasm".to_string(), wasm_bytes));
     }
 
-    if is_bin_entry {
+    if is_native_entry {
         if !validate_safe_rel_path(explicit_entry) {
             return Err(ApiError::unprocessable("unsafe_binary_entrypoint"));
         }
@@ -285,8 +366,8 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
         if bin_bytes.is_empty() {
             return Err(ApiError::unprocessable("empty_binary_entrypoint"));
         }
-        manifest.runtime = Some("binary".to_string());
-        return Ok((manifest, "binary".to_string(), bin_bytes));
+        manifest.runtime = Some("native".to_string());
+        return Ok((manifest, "native".to_string(), bin_bytes));
     }
 
     if has_py {
@@ -303,132 +384,199 @@ pub fn validate_wasm_module(wasm_bytes: &[u8]) -> ApiResult<Vec<String>> {
     let engine = wasmi::Engine::new(&config);
     let module = wasmi::Module::new(&engine, wasm_bytes)
         .map_err(|e| ApiError::unprocessable(format!("invalid_wasm_module: {e}")))?;
-    let exports = module
-        .exports()
-        .map(|e| e.name().to_string())
-        .collect::<Vec<_>>();
-    Ok(exports)
+    Ok(module.exports().map(|e| e.name().to_string()).collect())
 }
 
-/// Execute a WASM v3 plugin's `ping` or `ws_health` export (if present) using `wasmi` with fuel metering.
-pub fn run_wasm_probe(wasm_bytes: &[u8]) -> ApiResult<Value> {
-    let mut config = wasmi::Config::default();
-    config.consume_fuel(true);
-    let engine = wasmi::Engine::new(&config);
-    let module = wasmi::Module::new(&engine, wasm_bytes)
-        .map_err(|e| ApiError::unprocessable(format!("invalid_wasm_module: {e}")))?;
-    let exports: Vec<String> = module.exports().map(|e| e.name().to_string()).collect();
-
-    let mut store = wasmi::Store::new(&engine, ());
-    store
-        .set_fuel(WASM_FUEL_LIMIT)
-        .map_err(|e| ApiError::internal(format!("wasm_fuel_error: {e}")))?;
-
-    let linker = wasmi::Linker::<()>::new(&engine);
-    let instance = linker
-        .instantiate(&mut store, &module)
-        .map_err(|e| ApiError::unprocessable(format!("wasm_instantiate_failed: {e}")))?
-        .start(&mut store)
-        .map_err(|e| ApiError::unprocessable(format!("wasm_start_failed: {e}")))?;
-
-    let probe_result = if let Some(func) = instance.get_typed_func::<(), i32>(&store, "ws_ping").ok() {
-        let code = func
-            .call(&mut store, ())
-            .map_err(|e| ApiError::unprocessable(format!("wasm_call_failed: {e}")))?;
-        json!({ "called": "ws_ping", "code": code, "ok": code == 0 })
-    } else if let Some(func) = instance.get_typed_func::<(), i32>(&store, "ping").ok() {
-        let code = func
-            .call(&mut store, ())
-            .map_err(|e| ApiError::unprocessable(format!("wasm_call_failed: {e}")))?;
-        json!({ "called": "ping", "code": code, "ok": code == 0 })
+fn load_proxy_settings(state: &AppState) -> (String, Option<String>) {
+    let mode = state
+        .db
+        .write(|conn| {
+            ensure_provider_settings_row(conn)?;
+            let m: String = conn.query_row(
+                "SELECT proxy_mode FROM provider_settings WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(m)
+        })
+        .unwrap_or_else(|_| "environment".to_string());
+    let proxy_url = if mode == "custom" {
+        std::env::var("WILDSTRING_OUTBOUND_PROXY_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
     } else {
-        json!({ "called": Value::Null, "ok": true, "note": "module_validated_no_ping_export" })
+        None
     };
-
-    Ok(json!({
-        "runtime": "wasm",
-        "exports": exports,
-        "probe": probe_result,
-    }))
+    (mode, proxy_url)
 }
 
-/// Run a sandboxed native binary plugin over JSON stdin/stdout with zero shell invocation,
-/// cleared environment, strict timeout, and bounded output cap.
-pub async fn run_binary_json_rpc(exe_path: &Path, request: &Value) -> ApiResult<Value> {
-    let mut child = Command::new(exe_path)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| ApiError::internal(format!("binary_spawn_failed: {e}")))?;
+/// Execute an installed plugin method (`search` | `metadata` | `lyrics` | `ping`) per ABI v3.
+pub async fn invoke_plugin(
+    state: &AppState,
+    plugin_id: &str,
+    method: &str,
+    value: Value,
+) -> ApiResult<Value> {
+    invoke_plugin_inner(state, plugin_id, method, value, None, None).await
+}
 
-    let payload = serde_json::to_vec(request)?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(&payload).await;
-        let _ = stdin.shutdown().await;
+/// Same as `invoke_plugin`, with optional pacing override (used by lyric scan worker)
+/// and test-only host override mapping `allow_hosts` entries to a local mock server.
+pub async fn invoke_plugin_with_options(
+    state: &AppState,
+    plugin_id: &str,
+    method: &str,
+    value: Value,
+    pacing_override_ms: Option<u64>,
+    test_host_override: Option<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    invoke_plugin_inner(
+        state,
+        plugin_id,
+        method,
+        value,
+        pacing_override_ms,
+        test_host_override,
+    )
+    .await
+}
+
+async fn invoke_plugin_inner(
+    state: &AppState,
+    plugin_id: &str,
+    method: &str,
+    value: Value,
+    pacing_override_ms: Option<u64>,
+    test_host_override: Option<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    if !matches!(method, "search" | "metadata" | "lyrics" | "ping") {
+        return Err(ApiError::unprocessable("source_plugin_invalid_method"));
     }
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| ApiError::internal("binary_stdout_missing"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| ApiError::internal("binary_stderr_missing"))?;
+    let (manifest_raw, cfg_raw): (String, String) = state.db.read(|conn| {
+        let m: String = conn
+            .query_row(
+                "SELECT manifest FROM source_plugin_packages WHERE plugin_id = ?",
+                params![plugin_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| ApiError::not_found("plugin_not_found"))?;
+        let c: String = conn
+            .query_row(
+                "SELECT config FROM source_plugin_settings WHERE plugin_id = ?",
+                params![plugin_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| "{}".to_string());
+        Ok((m, c))
+    })?;
 
-    let run_fut = async {
-        let mut out_buf = Vec::new();
-        let mut err_buf = Vec::new();
-        stdout
-            .take((MAX_PLUGIN_STDIO_BYTES + 1) as u64)
-            .read_to_end(&mut out_buf)
-            .await?;
-        stderr
-            .take(65536)
-            .read_to_end(&mut err_buf)
-            .await?;
-        let status = child.wait().await?;
-        Ok::<_, std::io::Error>((out_buf, err_buf, status))
-    };
+    let manifest: PluginManifest = serde_json::from_str(&manifest_raw)?;
+    let config = parse_json_value(Some(cfg_raw), json!({}));
+    let secrets = load_plugin_secrets(state, plugin_id);
+    let request = json!({
+        "method": method,
+        "value": value,
+        "config": config,
+        "secrets": secrets,
+    });
 
-    let (out_buf, err_buf, status) = tokio::time::timeout(PLUGIN_TIMEOUT, run_fut)
-        .await
-        .map_err(|_| ApiError::Custom {
-            status: StatusCode::GATEWAY_TIMEOUT,
-            detail: "plugin_execution_timeout".to_string(),
-        })?
-        .map_err(|e| ApiError::internal(format!("binary_io_failed: {e}")))?;
-
-    if out_buf.len() > MAX_PLUGIN_STDIO_BYTES {
-        return Err(ApiError::unprocessable("plugin_output_too_large"));
+    let dir = plugins_dir(state).join(plugin_id);
+    match manifest.runtime.as_deref() {
+        Some("wasm") => {
+            let wasm_bytes = std::fs::read(dir.join("plugin.wasm"))?;
+            let (proxy_mode, proxy_url) = load_proxy_settings(state);
+            let mut fetch_cfg = HostFetchConfig::new(
+                plugin_id,
+                manifest.network.allow_hosts.clone(),
+                manifest.request_pacing,
+            );
+            if let Some(ms) = pacing_override_ms {
+                fetch_cfg.pacing_ms = ms.max(fetch_cfg.pacing_ms);
+            }
+            fetch_cfg.proxy_mode = proxy_mode;
+            fetch_cfg.proxy_url = proxy_url;
+            fetch_cfg.test_host_override = test_host_override;
+            fetch_cfg.invocation_timeout = Duration::from_secs(50);
+            run_wasm_invocation(wasm_bytes, request, fetch_cfg, Some(state.db.clone())).await
+        }
+        Some("native") | Some("binary") => {
+            let bin_path = dir.join("plugin.bin");
+            let state_dir = plugin_state_dir(state, plugin_id);
+            run_native_invocation(&bin_path, &state_dir, &request).await
+        }
+        _ => Err(ApiError::unprocessable("python_plugin_runtime_removed")),
     }
-    if !status.success() {
-        let err_text = String::from_utf8_lossy(&err_buf);
-        return Err(ApiError::unprocessable(format!(
-            "plugin_exited_{}: {}",
-            status.code().unwrap_or(-1),
-            err_text.trim()
-        )));
-    }
-    let parsed: Value = serde_json::from_slice(&out_buf)
-        .map_err(|e| ApiError::unprocessable(format!("plugin_invalid_json_output: {e}")))?;
-    Ok(parsed)
+}
+
+/// Return enabled external plugins that support lyrics, ordered by priority.
+pub fn list_enabled_lyric_plugins(state: &AppState) -> Vec<(String, String, bool)> {
+    state
+        .db
+        .read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT p.plugin_id, p.manifest
+                 FROM source_plugin_packages p
+                 JOIN source_plugin_settings s ON s.plugin_id = p.plugin_id
+                 WHERE s.enabled = 1 AND s.lyrics_enabled = 1
+                 ORDER BY s.priority ASC, p.plugin_id ASC",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, raw) = row?;
+                if let Ok(m) = serde_json::from_str::<PluginManifest>(&raw) {
+                    if m.capabilities.iter().any(|c| c == "lyrics") {
+                        out.push((id, m.name, m.request_pacing));
+                    }
+                }
+            }
+            Ok(out)
+        })
+        .unwrap_or_default()
+}
+
+/// Return enabled external plugins that support metadata, ordered by priority.
+pub fn list_enabled_metadata_plugins(state: &AppState) -> Vec<(String, String)> {
+    state
+        .db
+        .read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT p.plugin_id, p.manifest
+                 FROM source_plugin_packages p
+                 JOIN source_plugin_settings s ON s.plugin_id = p.plugin_id
+                 WHERE s.enabled = 1 AND s.metadata_enabled = 1
+                 ORDER BY s.priority ASC, p.plugin_id ASC",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, raw) = row?;
+                if let Ok(m) = serde_json::from_str::<PluginManifest>(&raw) {
+                    if m.capabilities.iter().any(|c| c == "metadata") {
+                        out.push((id, m.name));
+                    }
+                }
+            }
+            Ok(out)
+        })
+        .unwrap_or_default()
 }
 
 async fn catalog(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
     let mut items = Vec::new();
 
-    let settings_map: std::collections::HashMap<String, (i64, i64, i64, i64, Value, i64)> = state
-        .db
-        .read(|conn| {
+    let settings_map: HashMap<String, (i64, i64, i64, i64, Value, i64)> =
+        state.db.read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT plugin_id, enabled, metadata_enabled, lyrics_enabled, priority, config, version
-                 FROM source_plugin_settings",
-            )?;
+            "SELECT plugin_id, enabled, metadata_enabled, lyrics_enabled, priority, config, version
+             FROM source_plugin_settings",
+        )?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -440,7 +588,7 @@ async fn catalog(State(state): State<AppState>, user: AuthUser) -> ApiResult<Jso
                     r.get::<_, i64>(6)?,
                 ))
             })?;
-            let mut map = std::collections::HashMap::new();
+            let mut map = HashMap::new();
             for row in rows {
                 let (id, en, meta, lyr, prio, cfg, ver) = row?;
                 map.insert(id, (en, meta, lyr, prio, cfg, ver));
@@ -449,16 +597,18 @@ async fn catalog(State(state): State<AppState>, user: AuthUser) -> ApiResult<Jso
         })?;
 
     for b in builtin_plugins() {
-        let (en, meta, lyr, prio, cfg, ver) = settings_map
-            .get(b.id)
-            .cloned()
-            .unwrap_or((1, 1, 1, 50, json!({}), 1));
+        let (en, meta, lyr, prio, cfg, ver) =
+            settings_map
+                .get(b.id)
+                .cloned()
+                .unwrap_or((1, 1, 1, 50, json!({}), 1));
         items.push(json!({
             "id": b.id,
             "name": b.name,
             "runtime": b.runtime,
             "builtin": true,
-            "api_version": 3,
+            "available": true,
+            "api_version": PLUGIN_API_VERSION,
             "capabilities": b.capabilities,
             "description": b.description,
             "enabled": en != 0,
@@ -488,17 +638,25 @@ async fn catalog(State(state): State<AppState>, user: AuthUser) -> ApiResult<Jso
     })?;
 
     for (id, sha, manifest, imported_at) in packages {
-        let (en, meta, lyr, prio, cfg, ver) = settings_map
-            .get(&id)
-            .cloned()
-            .unwrap_or((0, 1, 1, 50, json!({}), 1));
+        let (en, meta, lyr, prio, cfg, ver) =
+            settings_map
+                .get(&id)
+                .cloned()
+                .unwrap_or((0, 1, 1, 50, json!({}), 1));
+        let secrets = load_plugin_secrets(&state, &id);
+        let configured_secrets: Vec<String> = secrets.keys().cloned().collect();
         items.push(json!({
             "id": id,
             "name": manifest.get("name").cloned().unwrap_or_else(|| json!(id)),
             "runtime": manifest.get("runtime").cloned().unwrap_or_else(|| json!("wasm")),
             "builtin": false,
-            "api_version": manifest.get("api_version").cloned().unwrap_or_else(|| json!(3)),
+            "available": true,
+            "api_version": manifest.get("api_version").cloned().unwrap_or_else(|| json!(PLUGIN_API_VERSION)),
             "capabilities": manifest.get("capabilities").cloned().unwrap_or_else(|| json!([])),
+            "network": manifest.get("network").cloned().unwrap_or_else(|| json!({ "allow_hosts": [] })),
+            "request_pacing": manifest.get("request_pacing").cloned().unwrap_or(Value::Bool(false)),
+            "settings": manifest.get("settings").cloned().unwrap_or_else(|| json!([])),
+            "configured_secrets": configured_secrets,
             "description": manifest.get("description").cloned().unwrap_or_else(|| json!("")),
             "sha256": sha,
             "imported_at": imported_at,
@@ -513,9 +671,10 @@ async fn catalog(State(state): State<AppState>, user: AuthUser) -> ApiResult<Jso
     }
 
     Ok(Json(json!({
+        "items": items,
         "plugins": items,
-        "supported_runtimes": ["native", "wasm", "binary"],
-        "api_version": 3,
+        "supported_runtimes": ["wasm", "native"],
+        "api_version": PLUGIN_API_VERSION,
     })))
 }
 
@@ -537,7 +696,7 @@ async fn import_plugin(
 
     if runtime == "wasm" {
         std::fs::write(dir.join("plugin.wasm"), &entry_bytes)?;
-    } else if runtime == "binary" {
+    } else if runtime == "native" {
         let bin_path = dir.join("plugin.bin");
         std::fs::write(&bin_path, &entry_bytes)?;
         #[cfg(unix)]
@@ -589,7 +748,9 @@ fn extract_upload_bytes(headers: &HeaderMap, body: &Bytes) -> ApiResult<Vec<u8>>
         .split(';')
         .find_map(|part| {
             let trimmed = part.trim();
-            trimmed.strip_prefix("boundary=").map(|b| b.trim_matches('"'))
+            trimmed
+                .strip_prefix("boundary=")
+                .map(|b| b.trim_matches('"'))
         })
         .ok_or_else(|| ApiError::bad_request("missing_multipart_boundary"))?;
     let delim = format!("--{boundary}").into_bytes();
@@ -616,7 +777,10 @@ fn extract_upload_bytes(headers: &HeaderMap, body: &Bytes) -> ApiResult<Vec<u8>>
 fn split_bytes<'a>(haystack: &'a [u8], needle: &[u8]) -> Vec<&'a [u8]> {
     let mut out = Vec::new();
     let mut start = 0;
-    while let Some(pos) = haystack[start..].windows(needle.len()).position(|w| w == needle) {
+    while let Some(pos) = haystack[start..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+    {
         out.push(&haystack[start..start + pos]);
         start += pos + needle.len();
     }
@@ -638,6 +802,53 @@ async fn save_settings(
     if !plugin_id_valid(&identity) {
         return Err(ApiError::unprocessable("invalid_plugin_id"));
     }
+
+    // Separate secret keys defined in manifest so secrets are never written into DB config JSON.
+    let secret_keys: Vec<String> = state
+        .db
+        .read(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT manifest FROM source_plugin_packages WHERE plugin_id = ?",
+                    params![identity],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(raw
+                .and_then(|s| serde_json::from_str::<PluginManifest>(&s).ok())
+                .map(|m| {
+                    m.settings
+                        .into_iter()
+                        .filter(|f| f.kind == "secret")
+                        .map(|f| f.key)
+                        .collect()
+                })
+                .unwrap_or_default())
+        })
+        .unwrap_or_default();
+
+    let mut clean_config = body.config;
+    if !secret_keys.is_empty() || body.clear_secrets.is_some() {
+        let mut secrets = load_plugin_secrets(&state, &identity);
+        if let Some(ref clears) = body.clear_secrets {
+            for k in clears {
+                secrets.remove(k);
+            }
+        }
+        if let Some(Value::Object(ref mut map)) = clean_config {
+            for k in &secret_keys {
+                if let Some(v) = map.remove(k) {
+                    if let Some(s) = v.as_str() {
+                        if !s.is_empty() {
+                            secrets.insert(k.clone(), s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        save_plugin_secrets(&state, &identity, &secrets)?;
+    }
+
     state.db.write(|conn| {
         conn.execute(
             "INSERT OR IGNORE INTO source_plugin_settings(plugin_id, enabled, metadata_enabled, lyrics_enabled, priority, config, version)
@@ -653,15 +864,14 @@ async fn save_settings(
             )?;
         if let Some(expected) = body.version {
             if expected != cur_ver {
-                return Err(ApiError::conflict("settings_version_conflict"));
+                return Err(ApiError::conflict("source_plugin_version_conflict"));
             }
         }
         let next_en = body.enabled.map(i64::from).unwrap_or(cur_en);
         let next_meta = body.metadata_enabled.map(i64::from).unwrap_or(cur_meta);
         let next_lyr = body.lyrics_enabled.map(i64::from).unwrap_or(cur_lyr);
-        let next_prio = body.priority.unwrap_or(cur_prio).clamp(0, 1000);
-        let next_cfg = body
-            .config
+        let next_prio = body.priority.unwrap_or(cur_prio).clamp(0, 100);
+        let next_cfg = clean_config
             .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "{}".to_string()))
             .unwrap_or(cur_cfg);
         conn.execute(
@@ -686,12 +896,31 @@ async fn uninstall_plugin(
     State(state): State<AppState>,
     user: AuthUser,
     AxumPath(identity): AxumPath<String>,
+    Query(query): Query<UninstallQuery>,
 ) -> ApiResult<Response> {
     user.require_owner()?;
     if builtin_plugins().iter().any(|b| b.id == identity) {
         return Err(ApiError::unprocessable("cannot_uninstall_builtin_plugin"));
     }
     let deleted = state.db.write(|conn| {
+        if let Some(expected) = query.version {
+            let row: Option<(i64, i64)> = conn
+                .query_row(
+                    "SELECT enabled, version FROM source_plugin_settings WHERE plugin_id = ?",
+                    params![identity],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match row {
+                Some((_, v)) if v != expected => {
+                    return Err(ApiError::conflict("source_plugin_version_conflict"));
+                }
+                Some((en, _)) if en != 0 => {
+                    return Err(ApiError::conflict("source_plugin_disable_first"));
+                }
+                _ => {}
+            }
+        }
         let c = conn.execute(
             "DELETE FROM source_plugin_packages WHERE plugin_id = ?",
             params![identity],
@@ -753,50 +982,22 @@ async fn test_plugin(
         })));
     }
 
-    let manifest_raw: Option<String> = state.db.read(|conn| {
-        Ok(conn
-            .query_row(
-                "SELECT manifest FROM source_plugin_packages WHERE plugin_id = ?",
-                params![identity],
-                |r| r.get(0),
-            )
-            .optional()?)
-    })?;
-    let manifest_str = manifest_raw.ok_or_else(|| ApiError::not_found("plugin_not_found"))?;
-    let manifest: PluginManifest = serde_json::from_str(&manifest_str)?;
+    let (method, value) = match body {
+        Some(Json(b)) => {
+            let m = b.method.or(b.action).unwrap_or_else(|| "ping".to_string());
+            let v = b.value.or(b.payload).unwrap_or(Value::Null);
+            (m, v)
+        }
+        None => ("ping".to_string(), Value::Null),
+    };
 
-    let dir = plugins_dir(&state).join(&identity);
-    match manifest.runtime.as_deref() {
-        Some("wasm") => {
-            let wasm_path = dir.join("plugin.wasm");
-            let wasm_bytes = std::fs::read(&wasm_path)?;
-            let probe = tokio::task::spawn_blocking(move || run_wasm_probe(&wasm_bytes))
-                .await
-                .map_err(|_| ApiError::internal("wasm_task_failed"))??;
-            Ok(Json(json!({
-                "ok": true,
-                "plugin_id": identity,
-                "result": probe,
-            })))
-        }
-        Some("binary") => {
-            let bin_path = dir.join("plugin.bin");
-            let req = body
-                .map(|b| {
-                    json!({
-                        "action": b.0.action.unwrap_or_else(|| "ping".to_string()),
-                        "payload": b.0.payload.unwrap_or_else(|| json!({})),
-                    })
-                })
-                .unwrap_or_else(|| json!({ "action": "ping", "payload": {} }));
-            let resp = run_binary_json_rpc(&bin_path, &req).await?;
-            Ok(Json(json!({
-                "ok": true,
-                "plugin_id": identity,
-                "runtime": "binary",
-                "result": resp,
-            })))
-        }
-        _ => Err(ApiError::unprocessable("python_plugin_runtime_removed")),
-    }
+    let result = invoke_plugin(&state, &identity, &method, value).await?;
+    let count = result.as_array().map(|a| a.len().min(3));
+    Ok(Json(json!({
+        "ok": if method == "ping" { result.as_str() == Some("pong") } else { true },
+        "plugin_id": identity,
+        "method": method,
+        "result": result,
+        "count": count,
+    })))
 }

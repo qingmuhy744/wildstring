@@ -72,19 +72,75 @@ async fn status(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json
     let db_ok = state.db.check_ready();
     let (data_version, schema_version) = state.db.total_changes_seq();
 
+    let now = now_unix();
+    let debug_active = debug_until > now;
+    let enabled = settings
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let retention_hours = settings
+        .get("retention_hours")
+        .and_then(Value::as_i64)
+        .unwrap_or(24);
+    let retention_days = (retention_hours / 24).max(1);
+    let log_level = settings
+        .get("level")
+        .and_then(Value::as_str)
+        .unwrap_or("INFO");
+    let log_version = settings.get("version").and_then(Value::as_i64).unwrap_or(1);
+    let debug_module = settings
+        .get("debug_module")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let build_number = std::env::var("WILDSTRING_BUILD_NUMBER")
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok());
+    let commit_sha = std::env::var("WILDSTRING_COMMIT_SHA")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let commit_time = std::env::var("WILDSTRING_COMMIT_TIME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let build = json!({
+        "version": APP_VERSION,
+        "commit_sha": commit_sha,
+        "commit_time": commit_time,
+        "build_number": build_number,
+        "dirty": false,
+    });
+    let logging = json!({
+        "retention_days": retention_days,
+        "max_bytes": 50 * 1024 * 1024,
+        "degraded": false,
+        "dropped_events": 0,
+        "debug_until": if debug_active { json!(debug_until) } else { Value::Null },
+        "debug_module": debug_module,
+        "capture_stack": false,
+        "enabled": enabled,
+        "level": log_level,
+        "version": log_version,
+    });
+
     Ok(Json(json!({
         "ok": db_ok,
         "version": APP_VERSION,
+        "build": build,
+        "schema_version": schema_version,
+        "logging": logging,
+        "external_services": ["musicbrainz", "lastfm", "caa", "acoustid"],
+        "agent_available": true,
         "environment": state.config.environment,
         "runtime": "rust",
-        "enabled": settings.get("enabled").and_then(Value::as_bool).unwrap_or(true),
-        "debug_active": debug_until > now_unix(),
-        "debug_until": if debug_until > now_unix() { json!(debug_until) } else { Value::Null },
-        "retention_hours": settings.get("retention_hours").and_then(Value::as_i64).unwrap_or(24),
+        "enabled": enabled,
+        "debug_active": debug_active,
+        "debug_until": if debug_active { json!(debug_until) } else { Value::Null },
+        "retention_hours": retention_hours,
         "event_count": event_count,
         "db_ready": db_ok,
         "data_version": data_version,
-        "schema_version": schema_version,
         "server_time": now_iso(),
     })))
 }

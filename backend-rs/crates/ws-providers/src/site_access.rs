@@ -1,11 +1,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use axum::{
-    extract::State,
-    routing::get,
-    Json, Router,
-};
+use axum::{extract::State, routing::get, Json, Router};
 use regex::Regex;
 use rusqlite::params;
 use serde::Deserialize;
@@ -29,7 +25,9 @@ pub fn router() -> Router<AppState> {
 pub fn normalize_host(value: &str) -> Result<String, ApiError> {
     if value.is_empty()
         || value != value.trim()
-        || value.chars().any(|c| matches!(c, '/' | '\\' | '@' | '?' | '#' | '%'))
+        || value
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '@' | '?' | '#' | '%'))
     {
         return Err(ApiError::unprocessable(
             "Use a hostname or IP without URL, port or path",
@@ -41,9 +39,7 @@ pub fn normalize_host(value: &str) -> Result<String, ApiError> {
     let host = value.trim_end_matches('.').to_ascii_lowercase();
     let label_re = Regex::new(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
         .map_err(|_| ApiError::internal("regex_error"))?;
-    if host.is_empty()
-        || host.len() > 253
-        || !host.split('.').all(|label| label_re.is_match(label))
+    if host.is_empty() || host.len() > 253 || !host.split('.').all(|label| label_re.is_match(label))
     {
         return Err(ApiError::unprocessable("Invalid hostname"));
     }

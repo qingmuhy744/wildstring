@@ -43,7 +43,10 @@ async fn send_json(
     bearer: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, http::HeaderMap, Value) {
-    let mut builder = Request::builder().method(method).uri(uri).header(header::HOST, "localhost:8000");
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "localhost:8000");
     if let Some(c) = cookie {
         builder = builder.header(header::COOKIE, format!("wildstring_session={c}"));
     }
@@ -70,7 +73,7 @@ async fn send_json(
 async fn conversations_and_drafts_lifecycle() {
     let (app, _state, cookie, _dir) = setup_app();
 
-    // Create conversation & send message
+    // Create conversation & message requires a configured model connection (422 without one)
     let (st, _, conv) = send_json(
         &app,
         "POST",
@@ -80,7 +83,7 @@ async fn conversations_and_drafts_lifecycle() {
         Some(json!({ "title": "测试对话" })),
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(st, StatusCode::OK);
     let conv_id = conv["id"].as_str().unwrap();
 
     let (st, _, msg) = send_json(
@@ -92,8 +95,8 @@ async fn conversations_and_drafts_lifecycle() {
         Some(json!({ "content": "帮我看看曲库" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(msg["status"], "completed");
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(msg["detail"], "ai_connection_required");
 
     // Draft create -> patch -> approve -> apply -> revert
     let (st, _, draft) = send_json(
@@ -188,7 +191,7 @@ async fn scoped_credential_and_mcp_protocol() {
         Some(json!({ "name": "test-mcp", "scopes": ["library:read"] })),
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(st, StatusCode::OK);
     let pat = cred["token"].as_str().unwrap();
     let cred_id = cred["id"].as_str().unwrap();
     assert!(pat.starts_with("ws_"));
@@ -382,13 +385,24 @@ async fn cast_nodes_devices_commands_and_events_sse() {
     assert!(node["token"].as_str().unwrap().starts_with("wsc_"));
 
     // List nodes & devices
-    let (st, _, nodes) = send_json(&app, "GET", "/api/v1/cast/nodes", Some(&cookie), None, None).await;
+    let (st, _, nodes) =
+        send_json(&app, "GET", "/api/v1/cast/nodes", Some(&cookie), None, None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(nodes["total"], 1);
 
-    let (st, _, devs) = send_json(&app, "GET", "/api/v1/cast/devices", Some(&cookie), None, None).await;
+    let (st, _, devs) = send_json(
+        &app,
+        "GET",
+        "/api/v1/cast/devices",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(devs["total"], 0);
+    assert_eq!(devs["devices"].as_array().unwrap().len(), 0);
+    assert_eq!(devs["nodes"].as_array().unwrap().len(), 1);
+    assert!(devs["states"].is_object());
 
     // Command to offline node returns 404
     let (st, _, _) = send_json(

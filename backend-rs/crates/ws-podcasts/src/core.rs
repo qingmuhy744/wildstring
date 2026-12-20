@@ -24,10 +24,7 @@ use crate::feed::{parse_feed, parse_opml, render_opml, ParsedFeed};
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/v1/podcasts",
-            get(list_podcasts).post(create_podcast),
-        )
+        .route("/api/v1/podcasts", get(list_podcasts).post(create_podcast))
         .route(
             "/api/v1/podcasts/catalog-settings",
             get(get_catalog_settings).put(update_catalog_settings),
@@ -54,7 +51,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/podcasts/{podcast_id}",
             get(get_podcast).delete(delete_podcast),
         )
-        .route("/api/v1/podcasts/{podcast_id}/cover", get(get_podcast_cover))
+        .route(
+            "/api/v1/podcasts/{podcast_id}/cover",
+            get(get_podcast_cover),
+        )
         .route(
             "/api/v1/podcasts/{podcast_id}/follow",
             put(set_podcast_follow),
@@ -71,10 +71,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/podcasts/{podcast_id}/refresh",
             post(refresh_podcast),
         )
-        .route(
-            "/api/v1/podcasts/{podcast_id}/episodes",
-            get(list_episodes),
-        )
+        .route("/api/v1/podcasts/{podcast_id}/episodes", get(list_episodes))
         .route(
             "/api/v1/podcasts/{podcast_id}/episode-selection",
             get(get_episode_selection),
@@ -83,10 +80,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/podcasts/{podcast_id}/episode-actions",
             post(run_episode_actions),
         )
-        .route(
-            "/api/v1/podcasts/episodes/{episode_id}",
-            get(get_episode),
-        )
+        .route("/api/v1/podcasts/episodes/{episode_id}", get(get_episode))
         .route(
             "/api/v1/podcasts/episodes/{episode_id}/stream",
             get(stream_episode_get).head(stream_episode_head),
@@ -190,7 +184,7 @@ async fn list_podcasts(
         }
         Ok(out)
     })?;
-    Ok(Json(json!({ "podcasts": items, "items": items })))
+    Ok(Json(Value::Array(items)))
 }
 
 #[derive(Deserialize)]
@@ -359,7 +353,18 @@ async fn create_podcast(
             "INSERT OR IGNORE INTO podcast_follows (user_id, podcast_id) VALUES (?1, ?2)",
             params![user.id, pid],
         )?;
-        podcast_row_to_json(conn, &user.id, &pid)
+        let podcast = podcast_row_to_json(conn, &user.id, &pid)?;
+        let mut stmt = conn.prepare(
+            "SELECT id FROM podcast_episodes WHERE podcast_id = ?1 ORDER BY pub_date DESC, created_at DESC",
+        )?;
+        let ep_ids: Vec<String> = stmt
+            .query_map(params![pid], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut episodes = Vec::with_capacity(ep_ids.len());
+        for eid in ep_ids {
+            episodes.push(episode_row_to_json(conn, &user.id, &eid)?);
+        }
+        Ok(json!({ "podcast": podcast, "episodes": episodes }))
     })?;
 
     Ok((StatusCode::CREATED, Json(out)))
@@ -372,7 +377,18 @@ async fn get_podcast(
 ) -> ApiResult<Json<Value>> {
     let out = state.db.read(|conn| {
         require_podcast(conn, &user, &podcast_id)?;
-        podcast_row_to_json(conn, &user.id, &podcast_id)
+        let podcast = podcast_row_to_json(conn, &user.id, &podcast_id)?;
+        let mut stmt = conn.prepare(
+            "SELECT id FROM podcast_episodes WHERE podcast_id = ?1 ORDER BY pub_date DESC, created_at DESC",
+        )?;
+        let ep_ids: Vec<String> = stmt
+            .query_map(params![podcast_id], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut episodes = Vec::with_capacity(ep_ids.len());
+        for eid in ep_ids {
+            episodes.push(episode_row_to_json(conn, &user.id, &eid)?);
+        }
+        Ok(json!({ "podcast": podcast, "episodes": episodes }))
     })?;
     Ok(Json(out))
 }
@@ -434,10 +450,7 @@ async fn get_podcast_cover(
             [
                 (header::CONTENT_TYPE, cached.content_type),
                 (header::ETAG, cached.etag),
-                (
-                    header::CACHE_CONTROL,
-                    "private, max-age=3600".to_string(),
-                ),
+                (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
             ],
             cached.bytes,
         )
@@ -479,10 +492,7 @@ async fn get_podcast_cover(
         [
             (header::CONTENT_TYPE, content_type),
             (header::ETAG, etag),
-            (
-                header::CACHE_CONTROL,
-                "private, max-age=3600".to_string(),
-            ),
+            (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
         ],
         bytes,
     )
@@ -515,7 +525,9 @@ async fn set_podcast_follow(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "podcast_id": podcast_id, "followed": body.followed })))
+    Ok(Json(
+        json!({ "podcast_id": podcast_id, "followed": body.followed }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -682,7 +694,7 @@ async fn list_publishers(State(state): State<AppState>, user: AuthUser) -> ApiRe
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     })?;
-    Ok(Json(json!({ "publishers": items, "items": items })))
+    Ok(Json(Value::Array(items)))
 }
 
 async fn get_publisher(
@@ -713,9 +725,12 @@ async fn get_publisher(
             podcasts.push(podcast_row_to_json(conn, &user.id, &pid)?);
         }
         Ok(json!({
-            "id": id,
-            "name": name,
-            "created_at": created_at,
+            "publisher": {
+                "id": id,
+                "name": name,
+                "created_at": created_at,
+                "podcast_count": podcasts.len(),
+            },
             "podcasts": podcasts,
         }))
     })?;
@@ -727,60 +742,17 @@ async fn refresh_podcast(
     user: AuthUser,
     AxumPath(podcast_id): AxumPath<String>,
 ) -> ApiResult<Json<Value>> {
-    let feed_url: String = state.db.read(|conn| {
-        require_podcast(conn, &user, &podcast_id)?;
-        conn.query_row(
-            "SELECT feed_url FROM podcasts WHERE id = ?1",
-            params![podcast_id],
-            |r| r.get(0),
-        )
-        .map_err(ApiError::from)
-    })?;
-    let url = resolve_and_validate_url(&feed_url, &state.config).await?;
-    let resp = state
-        .http
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| ApiError::BadGateway(format!("feed_fetch_error: {e}")))?;
-    if !resp.status().is_success() {
-        return Err(ApiError::BadGateway(format!(
-            "feed_http_status: {}",
-            resp.status()
-        )));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| ApiError::BadGateway(format!("feed_read_error: {e}")))?;
-    let feed = parse_feed(&bytes)?;
-    let now = now_iso();
-    let (added, podcast) = state.db.write(|conn| {
-        if !feed.title.is_empty() {
-            conn.execute(
-                "UPDATE podcasts SET title = ?1, author = ?2, description = ?3,
-                 cover_url = CASE WHEN ?4 != '' THEN ?4 ELSE cover_url END,
-                 show_type = CASE WHEN ?5 != '' THEN ?5 ELSE show_type END,
-                 last_updated_at = ?6
-                 WHERE id = ?7",
-                params![
-                    feed.title,
-                    feed.author,
-                    feed.description,
-                    feed.cover_url,
-                    feed.show_type,
-                    now,
-                    podcast_id
-                ],
-            )?;
-        }
-        let added = upsert_episodes(conn, &podcast_id, &feed)?;
-        let podcast = podcast_row_to_json(conn, &user.id, &podcast_id)?;
-        Ok((added, podcast))
-    })?;
+    state
+        .db
+        .read(|conn| require_podcast(conn, &user, &podcast_id))?;
+    let outcome = crate::background::refresh_podcast_by_id(&state, &podcast_id, true).await?;
+    let podcast = state
+        .db
+        .read(|conn| podcast_row_to_json(conn, &user.id, &podcast_id))?;
     Ok(Json(json!({
         "podcast_id": podcast_id,
-        "new_episodes": added,
+        "not_modified": outcome.not_modified,
+        "new_episodes": outcome.new_episodes,
         "podcast": podcast,
     })))
 }
@@ -790,52 +762,35 @@ async fn refresh_all_podcasts(
     user: AuthUser,
 ) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
-    let list: Vec<(String, String)> = state.db.read(|conn| {
-        let mut stmt = conn.prepare("SELECT id, feed_url FROM podcasts WHERE auto_update = 1")?;
+    let list: Vec<String> = state.db.read(|conn| {
+        let mut stmt = conn.prepare("SELECT id FROM podcasts WHERE auto_update = 1")?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     })?;
     let mut refreshed = 0usize;
+    let mut not_modified = 0usize;
     let mut new_episodes = 0usize;
     let mut failed = 0usize;
-    for (pid, feed_url) in list {
-        let Ok(url) = resolve_and_validate_url(&feed_url, &state.config).await else {
-            failed += 1;
-            continue;
-        };
-        let Ok(resp) = state.http.get(url).send().await else {
-            failed += 1;
-            continue;
-        };
-        if !resp.status().is_success() {
-            failed += 1;
-            continue;
-        }
-        let Ok(bytes) = resp.bytes().await else {
-            failed += 1;
-            continue;
-        };
-        let Ok(feed) = parse_feed(&bytes) else {
-            failed += 1;
-            continue;
-        };
-        if let Ok(added) = state.db.write(|conn| {
-            conn.execute(
-                "UPDATE podcasts SET last_updated_at = ?1 WHERE id = ?2",
-                params![now_iso(), pid],
-            )?;
-            upsert_episodes(conn, &pid, &feed)
-        }) {
-            refreshed += 1;
-            new_episodes += added;
-        } else {
-            failed += 1;
+    for pid in list {
+        match crate::background::refresh_podcast_by_id(&state, &pid, true).await {
+            Ok(outcome) => {
+                if outcome.not_modified {
+                    not_modified += 1;
+                } else {
+                    refreshed += 1;
+                    new_episodes += outcome.new_episodes;
+                }
+            }
+            Err(_) => {
+                failed += 1;
+            }
         }
     }
     Ok(Json(json!({
-        "refreshed": refreshed,
+        "refreshed_count": refreshed,
+        "not_modified_count": not_modified,
         "new_episodes": new_episodes,
         "failed": failed,
     })))
@@ -1122,16 +1077,15 @@ struct OpmlBody {
     xml: Option<String>,
 }
 
-async fn opml_parse(
-    _user: AuthUser,
-    Json(body): Json<OpmlBody>,
-) -> ApiResult<Json<Value>> {
+async fn opml_parse(_user: AuthUser, Json(body): Json<OpmlBody>) -> ApiResult<Json<Value>> {
     let xml = body
         .content
         .or(body.xml)
         .ok_or_else(|| ApiError::unprocessable("opml_content_required"))?;
     let entries = parse_opml(&xml)?;
-    Ok(Json(json!({ "feeds": entries, "items": entries, "count": entries.len() })))
+    Ok(Json(
+        json!({ "feeds": entries, "items": entries, "count": entries.len() }),
+    ))
 }
 
 async fn opml_import(
@@ -1221,43 +1175,29 @@ async fn get_identity_backfill(
     user: AuthUser,
 ) -> ApiResult<Json<Value>> {
     user.require_owner()?;
-    let (total, missing): (i64, i64) = state.db.read(|conn| {
-        let total: i64 = conn.query_row("SELECT COUNT(*) FROM podcasts", [], |r| r.get(0))?;
-        let missing: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM podcasts WHERE feed_url_normalized IS NULL OR feed_url_normalized = ''",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok((total, missing))
-    })?;
-    Ok(Json(json!({
-        "total": total,
-        "missing_normalized": missing,
-        "status": "idle",
-    })))
+    Ok(Json(crate::background::identity_backfill_status(&state)?))
+}
+
+#[derive(Deserialize, Default)]
+struct BackfillStartBody {
+    limit: Option<usize>,
+    retry_unmatched: Option<bool>,
 }
 
 async fn run_identity_backfill(
     State(state): State<AppState>,
     user: AuthUser,
+    body: Option<Json<BackfillStartBody>>,
 ) -> ApiResult<Json<Value>> {
     user.require_owner()?;
-    let updated = state.db.write(|conn| {
-        let mut stmt = conn.prepare("SELECT id, feed_url FROM podcasts")?;
-        let rows: Vec<(String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut n = 0usize;
-        for (id, url) in rows {
-            let norm = normalize_feed_url(&url);
-            n += conn.execute(
-                "UPDATE podcasts SET feed_url_normalized = ?1 WHERE id = ?2",
-                params![norm, id],
-            )?;
-        }
-        Ok(n)
-    })?;
-    Ok(Json(json!({ "updated": updated, "status": "completed" })))
+    let Json(input) = body.unwrap_or_default();
+    let status = crate::background::run_identity_backfill_once(
+        &state,
+        input.limit.unwrap_or(100),
+        input.retry_unmatched.unwrap_or(false),
+    )
+    .await?;
+    Ok(Json(status))
 }
 
 async fn list_identity_duplicates(
@@ -1265,10 +1205,11 @@ async fn list_identity_duplicates(
     user: AuthUser,
 ) -> ApiResult<Json<Value>> {
     user.require_owner()?;
-    let groups = state.db.read(|conn| {
+    let (groups, verified, possible) = state.db.read(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, title, feed_url, feed_url_normalized, itunes_id
-             FROM podcasts ORDER BY created_at ASC",
+            "SELECT id, title, author, feed_url, cover_url, feed_url_normalized, itunes_id,
+                    itunes_check_status, created_at
+             FROM podcasts ORDER BY created_at ASC, id ASC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -1276,13 +1217,17 @@ async fn list_identity_duplicates(
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let mut by_key: HashMap<String, Vec<Value>> = HashMap::new();
-        for (id, title, url, norm, itunes) in rows {
+        for (id, title, author, url, cover_url, norm, itunes, check_status, created_at) in rows {
             let key = if let Some(ref iid) = itunes.as_ref().filter(|s| !s.is_empty()) {
                 format!("itunes:{iid}")
             } else {
@@ -1294,18 +1239,43 @@ async fn list_identity_duplicates(
             by_key.entry(key).or_default().push(json!({
                 "id": id,
                 "title": title,
+                "author": author,
                 "feed_url": url,
+                "cover_url": cover_url,
                 "itunes_id": itunes,
+                "itunes_check_status": check_status,
+                "created_at": created_at,
             }));
         }
+        let mut verified = 0usize;
+        let mut possible = 0usize;
         let dups: Vec<Value> = by_key
             .into_iter()
             .filter(|(_, v)| v.len() > 1)
-            .map(|(key, items)| json!({ "key": key, "podcasts": items }))
+            .map(|(key, items)| {
+                let is_verified = key.starts_with("itunes:");
+                if is_verified {
+                    verified += 1;
+                } else {
+                    possible += 1;
+                }
+                let keep_id = items[0]["id"].clone();
+                json!({
+                    "confidence": if is_verified { "verified" } else { "possible" },
+                    "reasons": [if is_verified { "itunes_id" } else { "feed" }],
+                    "itunes_id": if is_verified { items[0]["itunes_id"].clone() } else { Value::Null },
+                    "suggested_keep_id": keep_id,
+                    "podcasts": items,
+                })
+            })
             .collect();
-        Ok(dups)
+        Ok((dups, verified, possible))
     })?;
-    Ok(Json(json!({ "duplicates": groups, "groups": groups })))
+    Ok(Json(json!({
+        "duplicates": groups,
+        "verified": verified,
+        "possible": possible,
+    })))
 }
 
 #[derive(Deserialize)]

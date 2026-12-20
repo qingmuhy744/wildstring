@@ -8,13 +8,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 
-use ws_core::{
-    auth,
-    browse_keys::BROWSE_KEYS,
-    config::Config,
-    db::Db,
-    state::AppState,
-};
+use ws_core::{auth, browse_keys::BROWSE_KEYS, config::Config, db::Db, state::AppState};
 
 fn generate_cover_jpg(path: &Path) {
     let status = Command::new("ffmpeg")
@@ -169,7 +163,12 @@ async fn full_music_pipeline_parity_test() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), 200, "login failed: {}", res.text().await.unwrap());
+    assert_eq!(
+        res.status(),
+        200,
+        "login failed: {}",
+        res.text().await.unwrap()
+    );
 
     // 2. Create library
     let lib_res = client
@@ -184,7 +183,10 @@ async fn full_music_pipeline_parity_test() {
         .unwrap();
     let lib_status = lib_res.status();
     let lib_text = lib_res.text().await.unwrap();
-    assert_eq!(lib_status, 200, "create_library failed: {lib_status} {lib_text}");
+    assert_eq!(
+        lib_status, 201,
+        "create_library failed: {lib_status} {lib_text}"
+    );
     let lib: Value = serde_json::from_str(&lib_text).unwrap();
     let lib_id = lib["id"].as_str().unwrap().to_string();
 
@@ -393,7 +395,10 @@ async fn full_music_pipeline_parity_test() {
         .to_str()
         .unwrap()
         .to_string();
-    assert!(cr.starts_with("bytes 0-65535/"), "unexpected Content-Range: {cr}");
+    assert!(
+        cr.starts_with("bytes 0-65535/"),
+        "unexpected Content-Range: {cr}"
+    );
     let chunk = range_res.bytes().await.unwrap();
     assert_eq!(chunk.len(), 65536);
 
@@ -415,14 +420,14 @@ async fn full_music_pipeline_parity_test() {
         .json()
         .await
         .unwrap();
-    assert_eq!(fav_ids["total"], 1);
+    assert_eq!(fav_ids["ids"].as_array().unwrap().len(), 1);
 
     // 11. Listening
     let lis = client
         .post(format!("{base}/listening"))
         .header("X-Wildstring-Client", "web")
         .json(&json!({
-            "session_id": "sess-test-1",
+            "session_id": "11111111-2222-3333-4444-555555555555",
             "track_id": sample_id,
             "listened_ms": 3000,
             "state": "playing",
@@ -440,26 +445,29 @@ async fn full_music_pipeline_parity_test() {
         .json()
         .await
         .unwrap();
-    assert_eq!(summary["total_plays"], 1);
-    assert_eq!(summary["total_listened_ms"], 3000);
+    assert_eq!(summary["play_count"], 1);
+    assert_eq!(summary["listened_ms"], 3000);
 
     // 12. Playlist CRUD + add + get
     let pl_resp = client
         .post(format!("{base}/playlists"))
         .header("X-Wildstring-Client", "web")
-        .json(&json!({ "name": "Test Mix", "description": "desc" }))
+        .json(&json!({ "name": "Test Mix" }))
         .send()
         .await
         .unwrap();
     let pl_status = pl_resp.status();
     let pl_text = pl_resp.text().await.unwrap();
-    assert_eq!(pl_status, 200, "create_playlist failed: {pl_status} {pl_text}");
+    assert_eq!(
+        pl_status, 201,
+        "create_playlist failed: {pl_status} {pl_text}"
+    );
     let pl: Value = serde_json::from_str(&pl_text).unwrap();
     let pl_id = pl["id"].as_str().unwrap().to_string();
     let add_res = client
         .post(format!("{base}/playlists/{pl_id}/tracks"))
         .header("X-Wildstring-Client", "web")
-        .json(&json!({ "track_ids": [sample_id, mp3_id] }))
+        .json(&json!({ "version": 1, "track_ids": [sample_id, mp3_id] }))
         .send()
         .await
         .unwrap();
@@ -486,8 +494,16 @@ async fn full_music_pipeline_parity_test() {
     let edit_status = edit_resp.status();
     let edit_text = edit_resp.text().await.unwrap();
     assert_eq!(edit_status, 200, "edit failed: {edit_status} {edit_text}");
-    let edit_res: Value = serde_json::from_str(&edit_text).unwrap();
-    let hist_id = edit_res["history_id"].as_str().unwrap().to_string();
+    let hist_list: Value = client
+        .get(format!("{base}/manage/tracks/{mp3_id}/history"))
+        .header("X-Wildstring-Client", "web")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let hist_id = hist_list["items"][0]["id"].as_str().unwrap().to_string();
     let after_edit: Value = client
         .get(format!("{base}/tracks/{mp3_id}"))
         .header("X-Wildstring-Client", "web")
@@ -500,7 +516,9 @@ async fn full_music_pipeline_parity_test() {
     assert_eq!(after_edit["title"], "Renamed Track");
 
     let restore = client
-        .post(format!("{base}/manage/tracks/{mp3_id}/history/{hist_id}/restore"))
+        .post(format!(
+            "{base}/manage/tracks/{mp3_id}/history/{hist_id}/restore"
+        ))
         .header("X-Wildstring-Client", "web")
         .send()
         .await

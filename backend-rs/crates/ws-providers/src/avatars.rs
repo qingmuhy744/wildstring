@@ -31,8 +31,15 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-fn check_account_guard(user: &AuthUser, headers: &HeaderMap, query: &AccountQuery) -> ApiResult<()> {
-    if let Some(expected) = headers.get("x-wildstring-account").and_then(|v| v.to_str().ok()) {
+fn check_account_guard(
+    user: &AuthUser,
+    headers: &HeaderMap,
+    query: &AccountQuery,
+) -> ApiResult<()> {
+    if let Some(expected) = headers
+        .get("x-wildstring-account")
+        .and_then(|v| v.to_str().ok())
+    {
         if expected != user.id {
             return Err(ApiError::conflict("avatar_account_changed"));
         }
@@ -85,7 +92,10 @@ async fn get_avatar(
     }
     let bytes = std::fs::read(&path)?;
     let etag = format!("\"{}\"", &sha256_hex(&bytes)[..32]);
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == etag {
             return Ok((
                 StatusCode::NOT_MODIFIED,
@@ -160,5 +170,9 @@ async fn delete_avatar(
     if target.exists() {
         let _ = std::fs::remove_file(&target);
     }
-    Ok((StatusCode::NO_CONTENT, [(header::CACHE_CONTROL, "no-store")]).into_response())
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(header::CACHE_CONTROL, "no-store")],
+    )
+        .into_response())
 }

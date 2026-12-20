@@ -4,6 +4,7 @@ use std::time::UNIX_EPOCH;
 
 use axum::{
     extract::{Multipart, Path as AxumPath, Query, State},
+    http::StatusCode,
     routing::{delete, get, post},
     Json, Router,
 };
@@ -35,7 +36,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/manage/library/sources", get(list_sources))
         .route("/api/v1/manage/library/folders", get(list_library_folders))
         .route("/api/v1/manage/library/import", post(trigger_import))
-        .route("/api/v1/manage/library/import/preview", post(preview_import))
+        .route(
+            "/api/v1/manage/library/import/preview",
+            post(preview_import),
+        )
         .route("/api/v1/manage/library/scan", post(trigger_scan))
         .route("/api/v1/manage/library/upload", post(upload_tracks))
         .route("/api/v1/manage/library/trash", get(list_trash))
@@ -84,6 +88,7 @@ struct PreparedTrack {
     target_rel: String,
     source_size: i64,
     source_mtime: i64,
+    managed_size: i64,
     mtime_ns: i64,
     sha256: String,
     link_mode: &'static str,
@@ -126,13 +131,12 @@ fn process_one_file(
         .replace('\\', "/");
     let src_meta = std::fs::metadata(src_path)?;
     let source_size = src_meta.len() as i64;
-    let mtime_dur = src_meta
+    let source_mtime_dur = src_meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .unwrap_or_default();
-    let source_mtime = mtime_dur.as_secs() as i64;
-    let mtime_ns = mtime_dur.as_nanos() as i64;
+    let source_mtime = source_mtime_dur.as_secs() as i64;
 
     let (audio, _) = read_audio_metadata(src_path, false)?;
     let sha = file_sha256(src_path)?;
@@ -175,11 +179,32 @@ fn process_one_file(
     let dst_path = target_root.join(&target_rel);
 
     let link_mode = if dst_path.exists() {
-        if hardlink { "hardlink" } else { "copy" }
+        if hardlink {
+            "hardlink"
+        } else {
+            "copy"
+        }
     } else {
         copy_or_hardlink(src_path, &dst_path, hardlink)?;
-        if hardlink { "hardlink" } else { "copy" }
+        if hardlink {
+            "hardlink"
+        } else {
+            "copy"
+        }
     };
+
+    // Stat the managed destination file so tracks.size_bytes / tracks.mtime_ns match
+    // what streaming (transcoding.rs) verifies on disk.
+    let dst_meta = std::fs::metadata(&dst_path)?;
+    let managed_size = dst_meta.len() as i64;
+    let dst_mtime_dur = dst_meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    let mtime_ns = (dst_mtime_dur.as_secs() as i64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(dst_mtime_dur.subsec_nanos() as i64);
 
     let bk = track_browse_keys(
         &audio.title,
@@ -216,6 +241,7 @@ fn process_one_file(
         target_rel,
         source_size,
         source_mtime,
+        managed_size,
         mtime_ns,
         sha256: sha,
         link_mode,
@@ -346,8 +372,10 @@ fn commit_prepared_tracks(
 
             for p in &prepared {
                 let tid = make_track_id(library_id, &p.target_rel);
-                let artists_json = serde_json::to_string(&p.artists).unwrap_or_else(|_| "[]".into());
-                let aa_json = serde_json::to_string(&p.album_artists).unwrap_or_else(|_| "[]".into());
+                let artists_json =
+                    serde_json::to_string(&p.artists).unwrap_or_else(|_| "[]".into());
+                let aa_json =
+                    serde_json::to_string(&p.album_artists).unwrap_or_else(|_| "[]".into());
                 let extra_json = serde_json::to_string(&p.extra).unwrap_or_else(|_| "{}".into());
                 track_stmt.execute(params![
                     tid,
@@ -365,7 +393,7 @@ fn commit_prepared_tracks(
                     p.sample_rate,
                     p.channels,
                     if p.has_cover { 1i64 } else { 0i64 },
-                    p.source_size,
+                    p.managed_size,
                     p.mtime_ns,
                     scan_id,
                     p.search_text,
@@ -395,6 +423,7 @@ fn commit_prepared_tracks(
                 if let Some(ref lyr) = p.lyrics {
                     lyric_stmt.execute(params![tid, lyr])?;
                 }
+                crate::helpers::sync_track_credits(&tx, &tid)?;
             }
         }
 
@@ -419,7 +448,11 @@ fn commit_prepared_tracks(
 }
 
 /// Public synchronous import entry point (also usable by CLI).
-pub fn import_directory(state: &AppState, library_id: &str, source_path: &Path) -> ApiResult<Value> {
+pub fn import_directory(
+    state: &AppState,
+    library_id: &str,
+    source_path: &Path,
+) -> ApiResult<Value> {
     let (target_root, storage_mode): (String, String) = state.db.read(|conn| {
         conn.query_row(
             "SELECT root, storage_mode FROM libraries WHERE id = ?1",
@@ -515,7 +548,14 @@ async fn run_import_async(
     }
 
     let src_str = source_root.to_string_lossy().to_string();
-    commit_prepared_tracks(&state, &library_id, &src_str, &target_root, prepared, errors)
+    commit_prepared_tracks(
+        &state,
+        &library_id,
+        &src_str,
+        &target_root,
+        prepared,
+        errors,
+    )
 }
 
 async fn run_scan_async(state: AppState, library_id: String) -> ApiResult<(String, Value)> {
@@ -552,32 +592,97 @@ struct CreateJobBody {
 }
 
 fn job_row_to_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let id: String = row.get(0)?;
+    let library_id: String = row.get(1)?;
+    let kind: String = row.get(2)?;
+    let full: bool = row.get::<_, i64>(3)? != 0;
+    let status: String = row.get(4)?;
+    let created_at: String = row.get(5)?;
+    let started_at: Option<String> = row.get(6)?;
+    let finished_at: Option<String> = row.get(7)?;
+    let import_id: Option<String> = row.get(8)?;
     let result_raw: Option<String> = row.get(9)?;
-    let result: Value = result_raw
+    let error: Option<String> = row.get(10)?;
+    let scope_path: String = row.get(11)?;
+    let source_id: String = row.get(12)?;
+    let scan_id: Option<String> = row.get(13)?;
+    let created_by: Option<String> = row.get(14)?;
+
+    let raw_counts: Value = result_raw
         .as_deref()
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or(Value::Null);
+    let result_obj = if raw_counts.is_object() {
+        let imported = raw_counts
+            .get("imported")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let skipped = raw_counts
+            .get("skipped")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let errors_n = raw_counts
+            .get("errors")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let counts = json!({
+            "copied": imported,
+            "skipped": skipped,
+            "unchanged": skipped,
+            "duplicates": 0,
+            "conflicts": 0,
+            "converted": 0,
+            "assets_copied": 0,
+            "review": 0,
+            "waiting": 0,
+            "errors": errors_n,
+        });
+        json!({
+            "status": status,
+            "counts": counts,
+            "errors": [],
+        })
+    } else {
+        Value::Null
+    };
+    let import_obj = if kind == "import" && !result_obj.is_null() {
+        result_obj.clone()
+    } else {
+        Value::Null
+    };
+    let scan_obj = if !result_obj.is_null() {
+        json!({
+            "id": scan_id.clone().unwrap_or_else(|| id.clone()),
+            "status": status,
+            "counts": result_obj["counts"],
+        })
+    } else {
+        Value::Null
+    };
     Ok(json!({
-        "id": row.get::<_, String>(0)?,
-        "library_id": row.get::<_, String>(1)?,
-        "kind": row.get::<_, String>(2)?,
-        "full": row.get::<_, i64>(3)? != 0,
-        "status": row.get::<_, String>(4)?,
-        "created_at": row.get::<_, String>(5)?,
-        "started_at": row.get::<_, Option<String>>(6)?,
-        "finished_at": row.get::<_, Option<String>>(7)?,
-        "import_id": row.get::<_, Option<String>>(8)?,
-        "result": result,
-        "error": row.get::<_, Option<String>>(10)?,
-        "scope_path": row.get::<_, String>(11)?,
-        "source_id": row.get::<_, String>(12)?,
+        "id": id,
+        "library_id": library_id,
+        "kind": kind,
+        "full": full,
+        "status": status,
+        "automatic": 0,
+        "created_by": created_by.unwrap_or_else(|| "admin".to_string()),
+        "created_at": created_at,
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "import_id": import_id,
+        "scan_id": scan_id,
+        "result": result_obj,
+        "import": import_obj,
+        "scan": scan_obj,
+        "error": error,
+        "scope_path": scope_path,
+        "source_id": source_id,
     }))
 }
 
-async fn list_sources(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Value>> {
+async fn list_sources(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+    let is_owner = user.role.is_owner();
     let items = state.db.read(|conn| {
         let lib_id = resolve_library_id(conn, &user)?;
         let mut stmt = conn.prepare_cached(
@@ -585,9 +690,20 @@ async fn list_sources(
         )?;
         let rows = stmt
             .query_map(params![lib_id], |r| {
+                let id: String = r.get(0)?;
+                let root: String = r.get(1)?;
+                let name = Path::new(&root)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&id)
+                    .to_string();
+                let path_val = if is_owner { json!(root) } else { Value::Null };
                 Ok(json!({
-                    "id": r.get::<_, String>(0)?,
-                    "root": r.get::<_, String>(1)?,
+                    "id": id,
+                    "name": name,
+                    "path": path_val,
+                    "read_only": true,
+                    "root": root,
                     "watch_enabled": r.get::<_, i64>(2)? != 0,
                     "library_id": lib_id,
                 }))
@@ -618,14 +734,18 @@ async fn create_job(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<CreateJobBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     user.require_librarian()?;
     let kind = body.kind.as_str();
     if kind != "import" && kind != "scan" {
         return Err(ApiError::bad_request("invalid_job_kind"));
     }
     let scope_path = body.path.unwrap_or_else(|| ".".to_string());
-    let full = if body.full.unwrap_or(false) { 1i64 } else { 0i64 };
+    let full = if body.full.unwrap_or(false) {
+        1i64
+    } else {
+        0i64
+    };
     let job_id = format!("job-{}", Uuid::new_v4().simple());
     let now = now_iso();
 
@@ -706,29 +826,38 @@ async fn create_job(
         });
     });
 
-    Ok(Json(json!({
-        "id": job_id,
-        "library_id": library_id,
-        "kind": kind,
-        "status": "running",
-        "created_at": now,
-        "started_at": now,
-        "finished_at": Value::Null,
-        "source_id": source_id,
-        "scope_path": scope_path,
-    })))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "id": job_id,
+            "library_id": library_id,
+            "kind": kind,
+            "full": full != 0,
+            "status": "queued",
+            "automatic": 0,
+            "created_by": user.id,
+            "created_at": now,
+            "started_at": Value::Null,
+            "finished_at": Value::Null,
+            "import_id": Value::Null,
+            "scan_id": Value::Null,
+            "import": Value::Null,
+            "scan": Value::Null,
+            "result": Value::Null,
+            "error": Value::Null,
+            "source_id": source_id,
+            "scope_path": scope_path,
+        })),
+    ))
 }
 
-async fn list_jobs(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Value>> {
+async fn list_jobs(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
     let items = state.db.read(|conn| {
         let lib_id = resolve_library_id(conn, &user)?;
         let mut stmt = conn.prepare_cached(
             "SELECT id, library_id, kind, full, status, created_at, started_at, finished_at,
-                    import_id, result, error, scope_path, source_id
+                    import_id, result, error, scope_path, source_id, scan_id, created_by
              FROM admin_jobs WHERE library_id = ?1 ORDER BY created_at DESC LIMIT 50",
         )?;
         let rows = stmt
@@ -748,7 +877,7 @@ async fn get_job(
     let job = state.db.read(|conn| {
         conn.query_row(
             "SELECT id, library_id, kind, full, status, created_at, started_at, finished_at,
-                    import_id, result, error, scope_path, source_id
+                    import_id, result, error, scope_path, source_id, scan_id, created_by
              FROM admin_jobs WHERE id = ?1",
             params![job_id],
             job_row_to_json,
@@ -762,7 +891,7 @@ async fn get_job(
 async fn trigger_import(
     State(state): State<AppState>,
     user: AuthUser,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     create_job(
         State(state),
         user,
@@ -776,32 +905,160 @@ async fn trigger_import(
     .await
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct ImportPreviewBody {
+    source_id: Option<String>,
+    path: Option<String>,
+}
+
+fn validate_preview_folder(value: &str) -> ApiResult<String> {
+    if value.is_empty() || value == "." {
+        return Ok(".".to_string());
+    }
+    if value.starts_with('/') || value.contains('\\') || value.contains('\0') {
+        return Err(ApiError::unprocessable("invalid_folder"));
+    }
+    let p = Path::new(value);
+    if p.components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::RootDir
+        )
+    }) {
+        return Err(ApiError::unprocessable("invalid_folder"));
+    }
+    Ok(value.to_string())
+}
+
+fn is_pending_download(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".part")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".crdownload")
+        || lower.ends_with(".download")
+        || lower.ends_with(".partial")
+        || lower.ends_with(".aria2")
+}
+
 async fn preview_import(
     State(state): State<AppState>,
     user: AuthUser,
+    body: Option<Json<ImportPreviewBody>>,
 ) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
-    let (source_root,): (Option<String>,) = state.db.read(|conn| {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let req_source_id = body.source_id.unwrap_or_else(|| "import".to_string());
+    let req_path = body.path.unwrap_or_else(|| ".".to_string());
+    let folder = validate_preview_folder(&req_path)?;
+
+    let (resolved_source_id, source_root): (String, String) = state.db.read(|conn| {
         let lib_id = resolve_library_id(conn, &user)?;
-        let r = conn
+        let exact = conn
             .query_row(
-                "SELECT root FROM library_sources WHERE library_id = ?1 ORDER BY id LIMIT 1",
-                params![lib_id],
-                |row| row.get(0),
+                "SELECT id, root FROM library_sources WHERE library_id = ?1 AND id = ?2",
+                params![lib_id, req_source_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
             .optional()?;
-        Ok((r,))
+        if let Some(pair) = exact {
+            return Ok(pair);
+        }
+        if req_source_id == "import" {
+            if let Some(first) = conn
+                .query_row(
+                    "SELECT id, root FROM library_sources WHERE library_id = ?1 ORDER BY id LIMIT 1",
+                    params![lib_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?
+            {
+                return Ok(first);
+            }
+        }
+        Err(ApiError::not_found("source_folder_not_found"))
     })?;
-    let count = source_root
-        .map(|s| collect_audio_files(Path::new(&s)).len())
-        .unwrap_or(0);
-    Ok(Json(json!({ "total": count, "items": [] })))
+
+    let root_path = Path::new(&source_root)
+        .canonicalize()
+        .map_err(|_| ApiError::not_found("source_folder_not_found"))?;
+    let target_dir = if folder == "." {
+        root_path.clone()
+    } else {
+        let joined = root_path
+            .join(&folder)
+            .canonicalize()
+            .map_err(|_| ApiError::not_found("source_folder_not_found"))?;
+        if !joined.starts_with(&root_path) || !joined.is_dir() {
+            return Err(ApiError::not_found("source_folder_not_found"));
+        }
+        joined
+    };
+    if !target_dir.is_dir() {
+        return Err(ApiError::not_found("source_folder_not_found"));
+    }
+
+    let mut files: Vec<String> = Vec::new();
+    for entry in WalkDir::new(&target_dir)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            !e.file_name()
+                .to_str()
+                .map(|s| s.starts_with('.'))
+                .unwrap_or(false)
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if is_pending_download(&name) || !is_audio_file(entry.path()) {
+            continue;
+        }
+        if let Ok(rel) = entry.path().strip_prefix(&root_path) {
+            files.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    files.sort();
+
+    let mut pending_markers: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&target_dir) {
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() || !ft.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            if is_pending_download(&name) {
+                if let Ok(rel) = entry.path().strip_prefix(&root_path) {
+                    pending_markers.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    pending_markers.sort();
+
+    let count = files.len();
+    Ok(Json(json!({
+        "source_id": resolved_source_id,
+        "path": req_path,
+        "files": files,
+        "count": count,
+        "pending_markers": pending_markers,
+    })))
 }
 
 async fn trigger_scan(
     State(state): State<AppState>,
     user: AuthUser,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     create_job(
         State(state),
         user,
@@ -830,7 +1087,9 @@ async fn upload_tracks(
         )?;
         Ok((id, root))
     })?;
-    let staging = PathBuf::from(&lib_root).join(".uploads").join(Uuid::new_v4().to_string());
+    let staging = PathBuf::from(&lib_root)
+        .join(".uploads")
+        .join(Uuid::new_v4().to_string());
     std::fs::create_dir_all(&staging)?;
     let mut saved = 0usize;
     while let Some(field) = multipart
@@ -854,10 +1113,7 @@ async fn upload_tracks(
     Ok(Json(json!({ "uploaded": saved, "result": result })))
 }
 
-async fn list_trash(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Value>> {
+async fn list_trash(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
     let items = state.db.read(|conn| {
         let lib_id = resolve_library_id(conn, &user)?;
@@ -910,7 +1166,9 @@ async fn restore_trash_item(
         Ok(lib_id)
     })?;
     publish_catalog_change(&state, &lib_id, "trash_restored");
-    Ok(Json(json!({ "ok": true, "id": identity, "status": "restored" })))
+    Ok(Json(
+        json!({ "ok": true, "id": identity, "status": "restored" }),
+    ))
 }
 
 async fn purge_trash_item(
@@ -929,16 +1187,17 @@ async fn purge_trash_item(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "id": identity, "status": "purged" })))
+    Ok(Json(
+        json!({ "ok": true, "id": identity, "status": "purged" }),
+    ))
 }
 
-async fn export_sidecars(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Value>> {
+async fn export_sidecars(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
     let lib_id = state.db.read(|conn| resolve_library_id(conn, &user))?;
-    Ok(Json(json!({ "ok": true, "library_id": lib_id, "exported": 0 })))
+    Ok(Json(
+        json!({ "ok": true, "library_id": lib_id, "exported": 0 }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
+    http::StatusCode,
     Json,
 };
 use rusqlite::{params, OptionalExtension};
@@ -11,8 +12,8 @@ use walkdir::WalkDir;
 use ws_core::{ApiError, ApiResult, AppState, AuthUser};
 
 use crate::access::{
-    load_library_sources, new_id, now_f64, require_admin, require_library_access, sha256_file,
-    slugify_segment, visible_profile, VISIBLE_SQL,
+    is_owner, load_library_sources, load_library_sources_detailed, new_id, now_f64, require_admin,
+    require_library_access, sha256_file, slugify_segment, visible_profile, VISIBLE_SQL,
 };
 use crate::epub::parse_epub_file;
 use crate::pdf::pdf_metadata_and_page_count;
@@ -53,10 +54,13 @@ pub async fn list_libraries(
     let mut items = Vec::new();
     for r in rows {
         let mut item = r?;
-        if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-            let (active, paused) = load_library_sources(&conn, id)?;
+        if let Some(id) = item.get("id").and_then(|v| v.as_str()).map(str::to_string) {
+            let (active, paused) = load_library_sources(&conn, &id)?;
             item["source_roots"] = json!(active);
             item["paused_source_roots"] = json!(paused);
+            if is_owner(&user) {
+                item["sources"] = Value::Array(load_library_sources_detailed(&conn, &id)?);
+            }
         }
         items.push(item);
     }
@@ -82,7 +86,7 @@ pub async fn create_library(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<CreateLibraryInput>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     require_admin(&user)?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 100 {
@@ -100,7 +104,10 @@ pub async fn create_library(
     if !matches!(default_access, "all" | "restricted") {
         return Err(ApiError::unprocessable("invalid_default_access"));
     }
-    let ext_mode = body.external_metadata_mode.as_deref().unwrap_or("sanitized");
+    let ext_mode = body
+        .external_metadata_mode
+        .as_deref()
+        .unwrap_or("sanitized");
     if !matches!(ext_mode, "off" | "sanitized") {
         return Err(ApiError::unprocessable("invalid_external_metadata_mode"));
     }
@@ -176,7 +183,10 @@ pub async fn create_library(
     let (active, paused) = load_library_sources(&conn, &id)?;
     item["source_roots"] = json!(active);
     item["paused_source_roots"] = json!(paused);
-    Ok(Json(item))
+    if is_owner(&user) {
+        item["sources"] = Value::Array(load_library_sources_detailed(&conn, &id)?);
+    }
+    Ok((StatusCode::CREATED, Json(item)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -285,7 +295,10 @@ pub async fn delete_library(
     require_admin(&user)?;
     state.db.write(|conn| {
         let _lib = require_library_access(conn, &user, &library_id)?;
-        conn.execute("DELETE FROM book_libraries WHERE id = ?", params![library_id])?;
+        conn.execute(
+            "DELETE FROM book_libraries WHERE id = ?",
+            params![library_id],
+        )?;
         Ok(())
     })?;
     Ok(Json(json!({ "ok": true, "id": library_id })))
@@ -395,7 +408,9 @@ pub async fn put_library_rules(
         )?;
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "library_id": library_id, "rules": body })))
+    Ok(Json(
+        json!({ "ok": true, "library_id": library_id, "rules": body }),
+    ))
 }
 
 pub async fn preview_library_rules(
@@ -461,7 +476,13 @@ pub async fn trigger_scan(
                      SET status = 'completed', scanned_files = ?, added_books = ?, \
                          updated_books = ?, finished_at = ? \
                      WHERE id = ?",
-                    params![scanned as i64, added as i64, updated as i64, finished, job_id_bg],
+                    params![
+                        scanned as i64,
+                        added as i64,
+                        updated as i64,
+                        finished,
+                        job_id_bg
+                    ],
                 )?;
                 Ok(())
             })?;
@@ -490,7 +511,7 @@ pub async fn trigger_scan(
     }
 }
 
-fn scan_library_sync(
+pub(crate) fn scan_library_sync(
     state: &AppState,
     library_id: &str,
     managed_root: &str,
@@ -509,7 +530,11 @@ fn scan_library_sync(
         if !root_path.is_dir() {
             continue;
         }
-        for entry in WalkDir::new(root_path).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+        for entry in WalkDir::new(root_path)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -541,42 +566,18 @@ fn scan_library_sync(
             let src_str = path.to_string_lossy().into_owned();
             let now = now_f64();
 
-            let (title, authors, chapters_meta, spine_count, total_chars, encoding) = match ext.as_str() {
-                "txt" => {
-                    let parsed = parse_txt_bytes(&file_bytes, &stem);
-                    let meta: Vec<(i64, Option<String>, String, i64, i64, i64, i64)> = parsed
-                        .chapters
-                        .iter()
-                        .map(|c| {
-                            (
-                                c.spine_index as i64,
-                                None,
-                                c.title.clone(),
-                                c.level,
-                                c.block_count as i64,
-                                c.char_count as i64,
-                                c.start_global_char as i64,
-                            )
-                        })
-                        .collect();
-                    (
-                        stem.clone(),
-                        Vec::new(),
-                        meta,
-                        parsed.chapters.len() as i64,
-                        parsed.total_chars as i64,
-                        Some(parsed.encoding),
-                    )
-                }
-                "epub" => match parse_epub_file(&dst_file, &stem) {
-                    Ok(parsed) => {
-                        let meta: Vec<(i64, Option<String>, String, i64, i64, i64, i64)> = parsed
+            type ChapterMetaRow = (i64, Option<String>, String, i64, i64, i64, i64);
+            let (title, authors, chapters_meta, spine_count, total_chars, encoding) =
+                match ext.as_str() {
+                    "txt" => {
+                        let parsed = parse_txt_bytes(&file_bytes, &stem);
+                        let meta: Vec<ChapterMetaRow> = parsed
                             .chapters
                             .iter()
                             .map(|c| {
                                 (
                                     c.spine_index as i64,
-                                    Some(c.href.clone()),
+                                    None,
                                     c.title.clone(),
                                     c.level,
                                     c.block_count as i64,
@@ -586,31 +587,57 @@ fn scan_library_sync(
                             })
                             .collect();
                         (
-                            parsed.metadata.title.unwrap_or_else(|| stem.clone()),
-                            parsed.metadata.authors,
+                            stem.clone(),
+                            Vec::new(),
                             meta,
                             parsed.chapters.len() as i64,
                             parsed.total_chars as i64,
-                            Some("utf-8".to_string()),
+                            Some(parsed.encoding),
                         )
                     }
-                    Err(_) => (stem.clone(), Vec::new(), Vec::new(), 0, 0, None),
-                },
-                "pdf" => {
-                    let (pages, p_title, p_author) =
-                        pdf_metadata_and_page_count(&dst_file).unwrap_or((0, None, None));
-                    let authors = p_author.into_iter().collect();
-                    (
-                        p_title.unwrap_or_else(|| stem.clone()),
-                        authors,
-                        Vec::new(),
-                        pages as i64,
-                        0,
-                        None,
-                    )
-                }
-                _ => continue,
-            };
+                    "epub" => match parse_epub_file(&dst_file, &stem) {
+                        Ok(parsed) => {
+                            let meta: Vec<ChapterMetaRow> = parsed
+                                .chapters
+                                .iter()
+                                .map(|c| {
+                                    (
+                                        c.spine_index as i64,
+                                        Some(c.href.clone()),
+                                        c.title.clone(),
+                                        c.level,
+                                        c.block_count as i64,
+                                        c.char_count as i64,
+                                        c.start_global_char as i64,
+                                    )
+                                })
+                                .collect();
+                            (
+                                parsed.metadata.title.unwrap_or_else(|| stem.clone()),
+                                parsed.metadata.authors,
+                                meta,
+                                parsed.chapters.len() as i64,
+                                parsed.total_chars as i64,
+                                Some("utf-8".to_string()),
+                            )
+                        }
+                        Err(_) => (stem.clone(), Vec::new(), Vec::new(), 0, 0, None),
+                    },
+                    "pdf" => {
+                        let (pages, p_title, p_author) =
+                            pdf_metadata_and_page_count(&dst_file).unwrap_or((0, None, None));
+                        let authors = p_author.into_iter().collect();
+                        (
+                            p_title.unwrap_or_else(|| stem.clone()),
+                            authors,
+                            Vec::new(),
+                            pages as i64,
+                            0,
+                            None,
+                        )
+                    }
+                    _ => continue,
+                };
 
             let was_added = state.db.write(|conn| {
                 let existing: Option<String> = conn
@@ -837,7 +864,9 @@ pub async fn batch_resolve_skipped_files(
         tx.commit()?;
         Ok(updated)
     })?;
-    Ok(Json(json!({ "ok": true, "updated": count, "status": status })))
+    Ok(Json(
+        json!({ "ok": true, "updated": count, "status": status }),
+    ))
 }
 
 pub async fn export_sidecars(
@@ -924,7 +953,17 @@ pub async fn create_migration(
                 (id, library_id, source_root, target_root, library_version, created_by, \
                  target_storage_mode, status, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-            params![id, library_id, src, tgt, ver, user.id, body.target_storage_mode, now, now],
+            params![
+                id,
+                library_id,
+                src,
+                tgt,
+                ver,
+                user.id,
+                body.target_storage_mode,
+                now,
+                now
+            ],
         )?;
         Ok((src, ver, tgt))
     })?;
@@ -959,5 +998,7 @@ pub async fn retry_migration(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "id": job_id, "status": "queued" })))
+    Ok(Json(
+        json!({ "ok": true, "id": job_id, "status": "queued" }),
+    ))
 }

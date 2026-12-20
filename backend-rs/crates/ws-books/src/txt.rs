@@ -1,7 +1,7 @@
-use std::sync::LazyLock;
 use encoding_rs::{GB18030, UTF_16BE, UTF_16LE, UTF_8};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TextBlock {

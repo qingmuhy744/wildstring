@@ -41,10 +41,7 @@ pub fn parse_string_list(raw: Option<String>) -> Vec<String> {
 }
 
 pub fn ensure_provider_settings_row(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR IGNORE INTO provider_settings(id) VALUES(1)",
-        [],
-    )?;
+    conn.execute("INSERT OR IGNORE INTO provider_settings(id) VALUES(1)", [])?;
     Ok(())
 }
 
@@ -101,7 +98,11 @@ pub fn write_kv_json(conn: &Connection, key: &str, value: &Value) -> rusqlite::R
     conn.execute(
         "INSERT INTO ws_runtime_kv(key, value, updated_at) VALUES(?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        params![key, serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string()), now_unix()],
+        params![
+            key,
+            serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string()),
+            now_unix()
+        ],
     )?;
     Ok(())
 }

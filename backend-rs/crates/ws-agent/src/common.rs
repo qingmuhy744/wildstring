@@ -38,6 +38,10 @@ pub fn sha256_hex(input: &str) -> String {
     hex::encode(Sha256::digest(input.as_bytes()))
 }
 
+pub fn bad_gateway(msg: impl Into<String>) -> ApiError {
+    ApiError::BadGateway(msg.into())
+}
+
 pub fn random_token(prefix: &str, bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     rand::thread_rng().fill_bytes(&mut buf);
@@ -141,7 +145,11 @@ impl Actor {
         })
     }
 
-    pub fn from_revert_auth(state: &AppState, headers: &HeaderMap, user: AuthUser) -> ApiResult<Self> {
+    pub fn from_revert_auth(
+        state: &AppState,
+        headers: &HeaderMap,
+        user: AuthUser,
+    ) -> ApiResult<Self> {
         if headers.contains_key(axum::http::header::AUTHORIZATION) {
             return Err(ApiError::forbidden("draft_revert_session_required"));
         }
@@ -171,14 +179,26 @@ pub fn server_origin(headers: &HeaderMap) -> String {
     let scheme = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or("http").trim().to_ascii_lowercase())
+        .map(|s| {
+            s.split(',')
+                .next()
+                .unwrap_or("http")
+                .trim()
+                .to_ascii_lowercase()
+        })
         .filter(|s| s == "http" || s == "https")
         .unwrap_or_else(|| "http".to_string());
     let host = headers
         .get("x-forwarded-host")
         .or_else(|| headers.get("host"))
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or("localhost").trim().to_string())
+        .map(|s| {
+            s.split(',')
+                .next()
+                .unwrap_or("localhost")
+                .trim()
+                .to_string()
+        })
         .unwrap_or_else(|| "localhost".to_string());
     let normalized_host = normalized_authority(&scheme, &host);
     format!("{scheme}://{normalized_host}")
@@ -195,7 +215,12 @@ pub fn normalized_authority(scheme: &str, netloc: &str) -> String {
     }
 }
 
-pub fn parse_pagination(limit: Option<usize>, offset: Option<usize>, default_limit: usize, max_limit: usize) -> (usize, usize) {
+pub fn parse_pagination(
+    limit: Option<usize>,
+    offset: Option<usize>,
+    default_limit: usize,
+    max_limit: usize,
+) -> (usize, usize) {
     let l = limit.unwrap_or(default_limit).clamp(1, max_limit);
     let o = offset.unwrap_or(0).min(1_000_000);
     (l, o)

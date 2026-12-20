@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+pub mod params;
+
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -7,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use ws_core::{
     auth::AuthUser,
-    browse_keys::album_label,
+    browse_keys::{name_order, normalize},
     error::{ApiError, ApiResult},
     state::AppState,
 };
@@ -45,7 +47,10 @@ pub fn make_album_id(library_id: &str, album_title: &str, album_artists: &[Strin
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\0");
-    sha256_hex(&format!("{library_id}\0album\0{norm_album}\0{norm_artists}"))[..24].to_string()
+    sha256_hex(&format!(
+        "{library_id}\0album\0{norm_album}\0{norm_artists}"
+    ))[..24]
+        .to_string()
 }
 
 pub fn make_artist_id(name: &str) -> String {
@@ -167,7 +172,12 @@ pub fn ensure_default_scan_run(conn: &Connection, library_id: &str) -> ApiResult
     Ok(id)
 }
 
-pub fn finish_scan_run(conn: &Connection, scan_id: &str, status: &str, counts: &Value) -> ApiResult<()> {
+pub fn finish_scan_run(
+    conn: &Connection,
+    scan_id: &str,
+    status: &str,
+    counts: &Value,
+) -> ApiResult<()> {
     conn.execute(
         "UPDATE scan_runs SET status = ?1, finished_at = ?2, counts = ?3 WHERE id = ?4",
         params![status, now_iso(), serde_json::to_string(counts)?, scan_id],
@@ -179,65 +189,186 @@ pub fn parse_json_strings(raw: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
 }
 
-pub fn row_to_track_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    let id: String = row.get(0)?;
-    let library_id: String = row.get(1)?;
-    let title: String = row.get(2)?;
-    let title_source: String = row.get(3)?;
-    let artists_raw: String = row.get(4)?;
-    let album: Option<String> = row.get(5)?;
-    let album_artists_raw: String = row.get(6)?;
-    let track_number: Option<i64> = row.get(7)?;
-    let disc_number: Option<i64> = row.get(8)?;
-    let duration_ms: i64 = row.get(9)?;
-    let format: String = row.get(10)?;
-    let sample_rate: Option<i64> = row.get(11)?;
-    let channels: Option<i64> = row.get(12)?;
-    let has_cover: i64 = row.get(13)?;
-    let size_bytes: i64 = row.get(14)?;
-    let status: String = row.get(15)?;
-    let album_id: String = row.get(16)?;
-    let loved: i64 = row.get(17)?;
-    let loved_at: Option<String> = row.get(18)?;
-    let play_count: i64 = row.get(19)?;
-    let listened_ms: i64 = row.get(20)?;
-    let last_played_at: Option<String> = row.get(21)?;
-    let added_at: String = row.get(22)?;
-    let title_group: String = row.get(23)?;
-    let extra_raw: String = row.get(24)?;
+/// Column list for the public Python `Track` shape; pair with [`row_to_track_json`].
+///
+/// Expects the aliases `t` (tracks) and `s` (user_track_state for the active user).
+/// `has_cover` is the effective cover flag (own cover, chosen artwork or a sibling's).
+#[macro_export]
+macro_rules! track_columns {
+    () => {
+        "t.id, t.library_id, t.path, t.title, t.title_source, t.artists, t.album, \
+         t.album_artists, t.track_number, t.disc_number, t.duration_ms, t.format, \
+         t.sample_rate, t.channels, \
+         CASE WHEN t.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a WHERE a.track_id = t.id \
+              AND a.filename IS NOT NULL) \
+           OR EXISTS(SELECT 1 FROM tracks sibling WHERE sibling.album_id = t.album_id \
+              AND sibling.id <> t.id AND sibling.status = 'available' \
+              AND (sibling.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a \
+                   WHERE a.track_id = sibling.id AND a.filename IS NOT NULL))) \
+           THEN 1 ELSE 0 END, \
+         t.size_bytes, t.status, t.album_id, COALESCE(s.loved, 0), \
+         COALESCE(s.play_count, 0), COALESCE(s.listened_ms, 0), s.last_played_at, \
+         t.added_at, t.extra"
+    };
+}
 
-    let artists = parse_json_strings(&artists_raw);
-    let album_artists = parse_json_strings(&album_artists_raw);
+/// Python `DETAIL_DEFAULTS`: keys stored in `tracks.extra` and merged into every track.
+fn detail_value(extra: &Value, key: &str, default: Value) -> Value {
+    match extra.get(key) {
+        Some(v) if !v.is_null() => v.clone(),
+        _ => default,
+    }
+}
+
+/// Map a row selected with [`track_columns!`] into the Python `Track` response object
+/// (exact key set of `library/api.py::Track`).
+pub fn row_to_track_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let artists_raw: String = row.get(5)?;
+    let album_artists_raw: String = row.get(7)?;
+    let extra_raw: String = row.get(23)?;
     let extra: Value = serde_json::from_str(&extra_raw).unwrap_or_else(|_| json!({}));
+    let text_or_empty = |key: &str| -> Value {
+        match extra.get(key) {
+            Some(Value::String(s)) => json!(s),
+            _ => json!(""),
+        }
+    };
+    let loved: i64 = row.get(18)?;
+    let has_cover: i64 = row.get(14)?;
 
     Ok(json!({
-        "id": id,
-        "library_id": library_id,
-        "title": title,
-        "title_source": title_source,
-        "artists": artists,
-        "album": album,
-        "album_title": album.as_deref().unwrap_or_else(|| album_label(None)),
-        "album_artists": album_artists,
-        "track_number": track_number,
-        "disc_number": disc_number,
-        "duration_ms": duration_ms,
-        "format": format,
-        "sample_rate": sample_rate,
-        "channels": channels,
+        "id": row.get::<_, String>(0)?,
+        "library_id": row.get::<_, String>(1)?,
+        "album_id": row.get::<_, String>(17)?,
+        "path": row.get::<_, String>(2)?,
+        "title": row.get::<_, String>(3)?,
+        "title_source": row.get::<_, String>(4)?,
+        "artists": parse_json_strings(&artists_raw),
+        "album": row.get::<_, Option<String>>(6)?,
+        "album_artists": parse_json_strings(&album_artists_raw),
+        "track_number": row.get::<_, Option<i64>>(8)?,
+        "disc_number": row.get::<_, Option<i64>>(9)?,
+        "duration_ms": row.get::<_, i64>(10)?,
+        "format": row.get::<_, String>(11)?,
+        "sample_rate": row.get::<_, Option<i64>>(12)?,
+        "channels": row.get::<_, Option<i64>>(13)?,
         "has_cover": has_cover != 0,
-        "size_bytes": size_bytes,
-        "status": status,
-        "album_id": album_id,
+        "size_bytes": row.get::<_, i64>(15)?,
+        "status": row.get::<_, String>(16)?,
         "loved": loved != 0,
-        "loved_at": loved_at,
-        "play_count": play_count,
-        "listened_ms": listened_ms,
-        "last_played_at": last_played_at,
-        "added_at": added_at,
-        "title_group": title_group,
-        "extra": extra,
+        "play_count": row.get::<_, i64>(19)?,
+        "listened_ms": row.get::<_, i64>(20)?,
+        "last_played_at": row.get::<_, Option<String>>(21)?,
+        "added_at": row.get::<_, String>(22)?,
+        "artist_credit": text_or_empty("artist_credit"),
+        "album_artist_credit": text_or_empty("album_artist_credit"),
+        "composers": detail_value(&extra, "composers", json!([])),
+        "lyricists": detail_value(&extra, "lyricists", json!([])),
+        "arrangers": detail_value(&extra, "arrangers", json!([])),
+        "vocalists": detail_value(&extra, "vocalists", json!([])),
+        "genres": detail_value(&extra, "genres", json!([])),
+        "track_total": detail_value(&extra, "track_total", Value::Null),
+        "disc_total": detail_value(&extra, "disc_total", Value::Null),
+        "release_date": detail_value(&extra, "release_date", Value::Null),
+        "original_date": detail_value(&extra, "original_date", Value::Null),
+        "external_ids": detail_value(&extra, "external_ids", json!({})),
+        "label": text_or_empty("label"),
+        "catalog_number": text_or_empty("catalog_number"),
+        "description": text_or_empty("description"),
+        "tags": detail_value(&extra, "tags", json!([])),
     }))
+}
+
+/// Python `library/artists.py::artist_key`: stable person id per library and normalized name.
+pub fn artist_key(library_id: &str, name: &str) -> String {
+    let lib = serde_json::to_string(library_id).unwrap_or_default();
+    let norm = serde_json::to_string(&normalize(name)).unwrap_or_default();
+    sha256_hex(&format!("[{lib}, {norm}]"))
+}
+
+/// Rebuild `people` / `track_credits` for one track from its effective tag fields
+/// (Python `library/edits.py::apply_effective`). Artist, album-artist and role pages read
+/// these tables, so every writer that inserts or edits a track must call this.
+pub fn sync_track_credits(conn: &Connection, track_id: &str) -> rusqlite::Result<()> {
+    let Some((library_id, artists_raw, album_artists_raw, extra_raw)) = conn
+        .query_row(
+            "SELECT library_id, artists, album_artists, extra FROM tracks WHERE id = ?1",
+            params![track_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let extra: Value = serde_json::from_str(&extra_raw).unwrap_or_else(|_| json!({}));
+    let role_names = |key: &str| -> Vec<String> {
+        extra
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let roles: [(&str, Vec<String>); 6] = [
+        ("artist", parse_json_strings(&artists_raw)),
+        ("album_artist", parse_json_strings(&album_artists_raw)),
+        ("composer", role_names("composers")),
+        ("lyricist", role_names("lyricists")),
+        ("arranger", role_names("arrangers")),
+        ("vocalist", role_names("vocalists")),
+    ];
+    conn.execute(
+        "DELETE FROM track_credits WHERE track_id = ?1",
+        params![track_id],
+    )?;
+    for (role, names) in roles {
+        for (position, person) in names.iter().enumerate() {
+            let normalized = normalize(person);
+            let (group, sort_key) = name_order(person);
+            conn.execute(
+                "INSERT OR IGNORE INTO people(id, library_id, name, normalized, name_sort, name_group)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![artist_key(&library_id, person), library_id, person, normalized, sort_key, group],
+            )?;
+            let person_id: String = conn.query_row(
+                "SELECT id FROM people WHERE library_id = ?1 AND normalized = ?2",
+                params![library_id, normalized],
+                |r| r.get(0),
+            )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO track_credits(track_id, person_id, role, position, credited_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![track_id, person_id, role, position as i64, person],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Fill `people` / `track_credits` for tracks that have no credits yet (imported before
+/// credits were written). Returns the number of tracks processed.
+pub fn backfill_track_credits(conn: &Connection) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM tracks WHERE id NOT IN (SELECT DISTINCT track_id FROM track_credits)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in &ids {
+        sync_track_credits(conn, id)?;
+    }
+    Ok(ids.len())
 }
 
 pub fn publish_catalog_change(state: &AppState, library_id: &str, reason: &str) {

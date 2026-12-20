@@ -1,12 +1,7 @@
-use std::convert::Infallible;
-
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
-    response::{
-        sse::{Event, KeepAlive, Sse},
-        IntoResponse, Response,
-    },
+    response::Response,
     routing::{delete, get, patch, post},
     Json, Router,
 };
@@ -22,6 +17,12 @@ use crate::common::{
     future_iso, is_valid_scope, now_iso, page, parse_pagination, random_token, sha256_hex, Actor,
     SCOPES,
 };
+use crate::protocol::{
+    check_endpoint, execute_model_request, gemini_model_id, is_valid_protocol, load_connection,
+    normalize_protocol, usage_summary, validate_base_url, ModelRequestParams,
+};
+use crate::runs::{load_conversation_json, sse_for_run, start_run, StartRunInput};
+use crate::secrets::{delete_secret, put_secret};
 use crate::tools::{execute_tool, tool_catalog, tool_definitions};
 
 pub fn router() -> Router<AppState> {
@@ -33,7 +34,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/agent/credentials",
             get(list_credentials).post(create_credential),
         )
-        .route("/api/v1/agent/credentials/{identity}", delete(revoke_credential))
+        .route(
+            "/api/v1/agent/credentials/{identity}",
+            delete(revoke_credential),
+        )
         .route(
             "/api/v1/agent/application-policy",
             get(get_application_policy).put(put_application_policy),
@@ -100,7 +104,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/agent/drafts/{identity}/cover-preview",
             get(draft_cover_preview),
         )
-        .route("/api/v1/agent/memories", get(list_memories).post(create_memory))
+        .route(
+            "/api/v1/agent/memories",
+            get(list_memories).post(create_memory),
+        )
         .route(
             "/api/v1/agent/memories/{identity}",
             patch(update_memory).delete(delete_memory),
@@ -213,7 +220,8 @@ async fn list_credentials(
              FROM agent_credentials WHERE user_id=?1 ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map(params![actor.user_id()], |r| {
-            let scopes: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_else(|_| json!([]));
+            let scopes: Value =
+                serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_else(|_| json!([]));
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "name": r.get::<_, String>(1)?,
@@ -280,7 +288,7 @@ async fn create_credential(
         Ok(())
     })?;
     Ok((
-        StatusCode::CREATED,
+        StatusCode::OK,
         Json(json!({
             "id": id,
             "name": name,
@@ -288,6 +296,7 @@ async fn create_credential(
             "scopes": scopes,
             "created_at": now,
             "expires_at": expires_at,
+            "revoked_at": Value::Null,
             "version": 1,
         })),
     ))
@@ -309,12 +318,19 @@ async fn revoke_credential(
     if n == 0 {
         return Err(ApiError::not_found("credential_not_found"));
     }
-    Ok(Json(json!({ "ok": true, "id": identity, "revoked_at": now })))
+    Ok(Json(
+        json!({ "ok": true, "id": identity, "revoked_at": now }),
+    ))
 }
 
 // --- Policies ---
 
-fn load_pref_section(state: &AppState, user_id: &str, key: &str, default: Value) -> ApiResult<Value> {
+fn load_pref_section(
+    state: &AppState,
+    user_id: &str,
+    key: &str,
+    default: Value,
+) -> ApiResult<Value> {
     state.db.read(|conn| {
         let raw: Option<String> = conn
             .query_row(
@@ -354,15 +370,59 @@ fn save_pref_section(state: &AppState, user_id: &str, key: &str, val: Value) -> 
     })
 }
 
-async fn get_application_policy(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+async fn get_application_policy(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let val = load_pref_section(
-        &state,
-        actor.user_id(),
-        "application_policy",
-        json!({ "auto_apply_low_risk": false, "require_approval_for_tags": true }),
-    )?;
-    Ok(Json(val))
+    let mut allowed: Vec<&str> = if actor.user.role.is_owner() {
+        vec![
+            "metadata",
+            "metadata_batch",
+            "album_metadata",
+            "lyrics",
+            "lyrics_batch",
+            "lyrics_revision",
+            "cover",
+            "playlist",
+            "intake",
+            "book_curation",
+            "book_curation_batch",
+            "book_rule",
+            "book_transcript_review",
+            "podcast_transcript_review",
+        ]
+    } else {
+        let mut base = vec!["playlist"];
+        if actor.profile() == "librarian" {
+            base.push("podcast_transcript_review");
+        }
+        base
+    };
+    allowed.dedup();
+    let saved = load_pref_section(&state, actor.user_id(), "application_policy", json!({}))?;
+    let mode = saved
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("manual");
+    let version = saved.get("version").and_then(Value::as_i64).unwrap_or(1);
+    let kinds: Vec<String> = saved
+        .get("kinds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter(|k| allowed.contains(k))
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_else(|| allowed.iter().map(|s| (*s).to_string()).collect());
+    Ok(Json(json!({
+        "mode": mode,
+        "kinds": kinds,
+        "version": version,
+        "allowed_kinds": allowed,
+    })))
 }
 
 async fn put_application_policy(
@@ -375,7 +435,10 @@ async fn put_application_policy(
     Ok(Json(val))
 }
 
-async fn get_endpoint_policy(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+async fn get_endpoint_policy(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
     actor.require("diagnostics:read", true)?;
     let val = state.db.read(|conn| {
@@ -429,6 +492,121 @@ async fn put_endpoint_policy(
 
 // --- Model Connections ---
 
+type ConnectionRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    String,
+    String,
+    String,
+);
+
+fn connection_row_to_public(state: &AppState, user_id: &str, row: ConnectionRow) -> Value {
+    let (
+        id,
+        owner_id,
+        name,
+        scope,
+        base_url,
+        model,
+        timeout,
+        secret_ref,
+        shared,
+        bg,
+        budget,
+        enabled,
+        version,
+        capabilities_raw,
+        options_raw,
+        created_at,
+    ) = row;
+    let capabilities: Value = serde_json::from_str(&capabilities_raw).unwrap_or_else(|_| json!({}));
+    let options: Value = serde_json::from_str(&options_raw).unwrap_or_else(|_| json!({}));
+    let usage = usage_summary(state, user_id, &id, budget);
+    let mut obj = json!({
+        "id": id,
+        "name": name,
+        "scope": scope,
+        "base_url": base_url,
+        "model": model,
+        "timeout": timeout,
+        "has_api_key": secret_ref.is_some(),
+        "shared": shared != 0,
+        "background_allowed": bg != 0,
+        "daily_call_budget": budget,
+        "enabled": enabled != 0,
+        "version": version,
+        "capabilities": capabilities,
+        "created_at": created_at,
+        "read_only": owner_id != user_id,
+        "can_manage": owner_id == user_id,
+    });
+    if let (Some(dst), Some(opts)) = (obj.as_object_mut(), options.as_object()) {
+        for (k, v) in opts {
+            dst.insert(k.clone(), v.clone());
+        }
+        if !dst.contains_key("protocol") {
+            dst.insert("protocol".to_string(), json!(normalize_protocol(&scope)));
+        }
+        if let Some(uobj) = usage.as_object() {
+            for (k, v) in uobj {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    obj
+}
+
+fn load_public_connection(state: &AppState, actor: &Actor, identity: &str) -> ApiResult<Value> {
+    let row = state.db.read(|conn| {
+        conn.query_row(
+            "SELECT c.id, c.user_id, c.name, c.scope, c.base_url, c.model, c.timeout, c.secret_ref,
+                    c.shared, c.background_allowed, c.daily_call_budget, c.enabled, c.version,
+                    c.capabilities, c.options, c.created_at
+             FROM agent_connections c
+             JOIN users u ON u.id=c.user_id
+             WHERE c.id=?1 AND (c.user_id=?2 OR (c.shared=1 AND u.enabled=1))",
+            params![identity, actor.user_id()],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                    r.get(13)?,
+                    r.get(14)?,
+                    r.get(15)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(ApiError::from)
+    })?;
+    let Some(row) = row else {
+        return Err(ApiError::not_found("ai_connection_not_found"));
+    };
+    Ok(connection_row_to_public(state, actor.user_id(), row))
+}
+
 async fn list_connections(
     State(state): State<AppState>,
     user: AuthUser,
@@ -436,31 +614,42 @@ async fn list_connections(
 ) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
     let (limit, offset) = parse_pagination(q.limit, q.offset, 50, 100);
-    let items = state.db.read(|conn| {
+    let rows = state.db.read(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, name, scope, base_url, model, timeout, shared, background_allowed, daily_call_budget, enabled, version, capabilities, options, created_at
-             FROM agent_connections WHERE user_id=?1 OR shared=1 ORDER BY created_at DESC",
+            "SELECT c.id, c.user_id, c.name, c.scope, c.base_url, c.model, c.timeout, c.secret_ref,
+                    c.shared, c.background_allowed, c.daily_call_budget, c.enabled, c.version,
+                    c.capabilities, c.options, c.created_at
+             FROM agent_connections c
+             JOIN users u ON u.id=c.user_id
+             WHERE c.user_id=?1 OR (c.scope='instance' AND c.shared=1 AND u.enabled=1 AND u.profile='owner') OR (c.shared=1 AND u.enabled=1)
+             ORDER BY c.created_at DESC",
         )?;
         let rows = stmt.query_map(params![actor.user_id()], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "scope": r.get::<_, String>(2)?,
-                "base_url": r.get::<_, String>(3)?,
-                "model": r.get::<_, String>(4)?,
-                "timeout": r.get::<_, i64>(5)?,
-                "shared": r.get::<_, i64>(6)? != 0,
-                "background_allowed": r.get::<_, i64>(7)? != 0,
-                "daily_call_budget": r.get::<_, i64>(8)?,
-                "enabled": r.get::<_, i64>(9)? != 0,
-                "version": r.get::<_, i64>(10)?,
-                "capabilities": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_else(|_| json!({})),
-                "options": serde_json::from_str::<Value>(&r.get::<_, String>(12)?).unwrap_or_else(|_| json!({})),
-                "created_at": r.get::<_, String>(13)?,
-            }))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+                r.get(10)?,
+                r.get(11)?,
+                r.get(12)?,
+                r.get(13)?,
+                r.get(14)?,
+                r.get(15)?,
+            ))
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     })?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|row| connection_row_to_public(&state, actor.user_id(), row))
+        .collect();
     Ok(Json(page(items, limit, offset)))
 }
 
@@ -471,6 +660,10 @@ struct ConnectionBody {
     scope: String,
     base_url: String,
     model: String,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    clear_api_key: bool,
     #[serde(default = "default_timeout")]
     timeout: i64,
     #[serde(default)]
@@ -482,23 +675,116 @@ struct ConnectionBody {
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default)]
+    version: Option<i64>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    reasoning_effort: Option<String>,
+    #[serde(default)]
+    max_output_tokens: Option<i64>,
+    #[serde(default)]
+    native_search: Option<bool>,
+    #[serde(default)]
+    stream_output: Option<bool>,
+    #[serde(default)]
     options: Option<Value>,
 }
 fn default_conn_scope() -> String {
-    "openai".to_string()
+    "personal".to_string()
 }
 fn default_timeout() -> i64 {
-    60
+    90
 }
 fn default_budget() -> i64 {
-    200
+    100
 }
 fn default_true() -> bool {
     true
 }
 
-fn validate_protocol(scope: &str) -> bool {
-    matches!(scope, "openai" | "anthropic" | "gemini" | "openai_compatible")
+fn validate_and_merge_options(body: &ConnectionBody, prev: Option<&Value>) -> ApiResult<Value> {
+    let mut map = prev.and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(opts) = body.options.as_ref().and_then(Value::as_object) {
+        for (k, v) in opts {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(ref proto) = body.protocol {
+        if !is_valid_protocol(proto) {
+            return Err(ApiError::unprocessable("unsupported_protocol"));
+        }
+        map.insert("protocol".to_string(), json!(normalize_protocol(proto)));
+    } else if !map.contains_key("protocol") {
+        let inferred = if matches!(
+            body.scope.as_str(),
+            "openai"
+                | "openai_compatible"
+                | "anthropic"
+                | "gemini"
+                | "responses"
+                | "chat_completions"
+        ) {
+            normalize_protocol(&body.scope)
+        } else {
+            "chat_completions"
+        };
+        map.insert("protocol".to_string(), json!(inferred));
+    }
+    if let Some(ref prov) = body.provider {
+        map.insert("provider".to_string(), json!(prov));
+    } else if !map.contains_key("provider") {
+        let proto = map
+            .get("protocol")
+            .and_then(Value::as_str)
+            .unwrap_or("chat_completions");
+        let default_prov = match proto {
+            "gemini" => "gemini",
+            "anthropic" => "anthropic",
+            _ => "generic",
+        };
+        map.insert("provider".to_string(), json!(default_prov));
+    }
+    if let Some(ref eff) = body.reasoning_effort {
+        map.insert("reasoning_effort".to_string(), json!(eff));
+    } else if !map.contains_key("reasoning_effort") {
+        map.insert("reasoning_effort".to_string(), json!("low"));
+    }
+    if let Some(toks) = body.max_output_tokens {
+        map.insert(
+            "max_output_tokens".to_string(),
+            json!(toks.clamp(128, 32768)),
+        );
+    } else if !map.contains_key("max_output_tokens") {
+        map.insert("max_output_tokens".to_string(), json!(8192));
+    }
+    if let Some(ns) = body.native_search {
+        map.insert("native_search".to_string(), json!(ns));
+    } else if !map.contains_key("native_search") {
+        map.insert("native_search".to_string(), json!(false));
+    }
+    if let Some(so) = body.stream_output {
+        map.insert("stream_output".to_string(), json!(so));
+    } else if !map.contains_key("stream_output") {
+        map.insert("stream_output".to_string(), json!(true));
+    }
+
+    let proto = map
+        .get("protocol")
+        .and_then(Value::as_str)
+        .unwrap_or("chat_completions");
+    if proto == "gemini" {
+        gemini_model_id(&body.model)?;
+    }
+    Ok(Value::Object(map))
+}
+
+fn validate_api_key(key: &str) -> ApiResult<()> {
+    if key.len() > 4096 || key.bytes().any(|b| !(32..=126).contains(&b)) {
+        return Err(ApiError::unprocessable("invalid_api_key"));
+    }
+    Ok(())
 }
 
 async fn create_connection(
@@ -507,52 +793,74 @@ async fn create_connection(
     Json(body): Json<ConnectionBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = Actor::from_auth(&state, user, true)?;
-    if !validate_protocol(&body.scope) {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(ApiError::unprocessable("invalid_connection_name"));
+    }
+    if body.scope == "instance" || body.shared {
+        actor.require("diagnostics:read", true)?;
+    }
+    if !matches!(
+        body.scope.as_str(),
+        "personal"
+            | "instance"
+            | "openai"
+            | "anthropic"
+            | "gemini"
+            | "openai_compatible"
+            | "responses"
+            | "chat_completions"
+    ) {
         return Err(ApiError::unprocessable("unsupported_protocol"));
     }
+    let base_url = validate_base_url(&body.base_url)?;
+    check_endpoint(&state, &actor, &base_url, false)?;
+    let opts = validate_and_merge_options(&body, None)?;
+    if let Some(ref key) = body.api_key {
+        validate_api_key(key)?;
+    }
+
     let id = Uuid::new_v4().to_string();
     let now = now_iso();
-    let opts = body.options.unwrap_or_else(|| json!({}));
-    state.db.write(|conn| {
+    let secret_ref = if let Some(ref key) = body.api_key {
+        if !key.is_empty() {
+            Some(put_secret(&state.config.data_dir, &id, key)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let db_res = state.db.write(|conn| {
         conn.execute(
-            "INSERT INTO agent_connections (id, user_id, name, scope, base_url, model, timeout, shared, background_allowed, daily_call_budget, enabled, version, capabilities, created_at, options)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, '{}', ?12, ?13)",
+            "INSERT INTO agent_connections (id, user_id, name, scope, base_url, model, timeout, secret_ref, shared, background_allowed, daily_call_budget, enabled, version, capabilities, created_at, options)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, '{}', ?13, ?14)",
             params![
                 id,
                 actor.user_id(),
-                body.name.trim(),
+                name,
                 body.scope,
-                body.base_url.trim(),
+                base_url,
                 body.model.trim(),
-                body.timeout.clamp(5, 300),
+                body.timeout.clamp(1, 120),
+                secret_ref,
                 if body.shared { 1i64 } else { 0i64 },
                 if body.background_allowed { 1i64 } else { 0i64 },
-                body.daily_call_budget.clamp(1, 100_000),
+                body.daily_call_budget.clamp(0, 10_000),
                 if body.enabled { 1i64 } else { 0i64 },
                 now,
                 opts.to_string(),
             ],
         )?;
         Ok(())
-    })?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({
-            "id": id,
-            "name": body.name.trim(),
-            "scope": body.scope,
-            "base_url": body.base_url.trim(),
-            "model": body.model.trim(),
-            "timeout": body.timeout.clamp(5, 300),
-            "shared": body.shared,
-            "background_allowed": body.background_allowed,
-            "daily_call_budget": body.daily_call_budget.clamp(1, 100_000),
-            "enabled": body.enabled,
-            "version": 1,
-            "options": opts,
-            "created_at": now,
-        })),
-    ))
+    });
+    if let Err(err) = db_res {
+        delete_secret(&state.config.data_dir, secret_ref.as_deref());
+        return Err(err);
+    }
+    let created = load_public_connection(&state, &actor, &id)?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 async fn update_connection(
@@ -562,34 +870,97 @@ async fn update_connection(
     Json(body): Json<ConnectionBody>,
 ) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
-    if !validate_protocol(&body.scope) {
+    if body.scope == "instance" || body.shared {
+        actor.require("diagnostics:read", true)?;
+    }
+    if !matches!(
+        body.scope.as_str(),
+        "personal"
+            | "instance"
+            | "openai"
+            | "anthropic"
+            | "gemini"
+            | "openai_compatible"
+            | "responses"
+            | "chat_completions"
+    ) {
         return Err(ApiError::unprocessable("unsupported_protocol"));
     }
-    let opts = body.options.unwrap_or_else(|| json!({}));
-    let n = state.db.write(|conn| {
-        Ok(conn.execute(
-            "UPDATE agent_connections SET name=?1, scope=?2, base_url=?3, model=?4, timeout=?5, shared=?6, background_allowed=?7, daily_call_budget=?8, enabled=?9, options=?10, version=version+1
-             WHERE id=?11 AND user_id=?12",
+    let base_url = validate_base_url(&body.base_url)?;
+    check_endpoint(&state, &actor, &base_url, false)?;
+
+    let prev: Option<(i64, Option<String>, String)> = state.db.read(|conn| {
+        conn.query_row(
+            "SELECT version, secret_ref, options FROM agent_connections WHERE id=?1 AND user_id=?2",
+            params![identity, actor.user_id()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(ApiError::from)
+    })?;
+    let Some((prev_version, old_secret, prev_opts_raw)) = prev else {
+        return Err(ApiError::not_found("ai_connection_not_found"));
+    };
+    if let Some(req_ver) = body.version {
+        if req_ver != prev_version {
+            return Err(ApiError::conflict("ai_connection_version_conflict"));
+        }
+    }
+    let prev_opts: Value = serde_json::from_str(&prev_opts_raw).unwrap_or_else(|_| json!({}));
+    let opts = validate_and_merge_options(&body, Some(&prev_opts))?;
+
+    let new_secret = if body.clear_api_key {
+        None
+    } else if let Some(ref key) = body.api_key {
+        validate_api_key(key)?;
+        if key.is_empty() {
+            None
+        } else {
+            Some(put_secret(&state.config.data_dir, &identity, key)?)
+        }
+    } else {
+        old_secret.clone()
+    };
+
+    let db_res = state.db.write(|conn| {
+        let n = conn.execute(
+            "UPDATE agent_connections
+             SET name=?1, scope=?2, base_url=?3, model=?4, timeout=?5, secret_ref=?6,
+                 shared=?7, background_allowed=?8, daily_call_budget=?9, enabled=?10,
+                 options=?11, version=version+1, capabilities='{}'
+             WHERE id=?12 AND user_id=?13 AND version=?14",
             params![
                 body.name.trim(),
                 body.scope,
-                body.base_url.trim(),
+                base_url,
                 body.model.trim(),
-                body.timeout.clamp(5, 300),
+                body.timeout.clamp(1, 120),
+                new_secret,
                 if body.shared { 1i64 } else { 0i64 },
                 if body.background_allowed { 1i64 } else { 0i64 },
-                body.daily_call_budget.clamp(1, 100_000),
+                body.daily_call_budget.clamp(0, 10_000),
                 if body.enabled { 1i64 } else { 0i64 },
                 opts.to_string(),
                 identity,
                 actor.user_id(),
+                prev_version,
             ],
-        )?)
-    })?;
-    if n == 0 {
-        return Err(ApiError::not_found("connection_not_found"));
+        )?;
+        if n == 0 {
+            return Err(ApiError::conflict("ai_connection_version_conflict"));
+        }
+        Ok(())
+    });
+    if let Err(err) = db_res {
+        if new_secret != old_secret {
+            delete_secret(&state.config.data_dir, new_secret.as_deref());
+        }
+        return Err(err);
     }
-    Ok(Json(json!({ "ok": true, "id": identity })))
+    if old_secret != new_secret {
+        delete_secret(&state.config.data_dir, old_secret.as_deref());
+    }
+    Ok(Json(load_public_connection(&state, &actor, &identity)?))
 }
 
 async fn delete_connection(
@@ -598,15 +969,24 @@ async fn delete_connection(
     Path(identity): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let n = state.db.write(|conn| {
-        Ok(conn.execute(
+    let old_secret: Option<String> = state.db.write(|conn| {
+        let row: Option<Option<String>> = conn
+            .query_row(
+                "SELECT secret_ref FROM agent_connections WHERE id=?1 AND user_id=?2",
+                params![identity, actor.user_id()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(secret_ref) = row else {
+            return Err(ApiError::not_found("ai_connection_not_found"));
+        };
+        conn.execute(
             "DELETE FROM agent_connections WHERE id=?1 AND user_id=?2",
             params![identity, actor.user_id()],
-        )?)
+        )?;
+        Ok(secret_ref)
     })?;
-    if n == 0 {
-        return Err(ApiError::not_found("connection_not_found"));
-    }
+    delete_secret(&state.config.data_dir, old_secret.as_deref());
     Ok(Json(json!({ "ok": true, "id": identity })))
 }
 
@@ -616,34 +996,169 @@ async fn test_connection(
     Path(identity): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let row: Option<(String, String, String)> = state.db.read(|conn| {
-        conn.query_row(
-            "SELECT scope, base_url, model FROM agent_connections WHERE id=?1 AND (user_id=?2 OR shared=1)",
-            params![identity, actor.user_id()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    let cfg = load_connection(&state, &actor, &identity, false)?;
+    let mut status = json!({
+        "text": false,
+        "structured": false,
+        "tools": false,
+        "tools_roundtrip": false,
+        "native_search": "unverified",
+        "tested_at": now_iso(),
+    });
+    let res: ApiResult<()> = async {
+        let first = execute_model_request(
+            &state,
+            &actor,
+            &cfg,
+            &[json!({ "role": "user", "content": "Reply OK." })],
+            ModelRequestParams {
+                allow_native_search: false,
+                ..Default::default()
+            },
         )
-        .optional()
-        .map_err(ApiError::from)
-    })?;
-    let Some((scope, base_url, model)) = row else {
-        return Err(ApiError::not_found("connection_not_found"));
-    };
-    let probe_url = format!("{}/models", base_url.trim_end_matches('/'));
-    let reachable = state
-        .http
-        .get(&probe_url)
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await
-        .map(|r| r.status().as_u16())
-        .ok();
-    Ok(Json(json!({
-        "ok": reachable.is_some(),
-        "id": identity,
-        "protocol": scope,
-        "model": model,
-        "http_status": reachable,
-    })))
+        .await?;
+        let text_ok = first
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        status["text"] = json!(text_ok);
+
+        let probe_tool = json!({
+            "type": "function",
+            "function": {
+                "name": "probe_connection",
+                "description": "Return the supplied synthetic marker.",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "marker": { "type": "string" } },
+                    "required": ["marker"],
+                    "additionalProperties": false,
+                }
+            }
+        });
+        let second = execute_model_request(
+            &state,
+            &actor,
+            &cfg,
+            &[json!({
+                "role": "user",
+                "content": "Call probe_connection with marker wildstring-probe. Do not answer without the tool call."
+            })],
+            ModelRequestParams {
+                allow_native_search: false,
+                tools: Some(std::slice::from_ref(&probe_tool)),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let calls = second.get("tool_calls").and_then(Value::as_array);
+        let tools_ok = calls.is_some_and(|arr| {
+            arr.first().is_some_and(|c| {
+                let fn_obj = &c["function"];
+                let args: Value = fn_obj
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(Value::Null);
+                fn_obj.get("name").and_then(Value::as_str) == Some("probe_connection")
+                    && args == json!({ "marker": "wildstring-probe" })
+            })
+        });
+        status["tools"] = json!(tools_ok);
+
+        let third = execute_model_request(
+            &state,
+            &actor,
+            &cfg,
+            &[json!({
+                "role": "user",
+                "content": "Select only the synthetic candidate id fixture-track-1 (title 合成摇滚). Reply exactly JSON {\"track_ids\":[\"fixture-track-1\"]}. Do not invent other IDs."
+            })],
+            ModelRequestParams {
+                allow_native_search: false,
+                ..Default::default()
+            },
+        )
+        .await?;
+        let structured_ok = third
+            .get("content")
+            .and_then(Value::as_str)
+            .and_then(|s| serde_json::from_str::<Value>(s.trim()).ok())
+            .is_some_and(|v| v == json!({ "track_ids": ["fixture-track-1"] }));
+        status["structured"] = json!(structured_ok);
+
+        if !tools_ok {
+            status["error_code"] = json!("ai_tools_not_verified");
+        } else if !structured_ok {
+            status["error_code"] = json!("ai_structured_not_verified");
+        } else if let Some(call_id) = calls
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("id"))
+            .and_then(Value::as_str)
+        {
+            let mut msg2 = json!({
+                "role": "assistant",
+                "content": second.get("content").cloned().unwrap_or(Value::Null),
+                "tool_calls": second.get("tool_calls").cloned().unwrap_or_else(|| json!([])),
+            });
+            if let Some(obj) = msg2.as_object_mut() {
+                for (k, v) in crate::protocol::continuation(&second) {
+                    obj.insert(k, v);
+                }
+            }
+            let final_msg = execute_model_request(
+                &state,
+                &actor,
+                &cfg,
+                &[
+                    json!({
+                        "role": "user",
+                        "content": "Call probe_connection with marker wildstring-probe, then repeat the returned marker."
+                    }),
+                    msg2,
+                    json!({
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": "{\"marker\":\"wildstring-probe\"}",
+                    }),
+                ],
+                ModelRequestParams {
+                    allow_native_search: false,
+                    tools: Some(std::slice::from_ref(&probe_tool)),
+                    tool_choice: "none",
+                    ..Default::default()
+                },
+            )
+            .await?;
+            let no_calls = final_msg
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .is_none_or(|a| a.is_empty());
+            let has_marker = final_msg
+                .get("content")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("wildstring-probe"));
+            let rt_ok = no_calls && has_marker;
+            status["tools_roundtrip"] = json!(rt_ok);
+            if !rt_ok {
+                status["error_code"] = json!("ai_tools_roundtrip_not_verified");
+            }
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(err) = res {
+        status["error_code"] = json!(err.detail());
+    }
+    let status_json = status.to_string();
+    let _ = state.db.write(|conn| {
+        conn.execute(
+            "UPDATE agent_connections SET capabilities=?1 WHERE id=?2 AND version=?3",
+            params![status_json, identity, cfg.version],
+        )?;
+        Ok(())
+    });
+    Ok(Json(status))
 }
 
 // --- Conversations & Runs ---
@@ -703,14 +1218,16 @@ async fn create_conversation(
         Ok(())
     })?;
     Ok((
-        StatusCode::CREATED,
+        StatusCode::OK,
         Json(json!({
             "id": id,
             "title": title,
             "connection_id": body.connection_id,
             "created_at": now,
             "updated_at": now,
+            "context_summary": Value::Null,
             "messages": [],
+            "runs": [],
         })),
     ))
 }
@@ -721,50 +1238,7 @@ async fn get_conversation(
     Path(identity): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let out = state.db.read(|conn| {
-        let conv: Option<(String, String, Option<String>, String, String)> = conn
-            .query_row(
-                "SELECT id, title, connection_id, created_at, updated_at FROM agent_conversations WHERE id=?1 AND user_id=?2",
-                params![identity, actor.user_id()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .optional()?;
-        let Some((id, title, connection_id, created_at, updated_at)) = conv else {
-            return Err(ApiError::not_found("conversation_not_found"));
-        };
-        let mut stmt = conn.prepare(
-            "SELECT id, role, content, created_at, run_id FROM agent_messages WHERE conversation_id=?1 ORDER BY rowid ASC",
-        )?;
-        let messages: Vec<Value> = stmt
-            .query_map(params![id], |r| {
-                Ok(json!({
-                    "id": r.get::<_, String>(0)?,
-                    "role": r.get::<_, String>(1)?,
-                    "content": r.get::<_, String>(2)?,
-                    "created_at": r.get::<_, String>(3)?,
-                    "run_id": r.get::<_, Option<String>>(4)?,
-                }))
-            })?
-            .filter_map(Result::ok)
-            .collect();
-        let summary: Option<String> = conn
-            .query_row(
-                "SELECT summary FROM agent_contexts WHERE conversation_id=?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(json!({
-            "id": id,
-            "title": title,
-            "connection_id": connection_id,
-            "created_at": created_at,
-            "updated_at": updated_at,
-            "summary": summary,
-            "messages": messages,
-        }))
-    })?;
-    Ok(Json(out))
+    Ok(Json(load_conversation_json(&state, &actor, &identity)?))
 }
 
 #[derive(Deserialize)]
@@ -788,7 +1262,9 @@ async fn rename_conversation(
     if n == 0 {
         return Err(ApiError::not_found("conversation_not_found"));
     }
-    Ok(Json(json!({ "ok": true, "id": identity, "title": body.title.trim() })))
+    Ok(Json(
+        json!({ "ok": true, "id": identity, "title": body.title.trim() }),
+    ))
 }
 
 async fn delete_conversation(
@@ -854,12 +1330,32 @@ struct SendMessageBody {
     content: String,
     #[serde(default)]
     connection_id: Option<String>,
+    #[serde(default)]
+    max_calls: Option<usize>,
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct RetryRunBody {
+    #[serde(default)]
+    connection_id: Option<String>,
+    #[serde(default)]
+    max_calls: Option<usize>,
+    #[serde(default)]
+    locale: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 struct StreamQuery {
     #[serde(default)]
     stream: String,
+}
+
+#[derive(Deserialize, Default)]
+struct EventsQuery {
+    #[serde(default)]
+    after_seq: u64,
 }
 
 fn wants_sse(headers: &HeaderMap, stream_q: &str) -> bool {
@@ -870,8 +1366,13 @@ fn wants_sse(headers: &HeaderMap, stream_q: &str) -> bool {
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .map(|s| {
-            s.split(',')
-                .any(|part| part.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream"))
+            s.split(',').any(|part| {
+                part.split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case("text/event-stream")
+            })
         })
         .unwrap_or(false)
 }
@@ -885,139 +1386,67 @@ async fn send_message(
     Json(body): Json<SendMessageBody>,
 ) -> ApiResult<Response> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let content = body.content.trim();
-    if content.is_empty() {
+    let content = body.content.trim().to_string();
+    if content.is_empty() || content.chars().count() > 8000 {
         return Err(ApiError::unprocessable("message_content_required"));
     }
-    let now = now_iso();
-    let user_msg_id = Uuid::new_v4().to_string();
-    let run_id = Uuid::new_v4().to_string();
-    let trace_id = Uuid::new_v4().simple().to_string();
-    let assistant_msg_id = Uuid::new_v4().to_string();
-    let reply = format!("已收到：{content}");
-
-    state.db.write(|conn| {
-        let exists: Option<String> = conn
-            .query_row(
-                "SELECT id FROM agent_conversations WHERE id=?1 AND user_id=?2",
-                params![identity, actor.user_id()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if exists.is_none() {
-            return Err(ApiError::not_found("conversation_not_found"));
-        }
-        conn.execute(
-            "INSERT INTO agent_runs (id, conversation_id, status, connection_id, trace_id, created_at, updated_at, steps)
-             VALUES (?1, ?2, 'completed', ?3, ?4, ?5, ?5, '[]')",
-            params![run_id, identity, body.connection_id, trace_id, now],
-        )?;
-        conn.execute(
-            "INSERT INTO agent_messages (id, conversation_id, role, content, created_at, run_id)
-             VALUES (?1, ?2, 'user', ?3, ?4, ?5)",
-            params![user_msg_id, identity, content, now, run_id],
-        )?;
-        conn.execute(
-            "INSERT INTO agent_messages (id, conversation_id, role, content, created_at, run_id)
-             VALUES (?1, ?2, 'assistant', ?3, ?4, ?5)",
-            params![assistant_msg_id, identity, reply, now, run_id],
-        )?;
-        conn.execute(
-            "UPDATE agent_conversations SET updated_at=?1 WHERE id=?2",
-            params![now, identity],
-        )?;
-        Ok(())
-    })?;
-
-    if wants_sse(&headers, &sq.stream) {
-        let run_id_clone = run_id.clone();
-        let reply_clone = reply.clone();
-        let stream = async_stream::stream! {
-            yield Ok::<Event, Infallible>(Event::default().event("run.started").data(json!({ "run_id": run_id_clone, "seq": 1 }).to_string()));
-            yield Ok::<Event, Infallible>(Event::default().event("message.delta").data(json!({ "run_id": run_id_clone, "delta": reply_clone, "seq": 2 }).to_string()));
-            yield Ok::<Event, Infallible>(Event::default().event("run.completed").data(json!({ "run_id": run_id_clone, "status": "completed", "seq": 3 }).to_string()));
-        };
-        return Ok(Sse::new(stream)
-            .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
-            .into_response());
-    }
-
-    Ok(Json(json!({
-        "run_id": run_id,
-        "trace_id": trace_id,
-        "status": "completed",
-        "message": {
-            "id": assistant_msg_id,
-            "role": "assistant",
-            "content": reply,
-            "created_at": now,
-            "run_id": run_id,
+    start_run(
+        state,
+        actor,
+        identity,
+        StartRunInput {
+            content,
+            connection_id: body.connection_id,
+            max_calls: body.max_calls,
+            locale: body.locale,
+            retry_id: None,
+            stream: wants_sse(&headers, &sq.stream),
         },
-    }))
-    .into_response())
+    )
+    .await
 }
 
 async fn retry_run(
     State(state): State<AppState>,
     user: AuthUser,
+    headers: HeaderMap,
     Path((identity, run_id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
+    Query(sq): Query<StreamQuery>,
+    body: Option<Json<RetryRunBody>>,
+) -> ApiResult<Response> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let new_run_id = Uuid::new_v4().to_string();
-    let trace_id = Uuid::new_v4().simple().to_string();
-    let now = now_iso();
-    state.db.write(|conn| {
-        let conv: Option<String> = conn
-            .query_row(
-                "SELECT c.id FROM agent_conversations c JOIN agent_runs r ON r.conversation_id=c.id WHERE c.id=?1 AND r.id=?2 AND c.user_id=?3",
-                params![identity, run_id, actor.user_id()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if conv.is_none() {
-            return Err(ApiError::not_found("run_not_found"));
-        }
-        conn.execute(
-            "INSERT INTO agent_runs (id, conversation_id, status, trace_id, created_at, updated_at, steps)
-             VALUES (?1, ?2, 'completed', ?3, ?4, ?4, '[]')",
-            params![new_run_id, identity, trace_id, now],
-        )?;
-        Ok(())
-    })?;
-    Ok(Json(json!({
-        "run_id": new_run_id,
-        "retried_from": run_id,
-        "trace_id": trace_id,
-        "status": "completed",
-    })))
+    let opts = body.map(|Json(b)| b).unwrap_or_default();
+    start_run(
+        state,
+        actor,
+        identity,
+        StartRunInput {
+            content: String::new(),
+            connection_id: opts.connection_id,
+            max_calls: opts.max_calls,
+            locale: opts.locale,
+            retry_id: Some(run_id),
+            stream: wants_sse(&headers, &sq.stream),
+        },
+    )
+    .await
 }
 
 async fn run_events(
     State(state): State<AppState>,
     user: AuthUser,
+    headers: HeaderMap,
     Path((identity, run_id)): Path<(String, String)>,
+    Query(q): Query<EventsQuery>,
 ) -> ApiResult<Response> {
     let actor = Actor::from_auth(&state, user, true)?;
-    let exists: Option<String> = state.db.read(|conn| {
-        conn.query_row(
-            "SELECT r.status FROM agent_runs r JOIN agent_conversations c ON c.id=r.conversation_id WHERE c.id=?1 AND r.id=?2 AND c.user_id=?3",
-            params![identity, run_id, actor.user_id()],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(ApiError::from)
-    })?;
-    let Some(status) = exists else {
-        return Err(ApiError::not_found("run_not_found"));
-    };
-    let stream = async_stream::stream! {
-        yield Ok::<Event, Infallible>(
-            Event::default()
-                .event("run.status")
-                .data(json!({ "run_id": run_id, "status": status, "seq": 1 }).to_string()),
-        );
-    };
-    Ok(Sse::new(stream).into_response())
+    let last_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let after_seq = q.after_seq.max(last_id);
+    sse_for_run(&state, &actor, &identity, &run_id, after_seq)
 }
 
 // --- Drafts ---
@@ -1084,8 +1513,16 @@ async fn create_draft(
     let id = Uuid::new_v4().to_string();
     let trace_id = Uuid::new_v4().simple().to_string();
     let now = now_iso();
-    let payload = if body.payload.is_null() { json!({}) } else { body.payload };
-    let evidence = if body.evidence.is_null() { json!([]) } else { body.evidence };
+    let payload = if body.payload.is_null() {
+        json!({})
+    } else {
+        body.payload
+    };
+    let evidence = if body.evidence.is_null() {
+        json!([])
+    } else {
+        body.evidence
+    };
     let draft = state.db.write(|conn| {
         conn.execute(
             "INSERT INTO agent_drafts (id, user_id, library_id, kind, title, payload, evidence, before_values, status, version, created_at, updated_at, trace_id)
@@ -1199,7 +1636,8 @@ async fn reject_draft(
             return Err(ApiError::conflict("draft_version_conflict"));
         }
         let sql = format!("SELECT {DRAFT_COLS} FROM agent_drafts WHERE id=?1");
-        conn.query_row(&sql, params![identity], row_to_draft).map_err(ApiError::from)
+        conn.query_row(&sql, params![identity], row_to_draft)
+            .map_err(ApiError::from)
     })?;
     Ok(Json(draft))
 }
@@ -1212,19 +1650,21 @@ async fn apply_draft(
 ) -> ApiResult<Json<Value>> {
     let actor = Actor::from_auth(&state, user, true)?;
     let now = now_iso();
-    let draft = state.db.write(|conn| {
-        let result = json!({ "applied": true, "applied_at": now });
-        let n = conn.execute(
+    let draft =
+        state.db.write(|conn| {
+            let result = json!({ "applied": true, "applied_at": now });
+            let n = conn.execute(
             "UPDATE agent_drafts SET status='applied', result=?1, version=version+1, updated_at=?2
              WHERE id=?3 AND user_id=?4 AND version=?5 AND status='approved'",
             params![result.to_string(), now, identity, actor.user_id(), body.version],
         )?;
-        if n == 0 {
-            return Err(ApiError::conflict("draft_must_be_approved_before_apply"));
-        }
-        let sql = format!("SELECT {DRAFT_COLS} FROM agent_drafts WHERE id=?1");
-        conn.query_row(&sql, params![identity], row_to_draft).map_err(ApiError::from)
-    })?;
+            if n == 0 {
+                return Err(ApiError::conflict("draft_must_be_approved_before_apply"));
+            }
+            let sql = format!("SELECT {DRAFT_COLS} FROM agent_drafts WHERE id=?1");
+            conn.query_row(&sql, params![identity], row_to_draft)
+                .map_err(ApiError::from)
+        })?;
     Ok(Json(draft))
 }
 
@@ -1375,8 +1815,10 @@ async fn create_memory(
         Ok(())
     })?;
     Ok((
-        StatusCode::CREATED,
-        Json(json!({ "id": id, "content": content, "version": 1, "created_at": now, "updated_at": now })),
+        StatusCode::OK,
+        Json(
+            json!({ "id": id, "content": content, "version": 1, "created_at": now, "updated_at": now }),
+        ),
     ))
 }
 
@@ -1398,7 +1840,9 @@ async fn update_memory(
     if n == 0 {
         return Err(ApiError::not_found("memory_not_found"));
     }
-    Ok(Json(json!({ "id": identity, "content": content, "updated_at": now })))
+    Ok(Json(
+        json!({ "id": identity, "content": content, "updated_at": now }),
+    ))
 }
 
 async fn delete_memory(
@@ -1458,27 +1902,49 @@ async fn metadata_review(State(state): State<AppState>, user: AuthUser) -> ApiRe
     Ok(Json(page(items, 100, 0)))
 }
 
-async fn metadata_review_albums(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+async fn metadata_review_albums(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Value>> {
     let _actor = Actor::from_auth(&state, user, true)?;
     Ok(Json(page(vec![], 100, 0)))
 }
 
-async fn metadata_review_accept(State(state): State<AppState>, user: AuthUser, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn metadata_review_accept(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
     let _actor = Actor::from_auth(&state, user, true)?;
-    Ok(Json(json!({ "ok": true, "accepted": body.get("ids").cloned().unwrap_or_else(|| json!([])) })))
+    Ok(Json(
+        json!({ "ok": true, "accepted": body.get("ids").cloned().unwrap_or_else(|| json!([])) }),
+    ))
 }
 
-async fn metadata_review_reject(State(state): State<AppState>, user: AuthUser, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn metadata_review_reject(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
     let _actor = Actor::from_auth(&state, user, true)?;
-    Ok(Json(json!({ "ok": true, "rejected": body.get("ids").cloned().unwrap_or_else(|| json!([])) })))
+    Ok(Json(
+        json!({ "ok": true, "rejected": body.get("ids").cloned().unwrap_or_else(|| json!([])) }),
+    ))
 }
 
-async fn metadata_review_purge_stale(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+async fn metadata_review_purge_stale(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Value>> {
     let _actor = Actor::from_auth(&state, user, true)?;
     Ok(Json(json!({ "ok": true, "purged": 0 })))
 }
 
-async fn metadata_review_cover(State(state): State<AppState>, user: AuthUser, Json(body): Json<CreateDraftBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+async fn metadata_review_cover(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CreateDraftBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     if body.kind != "cover" {
         return Err(ApiError::unprocessable("cover_required"));
     }

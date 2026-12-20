@@ -321,14 +321,14 @@ pub fn authenticate_request(
         .get("x-wildstring-library")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
         .map(ToString::to_string)
         .or_else(|| {
             query.and_then(|q| {
                 url::form_urlencoded::parse(q.as_bytes())
                     .find(|(k, _)| k == "library_id")
-                    .map(|(_, v)| v.to_string())
-                    .filter(|s| !s.is_empty())
+                    .map(|(_, v)| v.trim().to_string())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
             })
         });
 
@@ -466,8 +466,85 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-async fn auth_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let configured = state.db.read(|conn| {
+/// Build metadata matching Python `wildstring.get_build_info()`.
+pub fn build_info() -> Value {
+    let build_number = std::env::var("WILDSTRING_BUILD_NUMBER")
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok());
+    let commit_sha = std::env::var("WILDSTRING_COMMIT_SHA")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let commit_time = std::env::var("WILDSTRING_COMMIT_TIME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let dirty = matches!(
+        std::env::var("WILDSTRING_BUILD_DIRTY")
+            .ok()
+            .as_deref()
+            .map(str::trim),
+        Some("1") | Some("true") | Some("TRUE")
+    );
+    json!({
+        "build_number": build_number,
+        "commit_sha": commit_sha,
+        "commit_time": commit_time,
+        "dirty": dirty,
+    })
+}
+
+/// Resolve concrete UI language (`"zh"` or `"en"`) matching Python `resolve_language()`.
+pub fn resolve_language(preference: Option<&str>, accept_language: Option<&str>) -> &'static str {
+    match preference {
+        Some("zh") => return "zh",
+        Some("en") => return "en",
+        _ => {}
+    }
+    let header_val = accept_language.unwrap_or("");
+    let truncated = if header_val.len() > 512 {
+        let mut end = 512;
+        while !header_val.is_char_boundary(end) {
+            end -= 1;
+        }
+        &header_val[..end]
+    } else {
+        header_val
+    };
+    let mut ranked: Vec<(f64, usize, String)> = Vec::new();
+    for (index, part) in truncated.split(',').enumerate() {
+        let (tag_raw, params) = part.trim().split_once(';').unwrap_or((part.trim(), ""));
+        let tag = tag_raw.trim().to_ascii_lowercase();
+        if tag.is_empty() || tag == "*" {
+            continue;
+        }
+        let mut quality = 1.0f64;
+        for param in params.split(';') {
+            if let Some((k, v)) = param.trim().split_once('=') {
+                if k.trim().eq_ignore_ascii_case("q") {
+                    quality = v.trim().parse::<f64>().unwrap_or(0.0);
+                }
+            }
+        }
+        if quality > 0.0 {
+            ranked.push((-quality, index, tag));
+        }
+    }
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, _, tag) in ranked {
+        let primary = tag.split('-').next().unwrap_or("");
+        if primary == "zh" {
+            return "zh";
+        }
+        if primary == "en" {
+            return "en";
+        }
+    }
+    "en"
+}
+
+async fn auth_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let (configured, server) = state.db.read(|conn| {
         let row: Option<i64> = conn
             .query_row(
                 "SELECT 1 FROM users WHERE profile='owner' AND enabled=1 AND password_hash IS NOT NULL LIMIT 1",
@@ -475,15 +552,64 @@ async fn auth_status(State(state): State<AppState>, headers: HeaderMap) -> ApiRe
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(row.is_some())
+        let srv: Option<(String, Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT instance_id, name, connection_policy FROM server_settings WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (instance_id, name_opt, policy_opt) = srv.unwrap_or_else(|| (String::new(), None, None));
+        let name = name_opt
+            .or_else(|| {
+                std::env::var("WILDSTRING_SERVER_NAME")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "撒野".to_string());
+        let connection_policy = policy_opt
+            .or_else(|| {
+                std::env::var("WILDSTRING_CONNECTION_POLICY")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "legacy".to_string());
+        Ok((
+            row.is_some(),
+            json!({
+                "instance_id": instance_id,
+                "name": name,
+                "connection_policy": connection_policy,
+            }),
+        ))
     })?;
     let user = authenticate_request(&state, &headers, None).ok();
-    Ok(Json(json!({
+    let authenticated = user.is_some();
+    let accept_lang = headers
+        .get(header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok());
+    let pref = user.as_ref().map(|u| u.language.as_str());
+    let language = resolve_language(pref, accept_lang);
+
+    let mut body = json!({
+        "server": server,
         "configured": configured,
-        "authenticated": user.is_some(),
+        "authenticated": authenticated,
         "version": APP_VERSION,
-        "user": user.map(|u| u.to_public_json()),
-    })))
+        "build": build_info(),
+        "language": language,
+    });
+    if let Some(u) = user {
+        body["user"] = u.to_public_json();
+        body["capabilities"] = json!(["rich_metadata_filters"]);
+    }
+
+    let mut resp = (StatusCode::OK, Json(body)).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
 }
 
 #[derive(Deserialize)]
@@ -558,14 +684,12 @@ async fn login(State(state): State<AppState>, Json(body): Json<LoginBody>) -> Ap
         format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_SECONDS}")
     };
 
-    let mut resp = (
-        StatusCode::OK,
-        Json(json!({ "authenticated": true, "user": user_json })),
-    )
-        .into_response();
+    let mut resp = (StatusCode::OK, Json(user_json)).into_response();
     if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
         resp.headers_mut().append(header::SET_COOKIE, hv);
     }
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(resp)
 }
 
@@ -686,15 +810,31 @@ async fn update_preferences(
     if !matches!(body.language.as_str(), "auto" | "zh" | "en") {
         return Err(ApiError::unprocessable("invalid_language"));
     }
-    state.db.write(|conn| {
+    let row = state.db.write(|conn| {
         conn.execute(
             "UPDATE users SET language=?1 WHERE id=?2",
             params![body.language, user.id],
         )?;
-        Ok(())
+        conn.query_row(
+            "SELECT id, username, profile, version, display_name, email, enabled, language FROM users WHERE id=?1",
+            params![user.id],
+            |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?,
+                    "username": r.get::<_, String>(1)?,
+                    "profile": r.get::<_, String>(2)?,
+                    "version": r.get::<_, i64>(3)?,
+                    "display_name": r.get::<_, String>(4)?,
+                    "email": r.get::<_, String>(5)?,
+                    "enabled": r.get::<_, i64>(6)? != 0,
+                    "language": r.get::<_, String>(7)?,
+                }))
+            },
+        )
+        .map_err(ApiError::from)
     })?;
     state.invalidate_user_sessions(&user.id);
-    Ok(Json(json!({ "language": body.language })))
+    Ok(Json(row))
 }
 
 async fn list_users(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {

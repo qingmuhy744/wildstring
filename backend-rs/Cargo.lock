@@ -3391,7 +3391,6 @@ dependencies = [
  "url",
  "uuid",
  "ws-core",
- "ws-media",
 ]
 
 [[package]]
@@ -3400,9 +3399,11 @@ version = "0.9.1-rc.3"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "encoding_rs",
+ "flate2",
  "futures-util",
  "hex",
  "http",
@@ -3410,7 +3411,6 @@ dependencies = [
  "mime_guess",
  "moka",
  "parking_lot 0.12.5",
- "quick-xml 0.37.5",
  "regex",
  "reqwest",
  "roxmltree",
@@ -3423,6 +3423,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "unicode-normalization",
  "url",
  "uuid",
  "walkdir",
@@ -3454,7 +3455,6 @@ dependencies = [
  "r2d2",
  "r2d2_sqlite",
  "rand 0.8.8",
- "regex",
  "reqwest",
  "rusqlite",
  "scrypt",
@@ -3527,6 +3527,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "unicode-normalization",
  "url",
  "uuid",
  "walkdir",
@@ -3551,7 +3552,6 @@ dependencies = [
  "moka",
  "parking_lot 0.12.5",
  "quick-xml 0.37.5",
- "regex",
  "reqwest",
  "roxmltree",
  "rss",
@@ -3567,7 +3567,6 @@ dependencies = [
  "url",
  "uuid",
  "ws-core",
- "ws-media",
 ]
 
 [[package]]
@@ -3588,6 +3587,7 @@ dependencies = [
  "mime_guess",
  "moka",
  "parking_lot 0.12.5",
+ "rand 0.8.8",
  "regex",
  "reqwest",
  "rusqlite",
@@ -3617,7 +3617,6 @@ dependencies = [
  "http",
  "http-body-util",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

@@ -3,21 +3,27 @@ use tokio::process::Command;
 
 pub async fn probe_chapters(path: &Path) -> anyhow::Result<serde_json::Value> {
     let output = Command::new("ffprobe")
-        .args(["-v", "quiet", "-print_format", "json", "-show_chapters", "-show_format"])
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_chapters",
+            "-show_format",
+        ])
         .arg(path)
         .output()
         .await?;
     if !output.status.success() {
-        anyhow::bail!("ffprobe failed: {}", String::from_utf8_lossy(&output.stderr));
+        anyhow::bail!(
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-pub async fn transcode_to_aac(
-    source: &Path,
-    dest: &Path,
-    bitrate_kbps: u32,
-) -> anyhow::Result<()> {
+pub async fn transcode_to_aac(source: &Path, dest: &Path, bitrate_kbps: u32) -> anyhow::Result<()> {
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -32,7 +38,10 @@ pub async fn transcode_to_aac(
         .await?;
     if !output.status.success() {
         let _ = tokio::fs::remove_file(&tmp).await;
-        anyhow::bail!("ffmpeg transcode failed: {}", String::from_utf8_lossy(&output.stderr));
+        anyhow::bail!(
+            "ffmpeg transcode failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     tokio::fs::rename(&tmp, dest).await?;
     Ok(())

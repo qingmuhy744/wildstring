@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
 use axum::{
     extract::{Path, Query, State},
     http::{header, StatusCode},
@@ -12,6 +15,10 @@ use ws_core::{ApiError, ApiResult, AppState, AuthUser};
 
 use crate::common::{
     ensure_provider_settings_row, now_unix, parse_json_value, parse_string_list, sha256_hex,
+};
+use crate::provider_client::{
+    fetch_lastfm_track_info, lastfm_get_session, lastfm_submit_track, lookup_acoustid,
+    search_musicbrainz, ProviderEndpoints, ProviderSuggestionCandidate, TrackLookupInput,
 };
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +41,7 @@ pub struct ProviderQueryBody {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub duration_ms: Option<i64>,
     pub providers: Option<Vec<String>>,
 }
 
@@ -149,7 +157,58 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/lastfm/callback", get(lastfm_callback))
 }
 
-fn read_settings_value(state: &AppState) -> ApiResult<Value> {
+fn lastfm_keys_dir(state: &AppState) -> PathBuf {
+    state.config.data_dir.join("providers").join("lastfm")
+}
+
+fn save_lastfm_session_key(
+    state: &AppState,
+    user_id: &str,
+    session_key: &str,
+) -> ApiResult<String> {
+    let cred_ref = format!("{}.key", sha256_hex(user_id.as_bytes()));
+    let dir = lastfm_keys_dir(state);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(&cred_ref);
+    std::fs::write(&path, session_key.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(cred_ref)
+}
+
+fn load_lastfm_session_key(state: &AppState, cred_ref: &str) -> Option<String> {
+    if cred_ref.contains('/') || cred_ref.contains('\\') || cred_ref.contains("..") {
+        return None;
+    }
+    std::fs::read_to_string(lastfm_keys_dir(state).join(cred_ref))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn lastfm_env_creds() -> Option<(String, String)> {
+    let key = std::env::var("WILDSTRING_LASTFM_API_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let secret = std::env::var("WILDSTRING_LASTFM_API_SECRET")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    Some((key, secret))
+}
+
+fn acoustid_env_key() -> Option<String> {
+    std::env::var("WILDSTRING_ACOUSTID_API_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn read_settings_value(state: &AppState) -> ApiResult<Value> {
     state.db.write(|conn| {
         ensure_provider_settings_row(conn)?;
         let (enabled, auto_new, mb, lfm, caa, acoustid, public_url, proxy_mode, priority_raw, ver): (
@@ -182,14 +241,18 @@ fn read_settings_value(state: &AppState) -> ApiResult<Value> {
                 ))
             },
         )?;
-        let has_acoustid_key = std::env::var("WILDSTRING_ACOUSTID_API_KEY")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .is_some();
+        let has_acoustid_key = acoustid_env_key().is_some();
         let has_lastfm_key = std::env::var("WILDSTRING_LASTFM_API_KEY")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .is_some();
+        let env_proxy_configured = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
+            .iter()
+            .any(|k| std::env::var(k).ok().is_some_and(|v| !v.trim().is_empty()));
+        let custom_proxy_configured = std::env::var("WILDSTRING_OUTBOUND_PROXY_URL")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+        let fp_avail = fpcalc_available();
         Ok(json!({
             "enabled": enabled != 0,
             "auto_new": auto_new != 0,
@@ -201,10 +264,15 @@ fn read_settings_value(state: &AppState) -> ApiResult<Value> {
             "proxy_mode": proxy_mode,
             "priority": parse_string_list(Some(priority_raw)),
             "version": ver,
+            "acoustid_configured": has_acoustid_key,
+            "lastfm_configured": has_lastfm_key,
+            "fingerprint_available": fp_avail,
+            "environment_proxy_configured": env_proxy_configured,
+            "proxy_configured": custom_proxy_configured,
             "capabilities": {
                 "lastfm_configured": has_lastfm_key,
                 "acoustid_configured": has_acoustid_key,
-                "fpcalc_available": fpcalc_available(),
+                "fpcalc_available": fp_avail,
             }
         }))
     })
@@ -255,7 +323,7 @@ async fn save_settings(
 ) -> ApiResult<Json<Value>> {
     user.require_owner()?;
     if let Some(ref mode) = body.proxy_mode {
-        if !matches!(mode.as_str(), "environment" | "direct" | "off") {
+        if !matches!(mode.as_str(), "environment" | "direct" | "custom" | "off") {
             return Err(ApiError::unprocessable("invalid_proxy_mode"));
         }
     }
@@ -276,7 +344,10 @@ async fn save_settings(
         }
         let next_prio = body
             .priority
-            .map(|p| serde_json::to_string(&p).unwrap_or_else(|_| "[\"musicbrainz\",\"lastfm\"]".to_string()))
+            .map(|p| {
+                serde_json::to_string(&p)
+                    .unwrap_or_else(|_| "[\"musicbrainz\",\"lastfm\"]".to_string())
+            })
             .unwrap_or(cur_prio);
         conn.execute(
             "UPDATE provider_settings
@@ -329,7 +400,7 @@ async fn list_sources(State(state): State<AppState>, user: AuthUser) -> ApiResul
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     })?;
     sources.extend(plugin_rows);
-    Ok(Json(json!({ "sources": sources })))
+    Ok(Json(json!({ "items": sources, "sources": sources })))
 }
 
 async fn provider_jobs(
@@ -367,48 +438,546 @@ async fn provider_jobs(
     Ok(Json(json!({ "items": items })))
 }
 
+fn load_track_lookup_input(
+    state: &AppState,
+    track_id: &str,
+) -> ApiResult<Option<TrackLookupInput>> {
+    state.db.read(|conn| {
+        let row: Option<(String, String, Option<String>, i64, String, String)> = conn
+            .query_row(
+                "SELECT t.title, t.artists, t.album, t.duration_ms, l.root, t.path
+                 FROM tracks t
+                 JOIN libraries l ON l.id = t.library_id
+                 WHERE t.id = ?",
+                params![track_id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(
+            row.map(|(title, artists_raw, album, duration_ms, root, rel)| {
+                let artists = parse_string_list(Some(artists_raw));
+                let file_path = PathBuf::from(root).join(rel).to_string_lossy().to_string();
+                TrackLookupInput {
+                    title,
+                    artists,
+                    album,
+                    duration_ms: Some(duration_ms),
+                    file_path: Some(file_path),
+                }
+            }),
+        )
+    })
+}
+
+async fn run_provider_lookups(
+    state: &AppState,
+    endpoints: &ProviderEndpoints,
+    input: &TrackLookupInput,
+    selected: &[String],
+    include_caa: bool,
+) -> (Vec<ProviderSuggestionCandidate>, Vec<String>) {
+    let mut suggestions = Vec::new();
+    let mut warnings = Vec::new();
+
+    for provider in selected {
+        match provider.as_str() {
+            "musicbrainz" => match search_musicbrainz(state, endpoints, input, include_caa).await {
+                Ok(items) => suggestions.extend(items),
+                Err(e) => warnings.push(format!("musicbrainz:{}", e.detail())),
+            },
+            "acoustid" => {
+                if let (Some(api_key), Some(ref path)) = (acoustid_env_key(), &input.file_path) {
+                    let p = std::path::Path::new(path);
+                    if p.is_file() {
+                        match compute_acoustid_fingerprint(p).await {
+                            Ok((dur, fp)) => {
+                                match lookup_acoustid(state, endpoints, &api_key, dur, &fp, input)
+                                    .await
+                                {
+                                    Ok(items) => suggestions.extend(items),
+                                    Err(e) => warnings.push(format!("acoustid:{}", e.detail())),
+                                }
+                            }
+                            Err(e) => warnings.push(format!("acoustid:{}", e.detail())),
+                        }
+                    }
+                }
+            }
+            "lastfm" => {
+                if let Some((api_key, _)) = lastfm_env_creds() {
+                    match fetch_lastfm_track_info(state, endpoints, &api_key, input).await {
+                        Ok(items) => suggestions.extend(items),
+                        Err(e) => warnings.push(format!("lastfm:{}", e.detail())),
+                    }
+                }
+            }
+            plugin_id => {
+                let query = format!("{} {}", input.title, input.artists.join(" "))
+                    .trim()
+                    .to_string();
+                match crate::plugins::invoke_plugin(state, plugin_id, "search", json!(query)).await
+                {
+                    Ok(Value::Array(cands)) if !cands.is_empty() => {
+                        match crate::plugins::invoke_plugin(
+                            state,
+                            plugin_id,
+                            "metadata",
+                            json!({ "candidates": cands, "include_release": true }),
+                        )
+                        .await
+                        {
+                            Ok(Value::Array(items)) => {
+                                for item in items.into_iter().take(5) {
+                                    let fields =
+                                        item.get("fields").cloned().unwrap_or_else(|| json!({}));
+                                    let title = item
+                                        .get("title")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(&input.title);
+                                    let artists = item
+                                        .get("artists")
+                                        .and_then(Value::as_array)
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(Value::as_str)
+                                                .map(str::to_string)
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default();
+                                    let dur = item.get("duration_ms").and_then(Value::as_i64);
+                                    let source_url = item
+                                        .get("source_url")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let cover_url = item
+                                        .get("cover_url")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string);
+                                    suggestions.push(ProviderSuggestionCandidate {
+                                        provider: plugin_id.to_string(),
+                                        source_url,
+                                        fields,
+                                        cover_url,
+                                        match_info: crate::provider_client::score_candidate(
+                                            input, title, &artists, dur,
+                                        ),
+                                    });
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e) => warnings.push(format!("{plugin_id}:{}", e.detail())),
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => warnings.push(format!("{plugin_id}:{}", e.detail())),
+                }
+            }
+        }
+    }
+
+    (suggestions, warnings)
+}
+
 async fn query_providers(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<ProviderQueryBody>,
 ) -> ApiResult<Json<Value>> {
     user.require_librarian()?;
-    let (title, artist) = if let Some(ref tid) = body.track_id {
-        state.db.read(|conn| {
-            let row: Option<(String, String)> = conn
-                .query_row(
-                    "SELECT title, artists FROM tracks WHERE id = ?",
-                    params![tid],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            Ok(row.unwrap_or_else(|| {
-                (
-                    body.title.clone().unwrap_or_default(),
-                    body.artist.clone().unwrap_or_default(),
-                )
-            }))
-        })?
+    let mut input = if let Some(ref tid) = body.track_id {
+        load_track_lookup_input(&state, tid)?.unwrap_or(TrackLookupInput {
+            title: body.title.clone().unwrap_or_default(),
+            artists: body.artist.clone().map(|a| vec![a]).unwrap_or_default(),
+            album: body.album.clone(),
+            duration_ms: body.duration_ms,
+            file_path: None,
+        })
     } else {
-        (
-            body.title.clone().unwrap_or_default(),
-            body.artist.clone().unwrap_or_default(),
-        )
+        TrackLookupInput {
+            title: body.title.clone().unwrap_or_default(),
+            artists: body.artist.clone().map(|a| vec![a]).unwrap_or_default(),
+            album: body.album.clone(),
+            duration_ms: body.duration_ms,
+            file_path: None,
+        }
     };
-    if title.trim().is_empty() && artist.trim().is_empty() {
+    if let Some(t) = body.title.filter(|s| !s.trim().is_empty()) {
+        input.title = t;
+    }
+    if let Some(a) = body.artist.filter(|s| !s.trim().is_empty()) {
+        input.artists = vec![a];
+    }
+    if let Some(al) = body.album.filter(|s| !s.trim().is_empty()) {
+        input.album = Some(al);
+    }
+    if input.title.trim().is_empty() && input.artists.is_empty() {
         return Err(ApiError::unprocessable("query_requires_title_or_artist"));
     }
+
+    let settings = read_settings_value(&state)?;
+    let selected = body.providers.unwrap_or_else(|| {
+        let mut p = Vec::new();
+        if settings["musicbrainz"].as_bool() == Some(true) {
+            p.push("musicbrainz".to_string());
+        }
+        if settings["lastfm"].as_bool() == Some(true) {
+            p.push("lastfm".to_string());
+        }
+        if settings["acoustid"].as_bool() == Some(true) {
+            p.push("acoustid".to_string());
+        }
+        p
+    });
+    let include_caa = settings["caa"].as_bool() == Some(true);
+    let endpoints = ProviderEndpoints::from_env();
+    let (cands, warnings) =
+        run_provider_lookups(&state, &endpoints, &input, &selected, include_caa).await;
+
+    let suggestions: Vec<Value> = cands
+        .into_iter()
+        .map(|c| {
+            json!({
+                "provider": c.provider,
+                "source_url": c.source_url,
+                "fields": c.fields,
+                "cover_url": c.cover_url,
+                "match": c.match_info,
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "query": {
             "track_id": body.track_id,
-            "title": title,
-            "artist": artist,
-            "album": body.album,
-            "providers": body.providers.unwrap_or_else(|| vec!["musicbrainz".to_string(), "lastfm".to_string()]),
+            "title": input.title,
+            "artist": input.artists.join(", "),
+            "album": input.album,
+            "providers": selected,
         },
-        "suggestions": [],
+        "suggestions": suggestions,
+        "warnings": warnings,
         "status": "ok",
     })))
+}
+
+/// Process at most one queued job from `provider_jobs`. Returns `true` if a job was processed.
+pub async fn process_next_provider_job(state: &AppState) -> bool {
+    let now = now_unix();
+    let claimed: Option<(String, String, i64, i64)> = state
+        .db
+        .write(|conn| {
+            let row: Option<(String, String, i64, i64)> = conn
+                .query_row(
+                    "SELECT id, track_id, metadata_version, attempts
+                     FROM provider_jobs
+                     WHERE status = 'queued' AND next_attempt <= ?
+                     ORDER BY interactive DESC, created_at ASC
+                     LIMIT 1",
+                    params![now],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            if let Some((ref job_id, _, _, _)) = row {
+                conn.execute(
+                    "UPDATE provider_jobs SET status = 'running', attempts = attempts + 1, updated_at = ?
+                     WHERE id = ?",
+                    params![now, job_id],
+                )?;
+            }
+            Ok(row)
+        })
+        .ok()
+        .flatten();
+
+    let Some((job_id, track_id, metadata_version, attempts)) = claimed else {
+        return false;
+    };
+
+    let Ok(settings) = read_settings_value(state) else {
+        return true;
+    };
+    let input = match load_track_lookup_input(state, &track_id) {
+        Ok(Some(i)) => i,
+        _ => {
+            let _ = state.db.write(|conn| {
+                conn.execute(
+                    "UPDATE provider_jobs SET status = 'skipped', error = 'track_not_found', updated_at = ?
+                     WHERE id = ?",
+                    params![now_unix(), job_id],
+                )?;
+                Ok(())
+            });
+            return true;
+        }
+    };
+
+    let mut selected = Vec::new();
+    if settings["acoustid"].as_bool() == Some(true) {
+        selected.push("acoustid".to_string());
+    }
+    if settings["musicbrainz"].as_bool() == Some(true) {
+        selected.push("musicbrainz".to_string());
+    }
+    if settings["lastfm"].as_bool() == Some(true) {
+        selected.push("lastfm".to_string());
+    }
+    for (pid, _) in crate::plugins::list_enabled_metadata_plugins(state) {
+        selected.push(pid);
+    }
+
+    let include_caa = settings["caa"].as_bool() == Some(true);
+    let endpoints = ProviderEndpoints::from_env();
+    let (cands, warnings) =
+        run_provider_lookups(state, &endpoints, &input, &selected, include_caa).await;
+
+    let done_at = now_unix();
+    let warnings_json = serde_json::to_string(&warnings).unwrap_or_else(|_| "[]".to_string());
+    let final_status = if cands.is_empty() && !warnings.is_empty() {
+        if attempts + 1 < 3 {
+            "queued"
+        } else {
+            "failed"
+        }
+    } else {
+        "completed"
+    };
+    let err_msg = if final_status == "failed" {
+        warnings.first().cloned()
+    } else {
+        None
+    };
+    let next_attempt = if final_status == "queued" {
+        done_at + 30.0
+    } else {
+        0.0
+    };
+
+    let _ = state.db.write(|conn| {
+        for cand in cands {
+            let sid = uuid::Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO metadata_suggestions(id, job_id, track_id, metadata_version, provider, source_url, fields, cover_url, status, created_at, match)
+                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                params![
+                    sid,
+                    job_id,
+                    track_id,
+                    metadata_version,
+                    cand.provider,
+                    cand.source_url,
+                    serde_json::to_string(&cand.fields).unwrap_or_else(|_| "{}".to_string()),
+                    cand.cover_url,
+                    done_at,
+                    serde_json::to_string(&cand.match_info).unwrap_or_else(|_| "{}".to_string()),
+                ],
+            )?;
+        }
+        conn.execute(
+            "UPDATE provider_jobs
+             SET status = ?, error = ?, warnings = ?, next_attempt = ?, updated_at = ?
+             WHERE id = ?",
+            params![final_status, err_msg, warnings_json, next_attempt, done_at, job_id],
+        )?;
+        Ok(())
+    });
+
+    true
+}
+
+/// Process at most one queued item from `lastfm_outbox`. Returns `true` if one was processed.
+pub async fn process_next_lastfm_outbox(state: &AppState) -> bool {
+    let Some((api_key, api_secret)) = lastfm_env_creds() else {
+        return false;
+    };
+    let now = now_unix();
+    let row: Option<(String, String, String, String, String, i64)> = state
+        .db
+        .write(|conn| {
+            let r = conn
+                .query_row(
+                    "SELECT id, user_id, credential_ref, kind, payload, attempts
+                     FROM lastfm_outbox
+                     WHERE status = 'queued' AND next_attempt <= ?
+                     ORDER BY created_at ASC
+                     LIMIT 1",
+                    params![now],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if let Some((ref id, _, _, _, _, _)) = r {
+                conn.execute(
+                    "UPDATE lastfm_outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?
+                     WHERE id = ?",
+                    params![now, id],
+                )?;
+            }
+            Ok(r)
+        })
+        .ok()
+        .flatten();
+
+    let Some((id, user_id, cred_ref, kind, payload_raw, attempts)) = row else {
+        return false;
+    };
+    let Some(sk) = load_lastfm_session_key(state, &cred_ref) else {
+        let _ = state.db.write(|conn| {
+            conn.execute(
+                "UPDATE lastfm_outbox SET status = 'failed', error = 'lastfm_reauthorize', updated_at = ? WHERE id = ?",
+                params![now_unix(), id],
+            )?;
+            conn.execute(
+                "UPDATE lastfm_users SET needs_auth = 1 WHERE user_id = ?",
+                params![user_id],
+            )?;
+            Ok(())
+        });
+        return true;
+    };
+
+    let payload = parse_json_value(Some(payload_raw), json!({}));
+    let endpoints = ProviderEndpoints::from_env();
+    match lastfm_submit_track(
+        state,
+        &endpoints,
+        &api_key,
+        &api_secret,
+        &sk,
+        &kind,
+        &payload,
+    )
+    .await
+    {
+        Ok(()) => {
+            let _ = state.db.write(|conn| {
+                conn.execute(
+                    "UPDATE lastfm_outbox SET status = 'sent', error = NULL, updated_at = ? WHERE id = ?",
+                    params![now_unix(), id],
+                )?;
+                Ok(())
+            });
+        }
+        Err(err) => {
+            let code = err.detail().to_string();
+            let done_at = now_unix();
+            let _ = state.db.write(|conn| {
+                if code == "lastfm_reauthorize" {
+                    conn.execute(
+                        "UPDATE lastfm_outbox SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                        params![code, done_at, id],
+                    )?;
+                    conn.execute(
+                        "UPDATE lastfm_users SET needs_auth = 1 WHERE user_id = ?",
+                        params![user_id],
+                    )?;
+                } else if attempts + 1 < 5 {
+                    let backoff = (15.0_f64 * (attempts + 1) as f64).min(600.0);
+                    conn.execute(
+                        "UPDATE lastfm_outbox SET status = 'queued', error = ?, next_attempt = ?, updated_at = ? WHERE id = ?",
+                        params![code, done_at + backoff, done_at, id],
+                    )?;
+                } else {
+                    conn.execute(
+                        "UPDATE lastfm_outbox SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                        params![code, done_at, id],
+                    )?;
+                }
+                Ok(())
+            });
+        }
+    }
+    true
+}
+
+/// Queue a Last.fm `now_playing` or `scrobble` event for a user if connected and opted in.
+pub fn enqueue_lastfm_event(
+    state: &AppState,
+    user_id: &str,
+    session_id: &str,
+    kind: &str,
+    payload: &Value,
+) {
+    let now = now_unix();
+    let _ = state.db.write(|conn| {
+        let user_row: Option<(String, i64, i64, i64)> = conn
+            .query_row(
+                "SELECT credential_ref, scrobble, now_playing, needs_auth
+                 FROM lastfm_users WHERE user_id = ?",
+                params![user_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((cred_ref, scrobble, now_playing, needs_auth)) = user_row else {
+            return Ok(());
+        };
+        if needs_auth != 0 {
+            return Ok(());
+        }
+        let allowed = match kind {
+            "now_playing" => now_playing != 0,
+            "scrobble" => scrobble != 0,
+            _ => false,
+        };
+        if !allowed {
+            return Ok(());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let raw = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
+        conn.execute(
+            "INSERT OR IGNORE INTO lastfm_outbox(id, user_id, credential_ref, session_id, kind, payload, status, attempts, next_attempt, created_at, updated_at)
+             VALUES(?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)",
+            params![id, user_id, cred_ref, session_id, kind, raw, now, now, now],
+        )?;
+        Ok(())
+    });
+}
+
+pub fn spawn_provider_worker(state: AppState) {
+    let mut rx = state.shutdown.subscribe();
+    tokio::spawn(async move {
+        loop {
+            if *rx.borrow() {
+                break;
+            }
+            let enabled = read_settings_value(&state)
+                .ok()
+                .and_then(|v| v["enabled"].as_bool())
+                .unwrap_or(false);
+            let did_work = if enabled {
+                process_next_provider_job(&state).await
+            } else {
+                false
+            };
+            let did_lfm = process_next_lastfm_outbox(&state).await;
+            if did_work || did_lfm {
+                continue;
+            }
+            tokio::select! {
+                _ = rx.changed() => {
+                    if *rx.borrow() { break; }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+        }
+    });
 }
 
 async fn refresh_providers(
@@ -429,7 +998,9 @@ async fn refresh_providers(
         let lib_id = match body.library_id.clone() {
             Some(id) => id,
             None => conn
-                .query_row("SELECT id FROM libraries ORDER BY id LIMIT 1", [], |r| r.get::<_, String>(0))
+                .query_row("SELECT id FROM libraries ORDER BY id LIMIT 1", [], |r| {
+                    r.get::<_, String>(0)
+                })
                 .optional()?
                 .ok_or_else(|| ApiError::not_found("library_not_found"))?,
         };
@@ -440,7 +1011,10 @@ async fn refresh_providers(
             .query_map(params![lib_id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
         let selected: Vec<(String, String)> = if let Some(ref ids) = body.track_ids {
-            all_tracks.into_iter().filter(|(id, _)| ids.contains(id)).collect()
+            all_tracks
+                .into_iter()
+                .filter(|(id, _)| ids.contains(id))
+                .collect()
         } else {
             all_tracks
         };
@@ -485,7 +1059,14 @@ async fn refresh_progress(
             .query_row(
                 "SELECT id, library_id, created_at, total FROM provider_refresh_batches WHERE id = ?",
                 params![batch_id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?, r.get::<_, i64>(3)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
             )
             .optional()?
             .ok_or_else(|| ApiError::not_found("refresh_batch_not_found"))?;
@@ -524,18 +1105,19 @@ async fn refresh_progress(
 
 async fn network_test(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     user.require_owner()?;
-    let client = &state.http;
+    let endpoints = ProviderEndpoints::from_env();
     let checks = [
-        ("musicbrainz", "https://musicbrainz.org/ws/2/"),
-        ("caa", "https://coverartarchive.org/"),
-        ("lrclib", "https://lrclib.net/api/get"),
+        ("musicbrainz", format!("{}/", endpoints.musicbrainz)),
+        ("caa", format!("{}/", endpoints.caa)),
+        ("lrclib", format!("{}/get", endpoints.lrclib)),
     ];
     let mut results = Vec::new();
     for (name, url) in checks {
         let start = std::time::Instant::now();
-        let res = client
-            .head(url)
-            .timeout(std::time::Duration::from_secs(5))
+        let res = state
+            .http
+            .head(&url)
+            .timeout(Duration::from_secs(5))
             .send()
             .await;
         let elapsed_ms = start.elapsed().as_millis() as i64;
@@ -574,9 +1156,8 @@ async fn clear_attention_tasks(
     user.require_librarian()?;
     let now = now_unix();
     let count = state.db.write(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT id FROM provider_jobs WHERE status IN ('failed', 'needs_review')",
-        )?;
+        let mut stmt = conn
+            .prepare("SELECT id FROM provider_jobs WHERE status IN ('failed', 'needs_review')")?;
         let ids: Vec<String> = stmt
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
@@ -648,7 +1229,9 @@ async fn review_track_tasks(
         }
         Ok(n)
     })?;
-    Ok(Json(json!({ "ok": true, "track_id": track_id, "reviewed": count })))
+    Ok(Json(
+        json!({ "ok": true, "track_id": track_id, "reviewed": count }),
+    ))
 }
 
 async fn retry_task(
@@ -670,7 +1253,9 @@ async fn retry_task(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "id": job_id, "status": "queued" })))
+    Ok(Json(
+        json!({ "ok": true, "id": job_id, "status": "queued" }),
+    ))
 }
 
 async fn track_results(
@@ -701,7 +1286,9 @@ async fn track_results(
                 }))
             })?
             .collect::<Result<_, _>>()?;
-        Ok(Json(json!({ "track_id": track_id, "suggestions": suggestions })))
+        Ok(Json(
+            json!({ "track_id": track_id, "suggestions": suggestions }),
+        ))
     })
 }
 
@@ -713,15 +1300,15 @@ async fn apply_suggestion(
 ) -> ApiResult<Json<Value>> {
     user.require_editor()?;
     let requested = body.and_then(|b| b.0.fields);
-    state.db.write(|conn| {
-        let row: Option<(String, String)> = conn
+    let result = state.db.write(|conn| {
+        let row: Option<(String, String, String)> = conn
             .query_row(
-                "SELECT track_id, fields FROM metadata_suggestions WHERE id = ?",
+                "SELECT track_id, provider, fields FROM metadata_suggestions WHERE id = ?",
                 params![identity],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (track_id, fields_raw) =
+        let (track_id, provider, fields_raw) =
             row.ok_or_else(|| ApiError::not_found("suggestion_not_found"))?;
         let fields = parse_json_value(Some(fields_raw), json!({}));
         let existing_raw: Option<String> = conn
@@ -732,6 +1319,7 @@ async fn apply_suggestion(
             )
             .optional()?;
         let mut overrides = parse_json_value(existing_raw, json!({}));
+        let mut applied_fields = Vec::new();
         if let (Some(src), Some(dst)) = (fields.as_object(), overrides.as_object_mut()) {
             for (k, v) in src {
                 if let Some(ref allow) = requested {
@@ -740,6 +1328,13 @@ async fn apply_suggestion(
                     }
                 }
                 dst.insert(k.clone(), v.clone());
+                applied_fields.push(k.clone());
+                conn.execute(
+                    "INSERT INTO metadata_origins(track_id, field, source)
+                     VALUES(?, ?, ?)
+                     ON CONFLICT(track_id, field) DO UPDATE SET source = excluded.source",
+                    params![track_id, k, provider],
+                )?;
             }
         }
         let overrides_json = serde_json::to_string(&overrides)?;
@@ -751,12 +1346,55 @@ async fn apply_suggestion(
                version = track_metadata.version + 1",
             params![track_id, overrides_json],
         )?;
+        // Reflect core applied fields directly onto tracks table.
+        if let Some(title) = fields.get("title").and_then(Value::as_str) {
+            if requested
+                .as_ref()
+                .is_none_or(|a| a.iter().any(|f| f == "title"))
+            {
+                conn.execute(
+                    "UPDATE tracks SET title = ?, title_source = 'override' WHERE id = ?",
+                    params![title, track_id],
+                )?;
+            }
+        }
+        if let Some(artists) = fields.get("artists").and_then(Value::as_array) {
+            if requested
+                .as_ref()
+                .is_none_or(|a| a.iter().any(|f| f == "artists"))
+            {
+                let raw = serde_json::to_string(artists).unwrap_or_else(|_| "[]".to_string());
+                conn.execute(
+                    "UPDATE tracks SET artists = ? WHERE id = ?",
+                    params![raw, track_id],
+                )?;
+            }
+        }
+        if let Some(album) = fields.get("album").and_then(Value::as_str) {
+            if requested
+                .as_ref()
+                .is_none_or(|a| a.iter().any(|f| f == "album"))
+            {
+                conn.execute(
+                    "UPDATE tracks SET album = ? WHERE id = ?",
+                    params![album, track_id],
+                )?;
+            }
+        }
         conn.execute(
             "UPDATE metadata_suggestions SET status = 'applied' WHERE id = ?",
             params![identity],
         )?;
-        Ok(Json(json!({ "ok": true, "id": identity, "track_id": track_id, "status": "applied" })))
-    })
+        Ok(json!({
+            "ok": true,
+            "id": identity,
+            "track_id": track_id,
+            "applied_fields": applied_fields,
+            "status": "applied",
+        }))
+    })?;
+    state.invalidate_browse_cache();
+    Ok(Json(result))
 }
 
 async fn apply_suggestion_cover(
@@ -765,18 +1403,64 @@ async fn apply_suggestion_cover(
     Path(identity): Path<String>,
 ) -> ApiResult<Json<Value>> {
     user.require_editor()?;
-    let cover_url: Option<String> = state.db.read(|conn| {
+    let row: Option<(String, Option<String>)> = state.db.read(|conn| {
         Ok(conn
             .query_row(
-                "SELECT cover_url FROM metadata_suggestions WHERE id = ?",
+                "SELECT track_id, cover_url FROM metadata_suggestions WHERE id = ?",
                 params![identity],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()?
-            .flatten())
+            .optional()?)
     })?;
+    let (track_id, cover_url) = row.ok_or_else(|| ApiError::not_found("suggestion_not_found"))?;
     let url = cover_url.ok_or_else(|| ApiError::not_found("suggestion_cover_not_found"))?;
-    Ok(Json(json!({ "ok": true, "id": identity, "cover_url": url })))
+
+    let resp = state
+        .http
+        .get(&url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("cover_fetch_failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::not_found("cover_not_available"));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("cover_read_failed: {e}")))?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err(ApiError::unprocessable("invalid_cover_size"));
+    }
+
+    let cover_dir = state.config.data_dir.join("overrides").join("covers");
+    std::fs::create_dir_all(&cover_dir)?;
+    let cover_path = cover_dir.join(format!("{track_id}.jpg"));
+    let resized = ws_media::encode_resized_cover(&bytes, 1000)
+        .map(|c| c.bytes)
+        .unwrap_or_else(|_| bytes.to_vec());
+    std::fs::write(&cover_path, &resized)?;
+
+    state.db.write(|conn| {
+        conn.execute(
+            "UPDATE tracks SET has_cover = 1 WHERE id = ?",
+            params![track_id],
+        )?;
+        conn.execute(
+            "UPDATE metadata_suggestions SET status = 'applied' WHERE id = ?",
+            params![identity],
+        )?;
+        Ok(())
+    })?;
+    state.cover_cache.invalidate_all();
+
+    Ok(Json(json!({
+        "ok": true,
+        "id": identity,
+        "track_id": track_id,
+        "cover_url": url,
+        "size_bytes": resized.len(),
+    })))
 }
 
 async fn cover_preview(
@@ -799,7 +1483,7 @@ async fn cover_preview(
     let resp = state
         .http
         .get(&url)
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| ApiError::BadGateway(format!("cover_fetch_failed: {e}")))?;
@@ -832,10 +1516,7 @@ async fn cover_preview(
 // ---------------------------------------------------------------------------
 
 async fn lastfm_status(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
-    let configured = std::env::var("WILDSTRING_LASTFM_API_KEY")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .is_some();
+    let configured = lastfm_env_creds().is_some();
     let row = state.db.read(|conn| {
         Ok(conn
             .query_row(
@@ -904,11 +1585,29 @@ async fn lastfm_preferences(
 }
 
 async fn lastfm_disconnect(State(state): State<AppState>, user: AuthUser) -> ApiResult<Response> {
-    state.db.write(|conn| {
-        conn.execute("DELETE FROM lastfm_users WHERE user_id = ?", params![user.id])?;
-        conn.execute("DELETE FROM lastfm_outbox WHERE user_id = ?", params![user.id])?;
-        Ok(())
+    let cred_ref: Option<String> = state.db.write(|conn| {
+        let cref: Option<String> = conn
+            .query_row(
+                "SELECT credential_ref FROM lastfm_users WHERE user_id = ?",
+                params![user.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        conn.execute(
+            "DELETE FROM lastfm_users WHERE user_id = ?",
+            params![user.id],
+        )?;
+        conn.execute(
+            "DELETE FROM lastfm_outbox WHERE user_id = ?",
+            params![user.id],
+        )?;
+        Ok(cref)
     })?;
+    if let Some(cref) = cred_ref {
+        if !cref.contains('/') && !cref.contains("..") {
+            let _ = std::fs::remove_file(lastfm_keys_dir(&state).join(cref));
+        }
+    }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -928,7 +1627,8 @@ async fn lastfm_authorize(State(state): State<AppState>, user: AuthUser) -> ApiR
         )?;
         Ok(())
     })?;
-    let authorize_url = format!("https://www.last.fm/api/auth/?api_key={api_key}&cb=");
+    let endpoints = ProviderEndpoints::from_env();
+    let authorize_url = format!("{}/?api_key={api_key}&cb=", endpoints.lastfm_auth);
     Ok(Json(json!({
         "authorize_url": authorize_url,
         "state": state_token,
@@ -951,13 +1651,42 @@ async fn lastfm_callback(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        conn.execute("DELETE FROM lastfm_auth WHERE state_hash = ?", params![state_hash])?;
+        conn.execute(
+            "DELETE FROM lastfm_auth WHERE state_hash = ?",
+            params![state_hash],
+        )?;
         Ok(row)
     })?;
-    match valid {
-        Some((_uid, exp)) if exp >= now_unix() && query.token.is_some() => {
+    let (Some((user_id, exp)), Some(token)) = (valid, query.token) else {
+        return Ok(Redirect::to("/#/settings?lastfm=error").into_response());
+    };
+    if exp < now_unix() || token.trim().is_empty() {
+        return Ok(Redirect::to("/#/settings?lastfm=error").into_response());
+    }
+    let Some((api_key, api_secret)) = lastfm_env_creds() else {
+        return Ok(Redirect::to("/#/settings?lastfm=error").into_response());
+    };
+    let endpoints = ProviderEndpoints::from_env();
+    match lastfm_get_session(&state, &endpoints, &api_key, &api_secret, &token).await {
+        Ok((username, session_key)) => {
+            let cred_ref = save_lastfm_session_key(&state, &user_id, &session_key)?;
+            let now = now_unix();
+            state.db.write(|conn| {
+                conn.execute(
+                    "INSERT INTO lastfm_users(user_id, username, credential_ref, scrobble, now_playing, version, needs_auth, enabled_since)
+                     VALUES(?, ?, ?, 1, 1, 1, 0, ?)
+                     ON CONFLICT(user_id) DO UPDATE SET
+                       username = excluded.username,
+                       credential_ref = excluded.credential_ref,
+                       needs_auth = 0,
+                       version = lastfm_users.version + 1,
+                       enabled_since = excluded.enabled_since",
+                    params![user_id, username, cred_ref, now],
+                )?;
+                Ok(())
+            })?;
             Ok(Redirect::to("/#/settings?lastfm=connected").into_response())
         }
-        _ => Ok(Redirect::to("/#/settings?lastfm=error").into_response()),
+        Err(_) => Ok(Redirect::to("/#/settings?lastfm=error").into_response()),
     }
 }

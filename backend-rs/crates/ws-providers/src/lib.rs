@@ -3,11 +3,15 @@ pub mod catalog_gaps;
 pub mod common;
 pub mod diagnostics;
 pub mod lyric_scans;
+pub mod plugin_host;
 pub mod plugins;
+pub mod provider_client;
 pub mod providers;
 pub mod remote_storage;
 pub mod server_settings;
 pub mod site_access;
+
+use std::time::Duration;
 
 use axum::Router;
 use ws_core::AppState;
@@ -25,12 +29,83 @@ pub fn router() -> Router<AppState> {
         .merge(avatars::router())
 }
 
+/// Start background workers owned by `ws-providers`:
+/// - External metadata provider queue worker + Last.fm scrobble outbox worker
+/// - Lyric scan batch queue worker
+///
+/// All tasks register with `state.tasks` and stop cleanly on `state.shutdown`.
+pub fn spawn_background(state: AppState) {
+    // Re-queue any items left in `running` state from an unclean shutdown.
+    let _ = state.db.write(|conn| {
+        conn.execute(
+            "UPDATE lyric_scan_items SET status = 'queued' WHERE status = 'running'",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE provider_jobs SET status = 'queued' WHERE status = 'running'",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE lastfm_outbox SET status = 'queued' WHERE status = 'sending'",
+            [],
+        )?;
+        Ok(())
+    });
+
+    let prov_state = state.clone();
+    ws_core::spawn_periodic(
+        &state,
+        "providers.queue_worker",
+        Duration::from_secs(1),
+        move || {
+            let st = prov_state.clone();
+            async move {
+                let enabled = providers::read_settings_value(&st)
+                    .ok()
+                    .and_then(|v| v["enabled"].as_bool())
+                    .unwrap_or(false);
+                if enabled {
+                    for _ in 0..4 {
+                        if !providers::process_next_provider_job(&st).await {
+                            break;
+                        }
+                    }
+                }
+                for _ in 0..4 {
+                    if !providers::process_next_lastfm_outbox(&st).await {
+                        break;
+                    }
+                }
+                Ok::<(), std::convert::Infallible>(())
+            }
+        },
+    );
+
+    let lyric_state = state.clone();
+    ws_core::spawn_periodic(
+        &state,
+        "providers.lyric_scan_worker",
+        Duration::from_secs(1),
+        move || {
+            let st = lyric_state.clone();
+            async move {
+                for _ in 0..2 {
+                    if !lyric_scans::process_next_lyric_scan_item(&st).await {
+                        break;
+                    }
+                }
+                Ok::<(), std::convert::Infallible>(())
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Write};
     use rusqlite::params;
     use serde_json::{json, Value};
+    use std::io::{Cursor, Write};
     use ws_core::{auth, Config, Db};
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
@@ -44,7 +119,6 @@ mod tests {
         let db = Db::open(cfg.db_path()).unwrap();
         let state = AppState::new(cfg, db);
 
-        // Seed an owner user + active session token
         let token = "test-owner-session-token-0123456789";
         let token_hash = common::sha256_hex(token.as_bytes());
         let now = common::now_unix();
@@ -102,7 +176,8 @@ mod tests {
         0x01, 0x00, 0x00, 0x00, // version 1
         0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // type section: () -> i32
         0x03, 0x02, 0x01, 0x00, // function section: func 0 has type 0
-        0x07, 0x0b, 0x01, 0x07, b'w', b's', b'_', b'p', b'i', b'n', b'g', 0x00, 0x00, // export ws_ping
+        0x07, 0x0b, 0x01, 0x07, b'w', b's', b'_', b'p', b'i', b'n', b'g', 0x00,
+        0x00, // export ws_ping
         0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x00, 0x0b, // code section: i32.const 0; end
     ];
 
@@ -125,15 +200,37 @@ mod tests {
     }
 
     #[test]
-    fn plugin_accepts_and_probes_wasm_v3() {
+    fn plugin_rejects_wildcard_allow_hosts() {
         let manifest = json!({
-            "id": "demo-wasm",
-            "name": "Demo WASM",
-            "version": "1.0.0",
+            "id": "bad-host",
+            "name": "Bad Host",
+            "version": "3.0.0",
             "api_version": 3,
             "runtime": "wasm",
             "entrypoint": "plugin.wasm",
-            "capabilities": ["lyrics"]
+            "network": { "allow_hosts": ["*.example.com"] }
+        });
+        let zip = make_zip(&[
+            ("manifest.json", manifest.to_string().as_bytes()),
+            ("plugin.wasm", MINIMAL_WASM_PING),
+        ]);
+        let err = plugins::inspect_plugin_package(&zip).unwrap_err();
+        assert_eq!(err.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(err.detail(), "invalid_allow_host");
+    }
+
+    #[test]
+    fn plugin_accepts_wasm_v3_manifest() {
+        let manifest = json!({
+            "id": "demo-wasm",
+            "name": "Demo WASM",
+            "version": "3.0.0",
+            "api_version": 3,
+            "runtime": "wasm",
+            "entrypoint": "plugin.wasm",
+            "capabilities": ["lyrics"],
+            "network": { "allow_hosts": ["music.163.com"] },
+            "request_pacing": true
         });
         let zip = make_zip(&[
             ("manifest.json", manifest.to_string().as_bytes()),
@@ -142,9 +239,10 @@ mod tests {
         let (parsed, runtime, wasm_bytes) = plugins::inspect_plugin_package(&zip).unwrap();
         assert_eq!(parsed.id, "demo-wasm");
         assert_eq!(runtime, "wasm");
-        let probe = plugins::run_wasm_probe(&wasm_bytes).unwrap();
-        assert_eq!(probe["probe"]["called"], "ws_ping");
-        assert_eq!(probe["probe"]["ok"], true);
+        assert_eq!(parsed.network.allow_hosts, vec!["music.163.com"]);
+        assert!(parsed.request_pacing);
+        let exports = plugins::validate_wasm_module(&wasm_bytes).unwrap();
+        assert!(exports.contains(&"ws_ping".to_string()));
     }
 
     #[tokio::test]
@@ -192,7 +290,6 @@ mod tests {
     #[tokio::test]
     async fn lyric_scan_settings_and_lock_roundtrip() {
         let (_dir, state, token) = test_state();
-        // Seed library + track for lyric lock
         state
             .db
             .write(|conn| {
@@ -292,11 +389,12 @@ mod tests {
                 json!({
                     "id": "good-wasm",
                     "name": "Good WASM",
-                    "version": "1.0.0",
+                    "version": "3.0.0",
                     "api_version": 3,
                     "runtime": "wasm",
                     "entrypoint": "plugin.wasm",
-                    "capabilities": ["lyrics"]
+                    "capabilities": ["lyrics"],
+                    "network": { "allow_hosts": ["music.163.com"] }
                 })
                 .to_string()
                 .as_bytes(),
@@ -311,24 +409,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ok_res.status(), 200);
-
-        let test_res: Value = client
-            .post(format!("{base}/api/v1/manage/source-plugins/good-wasm/test"))
-            .header("cookie", auth_cookie(&token))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(test_res["ok"], true);
-        assert_eq!(test_res["result"]["probe"]["called"], "ws_ping");
+        let body: Value = ok_res.json().await.unwrap();
+        assert_eq!(body["plugin"]["id"], "good-wasm");
+        assert_eq!(body["runtime"], "wasm");
     }
 
     #[tokio::test]
     async fn diagnostics_and_server_settings_endpoints() {
         let (_dir, state, token) = test_state();
-        state.record_diagnostic(json!({ "id": "evt-1", "trace_id": "tr-1", "level": "info", "kind": "test" }));
+        state.record_diagnostic(
+            json!({ "id": "evt-1", "trace_id": "tr-1", "level": "info", "kind": "test" }),
+        );
         let base = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 

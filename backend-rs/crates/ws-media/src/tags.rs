@@ -64,7 +64,10 @@ pub fn infer_format(path: &Path) -> String {
     }
 }
 
-pub fn read_audio_metadata(path: &Path, read_cover: bool) -> anyhow::Result<(AudioMetadata, Option<EmbeddedCover>)> {
+pub fn read_audio_metadata(
+    path: &Path,
+    read_cover: bool,
+) -> anyhow::Result<(AudioMetadata, Option<EmbeddedCover>)> {
     let parse_opts = if read_cover {
         ParseOptions::new()
     } else {
@@ -84,84 +87,98 @@ pub fn read_audio_metadata(path: &Path, read_cover: bool) -> anyhow::Result<(Aud
         .unwrap_or("Unknown")
         .to_string();
 
-    let (title, title_source, artists, album, album_artists, track_number, disc_number, lyrics, year, genre, cover_opt) =
-        if let Some(t) = tag {
-            let title_raw = t.title().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-            let (title, title_source) = match title_raw {
-                Some(s) => (s, "tag".to_string()),
-                None => (file_stem, "filename".to_string()),
-            };
-            let artists = split_multi(
-                t.get_strings(&ItemKey::TrackArtist)
-                    .map(ToString::to_string)
-                    .collect(),
-            );
-            let artists = if artists.is_empty() {
-                t.artist()
-                    .map(|a| vec![a.trim().to_string()])
-                    .filter(|v| !v[0].is_empty())
-                    .unwrap_or_default()
-            } else {
-                artists
-            };
-            let album = t
-                .album()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            let album_artists = split_multi(
-                t.get_strings(&ItemKey::AlbumArtist)
-                    .map(ToString::to_string)
-                    .collect(),
-            );
-            let track_number = t.track().map(|v| v as i64).filter(|&v| v > 0);
-            let disc_number = t.disk().map(|v| v as i64).filter(|&v| v > 0);
-            let lyrics = t
-                .get_string(&ItemKey::Lyrics)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string);
-            let year = t.year().map(|v| v as i64).filter(|&v| v > 0);
-            let genre = t
-                .genre()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-
-            let pic = select_front_picture(t.pictures());
-            let cover_opt = pic.map(|p| EmbeddedCover {
-                data: p.data().to_vec(),
-                mime: p
-                    .mime_type()
-                    .map(|m| m.as_str().to_string())
-                    .unwrap_or_else(|| "image/jpeg".to_string()),
-            });
-            (
-                title,
-                title_source,
-                artists,
-                album,
-                album_artists,
-                track_number,
-                disc_number,
-                lyrics,
-                year,
-                genre,
-                cover_opt,
-            )
-        } else {
-            (
-                file_stem,
-                "filename".to_string(),
-                vec![],
-                None,
-                vec![],
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+    let (
+        title,
+        title_source,
+        artists,
+        album,
+        album_artists,
+        track_number,
+        disc_number,
+        lyrics,
+        year,
+        genre,
+        cover_opt,
+    ) = if let Some(t) = tag {
+        let title_raw = t
+            .title()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let (title, title_source) = match title_raw {
+            Some(s) => (s, "tag".to_string()),
+            None => (file_stem, "filename".to_string()),
         };
+        let artists = split_multi(
+            t.get_strings(&ItemKey::TrackArtist)
+                .map(ToString::to_string)
+                .collect(),
+        );
+        let artists = if artists.is_empty() {
+            t.artist()
+                .map(|a| vec![a.trim().to_string()])
+                .filter(|v| !v[0].is_empty())
+                .unwrap_or_default()
+        } else {
+            artists
+        };
+        let album = t
+            .album()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let album_artists = split_multi(
+            t.get_strings(&ItemKey::AlbumArtist)
+                .map(ToString::to_string)
+                .collect(),
+        );
+        let track_number = t.track().map(|v| v as i64).filter(|&v| v > 0);
+        let disc_number = t.disk().map(|v| v as i64).filter(|&v| v > 0);
+        let lyrics = t
+            .get_string(&ItemKey::Lyrics)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let year = t.year().map(|v| v as i64).filter(|&v| v > 0);
+        let genre = t
+            .genre()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let pic = select_front_picture(t.pictures());
+        let cover_opt = pic.map(|p| EmbeddedCover {
+            data: p.data().to_vec(),
+            mime: p
+                .mime_type()
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_else(|| "image/jpeg".to_string()),
+        });
+        (
+            title,
+            title_source,
+            artists,
+            album,
+            album_artists,
+            track_number,
+            disc_number,
+            lyrics,
+            year,
+            genre,
+            cover_opt,
+        )
+    } else {
+        (
+            file_stem,
+            "filename".to_string(),
+            vec![],
+            None,
+            vec![],
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
 
     let has_cover = cover_opt.is_some();
     let mut extra = serde_json::Map::new();

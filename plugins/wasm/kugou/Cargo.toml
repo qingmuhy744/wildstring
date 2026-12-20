@@ -1,0 +1,25 @@
+[package]
+name = "wildstring-kugou-plugin"
+version = "3.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[workspace]
+
+[[bin]]
+name = "plugin"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+md-5 = "0.10"
+miniz_oxide = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

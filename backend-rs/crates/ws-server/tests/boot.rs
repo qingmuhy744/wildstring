@@ -32,7 +32,10 @@ async fn full_server_boots_without_route_conflicts() {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "GET {path} failed");
         if path == "/health/ready" {
-            let timing = resp.headers().get("server-timing").and_then(|v| v.to_str().ok());
+            let timing = resp
+                .headers()
+                .get("server-timing")
+                .and_then(|v| v.to_str().ok());
             assert!(timing.is_some(), "expected server-timing header");
             let bytes = resp.into_body().collect().await.unwrap().to_bytes();
             let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

@@ -93,15 +93,48 @@ async fn events_sse(
     )
 }
 
-async fn list_devices(State(_state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
-    let mut items = Vec::new();
+async fn list_devices(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+    let online_ids: std::collections::HashSet<String> = hub()
+        .iter()
+        .filter(|e| e.value().owner_user_id == user.id)
+        .map(|e| e.key().clone())
+        .collect();
+    let nodes = state.db.read(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, token_prefix, lan_ip, version, protocols_json, capabilities_json, created_at, last_seen_at
+             FROM cast_nodes WHERE owner_user_id=?1 AND revoked_at IS NULL ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![user.id], |r| {
+            let id: String = r.get(0)?;
+            let protocols: Value =
+                serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_else(|_| json!([]));
+            let capabilities: Value =
+                serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_else(|_| json!([]));
+            let online = online_ids.contains(&id);
+            Ok(json!({
+                "id": id,
+                "name": r.get::<_, String>(1)?,
+                "token_prefix": r.get::<_, String>(2)?,
+                "lan_ip": r.get::<_, String>(3)?,
+                "version": r.get::<_, String>(4)?,
+                "protocols": protocols,
+                "capabilities": capabilities,
+                "online": online,
+                "created_at": r.get::<_, String>(7)?,
+                "last_seen_at": r.get::<_, Option<String>>(8)?,
+            }))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    })?;
+    let mut devices = Vec::new();
+    let mut states = serde_json::Map::new();
     for entry in hub().iter() {
         let node = entry.value();
         if node.owner_user_id != user.id {
             continue;
         }
         let devs = node.devices.read().clone();
-        let states = node.states.read().clone();
+        let node_states = node.states.read().clone();
         for mut dev in devs {
             if let Some(obj) = dev.as_object_mut() {
                 let dev_id = obj
@@ -109,17 +142,23 @@ async fn list_devices(State(_state): State<AppState>, user: AuthUser) -> ApiResu
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                let target_id = format!("{}:{dev_id}", node.node_id);
                 obj.insert("node_id".into(), json!(node.node_id));
                 obj.insert("node_name".into(), json!(node.node_name));
+                obj.insert("target_id".into(), json!(target_id));
                 obj.insert("online".into(), json!(true));
-                if let Some(st) = states.get(&dev_id) {
-                    obj.insert("state".into(), st.clone());
-                }
             }
-            items.push(dev);
+            devices.push(dev);
+        }
+        for (dev_id, st) in node_states {
+            states.insert(format!("{}:{dev_id}", node.node_id), st);
         }
     }
-    Ok(Json(json!({ "items": items, "total": items.len() })))
+    Ok(Json(json!({
+        "nodes": nodes,
+        "devices": devices,
+        "states": states,
+    })))
 }
 
 async fn list_nodes(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
@@ -214,9 +253,11 @@ async fn delete_node(
         return Err(ApiError::not_found("cast_node_not_found"));
     }
     hub().remove(&node_id);
-    state
-        .events
-        .publish_for_user(&user.id, "cast.nodes.changed", json!({ "node_id": node_id }));
+    state.events.publish_for_user(
+        &user.id,
+        "cast.nodes.changed",
+        json!({ "node_id": node_id }),
+    );
     Ok(Json(json!({ "ok": true, "id": node_id })))
 }
 
@@ -330,7 +371,9 @@ async fn cast_ws(
     let Some((node_id, owner_user_id, node_name)) = node_row else {
         return Err(ApiError::unauthorized("cast_node_token_invalid"));
     };
-    Ok(ws.on_upgrade(move |socket| handle_node_socket(socket, state, node_id, owner_user_id, node_name)))
+    Ok(ws.on_upgrade(move |socket| {
+        handle_node_socket(socket, state, node_id, owner_user_id, node_name)
+    }))
 }
 
 async fn handle_node_socket(
@@ -364,9 +407,11 @@ async fn handle_node_socket(
         )?;
         Ok(())
     });
-    state
-        .events
-        .publish_for_user(&owner_user_id, "cast.nodes.changed", json!({ "node_id": node_id, "online": true }));
+    state.events.publish_for_user(
+        &owner_user_id,
+        "cast.nodes.changed",
+        json!({ "node_id": node_id, "online": true }),
+    );
 
     let writer = tokio::spawn(async move {
         while let Some(text) = rx.recv().await {
@@ -383,22 +428,40 @@ async fn handle_node_socket(
                     let msg_type = val.get("type").and_then(Value::as_str).unwrap_or("");
                     match msg_type {
                         "hello" => {
-                            let lan_ip = val.get("lan_ip").and_then(Value::as_str).unwrap_or("").to_string();
-                            let version = val.get("version").and_then(Value::as_str).unwrap_or("").to_string();
+                            let lan_ip = val
+                                .get("lan_ip")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let version = val
+                                .get("version")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
                             let protocols: Vec<String> = val
                                 .get("protocols")
                                 .and_then(Value::as_array)
-                                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|x| x.as_str().map(String::from))
+                                        .collect()
+                                })
                                 .unwrap_or_default();
                             let capabilities: Vec<String> = val
                                 .get("capabilities")
                                 .and_then(Value::as_array)
-                                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|x| x.as_str().map(String::from))
+                                        .collect()
+                                })
                                 .unwrap_or_default();
                             *node.protocols.write() = protocols.clone();
                             *node.capabilities.write() = capabilities.clone();
-                            let p_json = serde_json::to_string(&protocols).unwrap_or_else(|_| "[]".into());
-                            let c_json = serde_json::to_string(&capabilities).unwrap_or_else(|_| "[]".into());
+                            let p_json =
+                                serde_json::to_string(&protocols).unwrap_or_else(|_| "[]".into());
+                            let c_json = serde_json::to_string(&capabilities)
+                                .unwrap_or_else(|_| "[]".into());
                             let _ = state.db.write(|conn| {
                                 conn.execute(
                                     "UPDATE cast_nodes SET lan_ip=?1, version=?2, protocols_json=?3, capabilities_json=?4, last_seen_at=?5 WHERE id=?6",
@@ -434,8 +497,10 @@ async fn handle_node_socket(
                         "ack" => {
                             if let Some(seq) = val.get("seq").and_then(Value::as_i64) {
                                 if let Some((_, waiter)) = node.pending_acks.remove(&seq) {
-                                    let ok = val.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                                    let err = val.get("error").and_then(Value::as_str).map(String::from);
+                                    let ok =
+                                        val.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                                    let err =
+                                        val.get("error").and_then(Value::as_str).map(String::from);
                                     let _ = waiter.send((ok, err));
                                 }
                             }
@@ -454,7 +519,9 @@ async fn handle_node_socket(
 
     writer.abort();
     hub().remove(&node_id);
-    state
-        .events
-        .publish_for_user(&owner_user_id, "cast.nodes.changed", json!({ "node_id": node_id, "online": false }));
+    state.events.publish_for_user(
+        &owner_user_id,
+        "cast.nodes.changed",
+        json!({ "node_id": node_id, "online": false }),
+    );
 }

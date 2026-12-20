@@ -64,8 +64,8 @@ pub fn parse_feed(bytes: &[u8]) -> ApiResult<ParsedFeed> {
     if let Ok(feed) = atom_syndication::Feed::read_from(bytes) {
         return Ok(parse_atom_feed(&feed));
     }
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| ApiError::unprocessable("invalid_feed_encoding"))?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| ApiError::unprocessable("invalid_feed_encoding"))?;
     parse_feed_fallback(text)
 }
 
@@ -234,13 +234,14 @@ fn parse_feed_fallback(text: &str) -> ApiResult<ParsedFeed> {
     };
     let root = doc
         .descendants()
-        .find(|n| n.is_element() && (n.tag_name().name() == "channel" || n.tag_name().name() == "feed"))
+        .find(|n| {
+            n.is_element() && (n.tag_name().name() == "channel" || n.tag_name().name() == "feed")
+        })
         .ok_or_else(|| ApiError::unprocessable("invalid_feed_structure"))?;
     let mut episodes = Vec::new();
-    for item in root
-        .children()
-        .filter(|n| n.is_element() && (n.tag_name().name() == "item" || n.tag_name().name() == "entry"))
-    {
+    for item in root.children().filter(|n| {
+        n.is_element() && (n.tag_name().name() == "item" || n.tag_name().name() == "entry")
+    }) {
         let audio_url = item
             .children()
             .find(|n| n.is_element() && n.tag_name().name() == "enclosure")
@@ -284,8 +285,14 @@ pub fn parse_opml(xml: &str) -> ApiResult<Vec<OpmlEntry>> {
     let doc = Document::parse(xml).map_err(|_| ApiError::unprocessable("invalid_opml_xml"))?;
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for node in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "outline") {
-        let Some(feed_url) = node.attribute("xmlUrl").or_else(|| node.attribute("xmlurl")) else {
+    for node in doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "outline")
+    {
+        let Some(feed_url) = node
+            .attribute("xmlUrl")
+            .or_else(|| node.attribute("xmlurl"))
+        else {
             continue;
         };
         let feed_url = feed_url.trim().to_string();
@@ -364,8 +371,14 @@ mod tests {
     #[test]
     fn parse_and_render_opml_roundtrip() {
         let entries = vec![
-            ("Show One".to_string(), "https://example.com/1.xml".to_string()),
-            ("A & B".to_string(), "https://example.com/2.xml?x=1&y=2".to_string()),
+            (
+                "Show One".to_string(),
+                "https://example.com/1.xml".to_string(),
+            ),
+            (
+                "A & B".to_string(),
+                "https://example.com/2.xml?x=1&y=2".to_string(),
+            ),
         ];
         let xml = render_opml(&entries);
         let parsed = parse_opml(&xml).unwrap();

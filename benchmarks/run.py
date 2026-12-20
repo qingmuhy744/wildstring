@@ -312,7 +312,11 @@ def cgroup(names):
         stats = dict(row.split() for row in rows)
         memory[name.rsplit("-", 1)[-1]] = max(0, int(current) - int(stats["inactive_file"]))
         cpu += int(stats["usage_usec"])
-    return {"net_bytes": sum(memory.values()), "by_service_bytes": memory, "cpu_usec": cpu}
+    return {
+        "net_bytes": sum(memory.values()),
+        "by_service_bytes": memory,
+        "cpu_usec": cpu,
+    }
 
 
 def start_postgres(stack, network, prefix, password, image):
@@ -424,6 +428,8 @@ def run_k6(stack, args, prefix, target, network, local_url, password, expected, 
         "BENCH_RATE": str(args.rate),
         "BENCH_PARITY_ONLY": str(int(args.parity_only)),
     }
+    if os.getenv("BENCH_TRACK_KEYS"):
+        variables["BENCH_TRACK_KEYS"] = os.environ["BENCH_TRACK_KEYS"]
     # Avoid inheriting k6 overrides, outputs or cloud settings from a shell.
     env = {
         key: val
@@ -453,7 +459,10 @@ def run_k6(stack, args, prefix, target, network, local_url, password, expected, 
         argv.extend([args.k6_image, "run", "--quiet", "--no-color", "/suite/suite.js"])
     run = command(argv, check=False, env=env)
     if run.returncode:
-        print(f"{target.name}: k6 exited {run.returncode}\n{run.stderr[-4000:]}", file=sys.stderr)
+        print(
+            f"{target.name}: k6 exited {run.returncode}\n{run.stderr[-4000:]}",
+            file=sys.stderr,
+        )
     try:
         summary = json.loads(run.stdout)
     except json.JSONDecodeError:
@@ -580,11 +589,24 @@ def benchmark(args, target, source, expected, sizes, report):
         report["startup_restart_seconds"] = time.perf_counter() - started
         report["idle"] = cgroup(names)
         duration = import_fixture(url, password, args.timeout)
-        report["import"] = {"seconds": duration, "tracks_per_second": expected["tracks"] / duration}
+        report["import"] = {
+            "seconds": duration,
+            "tracks_per_second": expected["tracks"] / duration,
+        }
         report["loaded"] = cgroup(names)
         report["database"] = db_microbenchmark(api, pg, target.backend)
         before = cgroup(names)
-        code = run_k6(stack, args, prefix, target, network, url, password, expected, capture=report)
+        code = run_k6(
+            stack,
+            args,
+            prefix,
+            target,
+            network,
+            url,
+            password,
+            expected,
+            capture=report,
+        )
         after = cgroup(names)
         report["after_workload"] = after
         summary = report["k6"] or {}
@@ -651,7 +673,11 @@ def main():
         "version": 1,
         "utc": datetime.now(UTC).isoformat(),
         "dataset": None,
-        "budget": {"cpus": CPU, "memory_mib": MEMORY_MIB, "pg_memory_mib": PG_MEMORY_MIB},
+        "budget": {
+            "cpus": CPU,
+            "memory_mib": MEMORY_MIB,
+            "pg_memory_mib": PG_MEMORY_MIB,
+        },
         "workload": {
             "seconds": args.seconds,
             "arrival_rate": args.rate,

@@ -79,18 +79,55 @@ pub async fn list_books(
         )?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let total: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM books b JOIN book_libraries l ON l.id = b.library_id \
+             WHERE {VISIBLE_SQL} \
+               AND (? IS NULL OR b.library_id = ?) \
+               AND (? IS NULL OR b.series_name = ?) \
+               AND (? IS NULL OR b.title LIKE '%' || ? || '%' OR b.authors_json LIKE '%' || ? || '%') \
+               AND (? IS NULL OR (? = 'ebook' AND b.has_ebook = 1) \
+                    OR (? = 'audiobook' AND b.has_audiobook = 1) \
+                    OR (? = 'both' AND b.has_ebook = 1 AND b.has_audiobook = 1))"
+        ),
+        params![
+            visible_profile(&user),
+            user.id,
+            query.library_id,
+            query.library_id,
+            query.series,
+            query.series,
+            q_opt,
+            q_opt,
+            q_opt,
+            carrier_opt,
+            carrier_opt,
+            carrier_opt,
+            carrier_opt,
+        ],
+        |r| r.get(0),
+    )?;
     let mut items = Vec::with_capacity(ids.len());
     for id in ids {
         if let Ok(item) = public_book_json(&conn, &user, &id) {
             if let Some(ref want_status) = query.progress_status {
-                if item.get("progress_status").and_then(|v| v.as_str()) != Some(want_status.as_str()) {
+                if item.get("progress_status").and_then(|v| v.as_str())
+                    != Some(want_status.as_str())
+                {
                     continue;
                 }
             }
             items.push(item);
         }
     }
-    Ok(Json(json!({ "items": items, "total": items.len(), "limit": limit, "offset": offset })))
+    let has_more = (offset + items.len() as i64) < total;
+    Ok(Json(json!({
+        "items": items,
+        "total": total,
+        "has_more": has_more,
+        "limit": limit,
+        "offset": offset,
+    })))
 }
 
 pub async fn get_book(
@@ -127,18 +164,32 @@ pub async fn delete_carrier(
         let _book = require_book_row(conn, &user, &book_id)?;
         match carrier.as_str() {
             "ebook" => {
-                conn.execute("DELETE FROM book_ebooks WHERE book_id = ?", params![book_id])?;
-                conn.execute("UPDATE books SET has_ebook = 0, updated_at = ? WHERE id = ?", params![now_f64(), book_id])?;
+                conn.execute(
+                    "DELETE FROM book_ebooks WHERE book_id = ?",
+                    params![book_id],
+                )?;
+                conn.execute(
+                    "UPDATE books SET has_ebook = 0, updated_at = ? WHERE id = ?",
+                    params![now_f64(), book_id],
+                )?;
             }
             "audiobook" => {
-                conn.execute("DELETE FROM book_audiobooks WHERE book_id = ?", params![book_id])?;
-                conn.execute("UPDATE books SET has_audiobook = 0, updated_at = ? WHERE id = ?", params![now_f64(), book_id])?;
+                conn.execute(
+                    "DELETE FROM book_audiobooks WHERE book_id = ?",
+                    params![book_id],
+                )?;
+                conn.execute(
+                    "UPDATE books SET has_audiobook = 0, updated_at = ? WHERE id = ?",
+                    params![now_f64(), book_id],
+                )?;
             }
             _ => return Err(ApiError::bad_request("invalid_carrier")),
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "book_id": book_id, "carrier": carrier })))
+    Ok(Json(
+        json!({ "ok": true, "book_id": book_id, "carrier": carrier }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,7 +234,9 @@ pub async fn batch_books(
         }
         Ok(affected)
     })?;
-    Ok(Json(json!({ "ok": true, "action": body.action, "affected": count })))
+    Ok(Json(
+        json!({ "ok": true, "action": body.action, "affected": count }),
+    ))
 }
 
 pub async fn list_series(
@@ -204,7 +257,12 @@ pub async fn list_series(
     ))?;
     let items: Vec<Value> = stmt
         .query_map(
-            params![visible_profile(&user), user.id, query.library_id, query.library_id],
+            params![
+                visible_profile(&user),
+                user.id,
+                query.library_id,
+                query.library_id
+            ],
             |r| {
                 Ok(json!({
                     "entry_kind": "series",
@@ -291,10 +349,11 @@ pub async fn upload_book(
     let file_size = bytes.len() as i64;
     let now = now_f64();
 
+    type ChapterMetaRow = (i64, Option<String>, String, i64, i64, i64, i64);
     let (title, authors, chapters_meta, spine_count, total_chars, encoding) = match ext.as_str() {
         "txt" => {
             let parsed = parse_txt_bytes(&bytes, &stem);
-            let meta: Vec<(i64, Option<String>, String, i64, i64, i64, i64)> = parsed
+            let meta: Vec<ChapterMetaRow> = parsed
                 .chapters
                 .iter()
                 .map(|c| {
@@ -320,7 +379,7 @@ pub async fn upload_book(
         }
         "epub" => match parse_epub_file(&dst_file, &stem) {
             Ok(parsed) => {
-                let meta: Vec<(i64, Option<String>, String, i64, i64, i64, i64)> = parsed
+                let meta: Vec<ChapterMetaRow> = parsed
                     .chapters
                     .iter()
                     .map(|c| {
@@ -350,7 +409,14 @@ pub async fn upload_book(
             let (pages, p_title, p_author) =
                 pdf_metadata_and_page_count(&dst_file).unwrap_or((0, None, None));
             let authors = p_author.into_iter().collect();
-            (p_title.unwrap_or_else(|| stem.clone()), authors, Vec::new(), pages as i64, 0, None)
+            (
+                p_title.unwrap_or_else(|| stem.clone()),
+                authors,
+                Vec::new(),
+                pages as i64,
+                0,
+                None,
+            )
         }
         _ => unreachable!(),
     };
@@ -451,9 +517,21 @@ pub async fn attach_ebook(
                 format = excluded.format, managed_path = excluded.managed_path, \
                 file_size = excluded.file_size, sha256 = excluded.sha256, \
                 cache_key = excluded.cache_key, parsed_at = excluded.parsed_at",
-            params![new_id(), book_id, ext, dst_file.to_string_lossy().into_owned(), file_size, sha, cache_key, now],
+            params![
+                new_id(),
+                book_id,
+                ext,
+                dst_file.to_string_lossy().into_owned(),
+                file_size,
+                sha,
+                cache_key,
+                now
+            ],
         )?;
-        conn.execute("UPDATE books SET has_ebook = 1, updated_at = ? WHERE id = ?", params![now, book_id])?;
+        conn.execute(
+            "UPDATE books SET has_ebook = 1, updated_at = ? WHERE id = ?",
+            params![now, book_id],
+        )?;
         Ok(())
     })?;
     let conn = state.db.read_conn()?;
@@ -492,12 +570,24 @@ pub async fn pair_books(
         }
         let tx = conn.transaction()?;
         if !primary.has_ebook && secondary.has_ebook {
-            tx.execute("UPDATE book_ebooks SET book_id = ? WHERE book_id = ?", params![primary.id, secondary.id])?;
-            tx.execute("UPDATE books SET has_ebook = 1, updated_at = ? WHERE id = ?", params![now, primary.id])?;
+            tx.execute(
+                "UPDATE book_ebooks SET book_id = ? WHERE book_id = ?",
+                params![primary.id, secondary.id],
+            )?;
+            tx.execute(
+                "UPDATE books SET has_ebook = 1, updated_at = ? WHERE id = ?",
+                params![now, primary.id],
+            )?;
         }
         if !primary.has_audiobook && secondary.has_audiobook {
-            tx.execute("UPDATE book_audiobooks SET book_id = ? WHERE book_id = ?", params![primary.id, secondary.id])?;
-            tx.execute("UPDATE books SET has_audiobook = 1, updated_at = ? WHERE id = ?", params![now, primary.id])?;
+            tx.execute(
+                "UPDATE book_audiobooks SET book_id = ? WHERE book_id = ?",
+                params![primary.id, secondary.id],
+            )?;
+            tx.execute(
+                "UPDATE books SET has_audiobook = 1, updated_at = ? WHERE id = ?",
+                params![now, primary.id],
+            )?;
         }
         tx.execute("DELETE FROM books WHERE id = ?", params![secondary.id])?;
         tx.commit()?;
@@ -527,14 +617,30 @@ pub async fn split_book(
                 (id, library_id, managed_dir, title, sort_title, authors_json, \
                  has_ebook, has_audiobook, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, '[]', 0, 1, ?, ?)",
-            params![new_book_id, book.library_id, new_dir, book.title, book.title.to_lowercase(), now, now],
+            params![
+                new_book_id,
+                book.library_id,
+                new_dir,
+                book.title,
+                book.title.to_lowercase(),
+                now,
+                now
+            ],
         )?;
-        tx.execute("UPDATE book_audiobooks SET book_id = ? WHERE book_id = ?", params![new_book_id, book_id])?;
-        tx.execute("UPDATE books SET has_audiobook = 0, updated_at = ? WHERE id = ?", params![now, book_id])?;
+        tx.execute(
+            "UPDATE book_audiobooks SET book_id = ? WHERE book_id = ?",
+            params![new_book_id, book_id],
+        )?;
+        tx.execute(
+            "UPDATE books SET has_audiobook = 0, updated_at = ? WHERE id = ?",
+            params![now, book_id],
+        )?;
         tx.commit()?;
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "ebook_book_id": book_id, "audiobook_book_id": new_book_id })))
+    Ok(Json(
+        json!({ "ok": true, "ebook_book_id": book_id, "audiobook_book_id": new_book_id }),
+    ))
 }
 
 // --- Cover ---
@@ -610,7 +716,9 @@ pub async fn upload_cover(
         )?;
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "book_id": book_id, "cover_hash": hash })))
+    Ok(Json(
+        json!({ "ok": true, "book_id": book_id, "cover_hash": hash }),
+    ))
 }
 
 // --- Metadata ---
@@ -652,10 +760,22 @@ pub async fn patch_metadata(
     let now = now_f64();
     state.db.write(|conn| {
         let _book = require_book_row(conn, &user, &book_id)?;
-        let authors_j = body.authors.as_ref().map(serde_json::to_string).transpose()?;
-        let narrators_j = body.narrators.as_ref().map(serde_json::to_string).transpose()?;
+        let authors_j = body
+            .authors
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let narrators_j = body
+            .narrators
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         let tags_j = body.tags.as_ref().map(serde_json::to_string).transpose()?;
-        let locked_j = body.locked_fields.as_ref().map(serde_json::to_string).transpose()?;
+        let locked_j = body
+            .locked_fields
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         conn.execute(
             "UPDATE books SET \
                 title = COALESCE(?, title), \
@@ -701,6 +821,35 @@ pub async fn patch_metadata(
     Ok(Json(public_book_json(&conn, &user, &book_id)?))
 }
 
+fn format_book_metadata_sources(itunes: bool, openlibrary: bool, google_books: bool) -> Value {
+    let entries = [
+        ("itunes", "Apple Books", itunes),
+        ("openlibrary", "Open Library", openlibrary),
+        ("google_books", "Google Books", google_books),
+    ];
+    let mut all_sources = Vec::with_capacity(3);
+    let mut items = Vec::with_capacity(3);
+    for (id, name, enabled) in entries {
+        let item = json!({
+            "id": id,
+            "name": name,
+            "kind": "builtin",
+            "enabled": enabled,
+        });
+        if enabled {
+            items.push(item.clone());
+        }
+        all_sources.push(item);
+    }
+    json!({
+        "items": items,
+        "all_sources": all_sources,
+        "itunes": itunes,
+        "openlibrary": openlibrary,
+        "google_books": google_books,
+    })
+}
+
 pub async fn get_metadata_sources(
     State(state): State<AppState>,
     user: AuthUser,
@@ -715,11 +864,11 @@ pub async fn get_metadata_sources(
         )
         .optional()?;
     let (itunes, openlibrary, google_books) = row.unwrap_or((1, 1, 0));
-    Ok(Json(json!({
-        "itunes": itunes != 0,
-        "openlibrary": openlibrary != 0,
-        "google_books": google_books != 0,
-    })))
+    Ok(Json(format_book_metadata_sources(
+        itunes != 0,
+        openlibrary != 0,
+        google_books != 0,
+    )))
 }
 
 #[derive(Debug, Deserialize)]
@@ -755,7 +904,7 @@ pub async fn put_metadata_sources(
         )?;
         Ok((ni != 0, no != 0, ng != 0))
     })?;
-    Ok(Json(json!({ "itunes": i, "openlibrary": o, "google_books": g })))
+    Ok(Json(format_book_metadata_sources(i, o, g)))
 }
 
 pub async fn search_metadata(
@@ -895,10 +1044,9 @@ pub async fn get_ebook_asset(
         return Err(ApiError::bad_request("assets_only_supported_for_epub"));
     }
     let path = PathBuf::from(managed_path);
-    let (bytes, mime) =
-        tokio::task::spawn_blocking(move || read_epub_asset(&path, &asset_path))
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))??;
+    let (bytes, mime) = tokio::task::spawn_blocking(move || read_epub_asset(&path, &asset_path))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))??;
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
@@ -977,7 +1125,9 @@ pub async fn search_ebook(
 ) -> ApiResult<Json<Value>> {
     let needle = query.q.trim().to_lowercase();
     if needle.is_empty() {
-        return Ok(Json(json!({ "book_id": book_id, "query": query.q, "results": [] })));
+        return Ok(Json(
+            json!({ "book_id": book_id, "query": query.q, "results": [] }),
+        ));
     }
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let (fmt, managed_path, title) = {
@@ -1048,9 +1198,7 @@ pub async fn search_ebook(
     })))
 }
 
-pub async fn read_book_page(
-    AxumPath(book_id): AxumPath<String>,
-) -> Html<String> {
+pub async fn read_book_page(AxumPath(book_id): AxumPath<String>) -> Html<String> {
     Html(format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>WildString Reader</title></head>\
          <body><div id=\"root\" data-book-id=\"{}\"></div></body></html>",

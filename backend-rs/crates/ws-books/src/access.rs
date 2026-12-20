@@ -1,11 +1,56 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::http::HeaderMap;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use ws_core::{ApiError, ApiResult, AuthUser};
 
 pub const VISIBLE_SQL: &str = "(? = 'owner' OR l.default_access = 'all' OR EXISTS (SELECT 1 FROM book_library_access a WHERE a.user_id = ? AND a.library_id = l.id))";
+
+/// Enforce `X-Wildstring-Client` header matching Python `auth.require_client`.
+pub fn require_client(headers: &HeaderMap) -> ApiResult<()> {
+    let val = headers
+        .get("x-wildstring-client")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if matches!(val, "web" | "android" | "ios" | "macos") {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("client_header_required"))
+    }
+}
+
+/// Check capability scope matching Python `permissions.py` (profile + optional token_scopes).
+pub fn has_scope(user: &AuthUser, scope: &str) -> bool {
+    let profile_ok = match scope {
+        "books:read" | "personal:read" | "personal:write" => true,
+        "books:write" | "books:scrape_metadata" => {
+            matches!(user.profile.as_str(), "owner" | "librarian" | "editor")
+                || user.role.can_edit()
+        }
+        "books:manage_libraries" | "books:upload_ebook" => {
+            matches!(user.profile.as_str(), "owner" | "librarian") || user.role.can_manage_library()
+        }
+        _ => is_owner(user),
+    };
+    if !profile_ok {
+        return false;
+    }
+    if let Some(ref token_scopes) = user.token_scopes {
+        token_scopes.iter().any(|s| s == scope)
+    } else {
+        true
+    }
+}
+
+pub fn require_scope(user: &AuthUser, scope: &str) -> ApiResult<()> {
+    if has_scope(user, scope) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("permission_required"))
+    }
+}
 
 pub fn now_f64() -> f64 {
     SystemTime::now()
@@ -55,7 +100,11 @@ pub fn visible_profile(user: &AuthUser) -> &str {
     }
 }
 
-pub fn require_library_access(conn: &Connection, user: &AuthUser, library_id: &str) -> ApiResult<Value> {
+pub fn require_library_access(
+    conn: &Connection,
+    user: &AuthUser,
+    library_id: &str,
+) -> ApiResult<Value> {
     let row: Option<Value> = conn
         .query_row(
             &format!(
@@ -90,7 +139,26 @@ pub fn require_library_access(conn: &Connection, user: &AuthUser, library_id: &s
     row.ok_or_else(|| ApiError::not_found("book_library_not_found"))
 }
 
-pub fn load_library_sources(conn: &Connection, library_id: &str) -> ApiResult<(Vec<String>, Vec<String>)> {
+pub fn load_library_sources_detailed(conn: &Connection, library_id: &str) -> ApiResult<Vec<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, root, watch_enabled FROM book_library_sources WHERE library_id = ? ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map(params![library_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "root": r.get::<_, String>(1)?,
+                "watch_enabled": r.get::<_, i64>(2)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn load_library_sources(
+    conn: &Connection,
+    library_id: &str,
+) -> ApiResult<(Vec<String>, Vec<String>)> {
     let mut stmt = conn.prepare(
         "SELECT root, watch_enabled FROM book_library_sources WHERE library_id = ? ORDER BY root ASC",
     )?;
@@ -239,12 +307,28 @@ pub fn public_book_json(conn: &Connection, user: &AuthUser, book_id: &str) -> Ap
 }
 
 pub fn compute_progress_status(rp: Option<&Value>, lp: Option<&Value>) -> &'static str {
-    let any_completed = rp.and_then(|v| v.get("completed")).and_then(|v| v.as_i64()).unwrap_or(0) == 1
-        || lp.and_then(|v| v.get("completed")).and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+    let any_completed = rp
+        .and_then(|v| v.get("completed"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        == 1
+        || lp
+            .and_then(|v| v.get("completed"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            == 1;
     let rp_active = rp.is_some()
-        && rp.and_then(|v| v.get("completed")).and_then(|v| v.as_i64()).unwrap_or(0) == 0;
+        && rp
+            .and_then(|v| v.get("completed"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            == 0;
     let lp_active = lp.is_some()
-        && lp.and_then(|v| v.get("completed")).and_then(|v| v.as_i64()).unwrap_or(0) == 0;
+        && lp
+            .and_then(|v| v.get("completed"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            == 0;
     if rp_active || lp_active {
         "in_progress"
     } else if any_completed {

@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 ws-core.workspace = true
-ws-media.workspace = true
 axum.workspace = true
 tokio.workspace = true
 futures-util.workspace = true

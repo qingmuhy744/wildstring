@@ -33,13 +33,78 @@ fn directory_cover_key(url: &str) -> String {
 
 fn cache_directory_cover_url(state: &AppState, url: &str) -> String {
     let key = directory_cover_key(url);
-    state
-        .browse_cache
-        .insert(format!("pod_dircover:{key}"), Value::String(url.to_string()));
+    state.browse_cache.insert(
+        format!("pod_dircover:{key}"),
+        Value::String(url.to_string()),
+    );
     format!("/api/v1/podcasts/directory-cover/{key}")
 }
 
-fn read_search_settings_row(state: &AppState) -> ApiResult<(Vec<String>, bool, i64, Option<String>)> {
+const SUPPORTED_REGIONS: &[&str] = &[
+    "ae", "ar", "at", "au", "be", "bg", "br", "ca", "ch", "cl", "cn", "co", "cz", "de", "dk", "ee",
+    "eg", "es", "fi", "fr", "gb", "gr", "hk", "hr", "hu", "id", "ie", "il", "in", "it", "jp", "kr",
+    "kz", "lt", "lu", "lv", "mo", "mx", "my", "nl", "no", "nz", "pe", "ph", "pl", "pt", "ro", "ru",
+    "sa", "se", "sg", "sk", "th", "tr", "tw", "ua", "us", "vn", "za",
+];
+const MAX_REGIONS: usize = 5;
+
+fn read_search_settings_payload(state: &AppState, user: &AuthUser) -> ApiResult<Value> {
+    let default_regions: Vec<String> = state
+        .config
+        .podcast_search_regions
+        .iter()
+        .map(|s| s.to_lowercase())
+        .collect();
+    let (regions, custom_regions, filter_explicit, version) = state.db.read(|conn| {
+        let row: Option<(Option<String>, i64, i64)> = conn
+            .query_row(
+                "SELECT regions, filter_explicit, version FROM podcast_search_settings WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+        match row {
+            Some((regions_raw, filter_explicit, version)) => {
+                let stored: Option<Vec<String>> = regions_raw.and_then(|s| {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    serde_json::from_str::<Vec<String>>(trimmed)
+                        .ok()
+                        .or_else(|| {
+                            Some(
+                                trimmed
+                                    .split(',')
+                                    .map(|p| p.trim().to_lowercase())
+                                    .filter(|p| !p.is_empty())
+                                    .collect(),
+                            )
+                        })
+                        .filter(|v| !v.is_empty())
+                });
+                let custom = stored.is_some();
+                let eff = stored.unwrap_or_else(|| default_regions.clone());
+                Ok((eff, custom, filter_explicit != 0, version))
+            }
+            None => Ok((default_regions.clone(), false, false, 1)),
+        }
+    })?;
+    Ok(json!({
+        "version": version,
+        "regions": regions,
+        "custom_regions": custom_regions,
+        "default_regions": default_regions,
+        "filter_explicit": filter_explicit,
+        "supported_regions": SUPPORTED_REGIONS,
+        "max_regions": MAX_REGIONS,
+        "can_manage": user.role.can_manage_library(),
+    }))
+}
+
+fn read_search_settings_row(
+    state: &AppState,
+) -> ApiResult<(Vec<String>, bool, i64, Option<String>)> {
     let default_regions = state.config.podcast_search_regions.clone();
     state.db.read(|conn| {
         let row: Option<(Option<String>, i64, i64, Option<String>)> = conn
@@ -64,15 +129,9 @@ fn read_search_settings_row(state: &AppState) -> ApiResult<(Vec<String>, bool, i
 
 async fn get_search_settings(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
 ) -> ApiResult<Json<Value>> {
-    let (regions, filter_explicit, version, updated_at) = read_search_settings_row(&state)?;
-    Ok(Json(json!({
-        "regions": regions,
-        "filter_explicit": filter_explicit,
-        "version": version,
-        "updated_at": updated_at,
-    })))
+    Ok(Json(read_search_settings_payload(&state, &user)?))
 }
 
 #[derive(Deserialize)]
@@ -93,7 +152,7 @@ async fn update_search_settings(
         .regions
         .unwrap_or(cur_regions)
         .into_iter()
-        .map(|s| s.trim().to_uppercase())
+        .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty() && s.len() <= 8)
         .collect();
     if regions.is_empty() {
@@ -121,13 +180,7 @@ async fn update_search_settings(
         Ok(())
     })?;
 
-    let (regions, filter_explicit, version, updated_at) = read_search_settings_row(&state)?;
-    Ok(Json(json!({
-        "regions": regions,
-        "filter_explicit": filter_explicit,
-        "version": version,
-        "updated_at": updated_at,
-    })))
+    Ok(Json(read_search_settings_payload(&state, &user)?))
 }
 
 #[derive(Deserialize)]
@@ -389,16 +442,14 @@ async fn get_directory_cover(
             [
                 (header::CONTENT_TYPE, cached.content_type),
                 (header::ETAG, cached.etag),
-                (
-                    header::CACHE_CONTROL,
-                    "public, max-age=86400".to_string(),
-                ),
+                (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
             ],
             cached.bytes,
         )
             .into_response());
     }
-    let Some(Value::String(raw_url)) = state.browse_cache.get(&format!("pod_dircover:{key}")) else {
+    let Some(Value::String(raw_url)) = state.browse_cache.get(&format!("pod_dircover:{key}"))
+    else {
         return Err(ApiError::not_found("directory_cover_not_found"));
     };
     let url = resolve_and_validate_url(&raw_url, &state.config).await?;
@@ -443,10 +494,7 @@ async fn get_directory_cover(
         [
             (header::CONTENT_TYPE, content_type),
             (header::ETAG, etag),
-            (
-                header::CACHE_CONTROL,
-                "public, max-age=86400".to_string(),
-            ),
+            (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
         ],
         bytes,
     )

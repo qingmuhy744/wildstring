@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - backend-rs/**
+      - plugins/wasm/**
       - deploy/Dockerfile.rust
       - benchmarks/**
       - .github/workflows/rust-backend.yml

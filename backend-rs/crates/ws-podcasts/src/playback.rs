@@ -43,10 +43,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/podcasts/episodes/{episode_id}/favorite",
             put(set_episode_favorite),
         )
-        .route(
-            "/api/v1/podcasts/queue",
-            get(get_queue).put(update_queue),
-        )
+        .route("/api/v1/podcasts/queue", get(get_queue).put(update_queue))
         .route(
             "/api/v1/podcasts/queue/preferences",
             get(get_queue_preferences).put(update_queue_preferences),
@@ -66,10 +63,7 @@ fn stopped_in_completion_tail(position: i64, duration: i64) -> bool {
     tail > 0 && duration > tail && duration - position <= tail
 }
 
-fn read_playback_settings(
-    conn: &rusqlite::Connection,
-    user_id: &str,
-) -> ApiResult<Value> {
+fn read_playback_settings(conn: &rusqlite::Connection, user_id: &str) -> ApiResult<Value> {
     let row: Option<(i64, i64, String, i64)> = conn
         .query_row(
             "SELECT auto_cache_current, prefetch_next, network_policy, version
@@ -80,12 +74,14 @@ fn read_playback_settings(
         .optional()?;
     match row {
         Some((auto_cache, prefetch, policy, version)) => Ok(json!({
+            "user_id": user_id,
             "auto_cache_current": auto_cache != 0,
             "prefetch_next": prefetch != 0,
             "network_policy": policy,
             "version": version,
         })),
         None => Ok(json!({
+            "user_id": user_id,
             "auto_cache_current": true,
             "prefetch_next": false,
             "network_policy": "wifi",
@@ -199,10 +195,7 @@ async fn get_podcast_playback(
     Ok(Json(out))
 }
 
-async fn get_resume_mode(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Value>> {
+async fn get_resume_mode(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     let mode = state.db.read(|conn| {
         let row: Option<String> = conn
             .query_row(
@@ -469,12 +462,8 @@ async fn list_favorites(
         for id in ids {
             items.push(episode_row_to_json(conn, &user.id, &id)?);
         }
-        Ok(json!({
-            "items": items,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }))
+        let _ = total;
+        Ok(Value::Array(items))
     })?;
     Ok(Json(out))
 }
@@ -492,12 +481,19 @@ async fn list_favorite_ids(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
     })?;
-    Ok(Json(json!({ "episode_ids": ids, "ids": ids })))
+    Ok(Json(json!({ "ids": ids })))
 }
 
 #[derive(Deserialize)]
 struct FavoriteBody {
-    favorite: bool,
+    favorite: Option<bool>,
+    loved: Option<bool>,
+}
+
+impl FavoriteBody {
+    fn target_state(&self) -> bool {
+        self.favorite.or(self.loved).unwrap_or(true)
+    }
 }
 
 async fn set_episode_favorite(
@@ -506,34 +502,49 @@ async fn set_episode_favorite(
     Path(episode_id): Path<String>,
     Json(body): Json<FavoriteBody>,
 ) -> ApiResult<Json<Value>> {
+    let target = body.target_state();
     let now = now_iso();
+    let stamp = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
     state.db.write(|conn| {
         require_episode(conn, &user, &episode_id)?;
-        if body.favorite {
+        if target {
             conn.execute(
                 "INSERT OR IGNORE INTO podcast_episode_favorites (user_id, episode_id, created_at)
                  VALUES (?1, ?2, ?3)",
                 params![user.id, episode_id, now],
+            )?;
+            conn.execute(
+                "INSERT INTO podcast_resource_state (episode_id, protected, zero_since, version)
+                 VALUES (?1, 0, NULL, 1)
+                 ON CONFLICT(episode_id) DO UPDATE SET zero_since = NULL",
+                params![episode_id],
             )?;
         } else {
             conn.execute(
                 "DELETE FROM podcast_episode_favorites WHERE user_id = ?1 AND episode_id = ?2",
                 params![user.id, episode_id],
             )?;
+            conn.execute(
+                "UPDATE podcast_resource_state
+                 SET zero_since = COALESCE(zero_since, ?1)
+                 WHERE episode_id = ?2
+                   AND NOT EXISTS (SELECT 1 FROM podcast_resource_refs WHERE episode_id = ?2)
+                   AND NOT EXISTS (SELECT 1 FROM podcast_episode_favorites WHERE episode_id = ?2)",
+                params![stamp, episode_id],
+            )?;
         }
         Ok(())
     })?;
     Ok(Json(json!({
         "episode_id": episode_id,
-        "favorite": body.favorite,
-        "is_favorite": body.favorite,
+        "favorite": target,
+        "loved": target,
     })))
 }
 
-fn read_queue_row(
-    conn: &rusqlite::Connection,
-    user_id: &str,
-) -> ApiResult<(Vec<Value>, i64, String, Option<String>, String)> {
+type QueueRow = (Vec<Value>, i64, String, Option<String>, String);
+
+fn read_queue_row(conn: &rusqlite::Connection, user_id: &str) -> ApiResult<QueueRow> {
     let row: Option<(String, i64, String, String, String)> = conn
         .query_row(
             "SELECT items_json, version, device_id, updated_at, notice
@@ -642,45 +653,54 @@ async fn update_queue(
     }
 }
 
-#[derive(Deserialize)]
-struct QueuePrefsQuery {
-    podcast_id: Option<String>,
-}
-
 async fn get_queue_preferences(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(query): Query<QueuePrefsQuery>,
 ) -> ApiResult<Json<Value>> {
-    let pid = query.podcast_id.unwrap_or_default();
     let out = state.db.read(|conn| {
-        if !pid.is_empty() {
-            require_podcast(conn, &user, &pid)?;
-        }
-        let row: Option<(String, i64, String, i64, i64)> = conn
+        let global_row: Option<(String, i64, i64)> = conn
             .query_row(
-                "SELECT action, auto_limit, episode_order, skip_completed, auto_continue
-                 FROM podcast_queue_prefs WHERE user_id = ?1 AND podcast_id = ?2",
-                params![user.id, pid],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                "SELECT action, auto_limit, auto_continue
+                 FROM podcast_queue_prefs WHERE user_id = ?1 AND podcast_id = ''",
+                params![user.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (action, auto_limit, order, skip_completed, auto_continue) = row.unwrap_or_else(|| {
-            (
-                "inbox".to_string(),
-                3,
-                "follow".to_string(),
-                1,
-                1,
-            )
-        });
+        let (default_action, auto_limit, auto_continue) =
+            global_row.unwrap_or_else(|| ("queue_last".to_string(), 3, 1));
+        let mut stmt = conn.prepare(
+            "SELECT podcast_id, action, auto_limit, episode_order, skip_completed, auto_continue
+             FROM podcast_queue_prefs WHERE user_id = ?1 AND podcast_id <> ''",
+        )?;
+        let rows = stmt.query_map(params![user.id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? != 0,
+                r.get::<_, i64>(5)? != 0,
+            ))
+        })?;
+        let mut shows = serde_json::Map::new();
+        for row in rows {
+            let (pid, action, lim, order, skip, cont) = row?;
+            shows.insert(
+                pid,
+                json!({
+                    "action": action,
+                    "auto_limit": lim,
+                    "order": order,
+                    "skip_completed": skip,
+                    "auto_continue": cont,
+                }),
+            );
+        }
         Ok(json!({
-            "podcast_id": pid,
-            "action": action,
+            "default_action": default_action,
             "auto_limit": auto_limit,
-            "episode_order": order,
-            "skip_completed": skip_completed != 0,
             "auto_continue": auto_continue != 0,
+            "shows": shows,
         }))
     })?;
     Ok(Json(out))
@@ -751,7 +771,11 @@ async fn resolve_queue(
                 let (items, _, _, _, _) = read_queue_row(conn, &user.id)?;
                 items
                     .iter()
-                    .filter_map(|v| v.get("episode_id").and_then(Value::as_str).map(String::from))
+                    .filter_map(|v| {
+                        v.get("episode_id")
+                            .and_then(Value::as_str)
+                            .map(String::from)
+                    })
                     .collect()
             }
         };

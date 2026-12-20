@@ -33,4 +33,5 @@ anyhow.workspace = true
 tempfile.workspace = true
 mime_guess.workspace = true
 percent-encoding.workspace = true
+unicode-normalization.workspace = true
 url.workspace = true

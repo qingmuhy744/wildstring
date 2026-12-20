@@ -37,7 +37,9 @@ pub fn encode_resized_cover(raw: &[u8], max_size: u32) -> anyhow::Result<CoverRe
 fn resize_fast(img: DynamicImage, dst_w: u32, dst_h: u32) -> anyhow::Result<DynamicImage> {
     let src_rgba = img.to_rgba8();
     let src = DynamicImage::ImageRgba8(src_rgba);
-    let pixel_type = src.pixel_type().ok_or_else(|| anyhow::anyhow!("unsupported pixel type"))?;
+    let pixel_type = src
+        .pixel_type()
+        .ok_or_else(|| anyhow::anyhow!("unsupported pixel type"))?;
     let mut dst = FirImage::new(dst_w, dst_h, pixel_type);
     let mut resizer = Resizer::new();
     resizer.resize(&src, &mut dst, None)?;

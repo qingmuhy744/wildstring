@@ -495,7 +495,6 @@ async fn create_user_and_library_visible_match_python_default_access_semantics()
         .unwrap();
     let pref_resp = app.clone().oneshot(pref_req).await.unwrap();
     assert_eq!(pref_resp.status(), StatusCode::OK);
-
     assert!(
         state.session_cache.get(&owner_hash).is_none(),
         "owner session must be invalidated after preference update"
@@ -504,6 +503,104 @@ async fn create_user_and_library_visible_match_python_default_access_semantics()
         state.session_cache.get(&bob_hash).is_some(),
         "bob session must remain cached when owner updates preferences"
     );
+    let pref_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(pref_resp.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    for key in [
+        "id",
+        "username",
+        "profile",
+        "version",
+        "display_name",
+        "email",
+        "enabled",
+        "language",
+    ] {
+        assert!(
+            pref_json.get(key).is_some(),
+            "PUT /auth/preferences missing key {key}: {pref_json}"
+        );
+    }
+    assert_eq!(pref_json["language"], "zh");
+
+    // /auth/status matches Python keys (build, server, capabilities, language, user)
+    let status_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/auth/status")
+        .header(header::COOKIE, format!("{COOKIE}={owner_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let status_resp = app.clone().oneshot(status_req).await.unwrap();
+    assert_eq!(status_resp.status(), StatusCode::OK);
+    assert_eq!(
+        status_resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let status_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(status_resp.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    for key in [
+        "authenticated",
+        "configured",
+        "version",
+        "build",
+        "server",
+        "language",
+        "user",
+        "capabilities",
+    ] {
+        assert!(
+            status_json.get(key).is_some(),
+            "GET /auth/status missing key {key}: {status_json}"
+        );
+    }
+    for key in ["build_number", "commit_sha", "commit_time", "dirty"] {
+        assert!(status_json["build"].get(key).is_some());
+    }
+    for key in ["instance_id", "name", "connection_policy"] {
+        assert!(status_json["server"].get(key).is_some());
+    }
+
+    // /auth/login returns flat user object matching Python
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "username": "bob", "password": "owner-password-1234" }).to_string(),
+        ))
+        .unwrap();
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let login_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(login_resp.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(login_json.get("user").is_none());
+    assert!(login_json.get("authenticated").is_none());
+    for key in [
+        "id",
+        "username",
+        "profile",
+        "version",
+        "display_name",
+        "email",
+        "enabled",
+        "language",
+    ] {
+        assert!(login_json.get(key).is_some());
+    }
 }
 
 #[test]

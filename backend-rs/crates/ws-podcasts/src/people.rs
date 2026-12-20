@@ -252,7 +252,9 @@ async fn list_podcast_people(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     })?;
-    Ok(Json(json!({ "podcast_id": podcast_id, "people": items, "items": items })))
+    Ok(Json(
+        json!({ "podcast_id": podcast_id, "people": items, "items": items }),
+    ))
 }
 
 async fn discover_podcast_people(
@@ -283,7 +285,9 @@ async fn discover_podcast_people(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     })?;
-    Ok(Json(json!({ "podcast_id": podcast_id, "candidates": items, "items": items })))
+    Ok(Json(
+        json!({ "podcast_id": podcast_id, "candidates": items, "items": items }),
+    ))
 }
 
 async fn get_person_detail(
@@ -364,7 +368,10 @@ fn find_person_candidates(
     )?;
     let seeds: Vec<(String, Vec<f64>)> = seed_stmt
         .query_map(params![person_id], |r| {
-            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+            ))
         })?
         .filter_map(|r| r.ok())
         .filter_map(|(m, j)| {

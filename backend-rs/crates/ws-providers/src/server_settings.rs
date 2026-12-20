@@ -1,8 +1,4 @@
-use axum::{
-    extract::State,
-    routing::get,
-    Json, Router,
-};
+use axum::{extract::State, routing::get, Json, Router};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,17 +16,21 @@ pub struct ServerUpdateBody {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/server", get(public_server))
-        .route("/api/v1/manage/server", get(read_manage_server).patch(update_manage_server))
+        .route(
+            "/api/v1/manage/server",
+            get(read_manage_server).patch(update_manage_server),
+        )
 }
 
 fn read_values(state: &AppState) -> ApiResult<Value> {
     state.db.write(|conn| {
         ensure_server_settings_row(conn)?;
-        let (instance_id, name, policy): (String, Option<String>, Option<String>) = conn.query_row(
-            "SELECT instance_id, name, connection_policy FROM server_settings WHERE id = 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
+        let (instance_id, name, policy): (String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT instance_id, name, connection_policy FROM server_settings WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
 
         let env_name = std::env::var("WILDSTRING_SERVER_NAME")
             .ok()
@@ -124,10 +124,7 @@ async fn update_manage_server(
         let mut revoked = false;
         if let Some(ref next_policy) = policy_update {
             if prev_policy.as_deref() != next_policy.as_deref() {
-                let count = conn.execute(
-                    "DELETE FROM sessions WHERE transport != 'https'",
-                    [],
-                )?;
+                let count = conn.execute("DELETE FROM sessions WHERE transport != 'https'", [])?;
                 revoked = count > 0;
             }
             conn.execute(

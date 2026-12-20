@@ -117,8 +117,11 @@ fn find_opf_path(archive: &mut ZipArchive<std::fs::File>) -> ApiResult<String> {
     Err(ApiError::bad_request("epub_missing_opf"))
 }
 
-fn parse_opf(xml: &str, opf_dir: &str) -> ApiResult<(EpubMetadata, Vec<(String, String)>, Option<String>)> {
-    let doc = Document::parse(xml).map_err(|e| ApiError::bad_request(format!("invalid_opf_xml: {e}")))?;
+type ParsedOpf = (EpubMetadata, Vec<(String, String)>, Option<String>);
+
+fn parse_opf(xml: &str, opf_dir: &str) -> ApiResult<ParsedOpf> {
+    let doc =
+        Document::parse(xml).map_err(|e| ApiError::bad_request(format!("invalid_opf_xml: {e}")))?;
     let mut meta = EpubMetadata::default();
     let mut manifest: HashMap<String, (String, String, String)> = HashMap::new(); // id -> (href, media_type, properties)
     let mut spine_ids: Vec<String> = Vec::new();
@@ -247,7 +250,10 @@ fn extract_blocks_from_node(
         return;
     }
     let tag = node.tag_name().name().to_ascii_lowercase();
-    if matches!(tag.as_str(), "script" | "style" | "head" | "svg" | "noscript") {
+    if matches!(
+        tag.as_str(),
+        "script" | "style" | "head" | "svg" | "noscript"
+    ) {
         return;
     }
     if matches!(tag.as_str(), "img" | "image") {
@@ -268,7 +274,10 @@ fn extract_blocks_from_node(
         }
         return;
     }
-    if matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4" | "p" | "li" | "blockquote" | "pre") {
+    if matches!(
+        tag.as_str(),
+        "h1" | "h2" | "h3" | "h4" | "p" | "li" | "blockquote" | "pre"
+    ) {
         let mut text = String::new();
         collect_inline_text(node, &mut text);
         let cleaned = if tag == "pre" {
@@ -327,7 +336,11 @@ fn extract_blocks_from_node(
 }
 
 /// Parse an XHTML/HTML chapter document into blocks, stripping tags gracefully if XML fails.
-pub fn parse_xhtml_blocks(bytes: &[u8], doc_dir: &str, remaining_budget: usize) -> (Option<String>, Vec<TextBlock>) {
+pub fn parse_xhtml_blocks(
+    bytes: &[u8],
+    doc_dir: &str,
+    remaining_budget: usize,
+) -> (Option<String>, Vec<TextBlock>) {
     let text = String::from_utf8_lossy(bytes);
     if let Ok(doc) = Document::parse(&text) {
         let mut title = None;
@@ -404,7 +417,8 @@ pub fn parse_epub_with_limit(
     max_total_blocks: usize,
 ) -> ApiResult<ParsedEpub> {
     let file = std::fs::File::open(path)?;
-    let mut archive = ZipArchive::new(file).map_err(|e| ApiError::bad_request(format!("invalid_epub_zip: {e}")))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| ApiError::bad_request(format!("invalid_epub_zip: {e}")))?;
 
     let opf_path = find_opf_path(&mut archive)?;
     let opf_dir = opf_path
@@ -461,7 +475,10 @@ pub fn parse_epub_with_limit(
                 format!("Chapter {}", spine_index + 1)
             }
         });
-        let level = if blocks.iter().any(|b| matches!(b.kind.as_str(), "h1" | "h2")) {
+        let level = if blocks
+            .iter()
+            .any(|b| matches!(b.kind.as_str(), "h1" | "h2"))
+        {
             1
         } else {
             0
@@ -493,7 +510,8 @@ pub fn read_epub_asset(path: &Path, asset_path: &str) -> ApiResult<(Vec<u8>, Str
         return Err(ApiError::forbidden("invalid_asset_path"));
     }
     let file = std::fs::File::open(path)?;
-    let mut archive = ZipArchive::new(file).map_err(|e| ApiError::bad_request(format!("invalid_epub_zip: {e}")))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| ApiError::bad_request(format!("invalid_epub_zip: {e}")))?;
     let bytes = read_zip_entry(&mut archive, &cleaned)
         .ok_or_else(|| ApiError::not_found("epub_asset_not_found"))?;
     let mime = mime_guess::from_path(&cleaned)

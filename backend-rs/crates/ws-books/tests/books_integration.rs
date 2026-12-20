@@ -94,8 +94,11 @@ async fn start_test_server() -> (tempfile::TempDir, AppState, String, String) {
     let token = new_session_token();
     let t_hash = token_hash(&token);
     db.write(|conn| {
-        let admin_id: String =
-            conn.query_row("SELECT id FROM users WHERE profile = 'owner' LIMIT 1", [], |r| r.get(0))?;
+        let admin_id: String = conn.query_row(
+            "SELECT id FROM users WHERE profile = 'owner' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )?;
         let exp = ws_core::auth::now_unix() + 86_400;
         conn.execute(
             "INSERT INTO sessions (token_hash, expires_at, user_id, transport) \
@@ -177,7 +180,7 @@ async fn books_lifecycle_progress_bookmarks_annotations_and_streaming() {
     )
     .unwrap();
 
-    let lib: Value = client
+    let lib_resp = client
         .post(format!("{base}/api/v1/book-libraries"))
         .header("Cookie", &cookie)
         .json(&json!({
@@ -187,12 +190,12 @@ async fn books_lifecycle_progress_bookmarks_annotations_and_streaming() {
         }))
         .send()
         .await
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(lib_resp.status(), reqwest::StatusCode::CREATED);
+    let lib: Value = lib_resp.json().await.unwrap();
     let lib_id = lib["id"].as_str().unwrap().to_string();
     assert_eq!(lib["name"], "Test Library");
+    assert_eq!(lib["sources"].as_array().unwrap().len(), 1);
 
     // 2. Scan library
     let scan: Value = client
@@ -218,6 +221,7 @@ async fn books_lifecycle_progress_bookmarks_annotations_and_streaming() {
         .await
         .unwrap();
     let book_id = list["items"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(list["has_more"], false);
 
     // 4. Ebook manifest & chapter content
     let manifest: Value = client
@@ -344,7 +348,9 @@ async fn books_lifecycle_progress_bookmarks_annotations_and_streaming() {
         .unwrap();
     let ann_id = ann["id"].as_str().unwrap().to_string();
     let ann_del = client
-        .delete(format!("{base}/api/v1/books/{book_id}/annotations/{ann_id}"))
+        .delete(format!(
+            "{base}/api/v1/books/{book_id}/annotations/{ann_id}"
+        ))
         .header("Cookie", &cookie)
         .send()
         .await
@@ -399,7 +405,9 @@ async fn books_lifecycle_progress_bookmarks_annotations_and_streaming() {
         .unwrap();
 
     let range_resp = client
-        .get(format!("{base}/api/v1/books/{book_id}/audiobook/files/0/stream"))
+        .get(format!(
+            "{base}/api/v1/books/{book_id}/audiobook/files/0/stream"
+        ))
         .header("Cookie", &cookie)
         .header("Range", "bytes=0-99")
         .send()
@@ -409,31 +417,76 @@ async fn books_lifecycle_progress_bookmarks_annotations_and_streaming() {
     assert_eq!(range_resp.bytes().await.unwrap().len(), 100);
 
     let head_resp = client
-        .head(format!("{base}/api/v1/books/{book_id}/audiobook/files/0/stream"))
+        .head(format!(
+            "{base}/api/v1/books/{book_id}/audiobook/files/0/stream"
+        ))
         .header("Cookie", &cookie)
         .send()
         .await
         .unwrap();
     assert_eq!(head_resp.status(), reqwest::StatusCode::OK);
     assert_eq!(
-        head_resp.headers().get("content-length").unwrap().to_str().unwrap(),
+        head_resp
+            .headers()
+            .get("content-length")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "1024"
     );
 
-    // 10. PDF ink PUT/GET + bad sha rejection
+    // 10. PDF ink PUT/GET + bad sha rejection (Schema 87 google_ink_v1)
     let good_sha = sha256_hex(b"pdf-doc");
+    let pdf_book_id = ws_books::access::new_id();
+    state
+        .db
+        .write(|conn| {
+            let now = ws_books::access::now_f64();
+            conn.execute(
+                "INSERT INTO books (id, library_id, managed_dir, title, sort_title, has_ebook, created_at, updated_at) \
+                 VALUES (?, ?, 'pdf-sample', 'PDF Sample', 'pdf sample', 1, ?, ?)",
+                params![pdf_book_id, lib_id, now, now],
+            )?;
+            conn.execute(
+                "INSERT INTO book_ebooks (id, book_id, format, managed_path, link_mode, file_size, sha256, spine_count, total_chars, cache_key, parsed_at) \
+                 VALUES (?, ?, 'pdf', '/tmp/unused.pdf', 'managed_only', 7, ?, 2, 0, 'test-pdf', 0)",
+                params![ws_books::access::new_id(), pdf_book_id, good_sha],
+            )?;
+            Ok(())
+        })
+        .unwrap();
     let bad_ink = client
-        .get(format!("{base}/api/v1/books/{book_id}/ebook/pdf/not-a-sha/1/ink"))
+        .get(format!(
+            "{base}/api/v1/books/{pdf_book_id}/ebook/pdf/not-a-sha/0/ink"
+        ))
         .header("Cookie", &cookie)
         .send()
         .await
         .unwrap();
     assert_eq!(bad_ink.status(), reqwest::StatusCode::BAD_REQUEST);
 
+    let encoded_inputs =
+        ws_books::ink_storage::encode_input_batch(&[(10.0, 20.0), (50.0, 60.0)], None, None)
+            .unwrap();
     let ink_put: Value = client
-        .put(format!("{base}/api/v1/books/{book_id}/ebook/pdf/{good_sha}/1/ink"))
+        .put(format!(
+            "{base}/api/v1/books/{pdf_book_id}/ebook/pdf/{good_sha}/0/ink"
+        ))
         .header("Cookie", &cookie)
-        .json(&json!({ "strokes": [{ "points": [[0, 0], [10, 10]] }] }))
+        .header("X-Wildstring-Client", "web")
+        .json(&json!({
+            "version": 0,
+            "format": "google_ink_v1",
+            "strokes": [{
+                "tool": "pen",
+                "family": "pressure_pen",
+                "color": 0x112233,
+                "size": 2.5,
+                "epsilon": 0.05,
+                "opacity": 1.0,
+                "inputs": encoded_inputs,
+            }]
+        }))
         .send()
         .await
         .unwrap()

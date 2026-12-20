@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 ws-core.workspace = true
-ws-media.workspace = true
 axum.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -27,7 +26,6 @@ base64.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 url.workspace = true
-regex.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true

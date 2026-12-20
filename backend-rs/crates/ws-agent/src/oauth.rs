@@ -78,7 +78,11 @@ fn validate_redirect_uri(uri: &str) -> Result<String, &'static str> {
     }
     let parsed = url::Url::parse(cleaned).map_err(|_| "invalid_redirect_uri")?;
     let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    if host.is_empty() || !parsed.username().is_empty() || parsed.password().is_some() || parsed.fragment().is_some() {
+    if host.is_empty()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err("invalid_redirect_uri");
     }
     if parsed.scheme() == "https" {
@@ -161,10 +165,7 @@ fn default_auth_method() -> String {
     "none".to_string()
 }
 
-async fn dynamic_register(
-    State(state): State<AppState>,
-    body: axum::body::Bytes,
-) -> Response {
+async fn dynamic_register(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
     if body.len() > 32 * 1024 {
         return oauth_err(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -228,7 +229,11 @@ async fn dynamic_register(
         Ok(())
     });
     if res.is_err() {
-        return oauth_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to register client");
+        return oauth_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "Failed to register client",
+        );
     }
     let mut out = json!({
         "client_id": client_id,
@@ -250,7 +255,10 @@ async fn dynamic_register(
         .into_response()
 }
 
-fn parse_form_or_json(headers: &HeaderMap, body: &[u8]) -> std::collections::HashMap<String, String> {
+fn parse_form_or_json(
+    headers: &HeaderMap,
+    body: &[u8],
+) -> std::collections::HashMap<String, String> {
     let ct = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -323,14 +331,21 @@ async fn token_exchange(
     body: axum::body::Bytes,
 ) -> Response {
     let params_map = parse_form_or_json(&headers, &body);
-    let grant_type = params_map.get("grant_type").map(String::as_str).unwrap_or("");
+    let grant_type = params_map
+        .get("grant_type")
+        .map(String::as_str)
+        .unwrap_or("");
     match grant_type {
         "authorization_code" => {
             let Some(code) = params_map.get("code") else {
                 return oauth_err(StatusCode::BAD_REQUEST, "invalid_request", "Missing code");
             };
             let Some(verifier) = params_map.get("code_verifier") else {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_request", "Missing code_verifier");
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Missing code_verifier",
+                );
             };
             let code_hash = sha256_hex(code);
             let row = state.db.read(|conn| {
@@ -356,33 +371,75 @@ async fn token_exchange(
                 .optional()
                 .map_err(ApiError::from)
             });
-            let Ok(Some((client_id, user_id, redirect_uri, scopes_json, challenge, expires_at, used_at, grant_id_opt, secret_hash))) = row else {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "Unknown authorization code");
+            let Ok(Some((
+                client_id,
+                user_id,
+                redirect_uri,
+                scopes_json,
+                challenge,
+                expires_at,
+                used_at,
+                grant_id_opt,
+                secret_hash,
+            ))) = row
+            else {
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_grant",
+                    "Unknown authorization code",
+                );
             };
             if used_at.is_some() {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "Authorization code already used");
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_grant",
+                    "Authorization code already used",
+                );
             }
             if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&expires_at) {
                 if dt.with_timezone(&chrono::Utc) < chrono::Utc::now() {
-                    return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "Authorization code expired");
+                    return oauth_err(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_grant",
+                        "Authorization code expired",
+                    );
                 }
             }
             if let Some(req_cid) = params_map.get("client_id") {
                 if req_cid != &client_id {
-                    return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "client_id mismatch");
+                    return oauth_err(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_grant",
+                        "client_id mismatch",
+                    );
                 }
             }
             if let Some(req_ru) = params_map.get("redirect_uri") {
                 if req_ru != &redirect_uri {
-                    return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "redirect_uri mismatch");
+                    return oauth_err(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_grant",
+                        "redirect_uri mismatch",
+                    );
                 }
             }
-            if !verify_client_secret(secret_hash.as_deref(), params_map.get("client_secret").map(String::as_str)) {
-                return oauth_err(StatusCode::UNAUTHORIZED, "invalid_client", "Invalid client_secret");
+            if !verify_client_secret(
+                secret_hash.as_deref(),
+                params_map.get("client_secret").map(String::as_str),
+            ) {
+                return oauth_err(
+                    StatusCode::UNAUTHORIZED,
+                    "invalid_client",
+                    "Invalid client_secret",
+                );
             }
             let computed = pkce_s256(verifier);
             if !bool::from(computed.as_bytes().ct_eq(challenge.as_bytes())) {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE verification failed");
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_grant",
+                    "PKCE verification failed",
+                );
             }
             let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
             let now = now_iso();
@@ -399,10 +456,19 @@ async fn token_exchange(
                 Ok(())
             });
             if mark_res.is_err() {
-                return oauth_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Grant creation failed");
+                return oauth_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "Grant creation failed",
+                );
             }
-            let Ok((access, refresh, _)) = issue_tokens(&state, &grant_id, &user_id, &scopes) else {
-                return oauth_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Token issue failed");
+            let Ok((access, refresh, _)) = issue_tokens(&state, &grant_id, &user_id, &scopes)
+            else {
+                return oauth_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "Token issue failed",
+                );
             };
             (
                 StatusCode::OK,
@@ -422,7 +488,11 @@ async fn token_exchange(
         }
         "refresh_token" => {
             let Some(rt) = params_map.get("refresh_token") else {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_request", "Missing refresh_token");
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Missing refresh_token",
+                );
             };
             let rt_hash = sha256_hex(rt);
             let row = state.db.read(|conn| {
@@ -446,15 +516,36 @@ async fn token_exchange(
                 .optional()
                 .map_err(ApiError::from)
             });
-            let Ok(Some((grant_id, expires_at, rotated_at, rt_revoked, user_id, scopes_json, grant_revoked))) = row else {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "Unknown refresh_token");
+            let Ok(Some((
+                grant_id,
+                expires_at,
+                rotated_at,
+                rt_revoked,
+                user_id,
+                scopes_json,
+                grant_revoked,
+            ))) = row
+            else {
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_grant",
+                    "Unknown refresh_token",
+                );
             };
             if rotated_at.is_some() || rt_revoked.is_some() || grant_revoked.is_some() {
-                return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "Refresh token revoked or rotated");
+                return oauth_err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_grant",
+                    "Refresh token revoked or rotated",
+                );
             }
             if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&expires_at) {
                 if dt.with_timezone(&chrono::Utc) < chrono::Utc::now() {
-                    return oauth_err(StatusCode::BAD_REQUEST, "invalid_grant", "Refresh token expired");
+                    return oauth_err(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_grant",
+                        "Refresh token expired",
+                    );
                 }
             }
             let now = now_iso();
@@ -466,8 +557,13 @@ async fn token_exchange(
                 Ok(())
             });
             let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
-            let Ok((access, new_refresh, _)) = issue_tokens(&state, &grant_id, &user_id, &scopes) else {
-                return oauth_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Token rotation failed");
+            let Ok((access, new_refresh, _)) = issue_tokens(&state, &grant_id, &user_id, &scopes)
+            else {
+                return oauth_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "Token rotation failed",
+                );
             };
             (
                 StatusCode::OK,
@@ -485,7 +581,11 @@ async fn token_exchange(
             )
                 .into_response()
         }
-        _ => oauth_err(StatusCode::BAD_REQUEST, "unsupported_grant_type", "Unsupported grant_type"),
+        _ => oauth_err(
+            StatusCode::BAD_REQUEST,
+            "unsupported_grant_type",
+            "Unsupported grant_type",
+        ),
     }
 }
 
@@ -557,13 +657,15 @@ async fn authorize_context(
     if !uris.iter().any(|u| u == &body.redirect_uri) {
         return Err(ApiError::bad_request("invalid_redirect_uri"));
     }
-    let requested = parse_scope_string(body.scope.as_deref())
-        .map_err(ApiError::bad_request)?;
+    let requested = parse_scope_string(body.scope.as_deref()).map_err(ApiError::bad_request)?;
     let allowed = default_scopes_for_profile(actor.profile());
     let scopes: Vec<String> = if requested.is_empty() {
         vec!["library:read".into(), "personal:read".into()]
     } else {
-        requested.into_iter().filter(|s| allowed.contains(s)).collect()
+        requested
+            .into_iter()
+            .filter(|s| allowed.contains(s))
+            .collect()
     };
     Ok(Json(json!({
         "client_id": cid,
@@ -672,7 +774,13 @@ async fn list_clients(State(state): State<AppState>, user: AuthUser) -> ApiResul
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     })?;
-    Ok(Json(json!({ "items": items, "total": items.len() })))
+    let total = items.len();
+    Ok(Json(json!({
+        "items": items,
+        "total": total,
+        "limit": 50,
+        "offset": 0,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -731,7 +839,10 @@ async fn delete_client(
 ) -> ApiResult<Json<Value>> {
     user.require_owner()?;
     let n = state.db.write(|conn| {
-        let n = conn.execute("DELETE FROM oauth_clients WHERE client_id=?1", params![client_id])?;
+        let n = conn.execute(
+            "DELETE FROM oauth_clients WHERE client_id=?1",
+            params![client_id],
+        )?;
         Ok(n)
     })?;
     if n == 0 {
@@ -761,7 +872,13 @@ async fn list_grants(State(state): State<AppState>, user: AuthUser) -> ApiResult
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     })?;
-    Ok(Json(json!({ "items": items, "total": items.len() })))
+    let total = items.len();
+    Ok(Json(json!({
+        "items": items,
+        "total": total,
+        "limit": 50,
+        "offset": 0,
+    })))
 }
 
 async fn delete_grant(

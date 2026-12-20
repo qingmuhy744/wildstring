@@ -2,16 +2,26 @@ pub mod access;
 pub mod audiobook;
 pub mod books;
 pub mod epub;
+pub mod ink_storage;
 pub mod libraries;
+pub mod notes;
 pub mod pdf;
 pub mod progress;
+pub mod recap;
+pub mod references;
 pub mod txt;
+pub mod watch;
 
 use axum::{
     routing::{delete, get, patch, post, put},
     Router,
 };
 use ws_core::AppState;
+
+/// Spawn background tasks owned by `ws-books` (library watch & auto-scan).
+pub fn spawn_background(state: AppState) {
+    watch::spawn_background(state);
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -84,6 +94,11 @@ pub fn router() -> Router<AppState> {
             get(books::get_metadata_sources).put(books::put_metadata_sources),
         )
         .route("/api/v1/books/series", get(books::list_series))
+        .route(
+            "/api/v1/books/note-settings",
+            get(notes::get_note_settings_handler).put(notes::put_note_settings_handler),
+        )
+        .route("/api/v1/books/notes/search", get(notes::search_notes))
         .route("/api/v1/books/upload", post(books::upload_book))
         .route(
             "/api/v1/books/{book_id}",
@@ -140,8 +155,20 @@ pub fn router() -> Router<AppState> {
             get(pdf::search_pdf),
         )
         .route(
+            "/api/v1/books/{book_id}/ebook/pdf/{sha256}/ink-pages",
+            get(pdf::get_ink_pages),
+        )
+        .route(
+            "/api/v1/books/{book_id}/ebook/pdf/{sha256}/ink-notes",
+            get(pdf::get_ink_notes),
+        )
+        .route(
             "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/ink",
             get(pdf::get_pdf_ink).put(pdf::put_pdf_ink),
+        )
+        .route(
+            "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/ink-note",
+            put(pdf::put_ink_note).delete(pdf::delete_ink_note),
         )
         .route(
             "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/page.jpg",

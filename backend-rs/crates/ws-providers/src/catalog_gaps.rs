@@ -155,9 +155,8 @@ async fn check_gaps(
 
     let norm_artist = normalize_text(&artist);
     let scope = user.sql_scope();
-    let local_tracks: Vec<(String, String, Option<String>, i64, String, String)> = state
-        .db
-        .read_scoped(&scope, |conn| {
+    let local_tracks: Vec<(String, String, Option<String>, i64, String, String)> =
+        state.db.read_scoped(&scope, |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, title, artists, album, duration_ms, format
                  FROM tracks
@@ -188,12 +187,13 @@ async fn check_gaps(
     let mut matched = Vec::new();
     let mut missing = Vec::new();
 
+    type LocalTrack = (String, String, Option<String>, i64, String, String);
     for (idx, (title, album, year)) in targets.iter().enumerate() {
         let tn = normalize_text(title);
-        let mut best: Option<(&(String, String, Option<String>, i64, String, String), f64)> = None;
+        let mut best: Option<(&LocalTrack, f64)> = None;
         for local in &local_tracks {
             let score = similarity(&tn, &local.5);
-            if score >= 0.72 && best.map_or(true, |b| score > b.1) {
+            if score >= 0.72 && best.is_none_or(|b| score > b.1) {
                 best = Some((local, score));
             }
         }

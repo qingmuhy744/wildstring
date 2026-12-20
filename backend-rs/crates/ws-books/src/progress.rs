@@ -379,7 +379,9 @@ pub async fn delete_progress(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true, "book_id": book_id, "kind": kind })))
+    Ok(Json(
+        json!({ "ok": true, "book_id": book_id, "kind": kind }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]

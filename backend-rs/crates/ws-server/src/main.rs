@@ -74,6 +74,11 @@ async fn main() -> anyhow::Result<()> {
                 ws_core::auth::bootstrap_admin(&db, pw)?;
             }
             let state = AppState::new(cfg.clone(), db);
+            ws_music::spawn_background(state.clone());
+            ws_podcasts::spawn_background(state.clone());
+            ws_books::spawn_background(state.clone());
+            ws_providers::spawn_background(state.clone());
+            ws_agent::spawn_background(state.clone());
             let app = ws_server::build_app(state.clone());
             let addr = format!("{}:{}", cfg.host, cfg.port);
             let listener = tokio::net::TcpListener::bind(&addr).await?;

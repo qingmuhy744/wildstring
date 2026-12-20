@@ -10,9 +10,7 @@ use axum::{
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use ws_core::{
-    http_cache::stream_file_range, ApiError, ApiResult, AppState, AuthUser,
-};
+use ws_core::{http_cache::stream_file_range, ApiError, ApiResult, AppState, AuthUser};
 
 use crate::common::{
     new_id, now_iso, require_episode, require_podcast, resolve_and_validate_url, sha256_hex,
@@ -52,10 +50,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/podcasts/{podcast_id}/transcription-batch",
             post(create_transcription_batch),
         )
-        .route(
-            "/api/v1/podcasts/transcription-jobs/claim",
-            post(claim_job),
-        )
+        .route("/api/v1/podcasts/transcription-jobs/claim", post(claim_job))
         .route(
             "/api/v1/podcasts/transcription-jobs/{job_id}/audio",
             get(get_job_audio),
@@ -80,10 +75,7 @@ pub struct AuthenticatedWorker {
     pub owner_user_id: String,
 }
 
-fn authenticate_worker(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> ApiResult<AuthenticatedWorker> {
+fn authenticate_worker(state: &AppState, headers: &HeaderMap) -> ApiResult<AuthenticatedWorker> {
     let auth = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -125,35 +117,187 @@ fn authenticate_worker(
     })
 }
 
-async fn list_workers(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
+const WORKER_PROTOCOL_VERSION: i64 = 1;
+const WORKER_ONLINE_WINDOW_SECS: i64 = 120;
+
+fn is_worker_online(protocol_version: i64, last_seen_at: Option<&str>) -> bool {
+    if protocol_version != WORKER_PROTOCOL_VERSION {
+        return false;
+    }
+    let Some(raw) = last_seen_at else {
+        return false;
+    };
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return false;
+    };
+    (chrono::Utc::now() - dt.with_timezone(&chrono::Utc)).num_seconds() <= WORKER_ONLINE_WINDOW_SECS
+}
+
+async fn list_workers(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<(axum::http::HeaderMap, Json<Value>)> {
     user.require_owner()?;
-    let items = state.db.read(|conn| {
+    let now_iso_str = now_iso();
+    let cutoff =
+        (chrono::Utc::now() - chrono::Duration::seconds(WORKER_ONLINE_WINDOW_SECS)).to_rfc3339();
+    let payload = state.db.read(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, owner_user_id, name, token_prefix, capabilities_json,
-                    protocol_version, created_at, last_seen_at, revoked_at
+            "SELECT id, name, token_prefix, protocol_version, capabilities_json,
+                    created_at, last_seen_at
              FROM transcription_workers
+             WHERE revoked_at IS NULL
              ORDER BY created_at DESC",
         )?;
-        let rows = stmt
+        type RawWorkerRow = (
+            String,
+            String,
+            String,
+            i64,
+            Value,
+            String,
+            Option<String>,
+        );
+        let raw_workers: Vec<RawWorkerRow> = stmt
             .query_map([], |r| {
                 let caps_raw: String = r.get(4)?;
-                let caps: Value = serde_json::from_str(&caps_raw).unwrap_or_else(|_| json!({}));
-                Ok(json!({
-                    "id": r.get::<_, String>(0)?,
-                    "owner_user_id": r.get::<_, String>(1)?,
-                    "name": r.get::<_, String>(2)?,
-                    "token_prefix": r.get::<_, String>(3)?,
-                    "capabilities": caps,
-                    "protocol_version": r.get::<_, i64>(5)?,
-                    "created_at": r.get::<_, String>(6)?,
-                    "last_seen_at": r.get::<_, Option<String>>(7)?,
-                    "revoked_at": r.get::<_, Option<String>>(8)?,
-                }))
+                let caps: Value =
+                    serde_json::from_str(&caps_raw).unwrap_or_else(|_| json!({}));
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    caps,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+
+        let libraries: Vec<Value> = conn
+            .prepare("SELECT id, name FROM libraries WHERE enabled = 1 ORDER BY name")?
+            .query_map([], |r| {
+                Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)? }))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let grants: Vec<(String, String)> = conn
+            .prepare("SELECT worker_id, library_id FROM worker_libraries")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let book_libraries: Vec<Value> = conn
+            .prepare("SELECT id, name FROM book_libraries WHERE storage_backend != 'gdrive' ORDER BY name")?
+            .query_map([], |r| {
+                Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)? }))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let book_grants: Vec<(String, String)> = conn
+            .prepare("SELECT worker_id, library_id FROM worker_book_libraries")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut samples: std::collections::HashMap<String, (String, String)> =
+            std::collections::HashMap::new();
+        if let Ok(mut s_stmt) = conn.prepare("SELECT worker_id, received_at, sample FROM worker_samples") {
+            let s_rows = s_stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in s_rows.flatten() {
+                samples.insert(row.0, (row.1, row.2));
+            }
+        }
+
+        let mut queue = serde_json::json!({
+            "transcribe": 0,
+            "audiobook": 0,
+            "voiceprint_only": 0,
+            "lyrics_align": 0,
+            "paused": 0,
+            "retry": 0,
+            "expired": 0,
+            "prefetched": 0,
+        });
+        if let Ok(mut q_stmt) = conn.prepare(
+            "SELECT CASE WHEN COALESCE(b.paused, 0) != 0 THEN 'paused'
+                         WHEN j.retry_at IS NOT NULL AND j.retry_at > ?1 THEN 'retry'
+                         WHEN j.book_id IS NOT NULL THEN 'audiobook'
+                         ELSE j.job_type END AS bucket,
+                    COUNT(*)
+             FROM compute_jobs j
+             LEFT JOIN compute_batches b ON b.id = j.batch_id
+             WHERE j.status = 'queued'
+             GROUP BY bucket",
+        ) {
+            if let Ok(q_rows) = q_stmt.query_map(params![now_iso_str], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            }) {
+                for (bucket, n) in q_rows.flatten() {
+                    queue[&bucket] = json!(n);
+                }
+            }
+        }
+
+        let workers: Vec<Value> = raw_workers
+            .into_iter()
+            .map(|(id, name, token_prefix, protocol_version, caps, created_at, last_seen_at)| {
+                let online = is_worker_online(protocol_version, last_seen_at.as_deref());
+                let lib_ids: Vec<String> = grants
+                    .iter()
+                    .filter(|(w, _)| w == &id)
+                    .map(|(_, l)| l.clone())
+                    .collect();
+                let book_lib_ids: Vec<String> = book_grants
+                    .iter()
+                    .filter(|(w, _)| w == &id)
+                    .map(|(_, l)| l.clone())
+                    .collect();
+                let (sampled_at, telemetry) = match samples.get(&id) {
+                    Some((ts, raw)) => {
+                        let parsed = if online && ts.as_str() >= cutoff.as_str() {
+                            serde_json::from_str::<Value>(raw).ok()
+                        } else {
+                            None
+                        };
+                        (Some(ts.clone()), parsed)
+                    }
+                    None => (None, None),
+                };
+                json!({
+                    "id": id,
+                    "name": name,
+                    "token_prefix": token_prefix,
+                    "protocol_version": protocol_version,
+                    "capabilities": caps,
+                    "online": online,
+                    "created_at": created_at,
+                    "last_seen_at": last_seen_at,
+                    "library_ids": lib_ids,
+                    "book_library_ids": book_lib_ids,
+                    "sampled_at": sampled_at,
+                    "telemetry": telemetry,
+                    "jobs": [],
+                    "recent": { "count": 0, "speed": Value::Null },
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "workers": workers,
+            "libraries": libraries,
+            "book_libraries": book_libraries,
+            "queue": queue,
+        }))
     })?;
-    Ok(Json(json!({ "workers": items, "items": items })))
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok((headers, Json(payload)))
 }
 
 #[derive(Deserialize)]
@@ -166,7 +310,7 @@ async fn create_worker(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<CreateWorkerBody>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::HeaderMap, Json<Value>)> {
     user.require_owner()?;
     let name = body.name.trim().to_string();
     if name.is_empty() {
@@ -176,7 +320,8 @@ async fn create_worker(
     let raw_token = format!("wsw_{}", new_id().replace('-', ""));
     let token_prefix = raw_token[..12].to_string();
     let token_hash = sha256_hex(raw_token.as_bytes());
-    let caps_json = serde_json::to_string(&body.capabilities.unwrap_or_else(|| json!({})))?;
+    let caps = body.capabilities.unwrap_or_else(|| json!({}));
+    let caps_json = serde_json::to_string(&caps)?;
     let now = now_iso();
     state.db.write(|conn| {
         conn.execute(
@@ -187,14 +332,25 @@ async fn create_worker(
         )?;
         Ok(())
     })?;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
     Ok((
-        StatusCode::CREATED,
+        headers,
         Json(json!({
-            "id": id,
-            "name": name,
+            "worker": {
+                "id": id,
+                "name": name,
+                "token_prefix": token_prefix,
+                "protocol_version": WORKER_PROTOCOL_VERSION,
+                "capabilities": caps,
+                "online": false,
+                "created_at": now,
+                "last_seen_at": Value::Null,
+            },
             "token": raw_token,
-            "token_prefix": token_prefix,
-            "created_at": now,
         })),
     ))
 }
@@ -203,7 +359,7 @@ async fn revoke_worker(
     State(state): State<AppState>,
     user: AuthUser,
     AxumPath(worker_id): AxumPath<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(axum::http::HeaderMap, Json<Value>)> {
     user.require_owner()?;
     let now = now_iso();
     state.db.write(|conn| {
@@ -214,9 +370,21 @@ async fn revoke_worker(
         if n == 0 {
             return Err(ApiError::not_found("worker_not_found"));
         }
+        let _ = conn.execute(
+            "DELETE FROM worker_samples WHERE worker_id = ?1",
+            params![worker_id],
+        );
         Ok(())
     })?;
-    Ok(Json(json!({ "id": worker_id, "revoked": true, "revoked_at": now })))
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok((
+        headers,
+        Json(json!({ "status": "revoked", "id": worker_id })),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -242,7 +410,10 @@ async fn set_worker_libraries(
         if exists.is_none() {
             return Err(ApiError::not_found("worker_not_found"));
         }
-        conn.execute("DELETE FROM worker_libraries WHERE worker_id = ?1", params![worker_id])?;
+        conn.execute(
+            "DELETE FROM worker_libraries WHERE worker_id = ?1",
+            params![worker_id],
+        )?;
         for lid in &body.library_ids {
             conn.execute(
                 "INSERT OR IGNORE INTO worker_libraries (worker_id, library_id) VALUES (?1, ?2)",
@@ -251,7 +422,9 @@ async fn set_worker_libraries(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "worker_id": worker_id, "library_ids": body.library_ids })))
+    Ok(Json(
+        json!({ "worker_id": worker_id, "library_ids": body.library_ids }),
+    ))
 }
 
 async fn set_worker_book_libraries(
@@ -281,7 +454,9 @@ async fn set_worker_book_libraries(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "worker_id": worker_id, "library_ids": body.library_ids })))
+    Ok(Json(
+        json!({ "worker_id": worker_id, "library_ids": body.library_ids }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -319,7 +494,9 @@ async fn request_transcription(
     let now = now_iso();
     let hotwords_json = serde_json::to_string(&req.hotwords.unwrap_or_default())?;
     let extract_vp = req.extract_voiceprints.unwrap_or(true);
-    let fetch_mode = req.audio_fetch_mode.unwrap_or_else(|| "source_first".to_string());
+    let fetch_mode = req
+        .audio_fetch_mode
+        .unwrap_or_else(|| "source_first".to_string());
 
     state.db.write(|conn| {
         require_episode(conn, &user, &episode_id)?;
@@ -386,7 +563,9 @@ async fn cancel_transcription(
         )?;
         Ok(n)
     })?;
-    Ok(Json(json!({ "episode_id": episode_id, "cancelled": cancelled })))
+    Ok(Json(
+        json!({ "episode_id": episode_id, "cancelled": cancelled }),
+    ))
 }
 
 async fn get_transcript(
@@ -405,12 +584,15 @@ async fn get_transcript(
                  FROM podcast_episode_transcripts WHERE episode_id = ?1",
                 params![episode_id],
                 |r| {
-                    let raw_segs: Value = serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_else(|_| json!([]));
+                    let raw_segs: Value =
+                        serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_else(|_| json!([]));
                     let pol_segs: Option<Value> = r
                         .get::<_, Option<String>>(9)?
                         .and_then(|s| serde_json::from_str(&s).ok());
-                    let speaker_map: Value = serde_json::from_str(&r.get::<_, String>(10)?).unwrap_or_else(|_| json!({}));
-                    let metrics: Value = serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_else(|_| json!({}));
+                    let speaker_map: Value = serde_json::from_str(&r.get::<_, String>(10)?)
+                        .unwrap_or_else(|_| json!({}));
+                    let metrics: Value = serde_json::from_str(&r.get::<_, String>(11)?)
+                        .unwrap_or_else(|_| json!({}));
                     Ok(json!({
                         "episode_id": episode_id,
                         "job_id": r.get::<_, Option<String>>(0)?,
@@ -458,7 +640,11 @@ async fn preview_transcription_batch(
     body: Option<Json<BatchPreviewBody>>,
 ) -> ApiResult<Json<Value>> {
     user.require_editor()?;
-    let limit = body.as_ref().and_then(|b| b.limit).unwrap_or(50).clamp(1, 500) as i64;
+    let limit = body
+        .as_ref()
+        .and_then(|b| b.limit)
+        .unwrap_or(50)
+        .clamp(1, 500) as i64;
     let items = state.db.read(|conn| {
         require_podcast(conn, &user, &podcast_id)?;
         let mut stmt = conn.prepare(
@@ -504,7 +690,11 @@ async fn create_transcription_batch(
     user.require_editor()?;
     let batch_id = new_id();
     let now = now_iso();
-    let limit = body.as_ref().and_then(|b| b.limit).unwrap_or(50).clamp(1, 500) as i64;
+    let limit = body
+        .as_ref()
+        .and_then(|b| b.limit)
+        .unwrap_or(50)
+        .clamp(1, 500) as i64;
     let requested = body.as_ref().and_then(|b| b.episode_ids.clone());
     let target_worker = body.as_ref().and_then(|b| b.target_worker.clone());
 
@@ -589,7 +779,18 @@ async fn claim_job(
                 params![worker.id, now, sample_json],
             )?;
         }
-        let row: Option<(String, Option<String>, Option<String>, Option<i64>, String, i64, String, Option<String>, Option<String>)> = conn
+        type ClaimJobRow = (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            String,
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<ClaimJobRow> = conn
             .query_row(
                 "SELECT j.id, j.episode_id, j.book_id, j.chapter_index, j.job_type,
                         j.extract_voiceprints, j.hotwords_json, j.prompt, j.language
