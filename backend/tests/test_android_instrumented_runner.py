@@ -291,3 +291,132 @@ def test_dismiss_system_error_dialogs_falls_back_to_tapping_wait(monkeypatch) ->
     assert ("shell", "uiautomator", "dump", "/sdcard/wildstring-anr.xml") in commands
     assert ("shell", "cat", "/sdcard/wildstring-anr.xml") in commands
     assert ("shell", "input", "tap", "200", "240") in commands
+
+
+def test_read_animation_scales_and_disable_animations(monkeypatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    values = {
+        "window_animation_scale": "null\n",
+        "transition_animation_scale": "",
+        "animator_duration_scale": "0.5\n",
+    }
+
+    def fake_adb(*args: str, **kwargs) -> str:
+        calls.append(args)
+        if args[:4] == ("shell", "settings", "get", "global"):
+            return values[args[4]]
+        return ""
+
+    monkeypatch.setattr(run_android_instrumented, "adb", fake_adb)
+
+    assert run_android_instrumented.read_animation_scales() == {
+        "window_animation_scale": "1.0",
+        "transition_animation_scale": "1.0",
+        "animator_duration_scale": "0.5",
+    }
+
+    calls.clear()
+    run_android_instrumented.disable_animations()
+    assert calls == [
+        ("shell", "settings", "put", "global", key, "0.0")
+        for key in run_android_instrumented.ANIMATION_SCALE_KEYS
+    ]
+
+
+@pytest.mark.parametrize("disable", [True, False])
+def test_prepare_device_respects_disable_animations_flag(monkeypatch, disable: bool) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_adb(*args: str, **kwargs) -> str:
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(run_android_instrumented, "adb", fake_adb)
+    monkeypatch.setattr(run_android_instrumented, "suppress_system_dialogs", lambda: None)
+    monkeypatch.setattr(
+        run_android_instrumented, "dismiss_system_error_dialogs", lambda _protected: []
+    )
+    options = argparse.Namespace(
+        no_install=True,
+        app_package="com.wildstring.app.dev",
+        test_package="com.wildstring.app.dev.test",
+        disable_animations=disable,
+    )
+
+    run_android_instrumented.prepare_device(options)
+
+    scale_writes = [args for args in calls if args[:4] == ("shell", "settings", "put", "global")]
+    if disable:
+        assert scale_writes == [
+            ("shell", "settings", "put", "global", key, "0.0")
+            for key in run_android_instrumented.ANIMATION_SCALE_KEYS
+        ]
+    else:
+        assert scale_writes == []
+
+
+@pytest.mark.parametrize("device_trouble", [False, True])
+def test_main_restores_animation_scales_on_failure_unless_device_lost(
+    monkeypatch, tmp_path: Path, device_trouble: bool
+) -> None:
+    events: list[tuple[str, object]] = []
+    saved = {
+        "window_animation_scale": "1.0",
+        "transition_animation_scale": "0.5",
+        "animator_duration_scale": "1.0",
+    }
+
+    monkeypatch.setattr(run_android_instrumented, "DEVICE_TROUBLE", [])
+    monkeypatch.setattr(
+        run_android_instrumented,
+        "adb",
+        lambda *args, **kwargs: events.append(("adb", args)) or "",
+    )
+    monkeypatch.setattr(
+        run_android_instrumented,
+        "read_animation_scales",
+        lambda: events.append(("read", None)) or saved,
+    )
+    monkeypatch.setattr(
+        run_android_instrumented,
+        "apply_animation_scales",
+        lambda scales: events.append(("apply", dict(scales))),
+    )
+    monkeypatch.setattr(
+        run_android_instrumented,
+        "prepare_device",
+        lambda _opts: events.append(("prepare", None)),
+    )
+    monkeypatch.setattr(
+        run_android_instrumented,
+        "discover",
+        lambda _runner, _extras: {"com.wildstring.app.SampleTest": ["case"]},
+    )
+
+    def fake_execute(_opts, _classes, _runs) -> None:
+        if device_trouble:
+            run_android_instrumented.DEVICE_TROUBLE.append("device offline")
+
+    monkeypatch.setattr(run_android_instrumented, "execute", fake_execute)
+    monkeypatch.setattr(run_android_instrumented, "summarize", lambda _runs, _opts: False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_android_instrumented.py",
+            "--disable-animations",
+            "--no-install",
+            "--output",
+            str(tmp_path),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        run_android_instrumented.main()
+
+    assert exc.value.code == 1
+    assert events.index(("read", None)) < events.index(("prepare", None))
+    if device_trouble:
+        assert ("apply", saved) not in events
+    else:
+        assert events[-1] == ("apply", saved)

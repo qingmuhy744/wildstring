@@ -42,6 +42,7 @@ ANDROID_TEST_CLASSES ?=
 ANDROID_TEST_REPEAT ?= 1
 ANDROID_TEST_RETRIES ?= 1
 ANDROID_TEST_BACKEND ?=
+ANDROID_TEST_DISABLE_ANIMATIONS ?= 0
 DEV_WEB_HOST ?= 127.0.0.1
 DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJECT)" -f deploy/compose.yaml
 
@@ -136,16 +137,18 @@ android-connected-test: ## Run native UI/playback tests on a connected emulator/
 
 android-instrumented-test: ## Run native UI tests one class per process with class-level retries (device required)
 	$(ANDROID) :app:assembleDebug :app:assembleDebugAndroidTest
-	$(PYTHON) scripts/run_android_instrumented.py --classes "$(ANDROID_TEST_CLASSES)" --repeat $(ANDROID_TEST_REPEAT) --retries $(ANDROID_TEST_RETRIES) $(if $(ANDROID_TEST_BACKEND),--arg realBackend=$(ANDROID_TEST_BACKEND))
+	$(if $(ANDROID_SDK_DIR),PATH="$(ANDROID_SDK_DIR)/platform-tools:$$PATH",) $(PYTHON) scripts/run_android_instrumented.py --classes "$(ANDROID_TEST_CLASSES)" --repeat $(ANDROID_TEST_REPEAT) --retries $(ANDROID_TEST_RETRIES) $(if $(ANDROID_TEST_BACKEND),--arg realBackend=$(ANDROID_TEST_BACKEND)) $(if $(filter 1 true,$(ANDROID_TEST_DISABLE_ANIMATIONS)),--disable-animations)
 
 ANDROID_EMU_AVD ?= wildstring-phone
 ANDROID_EMU_PORT ?= 5566
 ANDROID_EMU_WINDOW ?= 0
 ANDROID_EMU_GPU ?= auto
+ANDROID_EMU_CI_GPU ?= swangle
 ANDROID_EMU_CORES ?= 4
 ANDROID_EMU_TIMEOUT ?= 180
+ANDROID_EMU_KEEP ?= 0
 
-.PHONY: android-emu android-emu-pad android-emu-stop
+.PHONY: android-emu android-emu-pad android-emu-ci android-emu-stop
 android-emu: ## Start/reuse Phone emulator (headless, auto GPU, 4 cores) and install debug APK
 	@$(PYTHON) scripts/android_emu.py \
 		--sdk-dir "$(ANDROID_SDK_DIR)" \
@@ -162,6 +165,55 @@ android-emu: ## Start/reuse Phone emulator (headless, auto GPU, 4 cores) and ins
 
 android-emu-pad: ## Start/reuse Pad emulator (2560x1600) and install debug APK
 	$(MAKE) android-emu ANDROID_EMU_AVD=wildstring-pad ANDROID_EMU_PORT=5568
+
+android-emu-ci: ## Run Android UI tests locally with CI parity (Phone AVD, swangle, no animations, synthetic API)
+	$(ANDROID) :app:assembleDebug :app:assembleDebugAndroidTest
+	@set -euo pipefail; \
+	sdk_dir="$(ANDROID_SDK_DIR)"; \
+	adb_bin="$$sdk_dir/platform-tools/adb"; \
+	test -x "$$adb_bin" || adb_bin="$$(command -v adb || true)"; \
+	test -n "$$adb_bin" || { echo "adb not found; install Android SDK platform-tools or set ANDROID_HOME" >&2; exit 1; }; \
+	export PATH="$$(dirname "$$adb_bin"):$$PATH"; \
+	serial="emulator-$(ANDROID_EMU_PORT)"; \
+	started_emu=0; \
+	started_api=0; \
+	cleanup() { \
+		if [ "$$started_api" = "1" ]; then bash scripts/ci_synthetic_api.sh stop || true; fi; \
+		if [ "$$started_emu" = "1" ] && [ "$(ANDROID_EMU_KEEP)" != "1" ]; then \
+			"$$adb_bin" -s "$$serial" emu kill >/dev/null 2>&1 || true; \
+			for _ in 1 2 3 4 5; do \
+				"$$adb_bin" devices | awk 'NR > 1 { print $$1 }' | grep -qx "$$serial" || break; \
+				sleep 1; \
+			done; \
+		fi; \
+	}; \
+	trap cleanup EXIT; \
+	if ! "$$adb_bin" devices | awk 'NR > 1 && $$2 == "device" { print $$1 }' | grep -qx "$$serial"; then \
+		started_emu=1; \
+	fi; \
+	$(PYTHON) scripts/android_emu.py \
+		--sdk-dir "$$sdk_dir" \
+		--avd "$(ANDROID_EMU_AVD)" \
+		--port "$(ANDROID_EMU_PORT)" \
+		--gpu "$(ANDROID_EMU_CI_GPU)" \
+		--window "$(ANDROID_EMU_WINDOW)" \
+		--cores "$(ANDROID_EMU_CORES)" \
+		--timeout "$(ANDROID_EMU_TIMEOUT)"; \
+	backend_url="$(ANDROID_TEST_BACKEND)"; \
+	before_retry="$${ANDROID_TEST_BEFORE_RETRY:-}"; \
+	if [ -z "$$backend_url" ]; then \
+		started_api=1; \
+		bash scripts/ci_synthetic_api.sh start artifacts/android-synthetic-api.log; \
+		backend_url="http://10.0.2.2:19882/"; \
+		before_retry="bash scripts/ci_synthetic_api.sh restart artifacts/android-synthetic-api-retry.log"; \
+	fi; \
+	ANDROID_SERIAL="$$serial" ANDROID_TEST_BEFORE_RETRY="$$before_retry" \
+		$(PYTHON) scripts/run_android_instrumented.py \
+		--disable-animations \
+		--arg "realBackend=$$backend_url" \
+		--classes "$(ANDROID_TEST_CLASSES)" \
+		--repeat "$(ANDROID_TEST_REPEAT)" \
+		--retries "$(ANDROID_TEST_RETRIES)"
 
 android-emu-stop: ## Stop running local Android emulators
 	@adb_bin="$(ANDROID_SDK_DIR)/platform-tools/adb"; \

@@ -110,10 +110,16 @@ make local-env-reset YES=1         # 仅清空隔离实例的 data_dir 并按配
 ```sh
 make android-emu          # 启动/复用手机模拟器、构建安装并拉起 Dev 应用
 make android-emu-pad      # 启动/复用平板模拟器、构建安装并拉起 Dev 应用
+make android-emu-ci       # 按 CI 同款配置运行仪器化测试（Phone 竖屏、关动画、隔离合成 API）
 make android-emu-stop     # 停止本机运行中的所有 Android 模拟器
 ```
 
 常用参数与环境说明：
+
+- **发版前本地 CI 同款回归（`make android-emu-ci`）**：默认启动/复用 `wildstring-phone`（竖屏 `1080×1920`）、使用 `ANDROID_EMU_CI_GPU=swangle`（与 CI 一致的软渲染，避免无头 `host` EGL 崩溃），通过 `scripts/run_android_instrumented.py --disable-animations` 将 `window/transition/animator_duration_scale` 置为 `0.0`（结束时自动恢复原值），同时拉起 `19882` 隔离合成 API（并在重试前重启以重置数据）。测试结束后默认自动停止本次新拉起的合成 API 与模拟器（传入 `ANDROID_EMU_KEEP=1` 可保留模拟器）。常用定向用法：
+  - 定向类与无重试重复跑：`make android-emu-ci ANDROID_TEST_CLASSES="SourceGainWorkspaceTest,PdfToolboxMotionTest" ANDROID_TEST_REPEAT=3 ANDROID_TEST_RETRIES=0`
+  - 可选切换硬件渲染：`ANDROID_EMU_CI_GPU=auto make android-emu-ci`
+  - 手动复用已连设备并关动画：`make android-instrumented-test ANDROID_TEST_DISABLE_ANIMATIONS=1 ANDROID_TEST_CLASSES=...`
 
 - **渲染模式（`ANDROID_EMU_GPU`，默认 `auto`）**：支持 `auto` / `host` / `swangle`。
   - **Ubuntu（`auto`）**：当本机可访问 NVIDIA 设备及 Vulkan/EGL 清单，且存在本地 `DISPLAY`（或唯一同 UID 的 `Xorg` 会话）并通过 X11 握手探测时，自动使用 `-gpu host` 锁定 NVIDIA 独显，并在失败时单次回退至 `swangle`；不满足条件时直接使用 `swangle`。纯 SSH 若未命中自动拾取（如多会话），可显式传入 `DISPLAY=:1 XAUTHORITY=/run/user/$(id -u)/gdm/Xauthority make android-emu`。
