@@ -54,7 +54,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 
 ## Release highlights
 
-- **Stable [v0.9.1](docs/releases/v0.9.1.md)** · Self-hosted bookshelf (EPUB/TXT/PDF reading, audiobook transcription and transcript alignment, Android tablet Jetpack Ink handwriting & recognition with unified search, per-book and orientation PDF zoom memory), scoped book AI history & ephemeral ask channel, server-hosted custom ebook fonts, and redesigned tablet navigation & queue drawer. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
+- **Stable [v0.9.2](docs/releases/v0.9.2.md)** · Fixes the `v0.9.1` Android release (R8) crash in PDF Search, Notes, and handwriting recognition settings; enables `.so` compression with universal (~21.5 MiB) plus `arm64-v8a` / `armeabi-v7a` / `x86_64` / `x86` split APKs (`arm64-v8a` ~10.9 MiB); adds ABI-aware in-app updates with universal fallback; carries forward all [v0.9.1](docs/releases/v0.9.1.md) bookshelf, Jetpack Ink, scoped book AI, and custom font features. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

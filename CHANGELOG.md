@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [0.9.2]
+
+- 修复 Android 正式包（R8 Full Mode）下在 PDF 打开搜索、批注、选区转文字或手写识别语言包设置时闪退的问题（保留 ML Kit `ComponentRegistrar` 无参构造函数并防御 `RemoteModelManager` 初始化异常），同时保留 `StoredPageNote` 与 `PdfBrush` 的 Gson 持久化字段防止跨版本混淆错乱。
+- Android 安装包开启 `.so` 原生库压缩（`useLegacyPackaging = true`），Release 同步提供通用包（`wildstring-0.9.2-release.apk`，约 21.5 MiB）与 `arm64-v8a`／`armeabi-v7a`／`x86_64`／`x86` 四架构分包（`arm64-v8a` 约 10.9 MiB，较 `0.9.1` 的 40.5 MiB 显著瘦身）。
+- Android 应用内更新器支持按设备 ABI 自动优先下载对应分包并在缺失时回退通用包；旧版客户端继续通过通用包无缝升级。
+- 升级 Release 正式包冒烟校验以自动拦截 `ComponentDiscovery`／`NoSuchMethodException` 异常，并新增 `make android-emu-ci` 本地 CI 同款模拟器测试入口。
+- **升级提示**：SQLite schema 保持 88、Android Room 保持 v3，配套 [Worker v0.1.3](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.3)（无需数据库迁移或升级 Worker）。详见 [0.9.2 发布说明](docs/releases/v0.9.2.md)。
+
 ## [0.9.1]
 
 - 将 `0.9.1-rc.1`–`rc.3` 预发布能力正式稳定为 `0.9.1`（自托管书架、有声书与播客转写、人物与前情回顾、PDF 阅读与手写、平板宽屏适配）。
