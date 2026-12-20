@@ -15,7 +15,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::timing;
 
 pub const SCHEMA_VERSION: i64 = 87;
-const SCHEMA_SQL: &str = include_str!("schema_v87.sql");
+pub(crate) const SCHEMA_SQL: &str = include_str!("schema_v87.sql");
 
 #[derive(Debug, Clone)]
 pub struct SqlScope {
@@ -37,58 +37,123 @@ impl Default for SqlScope {
 
 thread_local! {
     static CURRENT_SCOPE: RefCell<SqlScope> = RefCell::new(SqlScope::default());
+    static CURRENT_SCOPE_EXPLICIT: RefCell<bool> = const { RefCell::new(false) };
+    static CURRENT_HOME_LIBRARY: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-pub fn with_sql_scope<R>(scope: &SqlScope, f: impl FnOnce() -> R) -> R {
+fn with_sql_scope_and_home<R>(scope: &SqlScope, home: Option<String>, f: impl FnOnce() -> R) -> R {
     CURRENT_SCOPE.with(|cell| {
-        let prev = cell.replace(scope.clone());
-        let out = f();
-        cell.replace(prev);
-        out
+        CURRENT_SCOPE_EXPLICIT.with(|explicit| {
+            CURRENT_HOME_LIBRARY.with(|home_cell| {
+                let prev = cell.replace(scope.clone());
+                let prev_exp = explicit.replace(true);
+                let prev_home = home_cell.replace(home);
+                let out = f();
+                home_cell.replace(prev_home);
+                explicit.replace(prev_exp);
+                cell.replace(prev);
+                out
+            })
+        })
     })
 }
 
-fn register_udfs(conn: &Connection) -> rusqlite::Result<()> {
-    conn.create_scalar_function(
-        "active_user",
-        0,
-        FunctionFlags::SQLITE_UTF8,
-        |_ctx| {
-            Ok(CURRENT_SCOPE.with(|cell| cell.borrow().user_id.clone()))
-        },
-    )?;
-    conn.create_scalar_function(
-        "active_library",
-        0,
-        FunctionFlags::SQLITE_UTF8,
-        |_ctx| {
-            Ok(CURRENT_SCOPE.with(|cell| cell.borrow().library_id.clone()))
-        },
-    )?;
-    conn.create_scalar_function(
-        "library_visible",
-        1,
-        FunctionFlags::SQLITE_UTF8,
-        |ctx| {
-            let lib_id: Option<String> = ctx.get(0)?;
-            let Some(lib_id) = lib_id else {
-                return Ok(0i64);
-            };
-            Ok(CURRENT_SCOPE.with(|cell| {
-                let scope = cell.borrow();
-                match &scope.allowed_libraries {
-                    None => 1i64,
-                    Some(set) => {
-                        if set.contains(&lib_id) {
-                            1i64
-                        } else {
-                            0i64
-                        }
+pub fn with_sql_scope<R>(scope: &SqlScope, f: impl FnOnce() -> R) -> R {
+    with_sql_scope_and_home(scope, None, f)
+}
+
+fn resolve_home_library(conn: &Connection, scope: &SqlScope) -> Option<String> {
+    if scope.library_id.is_some() {
+        return None;
+    }
+    match &scope.allowed_libraries {
+        None => conn
+            .query_row(
+                "SELECT id FROM libraries WHERE enabled=1 ORDER BY rowid LIMIT 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok(),
+        Some(set) if set.is_empty() => None,
+        Some(set) => {
+            let mut stmt = conn
+                .prepare_cached("SELECT id FROM libraries WHERE enabled=1 ORDER BY rowid")
+                .ok()?;
+            let mut rows = stmt.query([]).ok()?;
+            while let Ok(Some(row)) = rows.next() {
+                if let Ok(id) = row.get::<_, String>(0) {
+                    if set.contains(&id) {
+                        return Some(id);
                     }
                 }
-            }))
-        },
-    )?;
+            }
+            None
+        }
+    }
+}
+
+fn register_udfs(conn: &Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function("active_user", 0, FunctionFlags::SQLITE_UTF8, |_ctx| {
+        Ok(CURRENT_SCOPE.with(|cell| cell.borrow().user_id.clone()))
+    })?;
+    conn.create_scalar_function("active_library", 0, FunctionFlags::SQLITE_UTF8, |_ctx| {
+        Ok(CURRENT_SCOPE.with(|cell| {
+            cell.borrow()
+                .library_id
+                .clone()
+                .or_else(|| CURRENT_HOME_LIBRARY.with(|h| h.borrow().clone()))
+        }))
+    })?;
+    conn.create_scalar_function("library_visible", 1, FunctionFlags::SQLITE_UTF8, |ctx| {
+        let lib_id: Option<String> = ctx.get(0)?;
+        let Some(lib_id) = lib_id else {
+            return Ok(0i64);
+        };
+        Ok(CURRENT_SCOPE.with(|cell| {
+            let scope = cell.borrow();
+            match &scope.allowed_libraries {
+                None => 1i64,
+                Some(set) => {
+                    if set.contains(&lib_id) {
+                        1i64
+                    } else {
+                        0i64
+                    }
+                }
+            }
+        }))
+    })?;
+    conn.create_scalar_function("library_selected", 2, FunctionFlags::SQLITE_UTF8, |ctx| {
+        let lib_id: Option<String> = ctx.get(0)?;
+        let fallback: Option<String> = ctx.get(1)?;
+        let Some(lib_id) = lib_id else {
+            return Ok(0i64);
+        };
+        Ok(CURRENT_SCOPE.with(|cell| {
+            let scope = cell.borrow();
+            let visible = match &scope.allowed_libraries {
+                None => true,
+                Some(set) => set.contains(&lib_id),
+            };
+            if !visible {
+                return 0i64;
+            }
+            if let Some(selected) = &scope.library_id {
+                if &lib_id == selected {
+                    1i64
+                } else {
+                    0i64
+                }
+            } else {
+                let explicit = CURRENT_SCOPE_EXPLICIT.with(|e| *e.borrow());
+                if explicit || fallback.as_deref() == Some(lib_id.as_str()) {
+                    1i64
+                } else {
+                    0i64
+                }
+            }
+        }))
+    })?;
     Ok(())
 }
 
@@ -149,18 +214,11 @@ impl Db {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let writer_conn = Connection::open(&path)?;
+        let mut writer_conn = Connection::open(&path)?;
         apply_pragmas(&writer_conn, false)?;
         register_udfs(&writer_conn)?;
 
-        let current_ver: i64 =
-            writer_conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if current_ver == 0 {
-            writer_conn.execute_batch(SCHEMA_SQL)?;
-        } else if current_ver < SCHEMA_VERSION {
-            // Re-apply idempotent IF NOT EXISTS schema definitions when upgrading older DBs
-            writer_conn.execute_batch(SCHEMA_SQL)?;
-        }
+        crate::migrate::migrate_to_target(&mut writer_conn, &path, SCHEMA_SQL, SCHEMA_VERSION)?;
 
         let manager = SqliteConnectionManager::file(&path).with_flags(
             OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -209,7 +267,8 @@ impl Db {
     ) -> ApiResult<R> {
         let start = Instant::now();
         let conn = self.read_conn()?;
-        let out = with_sql_scope(scope, || f(&conn));
+        let home = resolve_home_library(&conn, scope);
+        let out = with_sql_scope_and_home(scope, home, || f(&conn));
         timing::record_db_elapsed(start.elapsed());
         out
     }
@@ -231,7 +290,8 @@ impl Db {
     ) -> ApiResult<R> {
         let start = Instant::now();
         let mut conn = self.writer.lock();
-        let out = with_sql_scope(scope, || f(&mut conn));
+        let home = resolve_home_library(&conn, scope);
+        let out = with_sql_scope_and_home(scope, home, || f(&mut conn));
         timing::record_db_elapsed(start.elapsed());
         out
     }

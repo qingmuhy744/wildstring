@@ -164,7 +164,11 @@ pub fn hash_password(password: &str, salt_hex: Option<&str>) -> ApiResult<String
     let mut output = [0u8; 64];
     scrypt(password.as_bytes(), &salt_bytes, &params, &mut output)
         .map_err(|e| ApiError::internal(format!("scrypt_failed: {e}")))?;
-    Ok(format!("{}:{}", hex::encode(&salt_bytes), hex::encode(output)))
+    Ok(format!(
+        "{}:{}",
+        hex::encode(&salt_bytes),
+        hex::encode(output)
+    ))
 }
 
 pub fn verify_password(stored_hash: Option<&str>, password: &str) -> bool {
@@ -227,8 +231,14 @@ pub fn bootstrap_admin(db: &Db, password: &str) -> anyhow::Result<()> {
 
 pub fn extract_session_token(headers: &HeaderMap) -> Option<(String, bool)> {
     // Check Bearer token first (API/MCP credential)
-    if let Some(auth_val) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(tok) = auth_val.strip_prefix("Bearer ").or_else(|| auth_val.strip_prefix("bearer ")) {
+    if let Some(auth_val) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(tok) = auth_val
+            .strip_prefix("Bearer ")
+            .or_else(|| auth_val.strip_prefix("bearer "))
+        {
             let t = tok.trim();
             if !t.is_empty() {
                 return Some((t.to_string(), true));
@@ -257,7 +267,8 @@ pub fn load_allowed_libraries(db: &Db, user_id: &str, role: Role) -> HashSet<Str
     if role.is_owner() {
         return db
             .read(|conn| {
-                let mut stmt = conn.prepare_cached("SELECT id FROM libraries WHERE enabled=1")?;
+                let mut stmt =
+                    conn.prepare_cached("SELECT id FROM libraries WHERE enabled=1 ORDER BY rowid")?;
                 let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
                 Ok(rows.filter_map(Result::ok).collect())
             })
@@ -265,13 +276,37 @@ pub fn load_allowed_libraries(db: &Db, user_id: &str, role: Role) -> HashSet<Str
     }
     db.read(|conn| {
         let mut stmt = conn.prepare_cached(
-            "SELECT id FROM libraries WHERE enabled=1 AND (default_access=1 OR id IN (SELECT library_id FROM user_library_access WHERE user_id=?1))",
+            "SELECT l.id FROM libraries l JOIN user_library_access a ON a.library_id=l.id \
+             WHERE a.user_id=?1 AND l.enabled=1 ORDER BY l.rowid",
         )?;
         let rows = stmt.query_map(params![user_id], |r| r.get::<_, String>(0))?;
         Ok(rows.filter_map(Result::ok).collect())
     })
     .unwrap_or_default()
 }
+
+type SessionRow = (String, String, String, i64, String, String, i64, String);
+type CredRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    i64,
+    String,
+    String,
+);
+type LoginUserRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    i64,
+    String,
+    String,
+    String,
+);
 
 pub fn authenticate_request(
     state: &AppState,
@@ -309,7 +344,7 @@ pub fn authenticate_request(
     let user_opt = if is_bearer {
         // Check agent_credentials first, then sessions
         state.db.read(|conn| {
-            let cred: Option<(String, String, String, i64, String, String, i64, String, String)> = conn
+            let cred: Option<CredRow> = conn
                 .query_row(
                     "SELECT u.id, u.username, u.profile, u.version, u.display_name, u.email, u.enabled, u.language, c.scopes
                      FROM agent_credentials c JOIN users u ON u.id=c.user_id
@@ -323,7 +358,7 @@ pub fn authenticate_request(
                 let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
                 return Ok(Some((id, username, profile, role, version, display_name, email, enabled != 0, language, Some(scopes))));
             }
-            let sess: Option<(String, String, String, i64, String, String, i64, String)> = conn
+            let sess: Option<SessionRow> = conn
                 .query_row(
                     "SELECT u.id, u.username, u.profile, u.version, u.display_name, u.email, u.enabled, u.language
                      FROM sessions s JOIN users u ON u.id=s.user_id
@@ -339,7 +374,7 @@ pub fn authenticate_request(
         })?
     } else {
         state.db.read(|conn| {
-            let sess: Option<(String, String, String, i64, String, String, i64, String)> = conn
+            let sess: Option<SessionRow> = conn
                 .query_row(
                     "SELECT u.id, u.username, u.profile, u.version, u.display_name, u.email, u.enabled, u.language
                      FROM sessions s JOIN users u ON u.id=s.user_id
@@ -355,7 +390,19 @@ pub fn authenticate_request(
         })?
     };
 
-    let Some((id, username, profile, role, version, display_name, email, enabled, language, token_scopes)) = user_opt else {
+    let Some((
+        id,
+        username,
+        profile,
+        role,
+        version,
+        display_name,
+        email,
+        enabled,
+        language,
+        token_scopes,
+    )) = user_opt
+    else {
         return Err(ApiError::unauthorized("invalid_session"));
     };
 
@@ -381,7 +428,7 @@ pub fn authenticate_request(
         requested_library_id: None,
     };
     if !is_bearer {
-        state.session_cache.insert(hash, user.clone());
+        state.cache_session(hash, user.clone());
     }
     user.requested_library_id = requested_lib;
     Ok(user)
@@ -390,7 +437,10 @@ pub fn authenticate_request(
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         authenticate_request(state, &parts.headers, parts.uri.query())
     }
 }
@@ -404,10 +454,16 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/profile", put(update_profile))
         .route("/api/v1/auth/preferences", put(update_preferences))
         .route("/api/v1/auth/{user_id}", put(admin_update_user))
-        .route("/api/v1/auth/{user_id}/password", post(admin_reset_password))
+        .route(
+            "/api/v1/auth/{user_id}/password",
+            post(admin_reset_password),
+        )
         .route("/api/v1/manage/users", get(list_users).post(create_user))
         .route("/api/v1/manage/users/{user_id}", put(admin_update_user))
-        .route("/api/v1/manage/users/{user_id}/password", post(admin_reset_password))
+        .route(
+            "/api/v1/manage/users/{user_id}/password",
+            post(admin_reset_password),
+        )
 }
 
 async fn auth_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -436,10 +492,7 @@ struct LoginBody {
     password: String,
 }
 
-async fn login(
-    State(state): State<AppState>,
-    Json(body): Json<LoginBody>,
-) -> ApiResult<Response> {
+async fn login(State(state): State<AppState>, Json(body): Json<LoginBody>) -> ApiResult<Response> {
     let username = body.username.clone();
     let password = body.password.clone();
     let row = state.db.read(|conn| {
@@ -453,7 +506,7 @@ async fn login(
         if configured.is_none() {
             return Err(ApiError::service_unavailable("owner_setup_required"));
         }
-        let user: Option<(String, String, Option<String>, String, i64, String, String, String)> = conn
+        let user: Option<LoginUserRow> = conn
             .query_row(
                 "SELECT id, username, password_hash, profile, version, display_name, email, language FROM users WHERE username=?1 COLLATE NOCASE AND enabled=1",
                 params![username],
@@ -469,7 +522,8 @@ async fn login(
         .await
         .unwrap_or(false);
 
-    let Some((id, uname, _, profile, version, display_name, email, language)) = row.filter(|_| ok) else {
+    let Some((id, uname, _, profile, version, display_name, email, language)) = row.filter(|_| ok)
+    else {
         return Err(ApiError::unauthorized("invalid_credentials"));
     };
 
@@ -497,12 +551,18 @@ async fn login(
     });
 
     let cookie_val = if state.config.cookie_secure {
-        format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age={SESSION_SECONDS}")
+        format!(
+            "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age={SESSION_SECONDS}"
+        )
     } else {
         format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_SECONDS}")
     };
 
-    let mut resp = (StatusCode::OK, Json(json!({ "authenticated": true, "user": user_json }))).into_response();
+    let mut resp = (
+        StatusCode::OK,
+        Json(json!({ "authenticated": true, "user": user_json })),
+    )
+        .into_response();
     if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
         resp.headers_mut().append(header::SET_COOKIE, hv);
     }
@@ -512,14 +572,16 @@ async fn login(
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     if let Some((tok, _)) = extract_session_token(&headers) {
         let hash = token_hash(&tok);
-        state.session_cache.invalidate(&hash);
+        state.invalidate_session(&hash);
         state.db.write(|conn| {
             conn.execute("DELETE FROM sessions WHERE token_hash=?1", params![hash])?;
             Ok(())
         })?;
     }
     let mut resp = (StatusCode::OK, Json(json!({ "authenticated": false }))).into_response();
-    if let Ok(hv) = HeaderValue::from_str(&format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")) {
+    if let Ok(hv) = HeaderValue::from_str(&format!(
+        "{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+    )) {
         resp.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(resp)
@@ -537,8 +599,12 @@ async fn change_password(
     Json(body): Json<ChangePasswordBody>,
 ) -> ApiResult<Json<Value>> {
     let current_hash: Option<String> = state.db.read(|conn| {
-        conn.query_row("SELECT password_hash FROM users WHERE id=?1", params![user.id], |r| r.get(0))
-            .map_err(ApiError::from)
+        conn.query_row(
+            "SELECT password_hash FROM users WHERE id=?1",
+            params![user.id],
+            |r| r.get(0),
+        )
+        .map_err(ApiError::from)
     })?;
     let cp = body.current_password.clone();
     let ok = tokio::task::spawn_blocking(move || verify_password(current_hash.as_deref(), &cp))
@@ -559,7 +625,7 @@ async fn change_password(
         conn.execute("DELETE FROM sessions WHERE user_id=?1", params![user.id])?;
         Ok(())
     })?;
-    state.session_cache.invalidate_all();
+    state.invalidate_user_sessions(&user.id);
     state.events.sessions_changed(&user.id);
     Ok(Json(json!({ "ok": true })))
 }
@@ -603,7 +669,7 @@ async fn update_profile(
         )
         .map_err(ApiError::from)
     })?;
-    state.session_cache.invalidate_all();
+    state.invalidate_user_sessions(&user.id);
     Ok(Json(row))
 }
 
@@ -621,10 +687,13 @@ async fn update_preferences(
         return Err(ApiError::unprocessable("invalid_language"));
     }
     state.db.write(|conn| {
-        conn.execute("UPDATE users SET language=?1 WHERE id=?2", params![body.language, user.id])?;
+        conn.execute(
+            "UPDATE users SET language=?1 WHERE id=?2",
+            params![body.language, user.id],
+        )?;
         Ok(())
     })?;
-    state.session_cache.invalidate_all();
+    state.invalidate_user_sessions(&user.id);
     Ok(Json(json!({ "language": body.language })))
 }
 
@@ -660,7 +729,9 @@ struct CreateUserBody {
     #[serde(default)]
     library_ids: Option<Vec<String>>,
 }
-fn default_listener() -> String { "listener".to_string() }
+fn default_listener() -> String {
+    "listener".to_string()
+}
 
 async fn create_user(
     State(state): State<AppState>,
@@ -668,7 +739,10 @@ async fn create_user(
     Json(body): Json<CreateUserBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     user.require_owner()?;
-    if !matches!(body.profile.as_str(), "owner" | "librarian" | "editor" | "listener") {
+    if !matches!(
+        body.profile.as_str(),
+        "owner" | "librarian" | "editor" | "listener"
+    ) {
         return Err(ApiError::unprocessable("invalid_profile"));
     }
     let pw = body.password.clone();
@@ -690,13 +764,36 @@ async fn create_user(
                 ApiError::from(e)
             }
         })?;
-        if let Some(lib_ids) = libs {
-            for lib_id in lib_ids {
-                conn.execute(
-                    "INSERT OR IGNORE INTO user_library_access (user_id, library_id) VALUES (?1, ?2)",
-                    params![id, lib_id],
-                )?;
+        let target_libs: Vec<String> = match libs {
+            Some(explicit) => {
+                let mut stmt = conn.prepare("SELECT id FROM libraries WHERE enabled=1")?;
+                let available: HashSet<String> = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .filter_map(Result::ok)
+                    .collect();
+                for lib_id in &explicit {
+                    if !available.contains(lib_id) {
+                        return Err(ApiError::not_found("library_not_found"));
+                    }
+                }
+                explicit
             }
+            None => {
+                let mut stmt = conn.prepare(
+                    "SELECT id FROM libraries WHERE default_access=1 AND enabled=1",
+                )?;
+                let ids: Vec<String> = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .filter_map(Result::ok)
+                    .collect();
+                ids
+            }
+        };
+        for lib_id in target_libs {
+            conn.execute(
+                "INSERT OR IGNORE INTO user_library_access (user_id, library_id) VALUES (?1, ?2)",
+                params![id, lib_id],
+            )?;
         }
         Ok(())
     })?;
@@ -729,7 +826,10 @@ async fn admin_update_user(
     Json(body): Json<UpdateUserBody>,
 ) -> ApiResult<Json<Value>> {
     user.require_owner()?;
-    if !matches!(body.profile.as_str(), "owner" | "librarian" | "editor" | "listener") {
+    if !matches!(
+        body.profile.as_str(),
+        "owner" | "librarian" | "editor" | "listener"
+    ) {
         return Err(ApiError::unprocessable("invalid_profile"));
     }
     let row = state.db.write(|conn| {
@@ -759,7 +859,7 @@ async fn admin_update_user(
         )
         .map_err(ApiError::from)
     })?;
-    state.session_cache.invalidate_all();
+    state.invalidate_user_sessions(&target_id);
     Ok(Json(row))
 }
 
@@ -791,6 +891,6 @@ async fn admin_reset_password(
         conn.execute("DELETE FROM sessions WHERE user_id=?1", params![target_id])?;
         Ok(())
     })?;
-    state.session_cache.invalidate_all();
+    state.invalidate_user_sessions(&target_id);
     Ok(Json(json!({ "ok": true })))
 }

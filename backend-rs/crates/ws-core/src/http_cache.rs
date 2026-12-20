@@ -21,7 +21,10 @@ fn clean_etag(s: &str) -> &str {
 }
 
 pub fn weak_or_strong_match(headers: &HeaderMap, etag: &str) -> bool {
-    let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) else {
+    let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
         return false;
     };
     let target = clean_etag(etag);
@@ -93,7 +96,10 @@ pub async fn stream_file_range(
         let len = end - start + 1;
         builder = builder
             .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{total}"),
+            )
             .header(header::CONTENT_LENGTH, len);
         if head_only {
             return Ok(builder.body(Body::empty()).unwrap());

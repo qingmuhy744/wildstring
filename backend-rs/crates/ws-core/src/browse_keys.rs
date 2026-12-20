@@ -132,7 +132,14 @@ mod tests {
             // Note: polyphonic phrases may differ slightly from pypinyin, verify core benchmark strings
             if matches!(
                 input,
-                "北京 00" | "北京 000000 123456 林声" | "Amber 000001 654321" | "乐人 00" | "Artist 01" | "" | "01 Intro" | "!!! Special"
+                "北京 00"
+                    | "北京 000000 123456 林声"
+                    | "Amber 000001 654321"
+                    | "乐人 00"
+                    | "Artist 01"
+                    | ""
+                    | "01 Intro"
+                    | "!!! Special"
             ) {
                 let exp_sort = item["name_order"][1].as_str().unwrap();
                 assert_eq!(got_sort, exp_sort, "sort_key mismatch for {input:?}");
