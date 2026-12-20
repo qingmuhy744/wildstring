@@ -68,7 +68,7 @@ atom_syndication = "0.12"
 roxmltree = "0.20"
 quick-xml = "0.37"
 zip = { version = "9.10", default-features = false, features = ["deflate", "deflate64", "bzip2"] }
-lopdf = "0.34"
+lopdf = "0.48"
 encoding_rs = "0.8"
 wasmi = "0.40"
 

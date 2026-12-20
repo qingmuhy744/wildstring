@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
@@ -10,8 +9,7 @@ use tower::ServiceExt;
 use ws_core::auth::{bootstrap_admin, COOKIE};
 use ws_core::{AppState, Config, Db};
 
-const TARGET_ROUTES_PATH: &str =
-    "/home/yangzhao/.gemini/antigravity-cli/brain/055b5548-c6fc-4de0-942e-9e5917502b9b/scratch/target_routes.json";
+const TARGET_ROUTES_JSON: &str = include_str!("fixtures/target_routes.json");
 
 #[derive(Debug, Deserialize)]
 struct TargetRoute {
@@ -96,9 +94,8 @@ fn extract_cookie(resp_headers: &axum::http::HeaderMap) -> String {
 
 #[tokio::test]
 async fn every_target_route_is_mounted() {
-    let raw =
-        std::fs::read_to_string(Path::new(TARGET_ROUTES_PATH)).expect("read target_routes.json");
-    let routes: Vec<TargetRoute> = serde_json::from_str(&raw).expect("parse target_routes.json");
+    let routes: Vec<TargetRoute> =
+        serde_json::from_str(TARGET_ROUTES_JSON).expect("parse target_routes.json");
     assert_eq!(routes.len(), 480, "expected 480 canonical target routes");
 
     let tmp = tempfile::tempdir().unwrap();

@@ -1,0 +1,1922 @@
+[
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-authorization-server"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-protected-resource"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-protected-resource/mcp"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/application-policy"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/agent/application-policy"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/assistant-preferences"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/agent/assistant-preferences"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/book-curation-jobs/{job_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/book-libraries/{library_id}/curate-batch"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/book-libraries/{library_id}/rule-draft"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/books/{book_id}/curation-draft"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/capabilities"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/connections"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/connections"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/connections/{identity}"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/agent/connections/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/connections/{identity}/test"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/conversations"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/conversations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/conversations"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/conversations/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/conversations/{identity}"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/agent/conversations/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/conversations/{identity}/messages"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/conversations/{identity}/runs/{run_id}/events"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/conversations/{identity}/runs/{run_id}/retry"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/conversations/{identity}/summary"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/credentials"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/credentials"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/credentials/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/deliveries"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/deliveries/{identity}/retry"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/drafts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts/revert-batch"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/drafts/{identity}"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/agent/drafts/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts/{identity}/accept"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts/{identity}/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts/{identity}/approve"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/drafts/{identity}/cover-preview"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts/{identity}/reject"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/drafts/{identity}/revert"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/endpoint-policy"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/agent/endpoint-policy"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/memories"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/memories"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/memories/{identity}"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/agent/memories/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/metadata-review"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/metadata-review/accept"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/metadata-review/albums"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/metadata-review/cover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/metadata-review/reject"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/metadata-review/stale/purge"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/notification-preferences"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/agent/notification-preferences"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/notifications"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/notifications/read"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/notifications/read-all"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/schedules"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/schedules"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/schedules/{identity}"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/agent/schedules/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/search-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/agent/search-settings"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/search-settings/test"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/tasks"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/tasks"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/tasks/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/tasks/{identity}/cancel"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/tasks/{identity}/resume"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/telegram-targets"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/telegram-targets"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/agent/telegram-targets/{identity}"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/agent/telegram-targets/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/telegram-targets/{identity}/test"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/telegram-targets/{identity}/verify"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/telegram-targets/{identity}/verify-send"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/agent/tools"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/agent/tools/{name}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ai/catalog-gaps"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/ai/discover"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/albums"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/albums/{album_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/albums/{album_id}/tracks"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/artists"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/artists/{artist_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/artists/{artist_id}/albums"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/artists/{artist_id}/tracks"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/auth/avatar"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/auth/avatar"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/auth/avatar"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/auth/avatar/info"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/auth/login"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/auth/logout"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/auth/password"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/auth/preferences"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/auth/profile"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/auth/status"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/book-libraries"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/book-libraries/{library_id}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/book-libraries/{library_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/book-libraries/{library_id}/access"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/book-libraries/{library_id}/access/{user_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/export-sidecars"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/book-libraries/{library_id}/migrations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/migrations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/migrations/{job_id}/retry"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/repair"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/book-libraries/{library_id}/rules"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/book-libraries/{library_id}/rules"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/rules/preview"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/scan"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/book-libraries/{library_id}/scans"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/book-libraries/{library_id}/skipped-files"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/skipped-files/batch-resolve"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/book-libraries/{library_id}/skipped-files/{item_id}/resolve"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/batch"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/metadata/sources"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/metadata/sources"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/note-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/note-settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/notes/search"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/series"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/upload"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/books/{book_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/annotations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/annotations"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/books/{book_id}/annotations/{identity}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/{book_id}/annotations/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/audiobook"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/books/{book_id}/audiobook/chapters/batch"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/audiobook/chapters/reset-from-tracks"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/books/{book_id}/audiobook/chapters/{chapter_index}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/audiobook/files/reorder"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/audiobook/files/{file_index}/stream"
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/v1/books/{book_id}/audiobook/files/{file_index}/stream"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/audiobook/recap"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/audiobook/transcribe"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}/reference"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/bookmarks"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/bookmarks"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/books/{book_id}/bookmarks/{identity}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/{book_id}/bookmarks/{identity}"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/books/{book_id}/carriers/{carrier}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/chapter-progress"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/cover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/cover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/ebook"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/assets/{asset_path}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/chapters/{spine_index}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/download"
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/v1/books/{book_id}/ebook/download"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/manifest"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/ink-notes"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/ink-pages"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/outline"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/search"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/detail.png"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/ink"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/ink"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/ink-note"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/ink-note"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/lines"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/page.jpg"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/ebook/search"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/listening-progress"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/{book_id}/listening-progress"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/metadata"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/books/{book_id}/metadata"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/metadata/search"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/pair"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/books/{book_id}/progress"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/progress/complete"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/books/{book_id}/reading-progress"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/books/{book_id}/reading-progress"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/rescan"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/books/{book_id}/split"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/browse-index"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/cast/commands"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/cast/devices"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/cast/nodes"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/cast/nodes"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/cast/nodes/{node_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/compute/batches"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/compute/batches/{batch_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/compute/batches/{batch_id}/actions"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/compute/jobs/{job_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/compute/jobs/{job_id}/cancel"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/compute/jobs/{job_id}/schedule"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/compute/workers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/events"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/favorites/ids"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/imports"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/lastfm"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/lastfm"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/lastfm"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/lastfm/authorize"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/lastfm/callback"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/libraries"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/libraries"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/libraries/access/{user_id}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/libraries/access/{user_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/libraries/folders"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/libraries/folders"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/libraries/{identity}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/libraries/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/libraries/{identity}/migrations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/libraries/{identity}/migrations"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/libraries/{identity}/migrations/{job_id}/retry"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/libraries/{identity}/rebind"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/libraries/{identity}/rebind/preview"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/listening"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/listening/summary"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/access"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/access"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/manage/albums/{album_id}/cover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/albums/{album_id}/cover"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/albums/{album_id}/history"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/albums/{album_id}/history/{entry_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/albums/{album_id}/history/{entry_id}/cover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/albums/{album_id}/history/{entry_id}/restore"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/manage/albums/{album_id}/release-lock"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/albums/{album_id}/release-lock"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/albums/{album_id}/release-lock"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/albums/{album_id}/trash"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/diagnostics/bundle"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/diagnostics/debug"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/diagnostics/events"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/diagnostics/settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/diagnostics/status"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/diagnostics/traces/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/export-sidecars"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/history/cleanup"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/intake/items"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/intake/items/{item_id}/approve"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/intake/items/{item_id}/ignore"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/intake/items/{item_id}/retry"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/intake/settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/intake/settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/jobs"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/jobs"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/jobs/{job_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/library/folders"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/library/import"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/library/import/preview"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/library/scan"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/library/sources"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/library/trash"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/manage/library/trash/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/library/trash/{identity}/restore"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/library/upload"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/lyric-candidates/{identity}/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/lyric-scan-items/{identity}/restore"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/lyric-scan-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/lyric-scan-settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/lyric-scans"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/lyric-scans"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/lyric-scans/preview"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/lyric-scans/sources"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/lyric-scans/{identity}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/lyric-scans/{identity}/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/lyric-scans/{identity}/control"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/metadata/albums"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/metadata/albums"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/metadata/folders"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/metadata/folders"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/overview"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/preferences"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/providers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers/jobs"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/network-test"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/query"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/refresh"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers/refresh/{batch_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers/sources"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/suggestions/{identity}/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/suggestions/{identity}/cover"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers/suggestions/{identity}/cover-preview"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers/tasks"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/tasks/attention/clear"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/tasks/clear-queued"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/tasks/history/clear"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/tasks/tracks/{track_id}/review"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/providers/tasks/{job_id}/retry"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/providers/tracks/{track_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/server"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/manage/server"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/source-plugins"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/source-plugins/import"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/manage/source-plugins/{identity}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/source-plugins/{identity}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/source-plugins/{identity}/export"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/source-plugins/{identity}/test"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/analyze-loudness"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/file-info"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/history"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/history/{entry_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/history/{entry_id}/restore"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/lyric-lock"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/tracks/{track_id}/lyric-lock"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics/alignments"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics/alignments"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics/alignments/{job_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics/alignments/{job_id}/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/lyrics/preview"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/metadata"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/tracks/{track_id}/metadata"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/tracks/{track_id}/online-lyrics"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/online-lyrics"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/tracks/{track_id}/reorganize-file"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/transcoding"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/transcoding"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/manage/transcoding/cache"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/manage/users"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/users"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/manage/users/{user_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/manage/users/{user_id}/password"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/oauth/authorize/context"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/oauth/authorize/decision"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/oauth/clients"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/oauth/clients"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/oauth/clients/{client_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/oauth/grants"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/oauth/grants/{grant_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/playback/gain-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/playback/gain-settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/playback/state"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/playback/state"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/playlists"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/playlists"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/playlists/{playlist_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/playlists/{playlist_id}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/playlists/{playlist_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/playlists/{playlist_id}/move"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/playlists/{playlist_id}/order"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/playlists/{playlist_id}/tracks"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/playlists/{playlist_id}/tracks"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/playlists/{playlist_id}/tracks/{track_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/catalog-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/catalog-settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/directory-cover/{key}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/discover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/downloads/clear-completed"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/downloads/mine"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/downloads/queue"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/downloads/retry-failed"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/episodes/{episode_id}"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/download"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/download"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/favorite"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/progress"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/progress"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/speakers"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/speakers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/stream"
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/stream"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/transcribe"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/transcribe"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/episodes/{episode_id}/transcript"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/favorites"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/favorites/ids"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/identity/backfill"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/identity/backfill"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/identity/duplicates"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/identity/merge"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/opml/export"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/opml/import"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/opml/parse"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/people/{person_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/people/{person_id}/matches/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/people/{person_id}/matches/preview"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/people/{person_id}/matches/{batch_id}/undo"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/playback-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/playback-settings"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/preview"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/publishers"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/publishers/{publisher_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/queue"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/queue"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/queue/preferences"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/queue/preferences"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/queue/resolve"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/refresh-all"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/resources"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/resources/cleanup"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/resources/settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/resources/settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/resources/{identity}/protection"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/resume-mode"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/resume-mode"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/search"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/search-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/search-settings"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/transcription-jobs/claim"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/transcription-jobs/{job_id}/audio"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/transcription-jobs/{job_id}/complete"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/transcription-jobs/{job_id}/fail"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/transcription-jobs/{job_id}/progress"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/transcription-workers"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/transcription-workers"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/podcasts/transcription-workers/{worker_id}"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/transcription-workers/{worker_id}/book-libraries"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/transcription-workers/{worker_id}/libraries"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/podcasts/{podcast_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/{podcast_id}/clean-downloads"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/cover"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/{podcast_id}/download-all"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/download-settings"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/{podcast_id}/download-settings"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/{podcast_id}/episode-actions"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/episode-selection"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/episodes"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/{podcast_id}/follow"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/people"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/people/discovery"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/playback"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/{podcast_id}/publisher"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/{podcast_id}/refresh"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/podcasts/{podcast_id}/settings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/podcasts/{podcast_id}/storage"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/{podcast_id}/transcription-batch"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/podcasts/{podcast_id}/transcription-batch/preview"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/recommendations/daily"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/recommendations/daily/cached"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/recommendations/daily/refresh"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/recommendations/external"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/recommendations/external/feedback"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/recommendations/external/refresh"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/recommendations/feedback"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/recommendations/preferences"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/recommendations/preferences"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/recommendations/rankings"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/remote-storage/accounts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/accounts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/authorize"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/cache"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/cache/clear"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/remote-storage/callback"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/remote-storage/callback.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/finish"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/libraries"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/revoke"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/sync"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/remote-storage/test"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/scans"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/scans/{run_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/server"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}/cover"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/tracks/{track_id}/favorite"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}/file-info"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}/lyrics"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}/playback"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}/playback-gain"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/v1/tracks/{track_id}/playback-gain"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/tracks/{track_id}/stream"
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/v1/tracks/{track_id}/stream"
+ },
+ {
+  "method": "GET",
+  "path": "/books/{book_id}/read"
+ },
+ {
+  "method": "GET",
+  "path": "/health"
+ },
+ {
+  "method": "GET",
+  "path": "/health/ready"
+ },
+ {
+  "method": "DELETE",
+  "path": "/mcp"
+ },
+ {
+  "method": "GET",
+  "path": "/mcp"
+ },
+ {
+  "method": "POST",
+  "path": "/mcp"
+ },
+ {
+  "method": "GET",
+  "path": "/oauth/authorize"
+ },
+ {
+  "method": "POST",
+  "path": "/oauth/register"
+ },
+ {
+  "method": "POST",
+  "path": "/oauth/revoke"
+ },
+ {
+  "method": "POST",
+  "path": "/oauth/token"
+ }
+]
