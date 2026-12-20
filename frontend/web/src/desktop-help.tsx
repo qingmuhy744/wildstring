@@ -46,6 +46,8 @@ function visible(target: Target) {
   return (
     target.source.isConnected &&
     target.anchor.getClientRects().length > 0 &&
+    target.owner.getAttribute('aria-expanded') !== 'true' &&
+    target.source.getAttribute('aria-expanded') !== 'true' &&
     !target.source.parentElement?.closest('[hidden],[inert],[aria-hidden="true"]') &&
     (!target.source.closest('dialog') || target.source.closest('dialog')!.open)
   );
@@ -289,7 +291,7 @@ export function DesktopHelpProvider({ children }: { children: ReactNode }) {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['open', 'hidden', 'inert', 'aria-hidden'],
+      attributeFilter: ['open', 'hidden', 'inert', 'aria-hidden', 'aria-expanded'],
     });
     document.addEventListener('pointerover', over);
     document.addEventListener('pointerout', out);
