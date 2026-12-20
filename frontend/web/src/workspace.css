@@ -1739,7 +1739,8 @@
 }
 .assistant-page .model-connection-choice.compact select {
   background-color: var(--workspace-bg);
-  padding-right: 36px;
+  background-position: right 10px center;
+  padding-right: 28px;
   text-overflow: ellipsis;
 }
 .model-budget-chip {

@@ -1370,7 +1370,7 @@
   .playback-rate-control
   :is(select, .cast-fixed-rate) {
   min-height: 36px;
-  padding: 7px 36px 7px 10px;
+  padding: 7px 26px 7px 10px;
   border: 1px solid color-mix(in srgb, var(--paper-line) 78%, transparent);
   border-radius: 9px;
   color: var(--paper-ink);

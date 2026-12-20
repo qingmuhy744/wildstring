@@ -68,7 +68,7 @@ internal class PdfTrace(private val aspect: Float) {
             ceil(length / 1.5f).toInt().coerceIn(1, 4096 - points.size) else 1
         val force = brush.pointWidth(if (final && pressure == 0f && last != null) .25f else pressure)
         val from = if (last == null) force else pressureWidth
-        pressureWidth = from + (force - from) * (elapsed / (elapsed + 4f))
+        pressureWidth = from + ((force - from) * (elapsed / (elapsed + 4f)))
         for (i in 1..count) {
             val t = 1f - i.toFloat() / count
             points.add(listOf((px - dx * t).coerceIn(0f, 1f), (py - dy * t).coerceIn(0f, 1f)))

@@ -6,6 +6,7 @@ import os
 import subprocess  # nosec B404
 import sys
 import time
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
@@ -175,22 +176,18 @@ def router(database, auth, remote_storage, cache_root: Path | None = None):
     def _cached_pdf_text(book_id, sha256, user) -> list[str]:
         cache_path = cache_root / "pdf-text" / f"{sha256}.json" if cache_root is not None else None
         if cache_path is not None and cache_path.is_file():
-            try:
+            with suppress(OSError, ValueError):
                 cached = json.loads(cache_path.read_text(encoding="utf-8"))
                 if isinstance(cached, list):
                     return cached
-            except (OSError, ValueError):
-                pass
         with source_file(book_id, sha256, 0, user) as stream:
             pages = json.loads(render(stream, "text"))
         if cache_path is not None:
-            try:
+            with suppress(OSError):
                 cache_path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = cache_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(pages, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(cache_path)
-            except OSError:
-                pass
         return pages
 
     @routes.get("/search")

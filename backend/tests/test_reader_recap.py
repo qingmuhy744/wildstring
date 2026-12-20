@@ -174,7 +174,8 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
         ).json()["items"]
         assert len(book_list) >= 3
         assert all(item["scope"] == "book" and item["book_id"] == book for item in book_list)
-        assert api.delete(BASE, headers=HEADERS).status_code == 200
+        deleted = api.delete(BASE, headers=HEADERS)
+        assert deleted.status_code == 200
         assert api.get(BASE, headers=HEADERS).json()["total"] == 0
         assert api.get(BASE, headers=HEADERS, params={"scope": "book", "book_id": book}).json()[
             "total"
@@ -322,13 +323,12 @@ def test_deleting_book_or_library_removes_scoped_book_conversations(authenticate
         c2 = api.post(
             BASE, headers=HEADERS, json={"title": "书二对话", "scope": "book", "book_id": b2}
         ).json()["id"]
-        assert api.delete(f"/api/v1/books/{b1}", headers=HEADERS).status_code == 204
+        deleted_book = api.delete(f"/api/v1/books/{b1}", headers=HEADERS)
+        assert deleted_book.status_code == 204
         assert api.get(f"{BASE}/{c1}", headers=HEADERS).status_code == 404
         assert api.get(f"{BASE}/{c2}", headers=HEADERS).status_code == 200
         assert api.get(f"{BASE}/{global_conv}", headers=HEADERS).status_code == 200
-        assert api.delete(f"/api/v1/book-libraries/{lib2['id']}", headers=HEADERS).status_code in (
-            200,
-            204,
-        )
+        deleted_lib = api.delete(f"/api/v1/book-libraries/{lib2['id']}", headers=HEADERS)
+        assert deleted_lib.status_code in (200, 204)
         assert api.get(f"{BASE}/{c2}", headers=HEADERS).status_code == 404
         assert api.get(f"{BASE}/{global_conv}", headers=HEADERS).status_code == 200
