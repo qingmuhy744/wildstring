@@ -35,6 +35,7 @@ def main() -> None:
         or "Application Error: com.android.launcher3" in windows
     ):
         adb("shell", "am", "force-stop", "com.android.launcher3", check=False)
+    adb("logcat", "-c", check=False)
     response = adb("shell", "am", "start", "-W", "-n", "com.wildstring.app/.MainActivity")
     if b"Error" in response:
         raise RuntimeError(response.decode())
@@ -50,6 +51,23 @@ def main() -> None:
             if {"允许本机调试 HTTP", "Allow local debug HTTP"} & texts:
                 raise RuntimeError("Debug-only HTTP control leaked into the release")
             (output / "connection.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            logcat = adb("logcat", "-d", check=False).decode("utf-8", errors="replace")
+            (output / "logcat.txt").write_text(logcat, encoding="utf-8")
+            bad_lines = [
+                line
+                for line in logcat.splitlines()
+                if (
+                    "ComponentDiscovery" in line
+                    and ("Invalid component registrar" in line or "Could not instantiate" in line)
+                )
+                or "NoSuchMethodException: com.google.mlkit." in line
+            ]
+            if bad_lines:
+                raise RuntimeError(
+                    "ML Kit / R8 registrar error in release logcat:\n" + "\n".join(bad_lines[:10])
+                )
+            if "FATAL EXCEPTION" in logcat and "com.wildstring.app" in logcat:
+                raise RuntimeError("Fatal exception for com.wildstring.app in release logcat")
             print("Signed release installed and rendered the real connection UI")
             return
         time.sleep(1)
