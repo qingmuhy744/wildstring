@@ -4,7 +4,7 @@
 
 ## 收集范围
 
-记录试用反馈与实施状态。客户端与服务端基础项及 Android 逐字稿/原文校订草案体验已在本分支落地，涉及独立 Worker 仓库（`Qwen3-Embedding-0.6B` / `PP-OCRv5_mobile_rec`）与扫描版 PDF OCR 的条目保持延后。
+记录试用反馈与实施状态。客户端与服务端基础项及 Android 逐字稿/原文校订草案体验已在 v0.9.1 落地，涉及独立 Worker 仓库（`Qwen3-Embedding-0.6B` / `PP-OCRv5_mobile_rec`）与扫描版 PDF OCR 的条目保持延后。
 
 ## PDF 阅读与放大书写
 

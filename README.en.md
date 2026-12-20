@@ -54,8 +54,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 
 ## Release highlights
 
-- **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.1-rc.3](docs/releases/v0.9.1-rc.3.md)** · Read PDFs on Web and Android with synced page numbers. Annotate with a stylus on Android tablets and view your ink on phones and Web. Android song details and wide player navigation are refined.
+- **Stable [v0.9.1](docs/releases/v0.9.1.md)** · Self-hosted bookshelf (EPUB/TXT/PDF reading, audiobook transcription and transcript alignment, Android tablet Jetpack Ink handwriting & recognition with unified search, per-book and orientation PDF zoom memory), scoped book AI history & ephemeral ask channel, server-hosted custom ebook fonts, and redesigned tablet navigation & queue drawer. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

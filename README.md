@@ -54,8 +54,7 @@ make docker-import
 
 ## 版本动态
 
-- **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.1-rc.3](docs/releases/v0.9.1-rc.3.md)** · Web 和 Android 支持 PDF 原版阅读和页码同步。在 Android 平板用手写笔标注，手机和 Web 可查看笔迹。优化 Android 歌曲详情与宽屏播放器导航。
+- **稳定版本 [v0.9.1](docs/releases/v0.9.1.md)** · 新增自托管书架（EPUB/TXT/PDF 原版阅读、有声书转写跟读与原文对齐、Android 平板 Jetpack Ink 手写识别与统一搜索、PDF 按书与横竖屏缩放记忆）、分书阅读 AI 历史与一次性通道、服务端托管自定义阅读字体，以及平板导航与队列抽屉重构。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
