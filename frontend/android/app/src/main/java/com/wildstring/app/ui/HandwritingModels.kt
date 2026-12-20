@@ -34,9 +34,17 @@ internal class HandwritingModelManager(private val scope: CoroutineScope) {
 
     fun isDownloadingAny(): Boolean = mutableStates.value.values.any { it is ModelPackState.Downloading }
 
+    private fun managerOrNull(): RemoteModelManager? = runCatching { RemoteModelManager.getInstance() }.getOrNull()
+
     fun refresh(language: String? = null) {
         val targets = if (language != null) listOf(language) else HANDWRITING_LANGUAGES
-        val manager = RemoteModelManager.getInstance()
+        val manager = managerOrNull()
+        if (manager == null) {
+            mutableStates.update { current ->
+                current + targets.filter { jobs[it]?.isActive != true }.associateWith { ModelPackState.NotDownloaded }
+            }
+            return
+        }
         targets.forEach { lang ->
             if (jobs[lang]?.isActive == true) return@forEach
             scope.launch {
@@ -59,7 +67,11 @@ internal class HandwritingModelManager(private val scope: CoroutineScope) {
 
     fun download(language: String) {
         if (jobs[language]?.isActive == true) return
-        val manager = RemoteModelManager.getInstance()
+        val manager = managerOrNull()
+        if (manager == null) {
+            mutableStates.update { it + (language to ModelPackState.Failed("ML Kit unavailable")) }
+            return
+        }
         mutableStates.update { it + (language to ModelPackState.Downloading) }
         val job = scope.launch {
             try {
@@ -83,7 +95,11 @@ internal class HandwritingModelManager(private val scope: CoroutineScope) {
 
     fun remove(language: String) {
         if (jobs[language]?.isActive == true) return
-        val manager = RemoteModelManager.getInstance()
+        val manager = managerOrNull()
+        if (manager == null) {
+            mutableStates.update { it + (language to ModelPackState.Failed("ML Kit unavailable")) }
+            return
+        }
         scope.launch {
             try {
                 manager.deleteDownloadedModel(modelForLanguage(language)).awaitTask()
