@@ -47,3 +47,4 @@ cast-bridge/target/
 
 # Rust backend build artifacts
 backend-rs/target/
+backend-rs/target-*/
