@@ -119,6 +119,19 @@ interface Api {
     suspend fun savePdfInkNote(@Path("id") id: String, @Path("sha") sha: String, @Path("page") page: Int, @Body body: JsonObject, @Tag owner: RequestOwner): PdfInkNote
     @DELETE("api/v1/books/{id}/ebook/pdf/{sha}/{page}/ink-note")
     suspend fun deletePdfInkNote(@Path("id") id: String, @Path("sha") sha: String, @Path("page") page: Int, @Tag owner: RequestOwner): retrofit2.Response<Unit>
+    @GET("api/v1/reader-fonts")
+    suspend fun readerFonts(@Tag owner: RequestOwner): ReaderFontsResponse
+    @Multipart
+    @POST("api/v1/reader-fonts")
+    suspend fun uploadReaderFont(
+        @Part file: okhttp3.MultipartBody.Part,
+        @Part("name") name: okhttp3.RequestBody?,
+        @Tag owner: RequestOwner,
+    ): ReaderFont
+    @DELETE("api/v1/reader-fonts/{id}")
+    suspend fun deleteReaderFont(@Path("id") id: String, @Tag owner: RequestOwner): retrofit2.Response<Unit>
+    @Streaming @GET
+    suspend fun downloadReaderFont(@Url url: String, @Tag owner: RequestOwner): ResponseBody
     @GET("api/v1/books/note-settings")
     suspend fun bookNoteSettings(@Tag owner: RequestOwner): BookNoteSettings
     @PUT("api/v1/books/note-settings")

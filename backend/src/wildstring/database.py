@@ -16,7 +16,7 @@ from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
 from wildstring.sqlite_reads import Reader, read_pool
 
-SCHEMA_VERSION = 87
+SCHEMA_VERSION = 88
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -1061,6 +1061,73 @@ class Database:
                 from wildstring.books.schema import migrate_pdf_ink_v2
 
                 migrate_pdf_ink_v2(connection)
+            if current < 88:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(agent_conversations)")
+                }
+                if "scope" not in columns:
+                    connection.execute(
+                        "ALTER TABLE agent_conversations ADD COLUMN scope TEXT NOT NULL "
+                        "DEFAULT 'assistant' CHECK(scope IN ('assistant','book'))"
+                    )
+                if "book_id" not in columns:
+                    connection.execute(
+                        "ALTER TABLE agent_conversations ADD COLUMN book_id TEXT "
+                        "REFERENCES books(id) ON DELETE CASCADE"
+                    )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS agent_conversations_user_scope "
+                    "ON agent_conversations(user_id, scope, book_id, updated_at DESC, id DESC)"
+                )
+                connection.execute(
+                    """
+                    UPDATE agent_conversations
+                    SET scope='book',
+                        book_id=(
+                            SELECT json_extract(s.sources, '$[0].scope.book_id')
+                            FROM agent_messages m
+                            JOIN agent_message_sources s ON s.message_id=m.id
+                            JOIN books b ON b.id=json_extract(s.sources, '$[0].scope.book_id')
+                            WHERE m.conversation_id=agent_conversations.id
+                              AND json_valid(s.sources)=1
+                              AND json_extract(s.sources, '$[0].kind')='reader'
+                            ORDER BY m.rowid ASC
+                            LIMIT 1
+                        )
+                    WHERE scope='assistant'
+                      AND EXISTS (
+                          SELECT 1
+                          FROM agent_messages m
+                          JOIN agent_message_sources s ON s.message_id=m.id
+                          JOIN books b ON b.id=json_extract(s.sources, '$[0].scope.book_id')
+                          WHERE m.conversation_id=agent_conversations.id
+                            AND json_valid(s.sources)=1
+                            AND json_extract(s.sources, '$[0].kind')='reader'
+                      )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS reader_fonts (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        family TEXT NOT NULL DEFAULT '',
+                        format TEXT NOT NULL CHECK(format IN ('ttf','otf')),
+                        filename TEXT NOT NULL,
+                        sha256 TEXT NOT NULL UNIQUE,
+                        file_size INTEGER NOT NULL,
+                        uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+                        created_at REAL NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS reader_fonts_created "
+                    "ON reader_fonts(created_at DESC, id DESC)"
+                )
+                connection.execute("PRAGMA user_version = 88")
+                connection.commit()
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks(album_id, status)"
             )

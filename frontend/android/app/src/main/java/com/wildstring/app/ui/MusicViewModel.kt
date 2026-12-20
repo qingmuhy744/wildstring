@@ -258,6 +258,7 @@ class MusicViewModel @Inject constructor(
     internal val bookDirectories = BookDirectories()
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
     internal val handwritingModels = HandwritingModelManager(viewModelScope)
+    internal val readerFonts = ReaderFontManager(viewModelScope, context, repository)
     internal val inkRecognition = InkRecognitionCoordinator(viewModelScope, context, repository, handwritingModels)
 
     fun clearCache() = viewModelScope.launch {

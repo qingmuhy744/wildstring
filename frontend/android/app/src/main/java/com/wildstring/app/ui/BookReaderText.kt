@@ -23,12 +23,16 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.wildstring.app.R
 import com.wildstring.app.data.BookBlock
+import com.wildstring.app.data.FontDownloadState
+import com.wildstring.app.data.ReaderFont
+import com.wildstring.app.data.ReaderFontsUiState
 
 internal data class ReaderTypography(
     val size: Int = 18,
@@ -37,12 +41,14 @@ internal data class ReaderTypography(
     val gap: Int = 5,
     val indent: Int = 2,
     val margin: Int = 24,
+    val fontId: String? = null,
 ) {
-    fun style(block: BookBlock, offset: Int = 0): TextStyle {
+    fun style(block: BookBlock, offset: Int = 0, customFont: FontFamily? = null): TextStyle {
         val title = block.tag.startsWith("h")
         val paragraph = block.tag == "p" && offset == 0 && block.text.firstOrNull()?.isWhitespace() == false
+        val family = if (fontId != null && customFont != null) customFont else if (serif) FontFamily.Serif else FontFamily.SansSerif
         return TextStyle(
-            fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif,
+            fontFamily = family,
             fontSize = if (title) (size * 1.3f).sp else size.sp,
             fontWeight = if (title) FontWeight.SemiBold else FontWeight.Normal,
             lineHeight = if (title) (size * 1.9f).sp else (size * leading / 10f).sp,
@@ -58,6 +64,7 @@ internal data class ReaderTypography(
             putInt("gap", gap)
             putInt("indent", indent)
             putInt("margin", margin)
+            if (fontId != null) putString("font_id", fontId) else remove("font_id")
         }
     }
 
@@ -67,20 +74,29 @@ internal data class ReaderTypography(
                 size = prefs.getInt("size", size), serif = prefs.getBoolean("serif", serif),
                 leading = prefs.getInt("leading", leading), gap = prefs.getInt("gap", gap),
                 indent = prefs.getInt("indent", indent), margin = prefs.getInt("margin", margin),
+                fontId = prefs.getString("font_id", null)?.takeIf { it.isNotBlank() },
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReaderSettings(type: ReaderTypography, change: (ReaderTypography) -> Unit) {
+internal fun ReaderSettings(
+    type: ReaderTypography,
+    fontsState: ReaderFontsUiState = ReaderFontsUiState(),
+    onSelectCustomFont: (ReaderFont) -> Unit = {},
+    onUploadFont: (() -> Unit)? = null,
+    onRetryFont: (ReaderFont) -> Unit = {},
+    change: (ReaderTypography) -> Unit,
+) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.books_font), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             listOf(true, false).forEach { serif ->
-                val active = type.serif == serif
+                val active = type.fontId == null && type.serif == serif
                 TextButton(
-                    onClick = { change(type.copy(serif = serif)) },
+                    onClick = { change(type.copy(serif = serif, fontId = null)) },
                     modifier = Modifier.semantics { selected = active },
                     colors = ButtonDefaults.textButtonColors(
                         containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -91,6 +107,46 @@ internal fun ReaderSettings(type: ReaderTypography, change: (ReaderTypography) -
                         fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif)
                 }
             }
+        }
+        if (fontsState.items.isNotEmpty() || (fontsState.canManage && onUploadFont != null)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                fontsState.items.forEach { font ->
+                    val active = type.fontId == font.id
+                    val dl = fontsState.downloads[font.id] ?: FontDownloadState.NotDownloaded
+                    FilterChip(
+                        selected = active,
+                        onClick = {
+                            if (dl is FontDownloadState.Failed) onRetryFont(font)
+                            onSelectCustomFont(font)
+                        },
+                        label = {
+                            val suffix = when (dl) {
+                                FontDownloadState.Downloading -> " · ${stringResource(R.string.reader_fonts_downloading)}"
+                                is FontDownloadState.Failed -> " · ${stringResource(R.string.reader_fonts_failed)}"
+                                else -> ""
+                            }
+                            Text(
+                                font.name + suffix,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = fontsState.loadedFamilies[font.id] ?: FontFamily.Default,
+                            )
+                        },
+                    )
+                }
+                if (fontsState.canManage && onUploadFont != null) {
+                    TextButton(onClick = onUploadFont, enabled = !fontsState.uploading) {
+                        Text(stringResource(if (fontsState.uploading) R.string.reader_fonts_uploading else R.string.reader_fonts_upload))
+                    }
+                }
+            }
+        }
+        fontsState.error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         ReaderStep(R.string.books_size, type.size.toString(), type.size, 14..24) { change(type.copy(size = it)) }
         ReaderStep(R.string.books_leading, "${type.leading / 10f}×", type.leading, 12..22) { change(type.copy(leading = it)) }

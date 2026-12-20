@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.books.access import VISIBLE, library_record
 from wildstring.books.content import router as content_router
+from wildstring.books.fonts import router as fonts_router
 from wildstring.books.intake import IgnorePatterns, ignore_pending, unique_patterns
 from wildstring.books.metadata import router as metadata_router
 from wildstring.books.notes import router as notes_router
@@ -695,4 +696,5 @@ def router(
         )
     )
     router.include_router(pairing_router(database, catalog.settings, auth))
+    router.include_router(fonts_router(database, catalog.settings, auth))
     return router

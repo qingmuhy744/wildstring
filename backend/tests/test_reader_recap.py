@@ -58,9 +58,15 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
         monkeypatch.setattr(service, "model_request", model)
         monkeypatch.setattr(service, "connection_for", lambda *_: {"timeout": 30, "version": 1})
 
-        def new(client):
+        def new(client, target_book=book):
             return (
-                BASE + "/" + client.post(BASE, headers=HEADERS, json={"title": "读书"}).json()["id"]
+                BASE
+                + "/"
+                + client.post(
+                    BASE,
+                    headers=HEADERS,
+                    json={"title": "读书", "scope": "book", "book_id": target_book},
+                ).json()["id"]
             )
 
         def ask(client, path, r, question="海宁是谁"):
@@ -71,7 +77,35 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
             )
 
         private, _ = listener(api, [])
-        assert ask(private, new(private), scope).status_code == 404
+        assert (
+            private.post(
+                BASE,
+                headers=HEADERS,
+                json={"title": "读书", "scope": "book", "book_id": book},
+            ).status_code
+            == 404
+        )
+        # Global assistant conversations cannot carry reading scopes.
+        assistant_conv = (
+            BASE + "/" + api.post(BASE, headers=HEADERS, json={"title": "全局聊天"}).json()["id"]
+        )
+        assert ask(api, assistant_conv, scope).status_code == 409
+        assert (
+            api.post(
+                BASE,
+                headers=HEADERS,
+                json={"title": "bad", "scope": "book"},
+            ).status_code
+            == 422
+        )
+        assert (
+            api.post(
+                BASE,
+                headers=HEADERS,
+                json={"title": "bad", "scope": "assistant", "book_id": book},
+            ).status_code
+            == 422
+        )
         path = new(api)
         assert ask(api, path, scope | {"sha256": "stale"}).status_code == 409
         assert ask(api, path, scope | {"end": end | {"char_offset": 999}}).status_code == 422
@@ -130,3 +164,110 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
         monkeypatch.setattr(service, "model_request", lambda *a, **kw: {"content": "invalid JSON"})
         fallback = ask(api, new(api), scope | {"card": True}).json()["messages"][-1]
         assert "第一次" in fallback["content"] and "invalid JSON" not in str(fallback)
+
+        # Book conversations are isolated from global assistant list and DELETE /conversations.
+        global_list = api.get(BASE, headers=HEADERS).json()["items"]
+        assert all(item["scope"] == "assistant" for item in global_list)
+        assert len(global_list) == 1
+        book_list = api.get(
+            BASE, headers=HEADERS, params={"scope": "book", "book_id": book}
+        ).json()["items"]
+        assert len(book_list) >= 3
+        assert all(item["scope"] == "book" and item["book_id"] == book for item in book_list)
+        assert api.delete(BASE, headers=HEADERS).status_code == 200
+        assert api.get(BASE, headers=HEADERS).json()["total"] == 0
+        assert api.get(BASE, headers=HEADERS, params={"scope": "book", "book_id": book}).json()[
+            "total"
+        ] == len(book_list)
+
+        # Stateless ephemeral reader ask leaves agent_conversations untouched and enforces anti-spoiler.
+        before_count = api.get(
+            BASE, headers=HEADERS, params={"scope": "book", "book_id": book}
+        ).json()["total"]
+        captured_history = []
+
+        def record_model(actor, configuration, messages, **options):
+            captured_history.append(messages)
+            return {"content": "临时回答 [1]"}
+
+        monkeypatch.setattr(service, "model_request", record_model)
+        eph = api.post(
+            "/api/v1/agent/reader/ask",
+            headers=HEADERS,
+            json={
+                "content": "他刚做了什么",
+                "reader": scope,
+                "connection_id": "fixture",
+                "locale": "zh",
+                "history": [
+                    {"role": "user", "content": "过去的问题", "end": end},
+                    {
+                        "role": "assistant",
+                        "content": "未来剧透不应传入",
+                        "end": end | {"char_offset": len(block["text"])},
+                    },
+                ],
+            },
+        )
+        assert eph.status_code == 200, eph.text
+        eph_body = eph.json()
+        assert eph_body["content"] == "临时回答 [1]"
+        assert eph_body["passages"][0]["spine_index"] == 0
+        assert eph_body["card"] is None
+        prompt_text = str(captured_history[-1])
+        assert "过去的问题" in prompt_text
+        assert "未来剧透不应传入" not in prompt_text
+        after_count = api.get(
+            BASE, headers=HEADERS, params={"scope": "book", "book_id": book}
+        ).json()["total"]
+        assert after_count == before_count
+        assert api.get(BASE, headers=HEADERS).json()["total"] == 0
+
+
+def test_migration_v87_backfills_legacy_reader_conversations_and_creates_reader_fonts(
+    authenticated_client, settings
+):
+    from wildstring.database import SCHEMA_VERSION, Database
+
+    with authenticated_client(settings) as api:
+        lib = create_library(api, "MigrateBooks")
+        upload = api.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": lib["id"]},
+            files={"file": ("legacy.txt", "第一章\n内容".encode(), "text/plain")},
+        )
+        book = upload.json()["id"]
+        db = Database(settings.data_dir)
+        with db.connect(write=True) as conn:
+            conn.execute(
+                "INSERT INTO agent_conversations(id,user_id,title,connection_id,created_at,updated_at,scope,book_id) "
+                "VALUES ('legacy-book','admin','旧伴读',NULL,'2026-01-01','2026-01-01','assistant',NULL)"
+            )
+            conn.execute(
+                "INSERT INTO agent_messages(id,conversation_id,role,content,created_at,run_id) "
+                "VALUES ('legacy-msg','legacy-book','user','问一句','2026-01-01','legacy-run')"
+            )
+            conn.execute(
+                "INSERT INTO agent_message_sources(message_id,sources) VALUES ('legacy-msg',?)",
+                (json.dumps([{"kind": "reader", "scope": {"book_id": book}}]),),
+            )
+            conn.execute(
+                "INSERT INTO agent_conversations(id,user_id,title,connection_id,created_at,updated_at,scope,book_id) "
+                "VALUES ('legacy-global','admin','普通聊',NULL,'2026-01-01','2026-01-01','assistant',NULL)"
+            )
+            conn.execute("DROP TABLE reader_fonts")
+            conn.execute("DROP INDEX agent_conversations_user_scope")
+            conn.execute("PRAGMA user_version = 87")
+        db.initialize()
+        with db.connect(scoped=False) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            row_book = conn.execute(
+                "SELECT scope, book_id FROM agent_conversations WHERE id='legacy-book'"
+            ).fetchone()
+            assert tuple(row_book) == ("book", book)
+            row_global = conn.execute(
+                "SELECT scope, book_id FROM agent_conversations WHERE id='legacy-global'"
+            ).fetchone()
+            assert tuple(row_global) == ("assistant", None)
+            conn.execute("SELECT id FROM reader_fonts LIMIT 0")

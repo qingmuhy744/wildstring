@@ -1,12 +1,16 @@
 package com.wildstring.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
@@ -32,6 +37,8 @@ internal class ReadingQuestion(
     val book: String, val edition: BookManifest, val spine: Int,
     private val anchor: Int, private val offset: Int, val range: BookSelection?,
 ) {
+    val endBlock: Int get() = range?.endBlock ?: anchor
+    val endOffset: Int get() = range?.end ?: offset
     val name = range?.text?.trim()?.takeIf {
         it.codePointCount(0, it.length) in 1..24 && it.any(Char::isLetter) &&
             it.all { c -> c.isLetterOrDigit() || c in " ·-’'" }
@@ -50,6 +57,14 @@ internal class ReadingQuestion(
             "end" to point(range?.endBlock ?: anchor, range?.end ?: offset),
         )
     }
+}
+
+private fun scopeAfter(a: JsonObject, spine: Int, anchor: Int, offset: Int): Boolean {
+    val end = a.objectOrNull("end") ?: return false
+    val s = end.number("spine_index").toInt()
+    val b = end.number("block_index").toInt()
+    val c = end.number("char_offset").toInt()
+    return s > spine || (s == spine && (b > anchor || (b == anchor && c > offset)))
 }
 
 @Composable
@@ -82,29 +97,129 @@ internal fun CompanionModel(selected: String, enabled: Boolean, notice: Int, cha
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+private data class CompanionTurn(
+    val prompt: String,
+    val message: JsonObject,
+    val scope: JsonObject? = null,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, available: Boolean, restart: () -> Unit, jump: (Int, Int, Int) -> Unit) {
+internal fun ReadingCompanion(
+    vm: MusicViewModel,
+    question: ReadingQuestion,
+    available: Boolean,
+    restart: () -> Unit,
+    jump: (Int, Int, Int) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val locale = companionLocale()
     val models = LocalAssistantModels.current
     if (models.isEmpty()) return
     var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
-    var full by remember(model) { mutableStateOf(false) }
+    var full by remember(question.book) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    var session by remember(model) { mutableStateOf<String?>(null) }
-    val replies = remember(model) { mutableStateListOf<Pair<String, JsonObject>>() }
-    var error by remember(model) { mutableStateOf<String?>(null) }
+    var session by remember(question.book) { mutableStateOf<String?>(null) }
+    var history by remember(question.book) { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var historyLoading by remember(question.book) { mutableStateOf(false) }
+    var historyOpen by remember(question.book) { mutableStateOf(false) }
+    var ephemeral by remember(question.book) { mutableStateOf(false) }
+    var initializedBook by remember(question.book) { mutableStateOf(false) }
+    val replies = remember(question.book) { mutableStateListOf<CompanionTurn>() }
+    val ephemeralReplies = remember(question.book) { mutableStateListOf<CompanionTurn>() }
+    var error by remember(question.book) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val recap = stringResource(R.string.book_recall_here)
     val failed = stringResource(R.string.book_recall_error)
     val tooLong = stringResource(R.string.book_recall_long)
+
+    DisposableEffect(Unit) {
+        onDispose { ephemeralReplies.clear() }
+    }
+
     fun reset() {
         session = null
         replies.clear()
         error = null
     }
+
+    suspend fun refreshHistory(): List<JsonObject> {
+        return try {
+            val loaded = vm.agent.request(
+                "conversations",
+                query = mapOf("scope" to "book", "book_id" to question.book, "limit" to "50"),
+            ).objects()
+            history = loaded
+            loaded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            history
+        }
+    }
+
+    suspend fun loadBookConversation(id: String) {
+        try {
+            val detail = vm.agent.request("conversations/$id")
+            val messages = detail.objects("messages")
+            val pairs = mutableListOf<CompanionTurn>()
+            var lastMode: String? = null
+            var pendingUser: Pair<String, JsonObject?>? = null
+            for (item in messages) {
+                if (item.text("role") == "user") {
+                    val userScope = item.objectOrNull("reader")
+                    if (userScope != null) lastMode = userScope.text("mode").ifBlank { null }
+                    pendingUser = item.text("content") to userScope
+                } else if (item.text("role") == "assistant" && pendingUser != null) {
+                    pairs += CompanionTurn(pendingUser.first, item, pendingUser.second)
+                    pendingUser = null
+                }
+            }
+            val conn = detail.text("connection_id")
+            if (conn.isNotBlank() && models.any { it.text("id") == conn }) {
+                model = conn
+            }
+            full = lastMode == "full"
+            session = id
+            replies.clear()
+            replies.addAll(pairs)
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = friendlyError(e)
+        }
+    }
+
+    LaunchedEffect(question.book) {
+        historyLoading = true
+        val loaded = refreshHistory()
+        historyLoading = false
+        if (!initializedBook) {
+            initializedBook = true
+            val latestId = loaded.firstOrNull()?.text("id").orEmpty()
+            if (latestId.isNotBlank() && session == null && !ephemeral) {
+                loadBookConversation(latestId)
+            }
+        }
+    }
+
+    fun deleteHistory(id: String) {
+        if (busy) return
+        scope.launch {
+            try {
+                vm.agent.request("conversations/$id", "DELETE")
+                history = history.filterNot { it.text("id") == id }
+                if (session == id) reset()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = friendlyError(e)
+            }
+        }
+    }
+
     fun ask(text: String, card: Boolean = false) {
         if (busy) return
         val quote = question.range?.text.orEmpty()
@@ -113,36 +228,197 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, ava
             return
         }
         val reader = question.payload(full, card)
-        if (session != null) reader.remove("start")
+        if (!ephemeral && session != null) reader.remove("start")
         busy = true
         error = null
         scope.launch {
             try {
-                val id = session ?: vm.agent.request("conversations", "POST",
-                    jsonBody("title" to text.take(80), "connection_id" to model)).text("id")
-                val result = vm.agent.request("conversations/$id/messages", "POST",
-                    jsonBody("content" to text, "reader" to reader, "locale" to locale, "connection_id" to model))
-                val message = result.objects("messages").lastOrNull()
-                if (message?.text("role") == "assistant" && result.objects("runs").firstOrNull()?.text("status") == "succeeded") {
-                    replies.add(text to message)
-                    session = id
+                if (ephemeral) {
+                    val turnsArray = JsonArray().apply {
+                        ephemeralReplies.takeLast(3).forEach { turn ->
+                            add(jsonBody("role" to "user", "content" to turn.prompt.take(1200), "end" to turn.scope?.objectOrNull("end")))
+                            add(jsonBody("role" to "assistant", "content" to turn.message.text("content").take(1200), "end" to turn.scope?.objectOrNull("end")))
+                        }
+                    }
+                    val result = vm.agent.request(
+                        "reader/ask",
+                        "POST",
+                        jsonBody(
+                            "content" to text,
+                            "reader" to reader,
+                            "locale" to locale,
+                            "connection_id" to model,
+                            "history" to turnsArray,
+                        ),
+                    )
+                    ephemeralReplies.add(CompanionTurn(text, result, reader))
                     if (input.trim() == text) input = ""
-                } else error = failed
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = friendlyError(e) }
-            finally { busy = false }
+                } else {
+                    val id = session ?: vm.agent.request(
+                        "conversations",
+                        "POST",
+                        jsonBody(
+                            "title" to text.take(80),
+                            "connection_id" to model,
+                            "scope" to "book",
+                            "book_id" to question.book,
+                        ),
+                    ).text("id")
+                    val result = vm.agent.request(
+                        "conversations/$id/messages",
+                        "POST",
+                        jsonBody("content" to text, "reader" to reader, "locale" to locale, "connection_id" to model),
+                    )
+                    val message = result.objects("messages").lastOrNull()
+                    if (message?.text("role") == "assistant" && result.objects("runs").firstOrNull()?.text("status") == "succeeded") {
+                        replies.add(CompanionTurn(text, message, reader))
+                        session = id
+                        if (input.trim() == text) input = ""
+                        refreshHistory()
+                    } else error = failed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = friendlyError(e)
+            } finally {
+                busy = false
+            }
         }
     }
+
     if (!available) {
         TextButton(restart) { Text(stringResource(R.string.book_new_position)) }
         return
     }
     val scroll = rememberScrollState()
     val chapter = question.edition.chapters.getOrNull(question.spine)?.title.orEmpty()
+    val currentEnd = question.endBlock
+    val currentOffset = question.endOffset
+    val activeTurns = (if (ephemeral) ephemeralReplies else replies).filter { turn ->
+        if (full || turn.scope == null) true
+        else !scopeAfter(turn.scope, question.spine, currentEnd, currentOffset)
+    }
     Column(Modifier.fillMaxSize().imePadding().testTag("reading-companion"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = {
+                    val opening = !historyOpen
+                    historyOpen = opening
+                    if (opening && !historyLoading) {
+                        scope.launch {
+                            historyLoading = true
+                            refreshHistory()
+                            historyLoading = false
+                        }
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.testTag("reading-history-toggle"),
+            ) {
+                Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (history.isNotEmpty()) "${stringResource(R.string.book_chat_history)} (${history.size})"
+                    else stringResource(R.string.book_chat_history),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            IconButton(
+                onClick = {
+                    ephemeral = false
+                    ephemeralReplies.clear()
+                    historyOpen = false
+                    reset()
+                },
+                enabled = !busy,
+                modifier = Modifier.testTag("reading-new-chat"),
+            ) {
+                Icon(Icons.Default.AddComment, stringResource(R.string.book_chat_new))
+            }
+            Spacer(Modifier.weight(1f))
+            FilterChip(
+                selected = ephemeral,
+                onClick = {
+                    val next = !ephemeral
+                    ephemeral = next
+                    ephemeralReplies.clear()
+                    if (next) historyOpen = false
+                    error = null
+                },
+                enabled = !busy,
+                label = { Text(stringResource(R.string.book_ephemeral_mode), maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("reading-ephemeral-toggle"),
+            )
+        }
+        if (historyOpen) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).testTag("reading-history-list"),
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                    if (historyLoading && history.isEmpty()) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (history.isEmpty()) {
+                        Text(
+                            stringResource(R.string.book_chat_history_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    } else {
+                        history.forEach { item ->
+                            val itemId = item.text("id")
+                            val title = item.text("title").ifBlank { stringResource(R.string.book_chat_new) }
+                            val selectedItem = !ephemeral && session == itemId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !busy) {
+                                        ephemeral = false
+                                        ephemeralReplies.clear()
+                                        historyOpen = false
+                                        scope.launch { loadBookConversation(itemId) }
+                                    }
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    title,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (selectedItem) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                IconButton(
+                                    onClick = { deleteHistory(itemId) },
+                                    enabled = !busy,
+                                ) {
+                                    Icon(Icons.Default.Delete, stringResource(R.string.book_chat_delete), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompanionModel(model, !busy, R.string.book_model_notice) { model = it; full = false; reset() }
-            TextButton({ if (full) { full = false; reset() } else confirm = true }, enabled = !busy) {
+            CompanionModel(model, !busy, R.string.book_model_notice) {
+                model = it
+                if (ephemeral) ephemeralReplies.clear()
+                else {
+                    full = false
+                    reset()
+                }
+            }
+            TextButton({ if (full) { full = false; if (ephemeral) ephemeralReplies.clear() else reset() } else confirm = true }, enabled = !busy) {
                 Text(if (full) stringResource(R.string.book_full) else stringResource(R.string.book_scope, chapter))
                 Icon(Icons.Default.ArrowDropDown, null)
             }
@@ -152,7 +428,15 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, ava
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (replies.isEmpty()) {
+            if (ephemeral && activeTurns.isEmpty()) {
+                Text(
+                    stringResource(R.string.book_ephemeral_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            if (activeTurns.isEmpty()) {
                 FlowRow {
                     TextButton({ ask(recap) }, enabled = !busy, modifier = Modifier.testTag("reading-recap")) {
                         Text(recap)
@@ -165,7 +449,9 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, ava
                     }
                 }
             }
-            replies.forEach { (prompt, message) ->
+            activeTurns.forEach { turn ->
+                val prompt = turn.prompt
+                val message = turn.message
                 val anchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
                 Surface(Modifier.align(Alignment.End).bringIntoViewRequester(anchor),
                     color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
@@ -224,7 +510,13 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, ava
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.book_full)) },
         text = { Text(stringResource(R.string.book_spoiler_warning)) },
-        confirmButton = { TextButton({ confirm = false; full = true; reset() }) { Text(stringResource(R.string.book_full)) } },
+        confirmButton = {
+            TextButton({
+                confirm = false
+                full = true
+                if (ephemeral) ephemeralReplies.clear() else reset()
+            }) { Text(stringResource(R.string.book_full)) }
+        },
         dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cancel)) } },
     )
 }

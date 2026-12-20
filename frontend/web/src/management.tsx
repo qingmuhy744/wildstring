@@ -24,6 +24,7 @@ import { FolderMetadataEditor } from './folder-metadata';
 import { LibrarySources } from './library-sources';
 import { MusicLibraryManager, LibrarySwitcher } from './music-libraries';
 import { BookLibraryManager, BookMetadataSourcesAdmin } from './book-libraries-admin';
+import { ReaderFontsManager } from './reader-fonts';
 import { PodcastIdentityAdmin } from './podcast-identity-admin';
 import { PodcastProgrammesAdmin } from './podcast-programmes-admin';
 import { PodcastSearchSettings } from './podcast-search-settings';
@@ -654,11 +655,14 @@ export function Management({
         {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
         {tab === 'downloads' && canPodcastAdmin && <PodcastDownloadManager />}
         {tab === 'book-libraries' && canImport && (
-          <BookLibraryManager
-            canOwner={canOwner}
-            onOpenLibrary={onOpenBookLibrary}
-            onOpenDrafts={onOpenDrafts}
-          />
+          <>
+            <BookLibraryManager
+              canOwner={canOwner}
+              onOpenLibrary={onOpenBookLibrary}
+              onOpenDrafts={onOpenDrafts}
+            />
+            <ReaderFontsManager />
+          </>
         )}
         {tab === 'book-metadata' && canImport && <BookMetadataSourcesAdmin />}
         {tab === 'providers' && canOwner && <ProviderSettings />}

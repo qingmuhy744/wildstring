@@ -22,6 +22,7 @@ export interface ReaderQuote {
 }
 export interface ReaderChat {
   book_id: string;
+  open?: boolean;
   edition?: { sha256: string; revision: string };
   spine: number;
   visibleEnd?: ReaderPosition;
@@ -257,7 +258,14 @@ export interface AgentRun {
   draft_ids: string[];
   trace_id?: string;
 }
+export interface ReaderAskResponse {
+  content: string;
+  passages?: ReaderPosition[];
+  card?: ConversationMessage['card'];
+}
 export interface Conversation {
+  scope?: 'assistant' | 'book';
+  book_id?: string | null;
   context_summary?: { summary: string; updated_at: string } | null;
   id: string;
   title: string;

@@ -1,7 +1,7 @@
 """Authenticated UI routes and an independently scoped tool transport."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
@@ -27,6 +27,7 @@ from wildstring.agent_models import (
     NotificationPreferences,
     NotificationRead,
     ReadAll,
+    ReaderAskCreate,
     Retry,
     RetryRunInput,
     Schedule,
@@ -527,10 +528,18 @@ def agent_router(service):
     @router.get("/conversations")
     def conversations(
         actor: Annotated[object, Depends(session)],
+        scope: Literal["assistant", "book"] = "assistant",
+        book_id: str | None = None,
         limit: int = Query(50, ge=1, le=100),
         offset: int = Query(0, ge=0, le=1000000),
     ):
-        return page(service.conversations(actor), limit, offset)
+        if scope == "assistant" and book_id is None:
+            return page(service.conversations(actor), limit, offset)
+        return page(service.conversations(actor, scope=scope, book_id=book_id), limit, offset)
+
+    @router.post("/reader/ask")
+    def reader_ask(body: ReaderAskCreate, actor: Annotated[object, Depends(session)]):
+        return service.reader_ask(actor, body)
 
     @router.post("/conversations")
     def create_conversation(body: ConversationCreate, actor: Annotated[object, Depends(session)]):
@@ -551,8 +560,14 @@ def agent_router(service):
         return service.rename_conversation(actor, identity, body)
 
     @router.delete("/conversations")
-    def delete_conversations(actor: Annotated[object, Depends(session)]):
-        return service.delete_conversation(actor)
+    def delete_conversations(
+        actor: Annotated[object, Depends(session)],
+        scope: Literal["assistant", "book"] = "assistant",
+        book_id: str | None = None,
+    ):
+        if scope == "assistant" and book_id is None:
+            return service.delete_conversation(actor)
+        return service.delete_conversation(actor, scope=scope, book_id=book_id)
 
     def wants_events(request: Request, stream: str):
         return stream == "1" or any(

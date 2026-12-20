@@ -20,11 +20,13 @@ from wildstring.agent_models import MessageCreate
 from wildstring.agent_research import SEARCH_TOOLS, public_url
 from wildstring.agent_stream import RunTimeline, event_frame, event_response
 from wildstring.books import recap
+from wildstring.books.access import book_record
 from wildstring.books.transcripts import transcript_coverage
 from wildstring.library.repository import now
 from wildstring.model_protocol import continuation
 from wildstring.model_protocol import parse as parse_model
 from wildstring.model_protocol import request as model_payload
+from wildstring.permissions import require_scope
 
 MODEL_TOOLS = {
     "search_tracks",
@@ -1188,24 +1190,49 @@ class Assistant:
                     updates,
                 )
 
-    def conversations(self, actor):
+    def _require_book_read(self, actor, book_id):
+        user = require_scope({"id": actor.user_id, "profile": actor.profile}, "books:read")
+        with self.database.connect(scoped=False) as db:
+            book_record(db, book_id, user)
+
+    def conversations(self, actor, *, scope="assistant", book_id=None):
+        if scope == "book":
+            if not book_id:
+                raise HTTPException(422, "invalid_conversation_scope")
+            self._require_book_read(actor, book_id)
+        else:
+            book_id = None
         self._backfill_default_titles(actor.user_id)
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT id,title,connection_id,created_at,updated_at FROM agent_conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC",
-                (actor.user_id,),
+                "SELECT id,title,connection_id,scope,book_id,created_at,updated_at "
+                "FROM agent_conversations WHERE user_id=? AND scope=? AND (? IS NULL OR book_id=?) "
+                "ORDER BY updated_at DESC,id DESC",
+                (actor.user_id, scope, book_id, book_id),
             ).fetchall()
         return [dict(row) for row in rows]
 
     def create_conversation(self, actor, body):
+        if body.scope == "book":
+            self._require_book_read(actor, body.book_id)
         selected = body.connection_id
         if selected:
             self.connection_for(actor, selected)
         identity = uuid4().hex
         with self.database.connect(write=True) as connection:
             connection.execute(
-                "INSERT INTO agent_conversations VALUES (?,?,?,?,?,?)",
-                (identity, actor.user_id, body.title, selected, now(), now()),
+                "INSERT INTO agent_conversations(id,user_id,title,connection_id,created_at,updated_at,scope,book_id) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    identity,
+                    actor.user_id,
+                    body.title,
+                    selected,
+                    now(),
+                    now(),
+                    body.scope,
+                    body.book_id,
+                ),
             )
         return self.conversation(actor, identity)
 
@@ -1213,11 +1240,14 @@ class Assistant:
         self._backfill_default_titles(actor.user_id, identity)
         with self.database.connect() as connection:
             row = connection.execute(
-                "SELECT id,title,connection_id,created_at,updated_at FROM agent_conversations WHERE id=? AND user_id=?",
+                "SELECT id,title,connection_id,scope,book_id,created_at,updated_at "
+                "FROM agent_conversations WHERE id=? AND user_id=?",
                 (identity, actor.user_id),
             ).fetchone()
             if row is None:
                 raise HTTPException(404, "conversation_not_found")
+            if row["scope"] == "book" and row["book_id"]:
+                self._require_book_read(actor, row["book_id"])
             messages = connection.execute(
                 "SELECT id,role,content,created_at,run_id FROM agent_messages WHERE conversation_id=? ORDER BY rowid",
                 (identity,),
@@ -1292,20 +1322,69 @@ class Assistant:
                 raise HTTPException(404, "conversation_not_found")
         return self.conversation(actor, identity)
 
-    def delete_conversation(self, actor, identity=None):
+    def delete_conversation(self, actor, identity=None, *, scope=None, book_id=None):
+        effective_scope = scope or "assistant"
+        if identity is None:
+            if effective_scope == "book":
+                if not book_id:
+                    raise HTTPException(422, "invalid_conversation_scope")
+                self._require_book_read(actor, book_id)
+            else:
+                book_id = None
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            busy = connection.execute(
-                "SELECT 1 FROM agent_runs r JOIN agent_conversations c ON c.id=r.conversation_id WHERE c.user_id=? AND (? IS NULL OR c.id=?) AND r.status='running'",
-                (actor.user_id, identity, identity),
-            ).fetchone()
-            if busy:
-                raise HTTPException(409, "conversation_busy")
-            connection.execute(
-                "DELETE FROM agent_conversations WHERE user_id=? AND (? IS NULL OR id=?)",
-                (actor.user_id, identity, identity),
-            )
+            if identity is not None:
+                busy = connection.execute(
+                    "SELECT 1 FROM agent_runs r JOIN agent_conversations c ON c.id=r.conversation_id "
+                    "WHERE c.user_id=? AND c.id=? AND r.status='running'",
+                    (actor.user_id, identity),
+                ).fetchone()
+                if busy:
+                    raise HTTPException(409, "conversation_busy")
+                connection.execute(
+                    "DELETE FROM agent_conversations WHERE user_id=? AND id=?",
+                    (actor.user_id, identity),
+                )
+            else:
+                busy = connection.execute(
+                    "SELECT 1 FROM agent_runs r JOIN agent_conversations c ON c.id=r.conversation_id "
+                    "WHERE c.user_id=? AND c.scope=? AND (? IS NULL OR c.book_id=?) AND r.status='running'",
+                    (actor.user_id, effective_scope, book_id, book_id),
+                ).fetchone()
+                if busy:
+                    raise HTTPException(409, "conversation_busy")
+                connection.execute(
+                    "DELETE FROM agent_conversations WHERE user_id=? AND scope=? AND (? IS NULL OR book_id=?)",
+                    (actor.user_id, effective_scope, book_id, book_id),
+                )
         return {"ok": True}
+
+    def reader_ask(self, actor, body):
+        """Stateless ephemeral reading Q&A: never persists to agent_conversations."""
+        configuration = self.connection_for(actor, body.connection_id)
+        title, quote, passages = recap.prepare(self, actor, body.reader, body.content)
+        history = [
+            {"role": turn.role, "content": turn.content[:1200]}
+            for turn in body.history
+            if turn.end is None or turn.end.key() <= body.reader.end.key()
+        ][-6:]
+        result = recap.answer(self, actor, body, configuration, (title, quote, passages, history))
+        sources = result.get("sources") or []
+        kind = sources[0].get("kind") if sources else None
+        if kind == "reader_card":
+            card = sources[0]["card"]
+            passages_out = sources[1:]
+        elif kind == "book_passage":
+            card = None
+            passages_out = sources
+        else:
+            card = None
+            passages_out = []
+        return {
+            "content": result["content"],
+            "passages": passages_out,
+            "card": card,
+        }
 
     def send_message(self, actor, identity, body, *, stream=False):
         return self._run_message(actor, identity, body, stream=stream)
@@ -1349,6 +1428,11 @@ class Assistant:
             )
         conversation = self.conversation(actor, identity)
         scope = recap.resolve(body.reader, conversation, retry_id)
+        if conversation["scope"] == "book":
+            if not scope or scope.book_id != conversation["book_id"]:
+                raise HTTPException(409, "reader_scope_changed")
+        elif scope is not None:
+            raise HTTPException(409, "reader_scope_changed")
         prepared = None
         if scope:
             question = (

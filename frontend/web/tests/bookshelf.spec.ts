@@ -1461,6 +1461,97 @@ test('阅读位置在滚动、分页和视口重排之间保留到字符', async
     .toMatchObject({ ...anchor, reading_mode: 'scroll' });
 });
 
+test('服务端托管外部阅读字体上传、应用与删除', async ({ page }, info) => {
+  if (info.project.name === 'mobile') return;
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '字体测试' + Date.now() },
+    })
+  ).json();
+  // Minimal valid SFNT TTF buffer with head + name tables.
+  const makeTtf = (family: string) => {
+    const encoded = Buffer.from(family, 'utf16le').swap16();
+    const record = Buffer.alloc(12);
+    record.writeUInt16BE(3, 0);
+    record.writeUInt16BE(1, 2);
+    record.writeUInt16BE(0x0804, 4);
+    record.writeUInt16BE(1, 6);
+    record.writeUInt16BE(encoded.length, 8);
+    record.writeUInt16BE(0, 10);
+    const nameHeader = Buffer.alloc(6);
+    nameHeader.writeUInt16BE(0, 0);
+    nameHeader.writeUInt16BE(1, 2);
+    nameHeader.writeUInt16BE(6 + record.length, 4);
+    const nameTable = Buffer.concat([nameHeader, record, encoded]);
+    const headTable = Buffer.alloc(54);
+    const header = Buffer.alloc(12);
+    Buffer.from([0, 1, 0, 0]).copy(header, 0);
+    header.writeUInt16BE(2, 4);
+    header.writeUInt16BE(32, 6);
+    header.writeUInt16BE(1, 8);
+    header.writeUInt16BE(0, 10);
+    const headOffset = 12 + 32;
+    const nameOffset = headOffset + headTable.length;
+    const entries = Buffer.alloc(32);
+    entries.write('head', 0, 'ascii');
+    entries.writeUInt32BE(headOffset, 8);
+    entries.writeUInt32BE(headTable.length, 12);
+    entries.write('name', 16, 'ascii');
+    entries.writeUInt32BE(nameOffset, 24);
+    entries.writeUInt32BE(nameTable.length, 28);
+    return Buffer.concat([header, entries, headTable, nameTable]);
+  };
+  try {
+    const { id } = await (
+      await page.request.post('/api/v1/books/upload', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '字体样书.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('第一章 墨香\n这是用于验证服务端托管外部阅读字体的正文。'),
+          },
+        },
+      })
+    ).json();
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-reader');
+    await reader.getByRole('button', { name: '排版', exact: true }).click();
+    await reader.getByRole('button', { name: '管理字体', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '阅读字体' });
+    await expect(dialog).toBeVisible();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      dialog.getByRole('button', { name: '上传字体', exact: true }).click(),
+    ]);
+    await chooser.setFiles({
+      name: 'ws-demo.ttf',
+      mimeType: 'font/ttf',
+      buffer: makeTtf('测试书宋'),
+    });
+    await expect(dialog.getByText('测试书宋', { exact: true })).toBeVisible();
+    await dialog.screenshot({
+      path: info.outputPath('reader-fonts-dialog-light.png'),
+      animations: 'disabled',
+    });
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    const fontSelect = reader.getByRole('combobox', { name: '字体' });
+    await expect(fontSelect.locator('option', { hasText: '测试书宋' })).toHaveCount(1);
+    await reader.getByRole('button', { name: '管理字体', exact: true }).click();
+    page.once('dialog', (d) => d.accept());
+    await dialog.getByRole('button', { name: '删除字体 测试书宋' }).click();
+    await expect(dialog.getByText('尚未上传外部阅读字体。')).toBeVisible();
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(fontSelect.locator('option', { hasText: '测试书宋' })).toHaveCount(0);
+  } finally {
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
+  }
+});
+
 test('书库管理提供跨卷失败、导出反馈和访问受限说明', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
