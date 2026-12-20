@@ -59,6 +59,7 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let cfg = Config::from_env();
             cfg.ensure_dirs()?;
+            cfg.apply_process_tmpdir();
             let db = Db::open(cfg.db_path())?;
             let state = AppState::new(cfg, db);
             let res = ws_music::import_directory(&state, &library_id, &source_dir)
@@ -69,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
         Commands::Serve => {
             let cfg = Config::from_env();
             cfg.ensure_dirs()?;
+            cfg.apply_process_tmpdir();
             let db = Db::open(cfg.db_path())?;
             if let Some(ref pw) = cfg.admin_password {
                 ws_core::auth::bootstrap_admin(&db, pw)?;

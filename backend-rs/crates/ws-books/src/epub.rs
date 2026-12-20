@@ -56,7 +56,10 @@ fn read_zip_entry(archive: &mut ZipArchive<std::fs::File>, name: &str) -> Option
         let Ok(mut entry) = archive.by_index(i) else {
             continue;
         };
-        if normalize_zip_path(entry.name()) == target {
+        let Ok(entry_name) = entry.name() else {
+            continue;
+        };
+        if normalize_zip_path(&entry_name) == target {
             let mut buf = Vec::new();
             entry.read_to_end(&mut buf).ok()?;
             return Some(buf);
@@ -109,8 +112,10 @@ fn find_opf_path(archive: &mut ZipArchive<std::fs::File>) -> ApiResult<String> {
     // Fallback: locate first .opf in archive
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            if entry.name().to_ascii_lowercase().ends_with(".opf") {
-                return Ok(normalize_zip_path(entry.name()));
+            if let Ok(entry_name) = entry.name() {
+                if entry_name.to_ascii_lowercase().ends_with(".opf") {
+                    return Ok(normalize_zip_path(&entry_name));
+                }
             }
         }
     }

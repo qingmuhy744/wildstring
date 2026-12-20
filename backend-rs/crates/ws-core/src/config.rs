@@ -132,9 +132,13 @@ impl Config {
         std::fs::create_dir_all(self.cache_dir().join("covers"))?;
         std::fs::create_dir_all(self.cache_dir().join("transcoding"))?;
         std::fs::create_dir_all(&self.tmp_dir)?;
-        // Direct temp files away from undersized container /tmp tmpfs mounts
-        std::env::set_var("TMPDIR", &self.tmp_dir);
         Ok(())
+    }
+
+    /// Direct process temp files away from undersized container `/tmp` tmpfs mounts.
+    /// Call only once during single-instance CLI startup, never from parallel tests.
+    pub fn apply_process_tmpdir(&self) {
+        std::env::set_var("TMPDIR", &self.tmp_dir);
     }
 }
 

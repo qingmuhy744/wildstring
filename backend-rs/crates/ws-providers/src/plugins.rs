@@ -276,7 +276,10 @@ pub fn inspect_plugin_package(bytes: &[u8]) -> ApiResult<(PluginManifest, String
         let mut file = archive
             .by_index(i)
             .map_err(|_| ApiError::unprocessable("invalid_plugin_archive"))?;
-        let name = file.name().to_string();
+        let name = file
+            .name()
+            .map_err(|_| ApiError::unprocessable("invalid_plugin_archive"))?
+            .to_string();
         if !validate_safe_rel_path(&name) && !name.ends_with('/') {
             return Err(ApiError::unprocessable("unsafe_plugin_archive_path"));
         }
