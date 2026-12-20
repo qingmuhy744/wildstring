@@ -7,6 +7,7 @@ import { api, ApiError } from './api';
 import { openModalDialog } from './modal-dialog';
 import type {
   AssistantContext,
+  ReaderAskResponse,
   ReaderChat,
   ReaderMode,
   ReaderPosition,
@@ -15,6 +16,7 @@ import type {
   AgentPage,
   AgentRun,
   Conversation,
+  ConversationMessage,
 } from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
@@ -82,18 +84,24 @@ export function Assistant({
     : '';
   const sendMode = useAssistantSendMode();
   const sessions = useWorkspaceResource<AgentPage<Conversation>>(
-      reader ? null : '/agent/conversations?limit=100',
+      reader
+        ? `/agent/conversations?scope=book&book_id=${encodeURIComponent(reader.book_id)}&limit=100`
+        : '/agent/conversations?limit=100',
     ),
     connections = useModelConnections();
   const [selected, setSelected] = useState<string | null>(null),
     [conversation, setConversation] = useState<Conversation | null>(null),
-    [historyOpen, setHistoryOpen] = useState(true),
+    [historyOpen, setHistoryOpen] = useState(!reader),
+    [ephemeral, setEphemeral] = useState(false),
+    [ephemeralMessages, setEphemeralMessages] = useState<ConversationMessage[]>([]),
     [content, setContent] = useState(''),
     [selectedModel, setConnection] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<React.ReactNode>(''),
     [readError, setReadError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
+  const resumedBook = useRef<string | null>(null),
+    userCleared = useRef(false);
   const connection =
     connections.models.find((item) => item.id === selectedModel)?.id ?? connections.models[0]?.id;
   const text = prefix + content.trim();
@@ -115,6 +123,27 @@ export function Assistant({
   useEffect(() => {
     if (quote) textarea.current?.focus({ preventScroll: true });
   }, [quote]);
+  useEffect(() => {
+    if (!reader || reader.open !== false) return;
+    setEphemeral(false);
+    setEphemeralMessages([]);
+  }, [reader?.open]);
+  useEffect(() => {
+    if (!reader || ephemeral || selected || conversation || userCleared.current) return;
+    if (resumedBook.current === reader.book_id) return;
+    const latest = sessions.value?.items?.[0];
+    if (!latest) return;
+    resumedBook.current = reader.book_id;
+    setConnection(latest.connection_id || '');
+    setSelected(latest.id);
+  }, [reader?.book_id, ephemeral, selected, conversation, sessions.value]);
+  useEffect(() => {
+    if (!reader || !conversation?.messages?.length) return;
+    const lastScope = [...conversation.messages]
+      .reverse()
+      .find((item) => item.role === 'user' && item.reader)?.reader;
+    if (lastScope?.mode) setReaderMode(lastScope.mode);
+  }, [reader?.book_id, conversation?.id]);
 
   function loadConversation() {
     request.current?.abort();
@@ -307,7 +336,9 @@ export function Assistant({
     if (
       busy ||
       running ||
-      (retry ? !conversation : overLimit || !content.trim() || (!!selected && !conversation))
+      (retry
+        ? !conversation
+        : overLimit || !content.trim() || (!ephemeral && !!selected && !conversation))
     )
       return;
     let scope: ReaderScope | undefined;
@@ -341,6 +372,63 @@ export function Assistant({
     setNotice(reader ? '' : t('assistant.searchingNotice'));
     const controller = new AbortController();
     mutation.current = controller;
+    if (reader && ephemeral && !retry && scope) {
+      try {
+        const turns = ephemeralMessages.slice(-6).map((item) => ({
+          role: item.role,
+          content: item.content.slice(0, 1200),
+          end: item.reader?.end,
+        }));
+        const answer = await api<ReaderAskResponse>('/agent/reader/ask', {
+          method: 'POST',
+          body: JSON.stringify({
+            content: text,
+            reader: scope,
+            connection_id: model,
+            locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
+            history: turns,
+          }),
+          signal: controller.signal,
+        });
+        if (epoch !== sequence.current) return;
+        const stamp = new Date().toISOString();
+        const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        setEphemeralMessages((current) => [
+          ...current,
+          {
+            id: `eph-u-${key}`,
+            role: 'user',
+            content: text,
+            reader: scope,
+            created_at: stamp,
+          },
+          {
+            id: `eph-a-${key}`,
+            role: 'assistant',
+            content: answer.content,
+            passages: answer.passages,
+            card: answer.card,
+            reader: scope,
+            created_at: stamp,
+          },
+        ]);
+        setContent('');
+        setContext(undefined);
+        reader.clearQuote();
+        setNotice('');
+      } catch (reason) {
+        if (epoch === sequence.current) {
+          setError(errorFeedback(reason));
+          setNotice('');
+        }
+      } finally {
+        if (epoch === sequence.current) {
+          setBusy(false);
+          connections.reload();
+        }
+      }
+      return;
+    }
     let accepted = false;
     try {
       let session = conversation;
@@ -350,6 +438,7 @@ export function Assistant({
           body: JSON.stringify({
             title: [name, content.trim()].filter(Boolean).join(' · ').slice(0, 80),
             connection_id: model,
+            ...(reader ? { scope: 'book', book_id: reader.book_id } : {}),
           }),
           signal: controller.signal,
         });
@@ -487,16 +576,21 @@ export function Assistant({
       setBusy(false);
     }
   }
-  const history = conversation?.messages ?? [];
+  const history = reader && ephemeral ? ephemeralMessages : (conversation?.messages ?? []);
   const boundary = quote?.end ?? reader?.visibleEnd;
   const hiddenRuns = new Set(
-    reader && readerMode !== 'full'
+    reader && readerMode !== 'full' && !ephemeral
       ? history
           .filter((m) => m.reader && (!boundary || after(m.reader.end, boundary)))
           .map((m) => m.run_id)
       : [],
   );
-  const chatMessages = hiddenRuns.size ? history.filter((m) => !hiddenRuns.has(m.run_id)) : history;
+  const chatMessages =
+    reader && readerMode !== 'full' && ephemeral
+      ? history.filter((m) => !m.reader || (boundary && !after(m.reader.end, boundary)))
+      : hiddenRuns.size
+        ? history.filter((m) => !hiddenRuns.has(m.run_id))
+        : history;
   const priorScope = history.at(-2)?.reader ?? history.at(-1)?.reader;
   const archivedReading = !reader && !!priorScope;
   const cutoff =
@@ -509,17 +603,23 @@ export function Assistant({
       ? conversation?.runs?.find((run) => !matchedRuns.has(run.id))
       : undefined;
   const loadingChat =
-    (!!selected && !conversation && !readError) || (sessions.loading && !sessions.value);
+    !ephemeral &&
+    ((!!selected && !conversation && !readError) || (sessions.loading && !sessions.value));
 
   const hasHistory = !!sessions.value?.items.length;
   const showHistory = hasHistory && historyOpen;
   const newChat = (
     <button
+      type="button"
       disabled={busy}
       onClick={() => {
+        userCleared.current = true;
+        setEphemeral(false);
+        setEphemeralMessages([]);
         setContext(undefined);
         setSelected(null);
         setConversation(null);
+        if (reader) setHistoryOpen(false);
         setError('');
         setNotice('');
       }}
@@ -527,31 +627,101 @@ export function Assistant({
       {t('assistant.newChat')}
     </button>
   );
+  const sessionList = (
+    <div className="workspace-session-list">
+      {sessions.value?.items.map((session) => (
+        <RowMenu
+          className="workspace-session-entry"
+          key={session.id}
+          label={session.title}
+          disabled={busy}
+          actions={[
+            {
+              label: t('assistant.rename'),
+              icon: 'edit',
+              run: () => setHistoryAction({ kind: 'rename', session }),
+            },
+            {
+              label: t('assistant.delete'),
+              icon: 'remove',
+              danger: true,
+              run: () => setHistoryAction({ kind: 'delete', session }),
+            },
+          ]}
+        >
+          <button
+            className="workspace-session"
+            aria-pressed={!ephemeral && selected === session.id}
+            disabled={busy}
+            onClick={() => {
+              setEphemeral(false);
+              setEphemeralMessages([]);
+              setContext(undefined);
+              if (selected !== session.id) setConnection(session.connection_id || '');
+              setSelected(session.id);
+              if (reader) setHistoryOpen(false);
+            }}
+          >
+            {session.title}
+          </button>
+        </RowMenu>
+      ))}
+    </div>
+  );
   return (
     <section className="workspace-page assistant-page" aria-label={t('assistant.aria')}>
       {reader ? (
         <header className="reader-chat-head">
           <h2>{t('companion.askSelection')}</h2>
-          {conversation && newChat}
-          <button
-            type="button"
-            className="reader-chat-pin"
-            aria-pressed={reader.pinned}
-            aria-label={t('companion.pinChat')}
-            title={t(reader.pinned ? 'companion.floatChat' : 'companion.pinChat')}
-            onClick={reader.togglePin}
-          >
-            <Icon name="pin" />
-            {t(reader.pinned ? 'companion.pinned' : 'companion.pin')}
-          </button>
-          <button
-            type="button"
-            className="dialog-close"
-            onClick={reader.close}
-            aria-label={t('common.close')}
-          >
-            <Icon name="close" />
-          </button>
+          <div className="reader-chat-head-actions">
+            {hasHistory && (
+              <button
+                type="button"
+                className="reader-chat-tool"
+                aria-expanded={showHistory}
+                onClick={() => setHistoryOpen(!historyOpen)}
+              >
+                {t('companion.history')}
+              </button>
+            )}
+            {(conversation || ephemeral) && newChat}
+            <button
+              type="button"
+              className="reader-chat-tool reader-chat-ephemeral"
+              aria-pressed={ephemeral}
+              title={t('companion.ephemeralHint')}
+              disabled={busy}
+              onClick={() => {
+                const next = !ephemeral;
+                setEphemeral(next);
+                setEphemeralMessages([]);
+                if (next) setHistoryOpen(false);
+                setError('');
+                setNotice('');
+              }}
+            >
+              {t('companion.ephemeral')}
+            </button>
+            <button
+              type="button"
+              className="reader-chat-pin"
+              aria-pressed={reader.pinned}
+              aria-label={t('companion.pinChat')}
+              title={t(reader.pinned ? 'companion.floatChat' : 'companion.pinChat')}
+              onClick={reader.togglePin}
+            >
+              <Icon name="pin" />
+              {t(reader.pinned ? 'companion.pinned' : 'companion.pin')}
+            </button>
+            <button
+              type="button"
+              className="dialog-close"
+              onClick={reader.close}
+              aria-label={t('common.close')}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
         </header>
       ) : (
         <WorkspaceHeader title={t('assistant.aria')}>
@@ -571,8 +741,8 @@ export function Assistant({
         unavailable={sessions.unsupported}
       />
       {!sessions.unsupported && (
-        <div className={`workspace-two-column ${showHistory ? '' : 'no-sessions'}`}>
-          {showHistory && (
+        <div className={`workspace-two-column ${showHistory && !reader ? '' : 'no-sessions'}`}>
+          {showHistory && !reader && (
             <aside
               className="workspace-card"
               id="assistant-history"
@@ -582,47 +752,17 @@ export function Assistant({
                 <h2>{t('assistant.recent')}</h2>
                 {newChat}
               </div>
-              <div className="workspace-session-list">
-                {sessions.value?.items.map((session) => (
-                  <RowMenu
-                    className="workspace-session-entry"
-                    key={session.id}
-                    label={session.title}
-                    disabled={busy}
-                    actions={[
-                      {
-                        label: t('assistant.rename'),
-                        icon: 'edit',
-                        run: () => setHistoryAction({ kind: 'rename', session }),
-                      },
-                      {
-                        label: t('assistant.delete'),
-                        icon: 'remove',
-                        danger: true,
-                        run: () => setHistoryAction({ kind: 'delete', session }),
-                      },
-                    ]}
-                  >
-                    <button
-                      className="workspace-session"
-                      aria-pressed={selected === session.id}
-                      disabled={busy}
-                      onClick={() => {
-                        setContext(undefined);
-                        if (selected !== session.id) setConnection(session.connection_id || '');
-                        setSelected(session.id);
-                      }}
-                    >
-                      {session.title}
-                    </button>
-                  </RowMenu>
-                ))}
-              </div>
+              {sessionList}
             </aside>
           )}
           <div className="workspace-card">
+            {reader && showHistory && (
+              <section className="reader-history-drawer" aria-label={t('companion.history')}>
+                {sessionList}
+              </section>
+            )}
             <div className="workspace-card-head">
-              {hasHistory && (
+              {!reader && hasHistory && (
                 <button
                   type="button"
                   className="assistant-history-toggle"
@@ -717,6 +857,9 @@ export function Assistant({
                 </details>
               )}
               {loadingChat && <p role="status">{t('common.loading')}</p>}
+              {reader && ephemeral && !chatMessages.length && (
+                <p className="muted reader-ephemeral-hint">{t('companion.ephemeralEmpty')}</p>
+              )}
               {!reader &&
                 !context &&
                 !loadingChat &&
@@ -996,7 +1139,7 @@ export function Assistant({
                 required
                 maxLength={messageLimit}
                 value={content}
-                disabled={busy || running || (!!selected && !conversation)}
+                disabled={busy || running || (!ephemeral && !!selected && !conversation)}
                 onChange={(e) => setContent(e.target.value)}
                 onCompositionStart={() => {
                   composing.current = true;
@@ -1029,7 +1172,11 @@ export function Assistant({
               <button
                 className="primary"
                 disabled={
-                  busy || running || (!!selected && !conversation) || overLimit || !content.trim()
+                  busy ||
+                  running ||
+                  (!ephemeral && !!selected && !conversation) ||
+                  overLimit ||
+                  !content.trim()
                 }
               >
                 {busy ? t('assistant.processing') : t('assistant.send')}

@@ -23,6 +23,13 @@ import { api, ApiError } from './api';
 import type { ReaderChat, ReaderQuote, ReaderPosition } from './agent-api';
 import { Icon } from './icons';
 import { ReadingStatus, useChapterVisits } from './book-chapter-list';
+import {
+  ReaderFontsDialog,
+  ensureWebFontLoaded,
+  fetchReaderFonts,
+  readerFontCssName,
+  type ReaderFontList,
+} from './reader-fonts';
 import { readPreference, writePreference } from './user-preferences';
 
 function chapterKey(title: string | null) {
@@ -448,8 +455,9 @@ function loadReaderType() {
     const value = Number(readPreference('reader-' + key) ?? defaultType[key]);
     return value >= min && value <= max ? value : defaultType[key];
   };
+  const storedFont = readPreference('reader-font') || 'serif';
   return {
-    font: readPreference('reader-font') === 'sans-serif' ? 'sans-serif' : 'serif',
+    font: storedFont === 'sans-serif' || storedFont.startsWith('custom:') ? storedFont : 'serif',
     size: read('size', 14, 24),
     lineHeight: read('lineHeight', 1.2, 2.2),
     gap: read('gap', 0, 1.5),
@@ -508,6 +516,41 @@ export function BookReader({
   const [dark, setDark] = useState(() => readPreference('reader-dark') === '1');
   const [typography, setTypography] = useState(loadReaderType);
   const { font, size, lineHeight, gap, indent, width } = typography;
+  const [fontsData, setFontsData] = useState<ReaderFontList>({ items: [], can_manage: false });
+  const [fontsDialogOpen, setFontsDialogOpen] = useState(false);
+  const [loadedFontCss, setLoadedFontCss] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchReaderFonts(controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setFontsData(list);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    if (!font.startsWith('custom:')) {
+      setLoadedFontCss(null);
+      return;
+    }
+    const id = font.slice('custom:'.length);
+    const matched = fontsData.items.find((item) => item.id === id);
+    if (!matched) {
+      setLoadedFontCss(null);
+      return;
+    }
+    let active = true;
+    void ensureWebFontLoaded(matched)
+      .then((family) => {
+        if (active) setLoadedFontCss(family);
+      })
+      .catch(() => {
+        if (active) setLoadedFontCss(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [font, fontsData.items]);
   function changeType(changes: Partial<typeof defaultType>) {
     setTypography((current) => ({ ...current, ...changes }));
     for (const [name, value] of Object.entries(changes))
@@ -1714,11 +1757,21 @@ export function BookReader({
                   <div className="book-type-font">
                     <select
                       aria-label={t('bookshelf.font')}
-                      value={font}
+                      value={
+                        font.startsWith('custom:') &&
+                        !fontsData.items.some((item) => `custom:${item.id}` === font)
+                          ? 'serif'
+                          : font
+                      }
                       onChange={(event) => changeType({ font: event.target.value })}
                     >
                       <option value="serif">{t('bookshelf.serif')}</option>
                       <option value="sans-serif">{t('bookshelf.sans')}</option>
+                      {fontsData.items.map((item) => (
+                        <option key={item.id} value={`custom:${item.id}`}>
+                          {item.name}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
@@ -1731,6 +1784,15 @@ export function BookReader({
                       {t('bookshelf.dark')}
                     </button>
                   </div>
+                  {fontsData.can_manage && (
+                    <button
+                      type="button"
+                      className="book-manage-fonts-btn"
+                      onClick={() => setFontsDialogOpen(true)}
+                    >
+                      {t('bookshelf.manageFonts')}
+                    </button>
+                  )}
                   {(
                     [
                       ['size', t('bookshelf.fontSize'), 14, 24, 1, size + ' px'],
@@ -1996,7 +2058,13 @@ export function BookReader({
               className="book-reader-document"
               style={
                 {
-                  fontFamily: font === 'serif' ? 'var(--font-display)' : 'var(--font-sans)',
+                  fontFamily:
+                    font.startsWith('custom:') &&
+                    loadedFontCss === readerFontCssName(font.slice('custom:'.length))
+                      ? `"${loadedFontCss}", var(--font-display)`
+                      : font === 'serif'
+                        ? 'var(--font-display)'
+                        : 'var(--font-sans)',
                   fontSize: size,
                   lineHeight,
                   '--book-gap': gap + 'em',
@@ -2064,6 +2132,7 @@ export function BookReader({
             <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
               {renderAssistant({
                 book_id: book.id,
+                open: chat.open,
                 edition,
                 spine,
                 visibleEnd: visibleEnd?.spine_index === spine ? visibleEnd : undefined,
@@ -2093,6 +2162,12 @@ export function BookReader({
           </aside>
         )}
       </div>
+      {fontsDialogOpen && (
+        <ReaderFontsDialog
+          onClose={() => setFontsDialogOpen(false)}
+          onChanged={(next) => setFontsData(next)}
+        />
+      )}
       <footer className="book-reader-footer">
         <div className="book-reader-rail book-reader-footer-inner">
           {chapters.length ? (

@@ -200,7 +200,7 @@ internal fun BoxScope.BookReaderDialog(
             Modifier.align(Alignment.Center)
                 .padding(16.dp)
                 .widthIn(max = 360.dp)
-                .heightIn(max = 480.dp)
+                .heightIn(max = 560.dp)
                 .let { if (testTag != null) it.testTag(testTag) else it },
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerLow,

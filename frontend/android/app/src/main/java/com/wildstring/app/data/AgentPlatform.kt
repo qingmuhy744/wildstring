@@ -93,6 +93,11 @@ internal fun agentError(status: Int, code: String): String {
         code == "ai_content_filtered" -> AppLanguage.string(R.string.agent_plat_err_ai_content_filtered)
         code == "ai_response_failed" -> AppLanguage.string(R.string.agent_plat_err_ai_response_failed)
         code == "memory_limit_reached" -> AppLanguage.string(R.string.agent_plat_err_memory_limit_reached)
+        code == "invalid_font_file" -> AppLanguage.string(R.string.agent_plat_err_invalid_font_file)
+        code == "font_too_large" -> AppLanguage.string(R.string.agent_plat_err_font_too_large)
+        code == "font_already_exists" -> AppLanguage.string(R.string.agent_plat_err_font_already_exists)
+        code == "font_not_found" -> AppLanguage.string(R.string.agent_plat_err_font_not_found)
+        code == "invalid_conversation_scope" -> AppLanguage.string(R.string.agent_plat_err_invalid_conversation_scope)
         status == 401 -> AppLanguage.string(R.string.agent_plat_err_status_401)
         status == 403 -> AppLanguage.string(R.string.agent_plat_err_status_403)
         status == 404 -> AppLanguage.string(R.string.agent_plat_err_status_404)
@@ -142,7 +147,7 @@ class AgentPlatform(
         val api = repository.agentApi()
         val response = when (method) {
             "GET" -> api.agentGet(target); "POST" -> api.agentPost(target, body,
-                if (segments.lastOrNull() in listOf("messages", "test")) AgentRequestPolicy() else null); "PATCH" -> api.agentPatch(target, body)
+                if (segments.lastOrNull() in listOf("messages", "test", "ask")) AgentRequestPolicy() else null); "PATCH" -> api.agentPatch(target, body)
             "PUT" -> api.agentPut(target, body); "DELETE" -> api.agentDelete(target); else -> error("Unsupported method")
         }
         requireOwner(owner)

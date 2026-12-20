@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.em
@@ -63,5 +64,14 @@ class BookReaderTextTest {
         assertEquals(FontWeight.Bold, bold.item.fontWeight)
         assertEquals(0, bold.start)
         assertEquals(1, bold.end)
+    }
+
+    @Test fun customFontAppliesOnlyWhenLoadedAndFallsBackCleanly() {
+        val custom = FontFamily.Monospace
+        val selected = ReaderTypography(serif = true, fontId = "font-123")
+        assertEquals(custom, selected.style(block, customFont = custom).fontFamily)
+        assertEquals(FontFamily.Serif, selected.style(block, customFont = null).fontFamily)
+        val builtIn = ReaderTypography(serif = false, fontId = null)
+        assertEquals(FontFamily.SansSerif, builtIn.style(block, customFont = custom).fontFamily)
     }
 }

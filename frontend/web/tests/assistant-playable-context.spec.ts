@@ -481,3 +481,92 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
 });
+
+test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', async ({ page }, info) => {
+  await login(page);
+  const removeModel = await readingModel(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '分书历史测试' + Date.now() },
+    })
+  ).json();
+  try {
+    const { id } = await (
+      await page.request.post('/api/v1/books/upload', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '潮汐笔记.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('第一章 渡口\n林川在渡口等到了晚班船。\n'),
+          },
+        },
+      })
+    ).json();
+    let askHits = 0;
+    let createHits = 0;
+    await page.route('**/api/v1/agent/conversations', async (route) => {
+      if (route.request().method() === 'POST') createHits++;
+      await route.continue();
+    });
+    await page.route('**/api/v1/agent/reader/ask', async (route) => {
+      askHits++;
+      await route.fulfill({
+        json: {
+          content: '临时回答：林川在渡口等船。',
+          passages: [{ spine_index: 0, block_index: 1, char_offset: 0 }],
+          card: null,
+        },
+      });
+    });
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-reader');
+    const panel = reader.getByRole('complementary', { name: '问 AI 助手' });
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await input(page).fill('记录一条本书对话');
+    await input(page).press('Control+Enter');
+    await expect(panel.locator('.workspace-message.assistant')).toBeVisible();
+    expect(createHits).toBe(1);
+
+    // Book conversation must NOT appear in global Assistant.
+    await page.goto('/');
+    await section(page, '助手');
+    await expect(page.locator('#assistant-history')).toHaveCount(0);
+
+    // Reopening the book auto-resumes the saved book conversation and exposes the history drawer.
+    await page.goto('/books/' + id + '/read');
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await expect(panel.locator('.workspace-message.user')).toContainText('记录一条本书对话');
+    await panel.getByRole('button', { name: '历史', exact: true }).click();
+    await expect(panel.locator('.reader-history-drawer')).toBeVisible();
+    await panel.screenshot({
+      path: info.outputPath('reader-history-light.png'),
+      animations: 'disabled',
+    });
+    await panel.getByRole('button', { name: '历史', exact: true }).click();
+
+    // Ephemeral mode routes to /agent/reader/ask and creates zero conversations.
+    await panel.getByRole('button', { name: '临时', exact: true }).click();
+    await expect(panel.getByText(/临时通道/)).toBeVisible();
+    await input(page).fill('随手问一句不留痕');
+    await input(page).press('Control+Enter');
+    await expect(panel.getByText('临时回答：林川在渡口等船。')).toBeVisible();
+    expect(askHits).toBe(1);
+    expect(createHits).toBe(1);
+    await panel.screenshot({
+      path: info.outputPath('reader-ephemeral-light.png'),
+      animations: 'disabled',
+    });
+    // Closing reader panel discards ephemeral mode and messages.
+    await panel.getByRole('button', { name: '关闭', exact: true }).click();
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await expect(panel.getByText('临时回答：林川在渡口等船。')).toHaveCount(0);
+    await expect(panel.locator('.workspace-message.user')).toContainText('记录一条本书对话');
+  } finally {
+    await removeModel();
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
+  }
+});

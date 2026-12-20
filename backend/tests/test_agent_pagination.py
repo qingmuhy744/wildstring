@@ -83,7 +83,7 @@ def test_conversation_pages_reach_real_database_history_beyond_100(settings, aut
         actor = service.current_actor("admin")
         with service.database.connect(write=True) as database:
             database.executemany(
-                "INSERT INTO agent_conversations VALUES (?,?,?,?,?,?)",
+                "INSERT INTO agent_conversations(id,user_id,title,connection_id,created_at,updated_at) VALUES (?,?,?,?,?,?)",
                 [
                     (
                         f"history-{i:03}",

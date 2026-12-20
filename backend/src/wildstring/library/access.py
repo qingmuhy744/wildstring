@@ -42,6 +42,7 @@ EXEMPT_PREFIXES = (
     "settings",
     "cast",
     "events",
+    "reader-fonts",
 )
 EXACT_EXEMPT_PATHS = frozenset(
     {

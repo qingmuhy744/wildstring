@@ -152,6 +152,20 @@ data class PdfInkNote(
     @SerializedName("bboxes") val bboxes: List<List<Float>>? = null,
     @SerializedName("updated_at") val updatedAt: Double = 0.0,
 )
+data class ReaderFont(
+    @SerializedName("id") val id: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("family") val family: String = "",
+    @SerializedName("format") val format: String = "ttf",
+    @SerializedName("filename") val filename: String = "",
+    @SerializedName("sha256") val sha256: String = "",
+    @SerializedName("file_size") val fileSize: Long = 0L,
+    @SerializedName("created_at") val createdAt: Double = 0.0,
+)
+data class ReaderFontsResponse(
+    @SerializedName("items") val items: List<ReaderFont> = emptyList(),
+    @SerializedName("can_manage") val canManage: Boolean = false,
+)
 data class BookNoteSettings(
     @SerializedName("sync_recognized_notes") val syncRecognizedNotes: Boolean = false,
     @SerializedName("allow_worker_note_processing") val allowWorkerNoteProcessing: Boolean = false,

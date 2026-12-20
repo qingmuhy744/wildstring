@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
@@ -22,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.wildstring.app.data.CacheLimits
+import com.wildstring.app.data.FontDownloadState
+import com.wildstring.app.data.ReaderFont
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +77,8 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     var section by rememberSaveable(settingsOwner, initialSection) { mutableStateOf<SettingsSection?>(initialSection) }
     val activeSection = section ?: if (wide) SettingsSection.Account else null
     val modelStates by vm.handwritingModels.states.collectAsStateWithLifecycle()
+    val readerFontsState by vm.readerFonts.state.collectAsStateWithLifecycle()
+    var deletingFont by remember(settingsOwner) { mutableStateOf<ReaderFont?>(null) }
     val sidebarScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
@@ -98,6 +104,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         if (activeSection == SettingsSection.Storage) {
             usage = vm.cacheUsage()
             vm.handwritingModels.refresh()
+            vm.readerFonts.refresh()
         }
     }
     LaunchedEffect(settingsOwner, activeSection) {
@@ -372,6 +379,107 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    SettingsGroup(stringResource(R.string.reader_fonts_group)) {
+                        val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                            if (uri != null) vm.readerFonts.upload(uri)
+                        }
+                        if (readerFontsState.loading && readerFontsState.items.isEmpty()) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
+                        } else if (readerFontsState.items.isEmpty()) {
+                            Text(
+                                stringResource(R.string.reader_fonts_empty),
+                                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            readerFontsState.items.forEachIndexed { idx, font ->
+                                if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                val dl = readerFontsState.downloads[font.id] ?: FontDownloadState.NotDownloaded
+                                val statusText = when (dl) {
+                                    FontDownloadState.Downloading -> stringResource(R.string.reader_fonts_downloading)
+                                    FontDownloadState.Downloaded -> stringResource(R.string.reader_fonts_cached)
+                                    is FontDownloadState.Failed -> stringResource(R.string.reader_fonts_failed)
+                                    FontDownloadState.NotDownloaded -> stringResource(R.string.reader_fonts_not_downloaded)
+                                }
+                                ListItem(
+                                    modifier = Modifier.testTag("reader-font-row-${font.id}"),
+                                    headlineContent = { Text(font.name, fontFamily = readerFontsState.loadedFamilies[font.id] ?: FontFamily.Default) },
+                                    supportingContent = {
+                                        Text(
+                                            "${font.format.uppercase()} · ${mb(font.fileSize)} · $statusText",
+                                            color = if (dl is FontDownloadState.Failed) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    leadingContent = { Icon(Icons.Default.FontDownload, null) },
+                                    trailingContent = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            when (dl) {
+                                                FontDownloadState.Downloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                                FontDownloadState.Downloaded -> TextButton(onClick = { vm.readerFonts.removeLocal(font) }) {
+                                                    Text(stringResource(R.string.reader_fonts_remove_local))
+                                                }
+                                                is FontDownloadState.Failed -> TextButton(onClick = { vm.readerFonts.ensureDownloaded(font) }) {
+                                                    Text(stringResource(R.string.books_retry))
+                                                }
+                                                FontDownloadState.NotDownloaded -> TextButton(onClick = { vm.readerFonts.ensureDownloaded(font) }) {
+                                                    Text(stringResource(R.string.reader_fonts_download))
+                                                }
+                                            }
+                                            if (readerFontsState.canManage) {
+                                                IconButton(onClick = { deletingFont = font }) {
+                                                    Icon(Icons.Default.DeleteOutline, stringResource(R.string.reader_fonts_delete_server))
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        readerFontsState.error?.let {
+                            Text(
+                                it,
+                                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (readerFontsState.canManage) {
+                            SettingsAction(
+                                stringResource(if (readerFontsState.uploading) R.string.reader_fonts_uploading else R.string.reader_fonts_upload),
+                                Icons.Default.UploadFile,
+                                enabled = !readerFontsState.uploading,
+                                tag = "reader-font-upload",
+                            ) {
+                                fontPicker.launch(
+                                    arrayOf(
+                                        "font/ttf",
+                                        "font/otf",
+                                        "application/x-font-ttf",
+                                        "application/vnd.ms-opentype",
+                                        "application/octet-stream",
+                                    )
+                                )
+                            }
+                        }
+                        deletingFont?.let { target ->
+                            AlertDialog(
+                                onDismissRequest = { deletingFont = null },
+                                title = { Text(stringResource(R.string.reader_fonts_delete_server)) },
+                                text = { Text(stringResource(R.string.reader_fonts_delete_confirm, target.name)) },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        deletingFont = null
+                                        vm.readerFonts.deleteServer(target)
+                                    }) { Text(stringResource(R.string.books_delete)) }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { deletingFont = null }) { Text(stringResource(R.string.cancel)) }
+                                },
                             )
                         }
                     }

@@ -2980,6 +2980,17 @@ private fun BookReading(
         AccountPreferences.forAccount(context, "reader", repository.session.activeServerId, repository.session.account?.id, emptySet())
     }
     var typography by remember(readerPrefs) { mutableStateOf(ReaderTypography.load(readerPrefs)) }
+    val fontUi by vm.readerFonts.state.collectAsStateWithLifecycle()
+    val customFont = typography.fontId?.let { fontUi.loadedFamilies[it] }
+    LaunchedEffect(owner) { vm.readerFonts.refresh() }
+    LaunchedEffect(typography.fontId, fontUi.items) {
+        val selectedId = typography.fontId ?: return@LaunchedEffect
+        val matched = fontUi.items.firstOrNull { it.id == selectedId } ?: return@LaunchedEffect
+        val dl = fontUi.downloads[selectedId]
+        if (dl == FontDownloadState.NotDownloaded || (dl == FontDownloadState.Downloaded && fontUi.loadedFamilies[selectedId] == null)) {
+            vm.readerFonts.ensureDownloaded(matched)
+        }
+    }
     var dark by remember(readerPrefs) { mutableStateOf(readerPrefs.getBoolean("dark", appDark)) }
     var showTypography by remember(book.id) { mutableStateOf(false) }
     var anchor by rememberSaveable(book.id) { mutableIntStateOf(0) }
@@ -3426,8 +3437,8 @@ private fun BookReading(
                                         2.dp.roundToPx() + 2 * 6.dp.roundToPx() + maxOf(48.dp.roundToPx(), textHeight) + 8.dp.roundToPx()
                                     }
                                     val pageHeight = (height - footerSpacePx).coerceAtLeast(1)
-                                    val pages = remember(chapter, typography, width, pageHeight, gap, measurer, imageSizes, density.density) {
-                                        measurePages(chapter, measurer, typography, width, pageHeight, gap, imageSizes, density.density)
+                                    val pages = remember(chapter, typography, customFont, width, pageHeight, gap, measurer, imageSizes, density.density) {
+                                        measurePages(chapter, measurer, typography, width, pageHeight, gap, imageSizes, density.density, customFont)
                                     }
                                     val startPage = pages.indexOfLast { page ->
                                         page.isNotEmpty() && (page.first().block.index < anchor ||
@@ -3516,7 +3527,7 @@ private fun BookReading(
                                                                     .height(with(density) { piece.imageHeight.toDp() }),
                                                             )
                                                         } else {
-                                                            BookParagraph(piece, typography, ink, highlights)
+                                                            BookParagraph(piece, typography, ink, highlights, customFont)
                                                         }
                                                     }
                                                 }
@@ -3544,10 +3555,10 @@ private fun BookReading(
                                     val list = rememberLazyListState(initialFirstVisibleItemIndex = anchor.coerceIn(chapter.indices))
                                     fun textLayout(block: BookBlock) = measurer.measure(
                                         block.readerText(),
-                                        typography.style(block),
+                                        typography.style(block, customFont = customFont),
                                         constraints = Constraints(maxWidth = width),
                                     )
-                                    LaunchedEffect(list, chapter, typography, width, height, jump) {
+                                    LaunchedEffect(list, chapter, typography, customFont, width, height, jump) {
                                         val index = anchor.coerceIn(chapter.indices)
                                         val block = chapter[index]
                                         val top = if (charOffset > 0 && block.text.isNotEmpty()) {
@@ -3601,7 +3612,7 @@ private fun BookReading(
                                                         },
                                                 )
                                             } else {
-                                                BookParagraph(PagePiece(block, 0), typography, ink, highlights)
+                                                BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
                                             }
                                         }
                                         if (order.size > 1) {
@@ -3943,7 +3954,7 @@ private fun BookReading(
                         }
                         when (panelMode) {
                             PanelMode.RECAP -> readingQuestion?.let { question ->
-                                key(question) {
+                                key(question.book) {
                                     ReadingCompanion(vm, question, question.allows(spine, anchor, charOffset),
                                         restart = { askReader(null) }, jump = ::jumpFromPanel)
                                 }
@@ -4078,8 +4089,40 @@ private fun BookReading(
                 }
 
                 if (showTypography) {
+                    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                        if (uri != null) {
+                            vm.readerFonts.upload(uri) { uploaded ->
+                                if (uploaded != null) {
+                                    val next = typography.copy(fontId = uploaded.id)
+                                    typography = next
+                                    next.save(readerPrefs)
+                                }
+                            }
+                        }
+                    }
                     BookReaderDialog(stringResource(R.string.books_typography), close = { showTypography = false }) {
-                        ReaderSettings(typography) { next ->
+                        ReaderSettings(
+                            type = typography,
+                            fontsState = fontUi,
+                            onSelectCustomFont = { font ->
+                                vm.readerFonts.ensureDownloaded(font)
+                                val next = typography.copy(fontId = font.id)
+                                typography = next
+                                next.save(readerPrefs)
+                            },
+                            onUploadFont = {
+                                fontPicker.launch(
+                                    arrayOf(
+                                        "font/ttf",
+                                        "font/otf",
+                                        "application/x-font-ttf",
+                                        "application/vnd.ms-opentype",
+                                        "application/octet-stream",
+                                    )
+                                )
+                            },
+                            onRetryFont = vm.readerFonts::ensureDownloaded,
+                        ) { next ->
                             typography = next
                             next.save(readerPrefs)
                         }
@@ -4421,6 +4464,7 @@ internal fun measurePages(
     gap: Int,
     imageSizes: Map<String, BookImageSize> = emptyMap(),
     density: Float = 1f,
+    customFont: FontFamily? = null,
 ): List<List<PagePiece>> = measurePagesWith(
     blocks = blocks,
     width = width,
@@ -4430,7 +4474,7 @@ internal fun measurePages(
         computeBookImageHeight(width, height, block.imageKey?.let(imageSizes::get), density)
     },
 ) { block, _ ->
-    val layout = measurer.measure(block.readerText(), typography.style(block), constraints = Constraints(maxWidth = width))
+    val layout = measurer.measure(block.readerText(), typography.style(block, customFont = customFont), constraints = Constraints(maxWidth = width))
     List(layout.lineCount) { line -> layout.getLineEnd(line) to layout.getLineBottom(line).toInt() }
 }
 
@@ -4725,6 +4769,7 @@ private fun BookParagraph(
     typography: ReaderTypography,
     ink: Color,
     highlights: List<BookAnnotation>,
+    customFont: FontFamily? = null,
 ) {
     val block = piece.block
     val text = block.text
@@ -4756,7 +4801,7 @@ private fun BookParagraph(
     BasicText(
         text = styled,
         modifier = Modifier.fillMaxWidth(),
-        style = typography.style(block, piece.offset).copy(color = ink),
+        style = typography.style(block, piece.offset, customFont = customFont).copy(color = ink),
     )
 }
 

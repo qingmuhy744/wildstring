@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from wildstring.books.reading_models import Reading
+from wildstring.books.reading_models import Position, Reading
 from wildstring.library.album_metadata import MAX_DESCRIPTION
 from wildstring.library.inspection import Rule
 
@@ -371,6 +371,28 @@ class Connection(Input):
 class ConversationCreate(Input):
     title: str = Field(default="新对话", min_length=1, max_length=200)
     connection_id: str | None = Field(default=None, max_length=128)
+    scope: Literal["assistant", "book"] = "assistant"
+    book_id: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if (self.scope == "book") != bool(self.book_id):
+            raise ValueError("invalid_conversation_scope")
+        return self
+
+
+class ReaderAskTurn(Input):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1200)
+    end: Position | None = None
+
+
+class ReaderAskCreate(Input):
+    content: str = Field(min_length=1, max_length=8000)
+    reader: Reading
+    connection_id: str = Field(min_length=1, max_length=128)
+    locale: Literal["zh", "en"] | None = Field(default=None)
+    history: list[ReaderAskTurn] = Field(default_factory=list, max_length=6)
 
 
 class ConversationRename(Input):
