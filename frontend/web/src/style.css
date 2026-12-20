@@ -166,9 +166,6 @@ input[type='radio'] {
   accent-color: var(--accent);
 }
 /* Only actual modal dialogs lock the page, including nested dialogs. */
-html {
-  scrollbar-gutter: stable;
-}
 html:has(dialog:modal) {
   overflow: hidden;
 }
@@ -5815,14 +5812,11 @@ dialog.scroll-dialog[open] {
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.scroll-dialog:not(.command-search)[open] {
-    transition:
-      opacity 180ms var(--ease-out),
-      transform 180ms var(--ease-out);
+    transition: opacity 150ms var(--ease-out);
   }
   @starting-style {
     dialog.scroll-dialog:not(.command-search)[open] {
       opacity: 0;
-      transform: scale(0.97) translateY(6px);
     }
   }
 }

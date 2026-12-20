@@ -109,7 +109,7 @@ internal fun selectInk(sampleGroups: List<List<InkSample>>, polygon: List<Offset
     )
     if (box.isEmpty) return null
     fun side(a: Offset, b: Offset, c: Offset) =
-        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x))
     fun hit(p: Offset, q: Offset): Boolean {
         if (maxOf(p.x, q.x) < box.left || minOf(p.x, q.x) > box.right ||
             maxOf(p.y, q.y) < box.top || minOf(p.y, q.y) > box.bottom
@@ -117,7 +117,7 @@ internal fun selectInk(sampleGroups: List<List<InkSample>>, polygon: List<Offset
         var inside = false
         var a = polygon.last()
         for (b in polygon) {
-            if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+            if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (((q.y - a.y) * (b.x - a.x)) / (b.y - a.y))) {
                 inside = !inside
             }
             if (maxOf(p.x, q.x) >= minOf(a.x, b.x) && minOf(p.x, q.x) <= maxOf(a.x, b.x) &&

@@ -651,7 +651,7 @@ internal class PdfPageView(
             parent.requestDisallowInterceptTouchEvent(true)
         }
         val cancelled = action == MotionEvent.ACTION_CANCEL || (Build.VERSION.SDK_INT >= 33 &&
-            event.flags and MotionEvent.FLAG_CANCELED != 0)
+            ((event.flags and MotionEvent.FLAG_CANCELED) != 0))
         if (action == MotionEvent.ACTION_POINTER_DOWN) finger = false
         if (!finger || cancelled) cancelTap()
         if (down && writable && paper.contains(event.getX(index), event.getY(index)) &&

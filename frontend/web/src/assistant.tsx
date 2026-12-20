@@ -131,9 +131,10 @@ export function Assistant({
   useEffect(() => {
     if (!reader || ephemeral || selected || conversation || userCleared.current) return;
     if (resumedBook.current === reader.book_id) return;
-    const latest = sessions.value?.items?.[0];
-    if (!latest) return;
+    if (!sessions.value) return;
     resumedBook.current = reader.book_id;
+    const latest = sessions.value.items?.[0];
+    if (!latest) return;
     setConnection(latest.connection_id || '');
     setSelected(latest.id);
   }, [reader?.book_id, ephemeral, selected, conversation, sessions.value]);
@@ -782,7 +783,9 @@ export function Assistant({
                     onChange={(event) => {
                       const mode = event.target.value as ReaderMode;
                       if (mode === 'full' && !confirm(t('companion.fullWarning'))) return;
+                      userCleared.current = true;
                       setReaderMode(mode);
+                      setEphemeralMessages([]);
                       setSelected(null);
                       setConversation(null);
                       setNotice('');
