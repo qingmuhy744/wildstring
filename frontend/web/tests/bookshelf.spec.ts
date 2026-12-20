@@ -1136,9 +1136,17 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   const appearance = reader.getByRole('button', { name: '排版', exact: true });
   await appearance.click();
   const tools = reader.getByRole('group', { name: '排版' });
-  await page.screenshot({ scale: 'css', path: info.outputPath('reader-appearance-light.png') });
+  await page.screenshot({
+    scale: 'css',
+    animations: 'disabled',
+    path: info.outputPath('reader-appearance-light.png'),
+  });
   await tools.getByRole('button', { name: '深色纸张' }).click();
-  await page.screenshot({ scale: 'css', path: info.outputPath('reader-appearance-dark.png') });
+  await page.screenshot({
+    scale: 'css',
+    animations: 'disabled',
+    path: info.outputPath('reader-appearance-dark.png'),
+  });
   await tools.getByRole('button', { name: '关闭' }).click();
   await expect(appearance).toBeFocused();
   await page.keyboard.press('Escape');

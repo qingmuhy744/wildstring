@@ -5,6 +5,8 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.ui.text.font.FontFamily
+import com.wildstring.app.AppLanguage
+import com.wildstring.app.R
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -53,6 +55,11 @@ class ReaderFontManager(
     private val _state = MutableStateFlow(ReaderFontsUiState())
     val state: StateFlow<ReaderFontsUiState> = _state.asStateFlow()
     private var activeOwner: String? = null
+
+    private class FontLocalException(val resId: Int) : IOException()
+
+    private fun fontError(error: Exception): String =
+        if (error is FontLocalException) AppLanguage.string(error.resId) else friendlyError(error)
 
     private fun scopeDir(storageScope: String): File = File(rootDir, storageScope)
 
@@ -138,7 +145,7 @@ class ReaderFontManager(
                 throw e
             } catch (e: Exception) {
                 if (owner == repository.session.cacheScope()) {
-                    _state.update { it.copy(loading = false, error = friendlyError(e)) }
+                    _state.update { it.copy(loading = false, error = fontError(e)) }
                 }
             }
         }
@@ -171,9 +178,9 @@ class ReaderFontManager(
                                 }
                             }
                         }
-                        if (tmp.length() > maxFontBytes) throw IOException("font_too_large")
+                        if (tmp.length() > maxFontBytes) throw FontLocalException(R.string.agent_plat_err_font_too_large)
                         if (!sha256(tmp).equals(font.sha256, ignoreCase = true)) {
-                            throw IOException("font_checksum_mismatch")
+                            throw FontLocalException(R.string.reader_fonts_failed)
                         }
                         if (!tmp.renameTo(target)) {
                             tmp.copyTo(target, overwrite = true)
@@ -181,7 +188,7 @@ class ReaderFontManager(
                         }
                         loadFontFamily(target) ?: run {
                             target.delete()
-                            throw IOException("invalid_font_file")
+                            throw FontLocalException(R.string.agent_plat_err_invalid_font_file)
                         }
                     } finally {
                         tmp.delete()
@@ -199,7 +206,7 @@ class ReaderFontManager(
             } catch (e: Exception) {
                 if (owner == repository.session.cacheScope()) {
                     _state.update {
-                        it.copy(downloads = it.downloads + (font.id to FontDownloadState.Failed(friendlyError(e))))
+                        it.copy(downloads = it.downloads + (font.id to FontDownloadState.Failed(fontError(e))))
                     }
                 }
             }
@@ -223,6 +230,7 @@ class ReaderFontManager(
 
     fun upload(uri: Uri, onComplete: (ReaderFont?) -> Unit = {}) {
         val owner = repository.session.cacheScope() ?: return
+        val storageScope = repository.session.storageScope()
         if (_state.value.uploading) return
         _state.update { it.copy(uploading = true, error = null) }
         scope.launch {
@@ -232,6 +240,9 @@ class ReaderFontManager(
                     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) c.getString(0) else null
                     } ?: "font.ttf"
+                    if (name.contains('.') && !name.lowercase().endsWith(".ttf") && !name.lowercase().endsWith(".otf")) {
+                        throw FontLocalException(R.string.agent_plat_err_invalid_font_file)
+                    }
                     val data = resolver.openInputStream(uri)?.use { input ->
                         val out = java.io.ByteArrayOutputStream()
                         val buf = ByteArray(64 * 1024)
@@ -240,11 +251,11 @@ class ReaderFontManager(
                             val read = input.read(buf)
                             if (read <= 0) break
                             total += read
-                            if (total > maxFontBytes) throw IOException("font_too_large")
+                            if (total > maxFontBytes) throw FontLocalException(R.string.agent_plat_err_font_too_large)
                             out.write(buf, 0, read)
                         }
                         out.toByteArray()
-                    } ?: throw IOException("invalid_font_file")
+                    } ?: throw FontLocalException(R.string.agent_plat_err_invalid_font_file)
                     name to data
                 }
                 val part = MultipartBody.Part.createFormData(
@@ -254,15 +265,50 @@ class ReaderFontManager(
                 )
                 val uploaded = repository.api().uploadReaderFont(part, null, RequestOwner(owner))
                 if (owner != repository.session.cacheScope()) return@launch
-                _state.update { it.copy(uploading = false, error = null) }
-                refresh()
-                ensureDownloaded(uploaded)
+                val cachedFamily = if (storageScope != null) {
+                    withContext(Dispatchers.IO) {
+                        val target = fontFile(storageScope, uploaded)
+                        target.parentFile?.mkdirs()
+                        val tmp = File(target.parentFile, ".tmp-${uploaded.id}-${System.nanoTime()}")
+                        try {
+                            tmp.writeBytes(bytes)
+                            if (!tmp.renameTo(target)) {
+                                tmp.copyTo(target, overwrite = true)
+                                tmp.delete()
+                            }
+                            loadFontFamily(target)
+                        } catch (_: Exception) {
+                            null
+                        } finally {
+                            tmp.delete()
+                        }
+                    }
+                } else null
+                if (owner != repository.session.cacheScope()) return@launch
+                if (cachedFamily != null) {
+                    _state.update { current ->
+                        val items = if (current.items.any { it.id == uploaded.id }) current.items
+                        else listOf(uploaded) + current.items
+                        current.copy(
+                            items = items,
+                            uploading = false,
+                            error = null,
+                            downloads = current.downloads + (uploaded.id to FontDownloadState.Downloaded),
+                            loadedFamilies = current.loadedFamilies + (uploaded.id to cachedFamily),
+                        )
+                    }
+                    refresh()
+                } else {
+                    _state.update { it.copy(uploading = false, error = null) }
+                    refresh()
+                    ensureDownloaded(uploaded)
+                }
                 onComplete(uploaded)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (owner == repository.session.cacheScope()) {
-                    _state.update { it.copy(uploading = false, error = friendlyError(e)) }
+                    _state.update { it.copy(uploading = false, error = fontError(e)) }
                 }
                 onComplete(null)
             }
@@ -291,7 +337,7 @@ class ReaderFontManager(
                 throw e
             } catch (e: Exception) {
                 if (owner == repository.session.cacheScope()) {
-                    _state.update { it.copy(error = friendlyError(e)) }
+                    _state.update { it.copy(error = fontError(e)) }
                 }
             }
         }

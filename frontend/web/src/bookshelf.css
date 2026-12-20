@@ -645,6 +645,8 @@ dialog.book-edit-panel {
   --accent-text: #9f422b;
   --accent-hover: #a8472e;
   --on-accent: #fffaf3;
+  --accent-container: #f5ddd4;
+  --on-accent-container: #3a160b;
   --danger: #a64027;
   display: flex;
   flex-direction: column;
@@ -669,6 +671,8 @@ dialog.book-edit-panel {
   --accent-text: #e98a6d;
   --accent-hover: #f0a48a;
   --on-accent: #211b17;
+  --accent-container: #43302a;
+  --on-accent-container: #ffdbcc;
   --danger: #f2a392;
   color: var(--text);
   background: var(--bg);

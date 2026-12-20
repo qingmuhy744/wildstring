@@ -246,8 +246,17 @@ def router(database, settings, auth, transcoding, remote_storage=None):
                     (identity,),
                 )
         if book:
+            db.execute(
+                "DELETE FROM agent_conversations WHERE scope='book' AND book_id=?",
+                (book["id"],),
+            )
             db.execute("DELETE FROM books WHERE id=?", (book["id"],))
         else:
+            db.execute(
+                "DELETE FROM agent_conversations WHERE scope='book' "
+                "AND book_id IN (SELECT id FROM books WHERE library_id=?)",
+                (identity,),
+            )
             db.execute("DELETE FROM book_library_migrations WHERE library_id=?", (identity,))
             db.execute("DELETE FROM book_libraries WHERE id=?", (identity,))
 

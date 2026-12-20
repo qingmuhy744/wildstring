@@ -9,15 +9,21 @@ import com.wildstring.app.data.BookBlock
 import com.wildstring.app.data.BookManifest
 import com.wildstring.app.ui.ReadingQuestion
 import com.wildstring.app.data.BookRun
+import com.wildstring.app.data.friendlyError
 import com.wildstring.app.ui.BookSelection
 import com.wildstring.app.ui.PagePiece
 import com.wildstring.app.ui.ReaderTypography
 import com.wildstring.app.ui.bookSelection
 import com.wildstring.app.ui.markBookPositions
 import com.wildstring.app.ui.readerText
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 
 class BookReaderTextTest {
     private val block = BookBlock(4, "p", "河灯📚河灯", imageKey = null)
@@ -73,5 +79,24 @@ class BookReaderTextTest {
         assertEquals(FontFamily.Serif, selected.style(block, customFont = null).fontFamily)
         val builtIn = ReaderTypography(serif = false, fontId = null)
         assertEquals(FontFamily.SansSerif, builtIn.style(block, customFont = custom).fontFamily)
+    }
+
+    @Test fun fontHttpErrorsMapToDistinctLocalizedMessages() {
+        fun msg(status: Int, code: String): String {
+            val body = """{"detail":"$code"}""".toResponseBody("application/json".toMediaType())
+            return friendlyError(HttpException(Response.error<Unit>(status, body)))
+        }
+        val invalid = msg(422, "invalid_font_file")
+        val tooLarge = msg(422, "font_too_large")
+        val generic422 = msg(422, "something_else")
+        val duplicate = msg(409, "font_already_exists")
+        val generic409 = msg(409, "something_else")
+        val missing = msg(404, "font_not_found")
+        val generic404 = msg(404, "something_else")
+        assertNotEquals(generic422, invalid)
+        assertNotEquals(generic422, tooLarge)
+        assertNotEquals(invalid, tooLarge)
+        assertNotEquals(generic409, duplicate)
+        assertNotEquals(generic404, missing)
     }
 }

@@ -1474,13 +1474,18 @@ internal fun catalogGapArtist(content: String): String? {
                     modifier = Modifier.testTag("ai-connection-choice").then(if (compact) Modifier.fillMaxWidth().heightIn(min = 48.dp) else Modifier),
                     contentPadding = if (compact) PaddingValues(horizontal = 8.dp, vertical = 0.dp) else ButtonDefaults.TextButtonContentPadding,
                 ) {
-                    Text(
-                        chosen?.let { "${it.text("name")} · ${it.text("model")}" } ?: resolvedEmptyLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
-                    )
-                    Icon(Icons.Default.ArrowDropDown, null)
+                    Row(
+                        modifier = if (compact) Modifier.fillMaxWidth() else Modifier,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            chosen?.let { "${it.text("name")} · ${it.text("model")}" } ?: resolvedEmptyLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
+                        )
+                        Icon(Icons.Default.ArrowDropDown, null)
+                    }
                 }
                 DropdownMenu(open, { open = false }) {
                     enabledConnections.forEach { item ->

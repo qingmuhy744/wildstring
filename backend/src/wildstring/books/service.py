@@ -1687,6 +1687,10 @@ class Books:
                         (book_id,),
                     )
                 for identity in combine_books:
+                    db.execute(
+                        "UPDATE agent_conversations SET book_id=? WHERE scope='book' AND book_id=?",
+                        (book_id, identity),
+                    )
                     db.execute("DELETE FROM books WHERE id=?", (identity,))
         except Exception:
             for path in published_paths:
