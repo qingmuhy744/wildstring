@@ -2,26 +2,71 @@ package com.wildstring.app.ui
 
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build
 import android.widget.FrameLayout
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.InputToolType
-import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import androidx.ink.geometry.outlinesToPath
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
 import com.wildstring.app.data.PdfStroke
 import java.util.IdentityHashMap
 
+/** Cached Jetpack Ink outline paths extracted on CPU (FP32) to bypass Canvas.drawMesh half3 unpacking bugs on mobile GPUs. */
+internal data class CachedJetInk(val colorIntArgb: Int, val paths: List<Path>)
+
+internal fun extractJetStrokePaths(stroke: Stroke): CachedJetInk {
+    val shape = stroke.shape
+    val groups = shape.getRenderGroupCount()
+    if (groups <= 0) return CachedJetInk(stroke.brush.colorIntArgb, emptyList())
+    val paths = ArrayList<Path>(groups)
+    for (group in 0 until groups) {
+        if (shape.getOutlineCount(group) > 0) {
+            paths.add(shape.outlinesToPath(group))
+        }
+    }
+    return CachedJetInk(stroke.brush.colorIntArgb, paths)
+}
+
+internal fun drawJetStrokePaths(
+    canvas: Canvas,
+    ink: CachedJetInk,
+    transform: Matrix,
+    paint: Paint,
+    scratchPath: Path,
+) {
+    if (ink.paths.isEmpty()) return
+    paint.color = ink.colorIntArgb
+    if (Build.VERSION.SDK_INT >= 28) {
+        val save = canvas.save()
+        canvas.concat(transform)
+        for (path in ink.paths) {
+            canvas.drawPath(path, paint)
+        }
+        canvas.restoreToCount(save)
+    } else {
+        // Matches Jetpack Ink CanvasPathRenderer: avoid pre-API-28 scaled canvas.drawPath AA artifacts.
+        for (path in ink.paths) {
+            path.transform(transform, scratchPath)
+            canvas.drawPath(scratchPath, paint)
+        }
+    }
+}
+
 /** Always-on Jetpack Ink renderer and low-latency front layer in 800-unit page-width space. */
 internal class PdfJetInk(private val host: FrameLayout, private val aspect: Float) {
     private val front = InProgressStrokesView(host.context)
-    private val renderer = CanvasStrokeRenderer.create()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val scratchPath = Path()
     private val transform = Matrix()
     private val frontPaper = RectF()
-    private var rendered = IdentityHashMap<PdfStroke, Stroke>()
+    private var rendered = IdentityHashMap<PdfStroke, CachedJetInk>()
     private val pending = mutableMapOf<InProgressStrokeId, PdfStroke>()
     private var id: InProgressStrokeId? = null
     private var sent = 0
@@ -58,7 +103,7 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
                 // Transfer ownership from front layer to committed canvas in a single frame.
                 for ((key, stroke) in strokes) {
                     val saved = pending.remove(key) ?: continue
-                    rendered[saved] = stroke
+                    rendered[saved] = extractJetStrokePaths(stroke)
                 }
                 front.removeFinishedStrokes(strokes.keys)
                 host.invalidate()
@@ -188,21 +233,18 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
     }
 
     fun retain(strokes: List<PdfStroke>) {
-        val next = IdentityHashMap<PdfStroke, Stroke>()
+        val next = IdentityHashMap<PdfStroke, CachedJetInk>()
         for (stroke in strokes) rendered[stroke]?.let { next[stroke] = it }
         rendered = next
     }
 
     fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float = 0f, dy: Float = 0f) {
         if (canvas.isHardwareAccelerated && frontPaper == paper && pending.values.any { it === stroke }) return
-        val geometry = rendered.getOrPut(stroke) { InkCodec.toJetStroke(stroke) }
+        val cached = rendered.getOrPut(stroke) { extractJetStrokePaths(InkCodec.toJetStroke(stroke)) }
         transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
         transform.postTranslate(paper.left + dx * paper.width(), paper.top + dy * paper.height())
-        // CanvasStrokeRenderer requires the caller to apply strokeToScreenTransform to the canvas.
-        val save = canvas.save()
-        canvas.concat(transform)
-        renderer.draw(canvas, geometry, transform)
-        canvas.restoreToCount(save)
+        // Draw PartitionedMesh outlines via Skia Path instead of Canvas.drawMesh to avoid FP16 UByte3 unpacking artifacts.
+        drawJetStrokePaths(canvas, cached, transform, fillPaint, scratchPath)
     }
 
     fun drawPreview(canvas: Canvas, paper: RectF, pen: PdfBrush, samples: List<InkSample>) {
@@ -211,9 +253,6 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
         val preview = Stroke(pen.toJetBrush(), batch)
         transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
         transform.postTranslate(paper.left, paper.top)
-        val save = canvas.save()
-        canvas.concat(transform)
-        renderer.draw(canvas, preview, transform)
-        canvas.restoreToCount(save)
+        drawJetStrokePaths(canvas, extractJetStrokePaths(preview), transform, fillPaint, scratchPath)
     }
 }

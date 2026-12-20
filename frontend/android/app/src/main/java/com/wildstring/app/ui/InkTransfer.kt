@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import android.widget.ImageView
@@ -24,7 +26,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import com.wildstring.app.data.PdfStroke
 import java.io.File
 import java.io.IOException
@@ -33,7 +34,7 @@ import kotlinx.coroutines.*
 
 internal class InkTransferProvider : FileProvider()
 
-/** Tight transparent PNG crop rendered directly via Jetpack CanvasStrokeRenderer. */
+/** Tight transparent PNG crop rendered from Jetpack Ink outlines. */
 internal fun inkBitmap(strokes: List<PdfStroke>, aspect: Float, maxEdge: Int): Bitmap {
     val jetStrokes = strokes.map { it to InkCodec.toJetStroke(it) }
     val bounds = RectF()
@@ -65,13 +66,11 @@ internal fun inkBitmap(strokes: List<PdfStroke>, aspect: Float, maxEdge: Int): B
         postScale(scale, scale)
         postTranslate(pad, pad)
     }
-    val renderer = CanvasStrokeRenderer.create()
-    val save = canvas.save()
-    canvas.concat(matrix)
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    val scratchPath = Path()
     for ((_, jet) in jetStrokes) {
-        renderer.draw(canvas, jet, matrix)
+        drawJetStrokePaths(canvas, extractJetStrokePaths(jet), matrix, fillPaint, scratchPath)
     }
-    canvas.restoreToCount(save)
     return bitmap
 }
 
