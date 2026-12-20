@@ -153,3 +153,13 @@ CREATE TABLE IF NOT EXISTS lyrics_alignment_jobs (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS lyrics_alignment_jobs_track_idx ON lyrics_alignment_jobs(track_id, created_at DESC);
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+ALTER TABLE tracks ADD COLUMN IF NOT EXISTS trashed boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS tracks_search_trgm_idx ON tracks USING gin (search_text public.gin_trgm_ops) WHERE NOT trashed;
+CREATE INDEX IF NOT EXISTS tracks_album_trgm_idx ON tracks USING gin ((metadata->>'album') public.gin_trgm_ops) WHERE NOT trashed;
+CREATE INDEX IF NOT EXISTS artists_search_trgm_idx ON artists USING gin (search_text public.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS tracks_available_sort_idx ON tracks (library_id, sort_key COLLATE "C", id) WHERE NOT trashed AND (metadata->>'status') = 'available';
+CREATE INDEX IF NOT EXISTS tracks_global_available_sort_idx ON tracks (sort_key COLLATE "C", id) WHERE NOT trashed AND (metadata->>'status') = 'available';
+CREATE INDEX IF NOT EXISTS tracks_album_id_idx ON tracks ((metadata->>'album_id')) WHERE NOT trashed;
+ALTER TABLE tracks ADD COLUMN IF NOT EXISTS source_sha256 text;
+CREATE INDEX IF NOT EXISTS tracks_library_sha256_idx ON tracks (library_id, source_sha256) WHERE source_sha256 IS NOT NULL;

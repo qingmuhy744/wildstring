@@ -28,36 +28,47 @@ func (s *server) scanMusicTrack(ctx context.Context, id string, t trackRecord) (
 	if err != nil || !before.Mode().IsRegular() {
 		return false, errors.New("managed_copy_unavailable")
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "/dev/fd/3")
-	cmd.ExtraFiles = []*os.File{f}
-	raw, err := cmd.Output()
-	if err != nil {
-		return false, errors.New("audio_probe_failed")
-	}
+	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(t.RelativePath)), ".")
+	nativeInfo, nativeErr := probeAudioNative(f, before.Size(), format)
 	var probe probeResult
-	if err := json.Unmarshal(raw, &probe); err != nil {
-		return false, err
-	}
-	duration, err := strconv.ParseFloat(probe.Format.Duration, 64)
-	if err != nil || duration <= 0 || duration > 86400 {
-		return false, errors.New("audio_probe_failed")
-	}
-	channels, rate, codec := 0, 0, ""
-	for _, stream := range probe.Streams {
-		if stream.Type == "audio" {
-			channels = stream.Channels
-			rate, _ = strconv.Atoi(stream.SampleRate)
-			codec = stream.Codec
-			break
+	if nativeErr == nil {
+		probe = nativeInfo.toProbeResult()
+	} else {
+		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "/dev/fd/3")
+		cmd.ExtraFiles = []*os.File{f}
+		raw, err := cmd.Output()
+		if err != nil {
+			return false, errors.New("audio_probe_failed")
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return false, err
+		}
+		duration, err := strconv.ParseFloat(probe.Format.Duration, 64)
+		if err != nil || duration <= 0 || duration > 86400 {
+			return false, errors.New("audio_probe_failed")
+		}
+		nativeInfo.Duration = duration
+		nativeInfo.BitRate, _ = strconv.Atoi(probe.Format.BitRate)
+		for _, stream := range probe.Streams {
+			if stream.Type == "audio" {
+				nativeInfo.Channels = stream.Channels
+				nativeInfo.SampleRate, _ = strconv.Atoi(stream.SampleRate)
+				nativeInfo.Codec = stream.Codec
+				break
+			}
+		}
+		if nativeInfo.Channels < 1 {
+			return false, errors.New("audio_probe_failed")
 		}
 	}
-	if channels < 1 {
-		return false, errors.New("audio_probe_failed")
-	}
-	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(t.RelativePath)), ".")
+	duration := nativeInfo.Duration
+	channels, rate, codec := nativeInfo.Channels, nativeInfo.SampleRate, nativeInfo.Codec
 	tags := readMusicAudioTags(f, format, probe.Format.Tags)
+	if len(nativeInfo.Tags) > 0 && len(tags.native) == 0 {
+		tags.native = nativeInfo.Tags
+	}
 	after, err := f.Stat()
 	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		return false, errors.New("track_changed")
@@ -150,7 +161,7 @@ func (s *server) scanMusicTrack(ctx context.Context, id string, t trackRecord) (
 	current["sample_rate"] = rate
 	current["channels"] = channels
 	current["codec"] = codec
-	bitrate, _ := strconv.Atoi(probe.Format.BitRate)
+	bitrate := nativeInfo.BitRate
 	current["bitrate_kbps"] = bitrate / 1000
 	if _, err = tx.Exec(ctx, "UPDATE tracks SET metadata=$2,size_bytes=$3,mtime_ns=$4 WHERE id=$1", id, current, before.Size(), before.ModTime().UnixNano()); err != nil {
 		return false, err
@@ -205,6 +216,7 @@ func (s *server) scanMusicTrack(ctx context.Context, id string, t trackRecord) (
 	if err = tx.Commit(ctx); err != nil {
 		return false, err
 	}
+	s.invalidateCatalogCache()
 	return changed || before.Size() != oldSize || before.ModTime().UnixNano() != oldMtime, nil
 }
 func coalesceLyrics(value any) any {

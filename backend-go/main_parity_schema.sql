@@ -181,5 +181,31 @@ CREATE TABLE IF NOT EXISTS book_pdf_ink (
     page integer NOT NULL,
     strokes_json jsonb NOT NULL DEFAULT '[]'::jsonb,
     version integer NOT NULL DEFAULT 0,
+    format text NOT NULL DEFAULT 'google_ink_v1',
     PRIMARY KEY (book_id, user_id, sha256, page)
+);
+ALTER TABLE book_pdf_ink
+    ADD COLUMN IF NOT EXISTS format text NOT NULL DEFAULT 'google_ink_v1';
+
+CREATE TABLE IF NOT EXISTS book_pdf_ink_notes (
+    book_id text NOT NULL REFERENCES books ON DELETE CASCADE,
+    user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+    sha256 text NOT NULL,
+    page integer NOT NULL,
+    language text NOT NULL DEFAULT 'zh-Hans',
+    ink_version integer NOT NULL,
+    recognized_text text NOT NULL DEFAULT '',
+    manual_text text,
+    bboxes_json jsonb,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (book_id, user_id, sha256, page)
+);
+CREATE INDEX IF NOT EXISTS book_pdf_ink_notes_by_user
+    ON book_pdf_ink_notes (user_id, book_id);
+
+CREATE TABLE IF NOT EXISTS user_note_settings (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    sync_recognized_notes boolean NOT NULL DEFAULT false,
+    allow_worker_note_processing boolean NOT NULL DEFAULT false,
+    updated_at double precision NOT NULL
 );

@@ -22,17 +22,26 @@ const cookieName = "wildstring_session"
 const sessionDuration = 7 * 24 * time.Hour
 
 type user struct {
-	ID          string  `json:"id"`
-	Username    string  `json:"username"`
-	Profile     string  `json:"profile"`
-	Version     int     `json:"version"`
-	DisplayName *string `json:"display_name"`
-	Email       *string `json:"email"`
-	Language    string  `json:"language"`
-	Enabled     bool    `json:"enabled"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	Profile     string `json:"profile"`
+	Version     int    `json:"version"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Language    string `json:"language"`
+	Enabled     bool   `json:"enabled"`
 }
 
-const userColumns = "u.id,u.username,u.profile,u.version,u.display_name,u.email,u.language,u.enabled"
+const userColumns = "u.id,u.username,u.profile,u.version,coalesce(u.display_name,''),coalesce(u.email,''),u.language,u.enabled"
+
+func buildInfo() object {
+	return object{
+		"build_number": nil,
+		"commit_sha":   nil,
+		"commit_time":  nil,
+		"dirty":        false,
+	}
+}
 
 func (u *user) fields() []any {
 	return []any{&u.ID, &u.Username, &u.Profile, &u.Version, &u.DisplayName, &u.Email, &u.Language, &u.Enabled}
@@ -113,10 +122,11 @@ func (s *server) authStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	instance.Sources = nil
-	result := object{"configured": configured, "authenticated": false, "version": "0.9.0-go-preview", "server": instance}
+	result := object{"configured": configured, "authenticated": false, "version": environment("WILDSTRING_APP_VERSION", "0.9.0-go-preview"), "build": buildInfo(), "server": instance}
 	language := r.Header.Get("Accept-Language")
 	if u, err := s.session(r); err == nil {
 		result["user"], result["authenticated"] = u, true
+		result["capabilities"] = []string{"rich_metadata_filters"}
 		if u.Language != "auto" {
 			language = u.Language
 		}

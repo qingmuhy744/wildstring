@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -17,17 +18,17 @@ const playlistList = `WITH visible AS (` + visibleTracks + `), members AS (
 	SELECT pt.playlist_id,v.* FROM playlist_tracks pt JOIN visible v ON v.id=pt.track_id
 	WHERE $4 OR v.metadata->>'status'='available'
 ), library_lists AS (
-	SELECT p.id,p.name,'manual' AS kind,p.version,p.updated_at,count(m.id) AS track_count,
+	SELECT p.id,p.name,'manual' AS kind,p.version,p.created_at,p.updated_at,count(m.id) AS track_count,
 		coalesce(sum((m.metadata->>'duration_ms')::bigint),0) AS duration_ms,min(m.id) AS cover_track_id
 	FROM playlists p LEFT JOIN members m ON p.id=m.playlist_id WHERE p.user_id=$1 GROUP BY p.id
 	UNION ALL
-	SELECT 'favorites-'||$1,'♥ 我喜欢','favorites',1,NULL,count(*),
+	SELECT 'favorites-'||$1,'♥ 我喜欢','favorites',1,now(),now(),count(*),
 		coalesce(sum((metadata->>'duration_ms')::bigint),0),min(id) FROM visible
 	WHERE loved AND ($4 OR metadata->>'status'='available')
 ), listed AS (
 	SELECT id,name,kind,updated_at,jsonb_build_object('id',id,'name',name,'kind',kind,
 		'definition',NULL,'version',version,'track_count',track_count,'duration_ms',duration_ms,
-		'cover_track_id',cover_track_id) AS document FROM library_lists
+		'cover_track_id',cover_track_id,'created_at',created_at,'updated_at',updated_at) AS document FROM library_lists
 )`
 
 func playlistArgs(r *http.Request, u user) []any {
@@ -63,7 +64,8 @@ func playlistDocument(r *http.Request, db queryable, u user, id string) (json.Ra
 		var kind, name string
 		var definition json.RawMessage
 		var version int
-		err := db.QueryRow(r.Context(), "SELECT kind,name,definition,version FROM playlists WHERE id=$1 AND user_id=$2", id, u.ID).Scan(&kind, &name, &definition, &version)
+		var createdAt, updatedAt time.Time
+		err := db.QueryRow(r.Context(), "SELECT kind,name,definition,version,created_at,updated_at FROM playlists WHERE id=$1 AND user_id=$2", id, u.ID).Scan(&kind, &name, &definition, &version, &createdAt, &updatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, failure(404, "playlist_not_found")
 		}
@@ -83,7 +85,7 @@ func playlistDocument(r *http.Request, db queryable, u user, id string) (json.Ra
 			if err != nil {
 				return nil, err
 			}
-			return json.Marshal(object{"id": id, "name": name, "kind": "smart", "definition": definition, "version": version, "track_count": count, "duration_ms": duration, "cover_track_id": cover})
+			return json.Marshal(object{"id": id, "name": name, "kind": "smart", "definition": definition, "version": version, "track_count": count, "duration_ms": duration, "cover_track_id": cover, "created_at": createdAt.UTC().Format(time.RFC3339Nano), "updated_at": updatedAt.UTC().Format(time.RFC3339Nano)})
 		}
 	}
 

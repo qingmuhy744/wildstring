@@ -33,19 +33,24 @@ CREATE TABLE IF NOT EXISTS source_plugins (
 );
 `
 
+type pluginNetworkConfig struct {
+	AllowHosts []string `json:"allow_hosts"`
+}
+
 type pluginManifest struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Version          string   `json:"version"`
-	APIVersion       int      `json:"api_version"`
-	Runtime          string   `json:"runtime,omitempty"`
-	Entrypoint       string   `json:"entrypoint"`
-	Upstream         string   `json:"upstream"`
-	License          string   `json:"license"`
-	Capabilities     []string `json:"capabilities"`
-	RequiresModules  []string `json:"requires_modules"`
-	RequiresPrograms []string `json:"requires_programs"`
-	RequestPacing    bool     `json:"request_pacing"`
+	ID               string              `json:"id"`
+	Name             string              `json:"name"`
+	Version          string              `json:"version"`
+	APIVersion       int                 `json:"api_version"`
+	Runtime          string              `json:"runtime,omitempty"`
+	Entrypoint       string              `json:"entrypoint"`
+	Upstream         string              `json:"upstream"`
+	License          string              `json:"license"`
+	Capabilities     []string            `json:"capabilities"`
+	Network          pluginNetworkConfig `json:"network"`
+	RequiresModules  []string            `json:"requires_modules"`
+	RequiresPrograms []string            `json:"requires_programs"`
+	RequestPacing    bool                `json:"request_pacing"`
 	Settings         []struct {
 		Key      string `json:"key"`
 		Label    string `json:"label"`
@@ -141,15 +146,18 @@ func readPluginArchive(data []byte) (pluginManifest, []*zip.File, error) {
 		}
 		manifest.Runtime = rt
 	}
-	if rt != "wasm" && rt != "native" && rt != "builtin" {
+	if rt != "wasm" && rt != "native" {
 		return manifest, nil, failure(422, "source_plugin_invalid_manifest")
 	}
-	if rt != "builtin" {
-		entryIsDir, exists := names[manifest.Entrypoint]
-		if manifest.Entrypoint == "" || !exists || entryIsDir {
-			return manifest, nil, failure(422, "source_plugin_invalid_manifest")
-		}
+	entryIsDir, exists := names[manifest.Entrypoint]
+	if manifest.Entrypoint == "" || !exists || entryIsDir {
+		return manifest, nil, failure(422, "source_plugin_invalid_manifest")
 	}
+	normalizedHosts, err := normalizeAllowHosts(manifest.Network.AllowHosts)
+	if err != nil {
+		return manifest, nil, err
+	}
+	manifest.Network.AllowHosts = normalizedHosts
 	seen := map[string]bool{}
 	for _, field := range manifest.Settings {
 		if seen[field.Key] || !pluginKeyPattern.MatchString(field.Key) || (field.Type != "text" && field.Type != "url" && field.Type != "secret") {
@@ -236,8 +244,13 @@ func (s *server) pluginPublic(p pluginConfig) (object, error) {
 	if p.Manifest.Settings == nil {
 		settings = []any{}
 	}
+	allowHosts := p.Manifest.Network.AllowHosts
+	if allowHosts == nil {
+		allowHosts = []string{}
+	}
 	return object{"id": p.Manifest.ID, "name": p.Manifest.Name, "plugin_version": p.Manifest.Version,
-		"api_version": p.Manifest.APIVersion, "priority": p.Priority, "version": p.Version, "enabled": p.Enabled,
+		"api_version": p.Manifest.APIVersion, "runtime": p.Manifest.Runtime, "network": object{"allow_hosts": allowHosts},
+		"priority": p.Priority, "version": p.Version, "enabled": p.Enabled,
 		"metadata_enabled": p.MetadataEnabled, "lyrics_enabled": p.LyricsEnabled, "config": p.Config,
 		"configured_secrets": keys, "upstream": p.Manifest.Upstream, "license": p.Manifest.License,
 		"available": pluginAvailable(p.Manifest), "request_pacing": p.Manifest.RequestPacing,
@@ -268,7 +281,7 @@ func (s *server) listPlugins(w http.ResponseWriter, r *http.Request, u user) err
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"items": items, "api_version": 2})
+	writeJSON(w, 200, object{"items": items, "api_version": 3})
 	return nil
 }
 
@@ -566,9 +579,53 @@ func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, 
 		if err != nil {
 			return nil, err
 		}
-		return callWasmPlugin(ctx, wasmBytes, request, timeout)
+		interval := options.interval
+		if interval <= 0 {
+			interval = pluginWasmDefaultPace
+		}
+		hostOpts := wasmHostOptions{
+			allowHosts: p.Manifest.Network.AllowHosts,
+			proxyMode:  settings.ProxyMode,
+			proxyURL:   credentials.ProxyURL,
+			pacing:     p.Manifest.RequestPacing,
+			interval:   interval,
+		}
+		if s.db != nil && p.Manifest.RequestPacing {
+			hostOpts.paceFn = func(pctx context.Context) error {
+				return s.waitPluginPermit(pctx, p.Manifest.ID, options)
+			}
+		}
+		if testOpts, ok := ctx.Value(wasmTestHostKey{}).(wasmHostOptions); ok {
+			hostOpts.testHostOverrides = testOpts.testHostOverrides
+			hostOpts.testTLSConfig = testOpts.testTLSConfig
+			hostOpts.testFetchTimeout = testOpts.testFetchTimeout
+		}
+		return callWasmPlugin(ctx, wasmBytes, request, hostOpts, timeout)
 	}
 	return callNativeBinaryPlugin(ctx, p, request, stateDir, settings.ProxyMode, timeout)
+}
+
+func (s *server) waitPluginPermit(ctx context.Context, id string, options pluginRateOptions) error {
+	for {
+		res, err := s.reservePluginRequest(ctx, id, options, "permit", 0)
+		if err != nil {
+			return err
+		}
+		if errCode, _ := res["error"].(string); errCode != "" {
+			return failure(502, errCode)
+		}
+		waitSec, _ := res["wait"].(float64)
+		if waitSec <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(time.Duration(waitSec * float64(time.Second)))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func (s *server) testPlugin(w http.ResponseWriter, r *http.Request, u user) error {

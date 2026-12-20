@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,12 +12,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+//go:embed agent_mcp_schemas.json
+var agentMCPSchemasRaw []byte
+
+var agentMCPSchemas = func() map[string]object {
+	var parsed map[string]object
+	if err := json.Unmarshal(agentMCPSchemasRaw, &parsed); err != nil {
+		return map[string]object{}
+	}
+	return parsed
+}()
+
 const agentMCPSchema = `
 CREATE TABLE IF NOT EXISTS go_agent_credentials (
  id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
  name text NOT NULL, token_hash text NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL, revoked_at timestamptz);
 ALTER TABLE go_agent_credentials ADD COLUMN IF NOT EXISTS scopes text[] NOT NULL DEFAULT ARRAY['library:read'];
+ALTER TABLE go_agent_credentials ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 1;
 `
 
 func (s *server) registerAgentMCP(mux *http.ServeMux) {
@@ -38,7 +51,7 @@ func (s *server) agentCredentials(w http.ResponseWriter, r *http.Request, u user
 	err = s.db.QueryRow(r.Context(), `SELECT (SELECT count(*) FROM go_agent_credentials WHERE user_id=$1 AND oauth_grant_id IS NULL),
  coalesce(jsonb_agg(doc ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM
  (SELECT id,created_at,jsonb_build_object('id',id,'name',name,'scopes',to_jsonb(scopes),
- 'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at) doc FROM go_agent_credentials
+ 'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at,'version',version) doc FROM go_agent_credentials
  WHERE user_id=$1 AND oauth_grant_id IS NULL ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) c`, u.ID, limit, offset).Scan(&total, &items)
 	if err != nil {
 		return err
@@ -85,18 +98,18 @@ func (s *server) agentCreateCredential(w http.ResponseWriter, r *http.Request, u
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"id": id, "name": body.Name, "scopes": body.Scopes, "created_at": created, "expires_at": expires, "revoked_at": nil, "token": token})
+	writeJSON(w, 200, object{"id": id, "name": body.Name, "scopes": body.Scopes, "created_at": created, "expires_at": expires, "revoked_at": nil, "version": 1, "token": token})
 	return nil
 }
 func (s *server) agentDeleteCredential(w http.ResponseWriter, r *http.Request, u user) error {
-	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_credentials SET revoked_at=coalesce(revoked_at,now()) WHERE id=$1 AND user_id=$2 AND oauth_grant_id IS NULL`, r.PathValue("credential"), u.ID)
+	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_credentials SET revoked_at=coalesce(revoked_at,now()),version=version+1 WHERE id=$1 AND user_id=$2 AND oauth_grant_id IS NULL`, r.PathValue("credential"), u.ID)
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() == 0 {
 		return failure(404, "agent_credential_not_found")
 	}
-	w.WriteHeader(204)
+	writeJSON(w, 200, object{"ok": true})
 	return nil
 }
 func (s *server) agentIdentity(r *http.Request) (user, error) {
@@ -417,7 +430,11 @@ func (s *server) agentMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Mcp-Protocol-Version", version)
 	}
-	capabilities := object{"tools": object{}, "resources": object{}, "prompts": object{}}
+	capabilities := object{
+		"tools":     object{"listChanged": false},
+		"resources": object{"subscribe": false, "listChanged": false},
+		"prompts":   object{"listChanged": false},
+	}
 	switch request.Method {
 	case "initialize":
 		var params struct {
@@ -430,7 +447,7 @@ func (s *server) agentMCP(w http.ResponseWriter, r *http.Request) {
 			params.Version = "2025-11-25"
 		}
 		response["result"] = object{"protocolVersion": params.Version, "capabilities": capabilities,
-			"serverInfo": object{"name": "WildString", "version": environment("WILDSTRING_APP_VERSION", "go-preview")}, "instructions": agentMCPUsage}
+			"serverInfo": object{"name": "WildString", "version": environment("WILDSTRING_APP_VERSION", "go-preview"), "icons": agentMCPIcons}, "instructions": agentMCPUsage}
 	case "server/discover":
 		if !modern {
 			response["error"] = object{"code": -32601, "message": "Method not found"}
@@ -475,8 +492,23 @@ func (s *server) agentMCP(w http.ResponseWriter, r *http.Request) {
 			if !containsAgentScope(scopes, tool["scope"].(string)) {
 				continue
 			}
+			name, _ := tool["name"].(string)
 			readOnly, _ := tool["read_only"].(bool)
-			tools = append(tools, object{"name": tool["name"], "description": tool["description"], "inputSchema": tool["input_schema"], "annotations": object{"readOnlyHint": readOnly, "destructiveHint": !readOnly, "idempotentHint": readOnly, "openWorldHint": false}})
+			desc := tool["description"]
+			schema := tool["input_schema"]
+			var annotations any = object{"readOnlyHint": readOnly, "destructiveHint": !readOnly, "idempotentHint": readOnly, "openWorldHint": false}
+			if pyDef, ok := agentMCPSchemas[name]; ok {
+				if pyDesc, ok := pyDef["description"]; ok {
+					desc = pyDesc
+				}
+				if pySchema, ok := pyDef["inputSchema"]; ok {
+					schema = pySchema
+				}
+				if pyAnn, ok := pyDef["annotations"]; ok {
+					annotations = pyAnn
+				}
+			}
+			tools = append(tools, object{"name": name, "description": desc, "inputSchema": schema, "annotations": annotations})
 		}
 		response["result"] = object{"tools": tools}
 	case "tools/call":

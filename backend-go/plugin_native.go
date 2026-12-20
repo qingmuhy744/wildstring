@@ -104,27 +104,24 @@ func callNativeBinaryPlugin(ctx context.Context, p pluginConfig, payload []byte,
 	defer cancel()
 
 	entryPath := filepath.Join(dir, filepath.FromSlash(p.Manifest.Entrypoint))
+	stdout := &limitedBuffer{limit: pluginWasmMaxOutputBytes}
+	stderr := &limitedBuffer{limit: 64 << 10}
 	cmd := exec.CommandContext(runCtx, entryPath)
+	cmd.Dir = stateDir
 	cmd.Stdin = bytes.NewReader(payload)
-	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		"TMPDIR=" + dir,
-		"HOME=" + stateDir,
-	}
-	if proxyMode == "environment" {
-		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
-			if value, exists := os.LookupEnv(name); exists {
-				cmd.Env = append(cmd.Env, name+"="+value)
-			}
-		}
-	}
-	output, err := cmd.Output()
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	// Per ABI v3: clear environment variables for native binary plugins.
+	cmd.Env = []string{}
+	_ = proxyMode
+	err = cmd.Run()
 	if runCtx.Err() != nil {
 		return nil, failure(502, "source_plugin_timeout")
 	}
 	if err != nil {
 		return nil, failure(502, "source_plugin_worker_failed")
 	}
+	output := stdout.buf.Bytes()
 	var result struct {
 		Error string          `json:"error"`
 		Value json.RawMessage `json:"value"`

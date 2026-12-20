@@ -10,9 +10,10 @@ type extendedAgentTool func(*server, *http.Request, user, json.RawMessage) (any,
 var extendedAgentTools = map[string]extendedAgentTool{}
 
 func agentModelReadableTool(u user, tool object) bool {
+	name, _ := tool["name"].(string)
 	return tool["read_only"] == true &&
-		((tool["scope"] == "library:read" && (tool["name"] != "get_metadata_suggestions" || musicEditor(u) == nil)) ||
-			((tool["name"] == "get_lyric_candidates" || tool["name"] == "get_cover_candidates") && agentRoleAllows(u, "library:manage")))
+		((tool["scope"] == "library:read" && (name != "get_metadata_suggestions" || musicEditor(u) == nil)) ||
+			((name == "get_lyric_candidates" || name == "get_cover_candidates" || name == "list_podcast_transcripts" || name == "get_podcast_transcript") && agentRoleAllows(u, "library:manage")))
 }
 
 func registerExtendedAgentTool(name, scope, description string, readOnly bool, properties object, required []string, handler extendedAgentTool) {

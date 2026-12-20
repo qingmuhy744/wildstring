@@ -112,7 +112,16 @@ func playbackPlan(r *http.Request, t trackRecord, f *os.File) (object, error) {
 			return nil, err
 		}
 	}
-	source := object{"codec": kind.codec, "lossless": kind.lossless, "container": t.Format, "duration_ms": t.Duration, "bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels, "bit_depth": nil}
+	var bitDepth any
+	if f != nil && (t.Format == "flac" || t.Format == "wav") {
+		if st, err := f.Stat(); err == nil {
+			if native, err := probeAudioNative(f, st.Size(), t.Format); err == nil && native.BitDepth > 0 {
+				bitDepth = native.BitDepth
+			}
+		}
+		_, _ = f.Seek(0, io.SeekStart)
+	}
+	source := object{"codec": kind.codec, "lossless": kind.lossless, "container": t.Format, "duration_ms": t.Duration, "bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels, "bit_depth": bitDepth}
 	streamURL := "/api/v1/tracks/" + url.PathEscape(r.PathValue("track")) + "/stream"
 	if format == "aac" && kind.lossless {
 		if int64(start) >= t.Duration {

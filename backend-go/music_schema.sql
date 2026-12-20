@@ -1,5 +1,6 @@
 ALTER TABLE playlists ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'manual';
 ALTER TABLE playlists ADD COLUMN IF NOT EXISTS definition jsonb;
+ALTER TABLE playlists ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE user_track_state ADD COLUMN IF NOT EXISTS loved_at timestamptz;
 CREATE TABLE IF NOT EXISTS transcoding_settings (
     id integer PRIMARY KEY CHECK (id=1), version integer NOT NULL DEFAULT 1,

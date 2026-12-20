@@ -202,14 +202,14 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-func (s *server) castListNodes(w http.ResponseWriter, r *http.Request, u user) error {
+func (s *server) castNodesForUser(ctx context.Context, userID string) ([]object, error) {
 	hub := s.getCastHub()
-	rows, err := s.db.Query(r.Context(), `SELECT id, name, token_prefix, lan_ip, version,
+	rows, err := s.db.Query(ctx, `SELECT id, name, token_prefix, lan_ip, version,
 		protocols_json, capabilities_json, created_at, last_seen_at
 		FROM cast_nodes WHERE owner_user_id=$1 AND revoked_at IS NULL
-		ORDER BY created_at DESC`, u.ID)
+		ORDER BY created_at DESC`, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -220,7 +220,7 @@ func (s *server) castListNodes(w http.ResponseWriter, r *http.Request, u user) e
 		var createdAt time.Time
 		var lastSeenAt *time.Time
 		if err := rows.Scan(&id, &name, &tokenPrefix, &lanIP, &version, &protocolsRaw, &capsRaw, &createdAt, &lastSeenAt); err != nil {
-			return err
+			return nil, err
 		}
 		var protocols, caps []string
 		_ = json.Unmarshal(protocolsRaw, &protocols)
@@ -260,9 +260,17 @@ func (s *server) castListNodes(w http.ResponseWriter, r *http.Request, u user) e
 		})
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return nodes, nil
+}
+
+func (s *server) castListNodes(w http.ResponseWriter, r *http.Request, u user) error {
+	nodes, err := s.castNodesForUser(r.Context(), u.ID)
+	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, object{"nodes": nodes})
+	writeJSON(w, http.StatusOK, object{"items": nodes})
 	return nil
 }
 
@@ -330,9 +338,14 @@ func (s *server) castDeleteNode(w http.ResponseWriter, r *http.Request, u user) 
 }
 
 func (s *server) castDevices(w http.ResponseWriter, r *http.Request, u user) error {
+	nodes, err := s.castNodesForUser(r.Context(), u.ID)
+	if err != nil {
+		return err
+	}
 	hub := s.getCastHub()
 	hub.mu.RLock()
 	devices := []object{}
+	states := object{}
 	for _, conn := range hub.nodes {
 		if conn.ownerUserID != u.ID {
 			continue
@@ -346,16 +359,20 @@ func (s *server) castDevices(w http.ResponseWriter, r *http.Request, u user) err
 			entry["node_id"] = conn.nodeID
 			entry["node_name"] = conn.nodeName
 			if id, ok := dev["id"].(string); ok {
+				entry["target_id"] = conn.nodeID + ":" + id
 				if st, ok := conn.states[id]; ok {
 					entry["state"] = st
 				}
 			}
 			devices = append(devices, entry)
 		}
+		for devID, st := range conn.states {
+			states[conn.nodeID+":"+devID] = st
+		}
 		conn.mu.Unlock()
 	}
 	hub.mu.RUnlock()
-	writeJSON(w, http.StatusOK, object{"devices": devices})
+	writeJSON(w, http.StatusOK, object{"nodes": nodes, "devices": devices, "states": states})
 	return nil
 }
 

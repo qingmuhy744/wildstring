@@ -55,37 +55,18 @@ func (s *server) listLyricsAlignments(w http.ResponseWriter, r *http.Request, u 
 	if _, err := findTrack(r.Context(), s.db, catalogArgs(r, u), trackID); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT id,track_id,actor_id,status,model,result,error,created_at,updated_at
-		FROM lyrics_alignment_jobs WHERE track_id=$1 ORDER BY created_at DESC,id DESC LIMIT 50`, trackID)
+	var id string
+	err := s.db.QueryRow(r.Context(), `SELECT id FROM lyrics_alignment_jobs
+		WHERE track_id=$1 AND actor_id=$2 AND status IN ('queued','running','completed')
+		ORDER BY created_at DESC,id DESC LIMIT 1`, trackID, u.ID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, 200, object{"job_id": nil})
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	items := []object{}
-	for rows.Next() {
-		var id, tid, actorID, status, model string
-		var resultRaw json.RawMessage
-		var errStr *string
-		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&id, &tid, &actorID, &status, &model, &resultRaw, &errStr, &createdAt, &updatedAt); err != nil {
-			return err
-		}
-		items = append(items, object{
-			"id":         id,
-			"track_id":   tid,
-			"actor_id":   actorID,
-			"status":     status,
-			"model":      model,
-			"result":     resultRaw,
-			"error":      errStr,
-			"created_at": createdAt.UTC().Format(time.RFC3339),
-			"updated_at": updatedAt.UTC().Format(time.RFC3339),
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	writeJSON(w, 200, object{"items": items})
+	writeJSON(w, 200, object{"job_id": id})
 	return nil
 }
 
@@ -99,12 +80,27 @@ func (s *server) createLyricsAlignment(w http.ResponseWriter, r *http.Request, u
 		return err
 	}
 	var req struct {
-		Text  string `json:"text"`
-		Model string `json:"model"`
+		Text         string `json:"text"`
+		Model        string `json:"model"`
+		Version      *int   `json:"version"`
+		FileVersion  string `json:"file_version"`
+		SourceDigest string `json:"source_digest"`
+		WorkerID     string `json:"worker_id"`
 	}
 	if r.ContentLength > 0 {
 		if err := readJSON(w, r, &req); err != nil {
 			return err
+		}
+	}
+	// Check if an eligible lyrics_align worker exists (matching Python 409 when none online).
+	if req.Version != nil || req.FileVersion != "" || req.SourceDigest != "" {
+		var workerCount int
+		_ = s.db.QueryRow(r.Context(), `SELECT count(*) FROM transcription_workers
+			WHERE revoked_at IS NULL AND last_seen_at IS NOT NULL
+			  AND last_seen_at >= now() - interval '120 seconds'
+			  AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(capabilities_json->'job_types','[]'::jsonb)) jt WHERE jt='lyrics_align')`).Scan(&workerCount)
+		if workerCount == 0 {
+			return failure(409, "lyrics_alignment_worker_unavailable")
 		}
 	}
 	sourceText := strings.TrimSpace(req.Text)
@@ -125,7 +121,7 @@ func (s *server) createLyricsAlignment(w http.ResponseWriter, r *http.Request, u
 		}
 	}
 	if sourceText == "" {
-		return failure(422, "lyrics_alignment_empty_source")
+		return failure(409, "lyrics_alignment_unavailable")
 	}
 	model := strings.TrimSpace(req.Model)
 	if model == "" {

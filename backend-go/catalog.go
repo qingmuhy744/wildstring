@@ -22,6 +22,7 @@ const visibleTracks = `
 	LEFT JOIN user_track_state p ON p.track_id=t.id AND p.user_id=$1
 	WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)`
 const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_id,
+	'path',coalesce(nullif(metadata->>'relative_path',''),relative_path),
 	'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
 
 func selectedLibrary(r *http.Request) string {
@@ -41,6 +42,15 @@ func catalogArgs(r *http.Request, u user) []any {
 
 func normalize(value string) string {
 	return cases.Fold().String(norm.NFKC.String(strings.TrimSpace(value)))
+}
+
+var catalogLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func catalogLikePattern(query string) string {
+	if query == "" {
+		return ""
+	}
+	return "%" + catalogLikeEscaper.Replace(query) + "%"
 }
 
 func (s *server) libraries(w http.ResponseWriter, r *http.Request, u user) error {
@@ -118,7 +128,7 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 	default:
 		return "", "", nil, failure(422, "invalid_role")
 	}
-	args := append(catalogArgs(r, u), query, artistID, albumID, role, q.Get("include_unavailable") == "true", q.Get("played_only") == "true")
+	args := append(catalogArgs(r, u), catalogLikePattern(query), artistID, albumID, role, q.Get("include_unavailable") == "true", q.Get("played_only") == "true")
 	ctes := `WITH visible AS (` + visibleTracks + `), matched AS (
 		SELECT v.* FROM visible v
 		WHERE ($8 OR v.metadata->>'status'='available') AND (NOT $9 OR v.last_played_at IS NOT NULL)
@@ -128,30 +138,37 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 	var listing string
 	switch kind {
 	case "tracks":
-		listing = `SELECT id,sort_key,metadata,library_id,loved,
+		listing = `SELECT id,sort_key,relative_path,metadata,library_id,loved,
 			play_count,listened_ms,last_played_at,(metadata->>'duration_ms')::bigint AS duration_ms,
 			(metadata->>'disc_number')::int AS disc,(metadata->>'track_number')::int AS number,
 			metadata->>'added_at' AS added_at
-			FROM matched WHERE strpos(search_text,$4)>0`
+			FROM matched WHERE ($4='' OR search_text LIKE $4 ESCAPE '\')`
 	case "albums":
 		listing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
 			jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
+			'library_id',(array_agg(library_id ORDER BY (metadata->>'has_cover')::boolean DESC NULLS LAST,coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),id))[1],
 			'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
 			'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
-			'cover_track_id',(array_agg(id ORDER BY (metadata->>'has_cover')::boolean DESC NULLS LAST,id))[1]) AS document,
+			'cover_track_id',(array_agg(id ORDER BY (metadata->>'has_cover')::boolean DESC NULLS LAST,id))[1],
+			'added_at',max(metadata->>'added_at'),
+			'release_date',min(nullif(metadata->>'release_date','')),
+			'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END) AS document,
 			sum(play_count) AS play_count,sum(listened_ms) AS listened_ms,max(last_played_at) AS last_played_at,
 			sum((metadata->>'duration_ms')::bigint) AS duration_ms,count(*) AS track_count,
-			max(metadata->>'added_at') AS added_at,max(metadata->>'release_date') AS release_date
+			max(metadata->>'added_at') AS added_at,min(nullif(metadata->>'release_date','')) AS release_date
 			FROM matched WHERE coalesce(metadata->>'album_id','')<>'' AND metadata->>'album' IS NOT NULL
-			GROUP BY metadata->>'album_id'
-			HAVING $4='' OR bool_or(strpos(search_text,$4)>0)`
+			AND ($4='' OR (metadata->>'album_id') IN (
+				SELECT metadata->>'album_id' FROM matched
+				WHERE coalesce(metadata->>'album_id','')<>'' AND search_text LIKE $4 ESCAPE '\'
+			))
+			GROUP BY metadata->>'album_id'`
 	case "artists":
 		listing = `SELECT a.id,a.sort_key,jsonb_build_object('id',a.id,'name',a.name,
 			'track_count',count(*),'album_count',count(DISTINCT nullif(v.metadata->>'album_id','')),
 			'duration_ms',sum((v.metadata->>'duration_ms')::bigint),
 			'cover_track_id',(array_agg(v.id ORDER BY (v.metadata->>'has_cover')::boolean DESC NULLS LAST,v.id))[1]) AS document
 			FROM artists a JOIN (SELECT DISTINCT track_id,artist_id FROM track_artists WHERE $7='' OR role=$7) ta ON ta.artist_id=a.id
-			JOIN matched v ON v.id=ta.track_id WHERE strpos(a.search_text,$4)>0 GROUP BY a.id`
+			JOIN matched v ON v.id=ta.track_id WHERE ($4='' OR a.search_text LIKE $4 ESCAPE '\') GROUP BY a.id`
 	default:
 		return "", "", nil, failure(422, "invalid_browse_kind")
 	}
@@ -221,21 +238,149 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 	}
 	var total int
 	var items []json.RawMessage
-	if kind == "tracks" {
-		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`), paged AS (
-			SELECT id,library_id,metadata,loved,play_count,listened_ms,last_played_at,
-				row_number() OVER(ORDER BY `+order+`) AS position
-			FROM listed
-		) SELECT (SELECT count(*) FROM listed),coalesce(jsonb_agg(`+trackJSON+` ORDER BY position),'[]'::jsonb)
-		FROM paged WHERE position>$10 AND position<=$10::bigint+$11::bigint`, append(args, offset, limit)...).Scan(&total, &items)
+	q := r.URL.Query()
+	fastTracks := kind == "tracks" &&
+		q.Get("q") == "" &&
+		r.PathValue("artist") == "" && q.Get("artist_id") == "" &&
+		r.PathValue("album") == "" && q.Get("album_id") == "" &&
+		q.Get("played_only") != "true" &&
+		(q.Get("sort") == "" || q.Get("sort") == "title") &&
+		(q.Get("order") == "" || q.Get("order") == "asc")
+	if fastTracks {
+		lib := selectedLibrary(r)
+		incUnavail := q.Get("include_unavailable") == "true"
+		statusFilter := "AND (t.metadata->>'status')='available'"
+		if incUnavail {
+			statusFilter = ""
+		}
+		libFilter := `EXISTS (SELECT 1 FROM libraries l WHERE l.id=t.library_id AND ` + allowedLibrary + ` AND ($3='' OR l.id=$3))`
+		err = s.db.QueryRow(r.Context(), `
+			SELECT
+				(SELECT count(*) FROM tracks t
+				 WHERE `+libFilter+` AND NOT t.trashed `+statusFilter+`),
+				coalesce((
+					SELECT jsonb_agg(doc ORDER BY pos)
+					FROM (
+						SELECT `+trackJSON+` AS doc, q.pos
+						FROM (
+							SELECT page.pos, t.id, t.library_id, t.relative_path, t.metadata,
+								coalesce(p.loved,false) AS loved,
+								coalesce(p.play_count,0) AS play_count,
+								coalesce(p.listened_ms,0) AS listened_ms,
+								p.last_played_at
+							FROM (
+								SELECT t.id, row_number() OVER () AS pos
+								FROM (
+									SELECT t.id
+									FROM tracks t
+									WHERE `+libFilter+` AND NOT t.trashed `+statusFilter+`
+									ORDER BY t.sort_key COLLATE "C", t.id
+									LIMIT $4 OFFSET $5
+								) t
+							) page
+							JOIN tracks t ON t.id=page.id
+							LEFT JOIN user_track_state p ON p.track_id=t.id AND p.user_id=$1
+							ORDER BY page.pos
+						) q
+					) r
+				), '[]'::jsonb)
+		`, u.ID, u.Profile, lib, limit, offset).Scan(&total, &items)
+	} else if kind == "tracks" {
+		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`)
+		SELECT (SELECT count(*) FROM listed),
+			coalesce((
+				SELECT jsonb_agg(doc ORDER BY pos)
+				FROM (
+					SELECT `+trackJSON+` AS doc, row_number() OVER () AS pos
+					FROM (
+						SELECT id, library_id, relative_path, metadata, loved, play_count, listened_ms, last_played_at
+						FROM listed
+						ORDER BY `+order+`
+						LIMIT $11 OFFSET $10
+					) q
+				) r
+			), '[]'::jsonb)`, append(args, offset, limit)...).Scan(&total, &items)
+	} else if kind == "albums" {
+		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`)
+		SELECT (SELECT count(*) FROM listed),
+			coalesce((
+				SELECT jsonb_agg(document || jsonb_build_object(
+					'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=r.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
+					'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=r.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
+				) ORDER BY pos)
+				FROM (
+					SELECT id, document, row_number() OVER () AS pos
+					FROM (
+						SELECT id, document
+						FROM listed
+						ORDER BY `+order+`
+						LIMIT $11 OFFSET $10
+					) q
+				) r
+			), '[]'::jsonb)`, append(args, offset, limit)...).Scan(&total, &items)
 	} else {
-		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`), numbered AS (
-			SELECT document,row_number() OVER(ORDER BY `+order+`) AS position FROM listed
-		) SELECT (SELECT count(*) FROM listed),coalesce(jsonb_agg(document ORDER BY position),'[]'::jsonb)
-		FROM numbered WHERE position>$10 AND position<=$10::bigint+$11::bigint`, append(args, offset, limit)...).Scan(&total, &items)
+		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`)
+		SELECT (SELECT count(*) FROM listed),
+			coalesce((
+				SELECT jsonb_agg(document ORDER BY pos)
+				FROM (
+					SELECT document, row_number() OVER () AS pos
+					FROM (
+						SELECT document
+						FROM listed
+						ORDER BY `+order+`
+						LIMIT $11 OFFSET $10
+					) q
+				) r
+			), '[]'::jsonb)`, append(args, offset, limit)...).Scan(&total, &items)
 	}
 	if err != nil {
 		return err
+	}
+	if kind == "tracks" {
+		discs := []object{}
+		albumID := r.PathValue("album")
+		if albumID == "" {
+			albumID = q.Get("album_id")
+		}
+		if albumID != "" {
+			dir := "ASC"
+			if q.Get("order") == "desc" {
+				dir = "DESC"
+			}
+			dRows, dErr := s.db.Query(r.Context(), ctes+`
+				SELECT coalesce((metadata->>'disc_number')::int, 1) AS number,
+					count(*) AS track_count,
+					coalesce(sum((metadata->>'duration_ms')::bigint), 0) AS duration_ms
+				FROM matched
+				WHERE ($4::text = '' OR search_text LIKE $4 ESCAPE '\')
+				GROUP BY 1
+				ORDER BY 1 `+dir, args...)
+			if dErr != nil {
+				return dErr
+			}
+			defer dRows.Close()
+			cursor := 0
+			for dRows.Next() {
+				var num, tc int
+				var dur int64
+				if sErr := dRows.Scan(&num, &tc, &dur); sErr != nil {
+					return sErr
+				}
+				discs = append(discs, object{
+					"number":      num,
+					"track_count": tc,
+					"duration_ms": dur,
+					"offset":      cursor,
+				})
+				cursor += tc
+			}
+			if rErr := dRows.Err(); rErr != nil {
+				return rErr
+			}
+		}
+		writeJSON(w, 200, object{"discs": discs, "items": items, "total": total, "limit": limit, "offset": offset})
+		return nil
 	}
 	writeJSON(w, 200, page(items, total, limit, offset))
 	return nil
@@ -259,7 +404,14 @@ func (s *server) catalogDetail(w http.ResponseWriter, r *http.Request, u user, k
 		return err
 	}
 	var item json.RawMessage
-	err = s.db.QueryRow(r.Context(), ctes+` SELECT document FROM (`+listing+`) d WHERE id=$10`, append(args, id)...).Scan(&item)
+	if kind == "albums" {
+		err = s.db.QueryRow(r.Context(), ctes+` SELECT d.document || jsonb_build_object(
+			'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=d.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
+			'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=d.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
+		) FROM (`+listing+`) d WHERE d.id=$10`, append(args, id)...).Scan(&item)
+	} else {
+		err = s.db.QueryRow(r.Context(), ctes+` SELECT document FROM (`+listing+`) d WHERE id=$10`, append(args, id)...).Scan(&item)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, strings.TrimSuffix(kind, "s")+"_not_found")
 	}
@@ -317,15 +469,47 @@ func (s *server) track(w http.ResponseWriter, r *http.Request, u user) error {
 }
 
 func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) error {
-	kind := r.URL.Query().Get("kind")
-	if r.URL.Query().Has("album_id") || (kind == "artists" && r.URL.Query().Has("artist_id")) {
+	q := r.URL.Query()
+	kind := q.Get("kind")
+	if q.Has("album_id") || (kind == "artists" && q.Has("artist_id")) {
 		return failure(400, "browse_index_not_supported")
 	}
+	normQuery := normalize(q.Get("q"))
+	artistID := q.Get("artist_id")
+	role := q.Get("role")
+	incUnavail := q.Get("include_unavailable") == "true"
+	playedOnly := q.Get("played_only") == "true"
+	lib := selectedLibrary(r)
+
+	var cacheKey string
+	var cacheable bool
+	if len([]rune(normQuery)) <= 256 && (kind == "tracks" || kind == "albums" || kind == "artists") {
+		cacheKey, cacheable = s.browseCacheKey(r.Context(), u, lib, kind, normQuery, artistID, role, incUnavail, playedOnly)
+		if cacheable {
+			if cached, ok := s.catalogCache.get(cacheKey); ok {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(200)
+				_, _ = w.Write(cached)
+				return nil
+			}
+		}
+	}
+
 	ctes, listing, args, err := s.catalogQuery(r, u, kind)
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), ctes+` SELECT sort_key FROM (`+listing+`) d ORDER BY sort_key COLLATE "C",id`, args...)
+	var sqlText string
+	if kind == "tracks" && !playedOnly && artistID == "" && normQuery == "" {
+		sqlText = `SELECT t.sort_key FROM tracks t JOIN libraries l ON l.id=t.library_id
+			WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)
+			AND ($4 OR t.metadata->>'status'='available')
+			ORDER BY t.sort_key COLLATE "C", t.id`
+		args = []any{u.ID, u.Profile, lib, incUnavail}
+	} else {
+		sqlText = ctes + ` SELECT sort_key FROM (` + listing + `) d ORDER BY sort_key COLLATE "C",id`
+	}
+	rows, err := s.db.Query(r.Context(), sqlText, args...)
 	if err != nil {
 		return err
 	}
@@ -356,6 +540,15 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"kind": kind, "total": total, "groups": groups})
+	payload, err := marshalBrowseIndexJSON(object{"kind": kind, "total": total, "groups": groups})
+	if err != nil {
+		return err
+	}
+	if cacheable {
+		s.catalogCache.set(cacheKey, payload)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, _ = w.Write(payload)
 	return nil
 }

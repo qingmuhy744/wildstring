@@ -245,7 +245,7 @@ func (s *server) saveRecommendationPreferences(w http.ResponseWriter, r *http.Re
 	return nil
 }
 
-const recTrackJSON = `v.metadata || jsonb_build_object('id',v.id,'library_id',v.library_id,'loved',v.loved,'play_count',v.play_count,'listened_ms',v.listened_ms,'last_played_at',v.last_played_at)`
+const recTrackJSON = `v.metadata || jsonb_build_object('id',v.id,'library_id',v.library_id,'path',v.relative_path,'loved',v.loved,'play_count',v.play_count,'listened_ms',v.listened_ms,'last_played_at',v.last_played_at)`
 
 func (s *server) recommendationRankings(w http.ResponseWriter, r *http.Request, u user) error {
 	q := r.URL.Query()

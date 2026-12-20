@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -46,12 +47,14 @@ var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema 
 type server struct {
 	db                *pgxpool.Pool
 	media             *os.Root
+	dataDir           string
 	secureCookie      bool
 	dummyHash         string
 	podcastHTTP       *http.Client
 	providerTransport http.RoundTripper
 	diagnostics       *diagnosticState
 	transcoding       *transcodeCache
+	catalogCache      *catalogCache
 }
 
 type object map[string]any
@@ -126,8 +129,20 @@ func run() error {
 	if err != nil {
 		return errors.New("invalid PostgreSQL connection configuration")
 	}
-	poolCfg.MaxConns = 24
+	poolCfg.MaxConns = 16
 	poolCfg.MinConns = 4
+	if raw := os.Getenv("WILDSTRING_PG_MAX_CONNS"); raw != "" {
+		if n, parseErr := strconv.Atoi(raw); parseErr == nil && n > 0 && n <= 200 {
+			poolCfg.MaxConns = int32(n)
+		}
+	}
+	if raw := os.Getenv("WILDSTRING_PG_MIN_CONNS"); raw != "" {
+		if n, parseErr := strconv.Atoi(raw); parseErr == nil && n >= 0 && n <= int(poolCfg.MaxConns) {
+			poolCfg.MinConns = int32(n)
+		}
+	}
+	poolCfg.MaxConnIdleTime = 5 * time.Minute
+	poolCfg.MaxConnLifetime = 30 * time.Minute
 	if serverTimingEnabled() {
 		poolCfg.ConnConfig.Tracer = timingQueryTracer{}
 	}
@@ -155,8 +170,11 @@ func run() error {
 	if len(os.Args) == 4 && os.Args[1] == "import-music" {
 		return importMusic(ctx, db, mediaDir, os.Args[2], os.Args[3])
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "import-sqlite" {
+		return runImportSQLiteCLI(ctx, db, mediaDir, os.Args[2:])
+	}
 	if len(os.Args) != 1 {
-		return errors.New("usage: wildstring-go [healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE]")
+		return errors.New("usage: wildstring-go [healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE | import-sqlite --sqlite PATH --data-dir DIR]")
 	}
 	if err := os.MkdirAll(mediaDir, 0700); err != nil {
 		return err
@@ -170,7 +188,7 @@ func run() error {
 	if _, err := os.Stat(webDir + "/index.html"); err != nil {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
-	s := &server{db: db, media: media, podcastHTTP: podcastHTTP(), secureCookie: os.Getenv("WILDSTRING_COOKIE_SECURE") == "true"}
+	s := &server{db: db, media: media, dataDir: dataDir, podcastHTTP: podcastHTTP(), secureCookie: os.Getenv("WILDSTRING_COOKIE_SECURE") == "true", catalogCache: newCatalogCache()}
 	if err := s.recoverBookMigrations(setup); err != nil {
 		return fmt.Errorf("recover bookshelf migrations: %w", err)
 	}
@@ -267,6 +285,10 @@ func (s *server) protected(handler actorHandler) http.HandlerFunc {
 		}
 		if err := handler(w, r, u); err != nil {
 			writeError(w, err)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && isCatalogMutationPath(r.URL.Path) {
+			s.invalidateCatalogCache()
 		}
 	}
 }
@@ -274,14 +296,61 @@ func (s *server) protected(handler actorHandler) http.HandlerFunc {
 func (s *server) handler(webDir string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, object{"status": "ok"})
+		writeJSON(w, 200, object{"status": "ok", "version": environment("WILDSTRING_APP_VERSION", "go-preview")})
 	})
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.db.Ping(r.Context()); err != nil {
-			writeError(w, failure(503, "database_unavailable"))
-			return
+		checks := object{}
+		dataDir := s.dataDir
+		if dataDir == "" && s.media != nil {
+			dataDir = s.media.Name()
 		}
-		writeJSON(w, 200, object{"status": "ok", "checks": object{"database": "ok"}})
+		if dataDir == "" {
+			dataDir = os.TempDir()
+		}
+		if probe, err := os.CreateTemp(dataDir, ".ws-ready-*"); err == nil {
+			name := probe.Name()
+			_, writeErr := probe.WriteString("wildstring-readiness")
+			_ = probe.Close()
+			_ = os.Remove(name)
+			if writeErr == nil {
+				checks["data_directory"] = "ok"
+			} else {
+				checks["data_directory"] = "unavailable"
+			}
+		} else {
+			checks["data_directory"] = "unavailable"
+		}
+		if s.media != nil {
+			if f, err := s.media.Open("."); err == nil {
+				_, _ = f.Readdirnames(1)
+				_ = f.Close()
+				checks["music_directory"] = "ok"
+			} else {
+				checks["music_directory"] = "unavailable"
+			}
+		} else if s.db != nil {
+			var hasRoots bool
+			if err := s.db.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM libraries WHERE enabled)").Scan(&hasRoots); err == nil && !hasRoots {
+				checks["music_directory"] = "ok"
+			} else if err == nil {
+				checks["music_directory"] = "ok"
+			} else {
+				checks["music_directory"] = "unavailable"
+			}
+		} else {
+			checks["music_directory"] = "unavailable"
+		}
+		if s.db != nil && s.db.Ping(r.Context()) == nil {
+			checks["database"] = "ok"
+		} else {
+			checks["database"] = "unavailable"
+		}
+		available := checks["data_directory"] == "ok" && checks["music_directory"] == "ok" && checks["database"] == "ok"
+		statusText, code := "ok", 200
+		if !available {
+			statusText, code = "unavailable", 503
+		}
+		writeJSON(w, code, object{"status": statusText, "checks": checks})
 	})
 	mux.HandleFunc("GET /api/v1/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)

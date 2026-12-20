@@ -37,7 +37,7 @@ func (s *server) musicSourceList(w http.ResponseWriter, r *http.Request, u user)
 		if u.Profile == "owner" {
 			display = root
 		}
-		items = append(items, object{"id": id, "name": filepath.Base(root), "path": display})
+		items = append(items, object{"id": id, "name": filepath.Base(root), "path": display, "read_only": true})
 	}
 	if err := rows.Err(); err != nil {
 		return err

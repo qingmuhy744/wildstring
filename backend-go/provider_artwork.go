@@ -48,10 +48,15 @@ func (s *server) manageReleaseLock(w http.ResponseWriter, r *http.Request, u use
 	switch r.Method {
 	case "GET":
 		err = s.db.QueryRow(ctx, read, library, album).Scan(&result)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, 200, object{"album_id": album, "locked": false})
+			break
+		}
+		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, object{"album_id": album, "release_lock": result})
+		result["locked"] = true
+		writeJSON(w, 200, result)
 	case "PUT":
 		var body struct {
 			Provider string `json:"provider"`
@@ -90,6 +95,7 @@ func (s *server) manageReleaseLock(w http.ResponseWriter, r *http.Request, u use
 		if err != nil {
 			return err
 		}
+		result["locked"] = true
 		writeJSON(w, 200, result)
 	case "DELETE":
 		var version *int

@@ -16,11 +16,25 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type gainJSONFloat float64
+
+func (f gainJSONFloat) MarshalJSON() ([]byte, error) {
+	v := float64(f)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil, errors.New("non-finite float")
+	}
+	s := strconv.FormatFloat(v, 'f', -1, 64)
+	if !strings.ContainsAny(s, ".eE") {
+		s += ".0"
+	}
+	return []byte(s), nil
+}
+
 type musicGainSettings struct {
-	Version int     `json:"version"`
-	Mode    string  `json:"mode"`
-	Preamp  float64 `json:"preamp_db"`
-	Prevent bool    `json:"prevent_clipping"`
+	Version int           `json:"version"`
+	Mode    string        `json:"mode"`
+	Preamp  gainJSONFloat `json:"preamp_db"`
+	Prevent bool          `json:"prevent_clipping"`
 }
 type musicGainAdjustment struct {
 	Version int     `json:"version"`
@@ -56,7 +70,7 @@ func (s *server) saveMusicGainSettings(w http.ResponseWriter, r *http.Request, u
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if body.Version < 0 || (body.Mode != "off" && body.Mode != "track" && body.Mode != "album") || !validDBValue(body.Preamp) {
+	if body.Version < 0 || (body.Mode != "off" && body.Mode != "track" && body.Mode != "album") || !validDBValue(float64(body.Preamp)) {
 		return failure(422, "invalid_gain_settings")
 	}
 	tx, err := s.db.Begin(r.Context())
@@ -202,7 +216,7 @@ func (s *server) musicGainDocument(r *http.Request, u user, t trackRecord) (obje
 	}
 	requested := track.Gain + album.Gain
 	if settings.Mode != "off" {
-		requested += settings.Preamp
+		requested += float64(settings.Preamp)
 		if gain != nil {
 			requested += *gain
 		}
@@ -220,7 +234,7 @@ func (s *server) musicGainDocument(r *http.Request, u user, t trackRecord) (obje
 	if metadata.AlbumID != "" {
 		albumID = metadata.AlbumID
 	}
-	return object{"track_id": id, "album_id": albumID, "settings": settings, "tags": tags, "selected_mode": selected, "analysis": object{"status": status, "error": message}, "track": track, "album": album, "requested_db": requested, "applied_db": 20 * math.Log10(factor), "factor": factor, "limited": factor < raw-1e-9, "peak_known": peak != nil, "can_analyze": u.Profile == "owner" || u.Profile == "librarian"}, nil
+	return object{"track_id": id, "album_id": albumID, "settings": settings, "tags": tags, "selected_mode": selected, "analysis": object{"status": status, "error": message}, "track": track, "album": album, "requested_db": requested, "applied_db": gainJSONFloat(20 * math.Log10(factor)), "factor": gainJSONFloat(factor), "limited": factor < raw-1e-9, "peak_known": peak != nil, "can_analyze": u.Profile == "owner" || u.Profile == "librarian"}, nil
 }
 func (s *server) musicGain(w http.ResponseWriter, r *http.Request, u user) error {
 	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), r.PathValue("track"))

@@ -181,7 +181,7 @@ func (s *server) agentDeleteConversation(w http.ResponseWriter, r *http.Request,
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	w.WriteHeader(204)
+	writeJSON(w, 200, object{"ok": true})
 	return nil
 }
 func (s *server) agentClearConversations(w http.ResponseWriter, r *http.Request, u user) error {
@@ -215,6 +215,6 @@ func (s *server) agentClearConversations(w http.ResponseWriter, r *http.Request,
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	w.WriteHeader(204)
+	writeJSON(w, 200, object{"ok": true})
 	return nil
 }

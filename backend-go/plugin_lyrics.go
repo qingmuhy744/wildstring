@@ -9,6 +9,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,6 +169,153 @@ func pluginTrackVersion(id string, track trackRecord) string {
 	return tokenHash(fmt.Sprintf("%s\x00%s\x00%d\x00%d", id, track.RelativePath, track.Size, track.Mtime))
 }
 
+var (
+	lyricWordLineRE = regexp.MustCompile(`^\[(\d+),(\d+)\](.*)$`)
+	lyricYRCWordRE  = regexp.MustCompile(`\((\d+),(\d+),\d+\)([^(\r\n]*)`)
+	lyricKRCWordRE  = regexp.MustCompile(`<(\d+),(\d+),\d+>([^<\r\n]*)`)
+	lyricQRCWordRE  = regexp.MustCompile(`(.*?)\((\d+),(\d+)\)`)
+	lyricLRCTimeRE  = regexp.MustCompile(`^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]`)
+)
+
+func parseOnlineLyricText(text, formatName, source string) normalizedPluginLyrics {
+	if formatName == "" {
+		formatName = "lrc"
+	}
+	if strings.ContainsRune(text, 0) || len(text) > 1<<20 {
+		return normalizedPluginLyrics{Kind: "plain", Format: formatName, Source: source}
+	}
+	var wordRE *regexp.Regexp
+	switch formatName {
+	case "yrc":
+		wordRE = lyricYRCWordRE
+	case "krc":
+		wordRE = lyricKRCWordRE
+	case "qrc":
+		wordRE = lyricQRCWordRE
+	}
+	if wordRE != nil {
+		var lines []normalizedLyricLine
+		for _, rawLine := range strings.Split(text, "\n") {
+			if len(lines) >= 5000 {
+				break
+			}
+			m := lyricWordLineRE.FindStringSubmatch(strings.TrimSpace(rawLine))
+			if m == nil {
+				continue
+			}
+			start, err1 := strconv.ParseInt(m[1], 10, 64)
+			dur, err2 := strconv.ParseInt(m[2], 10, 64)
+			if err1 != nil || err2 != nil || start < 0 || start+dur > 86_400_000 {
+				continue
+			}
+			end := start + dur
+			matches := wordRE.FindAllStringSubmatch(m[3], 2001)
+			var words []normalizedLyricWord
+			var lineText strings.Builder
+			for _, wm := range matches {
+				var wText string
+				var at, length int64
+				if formatName == "qrc" {
+					wText = wm[1]
+					at, _ = strconv.ParseInt(wm[2], 10, 64)
+					length, _ = strconv.ParseInt(wm[3], 10, 64)
+				} else {
+					at, _ = strconv.ParseInt(wm[1], 10, 64)
+					length, _ = strconv.ParseInt(wm[2], 10, 64)
+					wText = wm[3]
+					if formatName == "krc" {
+						at += start
+					}
+				}
+				if at < start || length < 0 || at+length > end+1000 {
+					words = nil
+					break
+				}
+				words = append(words, normalizedLyricWord{Text: wText, Start: at, End: at + length})
+				lineText.WriteString(wText)
+			}
+			if len(words) > 0 {
+				t := start
+				lines = append(lines, normalizedLyricLine{Time: &t, Text: lineText.String(), Words: words})
+			}
+		}
+		if len(lines) > 0 {
+			sort.SliceStable(lines, func(i, j int) bool {
+				return *lines[i].Time < *lines[j].Time
+			})
+			return normalizedPluginLyrics{Kind: "synced", Format: formatName, Source: source, Lines: lines}
+		}
+	}
+	var synced, plain []normalizedLyricLine
+	for _, rawLine := range strings.Split(text, "\n") {
+		if len(synced) >= 5000 || len(plain) >= 5000 {
+			break
+		}
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		var times []int64
+		rest := line
+		for {
+			m := lyricLRCTimeRE.FindStringSubmatch(rest)
+			if m == nil {
+				break
+			}
+			mins, _ := strconv.ParseInt(m[1], 10, 64)
+			secs, _ := strconv.ParseInt(m[2], 10, 64)
+			var ms int64
+			if m[3] != "" {
+				frac := m[3]
+				for len(frac) < 3 {
+					frac += "0"
+				}
+				ms, _ = strconv.ParseInt(frac[:3], 10, 64)
+			}
+			t := mins*60_000 + secs*1000 + ms
+			if t >= 0 && t <= 86_400_000 {
+				times = append(times, t)
+			}
+			rest = rest[len(m[0]):]
+		}
+		rest = strings.TrimSpace(rest)
+		if len(times) > 0 {
+			for _, t := range times {
+				tv := t
+				synced = append(synced, normalizedLyricLine{Time: &tv, Text: rest})
+			}
+		} else if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {
+			plain = append(plain, normalizedLyricLine{Text: line})
+		}
+	}
+	if len(synced) > 0 {
+		sort.SliceStable(synced, func(i, j int) bool {
+			return *synced[i].Time < *synced[j].Time
+		})
+		return normalizedPluginLyrics{Kind: "synced", Format: formatName, Source: source, Lines: synced}
+	}
+	return normalizedPluginLyrics{Kind: "plain", Format: formatName, Source: source, Lines: plain}
+}
+
+func normalizeOnlineBundle(formatName, original, translation, romanization, source string) normalizedPluginLyrics {
+	result := parseOnlineLyricText(original, formatName, source)
+	layers := map[string][]normalizedLyricLine{}
+	if strings.TrimSpace(translation) != "" {
+		if parsed := parseOnlineLyricText(translation, "lrc", source); len(parsed.Lines) > 0 {
+			layers["translation"] = parsed.Lines
+		}
+	}
+	if strings.TrimSpace(romanization) != "" {
+		if parsed := parseOnlineLyricText(romanization, "lrc", source); len(parsed.Lines) > 0 {
+			layers["romanization"] = parsed.Lines
+		}
+	}
+	if len(layers) > 0 {
+		result.Layers = layers
+	}
+	return result
+}
+
 func (s *server) runPluginLyricJobs(ctx context.Context) {
 	if _, err := s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status='queued' WHERE status='running'"); err != nil {
 		log.Printf("recover plugin lyric jobs: %v", err)
@@ -289,12 +439,32 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 				continue
 			}
 			var reply struct {
-				Normalized normalizedPluginLyrics `json:"normalized"`
+				Normalized   *normalizedPluginLyrics `json:"normalized"`
+				Format       string                  `json:"format"`
+				Original     string                  `json:"original"`
+				Translation  string                  `json:"translation"`
+				Romanization string                  `json:"romanization"`
 			}
-			if json.Unmarshal(lyrics, &reply) != nil || !reply.Normalized.valid() {
+			trimmed := strings.TrimSpace(string(lyrics))
+			if trimmed == "" || trimmed == "null" {
+				warnings = append(warnings, "source_plugin_no_lyrics")
 				continue
 			}
-			full := reply.Normalized
+			if json.Unmarshal(lyrics, &reply) != nil {
+				continue
+			}
+			var full normalizedPluginLyrics
+			if reply.Normalized != nil {
+				full = *reply.Normalized
+			} else if strings.TrimSpace(reply.Original) != "" {
+				full = normalizeOnlineBundle(reply.Format, reply.Original, reply.Translation, reply.Romanization, "online")
+			} else {
+				warnings = append(warnings, "source_plugin_no_lyrics")
+				continue
+			}
+			if !full.valid() {
+				continue
+			}
 			preview := full
 			preview.Lines = preview.Lines[:min(100, len(preview.Lines))]
 			preview.Layers = nil

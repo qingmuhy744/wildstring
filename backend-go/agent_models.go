@@ -99,6 +99,9 @@ func (s *server) agentPutPolicy(w http.ResponseWriter, r *http.Request, u user) 
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
+	if body.AllowedHosts == nil {
+		body.AllowedHosts = []string{}
+	}
 	if len(body.AllowedHosts) > 100 {
 		return failure(422, "invalid_ai_endpoint")
 	}

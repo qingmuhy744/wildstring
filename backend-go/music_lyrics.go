@@ -126,6 +126,46 @@ func musicLyricsText(v lyricsValue) string {
 	}
 	return strings.Join(out, "\n")
 }
+func musicLyricDigest(v lyricsValue) string {
+	// Match Python json.dumps(value, sort_keys=True, ensure_ascii=False) SHA-256.
+	var sb strings.Builder
+	enc := func(s string) string {
+		b, _ := json.Marshal(s)
+		// Go escapes <, >, & by default; Python ensure_ascii=False does not.
+		out := string(b)
+		out = strings.ReplaceAll(out, `\u003c`, "<")
+		out = strings.ReplaceAll(out, `\u003e`, ">")
+		out = strings.ReplaceAll(out, `\u0026`, "&")
+		return out
+	}
+	sb.WriteString(`{"kind": `)
+	sb.WriteString(enc(v.Kind))
+	sb.WriteString(`, "lines": [`)
+	for i, line := range v.Lines {
+		if i > 0 {
+			sb.WriteString(`, `)
+		}
+		sb.WriteString(`{"text": `)
+		sb.WriteString(enc(line.Text))
+		sb.WriteString(`, "time_ms": `)
+		if line.TimeMS == nil {
+			sb.WriteString("null")
+		} else {
+			sb.WriteString(strconv.Itoa(*line.TimeMS))
+		}
+		sb.WriteByte('}')
+	}
+	sb.WriteString(`], "source": `)
+	if v.Source == nil {
+		sb.WriteString("null")
+	} else {
+		sb.WriteString(enc(*v.Source))
+	}
+	sb.WriteByte('}')
+	sum := sha256.Sum256([]byte(sb.String()))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *server) musicLyricsState(r *http.Request, id string, t trackRecord, db queryable) (object, error) {
 	var version int
 	var observed []byte
@@ -160,7 +200,7 @@ func (s *server) musicLyricsState(r *http.Request, id string, t trackRecord, db 
 		}
 		text = *override
 	}
-	return object{"track_id": id, "version": version, "file_version": hex.EncodeToString(digest[:]), "override": override, "observed": obs, "observed_text": musicLyricsText(obs), "effective": effective, "text": text, "selected_candidate": nil}, nil
+	return object{"track_id": id, "version": version, "file_version": hex.EncodeToString(digest[:]), "override": override, "observed": obs, "observed_text": musicLyricsText(obs), "effective": effective, "source_digest": musicLyricDigest(effective), "text": text, "selected_candidate": nil}, nil
 }
 func (s *server) musicLyricsEditor(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := musicEditor(u); err != nil {

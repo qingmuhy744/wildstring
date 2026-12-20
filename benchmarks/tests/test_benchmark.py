@@ -18,7 +18,11 @@ def test_layout_mixed_catalog_is_reproducible():
     assert len({dataset.track_path(row) for row in rows}) == 600
     assert {row["format"] for row in rows} == {"mp3", "flac", "m4a"}
     expected = dataset.expectations(600)
-    assert (expected["tracks"], expected["albums"], expected["artists"]) == (600, 30, 20)
+    assert (expected["tracks"], expected["albums"], expected["artists"]) == (
+        600,
+        30,
+        20,
+    )
     assert expected["buckets"] == {"A": 300, "B": 300}
     assert expected["search_tracks"] == 20
     assert sum("林声" in row["title"] for row in rows) == 1
@@ -47,9 +51,16 @@ def test_encoded_fixture_and_cache_are_deterministic(tmp_path):
 
 
 def test_targets_and_default_adapters():
-    result = run.targets("python-1w=wildstring:dev python-2w=wildstring:py-opt go-pg=example/go:1")
-    assert [entry.backend for entry in result] == ["sqlite", "sqlite", "postgres"]
-    assert [entry.workers for entry in result] == [1, 2, 1]
+    result = run.targets(
+        "python-1w=wildstring:dev python-2w=wildstring:py-opt go-pg=example/go:1 rust=example/rs:1,sqlite-native"
+    )
+    assert [entry.backend for entry in result] == [
+        "sqlite",
+        "sqlite",
+        "postgres",
+        "sqlite-native",
+    ]
+    assert [entry.workers for entry in result] == [1, 2, 1, 1]
     assert run.targets("other=demo,sqlite,3")[0].workers == 3
 
 
@@ -63,6 +74,7 @@ def test_targets_and_default_adapters():
         "x=image,redis,1",
         "x=image,sqlite,0",
         "x=image,postgres,2",
+        "x=image,sqlite-native,2",
         "x=image,sqlite,1,extra",
     ],
 )
@@ -83,7 +95,10 @@ const noisy = parseServerTiming('edge; dur=1, db;dur=-2, app;dur=Infinity, total
 console.log(JSON.stringify([clean, noisy, parseServerTiming(undefined)]));
 """
     result = subprocess.run(  # nosec B603 B607: fixed local test runtime and script
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert json.loads(result.stdout) == [
         {"db": 0, "app": 12.25, "total": 14.5},

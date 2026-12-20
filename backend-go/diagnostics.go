@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,11 +29,12 @@ type diagnosticScope struct{ trace, task string }
 type diagnosticContextKey struct{}
 type diagnosticState struct {
 	sync.RWMutex
-	Level  string
-	Stack  bool
-	Until  time.Time
-	Module string
-	Events chan diagnosticEvent
+	Level   string
+	Stack   bool
+	Until   time.Time
+	Module  string
+	Events  chan diagnosticEvent
+	dropped atomic.Int64
 }
 type diagnosticEvent struct {
 	event, level string
@@ -102,6 +104,7 @@ func (s *server) diagnosticEmit(ctx context.Context, level, event, module string
 	select {
 	case d.Events <- diagnosticEvent{event: event, level: level, scope: scope, data: data}:
 	default:
+		d.dropped.Add(1)
 	}
 	if diagnosticLevels[level] >= diagnosticLevels["WARNING"] && event != "request.completed" {
 		log.Printf("%s %s trace=%s", level, event, scope.trace)
@@ -236,14 +239,14 @@ func (d *diagnosticState) status() object {
 		until = d.Until.Unix()
 	}
 	return object{"level": d.Level, "capture_stack": d.Stack, "debug_until": until, "debug_module": d.Module,
-		"retention_days": 7, "max_bytes": 32 << 20, "degraded": false}
+		"retention_days": 7, "max_bytes": 32 << 20, "degraded": false, "dropped_events": d.dropped.Load()}
 }
 func (s *server) diagnosticStatus(w http.ResponseWriter, r *http.Request, u user) error {
 	var version int
 	if err := s.db.QueryRow(r.Context(), "SELECT current_setting('server_version_num')::integer").Scan(&version); err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"version": environment("WILDSTRING_APP_VERSION", "go-preview"), "schema_version": version,
+	writeJSON(w, 200, object{"version": environment("WILDSTRING_APP_VERSION", "go-preview"), "build": buildInfo(), "schema_version": version,
 		"logging": s.diagnostics.status(), "external_services": []string{"musicbrainz", "lastfm", "caa", "acoustid"}, "agent_available": true})
 	return nil
 }

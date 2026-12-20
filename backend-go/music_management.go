@@ -248,7 +248,16 @@ func (s *server) createMusicFolder(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 
-const musicJobDoc = `jsonb_build_object('id',id,'kind',kind,'full',full_scan,'status',status,'created_at',created_at,'started_at',started_at,'finished_at',finished_at,'error',error,'import',CASE WHEN kind='import' THEN result END,'scan',CASE WHEN kind='scan' THEN result END)`
+const musicJobDoc = `jsonb_build_object(
+	'id',id,'kind',kind,'full',full_scan,'status',status,'automatic',0,'created_by',user_id,
+	'source_id',nullif(source_id,''),'scope_path',nullif(source_path,''),
+	'import_id',CASE WHEN kind='import' AND status<>'queued' THEN id END,
+	'scan_id',CASE WHEN status<>'queued' THEN id END,
+	'created_at',created_at,'started_at',started_at,'finished_at',finished_at,'error',error,
+	'result',result,
+	'import',CASE WHEN kind='import' THEN result END,
+	'scan',CASE WHEN result IS NOT NULL THEN jsonb_build_object('id',id,'status',status,'counts',coalesce(result->'counts','{}'::jsonb)) END
+)`
 
 func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) error {
 	if u.Profile != "owner" && u.Profile != "librarian" {
@@ -375,7 +384,11 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 			_, _ = s.db.Exec(context.Background(), "UPDATE music_jobs SET status='failed',error='music_job_failed',finished_at=now() WHERE id=$1 AND status='running'", id)
 		}
 	}()
-	counts := map[string]int{"visited": 0, "added": 0, "updated": 0, "unchanged": 0, "errors": 0}
+	counts := map[string]int{
+		"visited": 0, "added": 0, "updated": 0, "unchanged": 0, "errors": 0,
+		"copied": 0, "skipped": 0, "duplicates": 0, "conflicts": 0,
+		"converted": 0, "assets_copied": 0, "review": 0, "waiting": 0,
+	}
 	items := []object{}
 	addError := func(path string, err error) {
 		counts["errors"]++
@@ -687,6 +700,9 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 			}
 		}
 
+	}
+	if counts["copied"] == 0 && counts["added"] > 0 {
+		counts["copied"] = counts["added"]
 	}
 	status := "completed"
 	if counts["errors"] > 0 {

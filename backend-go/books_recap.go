@@ -1,12 +1,43 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
-
-	"github.com/jackc/pgx/v5"
+	"regexp"
+	"strconv"
+	"strings"
 )
+
+var recapCitationRE = regexp.MustCompile(`\[\s*([0-9]+(?:\s*[,，、]\s*[0-9]+)*)\s*\]`)
+var recapNumberRE = regexp.MustCompile(`[0-9]+`)
+var recapSpaceBeforePunctRE = regexp.MustCompile(`[ \t]+([，。！？,.!?])`)
+
+func parseListeningAnswer(content string, passages []object) (any, []object) {
+	idSet := map[int]bool{}
+	for _, m := range recapCitationRE.FindAllStringSubmatch(content, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		for _, numStr := range recapNumberRE.FindAllString(m[1], -1) {
+			if len(numStr) <= 2 {
+				if n, err := strconv.Atoi(numStr); err == nil {
+					idSet[n] = true
+				}
+			}
+		}
+	}
+	sources := []object{}
+	for i, p := range passages {
+		if idSet[i+1] {
+			sources = append(sources, p)
+		}
+	}
+	cleaned := recapCitationRE.ReplaceAllString(content, "")
+	cleaned = strings.TrimSpace(recapSpaceBeforePunctRE.ReplaceAllString(cleaned, "$1"))
+	if cleaned == "" || len(sources) == 0 {
+		return nil, passages
+	}
+	return cleaned, sources
+}
 
 func (s *server) recapBookAudiobook(w http.ResponseWriter, r *http.Request, u user) error {
 	bookID := r.PathValue("book")
@@ -30,76 +61,98 @@ func (s *server) recapBookAudiobook(w http.ResponseWriter, r *http.Request, u us
 	if body.ChapterIndex < 0 || body.PositionMS < 0 {
 		return failure(http.StatusUnprocessableEntity, "reader_invalid_position")
 	}
-	if body.Locale != "en" {
+	if body.Locale == "" {
 		body.Locale = "zh"
 	}
-
-	// Gather completed transcript lines strictly up to (chapter_index, position_ms)
-	// so the recap never spoils future audio content.
-	var resultRaw []byte
-	err := s.db.QueryRow(r.Context(), `SELECT result_json FROM compute_jobs
-		WHERE book_id=$1 AND chapter_index=$2 AND status='completed'
-		ORDER BY created_at DESC LIMIT 1`, bookID, body.ChapterIndex).Scan(&resultRaw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeJSON(w, http.StatusOK, object{
-			"book_id":       bookID,
-			"chapter_index": body.ChapterIndex,
-			"position_ms":   body.PositionMS,
-			"summary":       nil,
-			"passages":      []object{},
-		})
-		return nil
+	if body.Locale != "zh" && body.Locale != "en" {
+		return failure(http.StatusUnprocessableEntity, "invalid_locale")
 	}
+	if len([]rune(body.Question)) > 500 {
+		return failure(http.StatusUnprocessableEntity, "invalid_question")
+	}
+
+	files, err := s.bookAudioFiles(r, bookID)
 	if err != nil {
 		return err
 	}
+	allChapters := bookAudioChapters(files)
+	// Gather up to 2 most recent visible chapters <= body.ChapterIndex.
+	type chItem struct {
+		index    int
+		duration int64
+	}
+	window := []chItem{}
+	for i := len(allChapters) - 1; i >= 0 && len(window) < 2; i-- {
+		ch := allChapters[i]
+		if ch.Hidden || ch.Index > body.ChapterIndex {
+			continue
+		}
+		window = append(window, chItem{index: ch.Index, duration: ch.Duration})
+	}
+	if len(window) == 0 || window[0].index != body.ChapterIndex {
+		return failure(http.StatusNotFound, "book_chapter_not_found")
+	}
+	if body.PositionMS > window[0].duration {
+		return failure(http.StatusUnprocessableEntity, "reader_invalid_position")
+	}
 
-	type seg struct {
-		Start float64 `json:"start"`
-		End   float64 `json:"end"`
-		Text  string  `json:"text"`
-	}
-	var parsed struct {
-		Polished []seg `json:"polished"`
-		Raw      []seg `json:"raw"`
-	}
-	_ = json.Unmarshal(resultRaw, &parsed)
-	lines := parsed.Polished
-	if len(lines) == 0 {
-		lines = parsed.Raw
-	}
-	cutoffSec := float64(body.PositionMS) / 1000.0
-	windowStart := cutoffSec - 300.0
-	if windowStart < 0 {
-		windowStart = 0
-	}
-	passages := []object{}
-	for _, ln := range lines {
-		if ln.Start < windowStart {
-			continue
+	// Count audio time strictly backward (including silence), capped at 300s / 3200 chars / 60 passages.
+	remainingMS := int64(300_000)
+	remainingChars := 3200
+	rev := []object{}
+	for _, ch := range window {
+		cutoff := body.PositionMS
+		if ch.index != body.ChapterIndex {
+			cutoff = ch.duration
 		}
-		if ln.End > cutoffSec {
-			continue
+		lines, err := s.completedBookTranscriptSegments(r, bookID, ch.index)
+		if err != nil {
+			return err
 		}
-		text := ln.Text
-		if len([]rune(text)) > 240 {
-			text = string([]rune(text)[:240])
+		floorSec := float64(cutoff-remainingMS) / 1000.0
+		if floorSec < 0 {
+			floorSec = 0
 		}
-		passages = append(passages, object{
-			"chapter_index": body.ChapterIndex,
-			"start_ms":      int64(ln.Start * 1000),
-			"text":          text,
-		})
-		if len(passages) >= 60 {
+		cutoffSec := float64(cutoff) / 1000.0
+		stop := false
+		for i := len(lines) - 1; i >= 0; i-- {
+			ln := lines[i]
+			if ln.Start < floorSec {
+				break
+			}
+			if !(ln.Start < ln.End && ln.End <= cutoffSec) {
+				continue
+			}
+			runes := []rune(ln.Text)
+			if len(runes) > 240 {
+				runes = runes[:240]
+			}
+			if len(runes) > remainingChars || len(rev) == 60 {
+				stop = true
+				break
+			}
+			rev = append(rev, object{
+				"chapter_index": ch.index,
+				"start_ms":      int64(ln.Start * 1000),
+				"text":          string(runes),
+			})
+			remainingChars -= len(runes)
+		}
+		if stop {
+			break
+		}
+		remainingMS -= cutoff
+		if remainingMS <= 0 {
 			break
 		}
 	}
+	passages := make([]object, len(rev))
+	for i := range rev {
+		passages[i] = rev[len(rev)-1-i]
+	}
 	writeJSON(w, http.StatusOK, object{
-		"book_id":       bookID,
-		"chapter_index": body.ChapterIndex,
-		"position_ms":   body.PositionMS,
-		"summary":       nil,
-		"passages":      passages,
+		"passages": passages,
+		"summary":  nil,
 	})
 	return nil
 }

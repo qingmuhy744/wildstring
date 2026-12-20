@@ -67,6 +67,16 @@ func transliterateToSortKey(value string) string {
 	if trimmed == "" {
 		return ""
 	}
+	hasNonASCII := false
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] >= 0x80 {
+			hasNonASCII = true
+			break
+		}
+	}
+	if !hasNonASCII {
+		return strings.ToLower(trimmed)
+	}
 	lower := strings.ToLower(norm.NFKC.String(trimmed))
 
 	// Apply phrase overrides first by replacing matched phrases with their

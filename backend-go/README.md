@@ -46,6 +46,25 @@ go build -o /tmp/wildstring-go .
 /tmp/wildstring-go import-music demo-public /absolute/path/to/test-music
 ```
 
+## 从 Python SQLite 迁移
+
+可用 `import-sqlite` 子命令将 Python WildString 的 SQLite 数据库（schema 86 或 87）及托管媒体迁入 Go PostgreSQL。源库以只读方式打开，不会修改源数据；若复制 `.sqlite3` 文件迁移，请先停止 Python 服务或执行 `PRAGMA wal_checkpoint(TRUNCATE)`，或一并复制 `-wal`/`-shm` 文件。
+
+```bash
+/tmp/wildstring-go import-sqlite \
+  --sqlite /path/to/data/wildstring.sqlite3 \
+  --data-dir /path/to/data \
+  --media-dir /path/to/go-media \
+  --dry-run
+```
+
+确认报告中的表行数与媒体统计后，去掉 `--dry-run` 执行实际迁移。可按需添加：
+
+- `--force`：允许向非空 PostgreSQL 目标库写入或幂等合并（默认拒绝非空目标）。
+- `--hardlink`：优先对托管媒体创建硬链接（跨文件系统时自动回退为复制）。
+
+迁移按域独立事务执行并输出进度与源／目标行数对比报告：保留用户原有 scrypt 密码哈希（Go 可直接登录验证）、主动丢弃活跃 `sessions`；保留曲目 ID 并重映射音频与封面路径；迁移歌单（排除虚拟 favorites 歌单）、听歌记录、编辑历史、播客、书架（含阅读／听书进度、书签、批注、PDF 笔迹与 schema 87 的笔记与设置）、助手数据（连接密钥文件复制到 Go 密钥目录，Telegram 目标密钥转换为 Go JSON 格式）、提供方与插件设置。
+
 API v2 ZIP 插件沿用原 Python worker。源码运行时，将 `WILDSTRING_GO_PLUGIN_PYTHON` 指向安装了后端依赖的 Python 3.12，将 `WILDSTRING_GO_PLUGIN_PYTHONPATH` 指向本仓库的 `backend/src`。Compose 镜像已包含兼容运行环境。
 
 ## 验收入口

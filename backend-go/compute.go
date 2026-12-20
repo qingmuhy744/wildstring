@@ -16,14 +16,44 @@ const (
 )
 
 func (s *server) computeWorkers(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(http.StatusForbidden, "compute_forbidden")
+	if err := musicEditor(u); err != nil {
+		return err
+	}
+	trackID := strings.TrimSpace(r.URL.Query().Get("track_id"))
+	if trackID == "" {
+		writeJSON(w, http.StatusUnprocessableEntity, object{
+			"detail": []object{{
+				"type":  "missing",
+				"loc":   []string{"query", "track_id"},
+				"msg":   "Field required",
+				"input": nil,
+			}},
+		})
+		return nil
+	}
+	var libID string
+	err := s.db.QueryRow(r.Context(), `SELECT t.library_id FROM tracks t
+		JOIN libraries l ON l.id=t.library_id
+		WHERE `+allowedLibrary+` AND NOT t.trashed AND t.id=$3`, u.ID, u.Profile, trackID).Scan(&libID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(http.StatusNotFound, "track_not_found")
+	}
+	if err != nil {
+		return err
 	}
 	cutoff := time.Now().UTC().Add(-workerOnlineWindowSec * time.Second)
-	rows, err := s.db.Query(r.Context(), `SELECT id, name, token_prefix, capabilities_json,
-		protocol_version, created_at, last_seen_at
-		FROM transcription_workers WHERE revoked_at IS NULL
-		ORDER BY created_at DESC`)
+	rows, err := s.db.Query(r.Context(), `SELECT w.id, w.name, (w.last_seen_at IS NOT NULL AND w.last_seen_at >= $1) AS online,
+		COALESCE((w.capabilities_json->>'after_chunk')::boolean, false) AS after_chunk
+		FROM transcription_workers w
+		JOIN worker_libraries g ON g.worker_id=w.id
+		JOIN users owner ON owner.id=w.owner_user_id
+		WHERE g.library_id=$2 AND w.revoked_at IS NULL AND w.protocol_version=$3
+		  AND owner.enabled=true AND owner.profile='owner'
+		  AND EXISTS (
+			SELECT 1 FROM jsonb_array_elements_text(COALESCE(w.capabilities_json->'job_types','[]'::jsonb)) jt
+			WHERE jt='lyrics_align'
+		  )
+		ORDER BY w.name`, cutoff, libID, computeProtocolVersion)
 	if err != nil {
 		return err
 	}
@@ -31,33 +61,16 @@ func (s *server) computeWorkers(w http.ResponseWriter, r *http.Request, u user) 
 
 	items := []object{}
 	for rows.Next() {
-		var id, name, prefix string
-		var capsRaw []byte
-		var proto int
-		var createdAt time.Time
-		var lastSeen *time.Time
-		if err := rows.Scan(&id, &name, &prefix, &capsRaw, &proto, &createdAt, &lastSeen); err != nil {
+		var id, name string
+		var online, afterChunk bool
+		if err := rows.Scan(&id, &name, &online, &afterChunk); err != nil {
 			return err
 		}
-		var caps object
-		_ = json.Unmarshal(capsRaw, &caps)
-		if caps == nil {
-			caps = object{}
-		}
-		online := lastSeen != nil && !lastSeen.Before(cutoff)
-		var lastSeenVal any
-		if lastSeen != nil {
-			lastSeenVal = lastSeen.UTC().Format(time.RFC3339)
-		}
 		items = append(items, object{
-			"id":               id,
-			"name":             name,
-			"token_prefix":     prefix,
-			"capabilities":     caps,
-			"protocol_version": proto,
-			"online":           online,
-			"created_at":       createdAt.UTC().Format(time.RFC3339),
-			"last_seen_at":     lastSeenVal,
+			"id":          id,
+			"name":        name,
+			"online":      online,
+			"after_chunk": afterChunk,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -72,6 +85,17 @@ func (s *server) computeBatches(w http.ResponseWriter, r *http.Request, u user) 
 		return failure(http.StatusForbidden, "compute_forbidden")
 	}
 	podcastID := strings.TrimSpace(r.URL.Query().Get("podcast_id"))
+	if podcastID == "" {
+		writeJSON(w, http.StatusUnprocessableEntity, object{
+			"detail": []object{{
+				"type":  "missing",
+				"loc":   []string{"query", "podcast_id"},
+				"msg":   "Field required",
+				"input": nil,
+			}},
+		})
+		return nil
+	}
 	rows, err := s.db.Query(r.Context(), `SELECT b.id, b.podcast_id, ps.title, b.paused, b.skipped, b.created_at,
 		count(j.id) AS total_jobs,
 		count(j.id) FILTER (WHERE j.status='queued') AS queued,

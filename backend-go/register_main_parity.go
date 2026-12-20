@@ -76,12 +76,21 @@ func (s *server) registerMainParity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/books/{book}/audiobook/transcripts/{chapter_index}", s.protected(s.getBookChapterTranscript))
 	mux.HandleFunc("GET /api/v1/books/{book}/audiobook/transcripts/{chapter_index}/reference", s.protected(s.getBookChapterTranscriptReference))
 
+	// Bookshelf personal note settings & cross-book search
+	mux.HandleFunc("GET /api/v1/books/note-settings", s.protected(s.getNoteSettings))
+	mux.HandleFunc("PUT /api/v1/books/note-settings", s.protected(s.putNoteSettings))
+	mux.HandleFunc("GET /api/v1/books/notes/search", s.protected(s.searchBookNotes))
+
 	// Bookshelf PDF rendering, text & ink annotations
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/outline", s.protected(s.bookPDFOutline))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/search", s.protected(s.bookPDFSearch))
+	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/ink-pages", s.protected(s.bookPDFInkPages))
+	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/ink-notes", s.protected(s.bookPDFInkNotes))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/lines", s.protected(s.bookPDFLines))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/page.jpg", s.protected(s.bookPDFPageImage))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/detail.png", s.protected(s.bookPDFDetailImage))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/ink", s.protected(s.bookPDFGetInk))
 	mux.HandleFunc("PUT /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/ink", s.protected(s.bookPDFPutInk))
+	mux.HandleFunc("PUT /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/ink-note", s.protected(s.bookPDFPutInkNote))
+	mux.HandleFunc("DELETE /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/ink-note", s.protected(s.bookPDFDeleteInkNote))
 }

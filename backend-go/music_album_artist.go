@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -36,17 +37,27 @@ func musicAlbumArtistAmbiguous(ctx context.Context, source *os.Root, name string
 			if err != nil {
 				continue
 			}
-			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-of", "json", "/dev/fd/3")
-			cmd.ExtraFiles = []*os.File{file}
-			raw, err := cmd.Output()
-			cancel()
+			format := strings.TrimPrefix(ext, ".")
 			var probe probeResult
-			if err != nil || json.Unmarshal(raw, &probe) != nil {
-				file.Close()
-				continue
+			if st, statErr := file.Stat(); statErr == nil {
+				if native, nativeErr := probeAudioNative(file, st.Size(), format); nativeErr == nil {
+					probe = native.toProbeResult()
+					_, _ = file.Seek(0, io.SeekStart)
+				} else {
+					_, _ = file.Seek(0, io.SeekStart)
+					probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+					cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-of", "json", "/dev/fd/3")
+					cmd.ExtraFiles = []*os.File{file}
+					raw, err := cmd.Output()
+					cancel()
+					if err != nil || json.Unmarshal(raw, &probe) != nil {
+						file.Close()
+						continue
+					}
+					_, _ = file.Seek(0, io.SeekStart)
+				}
 			}
-			observed = readMusicAudioTags(file, strings.TrimPrefix(ext, "."), probe.Format.Tags)
+			observed = readMusicAudioTags(file, format, probe.Format.Tags)
 			file.Close()
 		}
 		if observed.first("album") != album {

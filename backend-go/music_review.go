@@ -42,19 +42,26 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 		return nil, err
 	}
 	defer f.Close()
-	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-of", "json", "/dev/fd/3")
-	cmd.ExtraFiles = []*os.File{f}
-	raw, err := cmd.Output()
-	if err != nil {
-		return nil, errors.New("audio_probe_failed")
-	}
-	var probe probeResult
-	if err = json.Unmarshal(raw, &probe); err != nil {
-		return nil, err
-	}
 	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+	var probe probeResult
+	if native, nativeErr := probeAudioNative(f, info.Size(), format); nativeErr == nil {
+		probe = native.toProbeResult()
+		_, _ = f.Seek(0, io.SeekStart)
+	} else {
+		_, _ = f.Seek(0, io.SeekStart)
+		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-of", "json", "/dev/fd/3")
+		cmd.ExtraFiles = []*os.File{f}
+		raw, err := cmd.Output()
+		if err != nil {
+			return nil, errors.New("audio_probe_failed")
+		}
+		if err = json.Unmarshal(raw, &probe); err != nil {
+			return nil, err
+		}
+		_, _ = f.Seek(0, io.SeekStart)
+	}
 	tags := readMusicAudioTags(f, format, probe.Format.Tags)
 	title, album := tags.first("title"), tags.first("album")
 	artists, albumArtists := tags.artistLists()

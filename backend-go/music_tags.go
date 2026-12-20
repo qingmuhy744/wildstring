@@ -82,7 +82,12 @@ func readMusicAudioTags(file io.ReaderAt, format string, probe map[string]string
 		tags.native = flacMusicTags(file)
 	case "mp3":
 		tags.native = id3MusicTags(file)
-	case "m4a", "ogg", "opus":
+	case "ogg", "opus":
+		tags.native = oggMusicTags(file)
+		if len(tags.native) == 0 {
+			tags.native = readDhowdenTags(file)
+		}
+	case "m4a", "mp4":
 		tags.native = readDhowdenTags(file)
 	}
 	if len(tags.native) == 0 && file != nil {
@@ -90,6 +95,22 @@ func readMusicAudioTags(file io.ReaderAt, format string, probe map[string]string
 	}
 	for key, values := range tags.native {
 		tags.native[key] = uniqueMusicTagValues(values)
+	}
+	// Preserve embedded lyrics into probe map for readSidecarWithTags when ffprobe is skipped.
+	for _, key := range []string{"syncedlyrics", "lyrics", "unsyncedlyrics", "unsynced lyrics"} {
+		if tags.probe[key] == "" {
+			if vals := tags.native[key]; len(vals) > 0 {
+				tags.probe[key] = vals[0]
+			}
+		}
+	}
+	if tags.probe["lyrics"] == "" {
+		for _, alt := range []string{"©lyr", "\xa9lyr", "uslt"} {
+			if vals := tags.native[alt]; len(vals) > 0 {
+				tags.probe["lyrics"] = vals[0]
+				break
+			}
+		}
 	}
 	return tags
 }

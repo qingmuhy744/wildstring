@@ -94,7 +94,92 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, object{"workers": workers})
+	libraries := []object{}
+	libRows, err := s.db.Query(r.Context(), `SELECT id, name FROM libraries WHERE enabled=true ORDER BY name`)
+	if err == nil {
+		defer libRows.Close()
+		for libRows.Next() {
+			var lid, lname string
+			if err := libRows.Scan(&lid, &lname); err == nil {
+				libraries = append(libraries, object{"id": lid, "name": lname})
+			}
+		}
+	}
+	bookLibraries := []object{}
+	bookRows, err := s.db.Query(r.Context(), `SELECT b.id, b.name FROM book_libraries b WHERE NOT EXISTS (SELECT 1 FROM drive_book_libraries d WHERE d.library_id=b.id) ORDER BY b.name`)
+	if err == nil {
+		defer bookRows.Close()
+		for bookRows.Next() {
+			var bid, bname string
+			if err := bookRows.Scan(&bid, &bname); err == nil {
+				bookLibraries = append(bookLibraries, object{"id": bid, "name": bname})
+			}
+		}
+	}
+	workerLibs := map[string][]string{}
+	if gRows, gErr := s.db.Query(r.Context(), `SELECT worker_id, library_id FROM worker_libraries`); gErr == nil {
+		defer gRows.Close()
+		for gRows.Next() {
+			var wid, lid string
+			if gRows.Scan(&wid, &lid) == nil {
+				workerLibs[wid] = append(workerLibs[wid], lid)
+			}
+		}
+	}
+	workerBookLibs := map[string][]string{}
+	if bgRows, bgErr := s.db.Query(r.Context(), `SELECT worker_id, library_id FROM worker_book_libraries`); bgErr == nil {
+		defer bgRows.Close()
+		for bgRows.Next() {
+			var wid, lid string
+			if bgRows.Scan(&wid, &lid) == nil {
+				workerBookLibs[wid] = append(workerBookLibs[wid], lid)
+			}
+		}
+	}
+	for _, wObj := range workers {
+		wid, _ := wObj["id"].(string)
+		lids := workerLibs[wid]
+		if lids == nil {
+			lids = []string{}
+		}
+		bids := workerBookLibs[wid]
+		if bids == nil {
+			bids = []string{}
+		}
+		wObj["library_ids"] = lids
+		wObj["book_library_ids"] = bids
+	}
+	queue := object{
+		"transcribe":      0,
+		"audiobook":       0,
+		"voiceprint_only": 0,
+		"lyrics_align":    0,
+		"paused":          0,
+		"retry":           0,
+		"expired":         0,
+		"prefetched":      0,
+	}
+	if qRows, qErr := s.db.Query(r.Context(), `SELECT CASE WHEN coalesce(b.paused,false) THEN 'paused' WHEN j.retry_at IS NOT NULL AND j.retry_at>now() THEN 'retry' WHEN j.book_id IS NOT NULL THEN 'audiobook' ELSE j.job_type END AS bucket, count(*) FROM compute_jobs j LEFT JOIN compute_batches b ON b.id=j.batch_id WHERE j.status='queued' GROUP BY bucket`); qErr == nil {
+		defer qRows.Close()
+		for qRows.Next() {
+			var bucket string
+			var cnt int
+			if qRows.Scan(&bucket, &cnt) == nil {
+				if _, ok := queue[bucket]; ok {
+					queue[bucket] = cnt
+				}
+			}
+		}
+	}
+	var expired int
+	if s.db.QueryRow(r.Context(), `SELECT count(*) FROM compute_jobs WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at<now())`).Scan(&expired) == nil {
+		queue["expired"] = expired
+	}
+	var prefetched int
+	if s.db.QueryRow(r.Context(), `SELECT count(*) FROM compute_jobs WHERE status='running' AND coalesce(prefetched,false) AND lease_expires_at>=now()`).Scan(&prefetched) == nil {
+		queue["prefetched"] = prefetched
+	}
+	writeJSON(w, http.StatusOK, object{"workers": workers, "libraries": libraries, "book_libraries": bookLibraries, "queue": queue})
 	return nil
 }
 
@@ -114,7 +199,7 @@ func (s *server) createTranscriptionWorker(w http.ResponseWriter, r *http.Reques
 		return failure(http.StatusUnprocessableEntity, "invalid_worker_name")
 	}
 	if body.Capabilities == nil {
-		body.Capabilities = object{"job_types": []string{"transcribe"}}
+		body.Capabilities = object{}
 	}
 	capsBytes, err := json.Marshal(body.Capabilities)
 	if err != nil {
@@ -133,7 +218,7 @@ func (s *server) createTranscriptionWorker(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusCreated, object{
+	writeJSON(w, http.StatusOK, object{
 		"worker": object{
 			"id":               id,
 			"name":             name,
@@ -142,6 +227,7 @@ func (s *server) createTranscriptionWorker(w http.ResponseWriter, r *http.Reques
 			"protocol_version": computeProtocolVersion,
 			"online":           false,
 			"created_at":       now.Format(time.RFC3339),
+			"last_seen_at":     nil,
 		},
 		"token": plain,
 	})
@@ -161,7 +247,7 @@ func (s *server) revokeTranscriptionWorker(w http.ResponseWriter, r *http.Reques
 	if tag.RowsAffected() == 0 {
 		return failure(http.StatusNotFound, "worker_not_found")
 	}
-	writeJSON(w, http.StatusOK, object{"deleted": true, "id": workerID})
+	writeJSON(w, http.StatusOK, object{"status": "revoked", "id": workerID})
 	return nil
 }
 

@@ -562,7 +562,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatalf("model delete: %d %s", w.Code, w.Body.String())
 	}
 	w = call("DELETE", "/api/v1/agent/credentials/"+credential.ID, "", session, "", "")
-	if w.Code != 204 {
+	if w.Code != 200 {
 		t.Fatalf("revoke: %d", w.Code)
 	}
 	w = call("POST", "/mcp", rpc, "", credential.Token, "")

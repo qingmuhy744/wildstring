@@ -1,0 +1,23 @@
+{
+  "id": "netease",
+  "name": "网易云音乐",
+  "version": "3.0.0",
+  "api_version": 3,
+  "runtime": "wasm",
+  "entrypoint": "plugin.wasm",
+  "upstream": "https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced",
+  "license": "GPL-3.0-only",
+  "capabilities": ["metadata", "lyrics"],
+  "network": {
+    "allow_hosts": ["music.163.com", "interface.music.163.com"]
+  },
+  "request_pacing": true,
+  "settings": [
+    {
+      "key": "cookie",
+      "label": "Cookie",
+      "type": "secret",
+      "required": false
+    }
+  ]
+}
