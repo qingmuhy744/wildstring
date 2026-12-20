@@ -1,10 +1,10 @@
 # 产品范围
 
-更新日期：2026-12-19。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
+更新日期：2026-12-20。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-rc.3 使用服务端 SQLite schema 86、Android Room v3（[发布说明](../releases/v0.9.1-rc.3.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。助手和阅读、听书问答需要已启用的模型连接。EPUB 和 TXT 支持跨段选取、批注和本机排版偏好。PDF 按原版页阅读，Android 平板可用手写笔标注，手机和 Web 可查看本人笔迹。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
+- 当前稳定发布基线 0.9.1 使用服务端 SQLite schema 88、Android Room v3（[发布说明](../releases/v0.9.1.md)；正式发布状态以 GitHub Releases 为准）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。助手和阅读、听书问答需要已启用的模型连接。EPUB 和 TXT 支持跨段选取、批注、服务端托管自定义阅读字体与本机排版偏好。PDF 支持原版页阅读、内嵌目录、全文与笔记检索、按书与横竖屏缩放记忆；Android 平板支持 Jetpack Ink / Google Ink 手写与离线识别，手机和 Web 只读回显。阅读「问 AI」区分按书保存的历史会话与一次性提问通道。有声书支持逐字稿与原文对齐及站内校订草案，配套 [Worker v0.1.3](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.3)（协议 V1）。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
 - Schema 85 为本地有声书扩展章节转写及独立书库授权。Web 支持[原文匹配与逐字稿跟读](../../contracts/bookshelf.md#有声书跟读)、播客查找、按说话人筛选和专注阅读。Web、Android 复用账号事件核对接续。使用 [Worker v0.1.2](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.2) 的节点可分别接受播客、有声书、补声纹与歌词任务，批量播客和授权有声书共用一个预取槽。
