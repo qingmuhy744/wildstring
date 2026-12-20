@@ -128,7 +128,9 @@ class SourceGainWorkspaceTest {
             val vm = connect(fixture)
             val track = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000, albumId = "album-one")
             compose.runOnUiThread { compose.activity.setContent { MaterialTheme { Surface { FeatureDialog(vm, "lyrics", track = track) {} } } } }
-            compose.onNodeWithText(uiString(R.string.lib_mgmt_lyrics_tab_online)).performClick()
+            val onlineTab = uiString(R.string.lib_mgmt_lyrics_tab_online)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(onlineTab) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(onlineTab).performClick()
             val find = uiString(R.string.src_plugin_find_online_lyrics)
             val searching = uiString(R.string.src_plugin_searching_lyrics)
             compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.src_plugin_preview_and_select_lyrics)).fetchSemanticsNodes().isNotEmpty() }
