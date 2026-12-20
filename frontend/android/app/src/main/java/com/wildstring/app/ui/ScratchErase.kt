@@ -58,7 +58,10 @@ internal fun scratchEraseIndices(
 private fun crosses(a: InkSample, b: InkSample, c: InkSample, d: InkSample): Boolean {
     if (maxOf(a.x, b.x) < minOf(c.x, d.x) || maxOf(c.x, d.x) < minOf(a.x, b.x)) return false
     if (maxOf(a.y, b.y) < minOf(c.y, d.y) || maxOf(c.y, d.y) < minOf(a.y, b.y)) return false
-    fun side(p: InkSample, q: InkSample, r: InkSample) =
-        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+    fun side(p: InkSample, q: InkSample, r: InkSample): Float {
+        val cross1 = (q.x - p.x) * (r.y - p.y)
+        val cross2 = (q.y - p.y) * (r.x - p.x)
+        return cross1 - cross2
+    }
     return side(a, b, c) * side(a, b, d) <= 0f && side(c, d, a) * side(c, d, b) <= 0f
 }

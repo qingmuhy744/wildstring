@@ -12,10 +12,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal sealed interface ModelPackState {
-    data object Unknown : ModelPackState
-    data object NotDownloaded : ModelPackState
-    data object Downloading : ModelPackState
-    data object Downloaded : ModelPackState
+    // A data object generates equals() that checkcasts and discards the value.
+    // CodeQL reports that temporary as an unread local (alert 417).
+    object Unknown : ModelPackState
+    object NotDownloaded : ModelPackState
+    object Downloading : ModelPackState
+    object Downloaded : ModelPackState
     data class Failed(val message: String) : ModelPackState
 }
 
