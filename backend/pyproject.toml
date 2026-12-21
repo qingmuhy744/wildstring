@@ -23,7 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 community-sources = [
-    "qqmusic-api-python==0.9.0",
+    "qqmusic-api-python==0.9.1",
 ]
 
 [dependency-groups]
