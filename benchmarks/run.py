@@ -78,16 +78,20 @@ def targets(value):
         name, separator, spec = entry.partition("=")
         fields = spec.split(",")
         if not separator or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", name) or len(fields) > 3:
-            raise ValueError("Use NAME=IMAGE[,sqlite|postgres[,WORKERS]] for each target")
+            raise ValueError(
+                "Use NAME=IMAGE[,sqlite|sqlite-native|postgres[,WORKERS]] for each target"
+            )
         image = fields[0]
         backend = fields[1] if len(fields) >= 2 else "postgres" if name == "go-pg" else "sqlite"
         workers = fields[2] if len(fields) == 3 else "2" if name == "python-2w" else "1"
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]*", image):
             raise ValueError(f"Invalid image reference for {name}")
-        if backend not in {"sqlite", "postgres"} or not re.fullmatch(r"[1-9][0-9]?", workers):
+        if backend not in {"sqlite", "sqlite-native", "postgres"} or not re.fullmatch(
+            r"[1-9][0-9]?", workers
+        ):
             raise ValueError(f"Invalid backend or worker count for {name}")
-        if backend == "postgres" and workers != "1":
-            raise ValueError(f"{name}: the PostgreSQL adapter uses the image's native command")
+        if backend in {"postgres", "sqlite-native"} and workers != "1":
+            raise ValueError(f"{name}: the {backend} adapter uses the image's native command")
         result.append(Target(name, image, backend, int(workers)))
     if not result or len({target.name for target in result}) != len(result):
         raise ValueError("Specify at least one target and use unique target names")
@@ -308,7 +312,11 @@ def cgroup(names):
         stats = dict(row.split() for row in rows)
         memory[name.rsplit("-", 1)[-1]] = max(0, int(current) - int(stats["inactive_file"]))
         cpu += int(stats["usage_usec"])
-    return {"net_bytes": sum(memory.values()), "by_service_bytes": memory, "cpu_usec": cpu}
+    return {
+        "net_bytes": sum(memory.values()),
+        "by_service_bytes": memory,
+        "cpu_usec": cpu,
+    }
 
 
 def start_postgres(stack, network, prefix, password, image):
@@ -366,7 +374,7 @@ def start_postgres(stack, network, prefix, password, image):
     return name
 
 
-def db_microbenchmark(api, pg):
+def db_microbenchmark(api, pg, backend="sqlite"):
     if pg:
         run = command(
             [
@@ -387,6 +395,11 @@ def db_microbenchmark(api, pg):
         )
         samples = [float(v) for v in re.findall(r"bench_ms:([\d.]+)", run.stderr)]
         engine = "postgresql"
+    elif backend == "sqlite-native":
+        result = json.loads(docker("exec", api, "wildstring-rs", "bench-db"))
+        if result["journal_mode"] != "wal":
+            raise RuntimeError("SQLite benchmark requires WAL")
+        samples, engine = result["samples_ms"], "sqlite-wal"
     else:
         result = json.loads(docker("exec", api, "python", "-c", SQLITE_BENCH))
         if result["journal_mode"] != "wal":
@@ -415,6 +428,8 @@ def run_k6(stack, args, prefix, target, network, local_url, password, expected, 
         "BENCH_RATE": str(args.rate),
         "BENCH_PARITY_ONLY": str(int(args.parity_only)),
     }
+    if os.getenv("BENCH_TRACK_KEYS"):
+        variables["BENCH_TRACK_KEYS"] = os.environ["BENCH_TRACK_KEYS"]
     # Avoid inheriting k6 overrides, outputs or cloud settings from a shell.
     env = {
         key: val
@@ -444,7 +459,10 @@ def run_k6(stack, args, prefix, target, network, local_url, password, expected, 
         argv.extend([args.k6_image, "run", "--quiet", "--no-color", "/suite/suite.js"])
     run = command(argv, check=False, env=env)
     if run.returncode:
-        print(f"{target.name}: k6 exited {run.returncode}\n{run.stderr[-4000:]}", file=sys.stderr)
+        print(
+            f"{target.name}: k6 exited {run.returncode}\n{run.stderr[-4000:]}",
+            file=sys.stderr,
+        )
     try:
         summary = json.loads(run.stdout)
     except json.JSONDecodeError:
@@ -510,7 +528,7 @@ def benchmark(args, target, source, expected, sizes, report):
         options = [value for key, val in env.items() for value in ("-e", f"{key}={val}")]
         runtime = (
             []
-            if pg
+            if target.backend in {"postgres", "sqlite-native"}
             else [
                 "uvicorn",
                 "wildstring.main:create_app",
@@ -571,11 +589,24 @@ def benchmark(args, target, source, expected, sizes, report):
         report["startup_restart_seconds"] = time.perf_counter() - started
         report["idle"] = cgroup(names)
         duration = import_fixture(url, password, args.timeout)
-        report["import"] = {"seconds": duration, "tracks_per_second": expected["tracks"] / duration}
+        report["import"] = {
+            "seconds": duration,
+            "tracks_per_second": expected["tracks"] / duration,
+        }
         report["loaded"] = cgroup(names)
-        report["database"] = db_microbenchmark(api, pg)
+        report["database"] = db_microbenchmark(api, pg, target.backend)
         before = cgroup(names)
-        code = run_k6(stack, args, prefix, target, network, url, password, expected, capture=report)
+        code = run_k6(
+            stack,
+            args,
+            prefix,
+            target,
+            network,
+            url,
+            password,
+            expected,
+            capture=report,
+        )
         after = cgroup(names)
         report["after_workload"] = after
         summary = report["k6"] or {}
@@ -642,7 +673,11 @@ def main():
         "version": 1,
         "utc": datetime.now(UTC).isoformat(),
         "dataset": None,
-        "budget": {"cpus": CPU, "memory_mib": MEMORY_MIB, "pg_memory_mib": PG_MEMORY_MIB},
+        "budget": {
+            "cpus": CPU,
+            "memory_mib": MEMORY_MIB,
+            "pg_memory_mib": PG_MEMORY_MIB,
+        },
         "workload": {
             "seconds": args.seconds,
             "arrival_rate": args.rate,
