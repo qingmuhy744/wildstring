@@ -17,21 +17,15 @@
 
 ## 快速开始
 
-准备 Git、Make 和 Docker Compose。在仓库根目录执行：
+**已在使用 Python 和 SQLite？** 保留原 Compose 项目，用 `ghcr.io/qingmuhy744/wildstring:v0.10.0` 原地升级。直接更换为 Go 镜像不会转换数据库。若要切换，请在启动新 API 前先按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入数据。
+
+**新安装**推荐使用 Go 和 PostgreSQL。[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.10.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
-make env
+docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 ```
 
-在 `.env` 中将 `WILDSTRING_MUSIC_DIR` 指向音乐源目录，然后执行：
-
-```sh
-make docker-up
-make docker-admin
-make docker-import
-```
-
-打开 [http://127.0.0.1:18780](http://127.0.0.1:18780)，以 `admin` 登录。Compose 默认只监听宿主机回环地址，音乐源以只读方式挂载，数据库与托管曲库保存在持久卷中。`make docker-down` 停止服务并保留数据。通过 HTTPS 部署时设置 `WILDSTRING_COOKIE_SECURE=true`。
+打开 [http://127.0.0.1:18791](http://127.0.0.1:18791)，以 `admin` 登录。Compose 默认只监听宿主机回环地址，PostgreSQL 与托管媒体分别使用独立持久卷。要导入音乐，请[只读挂载源目录](docs/development.md#go-与-postgresql)，再到管理中心创建音乐库，添加容器内的来源路径。
 
 ## 客户端
 
@@ -44,7 +38,7 @@ make docker-import
 
 ## 数据源插件
 
-[独立插件仓库](https://github.com/qingmuhy744/wildstring-plugin) 提供可选的数据源 ZIP、兼容版本和构建说明。下载与服务端匹配的包后，由所有者在 Web 管理中心的「服务设置 → 数据源插件」导入并启用。应用升级会保留已安装的插件。
+从[独立插件仓库](https://github.com/qingmuhy744/wildstring-plugin)获取兼容的 ZIP，由所有者在 Web 管理中心「服务设置 → 数据源插件」导入并启用。Go 版可使用网易云和酷狗的 WASM v3 包。迁移后旧版 Python v2 插件保持禁用，QQ 音乐暂无 v3 包。
 
 ## 界面预览
 
@@ -58,13 +52,15 @@ make docker-import
 
 ## 版本动态
 
-- **稳定版本 [v0.9.2](docs/releases/v0.9.2.md)** · 修复 `v0.9.1` Android 正式包（R8）打开 PDF 搜索、批注或手写识别设置时闪退的问题，开启 `.so` 压缩并提供 universal 通用包（约 21.5 MiB）与 `arm64-v8a`／`armeabi-v7a`／`x86_64`／`x86` 四架构分包（`arm64-v8a` 约 10.9 MiB），内置更新器自动匹配设备架构并兼容旧版升级；承接 [v0.9.1](docs/releases/v0.9.1.md) 全部自托管书架、PDF 手写识别、分通道阅读 AI 与自定义阅读字体能力。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.10.0](docs/releases/v0.10.0.md)** · 新增 Go 服务端和 PostgreSQL 部署，支持从 SQLite 显式导入。Web 重新打开时，在曲目权限检查期间点一次播放，通过后即可继续。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
 ## 本地开发
 
-准备 Python 3.12、[uv](https://docs.astral.sh/uv/)、Node 22.12+ 和 Make。
+Go 后端见[从源码启动](backend-go/README.md#从源码启动)，用 `make go-check go-test` 运行检查和测试。
+
+开发 Python 后端和 Web 时，准备 Python 3.12、[uv](https://docs.astral.sh/uv/)、Node 22.12+ 和 Make。
 
 ```sh
 make setup
@@ -75,7 +71,7 @@ make check
 
 在另一个终端用 `make admin` 设置管理员密码、`make import-music` 导入曲库。首次运行浏览器测试前执行 `make browser-install`，完整检查使用 `make ci`。
 
-[开发与本地部署](docs/development.md) · [后端](backend) · [Web](frontend/web) · [接口契约](contracts) · [容器配置](deploy) · [视觉规范](DESIGN.md)
+[开发与本地部署](docs/development.md) · [Go 后端](backend-go) · [Python 后端](backend) · [Web](frontend/web) · [接口契约](contracts) · [容器配置](deploy) · [视觉规范](DESIGN.md)
 
 ## 项目与社区
 

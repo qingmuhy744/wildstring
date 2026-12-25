@@ -508,3 +508,94 @@ test('全屏展开收起连续播放、切歌、焦点边界与 Esc 返回', asy
     );
   }
 });
+
+for (const action of [
+  '网页播放',
+  '系统播放',
+  '播放后暂停',
+  '下一首',
+  '保持暂停',
+  '曲目失权',
+] as const) {
+  test(`冷启动恢复请求未返回时：${action}`, async ({ page }) => {
+    if (action === '系统播放') {
+      await page.addInitScript(() => {
+        const session = navigator.mediaSession;
+        const register = session.setActionHandler.bind(session);
+        session.setActionHandler = (name, handler) => {
+          if (name === 'play') Object.assign(window, { playFromSystem: handler });
+          register(name, handler);
+        };
+      });
+    }
+    await login(page);
+    const bar = page.locator('.player');
+    const button = (name: string) => bar.getByRole('button', { name, exact: true });
+    await page.getByRole('button', { name: '播放全部', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+    await button('暂停').click();
+    await bar.getByRole('slider', { name: '播放进度' }).fill('4');
+    await expect.poll(async () => (await audio(page)).time).toBeCloseTo(4, 1);
+    const original = (await audio(page)).source;
+    const detail = original.split('/stream')[0];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    await page.route(detail, async (route) => {
+      reads++;
+      await gate;
+      if (action === '曲目失权')
+        await route.fulfill({ status: 404, json: { detail: 'track_not_found' } });
+      else await route.continue();
+    });
+    await Promise.all([page.waitForRequest(detail), page.reload()]);
+    const media = page.locator('audio');
+    await media.evaluate((element) => {
+      element.dataset.loads = '0';
+      element.addEventListener('loadstart', () => {
+        element.dataset.loads = String(Number(element.dataset.loads) + 1);
+      });
+    });
+    try {
+      if (action === '系统播放') {
+        await page.evaluate(() => {
+          const play = (window as unknown as { playFromSystem: MediaSessionActionHandler })
+            .playFromSystem;
+          play({ action: 'play' });
+          play({ action: 'play' });
+        });
+      } else if (action === '下一首') {
+        await button('下一首').click();
+      } else if (action !== '保持暂停') {
+        await button('播放').click();
+        if (action === '播放后暂停') {
+          await expect(button('暂停')).toHaveAttribute('aria-busy', 'true');
+          await button('暂停').click();
+          await expect(button('播放')).toHaveAttribute('aria-busy', 'false');
+        }
+      }
+    } finally {
+      release();
+    }
+    if (action === '曲目失权') {
+      await expect(page.getByRole('alert')).toContainText('未能恢复上次播放');
+      await expect(button('播放')).toHaveAttribute('aria-busy', 'false');
+      await expect(media).toHaveAttribute('data-loads', '0');
+      return;
+    }
+    await expect.poll(async () => (await audio(page)).duration).toBeGreaterThan(0);
+    if (action === '保持暂停' || action === '播放后暂停') {
+      await expect.poll(async () => (await audio(page)).time).toBeCloseTo(4, 1);
+      expect((await audio(page)).paused).toBe(true);
+    } else {
+      const start = action === '下一首' ? 0 : 4;
+      await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(start + 0.2);
+      expect((await audio(page)).paused).toBe(false);
+      await button('暂停').click();
+      await expect.poll(async () => (await audio(page)).paused).toBe(true);
+    }
+    expect((await audio(page)).source === original).toBe(action !== '下一首');
+    await expect(media).toHaveAttribute('data-loads', '1');
+    expect(reads).toBe(1);
+  });
+}

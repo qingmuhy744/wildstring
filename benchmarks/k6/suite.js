@@ -6,6 +6,19 @@ import { parseServerTiming } from './timing.mjs';
 
 const API = (__ENV.BENCH_URL || 'http://localhost:8000') + '/api/v1';
 const expected = JSON.parse(__ENV.BENCH_EXPECTED || '{}');
+const DEFAULT_TRACK_KEYS = [
+  'added_at', 'album', 'album_artist_credit', 'album_artists', 'album_id',
+  'arrangers', 'artist_credit', 'artists', 'catalog_number', 'channels',
+  'composers', 'description', 'disc_number', 'disc_total', 'duration_ms',
+  'external_ids', 'format', 'genres', 'has_cover', 'id', 'label',
+  'last_played_at', 'library_id', 'listened_ms', 'loved', 'lyricists',
+  'original_date', 'path', 'play_count', 'release_date', 'sample_rate',
+  'size_bytes', 'status', 'tags', 'title', 'title_source', 'track_number',
+  'track_total', 'vocalists',
+];
+const expectedTrackKeys = __ENV.BENCH_TRACK_KEYS
+  ? JSON.parse(__ENV.BENCH_TRACK_KEYS)
+  : DEFAULT_TRACK_KEYS;
 const seconds = Number(__ENV.BENCH_SECONDS || '20');
 const rate = Number(__ENV.BENCH_RATE || '100');
 const scenarios = {};
@@ -122,6 +135,12 @@ export function setup() {
   requireThat(cookie.length > 0, 'session cookie missing');
   const page = json(cookie, '/tracks?limit=25');
   requireThat(page.total === expected.tracks, 'track count');
+  requireThat(page.items.length > 0, 'first track present');
+  const missingTrackKeys = expectedTrackKeys.filter((key) => !(key in page.items[0]));
+  requireThat(
+    missingTrackKeys.length === 0,
+    `/tracks item missing keys: ${missingTrackKeys.join(', ')}`,
+  );
   requireThat(json(cookie, '/albums').total === expected.albums, 'album count');
   requireThat(json(cookie, '/artists').total === expected.artists, 'artist count');
   const index = json(cookie, '/browse-index?kind=tracks');

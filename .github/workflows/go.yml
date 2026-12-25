@@ -1,0 +1,99 @@
+name: Go PostgreSQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - backend-go/**
+      - backend/src/**
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - frontend/web/**
+      - deploy/Dockerfile.go
+      - deploy/compose.go.yaml
+      - scripts/install_audio_deps.sh
+      - .dockerignore
+      - .github/workflows/go.yml
+      - .github/workflows/release.yml
+      - Makefile
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-postgres:
+    name: Go Tests with PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wildstring
+          POSTGRES_DB: wildstring_test
+          POSTGRES_PASSWORD: isolated-ci-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wildstring -d wildstring_test"
+          --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      WILDSTRING_TEST_PYTHON_SRC: ${{ github.workspace }}/backend/src
+      WILDSTRING_TEST_PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+      WILDSTRING_TEST_POSTGRES_DSN: postgresql://wildstring:isolated-ci-fixture@127.0.0.1:5432/wildstring_test?sslmode=disable
+      WILDSTRING_BOOK_TEST_DSN: postgresql://wildstring:isolated-ci-fixture@127.0.0.1:5432/wildstring_test?sslmode=disable
+      WILDSTRING_DRIVE_TEST_DSN: postgresql://wildstring:isolated-ci-fixture@127.0.0.1:5432/wildstring_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.1"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install the Python backend for SQLite migration tests
+        run: uv sync --frozen --project backend
+      - run: scripts/install_audio_deps.sh
+      - run: sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: Verify Go, PostgreSQL and SQLite migration
+        run: |
+          test -x "$WILDSTRING_TEST_PYTHON"
+          test -d "$WILDSTRING_TEST_PYTHON_SRC/wildstring"
+          make go-check
+          make go-test GO_TEST_FLAGS="-count=1 -race"
+
+  go-container:
+    name: Go Container Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      WILDSTRING_GO_IMAGE: wildstring-go:ci
+      WILDSTRING_GO_PG_PASSWORD: isolated-ci-postgres
+      WILDSTRING_ADMIN_PASSWORD: isolated-ci-admin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start Go with a fresh PostgreSQL database
+        run: |
+          docker build -f deploy/Dockerfile.go -t "$WILDSTRING_GO_IMAGE" \
+            --build-arg WILDSTRING_APP_VERSION=ci --build-arg WILDSTRING_COMMIT_SHA="$GITHUB_SHA" .
+          docker compose -f deploy/compose.go.yaml up -d --wait --wait-timeout 90
+          curl -fsS http://127.0.0.1:18791/health/ready
+          curl -fsS http://127.0.0.1:18791/ -o /dev/null
+          curl -fsS http://127.0.0.1:18791/api/v1/auth/status \
+            | jq -e '.configured and .version == "ci" and .build.commit_sha == env.GITHUB_SHA'
+      - if: always()
+        run: docker compose -f deploy/compose.go.yaml down
