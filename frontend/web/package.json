@@ -16,25 +16,25 @@
     "test": "playwright test"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
-    "i18next": "^27.2.13",
-    "i18next-browser-languagedetector": "^8.3.1",
+    "@base-ui/react": "^1.10.0",
+    "i18next": "^27.2.16",
+    "i18next-browser-languagedetector": "^8.3.2",
     "motion": "^15.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-i18next": "^18.0.3",
+    "react-i18next": "^18.0.4",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "sonner": "^2.0.8"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "prettier": "^3.10.3",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.4"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
   }
 }
