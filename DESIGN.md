@@ -73,14 +73,20 @@
 
 ## 5. Layout, Grid & Spatial Architecture
 
-### 5.1 Desktop & Web Shell (Three-Zone + Bottom Bar)
+### 5.1 平台分工与主导航
+
+- 手机底部保留发现、音乐、电台、书架。顶栏进入个人空间和助手。播放、阅读、搜索、下载和单项编辑在当前内容附近完成。
+- 平板沿用内容顺序，在侧栏分开内容与个人工具。宽窗并排提供列表和详情、歌词和打点、资料分组和阅读批注。缩窄后保留选中项及编辑状态。
+- Web 和 PWA 集中提供全库管理、批量整理、存储、权限与任务。自定义侧栏顺序优先于默认分组，区分个人设置与服务器管理。不同平台按窗口组织入口，权限始终由服务端判断。
+- 全局播放器与导航独立。打开专辑、艺人、歌词和通知时保留正在播放的队列与位置。
+
 - **桌面导航** 常规窗口与 900×720px 窄窗均需可操作。高度不超过 1080px 时导航按钮按可用高度在 28–40px 调整。高度不超过 820px 可隐藏分组小标题，保留所有入口和键盘可达性。
 - **Left Sidebar (`228px–240px` fixed)**:
   - Top brand header (`撒野`) + global search trigger (`搜索音乐`, `⌘ K` / `Ctrl + K`).
   - Grouped navigation:
     - `发现`: `推荐`, `播客`, `书架`
-    - `工作台`: `助手`, `整理`
     - `我的音乐`: `全部歌曲`, `专辑`, `艺人`, `歌单`, `我喜欢`, `收听记录`, `离线音乐`
+    - `工具`: `助手`, `整理`
   - Bottom pinned area: `管理中心` (for managers), `个人设置`, `快捷键 ?` (opens the two-column non-scrolling shortcut help modal with macOS physical key notes where applicable; also linked from Personal Settings → About), compact appearance cycle toggle + `退出 ↗`.
 - **Main Content Area (`flex: 1`, `background: var(--bg)`)**:
   - Content max-width `1180px` (`860px` for reading-heavy podcast detail panes), `24px` horizontal padding.
@@ -110,7 +116,7 @@
 
 - **Web breakpoints**: Web is a desktop-first, cross-platform player and management console. The native Android app handles everyday phone browsing, playback and assistant conversations. The shell reflows at `1100px`, `980px`, `760px` and `700px` for split desktop windows, tablets and narrow-screen fallback. Below `760px`, the sidebar collapses and the layout is single-column. Use `1360×900` and narrow desktop reflow as the Web acceptance baseline. At `390px`, check only login and MCP OAuth 2.1 authorization for external AI clients (`mcp-oauth`). Both flows must remain usable without horizontal overflow down to `320px`. Management pages, bulk editors and fullscreen player skins are reviewed against the desktop baseline.
 - **Android input** Verify focus movement, activation, search, playback and text entry on Phone (1080×1920) and Pad (2560×1600) with `hw.keyboard = yes`. Keep focus visible when scrolling or dismissing an overlay.
-- **Android Phone / Pad**: Classify the current available window as Pad when its shorter dimension is at least `600dp`; smaller split windows and folded foldables use Phone. Rotation of a phone does not turn it into Pad. Both layouts are touch-first and share navigation, ViewModel, playback and selection state. Both layouts support the keyboard actions in `6.7.
+- **Android Phone / Pad**: Classify the current available window as Pad when its shorter dimension is at least `600dp`; smaller split windows and folded foldables use Phone. Rotation of a phone does not turn it into Pad. Both layouts are touch-first and share navigation, ViewModel, playback and selection state. Both layouts support the keyboard actions in §6.7.
 - **Navigation**: Android Phone uses the Material bottom `NavigationBar`; Pad uses a `NavigationRail`. On Phone the mini player sits above the bottom navigation. On Pad the global player and its progress track span the safe width below the rail and content. Center the cover on the rail and align the title with the content heading. Tap the cover or title to expand the player. Pin global Notifications (with unread badge) and Settings to the bottom of the Pad `NavigationRail` (allowing vertical scroll when window height is constrained), removing the redundant top-level `CatalogTopBar` on Pad's primary tabs (`发现`, `音乐`, `电台`, `书架`, `AI 助手`, `我的`). On Pad Music root, place the quick search trigger on the trailing edge of the `专辑 / 歌曲 / 艺人` tab bar; show a contextual top bar on Pad only when drilled into a sub-page (`canGoBack`) or during multi-selection. Phone retains `CatalogTopBar`. Web keeps the transport bar at the bottom of the viewport.
 - **Android width thresholds**: Two window widths, all measured on the available window and aligned with Material window size classes: `600dp` makes Pad (rail navigation); `840dp` is the expanded width where two panes sit side by side, which equals `760dp` of content beside the `80dp` rail, so every split-pane and column rule below uses `760dp` content width. Between `600dp` and `840dp` Pad keeps a single pane with hierarchical navigation. Catalog lists and grids stop growing at `1180dp` and centre, the same reading width as the Web shell.
 - **Android catalog and search**: Keep absolute server item positions and the same scroll state across layouts. Albums use two equal columns on Phone; Pad keeps the adaptive cover grid with a minimum cover width of `140dp`. Covers are square with `16dp` gaps, album titles occupy at most two lines and artist names truncate after one. Loading placeholders follow the same grid. Default album and artist browsing omits total counts; show result counts only for an active search. Album sort controls and track-row overflow icons use the secondary text colour, retaining the existing palette and `48dp` touch targets. The alphabet rail keeps its own column and content gap, fading while idle and restoring emphasis on scrolling or touch. On Pad, artists and playlists use cards of at least `260dp`; track lists show artist, album and tabular duration columns when content width reaches `760dp`. Narrower lists retain the stacked metadata row. All row menus retain `48dp` touch targets.
