@@ -13,7 +13,7 @@ import (
 // normal music fixture never populates. Exercise the failures seen on upgrade:
 // epoch timestamps, empty chapter bodies and lost authorization/worker results.
 func TestImportSQLiteReaderAndJobs(t *testing.T) {
-	fx := buildPythonFixture(t)
+	fx := buildSQLiteFixture(t)
 	if fx.SchemaVer != 88 {
 		t.Skip("requires schema 88")
 	}

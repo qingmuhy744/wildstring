@@ -10,8 +10,9 @@ CREATE TABLE IF NOT EXISTS transcoding_settings (
 INSERT INTO transcoding_settings(id) VALUES (1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS music_sources (
  id text PRIMARY KEY, library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE,
- root text NOT NULL UNIQUE, watch_enabled boolean NOT NULL DEFAULT true
+ root text NOT NULL, watch_enabled boolean NOT NULL DEFAULT true
 );
+CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(library_id, root);
 CREATE TABLE IF NOT EXISTS music_jobs (
  id text PRIMARY KEY, library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE,
  user_id text NOT NULL REFERENCES users ON DELETE CASCADE, kind text NOT NULL, full_scan boolean NOT NULL,
@@ -32,6 +33,10 @@ CREATE TABLE IF NOT EXISTS music_loudness (
  file_version text NOT NULL, status text NOT NULL, error text, track_gain double precision, track_peak double precision,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS music_album_metadata (
+ library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE,
+ album_id text NOT NULL,description text NOT NULL,version integer NOT NULL,
+ updated_at timestamptz NOT NULL, PRIMARY KEY(library_id,album_id));
 CREATE TABLE IF NOT EXISTS music_metadata (
  track_id text PRIMARY KEY REFERENCES tracks ON DELETE CASCADE, version integer NOT NULL DEFAULT 1,
  observed jsonb NOT NULL, overrides jsonb NOT NULL DEFAULT '{}'::jsonb

@@ -1,6 +1,6 @@
 # 库存储、迁移与播客共享资源
 
-存储契约起于 schema 43，单集收藏保护在 schema 50 引入；当前 schema 以 `backend/src/wildstring/database.py` 为准（schema 51 移除旧 AI 配置、schema 52 把稍后听并入待播列表，均不改变存储与资源结构）。历史验证记录见 [0.8.0 说明](../docs/releases/v0.8.0.md)、[0.8.3 说明](../docs/releases/v0.8.3.md) 与 [0.8.8 说明](../docs/releases/v0.8.8.md)。重管理只在网页开放，Android 保留消费、库选择和有权限的轻量资料修改。
+存储契约起于 schema 43，单集收藏保护在 schema 50 引入；当前 schema 以 `backend-go/migrations.go` 为准（schema 51 移除旧 AI 配置、schema 52 把稍后听并入待播列表，均不改变存储与资源结构）。历史验证记录见 [0.8.0 说明](../docs/releases/v0.8.0.md)、[0.8.3 说明](../docs/releases/v0.8.3.md) 与 [0.8.8 说明](../docs/releases/v0.8.8.md)。重管理只在网页开放，Android 保留消费、库选择和有权限的轻量资料修改。
 
 ## 库配置
 
@@ -16,7 +16,7 @@
 
 音乐库与书库支持选择独立副本或硬链接模式，配套[便携侧车](wildstring-sidecar.md)同步覆盖两类库；早期交付边界与历史验证记录见 [0.9.0-alpha.1 发布说明](../docs/releases/v0.9.0-alpha.1.md) 与 [0.9.0-alpha.3 发布说明](../docs/releases/v0.9.0-alpha.3.md)。硬链接启用时先检查设备，再使用现存源文件探测真实权限，探针只在托管根目录建立临时目录项。跨挂载返回 `hardlink_cross_device`，其余受支持条件不足返回 `hardlink_not_supported`。显式迁移使用原有版本校验和持久任务约束，原地重链按文件恢复，并以已成功重链的旧副本逻辑字节数统计预计节省空间。
 
-## Google Drive 音乐库与书库（schema 64）
+## Google Drive 媒体存储
 
 每个库的 `storage_backend` 为 `local` 或 `gdrive`。服务端通过独立绑定记录保存账号、Drive 根目录、变更游标和缓存配额。本地库继续按 `storage_mode` 使用 `copy` 或 `hardlink`。Google Drive 库的本地目录服务于派生资产，绑定与本地目录迁移分别管理。
 
@@ -32,11 +32,22 @@
 | `POST /authorize`、`POST /test`、`POST /revoke` | 提交 `{account_id}`，分别发起绑定、测试连接、解除授权。重新授权须连接原先绑定的 Google 账号。 |
 | `POST /libraries` | 提交 `{collection,name,account_id,folder_id?,cache_max_mb?,default_access?,auto_pair?}`，创建 `music` 或 `books` 云端库。 |
 | `POST /sync`、`POST /cache/clear` | 提交 `{collection,library_id}`，触发同步或清理本机热缓存。 |
-| `POST /cache` | 提交 `{collection,library_id,cache_max_mb}`，调整本机热缓存上限。 |
+| `POST /cache` | 提交 `{collection,library_id,cache_max_mb}`，调整本库的服务器热缓存上限。 |
+| `GET /cache/server`、`PUT /cache/server` | 读取全服原件缓存使用量与上限，或提交 `{cache_max_mb}` 修改上限。响应含 `cache_max_mb` 和 `cache_used_bytes`。 |
+| `POST /cache/clear` | 提交 `{"collection":"server","library_id":""}` 清理全部 Drive 热缓存。 |
+| `GET /podcasts`、`PUT /podcasts` | 设置新保存单集的目标，提交 `{account_id,folder_id?}`，账号为 `null` 时回到本地。返回账号 ID、目录名和云端单集数。 |
 
 首次同步分页读取根目录树，后续同步使用 Drive `changes.list`，游标失效后重新校对目录。音乐文件移出目录或删除后保留曲目 ID 与个人信息并标记缺失。音频标签通过分块 Range 读取，曲目、封面、歌词、书目与电子书章节保存在服务端。托管上传用 Drive Resumable Upload 写入目标文件夹。与源媒体有关的文件写入仅限 `drive.file` 的托管上传。
 
-客户端访问现有同源播放、歌词、封面、阅读和下载端点，绕过 Drive 只需索引的数据全部从服务端读取。原媒体每库默认使用 2048 MB 热缓存，可设为 0 直接转发。顺序完整读取可回填缓存，同一文件的并发回填复用下载，缓存按版本和校验值匹配，按最近访问次序淘汰。转 AAC 使用临时或缓存输入文件，并由既有转码缓存控制输出。播放经由服务端中转，使用服务端下行及上行流量。上游授权失效返回 503 `remote_storage_auth_required`，限流返回 503 `remote_storage_rate_limited` 和 `Retry-After`。播客音频继续使用本地共享资源策略。
+播放器、阅读器与计算节点只访问本服务的媒体地址。服务端处理 Google OAuth、目录增量同步、原件分段读取、缓存和音频转码。客户端无需挂载远程文件系统，也不持有 Google 令牌。音频、书籍和保存的单集可存放在 Drive，目录、权限、进度、笔记、逐字稿和派生索引留在服务端。
+
+### 服务器缓存
+
+在「存储与曲库」调整 Drive 原媒体的全服预算，初始为 4096 MiB。音乐库和书库各有单库上限，初始为 2048 MiB。两级均以 MiB 计量，允许 0 至 1048576。实际占用受两个上限共同约束。设为 0 会清除相应缓存，之后直接中转。缓存命中仍检查当前库权限和账号连接状态。相同版本的完整原件可响应任意 Range 请求，已完整读取的单段也可复用。转码和文档解析使用的完整输入同样可以回填。按最近访问时间淘汰，清理保留 Drive 原件。上传暂存、处理中的临时文件、转码输出和用户设备下载单独计量。
+
+### 播客存储
+
+所有者可将之后保存的播客写入有 `drive.file` 权限的账号，使用选定文件夹或自动创建专用目录。已有单集继续从保存时的位置读取。只读账号不可用于上传。服务器先下载并检查音频，再分块上传，成功后保存 Drive 文件引用并移除本地暂存。云端写入失败保留任务错误，可在恢复授权或空间后重试。取消个人保存不会删除云端原件。本地过期清理只处理本地托管音频。
 
 ## 播客保存、单集收藏与复用
 
@@ -103,7 +114,7 @@ schema 41 增加按账号记录的 `podcast_playback_cache`。通过 `stream?cac
 
 个人节目关联由添加 RSS、关注、保存和收听记录保留。迁移从已有个人记录恢复关联。普通用户只能列出和访问与本人关联的节目、单集、出品方、保存及进度接口；未知或属于其他账号的节目返回 404。新增 RSS 开关控制新的节目加入，不能通过直接提交别人节目 ID 来建立关联。管理员可查看全服，并仍只能修改自己的个人下载策略。取消保存幂等且只删除自己的手动引用。
 
-网页个人偏好按同源下的账号保存；安卓按服务器与账号保存。旧设备偏好只迁给迁移时的账号，其他账号从默认值开始。账号切换不继承其他人的网络许可、音质、主题、播放样式、列表或歌词偏好；设备启动图标与服务器连接信息保留本设备范围。此处不承诺不同设备同步界面偏好。网页的非认证 API 请求附带当前账号绑定 `X-Wildstring-Account`；与会话账号不符返回 401 `account_session_changed`，避免跨标签页换账号后旧页面写入新账号。旧客户端省略此标头时仍按真实会话授权，标头本身不能授予任何权限。
+网页个人偏好按同源下的账号保存；安卓按服务器与账号保存。旧设备偏好只迁给迁移时的账号，其他账号从默认值开始。账号切换不继承其他人的网络许可、音质、主题、列表或歌词偏好；设备启动图标与服务器连接信息保留本设备范围。此处不承诺不同设备同步界面偏好。网页的非认证 API 请求附带当前账号绑定 `X-Wildstring-Account`；与会话账号不符返回 401 `account_session_changed`，避免跨标签页换账号后旧页面写入新账号。旧客户端省略此标头时仍按真实会话授权，标头本身不能授予任何权限。
 
 
 个人自动下载及访问隔离另见 [Postman 检查](checks/podcast-personal-settings.postman_collection.json)；使用同一隔离存储夹具和 [本地 RSS 模拟](checks/rss.context.md)，覆盖两用户独立策略、重复刷新固定窗口、手动/自动引用、重复队列与未知节目拒绝访问。模拟音频为传输测试字节，实际编码播放由已有音频回归覆盖。

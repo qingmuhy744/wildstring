@@ -51,7 +51,7 @@ internal fun MusicSheetHeader(
             .testTag("music-sheet-cover").clearAndSetSemantics {})
         Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, Modifier.testTag("music-sheet-title").semantics { heading() },
-                fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 30.sp,
+                fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 30.sp,
                 color = MaterialTheme.colorScheme.onSurface, maxLines = if (shortWindow) 1 else 2, overflow = TextOverflow.Ellipsis)
             subtitle()
         }
@@ -132,7 +132,7 @@ internal fun TrackInfoSheet(
             Cover(vm, track.coverId, track.title, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
                 .testTag("music-sheet-cover").clearAndSetSemantics {})
             Text(track.title, Modifier.weight(1f).padding(start = 14.dp).testTag("music-sheet-title").semantics { heading() },
-                fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
+                fontFamily = FontFamily.Default, style = MaterialTheme.typography.titleLarge)
             CopyMusicButton(track.title, R.string.info_copy_song)
         }
         HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))

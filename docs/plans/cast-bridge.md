@@ -35,7 +35,7 @@
 3. **不把 OpenSSL 动态库或 FFmpeg 运行时作为边缘前置条件**：边缘端 TLS 统一使用 `rustls`，音频本地解码统一使用纯 Rust 的 `symphonia`，服务端按需复用的实时转码也仅走现有 HTTP 流接口。
 4. **不在路由器持久化闪存写入大缓存**：缓存严格限制在内存或 `/tmp` 临时文件系统并设置硬上限，绝不持续写入 OpenWrt `/overlay` 闪存。
 5. **不引入 Socket.IO，不在服务端存明文节点令牌**：WebSocket 长连接仅用于 NAT 后的可控接收端，控制与状态通道不引入 Socket.IO 运行时栈；服务端数据库仅保存边缘节点令牌的 SHA-256 摘要，并支持单节点吊销与轮换。
-6. **不迁移既有 AI 助手运行流与 MCP 协议通道**：既有 AI 助手单次运行事件流（`backend/src/wildstring/agent_stream.py`、`backend/src/wildstring/agent_routes.py`）保持独立 SSE 与序号回放机制，MCP 服务端（`backend/src/wildstring/mcp_http.py`）继续遵守 Streamable HTTP 规范，均不迁往 WebSocket，也不强行并入账号级通知流。
+6. **不迁移既有 AI 助手运行流与 MCP 协议通道**：既有 AI 助手单次运行事件流（`backend-go/agent_runs.go`、`backend-go/agent_mcp.go`）保持独立 SSE 与序号回放机制，MCP 服务端（`backend-go/agent_mcp.go`）继续遵守 Streamable HTTP 规范，均不迁往 WebSocket，也不强行并入账号级通知流。
 
 ## 方案
 

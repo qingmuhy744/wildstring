@@ -1,9 +1,3 @@
-:root {
-  --browse-rail-surface: #181615;
-}
-[data-theme='light'] {
-  --browse-rail-surface: #f6f3ed;
-}
 .continuous-content {
   position: relative;
   scroll-margin-top: 12px;
@@ -40,7 +34,7 @@
   touch-action: none;
   user-select: none;
   border-radius: 18px;
-  background: color-mix(in srgb, var(--browse-rail-surface) 90%, transparent);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
 }
 .alphabet-rail button {
   display: grid;

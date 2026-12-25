@@ -76,7 +76,7 @@ class PodcastPlayerLayoutTest {
             vm.observeProgress(false)
             compose.activity.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                    MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
+                    MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                         Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 key(current.value) {
@@ -178,7 +178,7 @@ class PodcastPlayerLayoutTest {
                         }
                     }
                     CompositionLocalProvider(LocalDarkAppearance provides dark.value) {
-                        MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
+                        MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                             Surface(Modifier.fillMaxSize()) {
                                 if (rules.value) Column(Modifier.safeDrawingPadding()) {
                                     PodcastFollowedMenu(preference.value, false, null,

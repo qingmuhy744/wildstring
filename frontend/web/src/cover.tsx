@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { offlineCover, usingOfflineAccess } from './offline';
 import { DefaultArtwork } from './default-artwork';
 
@@ -12,8 +12,34 @@ export const coverUrl = (trackId: string, size = 320, source = '') => {
   if (source) return source;
   const custom = podcastCovers.get(trackId);
   if (custom) return custom;
+  if (trackId.startsWith('podcast_ep_')) return '';
   return `/api/v1/tracks/${encodeURIComponent(trackId)}/cover?size=${size}`;
 };
+
+// Paint once when the visible artwork loads. The tiny canvas is scaled by CSS,
+// so scrolling and playback never run a live blur or fetch a second image.
+export function useArtworkBackdrop(source?: string) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  function paint(image: HTMLImageElement) {
+    const context = canvas.current?.getContext('2d');
+    if (!context) return;
+    context.filter = 'blur(6px)';
+    context.drawImage(image, -12, -12, 72, 72);
+  }
+  return {
+    backdrop: (
+      <canvas
+        key={source}
+        ref={canvas}
+        width={48}
+        height={48}
+        className="artwork-backdrop"
+        aria-hidden="true"
+      />
+    ),
+    paint,
+  };
+}
 
 export function Cover({
   trackId,
@@ -58,9 +84,9 @@ export function Cover({
       if (url) URL.revokeObjectURL(url);
     };
   }, [trackId, failed, source]);
-  const src =
-    source || local || coverUrl(trackId, size) + (revision ? `&revision=${revision}` : '');
-  const hasFailed = failed === src;
+  const url = coverUrl(trackId, size, source);
+  const src = source || local || (url && revision ? `${url}&revision=${revision}` : url);
+  const hasFailed = !src || failed === src;
   return (
     <span className={`cover ${className}`} aria-hidden="true">
       {hasFailed ? (
@@ -73,7 +99,7 @@ export function Cover({
             alt=""
             loading={size >= 768 ? 'eager' : 'lazy'}
             decoding="async"
-            onLoad={(event) => onImage?.(event.currentTarget)}
+            onLoad={onImage && ((event) => onImage(event.currentTarget))}
             onError={() => setFailed(src)}
           />
         </>

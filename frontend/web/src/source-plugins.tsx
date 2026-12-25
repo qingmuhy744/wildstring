@@ -4,7 +4,7 @@ import { HelpLabel } from './desktop-help';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
-import { api, time, type Track } from './api';
+import { ApiError, api, time, type Track } from './api';
 import { Icon } from './icons';
 import type { Player } from './player';
 import { PluginZipUpload } from './plugin-zip-upload';
@@ -15,6 +15,8 @@ type Plugin = {
   name: string;
   version: number;
   plugin_version: string;
+  api_version: number;
+  runtime: string;
   available: boolean;
   request_pacing?: boolean;
   enabled: boolean;
@@ -27,7 +29,7 @@ type Plugin = {
   configured_secrets: string[];
   settings: { key: string; label: string; type: string; required?: boolean }[];
 };
-type Feedback = { text: string; kind: 'pending' | 'success' | 'error' };
+type Feedback = { text: string; kind: 'pending' | 'success' | 'error'; retry?: boolean };
 function PluginFeedback({ value, className = '' }: { value?: Feedback; className?: string }) {
   return value ? (
     <p
@@ -43,6 +45,7 @@ function PluginFeedback({ value, className = '' }: { value?: Feedback; className
 
 export function SourcePlugins() {
   const { t } = useTranslation();
+  const [apiVersion, setApiVersion] = useState<number>();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [operation, setOperation] = useState<string | null>(null);
   const pending = useRef(false);
@@ -53,7 +56,8 @@ export function SourcePlugins() {
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [results, setResults] = useState<Record<string, Feedback>>({});
   async function load(resetId?: string) {
-    const result = await api<{ items: Plugin[] }>('/manage/source-plugins');
+    const result = await api<{ api_version: number; items: Plugin[] }>('/manage/source-plugins');
+    setApiVersion(result.api_version);
     const drafts = new Map(
       plugins.filter((p) => p.id !== resetId && dirty(p)).map((p) => [p.id, p]),
     );
@@ -78,9 +82,19 @@ export function SourcePlugins() {
       ),
     );
   }
-  useEffect(() => {
-    void load().catch(() => setMessage({ kind: 'error', text: t('sourcePlugins.loadError') }));
-  }, [t]);
+  function loadList() {
+    setMessage(undefined);
+    void load().catch((error) => {
+      const denied = error instanceof ApiError && error.status === 403;
+      setMessage({
+        kind: 'error',
+        text: denied ? t('sourcePlugins.ownerRequired') : t('sourcePlugins.loadError'),
+        retry: !denied,
+      });
+    });
+  }
+  useEffect(loadList, [t]);
+  const needsReplacement = (p: Plugin) => apiVersion === 3 && p.api_version === 2;
   function dirty(p: Plugin) {
     return (
       saved[p.id] !==
@@ -161,15 +175,26 @@ export function SourcePlugins() {
     <section className="source-plugins" aria-labelledby="source-plugins-heading">
       <header className="source-plugins-heading">
         <h3 id="source-plugins-heading">{t('sourcePlugins.title')}</h3>
-        <p className="muted">{t('sourcePlugins.description')}</p>
+        {apiVersion && <p className="muted">{t('sourcePlugins.serverProtocol', { apiVersion })}</p>}
       </header>
       <section className="plugin-import" aria-labelledby="plugin-import-heading">
-        <h4 id="plugin-import-heading">{t('sourcePlugins.importTitle')}</h4>
+        <div className="plugin-import-heading">
+          <h4 id="plugin-import-heading">{t('sourcePlugins.importTitle')}</h4>
+          {apiVersion === 3 && (
+            <a
+              href="https://github.com/qingmuhy744/wildstring-plugin/releases"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t('sourcePlugins.download')}
+            </a>
+          )}
+        </div>
         <p className="muted">{t('sourcePlugins.importDescription')}</p>
         <PluginZipUpload
           inputLabel={t('sourcePlugins.zipInputLabel')}
           actionLabel={t('sourcePlugins.importAction')}
-          disabled={busy}
+          disabled={busy || !apiVersion}
           working={operation === 'import'}
           onUpload={(file) =>
             run(
@@ -185,12 +210,25 @@ export function SourcePlugins() {
           }
         />
         <PluginFeedback value={message} className="plugin-import-result" />
+        {message?.retry && (
+          <button type="button" onClick={loadList}>
+            {t('sourcePlugins.retry')}
+          </button>
+        )}
       </section>
       <div className="plugin-list-heading">
         <h4>{t('sourcePlugins.installedTitle')}</h4>
-        <span>{t('sourcePlugins.sourcesCount', { count: plugins.length })}</span>
+        {apiVersion && <span>{t('sourcePlugins.sourcesCount', { count: plugins.length })}</span>}
       </div>
-      <div className="plugin-list">
+      <div className="plugin-list" aria-busy={!apiVersion && !message}>
+        {!apiVersion && !message && (
+          <p className="plugin-empty" role="status">
+            {t('sourcePlugins.loading')}
+          </p>
+        )}
+        {apiVersion && !plugins.length && (
+          <p className="plugin-empty">{t('sourcePlugins.empty')}</p>
+        )}
         {plugins.map((p) => (
           <article
             className="source-plugin-card"
@@ -203,13 +241,18 @@ export function SourcePlugins() {
                 <p className="plugin-version">
                   {t('sourcePlugins.versionInfo', {
                     pluginVersion: p.plugin_version,
+                    apiVersion: p.api_version,
+                    runtime:
+                      p.api_version === 2 ? 'Python' : p.runtime === 'wasm' ? 'WASM' : p.runtime,
                     version: p.version,
                   })}
                 </p>
-                <a href={p.upstream} target="_blank" rel="noreferrer">
-                  {t('sourcePlugins.upstreamLink')}
-                </a>
-                <span className="plugin-license">{p.license}</span>
+                {p.upstream && (
+                  <a href={p.upstream} target="_blank" rel="noreferrer">
+                    {t('sourcePlugins.upstreamLink')}
+                  </a>
+                )}
+                {p.license && <span className="plugin-license">{p.license}</span>}
               </div>
               <span className={`plugin-state${p.enabled ? ' is-enabled' : ''}`}>
                 {dirty(p)
@@ -219,12 +262,14 @@ export function SourcePlugins() {
                     : t('sourcePlugins.statusDisabled')}
               </span>
             </header>
-            {!p.available && (
+            {(!p.available || needsReplacement(p)) && (
               <p className="plugin-feedback" data-kind="error" role="status">
-                {t('sourcePlugins.missingDependencies')}
+                {needsReplacement(p)
+                  ? t('sourcePlugins.replaceLegacy', { id: p.id })
+                  : t('sourcePlugins.missingDependencies')}
               </p>
             )}
-            <fieldset disabled={busy}>
+            <fieldset disabled={busy} hidden={needsReplacement(p)}>
               <legend className="plugin-sr-only">
                 {t('sourcePlugins.configLegend', { name: p.name })}
               </legend>
@@ -347,75 +392,75 @@ export function SourcePlugins() {
               {dirty(p) && (
                 <p className="muted plugin-unsaved">{t('sourcePlugins.unsavedSettings')}</p>
               )}
-              <PluginFeedback value={notices[p.id]} className="plugin-operation-result" />
-              <PluginFeedback value={results[p.id]} className="plugin-test-result" />
-              <details className="plugin-maintenance">
-                <summary data-help={hints.pluginMaintenance}>
-                  <strong>{t('sourcePlugins.maintenanceTitle')}</strong>
-                  <span>{t('sourcePlugins.maintenanceSubtitle')}</span>
-                  <Icon name="chevron" />
-                </summary>
-                <div className="plugin-maintenance-content">
-                  <h5>{t('sourcePlugins.upgradeTitle', { name: p.name })}</h5>
-                  <p className="muted">{t('sourcePlugins.upgradeDescription')}</p>
-                  <PluginZipUpload
-                    inputLabel={t('sourcePlugins.upgradeZipInput', { name: p.name })}
-                    actionLabel={t('sourcePlugins.confirmUpgrade')}
-                    disabled={busy || dirty(p)}
-                    working={operation === `upgrade:${p.id}`}
-                    onUpload={(file) =>
-                      run(
-                        async () =>
-                          api(
-                            `/manage/source-plugins/import?expected_version=${p.version}&expected_id=${encodeURIComponent(p.id)}`,
-                            {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/zip' },
-                              body: await file.arrayBuffer(),
-                            },
-                          ),
-                        t('sourcePlugins.upgradeSuccess'),
-                        `upgrade:${p.id}`,
-                        p.id,
-                      )
-                    }
-                  />
-                  <div className="plugin-maintenance-actions">
-                    <a
-                      className="plugin-export"
-                      href={`/api/v1/manage/source-plugins/${p.id}/export`}
+            </fieldset>
+            <PluginFeedback value={notices[p.id]} className="plugin-operation-result" />
+            <PluginFeedback value={results[p.id]} className="plugin-test-result" />
+            <details className="plugin-maintenance" open={needsReplacement(p) || undefined}>
+              <summary data-help={hints.pluginMaintenance}>
+                <strong>{t('sourcePlugins.maintenanceTitle')}</strong>
+                <span>{t('sourcePlugins.maintenanceSubtitle')}</span>
+                <Icon name="chevron" />
+              </summary>
+              <div className="plugin-maintenance-content">
+                <h5>{t('sourcePlugins.upgradeTitle', { name: p.name })}</h5>
+                <p className="muted">{t('sourcePlugins.upgradeDescription')}</p>
+                <PluginZipUpload
+                  inputLabel={t('sourcePlugins.upgradeZipInput', { name: p.name })}
+                  actionLabel={t('sourcePlugins.confirmUpgrade')}
+                  disabled={busy || dirty(p)}
+                  working={operation === `upgrade:${p.id}`}
+                  onUpload={(file) =>
+                    run(
+                      async () =>
+                        api(
+                          `/manage/source-plugins/import?expected_version=${p.version}&expected_id=${encodeURIComponent(p.id)}`,
+                          {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/zip' },
+                            body: await file.arrayBuffer(),
+                          },
+                        ),
+                      t('sourcePlugins.upgradeSuccess'),
+                      `upgrade:${p.id}`,
+                      p.id,
+                    )
+                  }
+                />
+                <div className="plugin-maintenance-actions">
+                  <a
+                    className="plugin-export"
+                    href={`/api/v1/manage/source-plugins/${p.id}/export`}
+                  >
+                    <Icon name="download" />
+                    {t('sourcePlugins.exportZip')}
+                  </a>
+                  <div>
+                    <button
+                      className="plugin-uninstall"
+                      aria-label={t('sourcePlugins.uninstallPluginAria', { name: p.name })}
+                      disabled={busy || p.enabled || dirty(p)}
+                      onClick={() =>
+                        void run(
+                          () =>
+                            api(`/manage/source-plugins/${p.id}?version=${p.version}`, {
+                              method: 'DELETE',
+                            }),
+                          t('sourcePlugins.uninstallSuccess', { name: p.name }),
+                          `uninstall:${p.id}`,
+                        )
+                      }
                     >
-                      <Icon name="download" />
-                      {t('sourcePlugins.exportZip')}
-                    </a>
-                    <div>
-                      <button
-                        className="plugin-uninstall"
-                        aria-label={t('sourcePlugins.uninstallPluginAria', { name: p.name })}
-                        disabled={p.enabled || dirty(p)}
-                        onClick={() =>
-                          void run(
-                            () =>
-                              api(`/manage/source-plugins/${p.id}?version=${p.version}`, {
-                                method: 'DELETE',
-                              }),
-                            t('sourcePlugins.uninstallSuccess', { name: p.name }),
-                            `uninstall:${p.id}`,
-                          )
-                        }
-                      >
-                        {t('sourcePlugins.uninstallPlugin')}
-                      </button>
-                      <small>
-                        {p.enabled || dirty(p)
-                          ? t('sourcePlugins.uninstallDisabledHint')
-                          : t('sourcePlugins.uninstallHint')}
-                      </small>
-                    </div>
+                      {t('sourcePlugins.uninstallPlugin')}
+                    </button>
+                    <small>
+                      {p.enabled || dirty(p)
+                        ? t('sourcePlugins.uninstallDisabledHint')
+                        : t('sourcePlugins.uninstallHint')}
+                    </small>
                   </div>
                 </div>
-              </details>
-            </fieldset>
+              </div>
+            </details>
           </article>
         ))}
       </div>

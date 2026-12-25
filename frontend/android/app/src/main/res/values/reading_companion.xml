@@ -17,7 +17,6 @@
     <string name="book_recap_empty">No complete lines yet. Keep listening or check the transcript.</string>
     <string name="book_hidden">This chapter is hidden. Choose another chapter.</string>
     <string name="book_transcribing">Transcribing this chapter…</string>
-    <string name="book_remote">Cloud libraries do not support transcription yet.</string>
     <string name="book_read_only">No transcript. Ask a library editor to generate one.</string>
     <string name="book_no_worker">Authorize a transcription worker for this library in Management.</string>
     <string name="book_generate_failed">Transcription failed. Generate it again.</string>

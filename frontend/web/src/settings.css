@@ -40,7 +40,7 @@
   grid-template-columns: 42px minmax(0, 1fr) 18px;
   align-items: center;
   gap: 16px;
-  padding: 26px 18px;
+  padding: 20px 14px;
   border: 0;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
@@ -66,7 +66,7 @@
   font-size: 12px;
 }
 .settings-category-icon {
-  color: var(--accent);
+  color: var(--muted);
   display: grid;
   place-items: center;
 }
@@ -103,7 +103,7 @@
   color: var(--muted);
 }
 .settings-category-nav button[aria-current='page'] {
-  background: rgba(var(--accent-rgb), 0.1);
+  background: rgb(var(--accent-rgb) / 0.1);
   color: var(--accent-text);
   font-weight: 600;
 }
@@ -124,9 +124,10 @@
 }
 .settings-content .management-card {
   margin: 0 0 20px;
-  padding: 24px;
-  background: var(--surface);
-  border-color: var(--border);
+  padding: 20px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 .settings-control-card .theme-control:first-child {
   padding-top: 0;
@@ -228,7 +229,7 @@
 }
 .settings-tabs button[aria-pressed='true'] {
   color: var(--accent-text);
-  background: rgba(var(--accent-rgb), 0.1);
+  background: rgb(var(--accent-rgb) / 0.1);
 }
 .settings-tabs button:disabled {
   opacity: 1;
@@ -300,25 +301,8 @@
 .settings-content .podcast-resource-heading h2 {
   font-size: 19px;
 }
-.sidebar-navigation .sidebar-group-label {
-  margin: 18px 10px 7px;
-  letter-spacing: 0.08em;
-}
-.sidebar-navigation .sidebar-group-label:first-child {
-  margin-top: 5px;
-}
-.sidebar-navigation .nav-button {
-  min-height: 36px;
-  margin-bottom: 2px;
-  padding: 7px 10px;
-}
 .sidebar-bottom-actions {
   padding-top: 8px;
-}
-.sidebar-bottom .manage-entry,
-.sidebar-bottom .account-entry,
-.sidebar-bottom .shortcut-help-entry {
-  margin-bottom: 4px;
 }
 @media (max-width: 1100px) {
   .settings-columns {
@@ -433,32 +417,7 @@
 
 @media (max-height: 720px) {
   .app-shell > .sidebar {
-    padding-block: 12px;
-  }
-
-  .app-shell > .sidebar > .brand {
-    margin-bottom: 8px;
-  }
-
-  .sidebar-navigation .sidebar-group-label {
-    margin-block: 8px 4px;
-  }
-
-  .sidebar-navigation .nav-button {
-    min-height: 28px;
-    margin-block: 0;
-    padding-block: 4px;
-  }
-
-  .app-shell .sidebar-bottom {
-    margin-top: 4px;
-    padding-top: 4px;
-  }
-
-  .sidebar-bottom .nav-button {
-    min-height: 28px;
-    margin-block: 0;
-    padding-block: 4px;
+    padding-block: calc(12px + env(safe-area-inset-top)) 12px;
   }
 
   .sidebar-bottom-actions {
@@ -581,21 +540,52 @@
     gap: 4px;
   }
 }
-@media (min-width: 761px) and (781px <= height <= 900px) {
-  .sidebar-navigation .nav-button {
-    min-height: 32px;
-    padding-block: 5px;
-    margin-bottom: 0;
+@media (min-width: 761px) and (max-height: 1080px) {
+  .app-shell > .sidebar > .brand {
+    margin-bottom: 8px;
   }
-  .sidebar-navigation .sidebar-group-label {
-    margin-block: 8px 4px;
-  }
-}
-
-@media (min-width: 761px) and (max-height: 780px) {
-  .sidebar-navigation .nav-button {
-    min-height: 28px;
+  .sidebar .nav-button {
+    min-height: clamp(28px, calc(5.5vh - 16px), 40px);
     margin-block: 0;
     padding-block: 3px;
   }
+  .sidebar-navigation {
+    padding-bottom: 4px;
+  }
+}
+@media (min-width: 761px) and (max-height: 820px) {
+  .sidebar-navigation:not(.playlist-targets) .sidebar-group-label {
+    display: none;
+  }
+  .app-shell .sidebar-bottom {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+  .sidebar-bottom-actions {
+    padding-top: 4px;
+  }
+}
+
+.desktop-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+.sidebar .desktop-action {
+  justify-content: flex-start;
+  padding-inline: 11px;
+  gap: 13px;
+}
+.desktop-action:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.desktop-action svg {
+  width: 18px;
+  height: 18px;
 }

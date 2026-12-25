@@ -28,11 +28,18 @@ test('拖动时只预览，离开滑道松手只定位一次，键盘仍直接�
   );
   expect((await audio(page)).time).toBeCloseTo(before.time, 1);
   await expect(media).toHaveAttribute('data-seeks', '0');
+  const preview = bar.locator('.seek-preview');
+  await expect(preview).toHaveText(await bar.locator('time').first().innerText());
   await page.mouse.up();
+  await expect(preview).toHaveCount(0);
   await expect(media).toHaveAttribute('data-seeks', '1');
   expect((await audio(page)).time).toBeCloseTo(target, 1);
   expect((await audio(page)).paused).toBe(true);
   await slider.press('ArrowLeft');
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(target - 0.1, 1);
+  await slider.press('Shift+ArrowLeft');
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(target - 5.1, 1);
+  await slider.press('Shift+ArrowRight');
   await expect.poll(async () => (await audio(page)).time).toBeCloseTo(target - 0.1, 1);
 });
 
@@ -432,6 +439,12 @@ test('全屏展开收起连续播放、切歌、焦点边界与 Esc 返回', asy
   await expect(dialog.locator('.fullscreen-content')).not.toHaveClass(/is-cover-only/);
   const fullQueue = dialog.getByRole('complementary', { name: '播放队列', exact: true });
   await expect(fullQueue.getByRole('listitem')).toHaveCount(2);
+  const titles = fullQueue.locator('.track-title');
+  await titles.first().press('ArrowDown');
+  await expect(titles.last()).toBeFocused();
+  await titles.last().press('Home');
+  await expect(titles.first()).toBeFocused();
+  expect(await audio(page)).toEqual(paused);
   await fullQueue.getByRole('button', { name: '下移队列第 1 首', exact: true }).click();
   await expect(fullQueue.getByRole('listitem').last()).toHaveClass(/selected/);
   await fullQueue.getByRole('button', { name: '上移队列第 2 首', exact: true }).click();

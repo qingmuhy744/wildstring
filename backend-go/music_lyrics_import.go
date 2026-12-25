@@ -5,8 +5,10 @@ import "encoding/json"
 // The SQLite selection points at a normalized candidate before any manual offset.
 // Its portable copy, if present, already includes the offset.
 type sqliteLyrics struct {
-	Text, Remote, Selection, Bundle *string
-	Candidate, SourceID, SourceURL  *string
+	Text                                   *string `json:"text"`
+	Selection                              *string `json:"selected_candidate"`
+	Bundle                                 *string `json:"portable_bundle"`
+	Remote, Candidate, SourceID, SourceURL *string `json:"-"`
 }
 
 func (row *sqliteLyrics) resolve() (*lyricsValue, lyricsValue, error) {
@@ -80,4 +82,29 @@ func (row *sqliteLyrics) resolve() (*lyricsValue, lyricsValue, error) {
 		row.Text = &text
 	}
 	return &effective, observed, nil
+}
+
+// SQLite stores candidate selections and timed layers as JSON strings. Resolve
+// those layers while the legacy candidate table is still available.
+func (row *sqliteLyrics) historyState(raw string) (string, error) {
+	if err := json.Unmarshal([]byte(raw), row); err != nil {
+		return "", err
+	}
+	if row.Bundle == nil && row.Candidate == nil {
+		return raw, nil
+	}
+	lyrics, _, err := row.resolve()
+	if err != nil {
+		return "", err
+	}
+	state := lyricEditSnapshot{Text: row.Text, Selection: row.Selection}
+	if row.Bundle != nil {
+		state.Bundle = json.RawMessage(*row.Bundle)
+	}
+	state.Lyrics, err = json.Marshal(lyrics)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(state)
+	return string(data), err
 }

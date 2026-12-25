@@ -6,9 +6,11 @@
 
 ## [0.10.0] - 2026-12-26
 
-- 新装推荐使用 Go 服务端与 PostgreSQL。已有 Python 实例可沿用原镜像和 SQLite 数据卷升级，更新镜像不会自动迁移数据库。
+- 服务端统一到 Go 和 PostgreSQL。原 Python 镜像停在 v0.9.2。请先备份，再迁移到独立数据库及媒体目录。
+- 新增 Google Drive 播客存储、可写书库有声书上传和服务器缓存总额。原件由 Go 中转，客户端沿用原播放与阅读地址。
 - 新增 `import-sqlite`，可预检并将 SQLite schema 86–88 的数据导入独立 PostgreSQL 和媒体目录。迁移包含书籍正文、逐章进度、笔记、转写任务与逐字稿，切换后需重新登录。Go 支持 Worker 协议 V1。
-- 数据源插件由[独立仓库](https://github.com/qingmuhy744/wildstring-plugin)分发。Go 版支持网易云、酷狗的 WASM v3 包，迁移后旧 v2 插件保持禁用，QQ 音乐暂无 v3 包。
+- 数据源插件由[独立仓库](https://github.com/qingmuhy744/wildstring-plugin)分发。支持网易云、酷狗和 QQ 音乐的 WASM v3 包，迁移后旧 v2 插件保持禁用，QQ 音乐暂无 v3 包。
+- Web 与 Android 统一封面播放器和浅深配色。Android 增加外接键盘支持，PWA 允许手动更新，避免打断播放。
 - 修复 Web 恢复上次曲目时首次点击播放或按系统播放键无响应的问题。等待权限检查时仍可暂停或切歌。
 - 安装、升级和回退步骤见 [0.10.0 发布说明](docs/releases/v0.10.0.md)。
 

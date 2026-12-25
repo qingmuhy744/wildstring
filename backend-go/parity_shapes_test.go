@@ -238,7 +238,10 @@ func TestParityShapesPostgres(t *testing.T) {
 	histDetail := decode(t, "history_detail", call("GET", "/api/v1/manage/tracks/trk1/history/"+entryID, "", cookie, "", 200))
 	assertHasKeys(t, "history_detail", histDetail, "before_snapshot", "after_snapshot", "object_kind", "source", "source_ref", "before_version", "after_version", "summary", "user_id", "username", "created_at")
 
-	histRestore := decode(t, "history_restore", call("POST", "/api/v1/manage/tracks/trk1/history/"+entryID+"/restore", "", cookie, "", 200))
+	restoreURL := "/api/v1/manage/tracks/trk1/history/" + entryID + "/restore"
+	call("POST", restoreURL, `{"target":"before","version":1}`, cookie, "", 409)
+	restorePayload, _ := json.Marshal(object{"target": "before", "version": metaPut["version"]})
+	histRestore := decode(t, "history_restore", call("POST", restoreURL, string(restorePayload), cookie, "", 200))
 	assertHasKeys(t, "history_restore", histRestore, "object_kind", "track_id", "restored", "record")
 	assertHasKeys(t, "history_restore.record", histRestore["record"].(map[string]any), "track_id", "version", "observed", "overrides", "effective", "origins", "path", "source_filename", "source_stem", "source_path", "album_id")
 

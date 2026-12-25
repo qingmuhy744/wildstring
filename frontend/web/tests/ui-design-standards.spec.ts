@@ -4,8 +4,8 @@ import { captureExperience, expectContrast, login, podcastCatalog } from './help
 test('登录卡片直接进入表单并保留品牌区', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
-  await expect(page.locator('.login-card h2 + form')).toBeVisible();
-  await expect(page.locator('.grooves')).toHaveCount(1);
+  await expect(page.locator('.login-card h1 + form')).toBeVisible();
+  await expect(page.locator('.login-topbar .brand')).toBeVisible();
   await captureExperience(page, 'login', [1360, 900, 390]);
 });
 
@@ -219,7 +219,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
   }
 });
 
-test('播客状态与收音机显示可辨认的操作和时间', async ({ page, isMobile }, info) => {
+test('播客列表与全屏播放显示可辨认的操作和时间', async ({ page, isMobile }, info) => {
   test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Use make test-podcast-web.');
   if (isMobile) await page.setViewportSize({ width: 390, height: 900 });
   await login(page);
@@ -278,22 +278,26 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
     });
   }
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await expect(page.locator('.retro-radio')).toHaveAttribute('data-live', 'true');
-  await page.getByRole('button', { name: '收音机暂停', exact: true }).click();
+  await expect(page.locator('.episode-artwork')).toBeVisible();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
+  await page.mouse.move(1, 1);
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
-    await expectReadableText(page.getByText('已暂停', { exact: true }), 12);
-    await expectReadableText(page.locator('.retro-time small'), 11);
-    await expectReadableText(page.locator('.retro-tuner-label').getByText('MHz'), 11);
-    const radioPlay = page.locator('.fullscreen-controls .play-button');
-    await expect(radioPlay).toHaveCSS('background-color', await tokenColor(radioPlay, '--accent'));
-    await expectReadableText(page.locator('.retro-volume .retro-caption').last(), 11);
+    await expectReadableText(page.locator('.fullscreen-controls .timeline time').first(), 11);
+    const playButton = page.locator('.fullscreen-controls .play-button');
+    await expect(playButton).toHaveCSS(
+      'background-color',
+      await tokenColor(playButton, '--accent'),
+    );
     await expectReadableText(page.getByText('跳过已听完', { exact: true }), 12);
-    await expectReadableText(page.locator('.newspaper-edition time'), 12);
-    await expectReadableText(page.locator('.newspaper-byline span').first(), 12);
+    await expectReadableText(page.locator('.episode-notes-edition time'), 12);
+    await expectReadableText(page.locator('.episode-notes-byline span').first(), 12);
     // Measure the text itself. The show button has a taller hit area than its label.
     const [showY, durationY] = await page
-      .locator('.newspaper-byline > :is(button, span)')
+      .locator('.episode-notes-byline > :is(button, span)')
       .evaluateAll((items) =>
         items.map((item) => {
           const range = document.createRange();
@@ -302,14 +306,14 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
         }),
       );
     expect(Math.abs(showY - durationY)).toBeLessThanOrEqual(1);
-    await expectReadableText(page.locator('.newspaper-modes button').first(), 12);
-    await page.locator('.retro-radio').scrollIntoViewIfNeeded();
+    await expectReadableText(page.locator('.episode-notes-modes button').first(), 12);
+    await page.locator('.episode-artwork').scrollIntoViewIfNeeded();
     await page.screenshot({
       path: info.outputPath(`podcast-radio-${theme}.png`),
       animations: 'disabled',
     });
     if (isMobile) {
-      await page.locator('.newspaper-reader').scrollIntoViewIfNeeded();
+      await page.locator('.episode-notes-reader').scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath(`podcast-journal-${theme}.png`),
         animations: 'disabled',

@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import android.content.ClipboardManager
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -149,7 +150,7 @@ class BookReaderSelectionTest {
                 compose.onNodeWithTag("book-card-resume-paired-secondary").assertTextEquals(uiString(R.string.books_continue_reading_action))
                     .assertHeightIsAtLeast(48.dp)
                 auditShot("bookshelf")
-                compose.onNodeWithTag("books-grid").performScrollToIndex(2)
+                compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("series-card-resume-河畔故事"))
                 compose.onNodeWithTag("books-upload-button").assertIsDisplayed()
                 compose.onNodeWithTag("series-card-resume-河畔故事").assertIsDisplayed()
                     .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -184,7 +185,7 @@ class BookReaderSelectionTest {
                 assertEquals(expectedChipFontSize, chipFontSize(R.string.books_all_series), 0.1f)
                 assertEquals(expectedChipFontSize, chipFontSize(R.string.books_group_series_toggle), 0.1f)
                 auditShot("bookshelf-filters")
-                compose.onNodeWithTag("books-grid").performScrollToIndex(1)
+                compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("book-card-river"))
                 book.performClick()
                 val failure = compose.onNodeWithText(uiString(R.string.books_contents_failed))
                 compose.waitUntil(10_000) { failure.isDisplayed() }
@@ -218,6 +219,11 @@ class BookReaderSelectionTest {
                 val center = compose.onNodeWithTag("book-reader-chapter-indicator")
                 assertEquals(footer.fetchSemanticsNode().boundsInRoot.center.x, center.fetchSemanticsNode().boundsInRoot.center.x, 1f)
                 center.assertTextEquals("2 / 3")
+                val instrument = InstrumentationRegistry.getInstrumentation()
+                instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_UP)
+                compose.waitUntil(5_000) { compose.onNodeWithText("Before the river").isDisplayed() }
+                instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                compose.waitUntil(5_000) { body.isDisplayed() }
                 auditShot("reader")
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_notes)).performClick()
@@ -275,6 +281,10 @@ class BookReaderSelectionTest {
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 val pager = compose.onNodeWithTag("book-reader-pager")
                 pager.assertIsDisplayed()
+                instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_DOWN)
+                compose.waitUntil(5_000) { compose.onNodeWithText("After the river").isDisplayed() }
+                instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+                compose.waitUntil(5_000) { body.isDisplayed() }
                 checkInset()
                 selectWord()
                 dragEndHandle(across = true)
@@ -292,6 +302,8 @@ class BookReaderSelectionTest {
                 toolbar.assertDoesNotExist()
                 auditShot("reader-cross-highlight")
                 selectWord()
+                instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_DOWN)
+                body.assertIsDisplayed()
                 pager.performTouchInput { swipeLeft() }
                 toolbar.assertIsDisplayed()
                 pager.performTouchInput { click(Offset(centerX, bottom - 16f)) }

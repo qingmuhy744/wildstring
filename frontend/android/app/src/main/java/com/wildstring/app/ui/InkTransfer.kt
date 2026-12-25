@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -112,7 +113,7 @@ internal fun TextDragHandle(text: String, label: String, failure: String) {
         val preview = TextView(view.context)
         preview.text = text
         preview.maxLines = 2
-        preview.setTextColor(0xFF292824.toInt())
+        preview.setTextColor(lightColors.onBackground.toArgb())
         view.drag(ClipData.newPlainText(label, text), preview)
     }
 }
@@ -120,7 +121,7 @@ internal fun TextDragHandle(text: String, label: String, failure: String) {
 private fun View.drag(clip: ClipData, preview: View, flags: Int = 0): Boolean {
     val edge = View.MeasureSpec.makeMeasureSpec((144 * resources.displayMetrics.density).roundToInt(),
         View.MeasureSpec.AT_MOST)
-    preview.setBackgroundColor(0xFFF6F3ED.toInt())
+    preview.setBackgroundColor(lightColors.background.toArgb())
     preview.measure(edge, edge)
     preview.layout(0, 0, preview.measuredWidth, preview.measuredHeight)
     return startDragAndDrop(clip, View.DragShadowBuilder(preview), null, View.DRAG_FLAG_GLOBAL or flags)

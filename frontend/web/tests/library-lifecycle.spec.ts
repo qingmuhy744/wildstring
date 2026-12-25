@@ -4,6 +4,18 @@ import { dirname, join } from 'node:path';
 import { login, manageTab, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
+// The next suite uses the default library. Clean up the temporary music libraries by ID.
+const createdMusicLibraries: string[] = [];
+test.afterEach(async ({ page }) => {
+  for (const id of createdMusicLibraries.splice(0)) {
+    await expect
+      .poll(async () =>
+        (await page.request.delete(`/api/v1/libraries/${id}`, { headers })).status(),
+      )
+      .toBe(204);
+  }
+});
+
 const bookList = '**/api/v1/book-libraries';
 const musicList = '**/api/v1/libraries?include_disabled=true';
 const folders = /\/api\/v1\/libraries\/folders(?:\?|$)/;
@@ -410,6 +422,7 @@ test('音乐库详情保持浏览范围，目录只在初始 404 回退，显式
   );
   await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
   const saved = await (await created).json();
+  createdMusicLibraries.push(saved.id);
   const title = panel.getByRole('heading', { name, exact: true });
   await expect(title).toBeFocused();
   await expect(panel.getByRole('status').filter({ hasText: '音乐库已创建。' })).toHaveText(
@@ -500,6 +513,7 @@ for (const kind of ['book', 'music'] as const) {
     expect(other.status()).toBe(201);
     const { id, version } = await created.json();
     const { id: otherId } = await other.json();
+    if (!books) createdMusicLibraries.push(id, otherId);
     if (books) {
       const scanResp = await page.request.post(`${endpoint}/${id}/scan`, { headers });
       expect(scanResp.status()).toBe(200);
@@ -726,10 +740,15 @@ test('较早发起的音乐库读取无法覆盖新建结果', async ({ page }, 
   try {
     await page.evaluate(() => window.dispatchEvent(new Event('wildstring:drive-account-changed')));
     await readStarted;
+    const created = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/libraries') && response.request().method() === 'POST',
+    );
     const fresh = page.waitForResponse((response) =>
       response.url().endsWith('libraries?include_disabled=true'),
     );
     await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
+    createdMusicLibraries.push((await (await created).json()).id);
     await (await fresh).finished();
     await expect(panel.getByRole('heading', { name, exact: true })).toBeFocused();
     await expect(panel.getByText('音乐库已创建。', { exact: true })).toBeVisible();

@@ -11,7 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -87,14 +87,14 @@ class PdfSyncIndicatorTest {
         var problem by mutableStateOf<Int?>(null)
         var visual by mutableStateOf(PdfSyncVisual.Idle)
         var clicks = 0
-        val darkBg = AndroidColor.rgb(0x21, 0x1E, 0x1B)
+        val darkBg = darkColors.surface.toArgb()
 
         compose.mainClock.autoAdvance = false
         try {
             compose.setContent {
                 CompositionLocalProvider(LocalDarkAppearance provides true) {
-                    MaterialTheme(colorScheme = classicDarkColors) {
-                        Surface(color = Color(0xFF211E1B)) {
+                    MaterialTheme(colorScheme = darkColors) {
+                        Surface(color = darkColors.surface) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
                                 Text("5 / 1201", Modifier.testTag("pdf-sync-sibling"))
                                 PdfSyncIndicator(
@@ -175,14 +175,14 @@ class PdfSyncIndicatorTest {
     @Test fun reducedMotionSnapsInOneFrameAndDoesNotSpin() {
         var pending by mutableStateOf(false)
         var visual by mutableStateOf(PdfSyncVisual.Idle)
-        val darkBg = AndroidColor.rgb(0x21, 0x1E, 0x1B)
+        val darkBg = darkColors.surface.toArgb()
 
         compose.mainClock.autoAdvance = false
         try {
             compose.setContent {
                 CompositionLocalProvider(LocalDarkAppearance provides true) {
-                    MaterialTheme(colorScheme = classicDarkColors) {
-                        Surface(color = Color(0xFF211E1B)) {
+                    MaterialTheme(colorScheme = darkColors) {
+                        Surface(color = darkColors.surface) {
                             PdfSyncIndicator(
                                 hasPending = pending,
                                 problemLabel = null,
@@ -230,9 +230,9 @@ class PdfSyncIndicatorTest {
         compose.mainClock.autoAdvance = false
         try {
             compose.setContent {
-                Column(Modifier.testTag("pdf-sync-preview").background(Color(0xFF181614))) {
+                Column(Modifier.testTag("pdf-sync-preview").background(darkColors.background)) {
                     listOf(true, false).forEach { dark ->
-                        val scheme = if (dark) classicDarkColors else classicLightColors
+                        val scheme = if (dark) darkColors else lightColors
                         val barColor = scheme.surface
                         CompositionLocalProvider(LocalDarkAppearance provides dark) {
                             MaterialTheme(colorScheme = scheme) {

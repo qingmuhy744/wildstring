@@ -180,7 +180,13 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
  SELECT * FROM visible WHERE metadata->>'status'='available' AND metadata->>'album_id'=$4),
  numbered AS (SELECT *,row_number() OVER(ORDER BY coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id) position FROM matched)
  SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(jsonb_build_object('id',id,'library_id',library_id,'title',metadata->>'title','artists',metadata->'artists','album_id',metadata->>'album_id','album',metadata->>'album','duration_ms',metadata->'duration_ms') ORDER BY position),'[]'::jsonb),
- (SELECT jsonb_build_object('id',$4::text,'title',min(metadata->>'album'),'track_count',count(*)) FROM matched) FROM numbered WHERE position>$5 AND position<=$5::bigint+$6::bigint`, append(values, args.AlbumID, args.Offset, limit)...).Scan(&total, &items, &album)
+ (SELECT jsonb_build_object('id',$4::text,'title',min(metadata->>'album'),'track_count',count(*),
+ 'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
+ 'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END,
+ 'genres',ARRAY(SELECT DISTINCT btrim(value) FROM matched, jsonb_array_elements_text(metadata->'genres') WHERE btrim(value)<>'' ORDER BY 1),
+ 'tags',ARRAY(SELECT DISTINCT btrim(value) FROM matched, jsonb_array_elements_text(metadata->'tags') WHERE btrim(value)<>'' ORDER BY 1),
+ 'description',coalesce(min(am.description),''),'metadata_version',coalesce(min(am.version),0))
+ FROM matched LEFT JOIN music_album_metadata am ON am.library_id=matched.library_id AND am.album_id=$4) FROM numbered WHERE position>$5 AND position<=$5::bigint+$6::bigint`, append(values, args.AlbumID, args.Offset, limit)...).Scan(&total, &items, &album)
 		if err != nil {
 			return nil, err
 		}

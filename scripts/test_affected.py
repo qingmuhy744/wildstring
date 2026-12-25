@@ -9,7 +9,7 @@ Why this exists:
 
 Usage:
   python scripts/test_affected.py --scan-only   # Fast (<1s) report of stale assertions & affected specs
-  python scripts/test_affected.py --run         # Run the affected backend pytest & Web Playwright specs
+  python scripts/test_affected.py --run         # Run the affected Go, tool pytest & Web Playwright specs
   make test-affected                            # Wrapper for --run
 """
 
@@ -26,7 +26,7 @@ from web_suites import SUITES
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_TESTS_DIR = ROOT / "frontend/web/tests"
-BACKEND_TESTS_DIR = ROOT / "backend/tests"
+BACKEND_TESTS_DIR = ROOT / "scripts/tests"
 
 SPECIAL_WEB_ENVS = {spec: env for env, specs in SUITES.values() for spec in specs}
 
@@ -324,13 +324,12 @@ def resolve_affected_tests(
 
     release_tests = {
         "scripts/build_identity.py": ["test_build_identity.py", "test_release_packaging.py"],
-        "backend/src/wildstring/__init__.py": ["test_build_identity.py", "test_auth.py"],
-        "backend/src/wildstring/build_info.py": ["test_build_identity.py", "test_auth.py"],
+        "backend-go/main.go": ["test_build_identity.py"],
         "scripts/package_release.py": ["test_release_packaging.py", "test_release_verify_scope.py"],
         "scripts/package_android.py": ["test_release_packaging.py"],
         "scripts/release_verify_scope.py": ["test_release_verify_scope.py"],
         "scripts/docker_delta.py": ["test_docker_delta.py"],
-        "deploy/Dockerfile": ["test_docker_delta.py"],
+        "deploy/Dockerfile.go": ["test_docker_delta.py"],
         ".github/workflows/release.yml": [
             "test_docker_delta.py",
             "test_release_packaging.py",
@@ -338,11 +337,11 @@ def resolve_affected_tests(
         ],
     }
     for path in files:
-        backend_tests.update(f"backend/tests/{name}" for name in release_tests.get(path, []))
+        backend_tests.update(f"scripts/tests/{name}" for name in release_tests.get(path, []))
         if path in {
             "frontend/web/vite.config.ts",
             "scripts/build_identity.py",
-            "backend/src/wildstring/build_info.py",
+            "backend-go/main.go",
         }:
             web_specs.add("about-version.spec.ts")
         if path == "frontend/web/tests/helpers.ts":
@@ -365,19 +364,13 @@ def resolve_affected_tests(
             for spec in WEB_TESTS_DIR.glob("*.spec.ts"):
                 if stem in spec.stem or stem.replace("-", "_") in spec.stem:
                     web_specs.add(spec.name)
-        elif path.startswith("backend/tests/") and path.endswith(".py"):
+        elif path.startswith("scripts/tests/") and path.endswith(".py"):
             if (ROOT / path).exists() and Path(path).name.startswith("test_"):
                 backend_tests.add(path)
-        elif path.startswith("backend/src/wildstring/") and path.endswith(".py"):
-            stem = Path(path).stem
-            candidate = f"test_{stem}.py"
+        elif path.startswith("scripts/") and path.endswith(".py"):
+            candidate = f"test_{Path(path).stem}.py"
             if candidate in all_backend_tests:
-                backend_tests.add(f"backend/tests/{candidate}")
-            # Search backend tests that import this module
-            for test_file in sorted(BACKEND_TESTS_DIR.glob("test_*.py")):
-                content = test_file.read_text(encoding="utf-8")
-                if f"wildstring.{stem}" in content or f"import {stem}" in content:
-                    backend_tests.add(f"backend/tests/{test_file.name}")
+                backend_tests.add(f"scripts/tests/{candidate}")
 
     # Filter to existing specs
     valid_web_specs = sorted(s for s in web_specs if (WEB_TESTS_DIR / s).exists())
@@ -411,7 +404,7 @@ def main() -> int:
     parser.add_argument(
         "--run",
         action="store_true",
-        help="Run the affected backend pytest and Web Playwright test suites",
+        help="Run the affected Go, tool pytest and Web Playwright test suites",
     )
     parser.add_argument(
         "--desktop-only",
@@ -440,7 +433,7 @@ def main() -> int:
     else:
         print("\n[OK] No Playwright specs reference removed UI strings from this diff.")
 
-    print(f"\nAffected Backend pytest files ({len(backend_tests)}):")
+    print(f"\nAffected tool pytest files ({len(backend_tests)}):")
     for item in backend_tests:
         print(f"  - {item}")
 
@@ -453,6 +446,10 @@ def main() -> int:
     if args.scan_only or not args.run:
         return 1 if (args.fail_on_stale and stale_hits) else 0
 
+    if any(path.startswith("backend-go/") for path in files):
+        rc = run_cmd(["make", "go-test"])
+        if rc:
+            return rc
     if backend_tests:
         rc = run_cmd(
             [
@@ -460,10 +457,10 @@ def main() -> int:
                 "run",
                 "--frozen",
                 "--project",
-                "backend",
+                "scripts",
                 "pytest",
                 "-c",
-                "backend/pyproject.toml",
+                "scripts/pyproject.toml",
                 *backend_tests,
             ]
         )

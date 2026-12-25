@@ -22,8 +22,8 @@ import com.wildstring.app.data.LyricWord
 import com.wildstring.app.data.Lyrics
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.ui.LyricViewport
-import com.wildstring.app.ui.classicDarkColors
-import com.wildstring.app.ui.classicLightColors
+import com.wildstring.app.ui.darkColors
+import com.wildstring.app.ui.lightColors
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -72,7 +72,7 @@ class BilingualLyricTest {
         }
         position.longValue = 13_750
         compose.setContent {
-            MaterialTheme(colorScheme = if (theme == "dark") classicDarkColors else classicLightColors) {
+            MaterialTheme(colorScheme = if (theme == "dark") darkColors else lightColors) {
                 Surface(Modifier.fillMaxSize()) {
                     BoxWithConstraints(Modifier.safeDrawingPadding().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
                         val height = if (maxWidth >= 800.dp) maxHeight - 88.dp else maxHeight * .60f

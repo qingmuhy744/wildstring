@@ -6,7 +6,7 @@
   margin: 20px 0 0;
   padding: 12px 18px;
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--workspace-panel);
 }
 .music-discovery .ai-discover > .eyebrow {
@@ -749,10 +749,7 @@
   align-items: center;
   gap: 14px 20px;
   margin-top: 20px;
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--workspace-panel);
+  padding-block: 12px;
 }
 .daily-hero-copy h2 {
   margin: 0;
@@ -795,7 +792,7 @@
   gap: 8px;
   min-height: 42px;
   padding-inline: 20px;
-  border-radius: 999px;
+  border-radius: 10px;
 }
 .daily-hero-actions .primary .ui-icon {
   width: 14px;

@@ -57,7 +57,7 @@ async function resetPodcastQueue(page: Page) {
   });
 }
 
-async function openRadio(page: Page) {
+async function openEpisodePlayer(page: Page) {
   await page.addInitScript(() => {
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -106,7 +106,10 @@ async function openRadio(page: Page) {
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-6/stream');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   await expect(page.locator('.programme-track')).toHaveCount(3);
-  await page.getByRole('button', { name: '收音机暂停', exact: true }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
 }
 
 async function audioDuration(page: Page) {
@@ -156,14 +159,14 @@ test('文章保留单集标题与操作，无简介显示空态', async ({ page 
     }
     await route.fulfill({ response, json: detail });
   });
-  await openRadio(page);
-  await expect(page.locator('.newspaper-body')).toHaveText('这一集没有简介。');
-  await expect(page.locator('.newspaper-reader h1')).toContainText('给午后的一封声音来信');
+  await openEpisodePlayer(page);
+  await expect(page.locator('.episode-notes-body')).toHaveText('这一集没有简介。');
+  await expect(page.locator('.episode-notes-reader h1')).toContainText('给午后的一封声音来信');
   await page.setViewportSize({ width: 900, height: 720 });
   const first = page.locator('.programme-track').first();
   await first.scrollIntoViewIfNeeded();
   await expect(first).toBeInViewport({ ratio: 1 });
-  await page.locator('.radio-programme').evaluate((el) => (el.scrollTop = 0));
+  await page.locator('.episode-upcoming').evaluate((el) => (el.scrollTop = 0));
   if (process.env.WILDSTRING_EXPERIENCE_SHOTS)
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
   await captureExperience(page, 'radio-no-description');
@@ -217,11 +220,11 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     await item.hover();
     await expect(item).toHaveCSS(
       'color',
-      theme === 'light' ? 'rgb(42, 43, 37)' : 'rgb(232, 227, 217)',
+      theme === 'light' ? 'rgb(32, 32, 32)' : 'rgb(243, 243, 243)',
     );
     await expect(item).toHaveCSS(
       'background-color',
-      theme === 'light' ? 'rgb(228, 231, 219)' : 'rgb(52, 48, 42)',
+      theme === 'light' ? 'rgb(237, 237, 235)' : 'rgb(49, 49, 49)',
     );
     const contrast = await item.evaluate((element) => {
       const style = getComputedStyle(element);
@@ -324,7 +327,7 @@ test('单集首次显示服务器已有，切换全部后跨页面和刷新保�
 });
 
 test('单集右键和更多菜单可以立即播放、插入下一集、追加待播', async ({ page }, info) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   const row = (number: number) =>
     page.locator('.podcast-episode-row').filter({ hasText: `第 ${number} 集` });
@@ -450,7 +453,7 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
     if (response.status() >= 400 && response.url().includes('/api/'))
       failures.push(`${response.status()} ${response.url()} ${response.request().postData()}`);
   });
-  await openRadio(page);
+  await openEpisodePlayer(page);
   await expect(page.locator('.programme-track').first()).toContainText('第 5 集');
   await expect(page.locator('.programme-track').nth(1)).toContainText('第 3 集');
   await page.getByLabel('播客续播顺序').selectOption('asc');
@@ -493,7 +496,10 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
     releaseSave();
     expect((await savedDescending).ok()).toBeTruthy();
   }
-  await page.getByRole('button', { name: '收音机暂停' }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(failures).toEqual([]);
 });
@@ -519,16 +525,19 @@ test('节目分页失败可重试，跨页续播跳过已听完，切集只按�
     (route) => route.fulfill({ status: 503 }),
     { times: 1 },
   );
-  await openRadio(page);
-  const article = page.locator('.newspaper-body');
+  await openEpisodePlayer(page);
+  const article = page.locator('.episode-notes-body');
   await article.getByRole('button', { name: '重试' }).click();
   await expect(article.getByText('本期话题')).toHaveCount(12);
   await expect(page.locator('.programme-track').nth(1)).toContainText('第 3 集');
   await page.getByRole('button', { name: '下一集', exact: true }).click();
-  await expect(page.locator('.newspaper-episode-title')).toContainText('第 5 集');
+  await expect(page.locator('.episode-notes-episode-title')).toContainText('第 5 集');
   await expect(article.getByText('本期话题')).toHaveCount(12);
   await expect(page.locator('.programme-track').first()).toContainText('第 3 集');
-  await page.getByRole('button', { name: '收音机暂停' }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   await expect(page.locator('.podcast-episode-row')).toHaveCount(2);
   await page.locator('.podcast-episodes-list').getByRole('button', { name: '重试' }).click();
@@ -539,7 +548,7 @@ test('节目分页失败可重试，跨页续播跳过已听完，切集只按�
 });
 
 test('播客续播偏好保存失败可以重试，重试只提交偏好', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   const preferencePath = '/api/v1/podcasts/queue/preferences';
   let queueWrites = 0;
   page.on('request', (request) => {
@@ -575,7 +584,7 @@ test('播客续播偏好保存失败可以重试，重试只提交偏好', async
 });
 
 test('播放中的单集收藏在全屏、迷你条、详情和筛选间同步，刷新后仍可取消', async ({ page }, info) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   const full = page.locator('.fullscreen-player');
   const mini = page.locator('.player');
   const heart = full.locator('footer').getByRole('button', { name: /收藏该单集 第 6 集/ });
@@ -637,7 +646,7 @@ test('播客长标题不挤压收藏入口，切换简介与逐字稿时爱心�
     detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').title = title;
     await route.fulfill({ response, json: detail });
   });
-  await openRadio(page);
+  await openEpisodePlayer(page);
   const full = page.locator('.fullscreen-player');
   const article = full.getByRole('article');
   const heading = article.getByRole('heading', { name: title });
@@ -670,7 +679,7 @@ test('播客长标题不挤压收藏入口，切换简介与逐字稿时爱心�
 });
 
 test('播放页收藏失败可重试，切集后不把上一集的结果显示在新单集上', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   const full = page.locator('.fullscreen-player');
   const heart = full.getByRole('button', { name: /收藏该单集 第 6 集/ });
   const url = '**/api/v1/podcasts/episodes/radio-6/favorite';
@@ -708,7 +717,7 @@ test('播放页收藏失败可重试，切集后不把上一集的结果显示�
 });
 
 test('全屏播客进度在鼠标移开和失焦后仍显示，键盘可以定位', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   const bar = page
     .locator('.fullscreen-player .timeline')
     .getByRole('slider', { name: '播放进度' });
@@ -727,24 +736,24 @@ test('全屏播客进度在鼠标移开和失焦后仍显示，键盘可以定�
   await expect.poll(fill).toBe(active);
 });
 
-test('切换接下来播放面板后左侧收音机仍保留', async ({ page }) => {
-  await openRadio(page);
-  const radio = page.locator('.retro-radio');
-  await expect(radio).toBeVisible();
+test('切换接下来播放面板后保留封面', async ({ page }) => {
+  await openEpisodePlayer(page);
+  const cover = page.locator('.episode-artwork');
+  await expect(cover).toBeVisible();
   await page.getByRole('button', { name: '显示接下来播放', exact: true }).click();
-  await expect(radio).toBeVisible();
+  await expect(cover).toBeVisible();
   await page.getByRole('button', { name: '显示接下来播放', exact: true }).click();
-  await expect(radio).toBeVisible();
+  await expect(cover).toBeVisible();
 });
 
-test('收音机旋钮与桌面滑杆、静音和恢复同步', async ({ page }, info) => {
-  await openRadio(page);
-  const knob = page.getByRole('slider', { name: '收音机音量' });
+test('播客全屏音量与桌面滑杆、静音和恢复同步', async ({ page }, info) => {
+  await openEpisodePlayer(page);
   const full = page.locator('.fullscreen-controls');
-  await knob.fill('0.43');
+  const volume = full.getByRole('slider', { name: '音量', exact: true });
+  await volume.fill('0.43');
   await expect(full.getByRole('slider', { name: '音量', exact: true })).toHaveValue('0.43');
   await full.getByRole('button', { name: '静音', exact: true }).click();
-  await expect(knob).toHaveValue('0');
+  await expect(volume).toHaveValue('0');
   await page.mouse.move(0, 0);
   for (const width of [1360, 935]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
@@ -760,29 +769,25 @@ test('收音机旋钮与桌面滑杆、静音和恢复同步', async ({ page }, 
   }
 });
 
-test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与屏幕边界', async ({ page }, info) => {
-  await page.addInitScript(() => {
-    AnalyserNode.prototype.getFloatTimeDomainData = function (buffer) {
-      const sample = Number(document.documentElement.dataset.meterSample || 0.2);
-      const pulse = document.documentElement.dataset.meterPulse === 'true';
-      buffer.fill(pulse ? 0.05 : sample);
-      if (pulse) buffer[0] = sample;
-    };
-  });
+test('昼夜主题、进度和音量、时间码跳转、断点进度与屏幕边界', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await openRadio(page);
-  const tuner = page.getByRole('slider', { name: '收音机调谐进度', exact: true });
+  await openEpisodePlayer(page);
+  const tuner = page
+    .locator('.fullscreen-controls')
+    .getByRole('slider', { name: '播放进度', exact: true });
   await tuner.fill('6');
   await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(6);
-  const volume = page.getByRole('slider', { name: '收音机音量', exact: true });
+  const volume = page
+    .locator('.fullscreen-controls')
+    .getByRole('slider', { name: '音量', exact: true });
   await volume.fill('0.35');
   await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.35);
   const playbackRate = page.locator('select[aria-label="播放倍速"]:visible').last();
   await playbackRate.selectOption('1.5');
   await expect.poll(async () => (await audio(page)).playbackRate).toBeCloseTo(1.5);
-  await page.locator('.newspaper-body .podcast-timecode').first().click();
+  await page.locator('.episode-notes-body .podcast-timecode').first().click();
   await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(5);
   await expect
     .poll(
@@ -794,38 +799,6 @@ test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与�
       { timeout: 12000 },
     )
     .toBe(5);
-  const meter = page.locator('.retro-vu-window');
-  const checkScale = async (showMinusTen: boolean) => {
-    const { track, ticks, labels } = await meter.evaluate((element) => {
-      const track = element.querySelector('.retro-vu-track')!.getBoundingClientRect();
-      const marks = [...element.querySelectorAll('.retro-vu-tick')];
-      return {
-        track: { x: track.x, width: track.width },
-        ticks: marks.map((mark) => {
-          const box = mark.getBoundingClientRect();
-          return { x: box.x + box.width / 2, height: box.height };
-        }),
-        labels: marks.flatMap((mark) => {
-          const label = mark.querySelector('span');
-          if (!label || getComputedStyle(label).display === 'none') return [];
-          const box = label.getBoundingClientRect();
-          return [{ text: label.textContent, x: box.x, right: box.right, y: box.y }];
-        }),
-      };
-    });
-    expect(ticks).toHaveLength(5);
-    for (const [index, position] of [1 / 3, 2 / 3, 5 / 6, 0.95, 1].entries()) {
-      expect(Math.abs(ticks[index].x - track.x - position * track.width)).toBeLessThan(0.5);
-      expect(ticks[index].height).toBe(3);
-    }
-    expect(labels.map((label) => label.text)).toEqual(
-      showMinusTen ? ['−40', '−20', '−10', '0'] : ['−40', '−20', '0'],
-    );
-    for (const [index, label] of labels.entries()) {
-      expect(Math.abs(label.y - labels[0].y)).toBeLessThan(0.5);
-      if (index) expect(label.x - labels[index - 1].right).toBeGreaterThanOrEqual(3);
-    }
-  };
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
       localStorage.setItem('wildstring-theme', value);
@@ -834,22 +807,10 @@ test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与�
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expect(page.locator('.fullscreen-player')).toHaveCSS(
       'background-color',
-      theme === 'light' ? 'rgb(230, 225, 214)' : 'rgb(38, 34, 31)',
+      theme === 'light' ? 'rgb(250, 250, 250)' : 'rgb(18, 18, 18)',
     );
-    const radio = await page.locator('.retro-radio').boundingBox();
-    const paper = await page.locator('.radio-newspaper').boundingBox();
-    if (info.project.name === 'desktop') expect(Math.abs(radio!.y - paper!.y)).toBeLessThan(1);
-    const leftScrew = (await page.locator('.screw-left').boundingBox())!;
-    const rightScrew = (await page.locator('.screw-right').boundingBox())!;
-    expect(Math.abs(leftScrew.y - rightScrew.y)).toBeLessThan(0.5);
-    expect(
-      Math.abs(
-        leftScrew.x - radio!.x - (radio!.x + radio!.width - rightScrew.x - rightScrew.width),
-      ),
-    ).toBeLessThan(0.5);
-    const footnote = page.locator('.retro-footnote');
-    const model = (await footnote.getByText('WS-56 · PORTABLE').boundingBox())!;
-    expect(model.x - leftScrew.x - leftScrew.width).toBeGreaterThanOrEqual(8);
+    const cover = (await page.locator('.episode-artwork').boundingBox())!;
+    expect(Math.abs(cover.width - cover.height)).toBeLessThan(1);
     const programme = page.getByRole('complementary', { name: '接下来播放', exact: true });
     const order = programme.getByLabel('播客续播顺序');
     await order.focus();
@@ -862,136 +823,13 @@ test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与�
     expect(list.height).toBeGreaterThan(60);
     expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBeTruthy();
     await page.locator('.podcast-stage').evaluate((el) => el.scrollTo(0, 0));
-    await checkScale(info.project.name === 'desktop');
     await page.screenshot({ path: `../../artifacts/radio-${theme}-${info.project.name}.png` });
   }
-  if (info.project.name === 'desktop') {
-    for (const width of [320, 800]) {
-      await page.setViewportSize({ width, height: 900 });
-      await checkScale(false);
-    }
-    await page.setViewportSize({ width: 1360, height: 900 });
-  }
-  await meter.evaluate((element) => {
-    new MutationObserver(() => {
-      const level = Number(element.style.getPropertyValue('--level-current'));
-      const peak = Number(element.style.getPropertyValue('--level-peak'));
-      if (peak < level) document.documentElement.dataset.meterViolation = 'true';
-    }).observe(element, { attributes: true, attributeFilter: ['style'] });
-  });
-  await page.getByRole('button', { name: '收音机播放' }).click();
-  // A steady sample and a brief peak both move the bar and its held marker together.
-  await expect(meter).toHaveCSS('--level-current', '0.767');
-  await expect(meter).toHaveCSS('--level-peak', '0.767');
-  // The meter samples every frame, so compare the held value and the marker in one pass and
-  // accept it once both are stable; a reset or a repaint in between must not read as a bad offset.
-  await expect
-    .poll(
-      async () =>
-        meter.evaluate((element) => {
-          const track = element.querySelector('.retro-vu-track')!.getBoundingClientRect();
-          const marker = element.querySelector('.retro-vu-track b')!.getBoundingClientRect();
-          const peak = Number(element.style.getPropertyValue('--level-peak'));
-          return peak > 0.7 && Math.abs(marker.x - track.x - peak * track.width) < 1;
-        }),
-      { message: 'the held marker must sit at the peak value' },
-    )
-    .toBe(true);
-  const marker = meter.locator('.retro-vu-track b');
-  const track = meter.locator('.retro-vu-track');
-  const trackBox = (await track.boundingBox())!;
-  await meter.screenshot({
-    path: `../../artifacts/player-audit/radio-meter-${info.project.name}.png`,
-  });
-  await page.evaluate(() => {
-    document.documentElement.dataset.meterSample = '0.8';
-    document.documentElement.dataset.meterPulse = 'true';
-  });
-  await expect(meter).toHaveCSS('--level-current', '0.968');
-  await expect(meter).toHaveCSS('--level-peak', '0.968');
-  await page.waitForTimeout(200);
-  await expect(meter).toHaveCSS('--level-current', '0.968');
-  await expect(meter).toHaveCSS('--level-peak', '0.968');
-  await page.evaluate(() => {
-    document.documentElement.dataset.meterSample = '0.05';
-    document.documentElement.dataset.meterPulse = 'false';
-  });
-  await page.waitForTimeout(200);
-  await expect(meter).toHaveCSS('--level-peak', '0.968');
-  await expect
-    .poll(async () =>
-      Number(await meter.evaluate((el) => el.style.getPropertyValue('--level-current'))),
-    )
-    .toBeLessThan(0.968);
-  await expect
-    .poll(async () =>
-      Number(await meter.evaluate((el) => el.style.getPropertyValue('--level-peak'))),
-    )
-    .toBeLessThan(0.968);
-  await page.evaluate(() => {
-    document.documentElement.dataset.meterSample = '0.9';
-    document.documentElement.dataset.meterPulse = 'true';
-  });
-  await expect(meter).toHaveCSS('--level-current', '0.985');
-  await expect(meter).toHaveCSS('--level-peak', '0.985');
-  await page.getByRole('button', { name: '收音机暂停' }).click();
-  await expect(meter).toHaveCSS('--level-current', '0.000');
-  await expect(meter).toHaveCSS('--level-peak', '0.000');
-  await page.getByRole('button', { name: '收音机播放' }).click();
-  await expect(meter).toHaveAttribute('data-clipped', 'false');
-  await page.evaluate(() => {
-    document.documentElement.dataset.meterSample = '1';
-  });
-  await expect(meter).toHaveAttribute('data-clipped', 'true');
-  await expect(meter).toHaveCSS('--level-peak', '1.000');
-  const endX = await marker.evaluate((el) => el.getBoundingClientRect().x);
-  expect(Math.abs(endX - trackBox.x - trackBox.width)).toBeLessThan(1);
-  expect(await marker.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(
-    'rgb(255, 73, 59)',
-  );
-  await page.evaluate(() => {
-    document.documentElement.dataset.meterSample = '0.1';
-  });
-  await page.waitForTimeout(200);
-  await expect(meter).toHaveCSS('--level-peak', '1.000');
-  await expect
-    .poll(async () =>
-      Number(await meter.evaluate((el) => el.style.getPropertyValue('--level-peak'))),
-    )
-    .toBeLessThan(1);
-  await expect(meter).toHaveAttribute('data-clipped', 'false', { timeout: 3000 });
-  expect(await marker.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(
-    'rgb(255, 237, 187)',
-  );
-  await page.evaluate(() => {
-    document.documentElement.dataset.meterSample = '1';
-  });
-  await expect(meter).toHaveAttribute('data-clipped', 'true');
-  await page.locator('audio').evaluate((audio) => audio.dispatchEvent(new Event('waiting')));
-  await expect(meter).toHaveCSS('--level-current', '0.000');
-  await expect(meter).toHaveCSS('--level-peak', '0.000');
-  await expect(meter).toHaveAttribute('data-clipped', 'false');
-  await page.locator('audio').evaluate((audio) => audio.dispatchEvent(new Event('playing')));
-  await expect(meter).toHaveCSS('--level-current', '1.000');
-  await expect(meter).toHaveAttribute('data-clipped', 'true');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.locator('.retro-vu-window i').first()).toHaveCSS('animation-name', 'none');
-  await expect(page.locator('.retro-vu-window')).toHaveCSS('--level-current', '0.000');
-  await expect(page.locator('.retro-vu-window')).toHaveCSS('--level-peak', '0.000');
-  await expect(meter).toHaveAttribute('data-clipped', 'false');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect(meter).toHaveCSS('--level-current', '1.000');
-  await expect(meter).toHaveAttribute('data-clipped', 'true');
-  await page.locator('audio').evaluate((audio) => audio.dispatchEvent(new Event('error')));
-  await expect(meter).toHaveCSS('--level-current', '0.000');
-  await expect(meter).toHaveCSS('--level-peak', '0.000');
-  await expect(meter).toHaveAttribute('data-clipped', 'false');
-  await expect(page.locator('html')).not.toHaveAttribute('data-meter-violation', 'true');
   expect(errors).toEqual([]);
 });
 
 test('倍速即时生效、切集刷新保留，音乐正常速度且播客偏好不丢失', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   const fullscreen = page.getByRole('dialog', { name: '播客全屏播放', exact: true });
   const speed = fullscreen.getByLabel('播放倍速', { exact: true });
   for (const value of ['0.5', '0.75', '1', '1.25', '1.5', '1.75', '2']) {
@@ -1002,7 +840,7 @@ test('倍速即时生效、切集刷新保留，音乐正常速度且播客偏�
   await fullscreen.getByRole('button', { name: '下一集', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-5/stream');
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1.5);
-  await fullscreen.getByRole('button', { name: '收音机暂停', exact: true }).click();
+  await fullscreen.getByRole('button', { name: '暂停', exact: true }).click();
   await page.reload();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   await expect(speed).toHaveValue('1.5');
@@ -1019,8 +857,8 @@ test('倍速即时生效、切集刷新保留，音乐正常速度且播客偏�
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1.5);
 });
 
-test('跳转边界、按钮中心对齐和报纸自适应宽度', async ({ page }, info) => {
-  await openRadio(page);
+test('跳转边界、按钮中心对齐和单集内容自适应宽度', async ({ page }, info) => {
+  await openEpisodePlayer(page);
   const fullscreen = page.getByRole('dialog', { name: '播客全屏播放', exact: true });
   await fullscreen.getByRole('button', { name: '前进30秒', exact: true }).click();
   await expect
@@ -1049,10 +887,9 @@ test('跳转边界、按钮中心对齐和报纸自适应宽度', async ({ page 
       }),
     );
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
-    await expect(fullscreen.locator('.retro-antenna')).toHaveCount(0);
     await expect(fullscreen.getByRole('complementary', { name: '节目档案' })).toHaveCount(0);
-    const bodyBox = await fullscreen.locator('.newspaper-body').boundingBox();
-    const headerBox = await fullscreen.locator('.newspaper-article-header').boundingBox();
+    const bodyBox = await fullscreen.locator('.episode-notes-body').boundingBox();
+    const headerBox = await fullscreen.locator('.episode-notes-article-header').boundingBox();
     expect(Math.abs(headerBox!.width - bodyBox!.width)).toBeLessThan(1);
     expect(Math.abs(headerBox!.x - bodyBox!.x)).toBeLessThan(1);
     expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
@@ -1063,7 +900,7 @@ test('跳转边界、按钮中心对齐和报纸自适应宽度', async ({ page 
 });
 
 test('自然播完顺着当前节目接续，加入待播只写入列表', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   await page.locator('.episode-title-button').filter({ hasText: '第 3 集' }).click();
   const saved = page.waitForResponse(
@@ -1081,9 +918,15 @@ test('自然播完顺着当前节目接续，加入待播只写入列表', async
     .getByRole('slider', { name: '播放进度', exact: true })
     .last()
     .fill((duration - 0.2).toFixed(1));
-  await page.getByRole('button', { name: '收音机播放' }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '播放', exact: true })
+    .click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-5/stream');
-  await page.getByRole('button', { name: '收音机暂停' }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
   await expect
     .poll(async () => {
       const response = await page.request.get('/api/v1/podcasts/radio-test');
@@ -1098,7 +941,7 @@ test('自然播完顺着当前节目接续，加入待播只写入列表', async
 });
 
 test('账号级自动续播关闭且无单节目覆盖时生效，保存节目设置保留全局关闭', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   // Simulate Android turning off account-level auto_continue with no per-show override for radio-test.
   const disabled = await page.request.put('/api/v1/podcasts/queue/preferences', {
     headers: { 'X-Wildstring-Client': 'android' },
@@ -1144,7 +987,7 @@ test('账号级自动续播关闭且无单节目覆盖时生效，保存节目�
 });
 
 test('音乐单曲循环不接管播客结束，节目线不改走待播列表', async ({ page }) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
 
   const secondDetail = {
     podcast: {
@@ -1271,7 +1114,10 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
   await page.locator('.episode-play-btn').first().click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await page.getByRole('button', { name: '收音机暂停', exact: true }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
   await expect(page.locator('.programme-track').first()).toContainText('第 5 集');
 
   // Finishing radio-6 stays on 午后广播. Music repeat-one does not replay it, and the other show in the queue is not next.
@@ -1280,9 +1126,15 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
     .getByRole('slider', { name: '播放进度', exact: true })
     .last()
     .fill((firstDuration - 0.2).toFixed(1));
-  await page.getByRole('button', { name: '收音机播放' }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '播放', exact: true })
+    .click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-5/stream');
-  await page.getByRole('button', { name: '收音机暂停' }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
   expect(remoteQueueState.items.map((item) => item.episode_id)).toEqual(['radio-1']);
 
   await page.getByRole('button', { name: '收起全屏播放' }).click();
@@ -2010,14 +1862,16 @@ for (const timed of [true, false]) {
         '<p>冬日午后的散步</p>'.repeat(40);
       await route.fulfill({ response, json });
     });
-    await openRadio(page);
+    await openEpisodePlayer(page);
     const duration = await audioDuration(page);
-    await expect(page.locator('.newspaper-byline')).toContainText(`0:${Math.floor(duration)}`);
+    await expect(page.locator('.episode-notes-byline')).toContainText(`0:${Math.floor(duration)}`);
     await expect(page.locator('[data-timecode="22"]')).toHaveCount(0);
-    const reader = page.locator('.newspaper-reader');
+    const reader = page.locator('.episode-notes-reader');
     const current = reader.locator('[aria-current="time"]');
     const jump = page.getByRole('button', { name: '回到当前段落' });
-    const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+    const tuner = page
+      .locator('.fullscreen-controls')
+      .getByRole('slider', { name: '播放进度', exact: true });
     await tuner.fill('3');
     if (timed) await expect(current).toHaveText('00:02 片头');
     await reader.evaluate((el) => (el.scrollTop = 720));
@@ -2074,9 +1928,9 @@ test('规则批量加到最前保留列表顺序和失败项', async ({ page }, 
 });
 
 test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当前句', async ({ page }, info) => {
-  await openRadio(page);
+  await openEpisodePlayer(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const paper = page.locator('.radio-newspaper');
+  const paper = page.locator('.episode-content');
   await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
   const segments = Array.from({ length: 32 }, (_, i) => ({
     start: i / 2,
@@ -2089,15 +1943,17 @@ test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当�
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(segments)),
   });
-  const reader = paper.locator('.newspaper-reader');
-  const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+  const reader = paper.locator('.episode-notes-reader');
+  const tuner = page
+    .locator('.fullscreen-controls')
+    .getByRole('slider', { name: '播放进度', exact: true });
   const centered = async (second: number) => {
     const line = reader.locator('.transcript-lines li').nth(second * 2);
     await expect(line).toHaveAttribute('aria-current', 'time');
     await expect
       .poll(() =>
         line.evaluate((element) => {
-          const parent = element.closest('.newspaper-reader')!;
+          const parent = element.closest('.episode-notes-reader')!;
           const top = parent.querySelector('.transcript-toolbar')!.getBoundingClientRect().bottom;
           const bottom = parent.getBoundingClientRect().bottom;
           const row = element.getBoundingClientRect();
@@ -2152,8 +2008,8 @@ test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当�
 });
 
 test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page }, info) => {
-  await openRadio(page);
-  const paper = page.locator('.radio-newspaper');
+  await openEpisodePlayer(page);
+  const paper = page.locator('.episode-content');
   await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
   await expect(paper.getByText(/本集暂无逐字稿/)).toBeVisible();
   await expect(paper.locator('.notes-timeline li')).toHaveText([/从声音到记忆/]);
@@ -2178,13 +2034,13 @@ test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page 
       start: index,
       end: index + 1.25,
       speaker: index % 2 ? 'S02' : 'S01',
-      text: ['你好，欢迎收听。', '今天聊聊这封来信。', '你还记得最早的那台收音机吗？'][index % 3],
+      text: ['你好，欢迎收听。', '今天聊聊这封来信。', '你还记得最早的那台录音设备吗？'][index % 3],
     })),
   );
   await expect(paper.getByRole('alert')).toHaveCount(0);
   const rows = paper.locator('.transcript-lines li');
   await expect(rows).toHaveCount(10);
-  await expect(page.locator('.radio-chapters')).toContainText('从声音到记忆');
+  await expect(page.locator('.episode-chapters')).toContainText('从声音到记忆');
   await expect(paper.locator('.notes-timeline')).toHaveCount(0);
   await expect(rows.nth(5)).toHaveAttribute('aria-current', 'time');
   await expect(rows.nth(4)).toHaveAttribute('aria-current', 'time');
@@ -2192,7 +2048,7 @@ test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page 
   await captureThemes(page, paper, info, 'moss-narrow');
   await page.setViewportSize({ width: 1360, height: 900 });
   await captureThemes(page, paper, info, 'moss-wide');
-  await paper.locator('.newspaper-reader').dispatchEvent('wheel', { deltaY: 100 });
+  await paper.locator('.episode-notes-reader').dispatchEvent('wheel', { deltaY: 100 });
   await expect(paper.getByRole('button', { name: '回到当前句' })).toBeVisible();
   await rows.nth(2).getByRole('button').click();
   await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(2);
@@ -2227,9 +2083,12 @@ test('服务端逐字稿任务全链路：配置算力节点、提交任务、�
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
   await page.locator('.episode-play-btn').first().click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await page.getByRole('button', { name: '收音机暂停', exact: true }).click();
+  await page
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true })
+    .click();
 
-  const paper = page.locator('.radio-newspaper');
+  const paper = page.locator('.episode-content');
   await expect(paper).toBeVisible();
   await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
   await paper.getByRole('button', { name: '生成逐字稿' }).click();

@@ -237,11 +237,11 @@ func metadataDoc(id string, t trackRecord, version int, obs, over map[string]any
 	sourceStem := strings.TrimSuffix(name, filepath.Ext(name))
 	return object{"track_id": id, "path": t.RelativePath, "source_path": sourcePath, "source_filename": name, "source_stem": sourceStem, "album_id": obs["album_id"], "version": version, "observed": filteredObs, "overrides": over, "effective": effective, "origins": origins}
 }
-func (s *server) lookupTrackSourcePath(ctx context.Context, id string) any {
+func (s *server) lookupTrackSourcePath(ctx context.Context, id string) string {
 	var root, rel string
-	err := s.db.QueryRow(ctx, `SELECT ms.root, sf.path FROM music_source_files sf JOIN music_sources ms ON ms.id=sf.source_id WHERE sf.track_id=$1 LIMIT 1`, id).Scan(&root, &rel)
+	err := s.db.QueryRow(ctx, `SELECT ms.root, sf.path FROM music_source_files sf JOIN music_sources ms ON ms.id=sf.source_id WHERE sf.track_id=$1 ORDER BY (sf.status='imported') DESC,sf.observed_at DESC,sf.path LIMIT 1`, id).Scan(&root, &rel)
 	if err != nil || root == "" {
-		return nil
+		return ""
 	}
 	return filepath.Join(root, rel)
 }
@@ -262,7 +262,7 @@ func (s *server) musicMetadata(w http.ResponseWriter, r *http.Request, u user) e
 	var metadata map[string]any
 	_ = json.Unmarshal(t.Metadata, &metadata)
 	doc["album_id"] = metadata["album_id"]
-	if sp := s.lookupTrackSourcePath(r.Context(), id); sp != nil {
+	if sp := s.lookupTrackSourcePath(r.Context(), id); sp != "" {
 		doc["source_path"] = sp
 	}
 	writeJSON(w, 200, doc)
@@ -302,37 +302,35 @@ func (s *server) saveMusicMetadata(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	defer tx.Rollback(ctx)
-	prevVersion, _, prevOver, _ := loadMetadataEdit(ctx, tx, id)
-	doc, err := saveMetadataEdit(ctx, tx, id, body.Version, over, t)
+	doc, err := saveMetadataWithHistory(ctx, tx, id, body.Version, over, t, u.ID, "manual", "")
 	if err != nil {
 		return err
-	}
-	if prevOver == nil {
-		prevOver = map[string]any{}
-	}
-	changed := changedMetadataFields(prevOver, over)
-	if len(changed) > 0 {
-		beforeSnap := object{"overrides": prevOver}
-		afterSnap := object{"overrides": over}
-		noteObj, _ := json.Marshal(object{
-			"object_kind":    "track_metadata",
-			"source":         "manual",
-			"source_ref":     nil,
-			"before_version": prevVersion,
-			"after_version":  prevVersion + 1,
-			"changed_fields": changed,
-		})
-		_, _ = insertTrackHistory(ctx, tx, id, t.LibraryID, u.ID, "track_metadata", beforeSnap, afterSnap, string(noteObj))
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if sp := s.lookupTrackSourcePath(ctx, id); sp != nil {
+	if sp := s.lookupTrackSourcePath(ctx, id); sp != "" {
 		doc["source_path"] = sp
 	}
 	s.refreshMusicPortable(ctx, id)
 	writeJSON(w, 200, doc)
 	return nil
+}
+
+func saveMetadataWithHistory(ctx context.Context, tx pgx.Tx, id string, expected int, overrides map[string]any, t trackRecord, actor, source, ref string) (object, error) {
+	_, _, before, err := loadMetadataEdit(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := saveMetadataEdit(ctx, tx, id, expected, overrides, t)
+	if err != nil {
+		return nil, err
+	}
+	changed := changedMetadataFields(before, overrides)
+	if len(changed) > 0 {
+		_, err = insertTrackHistory(ctx, tx, id, t.LibraryID, actor, "track_metadata", object{"overrides": before}, object{"overrides": overrides}, historyNote(source, ref, expected, changed))
+	}
+	return doc, err
 }
 
 func changedMetadataFields(before, after map[string]any) []string {
@@ -359,6 +357,16 @@ func changedMetadataFields(before, after map[string]any) []string {
 	}
 	sort.Strings(changed)
 	return changed
+}
+
+func musicAlbumID(library, title string, artists []string, path string) string {
+	if title == "" {
+		return ""
+	}
+	if len(artists) == 0 {
+		return importID(library, normalize(title), "folder", filepath.Dir(path))
+	}
+	return importID(library, normalize(title), normalize(strings.Join(artists, " ")))
 }
 
 func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, over map[string]any, t trackRecord) (object, error) {
@@ -414,12 +422,7 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 		}
 		return list
 	}
-	albumArtists := names("album_artists")
-	albumArtist := strings.Join(albumArtists, " ")
-	albumID := ""
-	if album != "" {
-		albumID = importID(library, normalize(album), normalize(albumArtist))
-	}
+	albumID := musicAlbumID(library, album, names("album_artists"), stringField(merged, "relative_path"))
 	merged["album_id"] = albumID
 	merged["album_sort_key"] = browseSortKey(album)
 	merged["title_source"] = obs["title_source"]

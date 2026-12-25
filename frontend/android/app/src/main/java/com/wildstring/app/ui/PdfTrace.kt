@@ -14,7 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -116,9 +115,9 @@ private data class TrialPoint(val x: Float, val y: Float, val pressure: Float, v
 internal fun PenSample(brush: PdfBrush) {
     val samples = remember { mutableStateListOf<TrialPoint>() }
     Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium)
-        .background(Color(0xFFF6F3ED)), contentAlignment = Alignment.CenterStart) {
+        .background(lightColors.background), contentAlignment = Alignment.CenterStart) {
         if (brush.nib == Nib.Marker) {
-            Text(stringResource(R.string.pdf_sample), Modifier.padding(start = 24.dp), color = Color(0xFF292824))
+            Text(stringResource(R.string.pdf_sample), Modifier.padding(start = 24.dp), color = lightColors.onBackground)
         }
         Canvas(Modifier.fillMaxSize().padding(end = 44.dp).pointerInput(Unit) {
             awaitEachGesture {
@@ -160,9 +159,9 @@ internal fun PenSample(brush: PdfBrush) {
         }
         if (samples.isEmpty()) Text(stringResource(R.string.pdf_try),
             Modifier.align(Alignment.BottomEnd).padding(6.dp), style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF605C4C))
+            color = lightColors.onSurfaceVariant)
         if (samples.isNotEmpty()) IconButton({ samples.clear() }, Modifier.align(Alignment.CenterEnd)) {
-            Icon(Icons.Default.Refresh, stringResource(R.string.pdf_sample_clear), tint = Color(0xFF292824))
+            Icon(Icons.Default.Refresh, stringResource(R.string.pdf_sample_clear), tint = lightColors.onBackground)
         }
     }
 }

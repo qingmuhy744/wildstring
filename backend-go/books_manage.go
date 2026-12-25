@@ -6,11 +6,11 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"path/filepath"
-	"strings"
 )
 
 func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u user) error {
@@ -66,21 +66,29 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 			return err
 		}
 	}
-	sources, err := s.validateBookSources(r, b.SourceRoots, b.PausedSourceRoots, id)
-	if err != nil {
-		return err
-	}
 	existing, err := s.bookSources(r, id)
 	if err != nil {
 		return err
 	}
-	byRoot := map[string]string{}
+	if b.SourceRoots == nil {
+		for _, source := range existing {
+			b.SourceRoots = append(b.SourceRoots, source.Root)
+		}
+	}
+	sources, err := s.validateBookSources(r, b.SourceRoots, b.PausedSourceRoots, id)
+	if err != nil {
+		return err
+	}
+	byRoot := map[string]bookSource{}
 	for _, v := range existing {
-		byRoot[v.Root] = v.ID
+		byRoot[v.Root] = v
 	}
 	for i := range sources {
-		if found := byRoot[sources[i].Root]; found != "" {
-			sources[i].ID = found
+		if found, ok := byRoot[sources[i].Root]; ok {
+			sources[i].ID = found.ID
+			if b.PausedSourceRoots == nil {
+				sources[i].Watch = found.Watch
+			}
 		}
 	}
 	tx, err := s.db.Begin(r.Context())
@@ -201,7 +209,8 @@ func (s *server) deleteBook(w http.ResponseWriter, r *http.Request, u user) erro
 	}
 	var cover *string
 	var library string
-	if err = s.db.QueryRow(r.Context(), `SELECT cover_path,library_id FROM books WHERE id=$1`, id).Scan(&cover, &library); err != nil {
+	var remote bool
+	if err = s.db.QueryRow(r.Context(), `SELECT b.cover_path,b.library_id,d.library_id IS NOT NULL FROM books b LEFT JOIN drive_book_libraries d ON d.library_id=b.library_id WHERE b.id=$1`, id).Scan(&cover, &library, &remote); err != nil {
 		return err
 	}
 	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
@@ -209,17 +218,24 @@ func (s *server) deleteBook(w http.ResponseWriter, r *http.Request, u user) erro
 		return err
 	}
 	defer closeStorage()
-	if _, err = s.db.Exec(r.Context(), `DELETE FROM books WHERE id=$1`, id); err != nil {
-		return err
-	}
-	if filename != "" {
-		if err = storage.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if remote {
+		if err = s.evictDriveBook(r, library, id, ""); err != nil {
 			return err
 		}
 	}
-	for _, file := range files {
-		if err = storage.Remove(file.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+	if _, err = s.db.Exec(r.Context(), `DELETE FROM books WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if !remote {
+		if filename != "" {
+			if err = storage.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		for _, file := range files {
+			if err = storage.Remove(file.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	if cover != nil {
@@ -277,10 +293,7 @@ func (s *server) completeBookProgress(w http.ResponseWriter, r *http.Request, u 
 	}
 	now := float64(time.Now().UnixMilli()) / 1000
 	if filename != "" && len(chapters) > 0 {
-		spine := len(chapters) - 1
-		for spine > 0 && len(chapters[spine].Blocks) == 0 {
-			spine--
-		}
+		spine := lastReadableBookChapter(filename, chapters)
 		chapter := chapters[spine]
 		block, offset := 0, 0
 		if len(chapter.Blocks) > 0 {
@@ -336,7 +349,8 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 		return failure(409, "book_carrier_removal_invalid")
 	}
 	var library string
-	if err = s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, id).Scan(&library); err != nil {
+	var remote bool
+	if err = s.db.QueryRow(r.Context(), `SELECT b.library_id,d.library_id IS NOT NULL FROM books b LEFT JOIN drive_book_libraries d ON d.library_id=b.library_id WHERE b.id=$1`, id).Scan(&library, &remote); err != nil {
 		return err
 	}
 	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
@@ -344,6 +358,15 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	defer closeStorage()
+	if remote {
+		kind := carrier
+		if carrier == "audiobook" {
+			kind = "audio"
+		}
+		if err = s.evictDriveBook(r, library, id, kind); err != nil {
+			return err
+		}
+	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		return err
@@ -352,7 +375,12 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 	if _, err = tx.Exec(r.Context(), `SELECT id FROM books WHERE id=$1 FOR UPDATE`, id); err != nil {
 		return err
 	}
+	requeued := false
 	if carrier == "ebook" {
+		requeued, err = requeueBookText(r.Context(), tx, library, id)
+		if err != nil {
+			return err
+		}
 		for _, query := range []string{`DELETE FROM go_agent_conversations WHERE scope='book' AND book_id=$1`, `DELETE FROM book_ebook_assets WHERE book_id=$1`, `DELETE FROM book_ebook_sources WHERE book_id=$1`, `DELETE FROM book_reading_progress WHERE book_id=$1`, `DELETE FROM book_personal_items WHERE book_id=$1 AND (kind='annotations' OR (kind='bookmarks' AND state->>'kind'='ebook'))`, `DELETE FROM drive_book_items WHERE book_id=$1 AND kind='ebook'`, `UPDATE books SET path='',sha256='',chapters='[]',total_chars=0,metadata_version=metadata_version+1 WHERE id=$1`} {
 			if _, err = tx.Exec(r.Context(), query, id); err != nil {
 				return err
@@ -368,19 +396,21 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	if carrier == "ebook" {
-		if err = storage.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	} else {
-		for _, file := range files {
-			if err = storage.Remove(file.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if !remote {
+		if carrier == "ebook" {
+			if err = storage.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
+		} else {
+			for _, file := range files {
+				if err = storage.Remove(file.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+			}
 		}
+		s.exportChangedBook(r, id)
 	}
-	s.exportChangedBook(r, id)
-	writeJSON(w, 200, object{"id": id, "removed_carrier": carrier, "requeued_skipped": false})
+	writeJSON(w, 200, object{"id": id, "removed_carrier": carrier, "requeued_skipped": requeued})
 	return nil
 }
 func (s *server) rescanBook(w http.ResponseWriter, r *http.Request, u user) error {

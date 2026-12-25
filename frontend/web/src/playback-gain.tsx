@@ -20,22 +20,6 @@ export type GainRecord = {
   analysis: { status: string; error: string | null };
 };
 
-type Meter = { analyser: AnalyserNode; buffer: Float32Array<ArrayBuffer> };
-let meter: Meter | null = null;
-
-/** Output sample peak in 0..1 (-60..0 dBFS), plus a sampled full-scale warning. */
-export function readAudioPeak(): [number, boolean] {
-  if (!meter) return [0, false];
-  meter.analyser.getFloatTimeDomainData(meter.buffer);
-  let peak = 0;
-  for (const sample of meter.buffer) {
-    const magnitude = Math.abs(sample);
-    if (magnitude > peak) peak = magnitude;
-  }
-  const level = peak > 0 ? Math.max(0, Math.min(1, (20 * Math.log10(peak) + 60) / 60)) : 0;
-  return [level, peak >= 1];
-}
-
 export function usePlaybackGain(
   audio: RefObject<HTMLAudioElement | null>,
   trackId: string | undefined,
@@ -68,15 +52,6 @@ export function usePlaybackGain(
         const gain = context.createGain();
         context.createMediaElementSource(audio.current).connect(gain);
         gain.connect(context.destination);
-        try {
-          // Analysis tap: a single analyser down-mixes to the mono signal.
-          const analyser = context.createAnalyser();
-          analyser.fftSize = 1024;
-          gain.connect(analyser);
-          meter = { analyser, buffer: new Float32Array(analyser.fftSize) };
-        } catch {
-          /* Metering is optional; playback must not depend on it. */
-        }
         graph.current = { context, gain };
         apply();
       } catch {
@@ -115,7 +90,6 @@ export function usePlaybackGain(
   }, [trackId, userId]);
   useEffect(
     () => () => {
-      meter = null;
       void graph.current?.context.close().catch(() => {});
     },
     [],

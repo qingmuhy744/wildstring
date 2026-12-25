@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 /** Static, low-motion placeholders. They keep the final layout stable without a shimmer animation. */
 @Composable
 internal fun SkeletonBlock(modifier: Modifier, shape: RoundedCornerShape = RoundedCornerShape(10.dp)) {
-    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
 @Composable

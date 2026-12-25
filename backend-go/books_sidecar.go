@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // exportBookSidecars writes public metadata alongside managed copies, never to the source.
@@ -239,94 +241,7 @@ func (s *server) restoreBookSidecar(r *http.Request, source *os.Root, library, i
 		return false, err
 	}
 	defer tx.Rollback(r.Context())
-	var extra object
-	var title string
-	var authors []string
-	if err = tx.QueryRow(r.Context(), `SELECT title,authors,extra_metadata FROM books WHERE id=$1 FOR UPDATE`, id).Scan(&title, &authors, &extra); err != nil {
-		return false, err
-	}
-	protected := map[string]bool{}
-	if locks, ok := extra["locked_fields"].([]any); ok {
-		for _, v := range locks {
-			if k, ok := v.(string); ok {
-				protected[k] = true
-			}
-		}
-	}
-	if overrides, ok := extra["overrides"].(map[string]any); ok {
-		for k := range overrides {
-			protected[k] = true
-		}
-	}
-	if protected["series_name"] || protected["series_index"] {
-		protected["series_name"] = true
-		protected["series_index"] = true
-	}
-	for key, kind := range bookMetadataFields {
-		v, exists := manifest[key]
-		if !exists || protected[key] || !portableValueSafe(v) {
-			continue
-		}
-		valid := false
-		switch kind {
-		case "text", "nullable":
-			if v == nil && kind == "nullable" {
-				valid = true
-			} else if x, ok := v.(string); ok && len([]rune(x)) <= 4096 && (key != "title" || strings.TrimSpace(x) != "") {
-				valid = true
-			}
-		case "list":
-			if a, ok := v.([]any); ok && len(a) <= 64 {
-				valid = true
-				for _, x := range a {
-					value, ok := x.(string)
-					if !ok || len([]rune(value)) > 4096 {
-						valid = false
-						break
-					}
-				}
-			}
-		case "number", "year":
-			if v == nil {
-				valid = true
-			} else if n, ok := v.(float64); ok && n >= 0 && n <= 9999 && (kind != "year" || n == float64(int(n))) {
-				valid = true
-			}
-		}
-		if !valid {
-			continue
-		}
-		if key == "title" {
-			title = v.(string)
-		} else if key == "authors" {
-			authors = []string{}
-			for _, x := range v.([]any) {
-				authors = append(authors, x.(string))
-			}
-		} else {
-			extra[key] = v
-		}
-	}
-	if list, ok := manifest["locked_fields"].([]any); ok {
-		locks := map[string]bool{}
-		for k := range protected {
-			locks[k] = true
-		}
-		for _, v := range list {
-			if k, ok := v.(string); ok {
-				if _, valid := bookMetadataFields[k]; valid {
-					locks[k] = true
-				}
-			}
-		}
-		names := make([]string, 0, len(locks))
-		for k := range locks {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		extra["locked_fields"] = names
-	}
-	if _, err = tx.Exec(r.Context(), `UPDATE books SET title=$2,authors=$3,extra_metadata=$4,metadata_version=metadata_version+1 WHERE id=$1`, id, title, authors, extra); err != nil {
+	if err := mergeBookSidecar(r, tx, id, manifest); err != nil {
 		return false, err
 	}
 	if audioMatch {
@@ -405,4 +320,101 @@ func (s *server) restoreBookSidecar(r *http.Request, source *os.Root, library, i
 		return false, err
 	}
 	return true, nil
+}
+
+func mergeBookSidecar(r *http.Request, tx pgx.Tx, id string, manifest object) error {
+	var extra object
+	var title string
+	var authors []string
+	if err := tx.QueryRow(r.Context(), `SELECT title,authors,extra_metadata FROM books WHERE id=$1 FOR UPDATE`, id).Scan(&title, &authors, &extra); err != nil {
+		return err
+	}
+	protected := map[string]bool{}
+	if locks, ok := extra["locked_fields"].([]any); ok {
+		for _, v := range locks {
+			if k, ok := v.(string); ok {
+				protected[k] = true
+			}
+		}
+	}
+	if overrides, ok := extra["overrides"].(map[string]any); ok {
+		for k := range overrides {
+			protected[k] = true
+		}
+	}
+	if protected["series_name"] || protected["series_index"] {
+		protected["series_name"] = true
+		protected["series_index"] = true
+	}
+	for key, kind := range bookMetadataFields {
+		v, exists := manifest[key]
+		if !exists || protected[key] || !portableValueSafe(v) {
+			continue
+		}
+		valid := false
+		switch kind {
+		case "text", "nullable":
+			if v == nil && kind == "nullable" {
+				valid = true
+			} else if x, ok := v.(string); ok && len([]rune(x)) <= 4096 && (key != "title" || strings.TrimSpace(x) != "") {
+				valid = true
+			}
+		case "list":
+			if a, ok := v.([]any); ok && len(a) <= 64 {
+				valid = true
+				for _, x := range a {
+					value, ok := x.(string)
+					if !ok || len([]rune(value)) > 4096 {
+						valid = false
+						break
+					}
+				}
+			}
+		case "number", "year":
+			if v == nil {
+				valid = true
+			} else if n, ok := v.(float64); ok && n >= 0 && n <= 9999 && (kind != "year" || n == float64(int(n))) {
+				valid = true
+			}
+		}
+		if !valid {
+			continue
+		}
+		if key == "series_name" || key == "series_index" {
+			extra["series_origin"] = "sidecar"
+		}
+		if key == "title" {
+			title = v.(string)
+		} else if key == "authors" {
+			authors = []string{}
+			for _, x := range v.([]any) {
+				authors = append(authors, x.(string))
+			}
+		} else {
+			extra[key] = v
+		}
+	}
+	if list, ok := manifest["locked_fields"].([]any); ok {
+		locks := map[string]bool{}
+		for k := range protected {
+			locks[k] = true
+		}
+		for _, v := range list {
+			if k, ok := v.(string); ok {
+				if _, valid := bookMetadataFields[k]; valid {
+					locks[k] = true
+				}
+			}
+		}
+		names := make([]string, 0, len(locks))
+		for k := range locks {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		extra["locked_fields"] = names
+	}
+	if _, err := tx.Exec(r.Context(), `UPDATE books SET title=$2,authors=$3,extra_metadata=$4,metadata_version=metadata_version+1 WHERE id=$1 AND (title,authors,extra_metadata) IS DISTINCT FROM ($2,$3,$4)`, id, title, authors, extra); err != nil {
+		return err
+	}
+	return nil
 }

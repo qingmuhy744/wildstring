@@ -11,13 +11,14 @@
 ## Features
 
 - **Music** · Import from read-only folders into a managed library. Set access per library and keep favorites and cross-library playlists per account.
-- **Playback** · Play lossless formats such as FLAC and ALAC, use ReplayGain, follow synchronized and bilingual lyrics, or switch to the vinyl or cassette fullscreen player.
+- **Playback** · Play FLAC and ALAC, use ReplayGain, and follow synchronized bilingual lyrics. The player keeps artwork, transport and text legible in light and dark modes.
 - **Podcasts** · Find shows in the directory or add an RSS feed. Import or export OPML, download episodes in the background, save favorites, reorder Up Next, and resume across devices.
+- **Books and cloud storage** · Read ebooks and listen to audiobooks. Use [Google Drive](contracts/storage-and-podcast-resources.md) for music, books and saved episodes. The server relays the media and limits the shared cache.
 - **Music assistant** · Find tracks in your library with natural language and draft playlists or metadata changes. Configure a model connection or connect an external client via [MCP](contracts/agent-platform.md). Playback works without a model.
 
 ## Quick start
 
-**Already using Python and SQLite?** Keep your existing Compose project and upgrade with `ghcr.io/qingmuhy744/wildstring:v0.10.0`. Changing the image to Go will not convert your database. To switch, follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the new API.
+**Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
 **New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.10.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
@@ -38,7 +39,7 @@ Open [http://127.0.0.1:18791](http://127.0.0.1:18791) and sign in as `admin`. Co
 
 ## Source plugins
 
-Get a compatible ZIP from [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin). In the Web admin center, the owner can import and enable it under Server settings → Source plugins. Go uses WASM v3 packages for NetEase Cloud Music and Kugou. Migrated Python v2 plugins stay disabled. QQ Music has no v3 package in this release.
+Download WASM v3 packages from [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin/releases). An owner can import and enable them under Server settings → Source plugins. NetEase, Kugou and QQ Music each start at 0.1.0. Package versions are independent of the host ABI and server release.
 
 ## Screenshots
 
@@ -48,11 +49,11 @@ Get a compatible ZIP from [wildstring-plugin](https://github.com/qingmuhy744/wil
 
 **Fullscreen playback**
 
-![English Web vinyl player with synchronized lyrics](assets/readme-player-en.webp)
+![Web player with synchronized lyrics](assets/readme-player-en.webp)
 
 ## Release highlights
 
-- **Stable [v0.10.0](docs/releases/v0.10.0.md)** · Adds the Go server with PostgreSQL and an explicit SQLite import. Web now remembers a play request made while checking access to a saved track on startup. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
+- **Stable [v0.10.0](docs/releases/v0.10.0.md)** · Go and PostgreSQL, SQLite import, WASM sources, a redesigned cover player, keyboard navigation and installable Web playback. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
@@ -60,18 +61,18 @@ Tauri desktop clients for Linux and Windows are planned. See the [product scope]
 
 For Go, see [building from source](backend-go/README.md#从源码启动) and run `make go-check go-test`.
 
-For Python and Web development, install Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22.12+, and Make.
+Use the version from [go.mod](backend-go/go.mod), PostgreSQL, Node 22, Docker and Make. Python 3.12 and [uv](https://docs.astral.sh/uv/) run the development and release tools.
 
 ```sh
 make setup
-make dev       # Backend API · http://127.0.0.1:18780
+make dev       # Backend API · http://127.0.0.1:18791
 make dev-web   # Web development server · http://127.0.0.1:18781
 make check
 ```
 
-In a separate terminal, use `make admin` to set the administrator password and `make import-music` to import your library. Run `make browser-install` before your first browser test and use `make ci` for the full checks.
+Set up the database and administrator as described in the Go guide. Use `make browser-install` before the first browser test, then `make ci` to run the regression suites.
 
-[Development and deployment](docs/development.md) · [Go](backend-go) · [Python](backend) · [Web](frontend/web) · [API contracts](contracts) · [Container configuration](deploy) · [Design guide](DESIGN.md)
+[Development and deployment](docs/development.md) · [Go](backend-go) · [Web](frontend/web) · [API contracts](contracts) · [Container configuration](deploy) · [Design guide](DESIGN.md)
 
 ## Project and community
 

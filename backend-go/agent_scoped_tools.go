@@ -210,6 +210,9 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		if err := json.Unmarshal(raw, &discriminator); err != nil {
 			return nil, failure(422, "agent_invalid_input")
 		}
+		if discriminator.Kind == albumDraftKind {
+			return s.createAlbumDraft(r, u, raw, true)
+		}
 		if discriminator.Kind == "book_curation" || discriminator.Kind == "book_curation_batch" || discriminator.Kind == "book_rule" {
 			doc, _, err := s.agentCreateBookDraft(r, u, raw)
 			return doc, err
@@ -241,6 +244,9 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 				return nil, err
 			}
 			return s.agentMaybeAutoApply(r, u, cover.ID, "cover", doc)
+		}
+		if discriminator.Kind == reviewKindPodcastTranscript {
+			return s.createPodcastReview(r, u, raw, true)
 		}
 		if discriminator.Kind == reviewKindLyricsRevision {
 			return s.createLyricRevision(r, u, raw, true)
@@ -318,16 +324,21 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		if args.DraftID == "" || args.Version < 1 {
 			return nil, failure(422, "agent_invalid_input")
 		}
-		var revision bool
-		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind='lyrics_revision')`, args.DraftID, u.ID).Scan(&revision); err != nil {
+		var revision, review bool
+		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind='lyrics_revision'),EXISTS(SELECT 1 FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind='podcast_transcript_review')`, args.DraftID, u.ID).Scan(&revision, &review); err != nil {
 			return nil, err
+		}
+		if review {
+			if err := s.agentRequireScope(r, u, "library:manage"); err != nil {
+				return nil, err
+			}
 		}
 		if revision {
 			return nil, failure(403, "draft_session_required")
 		}
 		if name == "revert_draft" {
 			var recent bool
-			err := s.db.QueryRow(r.Context(), `SELECT updated_at>=now()-interval '7 days' FROM (SELECT updated_at FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind IN ('playlist','metadata','metadata_batch') UNION ALL SELECT updated_at FROM go_agent_cover_drafts WHERE id=$1 AND user_id=$2) drafts`, args.DraftID, u.ID).Scan(&recent)
+			err := s.db.QueryRow(r.Context(), `SELECT updated_at>=now()-interval '7 days' FROM (SELECT updated_at FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind IN ('playlist','metadata','metadata_batch','album_metadata','podcast_transcript_review') UNION ALL SELECT updated_at FROM go_agent_cover_drafts WHERE id=$1 AND user_id=$2) drafts`, args.DraftID, u.ID).Scan(&recent)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, failure(404, "draft_not_found")
 			}

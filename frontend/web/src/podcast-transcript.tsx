@@ -166,7 +166,7 @@ export function PodcastTranscript({
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     if (finding)
-      list.current?.closest('.newspaper-reader')?.scrollTo({ top: 0, behavior: 'instant' });
+      list.current?.closest('.episode-notes-reader')?.scrollTo({ top: 0, behavior: 'instant' });
   }, [finding, query, speaker]);
   const job = remote?.job ?? null;
   const status = remote?.status ?? 'none';
@@ -188,7 +188,7 @@ export function PodcastTranscript({
   useEffect(() => {
     if (!position || !segments || !list.current) return;
     const root = list.current;
-    const reader = root.closest<HTMLElement>('.newspaper-reader')!;
+    const reader = root.closest<HTMLElement>('.episode-notes-reader')!;
     const toolbar = reader.querySelector<HTMLElement>('.transcript-toolbar')!;
     let previous = -1,
       next = 0,

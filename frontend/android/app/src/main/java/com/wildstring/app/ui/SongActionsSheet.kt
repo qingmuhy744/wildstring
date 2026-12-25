@@ -139,7 +139,6 @@ internal fun SongActionsSheet(
             }
             if (fromPlayer && current && !track.isPodcast) {
                 val landscape by vm.playerLandscape.collectAsStateWithLifecycle()
-                PlaybackSkinSelector(preferences.playbackStyle, motion, vm.settings::playbackStyle)
                 SongGridRow {
                     ActionCell(stringResource(if (landscape) R.string.player_landscape_exit else R.string.player_landscape_enter),
                         Icons.Default.ScreenRotation) { vm.playerLandscape.value = !landscape; onDismiss() }
@@ -234,36 +233,6 @@ private fun RowScope.ActionCell(
             Spacer(Modifier.width(10.dp))
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             if (navigate) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-internal fun PlaybackSkinSelector(style: String, motion: Boolean, select: (String) -> Unit) {
-    val styles = listOf("vinyl", "cassette", "cover")
-    val target = styles.indexOf(style).coerceAtLeast(0).toFloat()
-    val position = if (motion) animateFloatAsState(target, MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "skin-position").value else target
-    val colors = MaterialTheme.colorScheme
-    val feedback = LocalTactileFeedback.current
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("sheet-playback-style")
-        .background(colors.surfaceContainerHighest, RoundedCornerShape(18.dp)).padding(4.dp)) {
-        Box(Modifier.matchParentSize()) {
-            Box(Modifier.fillMaxWidth(1f / styles.size).fillMaxHeight()
-                .graphicsLayer { translationX = size.width * position }
-                .testTag("skin-thumb").background(colors.surfaceContainerHigh, RoundedCornerShape(14.dp)))
-        }
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            styles.forEach { key ->
-                val active = style == key
-                Box(Modifier.weight(1f).heightIn(min = 48.dp).testTag("skin-$key")
-                    .selectable(active, interactionSource = null, indication = null, role = Role.RadioButton) {
-                        if (!active) { feedback(TactileKind.Tap); select(key) }
-                    }, contentAlignment = Alignment.Center) {
-                    Text(stringResource(playbackStyleLabel(key)), style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold, color = if (active) colors.tertiary else colors.onSurfaceVariant)
-                }
-            }
         }
     }
 }

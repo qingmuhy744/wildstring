@@ -61,11 +61,28 @@ func TestSQLiteMusicExtras(t *testing.T) {
         CREATE TABLE lastfm_users(user_id,username,credential_ref,scrobble,now_playing,version,needs_auth,enabled_since);
         INSERT INTO lastfm_users VALUES('owner','Listener','session',1,0,5,0,1777777777),('other','Other','missing',0,1,2,0,1777777777);
         CREATE TABLE artwork_choices(track_id,filename,mode,version,source_url);
+        CREATE TABLE lyric_candidates(id,track_id,normalized,source_id,source_url);
+        CREATE TABLE edit_history(id,library_id,object_kind,object_id,user_id,source,source_ref,before_version,after_version,before_snapshot,after_snapshot,summary,created_at);
+        INSERT INTO edit_history VALUES('lyrics','library','track_lyrics','a','owner','restore','ref',3,4,'{"text":null}','{"text":"test"}','{"after_line_count":1}','2026-10-07T00:00:00Z');
     `)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = src.ExecContext(ctx, "INSERT INTO artwork_choices VALUES('a',?,'chosen',2,NULL)", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(data, "artwork"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := makeTestJPEG(t, 18, 18)
+	key := fmt.Sprintf("%x", sha256.Sum256(old))
+	if err = os.WriteFile(filepath.Join(data, "artwork", key), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = src.ExecContext(ctx, `INSERT INTO edit_history VALUES('cover','library','cover','album','owner','manual',null,null,null,?,'{"tracks":[{"track_id":"a","filename":null}]}','{"tracks_updated":1}','2026-10-08T00:00:00Z')`, fmt.Sprintf(`{"tracks":[{"track_id":"a","filename":%q}]}`, key)); err != nil {
+		t.Fatal(err)
+	}
+	if err = imp.migrateEditHistory(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err = imp.migrateMusicExtras(ctx, nil); err != nil {
@@ -87,6 +104,9 @@ func TestSQLiteMusicExtras(t *testing.T) {
             ('b','library','other.mp3',25,991,'b','b','{"status":"available","title":"b","duration_ms":5000,"format":"mp3"}');`); err != nil {
 		t.Fatal(err)
 	}
+	if err = imp.migrateEditHistory(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
 	if err = imp.migrateMusicExtras(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +114,29 @@ func TestSQLiteMusicExtras(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := user{ID: "owner", Profile: "owner", Enabled: true}
+	history := httptest.NewRequest("GET", "/history?kind=track_lyrics", nil)
+	history.SetPathValue("track", "a")
+	response := httptest.NewRecorder()
+	if err = s.listTrackHistory(response, history, owner); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Items []object `json:"items"`
+	}
+	if err = json.Unmarshal(response.Body.Bytes(), &result); err != nil || len(result.Items) != 1 {
+		t.Fatal("missing migrated lyric history", err)
+	}
+	entry := result.Items[0]
+	if entry["source"] != "restore" || entry["source_ref"] != "ref" || entry["before_version"] != float64(3) || entry["after_version"] != float64(4) || entry["summary"].(map[string]any)["after_line_count"] != float64(1) {
+		t.Fatal("incomplete edit history", entry)
+	}
+	history = httptest.NewRequest("GET", "/history/cover?target=before", nil)
+	history.SetPathValue("album", "album")
+	history.SetPathValue("entry", "cover")
+	response = httptest.NewRecorder()
+	if err = s.getAlbumHistoryCover(response, history, owner); err != nil || response.Body.String() != string(old) {
+		t.Fatal("missing historical artwork", err)
+	}
 	prefs, err := loadRecommendations(ctx, s.db, owner, "library")
 	if err != nil || prefs.Version != 9 || !prefs.UseLastFM || len(prefs.Sources) != 2 || !prefs.DailyEnabled || prefs.DailyTime != "16:15" {
 		t.Fatal("preferences", err)

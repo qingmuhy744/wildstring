@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -58,13 +59,15 @@ const showDocuments = `SELECT s.metadata || jsonb_build_object('id',s.id,'title'
 
 const episodeDocuments = `SELECT e.metadata || jsonb_build_object(
 	'id',e.id,'podcast_id',e.show_id,'position_seconds',coalesce(p.position_seconds,0),
-	'completed',coalesce(p.completed,false),'favorite',f.user_id IS NOT NULL,
+	'progress_version',coalesce(p.version,0),'completed',coalesce(p.completed,false),'favorite',f.user_id IS NOT NULL,
 	'favorited',f.user_id IS NOT NULL,'loved',f.user_id IS NOT NULL,'favorited_at',f.created_at,
 	'podcast_title',p_show.title,'author',p_show.metadata->>'author','cover_url',CASE WHEN coalesce(p_show.metadata->>'upstream_cover','')<>'' THEN '/api/v1/podcasts/'||p_show.id||'/cover' ELSE '' END,'last_listened_at',p.updated_at,
 	'download_status',coalesce(j.status,CASE WHEN e.relative_path<>'' THEN 'downloaded' ELSE 'none' END),
 	'resource_saved',saved.user_id IS NOT NULL,'resource_automatic',automatic.user_id IS NOT NULL,
 	'resource_playback_cached',cached.user_id IS NOT NULL,
-	'audio_url',coalesce(nullif(e.upstream_audio,''),'/api/v1/podcasts/episodes/'||e.id||'/stream'))
+	'audio_url',coalesce(nullif(e.upstream_audio,''),'/api/v1/podcasts/episodes/'||e.id||'/stream'))` + episodeJoins
+
+const episodeJoins = `
 	FROM podcast_episodes e JOIN podcast_shows p_show ON p_show.id=e.show_id LEFT JOIN podcast_progress p ON p.episode_id=e.id AND p.user_id=$1
 	LEFT JOIN podcast_favorites f ON f.episode_id=e.id AND f.user_id=$1
 	LEFT JOIN podcast_saved_episodes saved ON saved.episode_id=e.id AND saved.user_id=$1
@@ -87,7 +90,7 @@ func (s *server) podcasts(w http.ResponseWriter, r *http.Request, u user) error 
 	return nil
 }
 
-func (s *server) podcast(w http.ResponseWriter, r *http.Request, u user) error {
+func (s *server) showDocument(r *http.Request, u user) (json.RawMessage, error) {
 	ctx := r.Context()
 	id := r.PathValue("show")
 	var show json.RawMessage
@@ -95,8 +98,18 @@ func (s *server) podcast(w http.ResponseWriter, r *http.Request, u user) error {
 		($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))
 		GROUP BY s.id,f.user_id`, u.ID, id, managesPodcasts(u)).Scan(&show)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return failure(404, "podcast_not_found")
+		return nil, failure(404, "podcast_not_found")
 	}
+	if err != nil {
+		return nil, err
+	}
+	return show, nil
+}
+
+func (s *server) podcast(w http.ResponseWriter, r *http.Request, u user) error {
+	ctx := r.Context()
+	id := r.PathValue("show")
+	show, err := s.showDocument(r, u)
 	if err != nil {
 		return err
 	}
@@ -178,14 +191,11 @@ func (s *server) podcastSection(w http.ResponseWriter, r *http.Request, u user) 
 		r.SetPathValue("podcast_id", r.PathValue("show"))
 		return s.listPodcastPeople(w, r, u)
 	}
-	if r.PathValue("section") == "episode-selection" {
-		return s.podcastEpisodeSelection(w, r, u)
-	}
-	if r.PathValue("section") == "episodes" {
+	if r.PathValue("section") == "episode-selection" || r.PathValue("section") == "episodes" {
 		return s.podcastEpisodesList(w, r, u)
 	}
 	if r.PathValue("section") == "playback" {
-		return s.podcastPlaybackSummary(w, r, u)
+		return s.podcast(w, r, u)
 	}
 	return failure(404, "route_not_found")
 }
@@ -207,7 +217,7 @@ func (s *server) episode(w http.ResponseWriter, r *http.Request, u user) error {
 }
 
 func (s *server) episodeStream(w http.ResponseWriter, r *http.Request, u user) error {
-	f, release, upstream, title, err := s.acquirePodcastMedia(r.Context(), r, u, r.PathValue("episode"))
+	f, release, origin, title, err := s.acquirePodcastMedia(r.Context(), r, u, r.PathValue("episode"))
 	if err != nil {
 		return err
 	}
@@ -233,10 +243,7 @@ func (s *server) episodeStream(w http.ResponseWriter, r *http.Request, u user) e
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 		return nil
 	}
-	if upstream == "" {
-		return failure(404, "episode_unavailable")
-	}
-	return s.serveRemoteEpisode(w, r, upstream, title)
+	return origin.serve(s, w, r, title)
 }
 
 func (s *server) episodeFavoriteIDs(w http.ResponseWriter, r *http.Request, u user) error {
@@ -349,6 +356,10 @@ func loadEpisodeProgress(r *http.Request, db queryable, u user) (episodeBookmark
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}
+	if current.UpdatedAt != nil {
+		t := current.UpdatedAt.UTC()
+		current.UpdatedAt = &t
+	}
 	return current, err
 }
 
@@ -427,15 +438,10 @@ func (s *server) saveEpisodeProgress(w http.ResponseWriter, r *http.Request, u u
 		(same && position == current.Position && (body.Event == "pause" || body.Event == "stop" || body.Event == "progress"))) {
 		completed = true
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	next := episodeBookmark{EpisodeID: current.EpisodeID, Version: current.Version + 1, SessionID: body.SessionID,
 		DeviceID: body.DeviceID, Sequence: body.Sequence, Position: position, Duration: duration, Completed: completed, UpdatedAt: &now}
-	_, err = tx.Exec(ctx, `INSERT INTO podcast_progress VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-		ON CONFLICT(user_id,episode_id) DO UPDATE SET version=excluded.version,session_id=excluded.session_id,
-		device_id=excluded.device_id,sequence=excluded.sequence,position_seconds=excluded.position_seconds,
-		duration_seconds=excluded.duration_seconds,completed=excluded.completed,updated_at=excluded.updated_at`,
-		u.ID, next.EpisodeID, next.Version, next.SessionID, next.DeviceID, next.Sequence, next.Position, next.Duration, next.Completed, now)
-	if err != nil {
+	if err := writeEpisodeProgress(ctx, tx, u, next); err != nil {
 		return err
 	}
 	if current.Completed != next.Completed {
@@ -447,8 +453,20 @@ func (s *server) saveEpisodeProgress(w http.ResponseWriter, r *http.Request, u u
 			return err
 		}
 	}
+	source := r.Header.Get("X-Wildstring-Handoff")
+	event := body.Event
+	if next.Completed || (source != "queue" && source != "show") {
+		event = ""
+	}
+	changed, err := recordLongPause(ctx, tx, u.ID, "podcast", next.EpisodeID, next.DeviceID, next.SessionID, next.Version, event, source)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if changed {
+		s.getCastHub().publish(u.ID, "playback.changed", object{"kind": "podcast", "version": next.Version})
 	}
 	writeJSON(w, 200, next)
 	return nil
@@ -474,6 +492,10 @@ func loadPodcastQueue(r *http.Request, db queryable, u user) (episodeQueue, erro
 		Scan(&result.Version, &result.Items, &result.DeviceID, &result.UpdatedAt, &result.Notice)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
+	}
+	if result.UpdatedAt != nil {
+		t := result.UpdatedAt.UTC()
+		result.UpdatedAt = &t
 	}
 	return result, err
 }
@@ -542,7 +564,7 @@ func (s *server) savePodcastQueue(w http.ResponseWriter, r *http.Request, u user
 		writeJSON(w, 422, object{"detail": object{"code": "episode_unavailable", "episode_id": missing[0], "dropped_episode_ids": missing}})
 		return nil
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	result := episodeQueue{Version: current.Version + 1, Items: []queueItem{}, DeviceID: body.DeviceID, UpdatedAt: &now}
 	seen := map[string]bool{}
 	for _, item := range body.Items {
@@ -598,5 +620,17 @@ func (s *server) savePodcastResume(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	writeJSON(w, 200, body)
+	return nil
+}
+
+func writeEpisodeProgress(ctx context.Context, tx pgx.Tx, u user, next episodeBookmark) error {
+	_, err := tx.Exec(ctx, `INSERT INTO podcast_progress VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT(user_id,episode_id) DO UPDATE SET version=excluded.version,session_id=excluded.session_id,
+		device_id=excluded.device_id,sequence=excluded.sequence,position_seconds=excluded.position_seconds,
+		duration_seconds=excluded.duration_seconds,completed=excluded.completed,updated_at=excluded.updated_at`,
+		u.ID, next.EpisodeID, next.Version, next.SessionID, next.DeviceID, next.Sequence, next.Position, next.Duration, next.Completed, next.UpdatedAt)
+	if err != nil {
+		return err
+	}
 	return nil
 }

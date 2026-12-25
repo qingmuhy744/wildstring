@@ -3,7 +3,6 @@ export const preferencesChanged = 'wildstring:preferences-user-changed';
 const legacyOwner = 'wildstring:preferences-legacy-owner';
 const legacyKeys = [
   'wildstring-theme',
-  'wildstring-playback-style',
   'wildstring:track-list-size',
   'wildstring-lyric-size',
   'wildstring:active_view',

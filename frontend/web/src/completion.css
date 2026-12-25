@@ -168,29 +168,6 @@
   }
 }
 
-.sidebar {
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-.sidebar > * {
-  flex-shrink: 0;
-}
-.sidebar .nav-button {
-  padding-block: 10px;
-  margin-top: 4px;
-}
-.sidebar .brand {
-  margin-bottom: 30px;
-}
-@media (min-width: 761px) and (max-height: 850px) {
-  .sidebar-bottom p {
-    display: none;
-  }
-  .sidebar-bottom {
-    padding-top: 8px;
-  }
-}
-
 [data-theme='light'] .recommendation-feedback div {
   background: var(--surface-subtle);
   color: var(--text);
@@ -201,8 +178,8 @@
 }
 [data-theme='light'] .completion-page input,
 [data-theme='light'] .completion-page textarea {
-  background: #fffdf8;
-  color: #2a2b25;
+  background: var(--surface-input);
+  color: var(--text);
   border-color: var(--border);
 }
 .player-options {
@@ -221,13 +198,13 @@
 
 [data-theme='light'] .mobile-section,
 [data-theme='light'] .sleep-popover select {
-  background-color: #fffdf8;
-  color: #2a2b25;
+  background-color: var(--surface-input);
+  color: var(--text);
   border-color: var(--border);
 }
 [data-theme='light'] select {
-  background-color: #fffdf8;
-  color: #2a2b25;
+  background-color: var(--surface-input);
+  color: var(--text);
 }
 @media (min-width: 761px) {
   .player {
@@ -251,7 +228,7 @@
 }
 @media (min-width: 761px) and (max-width: 1100px) {
   .player {
-    padding-block: 10px;
+    padding-block: 10px calc(10px + env(safe-area-inset-bottom));
   }
   .player .player-options {
     max-width: 320px;

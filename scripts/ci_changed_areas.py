@@ -35,7 +35,7 @@ INERT = (
 
 # Backend tests, including the containerized suite, use the shared scripts.
 BACKEND = (
-    "backend/",
+    "backend-go/",
     "scripts/",
     "tests/",
     "deploy/",
@@ -48,7 +48,7 @@ BACKEND = (
 # The Web build, its Playwright suites, and the synthetic API they run against.
 WEB = (
     "frontend/web/",
-    "backend/",
+    "backend-go/",
     "scripts/",
     "tests/",
     "Makefile",
@@ -61,10 +61,12 @@ WEB = (
 ANDROID = (
     "frontend/android/",
     "tests/fixtures/audio/",
-    "backend/",
+    "backend-go/",
     "scripts/package_android.py",
     "scripts/retry_on_429.sh",
     "scripts/serve_web_tests.py",
+    "scripts/ci_synthetic_api.sh",
+    "scripts/install_audio_deps.sh",
     "scripts/smoke_android_release.py",
     "Makefile",
     ".github/workflows/android.yml",

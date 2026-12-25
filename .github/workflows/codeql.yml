@@ -34,12 +34,19 @@ jobs:
             build-mode: none
           - language: python
             build-mode: none
+          - language: go
+            build-mode: manual
           - language: java-kotlin
             build-mode: manual
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: backend-go/go.mod
+          cache: false
       - if: matrix.language == 'java-kotlin'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -63,6 +70,9 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           config-file: .github/codeql/config.yml
+      - name: Compile the Go server for extraction
+        if: matrix.language == 'go'
+        run: go -C backend-go build -o /dev/null ./...
       - name: Compile Android Kotlin for extraction
         if: matrix.language == 'java-kotlin'
         run: scripts/retry_on_429.sh make android-codeql

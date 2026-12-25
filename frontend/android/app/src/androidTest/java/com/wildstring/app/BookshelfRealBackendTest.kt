@@ -25,8 +25,8 @@ import com.wildstring.app.ui.PdfPages
 import com.wildstring.app.ui.PdfPens
 import com.wildstring.app.ui.pdfCache
 import com.wildstring.app.ui.pdfFile
-import com.wildstring.app.ui.classicDarkColors
-import com.wildstring.app.ui.classicLightColors
+import com.wildstring.app.ui.darkColors
+import com.wildstring.app.ui.lightColors
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -75,11 +75,11 @@ class BookshelfRealBackendTest {
         }
     }
 
-    private fun setDarkPaper(dark: Boolean) {
-        // The same account retains paper preferences across books and test retries.
-        val paper = compose.onNodeWithText(uiString(R.string.books_dark))
-        if (paper.fetchSemanticsNode().config[SemanticsProperties.Selected] != dark) paper.performClick()
-        paper.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, dark))
+    private fun setReaderDarkMode(dark: Boolean) {
+        // The same account retains reader preferences across books and test retries.
+        val darkMode = compose.onNodeWithText(uiString(R.string.books_dark))
+        if (darkMode.fetchSemanticsNode().config[SemanticsProperties.Selected] != dark) darkMode.performClick()
+        darkMode.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, dark))
     }
 
     @Test fun opensLibraryAndReadsInBothModes() {
@@ -94,9 +94,11 @@ class BookshelfRealBackendTest {
         compose.waitUntil(20_000) { connecting.isCompleted && vm.state.value.connected && !vm.state.value.loading }
         openBookshelf()
         if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
-            val navOrder = listOf("nav-library", "nav-podcast", "nav-search", "nav-books", "nav-mine")
-                .map { compose.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot.left }
-            assertTrue("Bottom bar must center Discover symmetrically: $navOrder", navOrder.zipWithNext().all { (a, b) -> a < b })
+            val navOrder = listOf("nav-search", "nav-library", "nav-podcast", "nav-books")
+                .map { compose.onNode(hasTestTag(it) and hasAnyAncestor(hasTestTag("bottom-navigation"))).fetchSemanticsNode().boundsInRoot.left }
+            assertTrue("Content destinations must retain their order: $navOrder", navOrder.zipWithNext().all { (a, b) -> a < b })
+            compose.onNode(hasTestTag("nav-mine") and hasAnyAncestor(hasTestTag("bottom-navigation"))).assertDoesNotExist()
+            compose.onNodeWithTag("nav-mine").assertIsDisplayed()
         }
         val book = hasText("Portable Pages", substring = true) and hasClickAction()
         compose.waitUntil(20_000) { compose.onAllNodes(book).fetchSemanticsNodes().isNotEmpty() }
@@ -212,7 +214,7 @@ class BookshelfRealBackendTest {
                 val bounds = input.fetchSemanticsNode().boundsInRoot
                 val x = (bounds.left + bounds.width * 0.7f).toInt()
                 val y = bounds.center.y.toInt()
-                val background = (if (theme == "dark") classicDarkColors else classicLightColors).surfaceContainerLow.toArgb()
+                val background = (if (theme == "dark") darkColors else lightColors).surfaceVariant.toArgb()
                 capture("assistant-phone-$theme.png") { image -> image.getPixel(x, y) == background }
             }
             compose.runOnIdle { vm.settings.appearance("light") }
@@ -234,7 +236,7 @@ class BookshelfRealBackendTest {
         compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
         compose.onNodeWithTag("book-reader-bottom-bar").assertDoesNotExist()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-        setDarkPaper(false)
+        setReaderDarkMode(false)
         val paginated = compose.onAllNodesWithText(uiString(R.string.books_pages))
         if (paginated.fetchSemanticsNodes().isNotEmpty()) paginated.onFirst().performClick()
         compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsDisplayed()
@@ -367,7 +369,7 @@ class BookshelfRealBackendTest {
                 items.last().get("block_index").asInt == 1
         }
         compose.runOnIdle { vm.settings.appearance("dark") }
-        setDarkPaper(true)
+        setReaderDarkMode(true)
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         compose.onNode(hasText(uiString(R.string.books_contents)) and hasClickAction()).performClick()
         compose.onNodeWithText("Chapter 2 — The Door").assertIsDisplayed()
@@ -379,7 +381,7 @@ class BookshelfRealBackendTest {
         capture("reader-selection-toolbar-dark.png")
         compose.onNodeWithContentDescription(uiString(R.string.books_write_annotation)).performClick()
         compose.onAllNodesWithText(uiString(R.string.books_close), substring = false).assertCountEquals(1)
-        val dialogSurface = classicDarkColors.surfaceContainerLow.toArgb()
+        val dialogSurface = darkColors.surfaceContainerLow.toArgb()
         val dialogDrawn: (Bitmap) -> Boolean = { frame ->
             frame.getPixel(frame.width / 2 + 100, frame.height / 2 - 100) == dialogSurface
         }
@@ -1142,7 +1144,7 @@ class BookshelfRealBackendTest {
                 compose.waitUntil(15_000) { compose.onAllNodes(tools).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("book-reader-audio-toggle").assertIsDisplayed()
                 compose.onNode(tools).performClick()
-                setDarkPaper(false)
+                setReaderDarkMode(false)
                 compose.onNode(tools).performClick()
                 val stage = compose.onNodeWithTag("book-reader-stage").getBoundsInRoot()
                 compose.onNodeWithTag("book-reader-audio-toggle").performClick()

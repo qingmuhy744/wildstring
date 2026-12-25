@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { login, personalSettings, section, test } from './helpers';
 
 test('桌面应用清单和本机图标完整，缓存仅包含页面资源', async ({ page }) => {
@@ -13,7 +13,7 @@ test('桌面应用清单和本机图标完整，缓存仅包含页面资源', as
     headers.set('X-Test-Shell', 'previous');
     const old = await caches.open('wildstring-shell-fixture');
     await old.put(path, new Response(await response.arrayBuffer(), { headers }));
-    await old.put('/index.html', new Response('stale shell'));
+    await old.put('/', new Response('stale shell'));
     return path;
   });
   await page.goto('/');
@@ -74,7 +74,7 @@ test('桌面应用清单和本机图标完整，缓存仅包含页面资源', as
         const shell = await caches.open(key);
         return [
           (await shell.match(path))?.headers.get('X-Test-Shell'),
-          (await (await shell.match('/index.html'))?.text())?.includes(path),
+          (await (await shell.match('/'))?.text())?.includes(path),
         ];
       },
       { path: previous, key: cached.keys[0] },
@@ -121,22 +121,22 @@ test('深色与浅色主题同步更新所有 theme-color 标签', async ({ page
         els.map((el) => ({ media: el.getAttribute('media'), content: el.getAttribute('content') })),
       );
   await expect.poll(colors).toEqual([
-    { media: '(prefers-color-scheme: light)', content: '#181614' },
-    { media: '(prefers-color-scheme: dark)', content: '#181614' },
+    { media: '(prefers-color-scheme: light)', content: '#121212' },
+    { media: '(prefers-color-scheme: dark)', content: '#121212' },
   ]);
   await login(page);
   const appearance = await personalSettings(page, 'appearance');
   const themeSelect = appearance.getByRole('combobox', { name: '外观模式' });
   await themeSelect.selectOption('light');
   await expect.poll(colors).toEqual([
-    { media: '(prefers-color-scheme: light)', content: '#f6f3ed' },
-    { media: '(prefers-color-scheme: dark)', content: '#f6f3ed' },
+    { media: '(prefers-color-scheme: light)', content: '#fafafa' },
+    { media: '(prefers-color-scheme: dark)', content: '#fafafa' },
   ]);
   await page.emulateMedia({ colorScheme: 'light' });
   await themeSelect.selectOption('dark');
   await expect.poll(colors).toEqual([
-    { media: '(prefers-color-scheme: light)', content: '#181614' },
-    { media: '(prefers-color-scheme: dark)', content: '#181614' },
+    { media: '(prefers-color-scheme: light)', content: '#121212' },
+    { media: '(prefers-color-scheme: dark)', content: '#121212' },
   ]);
 });
 
@@ -184,5 +184,94 @@ test('离线保存按需申请持久化存储，失败或拒绝不阻塞下载',
     await expect(rejectedPage.getByLabel('离线音乐', { exact: true })).toContainText('已离线保存');
   } finally {
     await rejectedContext.close();
+  }
+});
+
+test('播放中就绪的新版本保留当前音频，暂停后由用户刷新', async ({ page }) => {
+  await login(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  const audio = page.locator('.player audio');
+  await expect
+    .poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime))
+    .toBeGreaterThan(0);
+  const previous = await audio.elementHandle();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js?fixture-update', { updateViaCache: 'none' });
+  });
+  await expect(page.getByRole('button', { name: '暂停播放后更新' })).toBeDisabled();
+  expect(await previous!.evaluate((el) => el === document.querySelector('.player audio'))).toBe(
+    true,
+  );
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(false);
+  await page.locator('.player').getByRole('button', { name: '暂停', exact: true }).click();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button', { name: '刷新并更新' }).click(),
+  ]);
+  await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toContain(
+    'fixture-update',
+  );
+});
+
+test('独立窗口保留系统安全区域，并隐藏重复安装入口', async ({ baseURL }, info) => {
+  // The headless shell ignores display-mode emulation. Install in an isolated Chromium profile.
+  const home = info.outputPath('home');
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium',
+    baseURL,
+    locale: 'zh-CN',
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_DATA_HOME: home,
+      XDG_CONFIG_HOME: home,
+      XDG_CACHE_HOME: home,
+    },
+  });
+  try {
+    const tab = context.pages()[0];
+    await tab.goto('/');
+    await tab.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    const browser = await context.newCDPSession(tab);
+    const manifestId = tab.url();
+    expect((await browser.send('Page.getInstallabilityErrors')).installabilityErrors).toEqual([]);
+    await browser.send('PWA.install', { manifestId });
+    try {
+      await browser.send('PWA.changeAppUserSettings', { manifestId, displayMode: 'standalone' });
+      const [page] = await Promise.all([
+        context.waitForEvent('page'),
+        browser.send('PWA.launch', { manifestId }),
+      ]);
+      await page.waitForURL(manifestId);
+      const app = await context.newCDPSession(page);
+      await app.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 16, bottom: 28 } });
+      await login(page);
+      await personalSettings(page, 'about');
+      const status = page.getByRole('region', { name: '桌面应用' });
+      await expect(status).toContainText('独立窗口');
+      await expect(page.getByRole('button', { name: '安装撒野' })).toHaveCount(0);
+      const sidebar = page.locator('.sidebar');
+      const player = page.locator('.player');
+      for (const [width, height, top, bottom] of [
+        [1360, 900, 34, 44],
+        [900, 720, 28, 38],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await expect(sidebar).toHaveCSS('padding-top', top + 'px');
+        await expect(player).toHaveCSS('padding-bottom', bottom + 'px');
+        const [nav, bar] = await Promise.all([sidebar.boundingBox(), player.boundingBox()]);
+        expect(nav!.y + nav!.height).toBeLessThanOrEqual(bar!.y + 1);
+        await page.screenshot({
+          path: info.outputPath(`standalone-${width}.png`),
+          animations: 'disabled',
+        });
+      }
+    } finally {
+      await browser.send('PWA.uninstall', { manifestId });
+    }
+  } finally {
+    await context.close();
   }
 });

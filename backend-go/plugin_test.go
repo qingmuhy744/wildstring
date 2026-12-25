@@ -119,7 +119,7 @@ func mockPluginCatalog(t *testing.T) (*tls.Config, map[string]string) {
 		_, _ = w.Write([]byte(`{"value":[{"id":"one","title":"Scan fixture","artists":["Test Artist"],"album":"Fixture","duration_ms":60000,"source_url":"https://catalog.example/item/one"}]}`))
 	})
 	mock.HandleFunc("GET /lyrics", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"value":{"format":"yrc","original":"[1000,2000](1000,500,0)可核对的(1500,500,0)合成歌词","translation":"[00:01.00]Verifiable synthetic lyrics","romanization":"[00:01.00]ke he dui de he cheng ge ci"}}`))
+		_, _ = w.Write([]byte(`{"value":{"format":"yrc","original":"[1000,2000](1000,500,0)可核对的(1500,500,0)合成歌词","translation":"[00:01.20]Verifiable synthetic lyrics","romanization":"[00:01.00]ke he dui de he cheng ge ci"}}`))
 	})
 	srv := httptest.NewTLSServer(mock)
 	t.Cleanup(srv.Close)
@@ -361,6 +361,7 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	// RBAC + v3 WASI import
 	request("POST", root+"/import", "listener", zipBytes, 403)
 	request("POST", root+"/import", "owner", zipBytes, 200)
+	request("POST", root+"/import?expected_version=1&expected_id=synthetic", "owner", zipBytes, 409)
 	listResp := request("GET", root, "owner", nil, 200)
 	if !strings.Contains(listResp.Body.String(), `"api_version":3`) || !strings.Contains(listResp.Body.String(), `"catalog.example"`) {
 		t.Fatalf("unexpected plugin list: %s", listResp.Body.String())
@@ -443,9 +444,10 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	}
 	var discovered struct {
 		Items []struct {
-			ID      string `json:"id"`
-			File    string `json:"file_version"`
-			Version int    `json:"lyrics_version"`
+			ID      string                 `json:"id"`
+			File    string                 `json:"file_version"`
+			Version int                    `json:"lyrics_version"`
+			Preview normalizedPluginLyrics `json:"normalized"`
 		} `json:"items"`
 	}
 	result := request("GET", lyricsPath, "owner", nil, 200)
@@ -453,6 +455,10 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 		t.Fatalf("plugin candidates unavailable: %s", result.Body.String())
 	}
 	candidate := discovered.Items[0]
+	if len(candidate.Preview.Lines) != 1 || candidate.Preview.Lines[0].Translation != "Verifiable synthetic lyrics" ||
+		candidate.Preview.Lines[0].Romanization != "ke he dui de he cheng ge ci" {
+		t.Fatalf("missing language fields in preview: %s", result.Body.String())
+	}
 	applyBody, _ := json.Marshal(object{"version": candidate.Version, "file_version": candidate.File, "offset_ms": 100})
 	applyPath := "/api/v1/manage/lyric-candidates/" + candidate.ID + "/apply"
 	request("POST", applyPath, "owner", applyBody, 200)
@@ -464,6 +470,7 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	}
 	line := applied.Lines[0]
 	if line.Text != "可核对的合成歌词" || line.Time == nil || *line.Time != 1100 ||
+		line.Translation != candidate.Preview.Lines[0].Translation || line.Romanization != candidate.Preview.Lines[0].Romanization ||
 		len(line.Words) != 2 || line.Words[0].Start != 1100 ||
 		len(applied.Layers["translation"]) != 1 || len(applied.Layers["romanization"]) != 1 {
 		t.Fatalf("applied lyrics missing or offset mismatch: %s", lyrics.Body.String())

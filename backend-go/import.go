@@ -459,17 +459,22 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		res.err = err
 		return res
 	}
-	temp, err := os.CreateTemp(managed, ".import-*."+format)
-	if err != nil {
-		res.err = err
-		return res
-	}
-	tempName := temp.Name()
-	defer os.Remove(tempName)
 	digest := sha256.New()
-	_, copyError := io.Copy(io.MultiWriter(temp, digest), in)
-	closeError := temp.Close()
-	if err := errors.Join(copyError, closeError); err != nil {
+	tempName := filepath.Join(media, name)
+	if overrides.inPlace {
+		_, err = io.Copy(digest, in)
+	} else {
+		temp, createErr := os.CreateTemp(managed, ".import-*."+format)
+		if createErr != nil {
+			res.err = createErr
+			return res
+		}
+		tempName = temp.Name()
+		defer os.Remove(tempName)
+		_, copyErr := io.Copy(io.MultiWriter(temp, digest), in)
+		err = errors.Join(copyErr, temp.Close())
+	}
+	if err != nil {
 		res.err = err
 		return res
 	}
@@ -563,12 +568,11 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	if len(albumArtists) == 0 {
 		albumArtists = artistNames
 	}
-	albumID := ""
-	if album != "" {
-		albumID = importID(library, normalize(album), normalize(strings.Join(albumArtists, " ")))
-	}
+	albumID := musicAlbumID(library, album, albumArtists, name)
 	final := filepath.Join(managed, filename)
-	if overrides.hardlinkSource != nil {
+	if overrides.inPlace {
+		final = tempName
+	} else if overrides.hardlinkSource != nil {
 		original, err := overrides.hardlinkSource.Open(name)
 		if err != nil {
 			res.err = err
@@ -598,9 +602,11 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		res.err = err
 		return res
 	}
-	if err := copyMusicSidecars(source, managed, final, name, overrides.assetsCopied); err != nil {
-		res.err = err
-		return res
+	if !overrides.inPlace {
+		if err := copyMusicSidecars(source, managed, final, name, overrides.assetsCopied); err != nil {
+			res.err = err
+			return res
+		}
 	}
 	finalInfo, err := os.Stat(final)
 	if err != nil {
@@ -694,6 +700,7 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 }
 
 type importOverrides struct {
+	inPlace        bool
 	assetsCopied   *int
 	artist, album  string
 	review         map[string]any
@@ -870,7 +877,10 @@ func readSidecarWithTags(source *os.Root, name string, tags map[string]string) (
 			if err != nil || parsed.Kind == "none" {
 				continue
 			}
-			origin := "sidecar"
+			origin := "sidecar_lrc"
+			if extension == ".txt" {
+				origin = "sidecar_text"
+			}
 			parsed.Source = &origin
 			raw, err := json.Marshal(parsed)
 			if err != nil {
@@ -914,18 +924,21 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	if err != nil {
 		return err
 	}
-	target := s.media.Name()
-	if managedRoot != "" {
-		target = managedRoot
+	id := importID(input.Name, time.Now().UTC().Format(time.RFC3339Nano))
+	if managedRoot == "" {
+		dir := filepath.Join("music-libraries", id)
+		if err := s.media.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		managedRoot = filepath.Join(s.media.Name(), dir)
 	}
 	if mode == "hardlink" {
-		if err := s.preflightMusicHardlink(target, roots); err != nil {
+		if err := s.preflightMusicHardlink(managedRoot, roots); err != nil {
 			return err
 		}
 	}
 	enabled := input.Enabled == nil || *input.Enabled
 	defaultAccess := input.DefaultAccess != nil && *input.DefaultAccess
-	id := importID(input.Name, time.Now().UTC().Format(time.RFC3339Nano))
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		return err
@@ -943,6 +956,6 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	writeJSON(w, 201, localLibraryDocument(id, input.Name, enabled, defaultAccess, 1, target, mode, roots, input.PausedSourceRoots))
+	writeJSON(w, 201, localLibraryDocument(id, input.Name, enabled, defaultAccess, 1, managedRoot, mode, roots, input.PausedSourceRoots))
 	return nil
 }

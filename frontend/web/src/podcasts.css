@@ -39,7 +39,7 @@
 .podcasts-badge {
   font-size: 0.75rem;
   padding: 0.25rem 0.6rem;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--accent-container);
   color: var(--on-accent-container);
   font-weight: 500;
@@ -187,7 +187,7 @@
   font-size: 0.7rem;
   font-weight: 700;
   padding: 0.2rem 0.5rem;
-  border-radius: 999px;
+  border-radius: 8px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
@@ -256,7 +256,7 @@
 .podcast-card-unplayed {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -416,7 +416,7 @@
   justify-content: center;
   min-height: 44px;
   padding: 8px 16px;
-  border-radius: 999px;
+  border-radius: 8px;
   gap: 6px;
   white-space: nowrap;
   font-weight: 500;
@@ -1163,7 +1163,7 @@
   color: var(--on-accent-container);
   background: var(--accent-container);
   padding: 0.15rem 0.5rem;
-  border-radius: 999px;
+  border-radius: 8px;
   font-weight: 500;
 }
 
@@ -1209,7 +1209,7 @@
   height: 18px;
   min-width: 18px;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: 8px;
   margin-left: 0.35rem;
 }
 
@@ -1220,7 +1220,7 @@
 
 .podcasts-action-btn.highlight-pulse {
   position: relative;
-  border-color: rgba(var(--accent-rgb), 0.7);
+  border-color: rgb(var(--accent-rgb) / 0.7);
 }
 
 .podcasts-action-btn.highlight-pulse::after {
@@ -1263,7 +1263,7 @@
 .queue-badge {
   font-size: 0.75rem;
   padding: 0.2rem 0.6rem;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--tag-bg);
   color: var(--text);
   display: inline-flex;
@@ -1464,7 +1464,7 @@
   width: 100%;
   height: 6px;
   background: var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   overflow: hidden;
   position: relative;
 }
@@ -1472,7 +1472,7 @@
 .queue-progress-bar-fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: 8px;
   position: relative;
 }
 
@@ -1617,7 +1617,7 @@
 .podcasts-page .podcasts-empty-state {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(145deg, var(--podcast-panel-raised), var(--podcast-panel));
+  background: var(--podcast-panel-raised);
   border: 1px solid var(--podcast-line);
   box-shadow: 0 18px 42px rgb(43 40 37 / 7%);
 }
@@ -2728,7 +2728,7 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--podcast-panel-raised);
   border: 1px solid var(--podcast-line);
   color: var(--podcast-subtle);
@@ -2821,7 +2821,7 @@
   font-size: 12px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--accent-container);
   color: var(--on-accent-container);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
@@ -3193,7 +3193,7 @@
   min-height: 32px;
   padding: 4px 11px;
   border: 1px solid var(--podcast-line);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--podcast-panel-raised);
   color: var(--podcast-ink);
   font-size: 12px;

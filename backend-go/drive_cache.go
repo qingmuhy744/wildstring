@@ -6,76 +6,120 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
 )
 
 var driveCacheMu sync.Mutex
-var driveCacheKeys sync.Map
 
-func driveCacheKey(collection, library, id string) *sync.Mutex {
-	key := collection + "\x00" + library + "\x00" + id
-	value, _ := driveCacheKeys.LoadOrStore(key, &sync.Mutex{})
-	return value.(*sync.Mutex)
+// Seek offsets are unbounded. Retain a key only for the lifetime of its active fills.
+type driveFill struct {
+	mu    sync.Mutex
+	users int
 }
+
+var driveFills = map[string]*driveFill{}
+
+func lockDriveFill(collection, library, id string) func() {
+	key := collection + "\x00" + library + "\x00" + id
+	driveCacheMu.Lock()
+	fill := driveFills[key]
+	if fill == nil {
+		fill = &driveFill{}
+		driveFills[key] = fill
+	}
+	fill.users++
+	driveCacheMu.Unlock()
+	fill.mu.Lock()
+	return func() {
+		fill.mu.Unlock()
+		driveCacheMu.Lock()
+		fill.users--
+		if fill.users == 0 {
+			delete(driveFills, key)
+		}
+		driveCacheMu.Unlock()
+	}
+}
+
 func (s *server) driveCacheUsed(r *http.Request, collection, library string) (int64, error) {
 	var size int64
-	err := s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(size_bytes),0) FROM drive_media_cache WHERE collection=$1 AND library_id=$2`, collection, library).Scan(&size)
+	err := s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(size_bytes),0) FROM drive_media_cache WHERE $1='server' OR (collection=$1 AND library_id=$2)`, collection, library).Scan(&size)
 	return size, err
 }
+
 func (d *driveService) cacheQuota(r *http.Request, collection, library string) (int64, error) {
 	var mb int64
-	var err error
-	if collection == "music" {
-		err = d.s.db.QueryRow(r.Context(), `SELECT cache_max_mb FROM drive_music_libraries WHERE library_id=$1`, library).Scan(&mb)
-	} else if collection == "books" {
-		err = d.s.db.QueryRow(r.Context(), `SELECT cache_max_mb FROM drive_book_libraries WHERE library_id=$1`, library).Scan(&mb)
-	} else {
-		return 0, failure(422, "invalid_request")
-	}
+	err := d.s.db.QueryRow(r.Context(), `SELECT least(s.cache_max_mb, CASE $1::text
+   WHEN 'music' THEN m.cache_max_mb WHEN 'books' THEN b.cache_max_mb ELSE s.cache_max_mb END)
+ FROM drive_server_settings s LEFT JOIN drive_music_libraries m ON $1='music' AND m.library_id=$2
+ LEFT JOIN drive_book_libraries b ON $1='books' AND b.library_id=$2
+ WHERE $1 IN ('server','podcasts') OR m.library_id IS NOT NULL OR b.library_id IS NOT NULL`, collection, library).Scan(&mb)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, failure(404, "remote_storage_library_not_found")
 	}
 	return mb << 20, err
 }
-func (d *driveService) trimCache(r *http.Request, collection, library string, quota int64) error {
-	rows, err := d.s.db.Query(r.Context(), `SELECT remote_file_id,path,size_bytes FROM drive_media_cache WHERE collection=$1 AND library_id=$2 ORDER BY accessed_at DESC,remote_file_id`, collection, library)
+
+func (d *driveService) serverCache(w http.ResponseWriter, r *http.Request, u user) error {
+	if r.Method == http.MethodPut {
+		var body struct {
+			Max *int `json:"cache_max_mb"`
+		}
+		if err := readJSON(w, r, &body); err != nil {
+			return err
+		}
+		if body.Max == nil || *body.Max < 0 || *body.Max > 1048576 {
+			return failure(422, "invalid_request")
+		}
+		driveCacheMu.Lock()
+		defer driveCacheMu.Unlock()
+		if _, err := d.s.db.Exec(r.Context(), `UPDATE drive_server_settings SET cache_max_mb=$1`, *body.Max); err != nil {
+			return err
+		}
+		if err := d.trimCache(r, "server", "", int64(*body.Max)<<20); err != nil {
+			return err
+		}
+	}
+	limit, err := d.cacheQuota(r, "server", "")
 	if err != nil {
 		return err
 	}
-	type entry struct {
-		id, path string
-		size     int64
-	}
-	items := []entry{}
-	var total int64
-	for rows.Next() {
-		var item entry
-		if err = rows.Scan(&item.id, &item.path, &item.size); err != nil {
-			rows.Close()
-			return err
-		}
-		items = append(items, item)
-		total += item.size
-	}
-	err = rows.Err()
-	rows.Close()
+	used, err := d.s.driveCacheUsed(r, "server", "")
 	if err != nil {
 		return err
 	}
-	for i := len(items) - 1; i >= 0 && total > quota; i-- {
-		item := items[i]
-		if _, err = d.s.db.Exec(r.Context(), `DELETE FROM drive_media_cache WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3`, collection, library, item.id); err != nil {
-			return err
-		}
-		if err = d.s.media.Remove(item.path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		total -= item.size
-	}
+	writeJSON(w, 200, object{"cache_max_mb": limit >> 20, "cache_used_bytes": used})
 	return nil
 }
+
+func (d *driveService) trimCache(r *http.Request, collection, library string, quota int64) error {
+	// Evict the least recently read originals first, across all collections for the server cap.
+	rows, err := d.s.db.Query(r.Context(), `WITH ranked AS (
+  SELECT collection,library_id,remote_file_id,sum(size_bytes) OVER
+   (ORDER BY accessed_at DESC,collection,library_id,remote_file_id) AS used
+  FROM drive_media_cache WHERE $1='server' OR (collection=$1 AND library_id=$2))
+ DELETE FROM drive_media_cache c USING ranked x WHERE x.used>$3 AND
+ (c.collection,c.library_id,c.remote_file_id)=(x.collection,x.library_id,x.remote_file_id) RETURNING c.path`, collection, library, quota)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var filename string
+		if err := rows.Scan(&filename); err != nil {
+			return err
+		}
+		if err := d.s.media.Remove(filename); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func (d *driveService) setCacheLimit(w http.ResponseWriter, r *http.Request, u user) error {
 	var b struct {
 		Collection string `json:"collection"`
@@ -85,7 +129,7 @@ func (d *driveService) setCacheLimit(w http.ResponseWriter, r *http.Request, u u
 	if err := readJSON(w, r, &b); err != nil {
 		return err
 	}
-	if b.CacheMaxMB < 0 || b.CacheMaxMB > 1048576 {
+	if b.Collection != "music" && b.Collection != "books" || b.CacheMaxMB < 0 || b.CacheMaxMB > 1048576 {
 		return failure(422, "invalid_request")
 	}
 	if _, err := d.cacheQuota(r, b.Collection, b.LibraryID); err != nil {
@@ -120,6 +164,9 @@ func (d *driveService) clearCache(w http.ResponseWriter, r *http.Request, u user
 	if err := readJSON(w, r, &b); err != nil {
 		return err
 	}
+	if b.Collection != "music" && b.Collection != "books" && !(b.Collection == "server" && b.LibraryID == "") {
+		return failure(422, "invalid_request")
+	}
 	if _, err := d.cacheQuota(r, b.Collection, b.LibraryID); err != nil {
 		return err
 	}
@@ -135,7 +182,7 @@ func (d *driveService) clearCache(w http.ResponseWriter, r *http.Request, u user
 	writeJSON(w, 200, object{"collection": b.Collection, "library_id": b.LibraryID, "cleared_bytes": before})
 	return nil
 }
-func (d *driveService) cachedResponse(w http.ResponseWriter, r *http.Request, collection, library, id, version string) (bool, error) {
+func (d *driveService) cachedResponse(w http.ResponseWriter, r *http.Request, collection, library, id, version string, fullSize int64, partial bool) (bool, error) {
 	var filename, storedVersion string
 	var size int64
 	err := d.s.db.QueryRow(r.Context(), `SELECT path,remote_version,size_bytes FROM drive_media_cache WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3`, collection, library, id).Scan(&filename, &storedVersion, &size)
@@ -158,7 +205,21 @@ func (d *driveService) cachedResponse(w http.ResponseWriter, r *http.Request, co
 		return false, nil
 	}
 	_, _ = d.s.db.Exec(r.Context(), `UPDATE drive_media_cache SET accessed_at=now() WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3`, collection, library, id)
-	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	if partial {
+		start, _, ok := driveRequestedRange(r.Header.Get("Range"), fullSize)
+		if !ok {
+			return false, nil
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+size-1, fullSize))
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.WriteHeader(206)
+		if r.Method != "HEAD" {
+			_, _ = io.Copy(w, f)
+		}
+	} else {
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	}
 	return true, nil
 }
 
@@ -175,6 +236,28 @@ func (w *driveCacheWriter) Write(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// Only single byte ranges have a reusable cache identity. Let Drive resolve other forms.
+func driveRequestedRange(value string, size int64) (int64, int64, bool) {
+	if !strings.HasPrefix(value, "bytes=") || size <= 0 {
+		return 0, 0, false
+	}
+	first, last, ok := strings.Cut(value[6:], "-")
+	start, err := strconv.ParseInt(first, 10, 64)
+	if !ok || err != nil || start < 0 || start >= size {
+		return 0, 0, false
+	}
+	end := size - 1
+	if last != "" {
+		n, err := strconv.ParseInt(last, 10, 64)
+		if err != nil || n < start {
+			return 0, 0, false
+		}
+		end = min(n, end)
+	}
+	return start, end, true
+}
+
 func (d *driveService) serveDriveMedia(w http.ResponseWriter, r *http.Request, a driveAccount, collection, library, id, version string, size int64) error {
 	if a.Status != "connected" {
 		return failure(503, "remote_storage_auth_required")
@@ -183,11 +266,21 @@ func (d *driveService) serveDriveMedia(w http.ResponseWriter, r *http.Request, a
 	if err != nil {
 		return err
 	}
-	key := driveCacheKey(collection, library, id)
-	key.Lock()
-	defer key.Unlock()
-	if cached, err := d.cachedResponse(w, r, collection, library, id, version); cached || err != nil {
-		return err
+	cacheID := id
+	start, end, single := driveRequestedRange(r.Header.Get("Range"), size)
+	partial := single && (start > 0 || end+1 < size)
+	if partial {
+		cacheID = fmt.Sprintf("%s:%d-%d", id, start, end)
+	}
+	if quota > 0 {
+		if hit, err := d.cachedResponse(w, r, collection, library, id, version, size, false); hit || err != nil {
+			return err
+		}
+		unlock := lockDriveFill(collection, library, cacheID)
+		defer unlock()
+		if hit, err := d.cachedResponse(w, r, collection, library, cacheID, version, size, partial); hit || err != nil {
+			return err
+		}
 	}
 	response, err := d.driveMedia(r, a, id, r.Header.Get("Range"))
 	if err != nil {
@@ -211,11 +304,13 @@ func (d *driveService) serveDriveMedia(w http.ResponseWriter, r *http.Request, a
 			w.Header().Set(header, value)
 		}
 	}
-	validRange := r.Header.Get("Range") == ""
-	if response.StatusCode == 206 && r.Header.Get("Range") == "bytes=0-" {
-		validRange = response.Header.Get("Content-Range") == fmt.Sprintf("bytes 0-%d/%d", size-1, size)
+	expected := size
+	valid := response.StatusCode == 200 && r.Header.Get("Range") == ""
+	if response.StatusCode == 206 && single && response.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", start, end, size) {
+		valid = true
+		expected = end - start + 1
 	}
-	shouldCache := r.Method == "GET" && quota > 0 && size > 0 && size <= quota && validRange && (response.StatusCode == 200 || response.StatusCode == 206)
+	shouldCache := r.Method == "GET" && expected > 0 && expected <= quota && valid
 	var temp *os.File
 	var temporary string
 	if shouldCache {
@@ -242,29 +337,42 @@ func (d *driveService) serveDriveMedia(w http.ResponseWriter, r *http.Request, a
 	writer := &driveCacheWriter{client: w, cache: temp}
 	copied, copyErr := io.Copy(writer, response.Body)
 	closeErr := temp.Close()
-	if copyErr != nil || writer.cacheErr != nil || closeErr != nil || copied != size {
+	if copyErr != nil || writer.cacheErr != nil || closeErr != nil || copied != expected {
 		return nil
 	}
+	d.commitCacheFile(r, collection, library, cacheID, version, temporary, expected)
+	return nil
+}
+
+// Only publish complete, versioned inputs. A clear or quota change applies to future fills too.
+func (d *driveService) commitCacheFile(r *http.Request, collection, library, id, version, temporary string, size int64) {
 	driveCacheMu.Lock()
 	defer driveCacheMu.Unlock()
-	quota, err = d.cacheQuota(r, collection, library)
+	quota, err := d.cacheQuota(r, collection, library)
 	if err != nil || quota < size {
-		return nil
+		return
+	}
+	if err = d.s.media.MkdirAll("drive-cache/"+library, 0700); err != nil {
+		return
 	}
 	final := "drive-cache/" + library + "/" + importID(collection, library, id, version)
 	if err = d.s.media.Rename(temporary, final); err != nil {
-		return nil
+		return
 	}
 	var oldPath string
 	_ = d.s.db.QueryRow(r.Context(), `SELECT path FROM drive_media_cache WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3`, collection, library, id).Scan(&oldPath)
 	_, err = d.s.db.Exec(r.Context(), `INSERT INTO drive_media_cache(collection,library_id,remote_file_id,remote_version,path,size_bytes) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(collection,library_id,remote_file_id) DO UPDATE SET remote_version=excluded.remote_version,path=excluded.path,size_bytes=excluded.size_bytes,accessed_at=now()`, collection, library, id, version, final, size)
 	if err != nil {
 		_ = d.s.media.Remove(final)
-		return nil
+		return
 	}
 	if oldPath != "" && oldPath != final {
 		_ = d.s.media.Remove(oldPath)
 	}
-	_ = d.trimCache(r, collection, library, quota)
-	return nil
+	if collection != "podcasts" {
+		_ = d.trimCache(r, collection, library, quota)
+	}
+	if total, err := d.cacheQuota(r, "server", ""); err == nil {
+		_ = d.trimCache(r, "server", "", total)
+	}
 }

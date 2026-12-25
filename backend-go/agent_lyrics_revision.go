@@ -199,7 +199,10 @@ func (s *server) createLyricRevision(r *http.Request, u user, raw json.RawMessag
 }
 
 // Scope and library coverage apply to summaries, counters and notifications too.
-const visibleRevision = `(d.kind IS DISTINCT FROM 'lyrics_revision' OR EXISTS(
+const visibleRevision = `(d.kind IS DISTINCT FROM 'album_metadata' OR EXISTS(
+ SELECT 1 FROM users au JOIN libraries al ON al.id=d.before_values->>'library_id'
+ WHERE au.id=d.user_id AND au.enabled AND al.enabled AND (au.profile='owner' OR
+ (au.profile='librarian' AND EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=au.id AND a.library_id=al.id))))) AND (d.kind IS DISTINCT FROM 'podcast_transcript_review' OR EXISTS(SELECT 1 FROM users manager WHERE manager.id=d.user_id AND manager.enabled AND manager.profile IN ('owner','librarian'))) AND (d.kind IS DISTINCT FROM 'lyrics_revision' OR EXISTS(
  SELECT 1 FROM tracks rt JOIN libraries rl ON rl.id=rt.library_id JOIN users ru ON ru.id=d.user_id
  WHERE rt.id=d.payload->>'track_id' AND NOT rt.trashed AND rl.enabled AND ru.enabled AND ru.profile!='listener'
  AND (ru.profile='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=ru.id AND a.library_id=rl.id))))`
@@ -209,10 +212,14 @@ func (s *server) revisionClause(r *http.Request, u user) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	clause := visibleRevision
 	if !containsAgentScope(scopes, "lyrics:review") {
-		return `d.kind IS DISTINCT FROM 'lyrics_revision'`, nil
+		clause += " AND d.kind IS DISTINCT FROM 'lyrics_revision'"
 	}
-	return visibleRevision, nil
+	if !containsAgentScope(scopes, "library:manage") {
+		clause += " AND d.kind IS DISTINCT FROM 'podcast_transcript_review'"
+	}
+	return clause, nil
 }
 
 func (s *server) saveReviewedLyrics(r *http.Request, tx pgx.Tx, u user, t trackRecord, doc object, preview lyricPreview, source, ref string) ([]byte, error) {

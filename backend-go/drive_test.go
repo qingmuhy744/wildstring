@@ -66,6 +66,8 @@ func TestDriveOAuthFixture(t *testing.T) {
 	expireCursor := false
 	includeBook := false
 	changeBook := false
+	rolledBackFolder := false
+	pdfData := makeMinimalPDF("CloudBook")
 	ebookData := []byte("第一章 合成\n这是一段合成内容。\n")
 	uploadData := []byte("Chapter 1 First\nSynthetic upload body\n")
 	var uploaded []byte
@@ -98,6 +100,11 @@ func TestDriveOAuthFixture(t *testing.T) {
 				t.Fatal("missing test token")
 			}
 			body = fmt.Sprintf(`{"user":{"permissionId":%q,"emailAddress":"fixture@example.test"}}`, subject)
+		case driveFilesURL + "?fields=id%2Cname%2CmimeType":
+			body = `{"id":"upload-book-folder","name":"New book","mimeType":"application/vnd.google-apps.folder"}`
+		case driveFilesURL + "/upload-book-folder":
+			rolledBackFolder = r.Method == "DELETE"
+			body = `{}`
 		case driveUploadURL:
 			if r.Method != "POST" {
 				t.Fatal("bad upload initiation")
@@ -146,6 +153,8 @@ func TestDriveOAuthFixture(t *testing.T) {
 			body = `{}`
 		case driveFilesURL + "/rootfolder?fields=id%2Cname%2CmimeType%2Ctrashed":
 			body = `{"id":"rootfolder","name":"Fixture root","mimeType":"application/vnd.google-apps.folder","trashed":false}`
+		case driveFilesURL + "/cloudpdf?alt=media":
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(pdfData)), Request: r}, nil
 		case driveFilesURL + "/book1?alt=media":
 			bookDownloads++
 			headers := make(http.Header)
@@ -182,6 +191,9 @@ func TestDriveOAuthFixture(t *testing.T) {
 				case "'rootfolder' in parents and trashed=false":
 					folderListings++
 					body = `{"files":[{"id":"nested","name":"Disc","mimeType":"application/vnd.google-apps.folder"}]}`
+					if includeBook {
+						body = fmt.Sprintf(`{"files":[{"id":"nested","name":"Disc","mimeType":"application/vnd.google-apps.folder"},{"id":"cloudpdf","name":"Read.PDF","mimeType":"application/pdf","size":"%d","version":"1"}]}`, len(pdfData))
+					}
 				case "'nested' in parents and trashed=false":
 					folderListings++
 					if removed {
@@ -207,6 +219,7 @@ func TestDriveOAuthFixture(t *testing.T) {
 	mux := http.NewServeMux()
 	d.register(mux)
 	s.registerBooks(mux)
+	s.registerMainParity(mux)
 	mux.HandleFunc("POST /api/v1/manage/library/upload", s.protected(s.uploadMusic))
 	previousClient := driveHTTPClient
 	driveHTTPClient = d.client
@@ -410,6 +423,31 @@ func TestDriveOAuthFixture(t *testing.T) {
 	if !foundUpload {
 		t.Fatal("Drive upload not enabled")
 	}
+	audioEndpoint := "/api/v1/book-libraries/" + booklib + "/audiobooks"
+	decode(request("POST", audioEndpoint, "listener", ""), 403)
+	var invalidAudio bytes.Buffer
+	tracks := multipart.NewWriter(&invalidAudio)
+	for _, payload := range [][]byte{audio, []byte("corrupt")} {
+		track, err := tracks.CreateFormFile("file", "part.mp3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = track.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tracks.Close(); err != nil {
+		t.Fatal(err)
+	}
+	badUpload := httptest.NewRequest("POST", audioEndpoint, &invalidAudio)
+	badUpload.AddCookie(&http.Cookie{Name: cookieName, Value: "owner-fixture"})
+	badUpload.Header.Set("X-Wildstring-Client", "web")
+	badUpload.Header.Set("Content-Type", tracks.FormDataContentType())
+	badResult := httptest.NewRecorder()
+	mux.ServeHTTP(badResult, badUpload)
+	if decode(badResult, 422)["detail"] != "audiobook_invalid" || !rolledBackFolder {
+		t.Fatal("failed second track left a partially uploaded book")
+	}
 	var uploadBody bytes.Buffer
 	uploadForm := multipart.NewWriter(&uploadBody)
 	uploadPart, err := uploadForm.CreateFormFile("file", "upload.txt")
@@ -442,20 +480,22 @@ func TestDriveOAuthFixture(t *testing.T) {
 	bookSyncBody := `{"collection":"books","library_id":"` + booklib + `"}`
 	bookSync := decode(request("POST", "/api/v1/remote-storage/sync", "owner", bookSyncBody), 200)
 	counts := bookSync["counts"].(map[string]any)
-	if counts["errors"] != float64(0) || counts["added"] != float64(1) || counts["paired"] != float64(1) {
+	if counts["errors"] != float64(0) || counts["added"] != float64(2) || counts["paired"] != float64(1) {
 		t.Fatal(bookSync)
 	}
 	bookList := decode(request("GET", "/api/v1/books?library_id="+booklib, "owner", ""), 200)
 	items := bookList["items"].([]any)
-	if len(items) != 2 {
+	if len(items) != 3 {
 		t.Fatal(bookList)
 	}
 	var book map[string]any
+	var pdfID string
 	for _, raw := range items {
 		candidate := raw.(map[string]any)
 		if candidate["has_audiobook"] == true {
 			book = candidate
-			break
+		} else if candidate["title"] == "Read" {
+			pdfID = candidate["id"].(string)
 		}
 	}
 	if book == nil {
@@ -463,6 +503,29 @@ func TestDriveOAuthFixture(t *testing.T) {
 	}
 	if book["has_ebook"] != true || book["has_audiobook"] != true {
 		t.Fatal(book)
+	}
+	pdfPrefix := "/api/v1/books/" + pdfID + "/ebook/"
+	manifest := decode(request("GET", pdfPrefix+"manifest", "owner", ""), 200)
+	if manifest["format"] != "pdf" || len(manifest["chapters"].([]any)) != 1 {
+		t.Fatal(manifest)
+	}
+	pdfRoute := pdfPrefix + "pdf/" + manifest["sha256"].(string)
+	page := request("GET", pdfRoute+"/0/page.jpg", "owner", "")
+	if page.Code != 200 || !bytes.HasPrefix(page.Body.Bytes(), []byte{0xff, 0xd8}) {
+		t.Fatalf("PDF page: %d %.100s", page.Code, page.Body.String())
+	}
+	decode(request("GET", pdfRoute+"/0/page.jpg", "listener", ""), 404)
+	decode(request("GET", pdfRoute+"/1/ink", "owner", ""), 404)
+	decode(request("GET", pdfRoute+"/1/page.jpg", "owner", ""), 404)
+	decode(request("GET", pdfPrefix+"pdf/"+strings.Repeat("0", 64)+"/0/page.jpg", "owner", ""), 404)
+	bookCacheBody := `{"collection":"books","library_id":"` + booklib + `","cache_max_mb":1}`
+	decode(request("POST", "/api/v1/remote-storage/cache", "owner", bookCacheBody), 200)
+	search := decode(request("GET", pdfRoute+"/search?q=CloudBook", "owner", ""), 200)
+	if len(search["items"].([]any)) != 1 {
+		t.Fatal(search)
+	}
+	if original := request("GET", pdfPrefix+"download", "owner", ""); original.Header().Get("Content-Type") != "application/pdf" || !bytes.Equal(original.Body.Bytes(), pdfData) {
+		t.Fatal("wrong Drive PDF download")
 	}
 	bookPrefix := "/api/v1/books/" + book["id"].(string)
 	decode(request("GET", bookPrefix+"/ebook/chapters/0", "owner", ""), 200)
@@ -486,8 +549,6 @@ func TestDriveOAuthFixture(t *testing.T) {
 	if bookRangeResp.Code != 206 || !bytes.Equal(bookRangeResp.Body.Bytes(), audio[:10]) {
 		t.Fatalf("book range %d", bookRangeResp.Code)
 	}
-	bookCacheBody := `{"collection":"books","library_id":"` + booklib + `","cache_max_mb":1}`
-	decode(request("POST", "/api/v1/remote-storage/cache", "owner", bookCacheBody), 200)
 	bookBefore := bookDownloads
 	download := request("GET", bookPrefix+"/ebook/download", "owner", "")
 	if download.Code != 200 || !bytes.Equal(download.Body.Bytes(), ebookData) {
@@ -512,6 +573,24 @@ func TestDriveOAuthFixture(t *testing.T) {
 	chapter := decode(request("GET", bookPrefix+"/ebook/chapters/0", "owner", ""), 200)
 	if !strings.Contains(fmt.Sprint(chapter["blocks"]), "远程书本保留原 ID") {
 		t.Fatalf("updated remote chapter was not applied: %v", chapter)
+	}
+	var cachedRange string
+	if err = db.QueryRow(ctx, `SELECT path FROM drive_media_cache WHERE collection='books' AND library_id=$1 AND remote_file_id='track1:0-9'`, booklib).Scan(&cachedRange); err != nil {
+		t.Fatal(err)
+	}
+	decode(request("DELETE", bookPrefix+"/carriers/audiobook", "owner", ""), 200)
+	if _, err = root.Stat(cachedRange); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("removed audiobook retained partial cache", err)
+	}
+	var retained int
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM drive_media_cache WHERE collection='books' AND library_id=$1`, booklib).Scan(&retained); err != nil || retained != 2 {
+		t.Fatalf("unrelated book cache affected: %d %v", retained, err)
+	}
+	if res := request("DELETE", "/api/v1/books/"+pdfID, "owner", ""); res.Code != 204 {
+		t.Fatalf("delete: %d %s", res.Code, res.Body)
+	}
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM drive_media_cache WHERE collection='books' AND library_id=$1`, booklib).Scan(&retained); err != nil || retained != 1 {
+		t.Fatalf("removed PDF retained original cache: %d %v", retained, err)
 	}
 	subject = "different-user"
 	state = begin()

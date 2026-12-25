@@ -4,16 +4,17 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import http.cookiejar
 import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
+import subprocess
 import sys
-import threading
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -26,13 +27,15 @@ from typing import Any
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
+from semver import Version
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXAMPLE = ROOT / ".env.test.example.toml"
 DEFAULT_CONFIG = ROOT / ".env.test.toml"
 DEFAULT_INSTANCE_DIR = "./runtime/local-test"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18785
-DEFAULT_SERVER = "http://127.0.0.1:18780"
+DEFAULT_SERVER = "http://127.0.0.1:18791"
 DEFAULT_PLUGINS_DIR = "./artifacts/source-plugins"
 
 ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?-)([^}]*))?\}")
@@ -305,10 +308,14 @@ class ApiClient:
     ) -> Any:
         return self.request("PATCH", path, json_body=json_body, headers=headers, timeout=timeout)[1]
 
-    def wait_ready(self, timeout: float = 60.0) -> None:
+    def wait_ready(self, timeout: float = 60.0, process: subprocess.Popen | None = None) -> None:
         deadline = time.monotonic() + timeout
         last_error: str | None = None
         while time.monotonic() < deadline:
+            if process is not None and process.poll() is not None:
+                raise LocalEnvError(
+                    f"Go server stopped during startup (exit {process.returncode})."
+                )
             try:
                 status, data = self.request("GET", "/health/ready", timeout=5.0)
                 if status == 200 and isinstance(data, dict) and data.get("status") == "ok":
@@ -326,7 +333,7 @@ class ApiClient:
         if not status.get("configured"):
             raise LocalEnvError(
                 f"Server at {self.server} has no administrator password configured yet. "
-                "Run `make admin` first."
+                "Set WILDSTRING_ADMIN_PASSWORD on first startup."
             )
         user = self.post(
             "/api/v1/auth/login", json_body={"username": username, "password": password}
@@ -575,7 +582,6 @@ def _sync_music_libraries(
                 json_body={
                     "kind": "import",
                     "full": bool(entry.get("full_scan", False)),
-                    "source_id": "all",
                     "path": ".",
                 },
                 headers={"X-Wildstring-Library": lib_id},
@@ -748,7 +754,7 @@ def _normalize_plugin_entries(section: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _locate_plugin_zip(
     entry: dict[str, Any], plugins_dir: Path, base_dir: Path, api_version: int
-) -> tuple[Path, str, str]:
+) -> tuple[Path, str, Version]:
     explicit = entry.get("path")
     plugin_id = str(entry.get("id") or entry.get("name") or "").strip()
     if explicit:
@@ -756,21 +762,24 @@ def _locate_plugin_zip(
         candidates = [Path(pattern)]
     elif plugin_id:
         pattern = f"wildstring-{plugin_id}-*.zip"
-        candidates = sorted(plugins_dir.glob(pattern), reverse=True)
+        candidates = plugins_dir.glob(pattern)
     else:
         raise LocalEnvError("Source plugin entry must specify `id` or `path`.")
+    compatible = []
     for path in candidates:
         if path.is_file():
             identity, version, api = _read_plugin_manifest(path)
             if api == api_version and (explicit or identity == plugin_id):
-                return path, identity, version
+                compatible.append((path, identity, version))
+    if compatible:
+        return max(compatible, key=lambda item: item[2])
     raise LocalEnvError(
         f"No compatible API v{api_version} ZIP matching {pattern}. "
         "Check the source plugin archive or specify its `path`."
     )
 
 
-def _read_plugin_manifest(zip_path: Path) -> tuple[str, str, int]:
+def _read_plugin_manifest(zip_path: Path) -> tuple[str, Version, int]:
     try:
         with ZipFile(zip_path) as archive:
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
@@ -786,7 +795,11 @@ def _read_plugin_manifest(zip_path: Path) -> tuple[str, str, int]:
     version = str(manifest.get("version") or "").strip()
     if not plugin_id or not version or not isinstance(manifest.get("api_version"), int):
         raise LocalEnvError(f"Plugin manifest missing id/version/api_version in {zip_path}")
-    return plugin_id, version, manifest["api_version"]
+    try:
+        parsed_version = Version.parse(version)
+    except ValueError as error:
+        raise LocalEnvError(f"Invalid plugin version in {zip_path}") from error
+    return plugin_id, parsed_version, manifest["api_version"]
 
 
 def _sync_source_plugins(client: ApiClient, config: dict[str, Any], *, base_dir: Path) -> list[str]:
@@ -813,31 +826,21 @@ def _sync_source_plugins(client: ApiClient, config: dict[str, Any], *, base_dir:
                 f"expected '{configured_id}'."
             )
         existing = catalog.get(plugin_id)
-        if existing is None:
-            client.post(
-                "/api/v1/manage/source-plugins/import",
+        if (
+            existing is None
+            or existing["api_version"] != response["api_version"]
+            or manifest_version > Version.parse(existing["plugin_version"])
+        ):
+            url = "/api/v1/manage/source-plugins/import"
+            if existing is not None:
+                url += f"?expected_version={existing['version']}&expected_id={plugin_id}"
+            existing = client.post(
+                url,
                 raw_body=zip_path.read_bytes(),
                 content_type="application/zip",
                 timeout=60.0,
             )
-            catalog = {
-                item["id"]: item
-                for item in client.get("/api/v1/manage/source-plugins").get("items", [])
-            }
-            existing = catalog[plugin_id]
-        elif existing.get("plugin_version") != manifest_version or entry.get("reimport"):
-            client.post(
-                f"/api/v1/manage/source-plugins/import"
-                f"?expected_version={existing['version']}&expected_id={plugin_id}",
-                raw_body=zip_path.read_bytes(),
-                content_type="application/zip",
-                timeout=60.0,
-            )
-            catalog = {
-                item["id"]: item
-                for item in client.get("/api/v1/manage/source-plugins").get("items", [])
-            }
-            existing = catalog[plugin_id]
+            catalog[plugin_id] = existing
 
         plugin_cfg = {str(k): str(v) for k, v in (entry.get("config") or {}).items()}
         payload = {
@@ -853,7 +856,9 @@ def _sync_source_plugins(client: ApiClient, config: dict[str, Any], *, base_dir:
             "config": plugin_cfg,
             "clear_secrets": [str(item) for item in (entry.get("clear_secrets") or [])],
         }
-        client.put(f"/api/v1/manage/source-plugins/{plugin_id}", json_body=payload)
+        catalog[plugin_id] = client.put(
+            f"/api/v1/manage/source-plugins/{plugin_id}", json_body=payload
+        )
         installed_ids.append(plugin_id)
     return installed_ids
 
@@ -1115,7 +1120,9 @@ def verify_environment(
                 results.append(CheckResult(f"ai:{name}", False, "connection missing"))
                 continue
             if live and conn.get("enabled", True):
-                probe = client.post(f"/api/v1/agent/connections/{conn['id']}/test", timeout=90.0)
+                probe = client.post(
+                    f"/api/v1/agent/connections/{conn['id']}/test", json_body={}, timeout=90.0
+                )
                 ok = bool(probe.get("text"))
                 detail = f"text={ok}, tools={bool(probe.get('tools'))}" + (
                     f", error={probe['error_code']}" if probe.get("error_code") else ""
@@ -1141,7 +1148,7 @@ def verify_environment(
         )
         detail = f"provider={state.get('provider')}, enabled={state.get('enabled')}"
         if live and ok and expected_enabled:
-            test_res = client.post("/api/v1/agent/search-settings/test", timeout=45.0)
+            test_res = client.post("/api/v1/agent/search-settings/test", json_body={}, timeout=45.0)
             ok = bool(test_res)
             detail += ", live_probe=pass"
         results.append(CheckResult("search", ok, detail))
@@ -1205,68 +1212,58 @@ def verify_environment(
     return results
 
 
-def isolated_settings(
-    config: dict[str, Any],
-    *,
-    base_dir: Path,
-    host_override: str | None = None,
-    port_override: int | None = None,
-):
-    """Build isolated backend `Settings` for `up`, keeping `runtime/` and sources untouched."""
-    backend_src = str(ROOT / "backend" / "src")
-    if backend_src not in sys.path:
-        sys.path.insert(0, backend_src)
-    from wildstring.config import Settings
-
-    inst = config.get("instance") if isinstance(config.get("instance"), dict) else {}
-    data_dir = resolve_path(str(inst.get("data_dir") or DEFAULT_INSTANCE_DIR), base_dir)
-    host = str(host_override if host_override is not None else inst.get("host") or DEFAULT_HOST)
-    port = int(port_override if port_override is not None else inst.get("port") or DEFAULT_PORT)
-    serve_web = bool(inst.get("serve_web", True))
-    web_dist = ROOT / "frontend/web/dist"
-    web_dir = web_dist if serve_web and (web_dist / "index.html").is_file() else None
-    raw_password = str(
-        inst.get("admin_password") or (config.get("target") or {}).get("password") or ""
-    )
-    from pydantic import SecretStr
-
-    return Settings(
-        _env_file=None,
-        environment="test",
-        host=host,
-        port=port,
-        data_dir=data_dir,
-        music_dir=data_dir / "default-source",
-        library_dir=data_dir / "library",
-        podcasts_dir=data_dir / "podcasts",
-        web_dir=web_dir,
-        admin_password=SecretStr(raw_password) if raw_password else None,
-        cookie_secure=False,
-        connection_policy="mixed",
-        podcast_allow_fake_ip=bool(inst.get("podcast_allow_fake_ip", False)),
-        podcast_search_regions=str(inst.get("podcast_search_regions") or "us,tw,cn"),
-        podcast_identity_auto_backfill=False,
-    )
+@dataclass
+class IsolatedSettings:
+    data_dir: Path
+    host: str
+    port: int
+    web_dir: Path | None
 
 
-def _ensure_isolated_admin_password(app: Any, settings: Any) -> str:
-    platform = app.state.agent_platform
-    platform.database.initialize()
-    if platform.auth.configured():
-        configured_pw = (
-            settings.admin_password.get_secret_value() if settings.admin_password else ""
-        )
-        return configured_pw or _prompt_existing_password("admin")
-    password = (
-        settings.admin_password.get_secret_value()
-        if settings.admin_password
-        else _prompt_new_admin_password()
+def _docker(*args: str, **kwargs: Any) -> str:
+    return subprocess.run(
+        ["docker", *args], stdout=subprocess.PIPE, text=True, check=True, **kwargs
+    ).stdout.strip()
+
+
+@contextmanager
+def _isolated_postgres(data_dir: Path):
+    """Keep the database in this instance directory, never use the caller's DSN."""
+    pg_data = data_dir / "postgres"
+    pg_data.mkdir(mode=0o700, exist_ok=True)
+    secret = data_dir / ".env.postgres"
+    if not secret.exists():
+        with secret.open("x", encoding="ascii") as output:
+            os.chmod(secret, 0o600)
+            output.write(secrets.token_hex(24))
+    password = secret.read_text(encoding="ascii")
+    container = _docker(
+        "run",
+        "--detach",
+        "--rm",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "--publish",
+        "127.0.0.1::5432",
+        "--env",
+        "POSTGRES_PASSWORD",
+        "--volume",
+        f"{pg_data}:/var/lib/postgresql/data",
+        os.environ.get("WILDSTRING_GO_PG_IMAGE", "postgres:16-alpine"),
+        env={**os.environ, "POSTGRES_PASSWORD": password},
     )
     try:
-        platform.auth.set_password(password, only_if_empty=True)
-    except ValueError as error:
-        raise LocalEnvError(str(error)) from None
-    return password
+        port = _docker("port", container, "5432/tcp").rsplit(":", 1)[1]
+        deadline = time.monotonic() + 45
+        while subprocess.run(
+            ["docker", "exec", container, "pg_isready", "-q", "-U", "postgres", "-h", "127.0.0.1"],
+        ).returncode:
+            if time.monotonic() >= deadline:
+                raise LocalEnvError("PostgreSQL did not start within 45 seconds.")
+            time.sleep(0.25)
+        yield f"postgres://postgres:{password}@127.0.0.1:{port}/postgres?sslmode=disable"
+    finally:
+        _docker("stop", container)
 
 
 def _is_unspecified_host(host: str) -> bool:
@@ -1292,40 +1289,63 @@ def _client_url_for_bind(host: str, port: int) -> str:
 def run_isolated_server(
     config: dict[str, Any], *, base_dir: Path, host: str | None = None, port: int | None = None
 ):
-    """Run an isolated WildString FastAPI server in a background thread and stop cleanly on exit."""
-    backend_src = str(ROOT / "backend" / "src")
-    if backend_src not in sys.path:
-        sys.path.insert(0, backend_src)
-    import uvicorn
+    """Run the local Go service and a dedicated, restartable PostgreSQL container."""
+    inst = config.get("instance", {})
+    data_dir = resolve_path(str(inst.get("data_dir") or DEFAULT_INSTANCE_DIR), base_dir)
+    data_dir = validate_reset_dir(data_dir, config, base_dir=base_dir)
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    host = (host or str(inst.get("host") or DEFAULT_HOST)).strip("[]")
+    port = port or int(inst.get("port") or DEFAULT_PORT)
+    web_dir = ROOT / "frontend/web/dist"
+    serve_web = inst.get("serve_web", True) and (web_dir / "index.html").is_file()
+    settings = IsolatedSettings(data_dir, host, port, web_dir if serve_web else None)
+    password = str(inst.get("admin_password") or config.get("target", {}).get("password") or "")
+    if not password:
+        password = (
+            _prompt_existing_password("admin")
+            if (data_dir / "postgres/PG_VERSION").is_file()
+            else _prompt_new_admin_password()
+        )
 
-    from wildstring.main import create_app
+    with tempfile.TemporaryDirectory(prefix="wildstring-local-") as tmp:
+        binary = os.environ.get("WILDSTRING_GO_BIN")
+        if not binary:
+            binary = str(Path(tmp) / "wildstring-go")
+            subprocess.run(["go", "build", "-o", binary, "."], cwd=ROOT / "backend-go", check=True)
+        if not serve_web:
+            # The Go static handler requires index.html even for an API-only instance.
+            web_dir = Path(tmp) / "web"
+            web_dir.mkdir()
+            (web_dir / "index.html").write_text("WildString API", encoding="utf-8")
 
-    settings = isolated_settings(config, base_dir=base_dir, host_override=host, port_override=port)
-    settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    settings.music_dir.mkdir(exist_ok=True)
-    app = create_app(settings)
-    admin_password = _ensure_isolated_admin_password(app, settings)
-
-    uv_config = uvicorn.Config(
-        app,
-        host=settings.host,
-        port=settings.port,
-        proxy_headers=False,
-        access_log=False,
-        log_level="warning",
-    )
-    server = uvicorn.Server(uv_config)
-    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
-    thread = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
-    thread.start()
-    local_url = _client_url_for_bind(settings.host, settings.port)
-    client = ApiClient(local_url)
-    try:
-        client.wait_ready(timeout=45.0)
-        yield settings, client, admin_password, server
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15.0)
+        with _isolated_postgres(data_dir) as dsn:
+            env = {
+                **os.environ,
+                "WILDSTRING_ENVIRONMENT": "test",
+                "WILDSTRING_POSTGRES_DSN": dsn,
+                "WILDSTRING_GO_ADDR": f"[{host}]:{port}" if ":" in host else f"{host}:{port}",
+                "WILDSTRING_DATA_DIR": str(data_dir),
+                "WILDSTRING_GO_MEDIA_DIR": str(data_dir / "media"),
+                "WILDSTRING_WEB_DIR": str(web_dir),
+                "WILDSTRING_ADMIN_PASSWORD": password,
+                "WILDSTRING_COOKIE_SECURE": "false",
+                "WILDSTRING_CONNECTION_POLICY": "mixed",
+                "WILDSTRING_PODCAST_SEARCH_REGIONS": str(
+                    inst.get("podcast_search_regions") or "us,tw,cn"
+                ),
+                "WILDSTRING_PODCAST_IDENTITY_AUTO_BACKFILL": "false",
+            }
+            with subprocess.Popen([binary], env=env) as server:
+                client = ApiClient(_client_url_for_bind(host, port))
+                try:
+                    client.wait_ready(timeout=45.0, process=server)
+                    yield settings, client, password, server
+                finally:
+                    server.terminate()
+                    try:
+                        server.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
 
 
 def _overlaps(a: Path, b: Path) -> bool:
@@ -1440,7 +1460,7 @@ def cmd_up(args: argparse.Namespace) -> int:
         settings,
         client,
         admin_pw,
-        _,
+        server,
     ):
         client.login("admin", admin_pw)
         if not args.no_sync:
@@ -1471,8 +1491,7 @@ def cmd_up(args: argparse.Namespace) -> int:
                 f"Web UI not built; run `WILDSTRING_PORT={settings.port} make dev-web` for dev server."
             )
         try:
-            while True:
-                time.sleep(1.0)
+            return server.wait()
         except KeyboardInterrupt:
             print("\nShutting down isolated WildString test server...")
     return 0
@@ -1581,7 +1600,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     try:
         return handlers[args.command](args)
-    except LocalEnvError as error:
+    except (LocalEnvError, OSError, subprocess.CalledProcessError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

@@ -60,6 +60,9 @@ func (s *server) agentBookPatchDraft(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	var preview any
+	if input.Kind == "book_rule" {
+		preview = input.Payload["preview_digest"]
+	}
 	if input.Kind == "book_curation_batch" {
 		encoded, _ := json.Marshal(input.Payload)
 		sum := sha256.Sum256(encoded)

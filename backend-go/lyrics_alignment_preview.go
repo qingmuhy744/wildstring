@@ -31,6 +31,31 @@ func shiftLyricLine(line *lyricLine, delta int) error {
 	}
 	return nil
 }
+
+// Look up the closest timed original line. An exact tie belongs to the earlier line.
+func nearestLyricLine(n int, at int64, start func(int) int64) int {
+	pos := sort.Search(n, func(i int) bool { return start(i) >= at })
+	if pos > 0 && (pos == n || at-start(pos-1) <= start(pos)-at) {
+		pos--
+	}
+	if pos == n || math.Abs(float64(start(pos)-at)) > 250 {
+		return -1
+	}
+	return pos
+}
+
+func addLyricLayer(target *string, original, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" || text == strings.TrimSpace(original) {
+		return
+	}
+	if *target == "" {
+		*target = text
+	} else if !slices.Contains(strings.Split(*target, "\n"), text) {
+		*target += "\n" + text
+	}
+}
+
 func moveLyricLayers(before, after []lyricLine, layers map[string][]lyricLine) error {
 	if len(layers) == 0 {
 		return nil
@@ -41,44 +66,26 @@ func moveLyricLayers(before, after []lyricLine, layers map[string][]lyricLine) e
 			timed = append(timed, i)
 		}
 	}
-	if len(timed) == 0 {
-		return nil
-	}
-	sort.SliceStable(timed, func(i, j int) bool { return *before[timed[i]].TimeMS < *before[timed[j]].TimeMS })
+	start := func(i int) int64 { return int64(*before[timed[i]].TimeMS) }
+	sort.SliceStable(timed, func(i, j int) bool { return start(i) < start(j) })
 	for field, layer := range layers {
 		for i, line := range layer {
 			if line.TimeMS == nil {
 				continue
 			}
-			at := *line.TimeMS
-			pos := sort.Search(len(timed), func(j int) bool { return *before[timed[j]].TimeMS >= at })
-			if pos > 0 && (pos == len(timed) || at-*before[timed[pos-1]].TimeMS <= *before[timed[pos]].TimeMS-at) {
-				pos--
+			pos := nearestLyricLine(len(timed), int64(*line.TimeMS), start)
+			if pos < 0 {
+				continue
 			}
 			idx := timed[pos]
-			start := *before[idx].TimeMS
-			if math.Abs(float64(start-at)) <= 250 {
-				if err := shiftLyricLine(&layer[i], *after[idx].TimeMS-start); err != nil {
-					return err
-				}
-				text := strings.TrimSpace(line.Text)
-				if text == "" || text == strings.TrimSpace(after[idx].Text) {
-					continue
-				}
-				var target *string
-				switch field {
-				case "translation":
-					target = &after[idx].Translation
-				case "romanization":
-					target = &after[idx].Romanization
-				default:
-					continue
-				}
-				if *target == "" {
-					*target = text
-				} else if !slices.Contains(strings.Split(*target, "\n"), text) {
-					*target += "\n" + text
-				}
+			if err := shiftLyricLine(&layer[i], *after[idx].TimeMS-*before[idx].TimeMS); err != nil {
+				return err
+			}
+			switch field {
+			case "translation":
+				addLyricLayer(&after[idx].Translation, after[idx].Text, line.Text)
+			case "romanization":
+				addLyricLayer(&after[idx].Romanization, after[idx].Text, line.Text)
 			}
 		}
 	}

@@ -34,46 +34,78 @@ func validatePDFSHA256(sha string) bool {
 	return validSHA256Hex.MatchString(sha)
 }
 
-func (s *server) resolvePDFDocument(r *http.Request, u user) (bookID, sha, absPath string, err error) {
+func (s *server) resolvePDFDocument(r *http.Request, u user) (bookID, sha, absPath string, page int, err error) {
 	bookID = r.PathValue("book")
 	sha = strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
 	if !validatePDFSHA256(sha) {
-		return "", "", "", failure(http.StatusNotFound, "book_chapter_not_found")
+		return "", "", "", 0, failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	var libID, storedSHA, relPath string
-	err = s.db.QueryRow(r.Context(), `SELECT library_id, sha256, path FROM books WHERE id=$1`, bookID).
-		Scan(&libID, &storedSHA, &relPath)
+	var pages int
+	err = s.db.QueryRow(r.Context(), `SELECT library_id, sha256, path, jsonb_array_length(chapters) FROM books WHERE id=$1`, bookID).
+		Scan(&libID, &storedSHA, &relPath, &pages)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", failure(http.StatusNotFound, "book_not_found")
+		return "", "", "", 0, failure(http.StatusNotFound, "book_not_found")
 	}
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", 0, err
 	}
 	if err := s.allowedBookLibrary(r, u, libID); err != nil {
-		return "", "", "", err
+		return "", "", "", 0, err
 	}
 	if strings.ToLower(storedSHA) != sha {
-		return "", "", "", failure(http.StatusNotFound, "book_chapter_not_found")
+		return "", "", "", 0, failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	if !strings.HasSuffix(strings.ToLower(relPath), ".pdf") {
-		return "", "", "", failure(http.StatusNotFound, "book_chapter_not_found")
+		return "", "", "", 0, failure(http.StatusNotFound, "book_chapter_not_found")
 	}
-	absPath = filepath.Join(s.media.Name(), relPath)
-	cleanBase := filepath.Clean(s.media.Name()) + string(os.PathSeparator)
+	if value := r.PathValue("page"); value != "" {
+		page, err = strconv.Atoi(value)
+		if err != nil || page < 0 || page >= pages {
+			return "", "", "", 0, failure(http.StatusNotFound, "book_chapter_not_found")
+		}
+	}
+	if strings.HasPrefix(relPath, "gdrive/") {
+		// Ink and rendered-page cache hits only require an authorized edition.
+		return bookID, sha, "", page, nil
+	}
+	storage, closeStorage, err := s.bookStorageRoot(r.Context(), libID)
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	defer closeStorage()
+	absPath = filepath.Join(storage.Name(), relPath)
+	cleanBase := filepath.Clean(storage.Name()) + string(os.PathSeparator)
 	cleanTarget := filepath.Clean(absPath)
 	if !strings.HasPrefix(cleanTarget, cleanBase) {
-		return "", "", "", failure(http.StatusForbidden, "invalid_media_path")
+		return "", "", "", 0, failure(http.StatusForbidden, "invalid_media_path")
 	}
 	if _, err := os.Stat(cleanTarget); err != nil {
-		return "", "", "", failure(http.StatusNotFound, "book_chapter_not_found")
+		return "", "", "", 0, failure(http.StatusNotFound, "book_chapter_not_found")
 	}
-	return bookID, sha, cleanTarget, nil
+	return bookID, sha, cleanTarget, page, nil
 }
 
-func runPDFTool(ctx context.Context, bin string, args ...string) ([]byte, error) {
+// Cache admission can rename the temporary download. Give Poppler the
+// validated open file, so a render does not depend on the temporary path.
+const pdfInput = "/dev/fd/3"
+
+func (s *server) openPDFSource(r *http.Request, localPath, sha string) (*os.File, func(), error) {
+	if localPath == "" {
+		return s.openDriveBookInput(r, r.PathValue("book"), "ebook", 0, sha)
+	}
+	file, err := os.Open(localPath)
+	if err != nil {
+		return nil, nil, failure(404, "book_chapter_not_found")
+	}
+	return file, func() { _ = file.Close() }, nil
+}
+
+func runPDFTool(ctx context.Context, input *os.File, bin string, args ...string) ([]byte, error) {
 	cctx, cancel := context.WithTimeout(ctx, pdfCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, args...) //nolint:gosec // args are validated integers/paths without shell
+	cmd.ExtraFiles = []*os.File{input}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -101,6 +133,23 @@ func buildPDFPageRenderArgs(pdfPath string, pageOneIndexed int, format string, m
 
 func (s *server) pdfCacheDir(sha string) string {
 	return filepath.Join(s.media.Name(), "cache", "pdf", sha)
+}
+
+func parseBookPDF(ctx context.Context, data []byte) ([]bookChapter, error) {
+	ctx, cancel := context.WithTimeout(ctx, pdfCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "pdfinfo", "-")
+	cmd.Stdin = bytes.NewReader(data)
+	out, err := cmd.Output()
+	count := parsePDFPageCount(out)
+	if err != nil || count < 1 || count > 5000 {
+		return nil, failure(422, "ebook_invalid")
+	}
+	pages := make([]bookChapter, count)
+	for i := range pages {
+		pages[i] = bookChapter{Title: strconv.Itoa(i + 1), Blocks: []bookBlock{{Tag: "p", Runs: []object{}}}}
+	}
+	return pages, nil
 }
 
 func parsePDFPageCount(pdfinfoOutput []byte) int {
@@ -182,11 +231,16 @@ func parsePDFOutlineXML(xmlData []byte, pageCount int) []object {
 }
 
 func (s *server) bookPDFOutline(w http.ResponseWriter, r *http.Request, u user) error {
-	_, _, pdfPath, err := s.resolvePDFDocument(r, u)
+	_, sha, pdfPath, _, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
 	}
-	infoOut, err := runPDFTool(r.Context(), "pdfinfo", pdfPath)
+	input, release, err := s.openPDFSource(r, pdfPath, sha)
+	if err != nil {
+		return err
+	}
+	defer release()
+	infoOut, err := runPDFTool(r.Context(), input, "pdfinfo", pdfInput)
 	if err != nil {
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
@@ -195,7 +249,7 @@ func (s *server) bookPDFOutline(w http.ResponseWriter, r *http.Request, u user) 
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
 	entries := []object{}
-	if xmlOut, err := runPDFTool(r.Context(), "pdftohtml", "-xml", "-i", "-noframes", "-stdout", "-l", "1", pdfPath); err == nil {
+	if xmlOut, err := runPDFTool(r.Context(), input, "pdftohtml", "-xml", "-i", "-noframes", "-stdout", "-l", "1", pdfInput); err == nil {
 		entries = parsePDFOutlineXML(xmlOut, pages)
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -203,7 +257,7 @@ func (s *server) bookPDFOutline(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 
-func (s *server) cachedPDFText(ctx context.Context, sha, pdfPath string) ([]string, error) {
+func (s *server) cachedPDFText(ctx context.Context, sha string, input *os.File) ([]string, error) {
 	cachePath := filepath.Join(s.media.Name(), "cache", "pdf-text", sha+".json")
 	if raw, err := os.ReadFile(cachePath); err == nil {
 		var cached []string
@@ -211,7 +265,7 @@ func (s *server) cachedPDFText(ctx context.Context, sha, pdfPath string) ([]stri
 			return cached, nil
 		}
 	}
-	out, err := runPDFTool(ctx, "pdftotext", "-q", pdfPath, "-")
+	out, err := runPDFTool(ctx, input, "pdftotext", "-q", pdfInput, "-")
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +406,7 @@ func round5(v float64) float64 {
 }
 
 func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) error {
-	_, sha, pdfPath, err := s.resolvePDFDocument(r, u)
+	_, sha, pdfPath, _, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
 	}
@@ -366,7 +420,12 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 		writeJSON(w, http.StatusOK, object{"items": []object{}})
 		return nil
 	}
-	pages, err := s.cachedPDFText(r.Context(), sha, pdfPath)
+	input, release, err := s.openPDFSource(r, pdfPath, sha)
+	if err != nil {
+		return err
+	}
+	defer release()
+	pages, err := s.cachedPDFText(r.Context(), sha, input)
 	if err != nil {
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
@@ -392,7 +451,7 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 			break
 		}
 		pStr := strconv.Itoa(pageIdx + 1)
-		bboxOut, err := runPDFTool(r.Context(), "pdftotext", "-q", "-bbox", "-f", pStr, "-l", pStr, pdfPath, "-")
+		bboxOut, err := runPDFTool(r.Context(), input, "pdftotext", "-q", "-bbox", "-f", pStr, "-l", pStr, pdfInput, "-")
 		if err == nil {
 			pageW, pageH, words := parsePDFBBoxWords(bboxOut)
 			if pageW > 0 && pageH > 0 && len(words) > 0 {
@@ -493,16 +552,17 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 }
 
 func (s *server) bookPDFLines(w http.ResponseWriter, r *http.Request, u user) error {
-	_, _, pdfPath, err := s.resolvePDFDocument(r, u)
+	_, sha, pdfPath, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
 	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
-	}
 	pStr := strconv.Itoa(page + 1)
-	out, err := runPDFTool(r.Context(), "pdftotext", "-q", "-bbox-layout", "-f", pStr, "-l", pStr, pdfPath, "-")
+	input, release, err := s.openPDFSource(r, pdfPath, sha)
+	if err != nil {
+		return err
+	}
+	defer release()
+	out, err := runPDFTool(r.Context(), input, "pdftotext", "-q", "-bbox-layout", "-f", pStr, "-l", pStr, pdfInput, "-")
 	if err != nil {
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
@@ -514,13 +574,9 @@ func (s *server) bookPDFLines(w http.ResponseWriter, r *http.Request, u user) er
 }
 
 func (s *server) renderAndServePDFPage(w http.ResponseWriter, r *http.Request, u user, format string, maxEdge int) error {
-	_, sha, pdfPath, err := s.resolvePDFDocument(r, u)
+	_, sha, pdfPath, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
-	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	ext := "jpg"
 	contentType := "image/jpeg"
@@ -540,9 +596,14 @@ func (s *server) renderAndServePDFPage(w http.ResponseWriter, r *http.Request, u
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return err
 	}
+	input, release, err := s.openPDFSource(r, pdfPath, sha)
+	if err != nil {
+		return err
+	}
+	defer release()
 	tmpPrefix := filepath.Join(cacheDir, fmt.Sprintf(".tmp_%d_%d_%d", page, maxEdge, time.Now().UnixNano()))
-	args := append(buildPDFPageRenderArgs(pdfPath, page+1, format, maxEdge), tmpPrefix)
-	if _, err := runPDFTool(r.Context(), "pdftoppm", args...); err != nil {
+	args := append(buildPDFPageRenderArgs(pdfInput, page+1, format, maxEdge), tmpPrefix)
+	if _, err := runPDFTool(r.Context(), input, "pdftoppm", args...); err != nil {
 		_ = os.Remove(tmpPrefix + "." + ext)
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
@@ -565,13 +626,9 @@ func (s *server) bookPDFPageImage(w http.ResponseWriter, r *http.Request, u user
 }
 
 func (s *server) bookPDFDetailImage(w http.ResponseWriter, r *http.Request, u user) error {
-	_, sha, pdfPath, err := s.resolvePDFDocument(r, u)
+	_, sha, pdfPath, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
-	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	q := r.URL.Query()
 	parseFrac := func(name string) (float64, bool) {
@@ -594,7 +651,12 @@ func (s *server) bookPDFDetailImage(w http.ResponseWriter, r *http.Request, u us
 	}
 
 	pStr := strconv.Itoa(page + 1)
-	infoOut, err := runPDFTool(r.Context(), "pdfinfo", "-f", pStr, "-l", pStr, pdfPath)
+	input, release, err := s.openPDFSource(r, pdfPath, sha)
+	if err != nil {
+		return err
+	}
+	defer release()
+	infoOut, err := runPDFTool(r.Context(), input, "pdfinfo", "-f", pStr, "-l", pStr, pdfInput)
 	if err != nil {
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
@@ -628,10 +690,10 @@ func (s *server) bookPDFDetailImage(w http.ResponseWriter, r *http.Request, u us
 		"-y", strconv.Itoa(cropY),
 		"-W", strconv.Itoa(cropW),
 		"-H", strconv.Itoa(cropH),
-		pdfPath,
+		pdfInput,
 		tmpPrefix,
 	}
-	if _, err := runPDFTool(r.Context(), "pdftoppm", args...); err != nil {
+	if _, err := runPDFTool(r.Context(), input, "pdftoppm", args...); err != nil {
 		_ = os.Remove(tmpPrefix + ".png")
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
@@ -649,13 +711,9 @@ func (s *server) bookPDFDetailImage(w http.ResponseWriter, r *http.Request, u us
 }
 
 func (s *server) bookPDFGetInk(w http.ResponseWriter, r *http.Request, u user) error {
-	bookID, sha, _, err := s.resolvePDFDocument(r, u)
+	bookID, sha, _, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
-	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	includeGeometry := strings.EqualFold(r.URL.Query().Get("include_geometry"), "true") || r.URL.Query().Get("include_geometry") == "1"
 	var strokesRaw []byte
@@ -766,13 +824,9 @@ func validatePDFInkStrokes(strokes []pdfInkStroke) error {
 }
 
 func (s *server) bookPDFPutInk(w http.ResponseWriter, r *http.Request, u user) error {
-	bookID, sha, _, err := s.resolvePDFDocument(r, u)
+	bookID, sha, _, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
-	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	var body struct {
 		Version int            `json:"version"`

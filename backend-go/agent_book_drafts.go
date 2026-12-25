@@ -91,6 +91,9 @@ func (s *server) agentCreateBookDraft(r *http.Request, u user, raw json.RawMessa
 		input.Evidence = []object{}
 	}
 	var preview any
+	if input.Kind == "book_rule" {
+		preview = input.Payload["preview_digest"]
+	}
 	if input.Kind == "book_curation_batch" {
 		encoded, _ := json.Marshal(input.Payload)
 		sum := sha256.Sum256(encoded)
@@ -196,7 +199,7 @@ func (s *server) prepareAgentBookDraft(r *http.Request, u user, input *agentBook
 					return nil, e
 				}
 				if !skips[id] && bookPatternMatches(path, combined) {
-					resolved = append(resolved, object{"id": id, "book_id": linked, "status": status})
+					resolved = append(resolved, object{"id": id, "book_id": linked, "status": status, "relative_path": path})
 					skips[id] = true
 				}
 			}
@@ -208,6 +211,10 @@ func (s *server) prepareAgentBookDraft(r *http.Request, u user, input *agentBook
 			first["skipped_files"] = resolved
 		}
 		before = object{"items": befores}
+		library := befores[0]["library_id"]
+		if !slices.ContainsFunc(befores, func(item object) bool { return item["library_id"] != library }) {
+			before["library_id"] = library
+		}
 	case "book_rule":
 		if u.Profile != "owner" && u.Profile != "librarian" {
 			return nil, failure(403, "permission_denied")
@@ -231,6 +238,9 @@ func (s *server) prepareAgentBookDraft(r *http.Request, u user, input *agentBook
 			return nil, err
 		}
 		input.Payload["proposed_rules"] = rules
+		if input.Payload["book_ids"] == nil {
+			input.Payload["book_ids"] = []string{}
+		}
 		before = object{"library_id": library, "rules": current, "version": version}
 		apply, _ := input.Payload["apply_to_existing"].(bool)
 		preview, e := bookRulesPreview(r.Context(), s.db, library, rules, apply)
@@ -242,11 +252,6 @@ func (s *server) prepareAgentBookDraft(r *http.Request, u user, input *agentBook
 		input.Payload["preview"] = preview
 		input.Payload["preview_digest"] = preview["preview_digest"]
 		if apply {
-			preview, e := bookRulesPreview(r.Context(), s.db, library, rules, true)
-			if e != nil {
-				return nil, e
-			}
-			before["preview_digest"] = preview["preview_digest"]
 			items := []object{}
 			for _, change := range preview["changes"].([]object) {
 				var extra object
@@ -326,7 +331,7 @@ func (s *server) agentCheckBookCuration(r *http.Request, u user, payload object,
 			if status != "pending" {
 				return nil, failure(409, "book_skipped_file_resolved")
 			}
-			resolved = append(resolved, object{"id": item, "book_id": linked, "status": status})
+			resolved = append(resolved, object{"id": item, "book_id": linked, "status": status, "relative_path": path})
 			if action == "absorb_description" {
 				if _, ok := metadata["description"]; ok {
 					return nil, failure(422, "agent_invalid_input")
@@ -385,7 +390,7 @@ func (s *server) agentCheckBookCuration(r *http.Request, u user, payload object,
 						return nil, e
 					}
 					if !seenItems[item] && bookPatternMatches(path, combined) {
-						resolved = append(resolved, object{"id": item, "book_id": linked, "status": status})
+						resolved = append(resolved, object{"id": item, "book_id": linked, "status": status, "relative_path": path})
 						seenItems[item] = true
 					}
 				}
@@ -494,7 +499,7 @@ func (s *server) agentBookTransition(w http.ResponseWriter, r *http.Request, u u
 		if err := s.db.QueryRow(r.Context(), `SELECT kind,preview_digest FROM go_agent_book_drafts WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&kind, &digest); err != nil {
 			return err
 		}
-		if kind == "book_curation_batch" && (body.PreviewDigest == nil || digest == nil || *body.PreviewDigest != *digest) {
+		if (kind == "book_curation_batch" || kind == "book_rule") && (body.PreviewDigest == nil || digest == nil || *body.PreviewDigest != *digest) {
 			return failure(409, "draft_preview_required")
 		}
 	}
@@ -567,11 +572,8 @@ func (s *server) agentBookAcceptDraft(w http.ResponseWriter, r *http.Request, u 
 			return failure(422, "agent_invalid_input")
 		}
 	}
-	if kind == "book_curation_batch" && (previewDigest == nil || body.Preview != *previewDigest) {
+	if (kind == "book_curation_batch" || kind == "book_rule") && (previewDigest == nil || body.Preview != *previewDigest) {
 		return failure(409, "draft_preview_required")
-	}
-	if kind == "book_rule" && body.Preview != "" && body.Preview != payload["preview_digest"] {
-		return failure(409, "book_rule_preview_stale")
 	}
 
 	result := object{"applied": true}
@@ -581,19 +583,23 @@ func (s *server) agentBookAcceptDraft(w http.ResponseWriter, r *http.Request, u 
 			return err
 		}
 		expected := int(before["version"].(float64))
-		if apply, _ := payload["apply_to_existing"].(bool); apply {
-			data, _ := json.Marshal(payload["proposed_rules"])
-			var rules bookRules
-			if json.Unmarshal(data, &rules) != nil {
-				return failure(422, "agent_invalid_input")
-			}
-			preview, e := bookRulesPreview(r.Context(), tx, library, rules, true)
-			if e != nil {
-				return e
-			}
-			if preview["preview_digest"] != before["preview_digest"] {
-				return failure(409, "book_rule_preview_stale")
-			}
+		if u.Profile != "owner" && u.Profile != "librarian" {
+			return failure(403, "permission_denied")
+		}
+		apply, _ := payload["apply_to_existing"].(bool)
+		data, _ := json.Marshal(payload["proposed_rules"])
+		var rules bookRules
+		if json.Unmarshal(data, &rules) != nil {
+			return failure(422, "agent_invalid_input")
+		}
+		preview, e := bookRulesPreview(r.Context(), tx, library, rules, apply)
+		if e != nil {
+			return e
+		}
+		if preview["preview_digest"] != payload["preview_digest"] {
+			return failure(409, "book_rule_preview_stale")
+		}
+		if apply {
 			for _, change := range preview["changes"].([]object) {
 				if _, e = tx.Exec(r.Context(), `UPDATE books SET extra_metadata=extra_metadata||$2::jsonb,metadata_version=metadata_version+1 WHERE id=$1`, change["book_id"], change["after"]); e != nil {
 					return e

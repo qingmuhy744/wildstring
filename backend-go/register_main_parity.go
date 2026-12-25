@@ -19,7 +19,7 @@ func (s *server) registerMainParity(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/cast/nodes", s.protected(s.castCreateNode))
 	mux.HandleFunc("DELETE /api/v1/cast/nodes/{node_id}", s.protected(s.castDeleteNode))
 	mux.HandleFunc("POST /api/v1/cast/commands", s.protected(s.castCommand))
-	mux.HandleFunc("GET /api/v1/cast/ws", s.castWS)
+	mux.HandleFunc("GET /api/cast/ws", s.castWS)
 
 	// Shared compute queue
 	mux.HandleFunc("GET /api/v1/compute/workers", s.protected(s.computeWorkers))

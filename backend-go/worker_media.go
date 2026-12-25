@@ -26,7 +26,7 @@ type mediaQuery interface {
 	bookAudioQuery
 }
 
-func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j workerJob, node string) (user, *os.File, error) {
+func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j *workerJob, node string) (user, *os.File, error) {
 	actor := user{ID: j.Actor}
 	err := db.QueryRow(ctx, `SELECT profile FROM users WHERE id=$1 AND enabled`, j.Actor).Scan(&actor.Profile)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -85,9 +85,6 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j work
 	if !grant {
 		return actor, nil, failure(403, "worker_not_authorized")
 	}
-	if remote {
-		return actor, nil, failure(409, "book_remote_audio_unavailable")
-	}
 	files, err := readBookAudioFiles(ctx, db, j.Book)
 	if err != nil {
 		return actor, nil, err
@@ -98,13 +95,25 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j work
 		return actor, nil, changed
 	}
 	c := chapters[j.Chapter]
-	if c.Hidden || c.FileIndex >= len(files) || c.Duration <= 0 {
+	if c.Hidden || c.Duration <= 0 {
 		return actor, nil, changed
 	}
 	f := files[c.FileIndex]
 	var snap chapterSnapshot
 	if json.Unmarshal(j.Options, &snap) != nil || snap != snapshotChapter(c, f, snap.Mode) {
 		return actor, nil, changed
+	}
+	if remote {
+		var ready bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM drive_book_items i JOIN drive_book_libraries l ON l.library_id=i.library_id JOIN drive_accounts a ON a.id=l.account_id
+		WHERE i.library_id=$1 AND i.book_id=$2 AND i.kind='audio' AND i.file_index=$3 AND i.available AND a.status='connected')`, library, j.Book, c.FileIndex).Scan(&ready); err != nil {
+			return actor, nil, err
+		}
+		if !ready {
+			return actor, nil, failure(409, "book_remote_audio_unavailable")
+		}
+		j.bookFileIndex = c.FileIndex
+		return actor, nil, nil
 	}
 	root, release, err := s.bookStorageRoot(ctx, library)
 	if err != nil {

@@ -1361,37 +1361,90 @@ func (imp *sqliteImporter) migratePlaylists(ctx context.Context, tx pgx.Tx) erro
 // --- Domain 6: Edit History ---
 
 func (imp *sqliteImporter) migrateEditHistory(ctx context.Context, tx pgx.Tx) error {
-	if ok, _ := imp.sqliteHasTable(ctx, "edit_history"); !ok {
-		return nil
+	if ok, err := imp.sqliteHasTable(ctx, "edit_history"); err != nil || !ok {
+		return err
 	}
 	src := imp.queryCount(ctx, "edit_history")
-	rows, err := imp.sdb.QueryContext(ctx, `SELECT id, library_id, object_kind, object_id, user_id, source, before_snapshot, after_snapshot, summary, created_at FROM edit_history ORDER BY created_at`)
+	rows, err := imp.sdb.QueryContext(ctx, `SELECT h.id,h.library_id,h.object_kind,h.object_id,h.user_id,h.before_snapshot,h.after_snapshot,
+        json_object('source',h.source,'source_ref',h.source_ref,'before_version',h.before_version,'after_version',h.after_version,'summary',json(h.summary)),
+        h.created_at,prev.normalized,prev.source_id,prev.source_url,next.normalized,next.source_id,next.source_url
+        FROM edit_history h
+        LEFT JOIN lyric_candidates prev ON prev.track_id=h.object_id AND prev.id=CASE WHEN h.object_kind='track_lyrics' AND json_valid(h.before_snapshot->>'selected_candidate') THEN json_extract(h.before_snapshot->>'selected_candidate','$.id') END
+        LEFT JOIN lyric_candidates next ON next.track_id=h.object_id AND next.id=CASE WHEN h.object_kind='track_lyrics' AND json_valid(h.after_snapshot->>'selected_candidate') THEN json_extract(h.after_snapshot->>'selected_candidate','$.id') END
+        ORDER BY h.created_at`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	nTrack, nAlbum, sk := 0, 0, 0
+	copied := map[string]bool{}
 	for rows.Next() {
-		var id, lid, kind, oid, uid, source, beforeSnap, afterSnap, summary, createdAt string
-		if err := rows.Scan(&id, &lid, &kind, &oid, &uid, &source, &beforeSnap, &afterSnap, &summary, &createdAt); err != nil {
+		var id, lid, kind, oid, uid, beforeSnap, afterSnap, note, createdAt string
+		var prev, next sqliteLyrics
+		if err := rows.Scan(&id, &lid, &kind, &oid, &uid, &beforeSnap, &afterSnap, &note, &createdAt,
+			&prev.Candidate, &prev.SourceID, &prev.SourceURL, &next.Candidate, &next.SourceID, &next.SourceURL); err != nil {
 			return err
 		}
 		ts := parseSQLiteTime(sql.NullString{String: createdAt, Valid: true}, time.Now().UTC())
 		switch kind {
-		case "track_metadata", "track_lyrics", "cover":
+		case "track_metadata", "track_lyrics":
+			if kind == "track_lyrics" {
+				if beforeSnap, err = prev.historyState(beforeSnap); err != nil {
+					return err
+				}
+				if afterSnap, err = next.historyState(afterSnap); err != nil {
+					return err
+				}
+			}
 			if !imp.opts.dryRun {
 				if _, err := tx.Exec(ctx, `INSERT INTO track_edit_history(id,track_id,library_id,actor_id,action,before_state,after_state,note,created_at)
 					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO NOTHING`,
-					id, oid, lid, uid, source, jsonRawOr(beforeSnap, "{}"), jsonRawOr(afterSnap, "{}"), summary, ts); err != nil {
+					id, oid, lid, uid, kind, json.RawMessage(beforeSnap), json.RawMessage(afterSnap), note, ts); err != nil {
 					return err
 				}
 			}
 			nTrack++
-		case "album_metadata":
+		case "album_metadata", "cover":
+			if kind == "cover" {
+				for _, raw := range []*string{&beforeSnap, &afterSnap} {
+					var snap struct {
+						Tracks []albumCoverChoice `json:"tracks"`
+					}
+					if err = json.Unmarshal([]byte(*raw), &snap); err != nil {
+						return err
+					}
+					for _, item := range snap.Tracks {
+						if item.Filename == nil {
+							continue
+						}
+						key := *item.Filename
+						if !portableDigest.MatchString(key) {
+							return errors.New("invalid artwork digest in edit history")
+						}
+						name := filepath.Join("provider-covers", key+".jpg")
+						if !copied[key] {
+							path, err := imp.copyMusicArtwork(key, []string{filepath.Join(imp.opts.dataDir, "artwork", key)})
+							if err != nil {
+								return err
+							}
+							if path == "" {
+								imp.mediaStats.missing++
+							}
+							copied[key] = true
+						}
+						*item.Filename = name
+					}
+					data, err := json.Marshal(snap)
+					if err != nil {
+						return err
+					}
+					*raw = string(data)
+				}
+			}
 			if !imp.opts.dryRun {
 				if _, err := tx.Exec(ctx, `INSERT INTO album_edit_history(id,album_id,library_id,actor_id,action,before_state,after_state,note,created_at)
 					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO NOTHING`,
-					id, oid, lid, uid, source, jsonRawOr(beforeSnap, "{}"), jsonRawOr(afterSnap, "{}"), summary, ts); err != nil {
+					id, oid, lid, uid, kind, json.RawMessage(beforeSnap), json.RawMessage(afterSnap), note, ts); err != nil {
 					return err
 				}
 			}

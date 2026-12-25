@@ -17,7 +17,6 @@
     <string name="book_recap_empty">还没有完整的句子。请继续收听或查看逐字稿。</string>
     <string name="book_hidden">本章已隐藏。请从目录选择其他章节。</string>
     <string name="book_transcribing">正在转写本章…</string>
-    <string name="book_remote">云端书库暂不支持转写。</string>
     <string name="book_read_only">暂无逐字稿。请联系书库编辑生成。</string>
     <string name="book_no_worker">请在管理中心为书库授权转写节点。</string>
     <string name="book_generate_failed">转写失败，请重新生成。</string>

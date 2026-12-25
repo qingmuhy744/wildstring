@@ -39,7 +39,6 @@ import {
 } from './cast-output';
 import { fineVolumeKey } from './shortcuts';
 import type { CastController } from './cast';
-import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
 import { ListeningTracker } from './listening';
 import { useSeekPreview } from './seek-preview';
@@ -158,7 +157,6 @@ export function usePlayer(userId: string) {
   const shuffleHistory = useRef<number[]>([]);
   const shuffleBag = useRef<number[]>([]);
   const audio = useRef<HTMLAudioElement>(null);
-  const visualPhase = useRef(0);
   const tracker = useRef(new ListeningTracker(userId));
   const [queueEntries, setQueueEntriesState] = useState(() =>
     createQueueEntries(saved?.tracks ?? []),
@@ -2166,7 +2164,6 @@ export function usePlayer(userId: string) {
     activeBookId,
     setActiveBookId,
     audio,
-    visualPhase,
     castOutput,
     cancelPodcastIntent,
     restoringPosition: () => suppressSeekCheckpoint.current && !localAudioOwned.current,
@@ -3403,29 +3400,24 @@ function PodcastSkipGlyph({
   );
 }
 
-export function PodcastSkipButton({
+function PodcastSkipButton({
   player,
   seconds,
   direction,
-  variant = 'default',
   cast,
 }: {
   cast?: CastController;
   player: Player;
   seconds: 15 | 30;
   direction: 'backward' | 'forward';
-  variant?: 'default' | 'retro';
 }) {
   const { t } = useTranslation();
   const amount = direction === 'backward' ? -seconds : seconds;
   const restricted = !!cast?.activeTargetId && !cast.activeDevice?.capabilities.can_seek;
   return (
     <button
-      className={`icon-button podcast-skip podcast-skip-${direction} ${
-        variant === 'retro' ? 'retro-skip' : ''
-      }`}
+      className={`icon-button podcast-skip podcast-skip-${direction}`}
       aria-label={t('playerPage.podcastSkipAria', {
-        device: variant === 'retro' ? t('playerPage.radioDevice') : '',
         dir: direction === 'backward' ? t('playerPage.skipBackward') : t('playerPage.skipForward'),
         seconds,
       })}
@@ -3528,7 +3520,6 @@ export function PlaybackControls({
               void cast.toggleRemote();
               return;
             }
-            if (podcast) maybePlayRadioClick();
             player.toggle();
           }}
           disabled={!current && !casting}
@@ -3587,7 +3578,7 @@ function Timeline({
   hasTrack: boolean;
 }) {
   const { t } = useTranslation();
-  const { position, input } = useSeekPreview(
+  const { position, input, previewing } = useSeekPreview(
     usePlaybackPosition(cast?.position ?? player.position, active),
     `${cast?.activeTargetId}:${(cast?.activeTrack ?? player.current)?.id}`,
     (seconds, released) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds, released)),
@@ -3597,29 +3588,38 @@ function Timeline({
   return (
     <div className="timeline">
       <time>{time(position)}</time>
-      <input
-        type="range"
-        aria-label={t('playerPage.progressAria')}
-        aria-valuetext={t('playerPage.progressTimeAria', {
-          elapsed: time(position),
-          total: time(duration),
-        })}
-        min="0"
-        max={duration || 1}
-        step="0.1"
-        value={Math.min(position, duration || 0)}
-        style={{ '--played': duration ? `${(position / duration) * 100}%` : '0%' } as CSSProperties}
-        disabled={!duration && !restricted}
-        {...input}
-        {...restrictedRange(restricted && t('cast.noSeek'))}
-        title={
-          !hasTrack
-            ? t('playerPage.selectMedia')
-            : !duration
-              ? t('playerPage.durationUnavailable')
-              : undefined
-        }
-      />
+      <div
+        className="seek-track"
+        style={{ '--played': duration ? (position / duration) * 100 + '%' : '0%' } as CSSProperties}
+      >
+        <input
+          type="range"
+          aria-label={t('playerPage.progressAria')}
+          aria-valuetext={t('playerPage.progressTimeAria', {
+            elapsed: time(position),
+            total: time(duration),
+          })}
+          min="0"
+          max={duration || 1}
+          step="0.1"
+          value={Math.min(position, duration || 0)}
+          disabled={!duration && !restricted}
+          {...input}
+          {...restrictedRange(restricted && t('cast.noSeek'))}
+          title={
+            !hasTrack
+              ? t('playerPage.selectMedia')
+              : !duration
+                ? t('playerPage.durationUnavailable')
+                : undefined
+          }
+        />
+        {previewing && (
+          <span className="seek-preview" aria-hidden="true">
+            {time(position)}
+          </span>
+        )}
+      </div>
       <time>{time(duration)}</time>
     </div>
   );

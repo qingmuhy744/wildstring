@@ -29,7 +29,6 @@ SUITES: dict[str, tuple[dict[str, str], list[str]]] = {
             "podcast-search-settings.spec.ts",
             "podcast-opml.spec.ts",
             "podcast-identity-admin.spec.ts",
-            "radio-click.spec.ts",
             "cast-output.spec.ts",
         ],
     ),

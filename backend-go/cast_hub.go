@@ -3,13 +3,20 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,7 +24,7 @@ import (
 )
 
 const (
-	castNodeTokenPrefix = "wscn_"
+	castNodeTokenPrefix = "wsc_"
 	castHeartbeatPeriod = 15 * time.Second
 	castEventQueueSize  = 64
 )
@@ -44,7 +51,7 @@ type castNodeConn struct {
 	devices      []object
 	states       map[string]object
 	pendingAcks  map[int64]chan castAck
-	nextSeq      int64
+	order        map[string]*castOrder
 }
 
 type castAck struct {
@@ -53,16 +60,21 @@ type castAck struct {
 }
 
 type castHub struct {
+	commandID   atomic.Int64
 	mu          sync.RWMutex
 	subscribers map[string]map[*sseSubscriber]struct{}
 	nodes       map[string]*castNodeConn
 }
 
 func newCastHub() *castHub {
-	return &castHub{
+	h := &castHub{
 		subscribers: make(map[string]map[*sseSubscriber]struct{}),
 		nodes:       make(map[string]*castNodeConn),
 	}
+	var seed [4]byte
+	rand.Read(seed[:])
+	h.commandID.Store(int64(binary.BigEndian.Uint32(seed[:])))
+	return h
 }
 
 var (
@@ -332,22 +344,37 @@ func (s *server) castDeleteNode(w http.ResponseWriter, r *http.Request, u user) 
 	if conn != nil {
 		_ = conn.ws.Close()
 	}
-	hub.publish(u.ID, "cast_devices_updated", object{"node_id": nodeID, "removed": true})
+	s.publishCastDevices(r.Context(), u.ID)
 	writeJSON(w, http.StatusOK, object{"deleted": true, "id": nodeID})
 	return nil
 }
 
 func (s *server) castDevices(w http.ResponseWriter, r *http.Request, u user) error {
-	nodes, err := s.castNodesForUser(r.Context(), u.ID)
+	snap, err := s.castSnapshot(r.Context(), u.ID)
 	if err != nil {
 		return err
+	}
+	writeJSON(w, 200, snap)
+	return nil
+}
+
+func (s *server) publishCastDevices(ctx context.Context, userID string) {
+	if snapshot, err := s.castSnapshot(ctx, userID); err == nil {
+		s.getCastHub().publish(userID, "cast.devices", snapshot)
+	}
+}
+
+func (s *server) castSnapshot(ctx context.Context, userID string) (object, error) {
+	nodes, err := s.castNodesForUser(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
 	hub := s.getCastHub()
 	hub.mu.RLock()
 	devices := []object{}
 	states := object{}
 	for _, conn := range hub.nodes {
-		if conn.ownerUserID != u.ID {
+		if conn.ownerUserID != userID {
 			continue
 		}
 		conn.mu.Lock()
@@ -372,8 +399,7 @@ func (s *server) castDevices(w http.ResponseWriter, r *http.Request, u user) err
 		conn.mu.Unlock()
 	}
 	hub.mu.RUnlock()
-	writeJSON(w, http.StatusOK, object{"nodes": nodes, "devices": devices, "states": states})
-	return nil
+	return object{"nodes": nodes, "devices": devices, "states": states}, nil
 }
 
 var validCastActions = map[string]bool{
@@ -387,6 +413,44 @@ var validCastActions = map[string]bool{
 	"set_mute":        true,
 	"stop":            true,
 	"refresh_devices": true,
+}
+
+// Serialize preparation and sending per renderer, never the wait for its ack.
+// Stop bypasses a slow queue lookup and invalidates unsent playback commands.
+type castOrder struct {
+	last    chan struct{}
+	stopped int64
+}
+
+func (c *castNodeConn) reserveSend(device, action string, seq int64) (func(), func() bool) {
+	if c.order == nil {
+		c.order = make(map[string]*castOrder)
+	}
+	order := c.order[device]
+	if order == nil {
+		order = &castOrder{}
+		c.order[device] = order
+	}
+	prev := order.last
+	done := make(chan struct{})
+	order.last = done
+	if action == "stop" {
+		order.stopped = seq
+		prev = nil
+	}
+	wait := func() {
+		if prev != nil {
+			<-prev
+		}
+	}
+	finish := func() bool {
+		close(done)
+		if order.last == done {
+			delete(c.order, device)
+		}
+		return seq < order.stopped && action != "set_mute" && action != "set_volume" && action != "stop"
+	}
+	return wait, finish
 }
 
 func (s *server) castCommand(w http.ResponseWriter, r *http.Request, u user) error {
@@ -409,20 +473,66 @@ func (s *server) castCommand(w http.ResponseWriter, r *http.Request, u user) err
 	if body.NodeID == "" || body.DeviceID == "" {
 		return failure(http.StatusUnprocessableEntity, "cast_target_required")
 	}
-	if len(body.TrackIDs) > 500 || body.StartIndex < 0 {
-		return failure(http.StatusUnprocessableEntity, "invalid_cast_queue")
+	if body.Action == "play_queue" && (body.StartIndex >= len(body.TrackIDs) || body.StartIndex < 0) ||
+		body.Action == "seek" && body.PositionMS == nil || body.PositionMS != nil && *body.PositionMS < 0 ||
+		body.Action == "set_volume" && (body.Volume == nil || *body.Volume < 0 || *body.Volume > 100) ||
+		body.Action == "set_mute" && body.Muted == nil {
+		return failure(http.StatusUnprocessableEntity, "invalid_cast_command")
 	}
 	hub := s.getCastHub()
 	hub.mu.RLock()
 	conn, ok := hub.nodes[body.NodeID]
 	hub.mu.RUnlock()
 	if !ok || conn.ownerUserID != u.ID {
-		return failure(http.StatusNotFound, "cast_node_offline")
+		var paired bool
+		if err := s.db.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM cast_nodes WHERE id=$1 AND owner_user_id=$2 AND revoked_at IS NULL)", body.NodeID, u.ID).Scan(&paired); err != nil {
+			return err
+		}
+		if paired {
+			return failure(409, "cast_node_offline")
+		}
+		return failure(404, "cast_node_not_found")
 	}
 
 	conn.mu.Lock()
-	conn.nextSeq++
-	seq := conn.nextSeq
+	known := slices.ContainsFunc(conn.devices, func(d object) bool { return d["id"] == body.DeviceID })
+	if !known && body.Action != "refresh_devices" {
+		conn.mu.Unlock()
+		return failure(404, "cast_device_not_found")
+	}
+	seq := hub.commandID.Add(1)
+	wait, finish := conn.reserveSend(body.DeviceID, body.Action, seq)
+	conn.mu.Unlock()
+	wait()
+	var tracks []object
+	var prepErr error
+	if body.Action == "play_queue" {
+		for _, id := range body.TrackIDs {
+			var track object
+			track, prepErr = s.castTrack(r, u, id)
+			if prepErr != nil {
+				break
+			}
+			tracks = append(tracks, track)
+		}
+	}
+	conn.mu.Lock()
+	if finish() {
+		conn.mu.Unlock()
+		writeJSON(w, 200, object{"ok": false, "command_id": seq, "error": "superseded"})
+		return nil
+	}
+	if prepErr != nil || r.Context().Err() != nil {
+		conn.mu.Unlock()
+		if prepErr != nil {
+			return prepErr
+		}
+		return r.Context().Err()
+	}
+	if body.Action != "refresh_devices" && !slices.ContainsFunc(conn.devices, func(d object) bool { return d["id"] == body.DeviceID }) {
+		conn.mu.Unlock()
+		return failure(404, "cast_device_not_found")
+	}
 	ackCh := make(chan castAck, 1)
 	if conn.pendingAcks == nil {
 		conn.pendingAcks = make(map[int64]chan castAck)
@@ -430,10 +540,10 @@ func (s *server) castCommand(w http.ResponseWriter, r *http.Request, u user) err
 	conn.pendingAcks[seq] = ackCh
 	payload := object{
 		"type":        "command",
-		"seq":         seq,
+		"command_id":  seq,
 		"device_id":   body.DeviceID,
 		"action":      body.Action,
-		"track_ids":   body.TrackIDs,
+		"tracks":      tracks,
 		"start_index": body.StartIndex,
 	}
 	if body.PositionMS != nil {
@@ -463,9 +573,9 @@ func (s *server) castCommand(w http.ResponseWriter, r *http.Request, u user) err
 			if code == "" {
 				code = "cast_command_failed"
 			}
-			return failure(http.StatusConflict, code)
+			return failure(http.StatusBadGateway, code)
 		}
-		writeJSON(w, http.StatusOK, object{"ok": true, "seq": seq})
+		writeJSON(w, http.StatusOK, object{"ok": true, "command_id": seq})
 		return nil
 	case <-timer.C:
 		conn.mu.Lock()
@@ -481,20 +591,14 @@ func (s *server) castCommand(w http.ResponseWriter, r *http.Request, u user) err
 }
 
 func (s *server) castWS(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	if token == "" {
-		authHeader := r.Header.Get("Authorization")
-		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
-			token = strings.TrimSpace(authHeader[7:])
-		}
-	}
+	token := castBearer(r)
 	if token == "" {
 		writeError(w, failure(http.StatusUnauthorized, "cast_node_unauthorized"))
 		return
 	}
 	var nodeID, ownerUserID, nodeName string
 	err := s.db.QueryRow(r.Context(), `SELECT id, owner_user_id, name
-		FROM cast_nodes WHERE token_hash=$1 AND revoked_at IS NULL`, tokenHash(token)).
+		FROM cast_nodes WHERE token_hash=$1 AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM users u WHERE u.id=owner_user_id AND u.enabled)`, tokenHash(token)).
 		Scan(&nodeID, &ownerUserID, &nodeName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, failure(http.StatusUnauthorized, "cast_node_unauthorized"))
@@ -542,7 +646,7 @@ func (s *server) castWS(w http.ResponseWriter, r *http.Request) {
 					delete(conn.pendingAcks, seq)
 				}
 				conn.mu.Unlock()
-				hub.publish(ownerUserID, "cast_node_status", object{"node_id": nodeID, "online": false})
+				s.publishCastDevices(context.Background(), ownerUserID)
 			}()
 
 			for {
@@ -552,16 +656,16 @@ func (s *server) castWS(w http.ResponseWriter, r *http.Request) {
 				}
 				msgType, _ := msg["type"].(string)
 				switch msgType {
-				case "hello":
+				case "node_hello":
 					lanIP, _ := msg["lan_ip"].(string)
 					version, _ := msg["version"].(string)
 					conn.mu.Lock()
 					conn.lanIP = lanIP
 					conn.version = version
 					conn.mu.Unlock()
-					_, _ = s.db.Exec(context.Background(), `UPDATE cast_nodes SET lan_ip=$2, version=$3, last_seen_at=now() WHERE id=$1`,
-						nodeID, lanIP, version)
-				case "devices":
+					_, _ = s.db.Exec(context.Background(), `UPDATE cast_nodes SET lan_ip=$2, version=$3,protocols_json=$4,capabilities_json=$5, last_seen_at=now() WHERE id=$1`,
+						nodeID, lanIP, version, msg["protocols"], msg["capabilities"])
+				case "device_snapshot":
 					rawList, _ := msg["devices"].([]any)
 					devs := make([]object, 0, len(rawList))
 					for _, item := range rawList {
@@ -572,18 +676,26 @@ func (s *server) castWS(w http.ResponseWriter, r *http.Request) {
 					conn.mu.Lock()
 					conn.devices = devs
 					conn.mu.Unlock()
-					hub.publish(ownerUserID, "cast_devices_updated", object{"node_id": nodeID, "count": len(devs)})
-				case "state":
+					s.publishCastDevices(r.Context(), ownerUserID)
+				case "playback_state_update":
 					devID, _ := msg["device_id"].(string)
-					if st, ok := msg["state"].(map[string]any); ok && devID != "" {
-						conn.mu.Lock()
-						conn.states[devID] = object(st)
-						conn.mu.Unlock()
-						hub.publish(ownerUserID, "cast_state", object{"node_id": nodeID, "device_id": devID, "state": st})
+					if devID == "" {
+						continue
 					}
-				case "ack":
+					delete(msg, "type")
+					msg["target_id"] = nodeID + ":" + devID
+					msg["node_id"] = nodeID
+					if msg["state"] != "stopped" || msg["stop_reason"] != "ended" {
+						msg["stop_reason"] = nil
+					}
+					msg["updated_at"] = time.Now().UTC()
+					conn.mu.Lock()
+					conn.states[devID] = msg
+					conn.mu.Unlock()
+					hub.publish(ownerUserID, "cast.state", msg)
+				case "command_ack":
 					var seq int64
-					if f, ok := msg["seq"].(float64); ok {
+					if f, ok := msg["command_id"].(float64); ok {
 						seq = int64(f)
 					}
 					okVal, _ := msg["ok"].(bool)
@@ -607,5 +719,116 @@ func (s *server) castWS(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 	}
+	// x/net/websocket needs the original Hijacker underneath diagnostic writers.
+	for {
+		wrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = wrapper.Unwrap()
+	}
 	wsHandler.ServeHTTP(w, r)
+}
+
+func castBearer(r *http.Request) string {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || len(token) > 128 {
+		return ""
+	}
+	return strings.TrimSpace(token)
+}
+
+// Resolve the whole queue with the caller's grants before sending the first command.
+// The bridge receives only API-relative media references.
+func (s *server) castTrack(r *http.Request, u user, id string) (object, error) {
+	ctx := r.Context()
+	track := object{"track_id": id, "mime_type": "audio/mpeg", "cover_url": nil}
+	switch {
+	case strings.HasPrefix(id, "podcast_ep_"):
+		ep := strings.TrimPrefix(id, "podcast_ep_")
+		if err := requireEpisode(r, s.db, u, ep); err != nil {
+			return nil, failure(404, "track_not_found")
+		}
+		var title, author, album, file, upstream, show string
+		var duration int64
+		var art bool
+		err := s.db.QueryRow(ctx, `SELECT e.metadata->>'title',coalesce(nullif(p.metadata->>'author',''),p.title),p.title,e.relative_path,e.upstream_audio,p.id,
+   coalesce((e.metadata->>'duration_seconds')::numeric*1000,0)::bigint,coalesce(p.metadata->>'upstream_cover','')<>'' FROM podcast_episodes e JOIN podcast_shows p ON p.id=e.show_id WHERE e.id=$1`, ep).Scan(&title, &author, &album, &file, &upstream, &show, &duration, &art)
+		if err != nil {
+			return nil, err
+		}
+		if file == "" {
+			if upstream == "" {
+				return nil, failure(404, "track_not_found")
+			}
+			if uri, err := url.Parse(upstream); err == nil {
+				file = uri.Path
+			}
+		}
+		track["title"], track["album"], track["artist"], track["duration_ms"] = title, album, author, duration
+		track["mime_type"] = podcastMediaType(mime.TypeByExtension(path.Ext(file)))
+		if art {
+			track["cover_url"] = "/api/v1/podcasts/" + show + "/cover"
+		}
+	case strings.HasPrefix(id, "book_ch_"):
+		book := strings.TrimPrefix(id, "book_ch_")
+		sep := strings.LastIndexByte(book, '_')
+		if sep < 1 {
+			return nil, failure(404, "track_not_found")
+		}
+		index, err := strconv.Atoi(book[sep+1:])
+		book = book[:sep]
+		if err != nil || index < 0 {
+			return nil, failure(404, "track_not_found")
+		}
+		var library, title string
+		var authors []string
+		if err = s.db.QueryRow(ctx, "SELECT library_id,title,authors FROM books WHERE id=$1", book).Scan(&library, &title, &authors); err != nil || s.allowedBookLibrary(r, u, library) != nil {
+			return nil, failure(404, "track_not_found")
+		}
+		files, err := s.bookAudioFiles(r, book)
+		if err != nil {
+			return nil, err
+		}
+		chapters := bookAudioChapters(files)
+		if index >= len(chapters) {
+			return nil, failure(404, "track_not_found")
+		}
+		ch := chapters[index]
+		file := files[ch.FileIndex]
+		track["title"], track["album"], track["artist"], track["duration_ms"] = ch.Title, title, strings.Join(authors, ", "), ch.Duration
+		track["stream_path"] = fmt.Sprintf("/api/v1/books/%s/audiobook/files/%d/stream", book, ch.FileIndex)
+		track["mime_type"] = podcastMediaType(mime.TypeByExtension(path.Ext(file.Name)))
+		if ch.StartFile > 0 || ch.EndFile < file.Duration || len(file.Parts) > 1 {
+			track["clip_start_ms"], track["clip_end_ms"] = ch.StartFile, ch.EndFile
+		}
+	default:
+		item, err := findTrack(ctx, s.db, []any{u.ID, u.Profile, ""}, id)
+		if err != nil {
+			return nil, err
+		}
+		if item.Status != "available" {
+			return nil, failure(409, "track_unavailable")
+		}
+		var meta struct {
+			Title, Album string
+			Artists      []string
+			Credit       string `json:"artist_credit"`
+			Cover        bool   `json:"has_cover"`
+		}
+		if err := json.Unmarshal(item.Metadata, &meta); err != nil {
+			return nil, err
+		}
+		if meta.Credit == "" {
+			meta.Credit = strings.Join(meta.Artists, ", ")
+		}
+		track["title"], track["album"], track["artist"], track["duration_ms"] = meta.Title, meta.Album, meta.Credit, item.Duration
+		if kind := mediaTypes[item.Format]; kind.media != "" {
+			track["mime_type"] = kind.media
+		}
+		if meta.Cover {
+			track["cover_url"] = "/api/v1/tracks/" + id + "/cover"
+		}
+	}
+	return track, nil
 }

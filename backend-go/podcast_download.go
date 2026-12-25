@@ -37,33 +37,8 @@ func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u us
 	if err := requireEpisode(r, tx, u, id); err != nil {
 		return err
 	}
-	var local, upstream string
-	if err := tx.QueryRow(ctx, "SELECT relative_path,upstream_audio FROM podcast_episodes WHERE id=$1 FOR UPDATE", id).Scan(&local, &upstream); err != nil {
-		return err
-	}
-	if local == "" && upstream == "" {
-		return failure(404, "episode_unavailable")
-	}
-	if _, err := tx.Exec(ctx, "INSERT INTO podcast_saved_episodes VALUES($1,$2) ON CONFLICT DO NOTHING", u.ID, id); err != nil {
-		return err
-	}
-	reused := false
-	if local != "" {
-		if file, err := s.media.Stat(local); err == nil && file.Mode().IsRegular() {
-			reused = true
-		}
-	}
-	if !reused {
-		if upstream == "" {
-			return failure(404, "episode_unavailable")
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status) VALUES($1,'queued')
-			ON CONFLICT(episode_id) DO UPDATE SET status='queued',queued_at=now(),error=NULL WHERE podcast_download_jobs.status='failed'`, id)
-		if err != nil {
-			return err
-		}
-	}
-	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
+	reused, err := s.retainEpisode(ctx, tx, u, id)
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -75,6 +50,39 @@ func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u us
 	}
 	writeJSON(w, 200, object{"id": id, "saved": true, "reused": reused, "status": status})
 	return nil
+}
+
+func (s *server) retainEpisode(ctx context.Context, tx pgx.Tx, u user, id string) (bool, error) {
+	var local, upstream string
+	if err := tx.QueryRow(ctx, "SELECT relative_path,upstream_audio FROM podcast_episodes WHERE id=$1 FOR UPDATE", id).Scan(&local, &upstream); err != nil {
+		return false, err
+	}
+	if local == "" && upstream == "" {
+		return false, failure(404, "episode_unavailable")
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO podcast_saved_episodes VALUES($1,$2) ON CONFLICT DO NOTHING", u.ID, id); err != nil {
+		return false, err
+	}
+	reused := strings.HasPrefix(local, "gdrive/")
+	if local != "" && !reused {
+		if file, err := s.media.Stat(local); err == nil && file.Mode().IsRegular() {
+			reused = true
+		}
+	}
+	if !reused {
+		if upstream == "" {
+			return false, failure(404, "episode_unavailable")
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status) VALUES($1,'queued')
+			ON CONFLICT(episode_id) DO UPDATE SET status='queued',queued_at=now(),error=NULL WHERE podcast_download_jobs.status='failed'`, id)
+		if err != nil {
+			return false, err
+		}
+	}
+	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
+		return false, err
+	}
+	return reused, nil
 }
 
 func (s *server) releasePodcastEpisode(w http.ResponseWriter, r *http.Request, u user) error {
@@ -224,14 +232,6 @@ func (s *server) openRemoteAudio(ctx context.Context, method, raw, byteRange str
 }
 
 func (s *server) serveRemoteEpisode(w http.ResponseWriter, r *http.Request, raw, title string) error {
-	if r.URL.Query().Get("proxy") != "1" && r.URL.Query().Get("download") != "1" {
-		u, err := feedURL(raw)
-		if err != nil {
-			return failure(422, "invalid_podcast_audio_url")
-		}
-		http.Redirect(w, r, u.String(), http.StatusTemporaryRedirect)
-		return nil
-	}
 	res, err := s.openRemoteAudio(r.Context(), r.Method, raw, r.Header.Get("Range"))
 	if err != nil {
 		return err
@@ -335,7 +335,13 @@ func (s *server) downloadEpisode(ctx context.Context, id string) error {
 	if size == 0 {
 		return failure(502, "podcast_audio_upstream_failed")
 	}
-	if err := s.media.Rename(temp, target); err != nil {
+	uploaded, err := s.uploadPodcast(ctx, temp, path.Base(target), kind, size)
+	if err != nil {
+		return err
+	}
+	if uploaded != nil {
+		target = "gdrive/" + id + extension
+	} else if err := s.media.Rename(temp, target); err != nil {
 		return err
 	}
 	tx, err := s.db.Begin(ctx)
@@ -345,6 +351,12 @@ func (s *server) downloadEpisode(ctx context.Context, id string) error {
 	defer tx.Rollback(ctx)
 	if err := lockPodcastResources(ctx, tx); err != nil {
 		return err
+	}
+	if uploaded != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO drive_podcast_files(episode_id,account_id,remote_file_id,remote_version,file_size,media_type,file_extension)
+  VALUES($1,$2,$3,$4,$5,$6,$7)`, id, uploaded.account.ID, uploaded.id, uploaded.version, size, kind, extension); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2 WHERE id=$1", id, target); err != nil {
 		return err

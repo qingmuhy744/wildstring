@@ -6,10 +6,10 @@ import json
 import os
 import re
 import subprocess
-import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from build_identity import go_version
 from release_verify_scope import run_git
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,18 +102,17 @@ def main() -> None:
     match = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-(dev|alpha|beta|rc)\.(\d+))?", arguments.tag)
     if match is None:
         parser.error("Use vX.Y.Z or vX.Y.Z-(dev|alpha|beta|rc).N")
-    base, channel, number = match.groups()
-    suffixes = {"dev": ".dev", "alpha": "a", "beta": "b", "rc": "rc"}
-    expected_python = base + (f"{suffixes[channel]}{number}" if channel else "")
-    expected_web = arguments.tag.removeprefix("v")
-    with (ROOT / "backend/pyproject.toml").open("rb") as source:
-        python_version = tomllib.load(source)["project"]["version"]
+    expected_version = arguments.tag.removeprefix("v")
     web_version = json.loads((ROOT / "frontend/web/package.json").read_text())["version"]
-    if python_version != expected_python or web_version != expected_web:
-        parser.error("Release tag must match backend and Web package versions; update both first")
+    if go_version(ROOT) != expected_version or web_version != expected_version:
+        parser.error("Release tag must match the Go server and Web package versions")
+    compose = (ROOT / "deploy/compose.go.yaml").read_text()
+    image = f"ghcr.io/qingmuhy744/wildstring-go:{arguments.tag}"
+    if f"image: ${{WILDSTRING_GO_IMAGE:-{image}}}" not in compose:
+        parser.error(f"Compose must default to {image}")
     android_config = (ROOT / ANDROID_CONFIG).read_text()
     android_version = re.search(r'versionName = "([^"]+)"', android_config)
-    if android_version is None or android_version[1] != expected_web:
+    if android_version is None or android_version[1] != expected_version:
         parser.error("Release tag must also match the Android versionName")
     try:
         check_native_builds(android_config, arguments.previous_tag)
@@ -133,7 +132,7 @@ def main() -> None:
                 )
                 if package is None or (int(package[1]), package[2]) != (
                     expected_code,
-                    expected_web,
+                    expected_version,
                 ):
                     raise ValueError(
                         f"APK manifest version or build number does not match: {apk_path}"
@@ -141,7 +140,7 @@ def main() -> None:
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if arguments.check_only:
-        print(f"Backend, Web and Android versions match {arguments.tag}")
+        print(f"Go, Compose, Web and Android versions match {arguments.tag}")
         return
     dist = ROOT / "frontend/web/dist"
     if not (dist / "index.html").is_file():
@@ -156,8 +155,8 @@ def main() -> None:
         output.writestr(
             "README.txt",
             f"WildString {arguments.tag}\n"
-            "Set WILDSTRING_WEB_DIR to the extracted web directory when running the backend.\n"
-            "The GHCR image already includes this Web build.\n",
+            "Set WILDSTRING_WEB_DIR to the extracted web directory when running the Go server.\n"
+            f"The {image} image already includes this Web build.\n",
         )
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (arguments.output_dir / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")

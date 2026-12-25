@@ -67,6 +67,7 @@ export function ShortcutHelp({ close }: { close: () => void }) {
         items: [
           [searchKey, 'commands.search'],
           [t('commands.spaceKey'), 'commands.toggle'],
+          ['Shift + ← / →', 'commands.seekStep'],
           ['J / K', 'commands.move'],
           ['Enter', 'commands.open'],
           ['Shift + Enter', 'trackActions.playNext'],

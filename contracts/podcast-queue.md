@@ -99,7 +99,7 @@ Web 在「待播列表 → 新集自动加入待播」顶部提供「新关注�
 
 三个读取接口都按本账号的[节目访问范围](multiple-libraries.md#播客)校验。无关联或不存在的节目、单集返回 404。Android 等客户端仍可用 `GET /podcasts/{id}` 取得原有完整详情。
 
-`GET /podcasts/{id}/episodes` 返回 `{podcast, episodes, total, saved_episodes, resume_episode, next_cursor}`。Web 用它浏览节目。列表和续听目标的 `description` 为限长简介，`description_truncated` 标明是否省略后文。页大小与摘要长度见[分页实现](../backend/src/wildstring/podcast_catalog.py)。
+`GET /podcasts/{id}/episodes` 返回 `{podcast, episodes, total, saved_episodes, resume_episode, next_cursor}`。Web 用它浏览节目。列表和续听目标的 `description` 为限长简介，`description_truncated` 标明是否省略后文。页大小与摘要长度见[分页实现](../backend-go/podcast_missing_routes.go)。
 
 - `scope=all|downloaded|saved` 分别表示全部单集、服务器已有和我的下载。我的下载合并个人保存、自动下载和播放缓存并去重。`filter=all|unplayed|favorited` 可叠加使用。`q` 在标题和完整简介中做不区分大小写的字面子串匹配。
 - `sort=pub_date|episode_number|duration|title` 和 `order=desc|asc` 决定顺序。默认按发布日期从新到旧，同日以集号、创建时间和 ID 排序。日期缺失按时间戳零处理，集号缺失时识别标题中的期数。标题沿用曲库拼音排序。
@@ -172,7 +172,7 @@ Web 在「待播列表 → 新集自动加入待播」顶部提供「新关注�
 
 - schema 49 迁移完成，新增 `podcast_inbox`、`podcast_queue_state`、`podcast_queue_prefs`、`podcast_inbox_baseline`；老数据升级会为既有关注补写基线，避免首次刷新灌入历史单集。
 - 独立端点 `GET/PUT /podcasts/queue`和 `/queue/preferences` 与版本冲突 409 已实现；关注时写基线，RSS 刷新时按「服务端首次见到 guid」分发新集，自动入队上限溢出移入稍后听。
-- `backend/tests/test_podcast_queue.py` 9 项通过；`test_podcast_follows.py`、`test_podcasts.py`、`test_podcast_progress.py`、`test_combined_feature_migrations.py` 共 28 项回归通过；改动文件 Ruff 检查通过。
+- [历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_podcast_queue.py) 9 项通过；`test_podcast_follows.py`、`test_podcasts.py`、`test_podcast_progress.py`、`test_combined_feature_migrations.py` 共 28 项回归通过；改动文件 Ruff 检查通过。
 
 2026-11-07 第二批（四端客户端）：
 
@@ -185,14 +185,14 @@ Web 在「待播列表 → 新集自动加入待播」顶部提供「新关注�
 
 - 统一四端偏好读取优先级（节目单独设置 → 账号默认值 → 账号隔离本地缓存）：Apple `PodcastQueuePreferences` 补齐账号级 `auto_continue` 编解码与按账号缓存，保存单节目设置保留全局 `auto_continue` 与其他节目条目；Web 补齐无单节目覆盖时回退账号级 `auto_continue`，并按账号清理被移除的旧本地缓存；后端 `PUT /podcasts/queue/preferences` 按提交的 `shows` 映射同步清理已移除的节目覆盖行。
 - Apple（iOS / macOS 共用 `WildStringKit`）播放结束与跨节目接续修复：播客单集自然结束时不再被音乐 `repeatMode`（单曲循环／列表循环）或随机模式截获；队列从节目 A 切到节目 B 时同步拉取并更新 B 的单集列表与偏好，B 播完且显式队列清空后按 B 的顺序自动续播且不写入云端队列；节目详情读取失败时保留待播队列并提示可重试；iOS 队列页补齐播客云端待播与只读自动续播预览展示。
-- 回归与验证：`backend/tests/test_podcast_queue.py` 10 项通过；Web `podcast-continuation.spec.ts` 与 `podcast-player.spec.ts`（含跨端关闭全局续播、音乐单曲循环隔离、跨节目队列接续）在 desktop 与 mobile 共 38 项通过，桌面（1360px/1440px）与手机（390px/412px）浅深主题截图已逐张核查；Apple `swift test` 101 项（含 `PodcastQueue`、`PodcastContinuation`、`PlaybackService` 34 项）与 `make macos-test` 37 项、`make ios-build` 通过；Android `PodcastQueueTest` 25 项与 `make android-ci` 通过。
+- 回归与验证：[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_podcast_queue.py) 10 项通过；Web `podcast-continuation.spec.ts` 与 `podcast-player.spec.ts`（含跨端关闭全局续播、音乐单曲循环隔离、跨节目队列接续）在 desktop 与 mobile 共 38 项通过，桌面（1360px/1440px）与手机（390px/412px）浅深主题截图已逐张核查；Apple `swift test` 101 项（含 `PodcastQueue`、`PodcastContinuation`、`PlaybackService` 34 项）与 `make macos-test` 37 项、`make ios-build` 通过；Android `PodcastQueueTest` 25 项与 `make android-ci` 通过。
 
 2026-11-08 第四批（统一待播体验与单集收藏跨端对齐）：
 
 - 后端 schema 50 迁移完成，新增 `podcast_episode_favorites` 表与索引，实现单集收藏 API（`PUT /podcasts/episodes/{id}/favorite`、`GET /podcasts/favorites/ids`、`GET /podcasts/favorites`）；单集详情与节目单集列表返回 `favorite` / `loved` 字段；服务端音频清理对收藏单集实现永久保留保护。
 - Web / 移动端统一「待播列表」交互，收敛旧「稍后听」独立概念为单一入口；新集自动待播收敛为 3 选项并隐藏主界面数字微调框；单集行提供 `+ 待播` / `✓ 已待播` / `正在播放` 快速切换；提供单集手动完成状态切换与视觉静音；单集详情与行菜单提供「单集收藏」与「已收藏」过滤。
 - 探索榜单增加 1 小时 TTL 内存缓存与静默预热，多端打开实现零等待秒开。
-- 回归与验证：`backend/tests/test_podcast_favorites.py` 17 项、`test_storage_resources.py` 10 项全部通过，全量播客测试 75 项通过；Web 端 TypeScript 类型检查与 Playwright 规格测试通过。
+- 回归与验证：[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_podcast_favorites.py) 17 项、`test_storage_resources.py` 10 项全部通过，全量播客测试 75 项通过；Web 端 TypeScript 类型检查与 Playwright 规格测试通过。
 
 2026-11-11 第五批（v0.8.10 待播同步 `added_at` 兼容、四端显式队列顺序保持与空闲待播起播）：
 

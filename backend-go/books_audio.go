@@ -70,6 +70,9 @@ func readBookAudioFiles(ctx context.Context, db bookAudioQuery, id string) ([]bo
 		if err = rows.Scan(&f.Index, &f.Path, &f.Name, &f.Codec, &f.Title, &f.Duration, &f.Size, &f.Start, &f.Section, &f.Hidden, &f.Parts, &f.SHA); err != nil {
 			return nil, err
 		}
+		if f.Index != len(files) {
+			return nil, failure(409, "book_chapter_changed")
+		}
 		files = append(files, f)
 	}
 	return files, rows.Err()
@@ -167,7 +170,7 @@ func (s *server) audioStream(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil {
 		return err
 	}
-	if index >= len(files) || files[index].Index != index {
+	if index >= len(files) {
 		return failure(404, "audio_not_found")
 	}
 	audio := files[index]
@@ -326,8 +329,19 @@ func (s *server) saveListeningProgress(w http.ResponseWriter, r *http.Request, u
 		id, u.ID, file.SHA, file.Name, chapter.StartFile, chapter.EndFile, position, position == chapter.Duration && position > 0); err != nil {
 		return err
 	}
+	event := r.Header.Get("X-Wildstring-Handoff")
+	if completed || event == "pause" {
+		event = ""
+	}
+	changed, err := recordLongPause(r.Context(), tx, u.ID, "audiobook", id, b.DeviceID, b.SessionID, int64(version+1), event, "")
+	if err != nil {
+		return err
+	}
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
+	}
+	if changed {
+		s.getCastHub().publish(u.ID, "playback.changed", object{"kind": "audiobook", "version": version + 1})
 	}
 	writeJSON(w, 200, state)
 	return nil

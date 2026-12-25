@@ -3,6 +3,8 @@ import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'reac
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ListeningRecap } from './book-listening-recap';
+import { useArtworkBackdrop } from './cover';
+import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
 import { api, time } from './api';
 import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
@@ -530,11 +532,9 @@ const ChapterReading = memo(function ChapterReading({
                     ? 'bookStage.failed'
                     : !data.can_transcribe
                       ? 'bookStage.readOnly'
-                      : data.remote
-                        ? 'bookStage.remote'
-                        : !data.configured
-                          ? 'bookStage.noWorker'
-                          : 'bookStage.empty',
+                      : !data.configured
+                        ? 'bookStage.noWorker'
+                        : 'bookStage.empty',
               )}
             </p>
           )}
@@ -555,6 +555,7 @@ export default function BookStage({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
+  const { backdrop, paint } = useArtworkBackdrop(book.id);
   const [back, setBack] = useState<{ index: number; ms: number }>();
   const [tab, setTab] = useState<'chapters' | 'original' | 'transcript' | 'recap'>('chapters');
   const { models } = useModelConnections();
@@ -585,6 +586,7 @@ export default function BookStage({
   const chapter = session.current;
   return createPortal(
     <dialog className="book-stage" ref={dialog} aria-label={t('bookStage.open')} onCancel={close}>
+      {backdrop}
       <header>
         <button
           className="collapse-player"
@@ -601,9 +603,13 @@ export default function BookStage({
         <section className="book-stage-left">
           <div className="book-stage-art">
             {book.has_cover ? (
-              <img src={'/api/v1/books/' + encodeURIComponent(book.id) + '/cover'} alt="" />
+              <img
+                src={'/api/v1/books/' + encodeURIComponent(book.id) + '/cover'}
+                alt=""
+                onLoad={(event) => paint(event.currentTarget)}
+              />
             ) : (
-              <span>{book.title}</span>
+              <DefaultArtwork title={book.title} />
             )}
           </div>
           <div>

@@ -1,22 +1,8 @@
 import { expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { pluginZip } from './plugin-fixture';
 import { captureThemes, login, audio, manageTab, test } from './helpers';
 
-const zip = execFileSync(
-  'backend/.venv/bin/python',
-  [
-    '-c',
-    `
-import io,json,zipfile,sys
-b=io.BytesIO()
-with zipfile.ZipFile(b,'w') as z:
- z.writestr('manifest.json',json.dumps({'id':'browser-source','name':'浏览器合成来源','upstream':'https://example.com/plugin','license':'GPL-3.0-only','version':'1.0.0','api_version':2,'settings':[]}))
- z.writestr('adapter.py','class Plugin:\\n def search(self,c,q): return []\\n def metadata(self,c,v): return []\\n def lyrics(self,c,v): return {}\\n')
-sys.stdout.buffer.write(b.getvalue())
-`,
-  ],
-  { cwd: '../..' },
-);
+const zip = pluginZip('browser-source', '浏览器合成来源');
 
 test('ZIP 导入、配置、测试、升级及导出使用真实后端', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
@@ -25,7 +11,9 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '数据源');
   const panel = page.locator('.source-plugins');
+  await expect(panel).toContainText('服务器支持插件协议 ABI v3');
   await expect(panel.locator('.source-plugin-card')).toHaveCount(0);
+  await expect(panel).toContainText('尚未安装插件');
   for (const theme of ['light', 'dark']) {
     await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
     await panel.screenshot({
@@ -37,7 +25,7 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
     .setInputFiles({ name: 'synthetic.zip', mimeType: 'application/zip', buffer: zip });
   await panel.getByRole('button', { name: '导入插件', exact: true }).click();
   const plugin = panel.locator('article').filter({ hasText: '浏览器合成来源' });
-  await expect(plugin).toContainText('插件 1.0.0');
+  await expect(plugin).toContainText('插件 1.0.0 · ABI v3 · native');
   await expect(plugin.getByLabel('启用此插件')).not.toBeChecked();
   await plugin.getByLabel('启用此插件').check();
   await expect(
@@ -83,6 +71,13 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
       (p: { id: string }) => p.id === 'browser-source',
     ).version,
   ).toBe(current.version);
+  await maintenance.getByRole('button', { name: '确认升级', exact: true }).click();
+  await expect(plugin.getByRole('alert')).toContainText('更高版本');
+  await maintenance.getByLabel('浏览器合成来源 升级 ZIP', { exact: true }).setInputFiles({
+    name: 'wildstring-browser-source-api3-1.0.1.zip',
+    mimeType: 'application/zip',
+    buffer: pluginZip('browser-source', '浏览器合成来源', { version: '1.0.1' }),
+  });
   const uploaded = page.waitForRequest(
     (request) => request.method() === 'POST' && request.url().includes('/source-plugins/import?'),
   );
@@ -91,6 +86,7 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
   expect(new URL(request.url()).searchParams.get('expected_version')).toBe(String(current.version));
   expect(new URL(request.url()).searchParams.get('expected_id')).toBe('browser-source');
   await expect(plugin.locator('.plugin-operation-result')).toContainText('已升级并停用');
+  await expect(plugin).toContainText('插件 1.0.1 · ABI v3 · native');
   await expect(plugin.getByLabel('启用此插件')).not.toBeChecked();
   await expect(maintenance.getByLabel('浏览器合成来源 升级 ZIP', { exact: true })).toHaveValue('');
   await maintenance.getByRole('button', { name: '卸载 浏览器合成来源', exact: true }).click();
@@ -110,7 +106,7 @@ test('手动专辑与单曲调整可叠加归零，保持实际音频播放', as
   await expect(panel.getByRole('button', { name: '关闭', exact: true })).not.toBeFocused();
   await expect(panel.getByRole('checkbox', { name: /根据峰值防止削波/ })).toHaveCSS(
     'accent-color',
-    'rgb(188, 84, 56)',
+    'rgb(175, 69, 37)',
   );
   await panel.getByLabel('专辑增益 dB', { exact: true }).fill('-3');
   await panel.getByRole('button', { name: '保存专辑调整', exact: true }).click();
@@ -146,9 +142,11 @@ async function pluginFixture(page: import('@playwright/test').Page, project: str
     id: `preview-${i}`,
     name,
     version: 3,
-    plugin_version: '1.1.3',
-    available: true,
-    enabled: true,
+    plugin_version: i === 1 ? '2.0.0' : '1.1.3',
+    api_version: i === 1 ? 2 : 3,
+    runtime: i === 1 ? '' : 'wasm',
+    available: i !== 1,
+    enabled: i !== 1,
     metadata_enabled: true,
     lyrics_enabled: true,
     priority: 50,
@@ -162,7 +160,7 @@ async function pluginFixture(page: import('@playwright/test').Page, project: str
     ],
   }));
   await page.route('**/api/v1/manage/source-plugins', (route) =>
-    route.fulfill({ json: { items } }),
+    route.fulfill({ json: { api_version: 3, items } }),
   );
   await page.addInitScript(() => localStorage.setItem('wildstring:theme', 'light'));
   await login(page);
@@ -364,4 +362,62 @@ test('插件卡片层次、显式升级、错误反馈和浅深色窄屏布局',
       .locator('.sidebar')
       .screenshot({ path: '../../artifacts/0512-sidebar-separator.png' });
   }
+});
+
+test('迁移的 Python 插件只能换装同一来源的 ABI v3 包，换装后重新启用', async ({ page }, info) => {
+  const { panel, getItems, setItems } = await pluginFixture(page, info.project.name);
+  const card = panel.getByRole('article', { name: '合成音源二 / Example Catalog' });
+  await expect(panel.getByRole('link', { name: /下载 ABI v3/ })).toHaveAttribute(
+    'href',
+    'https://github.com/qingmuhy744/wildstring-plugin/releases',
+  );
+  await expect(panel.getByRole('article', { name: '合成音源一 / Example Lyrics' })).toContainText(
+    'ABI v3 · WASM',
+  );
+  await expect(card).toContainText('插件 2.0.0 · ABI v2 · Python');
+  await expect(card).toContainText('wildstring-preview-1-api3-<version>.zip');
+  await expect(card.getByLabel('启用此插件')).toBeHidden();
+  await expect(card.getByRole('button', { name: /测试 合成音源二/ })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /卸载 合成音源二/ })).toBeEnabled();
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await captureThemes(page, card, info, 'migrated-' + width);
+  }
+  await page.route('**/api/v1/manage/source-plugins/import?*', (route) => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('expected_id')).toBe('preview-1');
+    expect(url.searchParams.get('expected_version')).toBe('3');
+    const upgraded = {
+      ...getItems()[1],
+      api_version: 3,
+      runtime: 'wasm',
+      plugin_version: '1.0.0',
+      version: 4,
+      available: true,
+    };
+    setItems(getItems().map((p) => (p.id === upgraded.id ? upgraded : p)));
+    return route.fulfill({ json: upgraded });
+  });
+  await page.route('**/api/v1/manage/source-plugins/import', (route) =>
+    route.fulfill({ status: 422, json: { detail: 'python_plugin_runtime_removed' } }),
+  );
+  const importer = panel.locator('.plugin-import');
+  await importer.getByLabel('数据源插件 ZIP', { exact: true }).setInputFiles({
+    name: 'legacy.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from('legacy'),
+  });
+  await importer.getByRole('button', { name: '导入插件', exact: true }).click();
+  await expect(importer.getByRole('alert')).toContainText('不再支持 Python v2');
+  await expect(importer.getByRole('alert')).toContainText('ABI v3 ZIP');
+  await card.getByLabel(/升级 ZIP$/).setInputFiles({
+    name: 'wildstring-preview-1-api3-1.0.0.zip',
+    mimeType: 'application/zip',
+    buffer: zip,
+  });
+  await card.getByRole('button', { name: '确认升级' }).click();
+  await expect(card).toContainText('插件 1.0.0 · ABI v3 · WASM');
+  await expect(card.getByLabel('启用此插件')).toBeEnabled();
+  await expect(card.getByLabel('启用此插件')).not.toBeChecked();
+  await expect(card.getByLabel('外部服务地址（可选）')).toHaveValue('https://example.com/service');
 });

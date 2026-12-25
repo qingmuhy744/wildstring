@@ -11,7 +11,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -352,7 +351,7 @@ func serializeInkNote(page, inkVersion int, language, recognized string, manual 
 }
 
 func (s *server) bookPDFInkPages(w http.ResponseWriter, r *http.Request, u user) error {
-	bookID, sha, _, err := s.resolvePDFDocument(r, u)
+	bookID, sha, _, _, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
 	}
@@ -380,7 +379,7 @@ func (s *server) bookPDFInkPages(w http.ResponseWriter, r *http.Request, u user)
 }
 
 func (s *server) bookPDFInkNotes(w http.ResponseWriter, r *http.Request, u user) error {
-	bookID, sha, _, err := s.resolvePDFDocument(r, u)
+	bookID, sha, _, _, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
 	}
@@ -415,13 +414,9 @@ func (s *server) bookPDFInkNotes(w http.ResponseWriter, r *http.Request, u user)
 }
 
 func (s *server) bookPDFPutInkNote(w http.ResponseWriter, r *http.Request, u user) error {
-	bookID, sha, _, err := s.resolvePDFDocument(r, u)
+	bookID, sha, _, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
-	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	var body struct {
 		InkVersion  int          `json:"ink_version"`
@@ -573,13 +568,9 @@ func nullableJSONB(b []byte) any {
 }
 
 func (s *server) bookPDFDeleteInkNote(w http.ResponseWriter, r *http.Request, u user) error {
-	bookID, sha, _, err := s.resolvePDFDocument(r, u)
+	bookID, sha, _, page, err := s.resolvePDFDocument(r, u)
 	if err != nil {
 		return err
-	}
-	page, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || page < 0 || page > 5000 {
-		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM book_pdf_ink_notes
 		WHERE book_id=$1 AND user_id=$2 AND sha256=$3 AND page=$4`,

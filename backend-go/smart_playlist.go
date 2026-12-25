@@ -16,6 +16,15 @@ type smartPlan struct {
 	definition       json.RawMessage
 }
 
+func smartYear(column string) string {
+	// Validate full calendar dates as well as year and month precision.
+	value := "v.metadata->>'" + column + "'"
+	return `CASE WHEN jsonb_typeof(v.metadata->'` + column + `')='string'
+        AND (` + value + `) ~ '^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$'
+        AND pg_input_is_valid(rpad(` + value + `,10, '-01-01'),'date')
+        THEN left(` + value + `,4)::int END`
+}
+
 func parseSmart(raw json.RawMessage) (smartPlan, error) {
 	invalid := func() (smartPlan, error) { return smartPlan{}, failure(422, "invalid_smart_playlist") }
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -62,8 +71,9 @@ func parseSmart(raw json.RawMessage) (smartPlan, error) {
 		}
 		limit = parsed
 	}
-	textFields := map[string]string{"title": "v.metadata->>'title'", "album": "v.metadata->>'album'", "filetype": "v.metadata->>'format'", "artist": "credit.value", "albumartist": "credit.value"}
-	numberFields := map[string]string{"duration": "(v.metadata->>'duration_ms')::numeric/1000", "playCount": "v.play_count", "listened": "v.listened_ms::numeric/1000"}
+	textFields := map[string]string{"title": "v.metadata->>'title'", "album": "v.metadata->>'album'", "filetype": "v.metadata->>'format'", "label": "v.metadata->>'label'"}
+	arrayFields := map[string]string{"artist": "artists", "albumartist": "album_artists", "tag": "tags", "genre": "genres", "lyricist": "lyricists", "composer": "composers", "arranger": "arrangers", "vocalist": "vocalists"}
+	numberFields := map[string]string{"duration": "(v.metadata->>'duration_ms')::numeric/1000", "playCount": "v.play_count", "listened": "v.listened_ms::numeric/1000", "releaseYear": smartYear("release_date"), "originalYear": smartYear("original_date")}
 	dateFields := map[string]string{"lastPlayed": "v.last_played_at", "dateAdded": "(v.metadata->>'added_at')::timestamptz", "dateLoved": "v.loved_at"}
 	sorts := map[string]string{"title": "v.sort_key", "artist": "v.metadata->'artists'->>0", "album": "v.metadata->>'album'", "duration": numberFields["duration"], "playCount": numberFields["playCount"], "listened": numberFields["listened"], "lastPlayed": dateFields["lastPlayed"], "dateAdded": dateFields["dateAdded"], "dateLoved": dateFields["dateLoved"]}
 	sortSQL, ok := sorts[sortName]
@@ -124,7 +134,12 @@ func parseSmart(raw json.RawMessage) (smartPlan, error) {
 			}
 			return "(v.loved=" + bind(b) + ")", true
 		}
-		if col, ok := textFields[field]; ok {
+		col, text := textFields[field]
+		key, array := arrayFields[field]
+		if array || text {
+			if array {
+				col = "credit.value"
+			}
 			val, ok := value.(string)
 			if !ok || len([]rune(val)) > 256 {
 				return "", false
@@ -151,12 +166,8 @@ func parseSmart(raw json.RawMessage) (smartPlan, error) {
 			if cmp == " LIKE " {
 				expr += " ESCAPE '\\'"
 			}
-			if field == "artist" || field == "albumartist" {
-				key := "artists"
-				if field == "albumartist" {
-					key = "album_artists"
-				}
-				expr = "EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(v.metadata->'" + key + "','[]'::jsonb)) credit(value) WHERE " + expr + ")"
+			if array {
+				expr = "EXISTS (SELECT 1 FROM jsonb_array_elements_text(nullif(v.metadata->'" + key + "','null'::jsonb)) credit(value) WHERE " + expr + ")"
 			}
 			if op == "isNot" || op == "notContains" {
 				expr = "NOT (" + expr + ")"
@@ -164,10 +175,15 @@ func parseSmart(raw json.RawMessage) (smartPlan, error) {
 			return "(" + expr + ")", true
 		}
 		if col, ok := numberFields[field]; ok {
+			year := field == "releaseYear" || field == "originalYear"
 			number := func(x any) (float64, bool) {
 				n, ok := x.(json.Number)
 				if !ok {
 					return 0, false
+				}
+				if year {
+					v, err := strconv.Atoi(string(n))
+					return float64(v), err == nil && v >= 1 && v <= 9999
 				}
 				v, err := strconv.ParseFloat(string(n), 64)
 				return v, err == nil && !math.IsInf(v, 0) && !math.IsNaN(v) && math.Abs(v) <= 1e12
@@ -188,6 +204,9 @@ func parseSmart(raw json.RawMessage) (smartPlan, error) {
 			cmp, ok := ops[op]
 			if !ok {
 				return "", false
+			}
+			if year && op == "isNot" {
+				cmp = " IS DISTINCT FROM "
 			}
 			v, ok := number(value)
 			if !ok {

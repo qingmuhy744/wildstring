@@ -31,7 +31,6 @@ class TrackInfoNavigationTest {
                 val login = compose.runOnIdle {
                     vm.settings.quality(0)
                     vm.settings.appearance("light")
-                    vm.settings.playbackStyle("cover")
                     vm.connect(address, "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }
@@ -158,7 +157,6 @@ class TrackInfoNavigationTest {
             try {
                 val login = compose.runOnIdle {
                     vm.settings.appearance("light")
-                    vm.settings.playbackStyle("cover")
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
@@ -195,7 +193,6 @@ class TrackInfoNavigationTest {
             try {
                 val login = compose.runOnIdle {
                     vm.settings.appearance("light")
-                    vm.settings.playbackStyle("cover")
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
@@ -227,7 +224,7 @@ class TrackInfoNavigationTest {
         }
     }
 
-    @Test fun musicSheetsKeepOriginAndPlaybackAcrossArtistAndSkinChanges() {
+    @Test fun musicSheetsKeepOriginAndPlaybackAcrossArtistSelection() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         Fixture(console = true).use { fixture ->
             val prior = vm.settings.state.value
@@ -239,7 +236,6 @@ class TrackInfoNavigationTest {
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
                 compose.runOnIdle {
                     vm.settings.interfaceAnimations(true)
-                    vm.settings.playbackStyle("cover")
                     vm.navigate("library")
                     vm.kind("albums")
                 }
@@ -276,7 +272,6 @@ class TrackInfoNavigationTest {
                 fun action(label: Int) = compose.onNodeWithTag("song-action-${uiString(label)}")
                 action(R.string.track_select_multiple).assertIsDisplayed()
                 action(R.string.track_info).assertHasClickAction()
-                compose.onNodeWithTag("sheet-playback-style").assertDoesNotExist()
                 captureBothThemes(vm, "song-catalog")
                 action(R.string.playlist_remove_track).performScrollTo().performClick()
                 compose.onNodeWithText(uiString(R.string.song_remove_confirm, fixture.duet.title, fixture.playlist.name))
@@ -296,10 +291,6 @@ class TrackInfoNavigationTest {
                 action(R.string.song_like).performClick()
                 compose.waitUntil(10_000) { vm.state.value.current?.loved == true && vm.state.value.pendingFavorites.isEmpty() }
                 action(R.string.song_unlike).assertIsSelected()
-                listOf("vinyl", "cassette", "cover").forEach { style ->
-                    compose.onNodeWithTag("skin-$style").performClick().assertIsSelected()
-                    assertEquals(style, vm.settings.state.value.playbackStyle)
-                }
                 captureBothThemes(vm, "song-player")
                 val top = compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen
                 action(R.string.open_artist).performClick()
@@ -309,7 +300,7 @@ class TrackInfoNavigationTest {
                 captureBothThemes(vm, "song-artists")
                 androidx.test.espresso.Espresso.pressBack()
                 compose.onNodeWithTag("artist-picker").assertDoesNotExist()
-                compose.onNodeWithTag("sheet-playback-style").assertIsDisplayed()
+                action(R.string.lyrics_refresh).assertIsDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 openTrackInfo(menu)
@@ -324,7 +315,6 @@ class TrackInfoNavigationTest {
                 compose.runOnIdle {
                     vm.controller?.stop()
                     vm.settings.interfaceAnimations(prior.interfaceAnimations)
-                    vm.settings.playbackStyle(prior.playbackStyle)
                     vm.settings.appearance(prior.appearance)
                     vm.repository.session.invalidate()
                 }
@@ -352,7 +342,6 @@ class TrackInfoNavigationTest {
             try {
                 val login = compose.runOnIdle {
                     vm.settings.appearance("light")
-                    vm.settings.playbackStyle("cover")
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }

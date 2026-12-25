@@ -2,8 +2,7 @@ import { expect } from '@playwright/test';
 import { audio, login, test } from './helpers';
 import { readFile } from 'node:fs/promises';
 
-test('长按动画或歌词查看大封面，松手不切换或跳转，返回保持原播放状态', async ({ page }, info) => {
-  await page.addInitScript(() => localStorage.setItem('wildstring-playback-style', 'vinyl'));
+test('长按封面或歌词查看大封面，松手不切换或跳转，返回保持原播放状态', async ({ page }, info) => {
   await login(page);
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
@@ -153,7 +152,6 @@ test('歌词浏览：触屏滑动后确认跳转，桌面点击行直接跳转�
   const reopened = page.getByRole('dialog', { name: '全屏播放', exact: true });
   await expect(reopened).toBeVisible();
   const visual = reopened.locator('.playback-visual');
-  await visual.click();
   await visual.focus();
   await page.keyboard.press('Enter');
   const preview = page.getByRole('dialog', { name: '大封面', exact: true });
@@ -293,7 +291,7 @@ test('逐行歌词按时间切行，逐字高亮随播放、缓冲、隐藏和�
   const first = await fill();
   await expect.poll(fill).not.toBe(first);
   await page.locator('audio').evaluate((el) => el.dispatchEvent(new Event('waiting')));
-  await expect(dialog.locator('.playback-visual')).toHaveAttribute('data-moving', 'false');
+  await expect(dialog.locator('.play-button')).toHaveAttribute('aria-busy', 'true');
   const buffered = await fill();
   await page.waitForTimeout(120);
   expect(await fill()).toBe(buffered);

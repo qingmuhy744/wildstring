@@ -118,13 +118,12 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
         Text(stringResource(if (status == "queued") R.string.pod_transcript_queued else R.string.book_transcribing))
     } else if (lines == null || indexedLines == null) {
         Text(stringResource(when {
-            current.remote -> R.string.book_remote
             !current.canTranscribe -> R.string.book_read_only
             !current.configured -> R.string.book_no_worker
             status == "failed" -> R.string.book_generate_failed
             else -> R.string.book_empty
         }))
-        if (current.canTranscribe && current.configured && !current.remote) {
+        if (current.canTranscribe && current.configured) {
             TextButton({
                 submitting = true
                 scope.launch {

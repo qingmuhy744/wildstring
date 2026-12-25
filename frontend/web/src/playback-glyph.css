@@ -15,10 +15,6 @@
   width: 24px;
   height: 24px;
 }
-.retro-power .playback-glyph {
-  width: 20px;
-  height: 20px;
-}
 .playback-glyph svg {
   grid-area: 1 / 1;
   display: block;

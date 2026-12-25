@@ -126,8 +126,9 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	var lib struct {
-		ID      string `json:"id"`
-		Sources []struct {
+		ManagedRoot string `json:"managed_root"`
+		ID          string `json:"id"`
+		Sources     []struct {
 			Root string `json:"root"`
 			ID   string `json:"id"`
 		} `json:"sources"`
@@ -135,6 +136,10 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &lib); err != nil || len(lib.Sources) != 1 || lib.Sources[0].Root != source {
 		t.Fatal(w.Body.String(), err)
 	}
+	if !withinMusicPath(managed, lib.ManagedRoot) || lib.ManagedRoot == managed {
+		t.Fatal("expected an isolated managed library directory", lib.ManagedRoot)
+	}
+	managed = lib.ManagedRoot
 	w = call("GET", "/api/v1/libraries", "", "owner", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), source) {
 		t.Fatal(w.Code, w.Body.String())

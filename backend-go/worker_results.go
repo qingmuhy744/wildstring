@@ -179,7 +179,7 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 	if body.Kind != job.Kind {
 		return failure(422, "job_type_mismatch")
 	}
-	_, file, err := s.authorizeWorkerMedia(ctx, tx, job, node.ID)
+	_, file, err := s.authorizeWorkerMedia(ctx, tx, &job, node.ID)
 	if err != nil {
 		return err
 	}

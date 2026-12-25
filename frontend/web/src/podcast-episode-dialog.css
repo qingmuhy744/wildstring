@@ -142,9 +142,6 @@
   border-bottom-color: var(--accent);
 }
 .episode-dialog-description .episode-transcript {
-  --paper-ink: var(--podcast-ink);
-  --paper-muted: var(--podcast-subtle);
-  --paper: var(--podcast-panel);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

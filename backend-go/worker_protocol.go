@@ -136,6 +136,8 @@ type workerJob struct {
 	CompletedKey string          `json:"complete_idempotency_key"`
 	FailedKey    string          `json:"fail_idempotency_key"`
 	Attempts     int             `json:"attempt_count"`
+
+	bookFileIndex int // resolved from the authorized chapter for Drive audio
 }
 
 func (j workerJob) running(node string) bool {
@@ -176,7 +178,7 @@ func (s *server) nextWorkerJob(ctx context.Context, tx pgx.Tx, node string, c wo
 		if job.Episode != "" {
 			return job, nil
 		}
-		_, file, err := s.authorizeWorkerMedia(ctx, tx, job, node)
+		_, file, err := s.authorizeWorkerMedia(ctx, tx, &job, node)
 		if file != nil {
 			file.Close()
 		}
@@ -413,7 +415,7 @@ func (s *server) transcriptionJobAudio(w http.ResponseWriter, r *http.Request, n
 	if !job.running(node.ID) {
 		return failure(409, "job_lease_lost")
 	}
-	actor, file, err := s.authorizeWorkerMedia(ctx, s.db, job, node.ID)
+	actor, file, err := s.authorizeWorkerMedia(ctx, s.db, &job, node.ID)
 	if err != nil {
 		return err
 	}
@@ -434,20 +436,32 @@ func (s *server) transcriptionJobAudio(w http.ResponseWriter, r *http.Request, n
 			if err = json.Unmarshal(job.Options, &snap); err != nil {
 				return err
 			}
+			if file == nil {
+				var release func()
+				file, release, err = s.openDriveBookInput(r, job.Book, "audio", job.bookFileIndex, snap.SHA)
+				if err != nil {
+					return err
+				}
+				defer release()
+			}
 			args = append(args, "-ss", strconv.FormatFloat(float64(snap.Start)/1000, 'f', 3, 64), "-i", "/dev/fd/3", "-t", strconv.FormatFloat(float64(snap.End-snap.Start)/1000, 'f', 3, 64))
 		} else {
 			var release func()
-			var upstream, title string
-			file, release, upstream, title, err = s.acquirePodcastMedia(ctx, r, actor, job.Episode)
+			var origin podcastOrigin
+			var title string
+			file, release, origin, title, err = s.acquirePodcastMedia(ctx, r, actor, job.Episode)
 			if err != nil {
 				return err
 			}
-			if file == nil {
-				if upstream == "" {
-					return failure(404, "episode_audio_unavailable")
+			if file == nil && origin.drive != nil && r.URL.Query().Get("compact") != "0" {
+				file, release, err = origin.open(r)
+				if err != nil {
+					return err
 				}
+			}
+			if file == nil {
 				w.Header().Set("X-Wildstring-Audio-Mode", "original")
-				return s.serveRemoteEpisode(w, r, upstream, title)
+				return origin.serve(s, w, r, title)
 			}
 			defer release()
 			args = append(args, "-i", "/dev/fd/3")

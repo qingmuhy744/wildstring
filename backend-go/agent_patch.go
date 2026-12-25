@@ -59,7 +59,26 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 		}
 		evidence, _ = json.Marshal(body.Evidence)
 	}
-	if len(body.Payload) > 0 && string(body.Payload) != "null" {
+	if kind == albumDraftKind {
+		if len(body.Payload) > 0 {
+			payload = body.Payload
+		}
+		change, parseErr := parseAlbumDraft(payload)
+		if parseErr != nil {
+			return parseErr
+		}
+		state, readErr := currentDraftAlbum(ctx, tx, u, selectedLibrary(r), change.Album)
+		if readErr != nil {
+			return readErr
+		}
+		preview, checkErr := albumDraftPreview(state, change)
+		if checkErr != nil {
+			return checkErr
+		}
+		before, _ = json.Marshal(state)
+		payload, _ = json.Marshal(change)
+		digest = &preview
+	} else if len(body.Payload) > 0 && string(body.Payload) != "null" {
 		switch kind {
 		case "metadata", "metadata_batch":
 			if err = agentReviewPermission(u); err != nil {

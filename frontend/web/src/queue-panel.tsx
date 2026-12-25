@@ -54,6 +54,12 @@ export function QueuePanel({
     .slice(player.index + 1)
     .some((track) => track.podcast_queue_origin !== 'auto');
 
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    if (!present) return;
+    list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [present]);
+
   const restoreFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const control = restoreFocus.current;
@@ -118,7 +124,27 @@ export function QueuePanel({
         {t('queuePanel.reorderInstruction')}
       </p>
       {queue.length ? (
-        <ol>
+        <ol
+          ref={list}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (!(event.target instanceof Element) || !event.target.matches('.track-title')) return;
+            const row = event.target.closest('li')!;
+            const target =
+              event.key === 'ArrowDown'
+                ? row.nextElementSibling
+                : event.key === 'ArrowUp'
+                  ? row.previousElementSibling
+                  : event.key === 'Home'
+                    ? event.currentTarget.firstElementChild
+                    : event.key === 'End'
+                      ? event.currentTarget.lastElementChild
+                      : undefined;
+            if (target === undefined) return;
+            event.preventDefault();
+            target?.querySelector<HTMLButtonElement>('.track-title')?.focus();
+          }}
+        >
           {entries.map((entry, i) => {
             const { track } = entry;
             return (

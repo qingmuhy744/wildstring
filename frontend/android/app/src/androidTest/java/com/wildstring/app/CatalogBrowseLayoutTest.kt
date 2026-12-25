@@ -306,7 +306,7 @@ class CatalogBrowseLayoutTest {
             compose.onNodeWithTag("open-notifications").assertIsDisplayed()
             auditShot("assistant")
             val prompt = uiString(R.string.agent_ws_prompt_example_1)
-            val example = compose.onNodeWithText(uiString(R.string.agent_ws_quote_prompt, prompt))
+            val example = compose.onNode(hasText(prompt) and hasAnyAncestor(hasTestTag("agent-messages")))
             example.performScrollTo().performClick()
             compose.onNodeWithTag("agent-chat-input").assertTextContains(prompt)
             example.assertIsNotEnabled()
@@ -348,6 +348,8 @@ class CatalogBrowseLayoutTest {
                         if (query == "empty") compose.onNodeWithText(uiString(R.string.catalog_no_matches)).assertIsDisplayed()
                         else {
                             assertNotNull("$query must explain failure", vm.state.value.error)
+                            val retry = compose.onNodeWithText(uiString(R.string.retry))
+                            if (query == "denied") retry.assertDoesNotExist() else retry.assertIsDisplayed()
                             compose.onNodeWithTag("catalog-result-count").assertDoesNotExist()
                         }
                         capture("catalog-$profile-$query-$mode")

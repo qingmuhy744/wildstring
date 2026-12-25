@@ -1,17 +1,21 @@
 services:
   tests:
-    image: ${WILDSTRING_TEST_IMAGE:-wildstring-tests:dev}
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.tests
-      args:
-        RUNTIME_IMAGE: ${WILDSTRING_TEST_RUNTIME_IMAGE:-wildstring:dev}
-        BUILDER_IMAGE: ${WILDSTRING_TEST_BUILDER_IMAGE:-wildstring-builder:dev}
-        HTTP_PROXY: ${DOCKER_HTTP_PROXY:-}
-        HTTPS_PROXY: ${DOCKER_HTTPS_PROXY:-}
-    network_mode: none
-    read_only: true
+    image: wildstring-go-tests:dev
+    depends_on:
+      test-postgres:
+        condition: service_healthy
+    environment:
+      WILDSTRING_TEST_POSTGRES_DSN: &dsn postgres://postgres:fixture@test-postgres/postgres?sslmode=disable
+      WILDSTRING_BOOK_TEST_DSN: *dsn
+      WILDSTRING_DRIVE_TEST_DSN: *dsn
+  test-postgres:
+    image: ${WILDSTRING_GO_PG_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_PASSWORD: fixture
     tmpfs:
-      # Passed tmp_path dirs are pruned by pytest; headroom covers failed/concurrent fixtures.
-      - /tmp:size=2g,mode=1777
-      - /podcasts:size=512m,mode=1777
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 20

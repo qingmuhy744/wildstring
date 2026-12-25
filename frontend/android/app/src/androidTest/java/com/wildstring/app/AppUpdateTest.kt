@@ -12,7 +12,7 @@ import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.ConnectionScreen
 import com.wildstring.app.ui.MusicState
-import com.wildstring.app.ui.classicLightColors
+import com.wildstring.app.ui.lightColors
 import com.wildstring.app.update.*
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -172,7 +172,7 @@ class AppUpdateTest {
         try {
             val updater = AppUpdater(isolated, ReleaseClient(fake))
             compose.setContent {
-                MaterialTheme(colorScheme = classicLightColors) {
+                MaterialTheme(colorScheme = lightColors) {
                     ConnectionScreen(MusicState(server = "offline.invalid"), { _, _, _, _ -> error("Unexpected sign-in") }, updater = updater)
                 }
             }

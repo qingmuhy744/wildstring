@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.widget.FrameLayout
@@ -109,7 +110,17 @@ class PdfInputFrameTest {
                 e.recycle()
             }
             pens.choose(pens.brushes.indexOfFirst { it.nib == Nib.Marker })
+            val forward = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_PAGE_DOWN)
+            page.dispatchKeyEvent(forward)
+            assertTrue(turns.isEmpty())
+            page.pageKeysEnabled = true
+            page.dispatchKeyEvent(forward)
+            page.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            assertEquals(listOf(1, -1), turns)
+            turns.clear()
             event(MotionEvent.ACTION_DOWN, 220f, 200f)
+            page.dispatchKeyEvent(forward)
+            assertTrue("Never navigate in the middle of a pen stroke", turns.isEmpty())
             event(MotionEvent.ACTION_MOVE, 380f, 200f)
             event(MotionEvent.ACTION_UP, 380f, 200f)
             assertEquals(1, ink.strokes.size)

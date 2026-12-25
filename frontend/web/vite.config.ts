@@ -33,7 +33,6 @@ export default defineConfig(({ command, mode }) => {
           ];
           const files = [
             '/',
-            '/index.html',
             ...publicFiles,
             ...Object.keys(bundle)
               .filter((name) => /\.(js|css|svg|ico|png)$/.test(name))
@@ -68,15 +67,21 @@ async function install() {
     if (existing) await cache.put(path, existing);
     else await cache.add(new Request(path, {cache: 'reload'}));
   }));
-  await self.skipWaiting();
 }
+// A running player keeps its current shell until the listener chooses to update.
+self.addEventListener('message', event => {
+  if (event.data === 'apply-update') event.waitUntil(self.skipWaiting());
+});
 self.addEventListener('install', event => event.waitUntil(install()));
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('wildstring-shell-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || !STATIC.includes(url.pathname)) return;
-  if (event.request.mode === 'navigate') event.respondWith(fetch(event.request, {cache: 'no-cache'}).catch(() => caches.match('/index.html')));
-  else event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request)));
+  // Go redirects /index.html to /. A redirected response cannot satisfy an offline navigation.
+  const path = url.pathname === '/index.html' ? '/' : url.pathname;
+  if (event.request.method !== 'GET' || url.origin !== location.origin || !STATIC.includes(path)) return;
+  const cached = () => caches.open(CACHE).then(cache => cache.match(path));
+  if (event.request.mode === 'navigate') event.respondWith(fetch(event.request, {cache: 'no-cache'}).catch(cached));
+  else event.respondWith(cached().then(response => response || fetch(event.request)));
 });`,
           });
         },
@@ -86,8 +91,8 @@ self.addEventListener('fetch', event => {
       port: 18781,
       strictPort: true,
       proxy: {
-        '/health': `http://127.0.0.1:${env.WILDSTRING_PORT || '18780'}`,
-        '/api': `http://127.0.0.1:${env.WILDSTRING_PORT || '18780'}`,
+        '/health': `http://127.0.0.1:${env.WILDSTRING_PORT || '18791'}`,
+        '/api': `http://127.0.0.1:${env.WILDSTRING_PORT || '18791'}`,
       },
     },
   };

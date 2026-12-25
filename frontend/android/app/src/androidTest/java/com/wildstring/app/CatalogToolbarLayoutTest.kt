@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.CatalogToolbar
 import com.wildstring.app.ui.MusicState
-import com.wildstring.app.ui.classicLightColors
+import com.wildstring.app.ui.lightColors
 import java.io.File
 import kotlin.math.roundToInt
 import org.junit.Assert.*
@@ -45,7 +45,7 @@ class CatalogToolbarLayoutTest {
                 val previewDensity = minOf(density.density, (constraints.maxWidth - 2).coerceAtLeast(1).toFloat() / width)
                 SideEffect { expectedPixels = (width * previewDensity).roundToInt() }
                 CompositionLocalProvider(LocalDensity provides Density(previewDensity, scale)) {
-                    MaterialTheme(colorScheme = classicLightColors) {
+                    MaterialTheme(colorScheme = lightColors) {
                         Surface(Modifier.width(width.dp).testTag("toolbar-preview")) {
                             CatalogToolbar(state.value, play = { played++ }, sort = { state.value = state.value.copy(sort = it) },
                                 reverse = { state.value = state.value.copy(order = if (state.value.order == "asc") "desc" else "asc") },

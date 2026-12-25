@@ -97,7 +97,7 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 		}
 		var lyrics any
 		if track.id == "demo-01" {
-			lyrics = object{"kind": "synced", "source": "sidecar", "lines": []object{
+			lyrics = object{"kind": "synced", "source": "sidecar_lrc", "lines": []object{
 				{"time_ms": 0, "text": "清晨的电台"},
 				{"time_ms": 15000, "text": "沿着城市的街道"},
 				{"time_ms": 30000, "text": "听见窗外的风"},
@@ -121,7 +121,7 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 		ON CONFLICT DO NOTHING`, object{
 		"author": "WildString", "description": "用合成音频体验播客播放和续听。",
 		"feed_url": "", "cover_url": "", "auto_update": false, "update_interval_minutes": 60,
-		"download_policy": "manual", "retention_policy": "keep_all", "last_updated_at": nil, "created_at": now, "storage_path": "",
+		"download_policy": "manual", "retention_policy": "keep", "last_updated_at": nil, "created_at": now, "storage_path": "",
 	}); err != nil {
 		return err
 	}

@@ -28,98 +28,33 @@ curl --fail http://127.0.0.1:18791/health/ready
 
 从源码运行请准备 [go.mod](../backend-go/go.mod) 指定的 Go 版本和独立 PostgreSQL，按[源码启动说明](../backend-go/README.md#从源码启动)构建。Go 依赖校验记录在 [go.sum](../backend-go/go.sum)。
 
-### Python 与 SQLite
+### 从源码启动
 
-准备 Python 3.12、uv、Node 22、Make 和 Git；容器部署另需 Docker Compose。版本锁分别保存在 `backend/uv.lock` 与各 `package-lock.json`。
-
-```sh
-make setup
-make browser-install # 首次运行浏览器测试前
-make admin           # 交互式设置本地管理员密码
-make dev
-# 另一终端
-make dev-web
-```
-
-API 默认监听 `127.0.0.1:18780`，Web 开发服务器默认监听 `127.0.0.1:18781`。`make setup` 创建本地配置与运行目录、安装锁定依赖和 Git hooks，不覆盖已有配置。模型密钥不要放在会下发浏览器的 `VITE_` 变量中。
-
-### 有声书试用
-
-在 Paseo 的 Scripts 中启动 `audiobook-preview`，或运行 `make audiobook-preview`。服务仅绑定回环地址，优先使用 Paseo 分配的端口。首次打开进入《寄往海边的信》，可从底栏右侧打开章节列表。访问 `/?view=tracks&trial=book` 可重新载入试听书。
-
-在左栏「试用身份」选择听众、资料编辑员或曲库管理员，切换会刷新当前页面，先保存正在编辑的内容。三种角色共用模拟书目，保留各自的进度与批注。同一实例中选用同一身份的访客共享这个试用账号的服务端记录。只有后两种角色能使用「编辑书籍」。管理中心分类按身份显示。曲库管理员可见音乐库与导入、播客、书架、任务与诊断。侧栏隐藏偏好不改变管理权限。试用实例不提供所有者身份，管理接口和外部模型调用不在试用范围内。试用账号没有模型连接，助手和「问 AI」入口隐藏。阅读器仍支持搜索、划线和批注。请只使用合成示例。
-
-每次启动构建 Web 并生成独立临时书库、测试曲目与播客，停止后丢弃记录。安装 `espeak-ng` 和 FFmpeg 可生成中文报章音频，复用本地合成缓存，缺少工具和缓存时使用仓库测试音频。《寄往海边的信》包含成对的电子书与有声书，模拟逐字稿按文字长度分配时间，仅供界面和交互验证。从该书点击「问 AI 助手」可选择预置批注。听众有两条，资料编辑员每章一条，曲库管理员每章两条，包括只划线的摘录。可用「灯塔」搜索后跨章勾选，再用「只看已选」复核。另一本《撒野漫游指南》用于核对没有批注的状态。该服务只用于私有开发环境，不加载真实媒体配置，不替代 `local-test`。
+按照 [Go 启动说明](../backend-go/README.md#从源码启动)准备数据库连接、首次管理员密码与媒体目录。`make setup` 安装锁定依赖和 Git 钩子。`make dev` 启动 Go 服务，另开终端执行 `make dev-web` 可启用前端热更新。服务使用 18791，前端开发服务器使用 18781。
 
 ## 导入与扫描
 
-新实例默认没有音乐库。请在网页「管理中心 → 音乐库与导入 → 存储与曲库」新建音乐库。Go 的来源挂载与导入见[上文](#go-与-postgresql)。
-
-使用 Python 后端时，在 `.env` 中将 `WILDSTRING_MUSIC_DIR` 指向只读导入源。它会出现在目录选择器中。请将来源与保存数据库和托管副本的 `WILDSTRING_DATA_DIR` 分开。导入不会移动或修改源文件。
-
-```sh
-make import-music
-make scan
-make scan SCAN_ARGS=--full
-```
-
-普通扫描读取变化的托管副本，`--full` 重新读取全部标签。托管规则、自动导入和扫描接口分别见 [托管曲库](../contracts/managed-library.md)、[自动导入](../contracts/automatic-import.md) 与 [曲库 API](../contracts/library-api.md)。
+容器内的 `/music` 为只读来源。在管理中心创建音乐库，选择可读取的来源并发起导入。也可通过 `make docker-import LIBRARY=<库标识> SOURCE=/music` 导入。书籍来源与音乐来源分别挂载，托管目录和导入目录分开。
 
 ## 检查与测试
 
-```sh
-make go-check              # Go 格式与静态检查
-make go-test               # Go 测试，集成用例需要独立测试库
-make check                 # 提交前静态检查
-make test-affected        # 受影响的后端、Web 桌面与匹配的手机冒烟用例
-make test-affected-desktop # 受影响的后端与 Web 桌面用例
-make ci                   # 全量 Python、Web 与构建检查
-```
+`make check` 运行静态检查，`make test-affected` 选择受影响的 Go、开发工具及浏览器用例。安装 Docker、FFmpeg、fpcalc、Poppler 和 Chromium（`make browser-install`）后运行 `make ci`。集成回归请使用[隔离测试库](../backend-go/README.md#验收入口)。浏览器测试和 Android 设备回归通过 Go 合成服务和独立 PostgreSQL 运行，测试数据在退出时释放。
 
-Go 检查与测试单独运行，集成测试的数据库和 SQLite 导入夹具见[验收入口](../backend-go/README.md#验收入口)。
-
-转写节点的测试素材、单卡测量步骤和分批结果见[Worker 首轮基准](research/worker-benchmark-round1.md)。调优和运行参数见[节点本地配置](../contracts/compute.md#节点本地配置)。
-
-运行 `make bench-web` 可在独立的 Chromium 合成曲库中测量收起播放条、黑胶、暂停、播客电平、长逐字稿和后台听书时的长列表。每个场景输出一行 JSON，记录采样时长、主线程和脚本耗时、样式、布局、长任务、请求及 DOM 规模。比较同机多次运行的中位数，耗时和回调数不能代替真机功耗。服务端并发压测仍使用 `make bench`。
-
-原生端、容器和发布验收按 `AGENTS.md` §3 选择对应命令。Web 浏览器测试以 Playwright `desktop` 项目为主，`mobile` 项目只运行登录与 MCP OAuth 2.1 授权的兜底冒烟（`mcp-oauth.spec.ts`）。浏览器测试使用隔离数据库与合成曲库，不读取个人音乐或运行数据；失败产物写入已忽略的 `artifacts/`。
-
-修改依赖后同步对应锁文件：Python 使用 `uv lock --project backend`，Web 在 `frontend/web` 更新 npm 锁文件，Android 使用 `make android-locks`。Gradle 跨平台校验的补充步骤见 `AGENTS.md` §4。
-
-手动性能基准的镜像配置、指标口径和命令见 [WildString 手动性能基准](../benchmarks/README.md)。
+- 服务端使用 `backend-go/go.mod` 与 `go.sum`，Web 使用 `frontend/web/package-lock.json`。
+- 脚本使用 Python 3.12。修改依赖后运行 `uv lock --project scripts`，同步 `scripts/uv.lock`。
+- `make bench-web` 测量播放时钟、队列、长列表和逐字稿。修改共享组件时记录测试环境和基准数据。
 
 ### 后端请求耗时
 
-启动 Python 服务时设定 `WILDSTRING_SERVER_TIMING=1`，HTTP 响应会包含 `Server-Timing`。`db` 为请求中的 SQLite 操作耗时，`app` 为其余耗时，`total` 计至响应头发出。流式响应的后续传输时间不计入。默认关闭。
-
-### 本地 AI 测试
-
-运行 `make test-ai-local` 并打开命令显示的回环地址。首次启动时按提示设置 `admin` 的密码，也可在 `.env.test.local` 预填 `WILDSTRING_TEST_ADMIN_PASSWORD`。测试账号、模型连接和合成曲库存放在已忽略的 `runtime/ai-test/`。在「个人设置 → 助手与通知 → 模型连接」手动保存的连接，重启后用同一账号登录即可继续使用。用 `make test-ai-local AI_TEST_PORT=新端口` 可调整监听端口，复用同一份数据。
-
-要从文件自动配置连接，在仓库根目录创建已忽略的 `.env.test.local`，权限设为 `600`，填入测试用的模型地址、模型 ID 和密钥。
-
-```dotenv
-WILDSTRING_TEST_AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
-WILDSTRING_TEST_AI_MODEL=gemini-2.5-flash
-WILDSTRING_TEST_AI_API_KEY=your-test-key
-WILDSTRING_TEST_AI_PROTOCOL=gemini
-# WILDSTRING_TEST_AI_PROVIDER=gemini          # gemini 协议默认自动选 gemini；兼容接口默认 generic
-# WILDSTRING_TEST_AI_REASONING_EFFORT=auto    # auto / none / low / medium / high / xhigh
-# WILDSTRING_TEST_AI_NATIVE_SEARCH=true       # 仅 responses(openai/deepseek/qwen) 与 gemini 原生支持
-# WILDSTRING_TEST_AI_PROXY=http://127.0.0.1:7890  # 可选 HTTP 代理（或 direct）；不填则跟随环境变量代理
-```
-
-启动时会为 `admin` 同步名为 `Local test AI` 的个人连接（以及可选的代理设置）。同名连接的地址、模型、协议、供应商、推理强度、原生搜索开关与密钥以文件为准，可以改文件后重启来轮换密钥。免密端点可留空密钥。也可以只用界面配置，省略配置文件。
-
-`make test-ai-live` 读取同一份文件，在临时数据库里运行模型连接探测。它报告当前代理模式以及文本、结构化输出、工具调用和回传的探测结果，失败时输出 `error_code` 并退出非零。此命令会调用配置的提供方，统一代理仅支持 `http://` 地址（HTTPS 请求走 `CONNECT` 隧道，不支持 `socks5://`）。`make test`、`make test-web` 与 CI 仍使用各自的临时测试数据。
+设置 `WILDSTRING_SERVER_TIMING=1` 以在测试实例分析请求与数据库耗时。线上诊断保留脱敏日志。
 
 ### 可配置真实数据测试环境
 
-除了单曲 AI 探活外，可使用手动触发的 `local-env` 工作流，通过单个被 Git 忽略的私有 TOML 配置（默认 `.env.test.toml`）批量写入真实音乐目录、真实有声书／电子书目录、AI 连接、搜索与外部元数据源 Key、代理、数据源插件、播客订阅及多角色测试账号。所有 `source_roots` 仅作为只读导入源，不会被修改或清理；各值均支持 `${VAR}` 与 `${VAR:-default}` 引用环境变量。
+使用手动触发的 `local-env` 工作流，通过单个被 Git 忽略的私有 TOML 配置（默认 `.env.test.toml`）批量写入真实音乐目录、真实有声书／电子书目录、AI 连接、搜索与外部元数据源 Key、代理、数据源插件、播客订阅及多角色测试账号。所有 `source_roots` 仅作为只读导入源，不会被修改或清理；各值均支持 `${VAR}` 与 `${VAR:-default}` 引用环境变量。
 
 ```sh
 make local-env-init                # 由 .env.test.example.toml 生成 0600 权限的 .env.test.toml
-make local-env-apply               # 幂等写入已在运行的服务（默认 http://127.0.0.1:18780）
+make local-env-apply               # 幂等写入已在运行的服务（默认 http://127.0.0.1:18791）
 make local-env-up                  # 按配置拉起独立隔离实例（默认 ./runtime/local-test，端口 18785）
 make local-env-verify              # 零额度离线校验（仅检查健康、曲目/书目数与账号配置）
 make local-env-verify LIVE=1       # 显式对 AI 连接、联网搜索、元数据源网络与插件执行在线探活
@@ -207,42 +142,13 @@ adb connect 127.0.0.1:15567
 
 ## 容器运行
 
-新装见 [Go 与 PostgreSQL](#go-与-postgresql)。以下 `make docker-*` 命令使用 Python 和 SQLite。已有 Python 实例原地升级前先备份数据和私有配置，保持原项目名、挂载与数据卷，在 `.env` 中将 `WILDSTRING_IMAGE` 设为 `ghcr.io/qingmuhy744/wildstring:v0.10.0`，运行 `make docker-pull docker-smoke`。此操作不会切换数据库。
-
-本地从源码构建 Python 镜像时使用以下命令。
-
-```sh
-make docker-config
-make docker-up
-make docker-smoke
-make docker-status
-make docker-logs
-make docker-down
-```
-
-容器包含后端、已构建 Web 和 FFmpeg。Compose 使用非 root 用户与只读根文件系统，仅持久数据目录和临时目录可写，导入源只读挂载。`make docker-down` 不删除数据卷。
-
-容器内使用 `make docker-import`、`make docker-scan` 和 `make docker-admin` 导入、扫描及设置管理员。
+开发实例由 `make docker-up docker-smoke` 构建并检查。`make env` 只在首次创建本地 `.env` 时生成数据库密码。自行复制示例时必须填写密码。为首次新装配置 `WILDSTRING_ADMIN_PASSWORD`，迁移时移除该变量。`make docker-test` 使用独立测试数据库。`make docker-down` 保留数据卷。
 
 ### Docker 增量拉取
 
-Release 用同一仓库的 `buildcache` 标签保存跨版本 BuildKit 缓存，包含中间构建阶段。该标签仅供构建使用。部署仍选择发布版本，升级前保留本地上一版镜像。首次填充缓存、缓存不可用或基础依赖更新时，下载量可能增加。
-
-[Dockerfile](../deploy/Dockerfile) 按多架构摘要固定 Python、Node 和 uv。合入上游修复时更新相应摘要，核对 amd64 和 arm64。Python 基础镜像更新会重新安装系统包。单独刷新系统包可用 `docker buildx build --no-cache-filter runtime-base -f deploy/Dockerfile .`，仅在本地构建不会替换发布缓存。
-
-Release 任务摘要按架构比较上一发布版与本次推送摘要。也可只读查询两个版本的压缩层增量，命令不会下载镜像内容。
-
-```sh
-make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring PREVIOUS=v0.9.0-alpha.30 CURRENT=v0.9.0-alpha.31
-```
-
-仅应用变更却超过目标时，检查发布日志中 `importing cache manifest`、`runtime-base` 和 `dependencies` 的命中情况。清单计算不含配置、网络重试或代理流量。读取失败时查看任务日志，不能将缺失数据当作零增量。
+[运行镜像](../deploy/Dockerfile.go)分离构建依赖、Web 和服务端层。用 `make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring-go PREVIOUS=<上版> CURRENT=<目标版>` 比较相同镜像仓库的压缩层。旧 Python 和 Go 使用独立仓库。
 
 ## 代理、备份与 TLS
 
-- 构建代理使用 `.env` 中的 `DOCKER_HTTP_PROXY` 与 `DOCKER_HTTPS_PROXY`，地址必须能从 Docker 构建环境访问，不要使用容器内的 `127.0.0.1` 指向宿主机代理。
-- 播客 RSS、封面和音频默认只连接公网地址。fake-ip DNS 与显式放行开关的边界见 [远程播客访问](../contracts/storage-and-podcast-resources.md#远程播客访问)。
-- Go 备份时停写，同步保存 PostgreSQL 导出、完整媒体卷和私有配置。恢复到空卷后再启动 API，检查授权、书籍章节和音频播放。
-- SQLite 使用 WAL。备份须使用 SQLite backup API 获取一致快照，不能在运行时只复制主数据库文件而遗漏 WAL。当前 schema 以 `backend/src/wildstring/database.py` 的 `SCHEMA_VERSION` 为准，旧版本不能自动降级打开较新数据库。
-- 过期草案、扫描流水、通知、编辑版本和孤立封面由服务端定期清理。所有者可在管理中心「服务器状态」预览及执行，详见[历史记录与空间清理](../contracts/history-retention.md)。
+- 给 PostgreSQL 设置独立密码，限制在内部网络，备份须同时覆盖数据库、媒体、应用配置和密钥。按[备份与回退](../backend-go/README.md#备份与回退)在独立数据库中演练恢复。
 - 通过 HTTPS 部署时设置 `WILDSTRING_COOKIE_SECURE=true`。TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段，使用 Python 后端时不要额外启用 Uvicorn 的代理头处理。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。

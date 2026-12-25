@@ -3,13 +3,16 @@ package com.wildstring.app
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -19,11 +22,32 @@ import dagger.hilt.android.AndroidEntryPoint
 import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.WildStringApp
 import com.wildstring.app.ui.AndroidLayoutMode
-import com.wildstring.app.ui.currentAndroidLayoutMode
+import com.wildstring.app.ui.androidLayoutMode
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val model: MusicViewModel by viewModels()
+    internal var onFind: (() -> Unit)? = null
+    internal var onTogglePlayback: (() -> Unit)? = null
+
+    // Focused controls receive keys first, including Space to activate a Compose button.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (currentFocus?.onCheckIsTextEditor() == true) return super.onKeyDown(keyCode, event)
+        val action = when {
+            event.hasModifiers(KeyEvent.META_CTRL_ON) -> when (keyCode) {
+                KeyEvent.KEYCODE_F -> onFind
+                KeyEvent.KEYCODE_P -> onTogglePlayback
+                else -> null
+            }
+            event.hasNoModifiers() && keyCode == KeyEvent.KEYCODE_SPACE -> onTogglePlayback
+            event.hasNoModifiers() && keyCode == KeyEvent.KEYCODE_ESCAPE &&
+                onBackPressedDispatcher.hasEnabledCallbacks() -> onBackPressedDispatcher::onBackPressed
+            else -> null
+        } ?: return super.onKeyDown(keyCode, event)
+        if (event.repeatCount == 0) action()
+        return true
+    }
+
     override fun attachBaseContext(newBase: Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,12 +57,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             val preferences by model.settings.state.collectAsStateWithLifecycle()
             val playerLandscape by model.playerLandscape.collectAsStateWithLifecycle()
-            val isTablet = currentAndroidLayoutMode() == AndroidLayoutMode.Pad
-            LaunchedEffect(preferences.orientation, playerLandscape, isTablet) {
+            val configuration = LocalConfiguration.current
+            LaunchedEffect(preferences.orientation, playerLandscape, configuration) {
                 requestedOrientation = if (playerLandscape) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else when (preferences.orientation) {
                     "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     "sensor" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
-                    else -> if (isTablet) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    else -> {
+                        // A portrait lock can letterbox a newly unfolded display. Use its full bounds
+                        // to release the lock, and keep using the actual window for layout.
+                        val mode = if (Build.VERSION.SDK_INT >= 30) {
+                            val bounds = windowManager.maximumWindowMetrics.bounds
+                            val density = resources.displayMetrics.density
+                            androidLayoutMode((bounds.width() / density).toInt(), (bounds.height() / density).toInt())
+                        } else androidLayoutMode(configuration.screenWidthDp, configuration.screenHeightDp)
+                        if (mode == AndroidLayoutMode.Pad) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
                 }
             }
             // Manual landscape is a docked listening mode: hide the system bars, and swipe from an edge to bring them back.

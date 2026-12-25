@@ -316,7 +316,9 @@ func (s *server) importPlugin(w http.ResponseWriter, r *http.Request, u user) er
 		if err != nil {
 			return err
 		}
-		if previous.Version != version || semver.Compare("v"+manifest.Version, "v"+previous.Manifest.Version) <= 0 {
+		// Package versions are comparable only within the same ABI.
+		if previous.Version != version || (previous.Manifest.APIVersion == manifest.APIVersion &&
+			semver.Compare("v"+manifest.Version, "v"+previous.Manifest.Version) <= 0) {
 			return failure(409, "source_plugin_version_conflict")
 		}
 		if _, err := tx.Exec(ctx, `UPDATE source_plugins SET manifest=$2,package=$3,version=version+1,enabled=false WHERE id=$1`,

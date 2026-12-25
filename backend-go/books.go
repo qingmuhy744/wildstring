@@ -81,6 +81,7 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/book-libraries/{library}/access/{user}", s.protected(s.setBookGrant))
 	mux.HandleFunc("GET /api/v1/books", s.protected(s.books))
 	mux.HandleFunc("GET /api/v1/books/series", s.protected(s.bookSeries))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/audiobooks", s.protected(s.uploadDriveAudiobook))
 	mux.HandleFunc("POST /api/v1/books/upload", s.protected(s.uploadBook))
 	mux.HandleFunc("POST /api/v1/books/{book}/ebook", s.protected(s.uploadBook))
 	mux.HandleFunc("POST /api/v1/books/{book}/split", s.protected(s.splitBook))
@@ -654,7 +655,7 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if isBookAudioSuffix(extension) {
 		return failure(422, "audio_upload_forbidden")
 	}
-	if extension != ".epub" && extension != ".txt" {
+	if extension != ".epub" && extension != ".txt" && extension != ".pdf" {
 		return failure(422, "unsupported_ebook_format")
 	}
 	data, err := io.ReadAll(f)
@@ -670,6 +671,8 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	assets := map[string][]byte{}
 	if extension == ".epub" {
 		title, authors, chapters, assets, err = parseBookEPUBFull(data)
+	} else if extension == ".pdf" {
+		chapters, err = parseBookPDF(r.Context(), data)
 	} else {
 		chapters, err = parseBookTXT(data)
 	}
@@ -734,11 +737,7 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 		}
 	}
 	drive := &driveService{s: s, client: driveHTTPClient}
-	remoteContentType := "application/epub+zip"
-	if extension == ".txt" {
-		remoteContentType = "text/plain"
-	}
-	upload, err := drive.beginBookUpload(r, u, lib, filepath.Base(header.Filename), remoteContentType, data)
+	upload, err := drive.beginBookUpload(r, u, lib, filepath.Base(header.Filename), bookContentType(extension), data)
 	if err != nil {
 		return err
 	}
@@ -803,6 +802,31 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	writeJSON(w, 201, object{"id": id})
 	return nil
 }
+func (chapter bookChapter) headingOnly(ext string) bool {
+	switch ext {
+	case ".txt":
+		return len(chapter.Blocks) == 1 && (chapter.Level == 1 || chapter.Level == 2)
+	case ".epub":
+		for _, b := range chapter.Blocks {
+			if len(b.Tag) != 2 || b.Tag[0] != 'h' || b.Tag[1] < '1' || b.Tag[1] > '6' {
+				return false
+			}
+		}
+		return len(chapter.Blocks) > 0
+	}
+	return false
+}
+
+func lastReadableBookChapter(filename string, chapters []bookChapter) int {
+	ext := strings.ToLower(filepath.Ext(filename))
+	for i := len(chapters) - 1; i >= 0; i-- {
+		if len(chapters[i].Blocks) > 0 && !chapters[i].headingOnly(ext) {
+			return i
+		}
+	}
+	return len(chapters) - 1
+}
+
 func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) error {
 	var id, sha, filename, revision string
 	var chapters []bookChapter
@@ -828,7 +852,22 @@ func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) er
 		items = append(items, object{"spine_index": i, "title": c.Title, "level": c.Level, "block_count": len(c.Blocks), "char_count": chars, "start_global_char": start})
 		start += chars
 	}
-	writeJSON(w, 200, object{"book_id": id, "format": strings.TrimPrefix(filepath.Ext(filename), "."), "sha256": sha, "content_revision": revision, "total_chars": total, "chapters": items})
+	ext := strings.ToLower(filepath.Ext(filename))
+	var target, last *int
+	for i := len(chapters) - 1; i >= 0; i-- {
+		group := chapters[i].headingOnly(ext)
+		items[i]["is_group"] = group && target != nil
+		items[i]["target_spine_index"] = nil
+		if group {
+			items[i]["target_spine_index"] = target
+		} else if len(chapters[i].Blocks) > 0 {
+			target = &i
+			if last == nil {
+				last = target
+			}
+		}
+	}
+	writeJSON(w, 200, object{"book_id": id, "format": strings.TrimPrefix(ext, "."), "sha256": sha, "content_revision": revision, "total_chars": total, "chapters": items, "last_readable_spine_index": last})
 	return nil
 }
 func (s *server) bookChapter(w http.ResponseWriter, r *http.Request, u user) error {
@@ -846,6 +885,16 @@ func (s *server) bookChapter(w http.ResponseWriter, r *http.Request, u user) err
 	writeJSON(w, 200, object{"spine_index": n, "title": chapters[n].Title, "blocks": chapters[n].Blocks})
 	return nil
 }
+func bookContentType(extension string) string {
+	switch extension {
+	case ".pdf":
+		return "application/pdf"
+	case ".txt":
+		return "text/plain"
+	default:
+		return "application/epub+zip"
+	}
+}
 func (s *server) bookDownload(w http.ResponseWriter, r *http.Request, u user) error {
 	_, title, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -854,11 +903,8 @@ func (s *server) bookDownload(w http.ResponseWriter, r *http.Request, u user) er
 	if filename == "" {
 		return failure(404, "ebook_not_found")
 	}
-	extension := filepath.Ext(filename)
-	contentType := "application/epub+zip"
-	if extension == ".txt" {
-		contentType = "text/plain"
-	}
+	extension := strings.ToLower(filepath.Ext(filename))
+	contentType := bookContentType(extension)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": title + extension}))
 	if handled, err := s.streamDriveBook(w, r, r.PathValue("book"), "ebook", 0, nil); handled {
@@ -980,7 +1026,7 @@ func (s *server) saveReadingProgress(w http.ResponseWriter, r *http.Request, u u
 		writeJSON(w, 409, object{"detail": object{"code": "book_progress_conflict", "current": old}})
 		return nil
 	}
-	atEnd := b.SpineIndex == len(chapters)-1 && (len(chapter.Blocks) == 0 || b.BlockIndex == len(chapter.Blocks)-1)
+	atEnd := b.SpineIndex == lastReadableBookChapter(filename, chapters) && (len(chapter.Blocks) == 0 || b.BlockIndex == len(chapter.Blocks)-1)
 	completed := b.Completed && atEnd
 	if v, ok := old["completed"].(bool); ok && v && (same || b.Intent != "restart") {
 		completed = true

@@ -54,3 +54,18 @@ ALTER TABLE drive_book_libraries ADD COLUMN IF NOT EXISTS file_tree jsonb;
 ALTER TABLE drive_music_files ADD COLUMN IF NOT EXISTS lyric_version text NOT NULL DEFAULT '';
 UPDATE tracks t SET mtime_ns=hashtextextended(f.remote_version,0)
  FROM drive_music_files f WHERE f.track_id=t.id AND t.mtime_ns=0;
+
+CREATE TABLE IF NOT EXISTS drive_server_settings (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ cache_max_mb integer NOT NULL DEFAULT 4096 CHECK (cache_max_mb BETWEEN 0 AND 1048576),
+ podcast_account_id text REFERENCES drive_accounts ON DELETE RESTRICT,
+ podcast_folder_id text, podcast_folder_name text
+);
+INSERT INTO drive_server_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE INDEX IF NOT EXISTS drive_media_global_lru ON drive_media_cache(accessed_at);
+CREATE TABLE IF NOT EXISTS drive_podcast_files (
+ episode_id text PRIMARY KEY REFERENCES podcast_episodes ON DELETE CASCADE,
+ account_id text NOT NULL REFERENCES drive_accounts ON DELETE RESTRICT,
+ remote_file_id text NOT NULL, remote_version text NOT NULL, file_size bigint NOT NULL,
+ media_type text NOT NULL, file_extension text NOT NULL
+);

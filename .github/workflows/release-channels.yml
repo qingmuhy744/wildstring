@@ -44,6 +44,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-go"
           docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$STABLE_TAG"
           gh release edit "$STABLE_TAG" --repo "$GITHUB_REPOSITORY" --latest

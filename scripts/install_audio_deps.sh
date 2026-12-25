@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Install the audio tools CI needs (ffmpeg, fpcalc) without depending on a
+# Install the media tools CI needs (ffmpeg, fpcalc, Poppler) without depending on a
 # single apt-get update succeeding: skip when present, install offline from
 # cached .deb archives via apt-get (never force-unpacking incompatible debs),
 # and retry the network path.
 set -euo pipefail
 
 CACHE_DIR="${APT_ARCHIVE_CACHE:-$HOME/.cache/apt-archives}"
-PACKAGES=(ffmpeg libchromaprint-tools)
+PACKAGES=(ffmpeg libchromaprint-tools poppler-utils)
 
-have_tools() { command -v ffmpeg >/dev/null 2>&1 && command -v fpcalc >/dev/null 2>&1; }
+have_tools() {
+  local tool
+  for tool in ffmpeg fpcalc pdfinfo pdftotext pdftoppm; do
+    command -v "$tool" >/dev/null 2>&1 || return 1
+  done
+}
 
 save_cache() {
   mkdir -p "$CACHE_DIR"
@@ -24,7 +29,7 @@ if [ -f /etc/apt/apt-mirrors.txt ]; then
 fi
 
 if have_tools; then
-  echo "ffmpeg and fpcalc already available; skipping apt."
+  echo "Audio and PDF tools already available; skipping apt."
   exit 0
 fi
 
@@ -33,7 +38,7 @@ sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.
 if compgen -G "$CACHE_DIR/*.deb" >/dev/null; then
   sudo cp -n "$CACHE_DIR"/*.deb /var/cache/apt/archives/ 2>/dev/null || true
   if sudo apt-get install -y --no-install-recommends --no-download "${PACKAGES[@]}" && have_tools; then
-    echo "Installed audio tools offline from the apt archive cache."
+    echo "Installed media tools offline from the apt archive cache."
     save_cache
     exit 0
   fi

@@ -33,9 +33,9 @@ type lyricReviewLine struct {
 
 // podcastTranscriptReviewPatch represents a single line correction in a draft.
 type podcastTranscriptReviewPatch struct {
-	Index   int    `json:"index"`
-	Text    string `json:"text,omitempty"`
-	Speaker string `json:"speaker,omitempty"`
+	Index   *int    `json:"index"`
+	Text    *string `json:"text,omitempty"`
+	Speaker *string `json:"speaker,omitempty"`
 }
 
 // bookTranscriptReviewSegment represents one bounded audiobook transcript segment.
@@ -247,7 +247,7 @@ func agentListPodcastTranscripts(s *server, r *http.Request, u user, raw json.Ra
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT t.episode_id, t.transcript_version, t.segment_count, t.review_scope,
+	rows, err := s.db.Query(ctx, `SELECT t.episode_id, t.transcript_version, t.segment_count, CASE WHEN t.review_scope='unreviewed' THEN 'none' ELSE t.review_scope END,
 			t.updated_at, e.show_id, p.title, COALESCE(e.metadata->>'title','')
 		FROM podcast_episode_transcripts t
 		JOIN podcast_episodes e ON e.id=t.episode_id
@@ -317,15 +317,17 @@ func agentGetPodcastTranscript(s *server, r *http.Request, u user, raw json.RawM
 	}
 	var epID, showID, reviewScope, pTitle string
 	var version int
-	var segRaw, speakerMapRaw, pMetaRaw, eMetaRaw []byte
-	err := s.db.QueryRow(r.Context(), `SELECT t.episode_id, e.show_id, t.transcript_version, t.review_scope,
-			COALESCE(t.polished_segments_json, t.raw_segments_json), t.speaker_map_json,
-			p.title, p.metadata, e.metadata
+	var segs []object
+	var aliases map[string]string
+	var eTitle, pDesc, eDesc string
+	err := s.db.QueryRow(r.Context(), `SELECT t.episode_id,e.show_id,t.transcript_version,CASE WHEN t.review_scope='unreviewed' THEN 'none' ELSE t.review_scope END,
+			coalesce(nullif(nullif(t.polished_segments_json,'null'),'[]'),t.raw_segments_json),t.speaker_map_json,
+			p.title,coalesce(e.metadata->>'title',''),coalesce(p.metadata->>'description',''),coalesce(e.metadata->>'description','')
 		FROM podcast_episode_transcripts t
 		JOIN podcast_episodes e ON e.id=t.episode_id
 		JOIN podcast_shows p ON p.id=e.show_id
 		WHERE t.episode_id=$1 AND t.status='ready'`, args.EpisodeID).
-		Scan(&epID, &showID, &version, &reviewScope, &segRaw, &speakerMapRaw, &pTitle, &pMetaRaw, &eMetaRaw)
+		Scan(&epID, &showID, &version, &reviewScope, &segs, &aliases, &pTitle, &eTitle, &pDesc, &eDesc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, failure(http.StatusNotFound, "podcast_transcript_not_found")
 	}
@@ -335,26 +337,6 @@ func agentGetPodcastTranscript(s *server, r *http.Request, u user, raw json.RawM
 	if args.TranscriptVersion != nil && *args.TranscriptVersion != version {
 		return nil, failure(http.StatusConflict, "podcast_transcript_conflict")
 	}
-	type podcastSeg struct {
-		Start           float64 `json:"start"`
-		End             float64 `json:"end"`
-		Speaker         string  `json:"speaker"`
-		ClusterID       string  `json:"cluster_id"`
-		SpeakerOverride string  `json:"speaker_override"`
-		Text            string  `json:"text"`
-	}
-	var segs []podcastSeg
-	_ = json.Unmarshal(segRaw, &segs)
-	aliases := map[string]string{}
-	_ = json.Unmarshal(speakerMapRaw, &aliases)
-
-	var pMeta, eMeta map[string]any
-	_ = json.Unmarshal(pMetaRaw, &pMeta)
-	_ = json.Unmarshal(eMetaRaw, &eMeta)
-	eTitle, _ := eMeta["title"].(string)
-	pDesc, _ := pMeta["description"].(string)
-	eDesc, _ := eMeta["description"].(string)
-
 	total := len(segs)
 	start := args.Offset
 	if start > total {
@@ -366,37 +348,7 @@ func agentGetPodcastTranscript(s *server, r *http.Request, u user, raw json.RawM
 	}
 	items := make([]object, 0, end-start)
 	for idx := start; idx < end; idx++ {
-		seg := segs[idx]
-		cluster := seg.ClusterID
-		if cluster == "" {
-			cluster = seg.Speaker
-		}
-		var clusterVal any
-		if len(cluster) <= 128 && cluster != "" {
-			clusterVal = cluster
-		}
-		alias := aliases[cluster]
-		if alias == "" {
-			alias = seg.Speaker
-		}
-		playerSpeaker := seg.SpeakerOverride
-		if playerSpeaker == "" {
-			playerSpeaker = alias
-		}
-		psClip, _ := truncateReviewText(playerSpeaker, 80)
-		alClip, _ := truncateReviewText(alias, 80)
-		txtClip, truncated := truncateReviewText(seg.Text, 2000)
-		items = append(items, object{
-			"index":              idx,
-			"start":              seg.Start,
-			"end":                seg.End,
-			"cluster_id":         clusterVal,
-			"speaker":            psClip,
-			"speaker_alias":      alClip,
-			"speaker_overridden": seg.SpeakerOverride != "",
-			"text":               txtClip,
-			"text_truncated":     truncated,
-		})
+		items = append(items, podcastReviewSegment(idx, segs[idx], aliases))
 	}
 	pt, ptTrunc := truncateReviewText(pTitle, 200)
 	et, etTrunc := truncateReviewText(eTitle, 200)

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -416,53 +417,67 @@ func (s *server) podcastStorage(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 
-func (s *server) acquirePodcastMedia(ctx context.Context, r *http.Request, u user, id string) (*os.File, func(), string, string, error) {
+func (s *server) acquirePodcastMedia(ctx context.Context, r *http.Request, u user, id string) (*os.File, func(), podcastOrigin, string, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return nil, nil, "", "", err
+		return nil, nil, podcastOrigin{}, "", err
 	}
 	defer tx.Rollback(ctx)
 	if err := lockPodcastResources(ctx, tx); err != nil {
-		return nil, nil, "", "", err
+		return nil, nil, podcastOrigin{}, "", err
 	}
 	if err := requireEpisode(r, tx, u, id); err != nil {
-		return nil, nil, "", "", err
+		return nil, nil, podcastOrigin{}, "", err
 	}
 	if r.Method != http.MethodHead && r.URL.Query().Get("cache") == "1" && r.URL.Query().Get("download") != "1" {
 		if err := queuePodcastPlaybackCache(ctx, tx, id, u.ID, r.URL.Query().Get("network")); err != nil {
-			return nil, nil, "", "", err
+			return nil, nil, podcastOrigin{}, "", err
 		}
 	}
 	var relative, upstream, title string
 	err = tx.QueryRow(ctx, `SELECT relative_path,upstream_audio,coalesce(metadata->>'title','episode')
 		FROM podcast_episodes WHERE id=$1`, id).Scan(&relative, &upstream, &title)
 	if err != nil {
-		return nil, nil, upstream, title, err
+		return nil, nil, podcastOrigin{upstream: upstream}, title, err
 	}
 	if relative == "" {
-		return nil, nil, upstream, title, tx.Commit(ctx)
+		return nil, nil, podcastOrigin{upstream: upstream}, title, tx.Commit(ctx)
+	}
+	if strings.HasPrefix(relative, "gdrive/") {
+		var origin podcastOrigin
+		var account string
+		err := tx.QueryRow(ctx, `SELECT account_id,remote_file_id,remote_version,file_size,media_type,file_extension FROM drive_podcast_files WHERE episode_id=$1`, id).Scan(&account, &origin.id, &origin.version, &origin.size, &origin.contentType, &origin.extension)
+		if err != nil {
+			return nil, nil, origin, title, err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return nil, nil, origin, title, err
+		}
+		origin.drive = &driveService{s: s, client: driveHTTPClient}
+		origin.account, err = origin.drive.account(r, account)
+		return nil, nil, origin, title, err
 	}
 	file, err := s.media.Open(relative)
 	if err != nil {
-		return nil, nil, upstream, title, tx.Commit(ctx)
+		return nil, nil, podcastOrigin{upstream: upstream}, title, tx.Commit(ctx)
 	}
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		file.Close()
-		return nil, nil, upstream, title, tx.Commit(ctx)
+		return nil, nil, podcastOrigin{upstream: upstream}, title, tx.Commit(ctx)
 	}
 	token, err := agentID()
 	if err != nil {
 		file.Close()
-		return nil, nil, "", "", err
+		return nil, nil, podcastOrigin{}, "", err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO podcast_resource_leases VALUES($1,$2,now()+interval '1 day')`, token, id); err != nil {
 		file.Close()
-		return nil, nil, "", "", err
+		return nil, nil, podcastOrigin{}, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		file.Close()
-		return nil, nil, "", "", err
+		return nil, nil, podcastOrigin{}, "", err
 	}
 	release := func() {
 		file.Close()
@@ -470,7 +485,7 @@ func (s *server) acquirePodcastMedia(ctx context.Context, r *http.Request, u use
 		defer cancel()
 		_, _ = s.db.Exec(releaseContext, "DELETE FROM podcast_resource_leases WHERE id=$1", token)
 	}
-	return file, release, upstream, title, nil
+	return file, release, podcastOrigin{}, title, nil
 }
 
 func (s *server) processPodcastCleanup(ctx context.Context) {

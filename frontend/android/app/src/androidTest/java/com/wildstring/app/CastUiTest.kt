@@ -558,7 +558,6 @@ class CastUiTest {
     fun bridgeCastOutputAndNodeManagementWorkEndToEnd() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         compose.runOnIdle {
-            vm.settings.playbackStyle("cover")
             vm.settings.appearance("dark")
             vm.settings.orientation("sensor")
             vm.cast.selectLocal()

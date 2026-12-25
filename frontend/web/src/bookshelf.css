@@ -66,7 +66,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-radius: 999px;
+  border-radius: 8px;
   padding-inline: 1.05rem;
 }
 .bookshelf-upload-btn {
@@ -131,7 +131,7 @@
 .bookshelf-note-kind {
   font-size: 0.75rem;
   padding: 0.1rem 0.5rem;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--tag-bg);
   color: var(--muted);
 }
@@ -310,7 +310,7 @@
 .bookshelf-card-actions button {
   min-block-size: 1.875rem;
   padding: 0.25rem 0.6rem;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: 0.75rem;
   white-space: nowrap;
 }
@@ -467,7 +467,7 @@
 .book-detail-tools > button,
 .book-detail-tools > .book-actions-menu > button,
 .book-detail-actions .book-action-link {
-  border-radius: 999px;
+  border-radius: 8px;
   padding: 0.45rem 1rem;
   display: inline-flex;
   align-items: center;
@@ -597,7 +597,7 @@ dialog.book-edit-panel {
 }
 .book-reader-layout .book-reader .book-skip-pill,
 .book-reader-layout .book-reader .book-play-pill {
-  border-radius: 999px;
+  border-radius: 8px;
   min-block-size: 2.25rem;
   padding: 0.35rem 0.85rem;
   font-size: 0.8125rem;
@@ -631,52 +631,12 @@ dialog.book-edit-panel {
   display: flex;
 }
 .book-reader {
-  --bg: #f6f3ed;
-  --surface: #faf9f4;
-  --surface-subtle: #eeeee5;
-  --surface-input: #fffdf8;
-  --border: #c9cbbd;
-  --nav-active: #dde2d0;
-  --bg-hover: #e4e7db;
-  --text: #2a2b25;
-  --muted: #626457;
-  --faint: #6a6e5b;
-  --accent: #bc5438;
-  --accent-text: #9f422b;
-  --accent-hover: #a8472e;
-  --on-accent: #fffaf3;
-  --accent-container: #f5ddd4;
-  --on-accent-container: #3a160b;
-  --danger: #a64027;
+  --font-reading-serif:
+    'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, serif;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  color: var(--text);
-  background: var(--bg);
-  color-scheme: light;
-}
-.book-reader.book-reader-dark {
-  --bg: #181614;
-  --surface: #211e1b;
-  --surface-subtle: #2a2622;
-  --surface-input: #131110;
-  --border: #3a352f;
-  --nav-active: #2e2924;
-  --bg-hover: #34302a;
-  --text: #e8e3d9;
-  --muted: #aaa59a;
-  --faint: #9a948a;
-  --accent: #e98a6d;
-  --accent-text: #e98a6d;
-  --accent-hover: #f0a48a;
-  --on-accent: #211b17;
-  --accent-container: #43302a;
-  --on-accent-container: #ffdbcc;
-  --danger: #f2a392;
-  color: var(--text);
-  background: var(--bg);
-  color-scheme: dark;
 }
 .book-reader-rail {
   width: min(100% - 2rem, 48rem);
@@ -1309,7 +1269,7 @@ dialog.book-edit-panel {
   width: max-content;
   max-width: min(24rem, calc(100% - 1.5rem));
   padding: 0.35rem 0.5rem;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--modal-shadow);
@@ -1330,7 +1290,7 @@ dialog.book-edit-panel {
   height: 1.4rem;
   min-block-size: 1.4rem;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid rgba(42, 43, 37, 0.22);
 }
 .book-reader-layout .book-reader .book-color-dot[aria-checked='true'] {
@@ -1372,7 +1332,7 @@ dialog.book-edit-panel {
 }
 .book-reader-layout .book-reader .book-highlight-note-btn {
   border: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   min-block-size: 1.75rem;
   padding: 0.15rem 0.6rem;
   font-size: 0.75rem;

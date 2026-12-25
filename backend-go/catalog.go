@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -26,9 +27,10 @@ const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_i
 	'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
 
 func selectedLibrary(r *http.Request) string {
-	id := r.Header.Get("X-Wildstring-Library")
+	// Explicit requests in library management can target a different library than the browser.
+	id := r.URL.Query().Get("library_id")
 	if id == "" {
-		id = r.URL.Query().Get("library_id")
+		id = r.Header.Get("X-Wildstring-Library")
 	}
 	if id == "all" {
 		return ""
@@ -111,7 +113,11 @@ func page(items any, total, limit, offset int) object {
 func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, string, []any, error) {
 	q := r.URL.Query()
 	query := normalize(q.Get("q"))
-	if len([]rune(query)) > 256 {
+	maxQuery := 256
+	if kind == "artists" {
+		maxQuery = 1024
+	}
+	if len([]rune(query)) > maxQuery {
 		return "", "", nil, failure(422, "invalid_query")
 	}
 	artistID := r.PathValue("artist")
@@ -142,7 +148,10 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 			play_count,listened_ms,last_played_at,(metadata->>'duration_ms')::bigint AS duration_ms,
 			(metadata->>'disc_number')::int AS disc,(metadata->>'track_number')::int AS number,
 			metadata->>'added_at' AS added_at
-			FROM matched WHERE ($4='' OR search_text LIKE $4 ESCAPE '\')`
+			FROM matched WHERE ($4='' OR search_text LIKE $4 ESCAPE '\')
+            AND ($10='' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(nullif(metadata->'tags','null'::jsonb)) tag WHERE lower(normalize(btrim(tag),NFKC))=$10))
+            AND ($11='' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(nullif(metadata->'genres','null'::jsonb)) genre WHERE lower(normalize(btrim(genre),NFKC))=$11))
+            AND ($12='' OR lower(normalize(btrim(metadata->>'label'),NFKC))=$12)`
 	case "albums":
 		listing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
 			jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
@@ -168,7 +177,13 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 			'duration_ms',sum((v.metadata->>'duration_ms')::bigint),
 			'cover_track_id',(array_agg(v.id ORDER BY (v.metadata->>'has_cover')::boolean DESC NULLS LAST,v.id))[1]) AS document
 			FROM artists a JOIN (SELECT DISTINCT track_id,artist_id FROM track_artists WHERE $7='' OR role=$7) ta ON ta.artist_id=a.id
-			JOIN matched v ON v.id=ta.track_id WHERE ($4='' OR a.search_text LIKE $4 ESCAPE '\') GROUP BY a.id`
+			JOIN matched v ON v.id=ta.track_id WHERE `
+		if q.Get("exact") == "true" {
+			args[3] = query
+			listing += `$4<>'' AND a.search_text=$4 GROUP BY a.id`
+		} else {
+			listing += `($4='' OR a.search_text LIKE $4 ESCAPE '\') GROUP BY a.id`
+		}
 	default:
 		return "", "", nil, failure(422, "invalid_browse_kind")
 	}
@@ -187,7 +202,18 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 			return "", "", nil, failure(404, code)
 		}
 	}
+	if kind == "tracks" {
+		tag, genre, label := normalize(q.Get("tag")), normalize(q.Get("genre")), normalize(q.Get("label"))
+		if len([]rune(tag)) > 128 || len([]rune(genre)) > 128 || len([]rune(label)) > 256 {
+			return "", "", nil, failure(422, "invalid_query")
+		}
+		args = append(args, tag, genre, label)
+	}
 	return ctes, listing, args, nil
+}
+
+func hasCatalogFilter(q url.Values) bool {
+	return q.Get("tag") != "" || q.Get("genre") != "" || q.Get("label") != "" || q.Get("exact") == "true"
 }
 
 func catalogOrder(r *http.Request, kind string) (string, error) {
@@ -198,6 +224,17 @@ func catalogOrder(r *http.Request, kind string) (string, error) {
 	}
 	var column string
 	switch {
+	case kind == "tracks" && sort == "track_number":
+		if order == "desc" {
+			return "coalesce(disc,1) DESC, number DESC NULLS LAST, sort_key,id", nil
+		}
+		return "coalesce(disc,1),number NULLS LAST,sort_key,id", nil
+	case kind == "tracks" && (sort == "added_at" || sort == "duration_ms"):
+		column = sort
+	case kind == "tracks" && sort == "name":
+		column = `sort_key COLLATE "C"`
+	case kind == "albums" && sort == "artist":
+		column = `document->'artists'->>0`
 	case sort == "" || sort == "title":
 		if kind == "tracks" && (r.PathValue("album") != "" || q.Get("album_id") != "") {
 			return "coalesce(disc,1),coalesce(number,2147483647),sort_key COLLATE \"C\",id", nil
@@ -239,7 +276,7 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 	var total int
 	var items []json.RawMessage
 	q := r.URL.Query()
-	fastTracks := kind == "tracks" &&
+	fastTracks := kind == "tracks" && !hasCatalogFilter(q) &&
 		q.Get("q") == "" &&
 		r.PathValue("artist") == "" && q.Get("artist_id") == "" &&
 		r.PathValue("album") == "" && q.Get("album_id") == "" &&
@@ -296,7 +333,7 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 						SELECT id, library_id, relative_path, metadata, loved, play_count, listened_ms, last_played_at
 						FROM listed
 						ORDER BY `+order+`
-						LIMIT $11 OFFSET $10
+						LIMIT $14 OFFSET $13
 					) q
 				) r
 			), '[]'::jsonb)`, append(args, offset, limit)...).Scan(&total, &items)
@@ -349,11 +386,8 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 				dir = "DESC"
 			}
 			dRows, dErr := s.db.Query(r.Context(), ctes+`
-				SELECT coalesce((metadata->>'disc_number')::int, 1) AS number,
-					count(*) AS track_count,
-					coalesce(sum((metadata->>'duration_ms')::bigint), 0) AS duration_ms
-				FROM matched
-				WHERE ($4::text = '' OR search_text LIKE $4 ESCAPE '\')
+				SELECT coalesce(disc, 1) AS number, count(*) AS track_count, coalesce(sum(duration_ms), 0) AS duration_ms
+                FROM (`+listing+`) listed
 				GROUP BY 1
 				ORDER BY 1 `+dir, args...)
 			if dErr != nil {
@@ -486,7 +520,7 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 
 	var cacheKey string
 	var cacheable bool
-	if len([]rune(normQuery)) <= 256 && (kind == "tracks" || kind == "albums" || kind == "artists") {
+	if !hasCatalogFilter(q) && len([]rune(normQuery)) <= 256 && (kind == "tracks" || kind == "albums" || kind == "artists") {
 		cacheKey, cacheable = s.browseCacheKey(r.Context(), u, lib, kind, normQuery, artistID, role, incUnavail, playedOnly)
 		if cacheable {
 			if cached, ok := s.catalogCache.get(cacheKey); ok {
@@ -503,7 +537,7 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	var sqlText string
-	if kind == "tracks" && !playedOnly && artistID == "" && normQuery == "" {
+	if kind == "tracks" && !hasCatalogFilter(q) && !playedOnly && artistID == "" && normQuery == "" {
 		sqlText = `SELECT t.sort_key FROM tracks t JOIN libraries l ON l.id=t.library_id
 			WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)
 			AND ($4 OR t.metadata->>'status'='available')

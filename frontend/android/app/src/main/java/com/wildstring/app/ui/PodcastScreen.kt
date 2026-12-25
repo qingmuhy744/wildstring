@@ -511,7 +511,7 @@ private fun PodcastUnifiedQueueSheet(
                 Text(
                     text = stringResource(R.string.podcast_queue_unified_title),
                     style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = if (widePad) FontFamily.Serif else FontFamily.Default,
+                        fontFamily = FontFamily.Default,
                     ),
                     fontWeight = if (widePad) FontWeight.Medium else FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -714,7 +714,7 @@ private fun PodcastUnifiedQueueSheet(
                             .fillMaxSize()
                             .pointerInput(Unit) { detectTapGestures {} }
                             .testTag("podcast-unified-queue-dialog"),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
                         shadowElevation = 10.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
@@ -841,7 +841,7 @@ internal fun PodcastFollowedMenu(
     Box(modifier) {
         OutlinedButton(
             onClick = { open = true },
-            shape = RoundedCornerShape(999.dp),
+            shape = MaterialTheme.shapes.small,
             contentPadding = PaddingValues(start = 16.dp, end = 12.dp),
             modifier = Modifier.heightIn(min = 48.dp).then(if (fillWidth) Modifier.fillMaxWidth() else Modifier).testTag("podcast-follow-menu"),
         ) {
@@ -1292,7 +1292,7 @@ private fun PodcastDetailView(
                                     text = podcast.title,
                                     style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp),
                                     fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Serif,
+                                    fontFamily = FontFamily.Default,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 2.dp),
@@ -1346,7 +1346,7 @@ private fun PodcastDetailView(
                             nextPlayable?.let { target ->
                                 Button(
                                     onClick = tactile { onPlayEpisode(target) },
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = MaterialTheme.shapes.small,
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     modifier = (if (isPad) Modifier.widthIn(min = 200.dp, max = 280.dp) else Modifier.weight(1f))
                                         .heightIn(min = 48.dp)
@@ -1366,7 +1366,7 @@ private fun PodcastDetailView(
                             if (!podcast.followed) {
                                 FilledTonalButton(
                                     onClick = onFollow,
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = MaterialTheme.shapes.small,
                                     contentPadding = PaddingValues(horizontal = 18.dp),
                                     modifier = (if (nextPlayable != null || isPad) Modifier else Modifier.weight(1f)).heightIn(min = 48.dp),
                                 ) {
@@ -1423,7 +1423,7 @@ private fun PodcastDetailView(
                                 selected = episodeScope == scope,
                                 onClick = { episodeScope = scope },
                                 label = { Text(stringResource(label), maxLines = 1, softWrap = false) },
-                                shape = RoundedCornerShape(999.dp),
+                                shape = MaterialTheme.shapes.small,
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = colors.onSurface,
                                     selectedLabelColor = colors.surface,

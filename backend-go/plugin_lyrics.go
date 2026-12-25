@@ -299,19 +299,33 @@ func parseOnlineLyricText(text, formatName, source string) normalizedPluginLyric
 
 func normalizeOnlineBundle(formatName, original, translation, romanization, source string) normalizedPluginLyrics {
 	result := parseOnlineLyricText(original, formatName, source)
-	layers := map[string][]normalizedLyricLine{}
-	if strings.TrimSpace(translation) != "" {
-		if parsed := parseOnlineLyricText(translation, "lrc", source); len(parsed.Lines) > 0 {
-			layers["translation"] = parsed.Lines
+	for field, text := range map[string]string{"translation": translation, "romanization": romanization} {
+		if strings.TrimSpace(text) == "" {
+			continue
 		}
-	}
-	if strings.TrimSpace(romanization) != "" {
-		if parsed := parseOnlineLyricText(romanization, "lrc", source); len(parsed.Lines) > 0 {
-			layers["romanization"] = parsed.Lines
+		layer := parseOnlineLyricText(text, "lrc", source)
+		if len(layer.Lines) == 0 {
+			continue
 		}
-	}
-	if len(layers) > 0 {
-		result.Layers = layers
+		if result.Layers == nil {
+			result.Layers = map[string][]normalizedLyricLine{}
+		}
+		result.Layers[field] = layer.Lines
+		if result.Kind != "synced" || layer.Kind != "synced" {
+			continue
+		}
+		for _, line := range layer.Lines {
+			pos := nearestLyricLine(len(result.Lines), *line.Time, func(i int) int64 { return *result.Lines[i].Time })
+			if pos < 0 {
+				continue
+			}
+			original := &result.Lines[pos]
+			if field == "translation" {
+				addLyricLayer(&original.Translation, original.Text, line.Text)
+			} else {
+				addLyricLayer(&original.Romanization, original.Text, line.Text)
+			}
+		}
 	}
 	return result
 }

@@ -80,6 +80,11 @@ func (s *server) repairBookContent(r *http.Request, root *os.Root, name, id stri
 	if hex.EncodeToString(hash[:]) != expected {
 		return failure(409, "book_repair_source_changed")
 	}
+	// A verified, unchanged PDF already has stable page indices. Text offsets
+	// cannot remap fixed-layout pages because every page has zero characters.
+	if strings.EqualFold(filepath.Ext(name), ".pdf") {
+		return nil
+	}
 	var next []bookChapter
 	assets := map[string][]byte{}
 	if strings.EqualFold(filepath.Ext(name), ".txt") {

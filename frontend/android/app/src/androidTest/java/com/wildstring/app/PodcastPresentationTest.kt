@@ -128,7 +128,7 @@ class PodcastPresentationTest {
                 compose.activity.setContent {
                     val density = LocalDensity.current
                     CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale.floatValue), LocalDarkAppearance provides dark.value) {
-                        MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
+                        MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                             Surface(Modifier.fillMaxSize()) {
                                 if (rows.value) Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                                     Column(Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxWidth()) {

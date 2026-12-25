@@ -85,6 +85,25 @@ func bootstrapOwner(ctx context.Context, db *pgxpool.Pool, password string) erro
 func (s *server) session(r *http.Request) (user, error) {
 	var u user
 	token := requestSessionToken(r)
+	if r.Header.Get("Authorization") != "" {
+		switch r.Pattern {
+		case "GET /api/v1/tracks/{track}/stream", "HEAD /api/v1/tracks/{track}/stream", "GET /api/v1/tracks/{track}/cover",
+			"GET /api/v1/books/{book}/audiobook/files/{file}/stream", "GET /api/v1/books/{book}/cover",
+			"GET /api/v1/podcasts/episodes/{episode}/stream", "HEAD /api/v1/podcasts/episodes/{episode}/stream", "GET /api/v1/podcasts/{show}/{section}":
+			if r.PathValue("section") != "" && r.PathValue("section") != "cover" {
+				return u, failure(401, "authentication_required")
+			}
+			bearer := castBearer(r)
+			if bearer == "" {
+				return u, failure(401, "authentication_required")
+			}
+			err := s.db.QueryRow(r.Context(), "SELECT "+userColumns+" FROM users u JOIN cast_nodes n ON n.owner_user_id=u.id WHERE n.token_hash=$1 AND n.revoked_at IS NULL AND u.enabled", tokenHash(bearer)).Scan(u.fields()...)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = failure(401, "authentication_required")
+			}
+			return u, err
+		}
+	}
 	if token == "" || len(token) > 128 {
 		return u, failure(401, "authentication_required")
 	}

@@ -110,7 +110,7 @@ const errorLabels: Record<string, string> = {
   root_unavailable: 'management.errorRootUnavailable',
   source_unavailable: 'management.errorSourceUnavailable',
   source_directory_unreadable: 'management.errorSourceDirectoryUnreadable',
-  import_file_unavailable: 'management.errorImportFileUnavailable',
+  import_failed: 'management.errorImportFileUnavailable',
   intake_file_unavailable: 'management.errorIntakeFileUnavailable',
   source_changed_managed_copy_preserved: 'management.errorSourceChangedManagedCopyPreserved',
   source_changed_during_import: 'management.errorSourceChangedDuringImport',

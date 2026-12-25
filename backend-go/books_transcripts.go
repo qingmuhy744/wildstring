@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ func (s *server) bookAudioTranscriptAvailable(r *http.Request, libID string) boo
 	_ = s.db.QueryRow(r.Context(), `SELECT EXISTS(
 		SELECT 1 FROM worker_book_libraries g
 		JOIN transcription_workers w ON w.id=g.worker_id
-		JOIN users actor ON actor.id=w.owner_user_id WHERE actor.enabled AND actor.profile='owner' AND w.protocol_version=1 AND g.library_id=$1 AND w.revoked_at IS NULL AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=g.library_id)
+		JOIN users actor ON actor.id=w.owner_user_id WHERE actor.enabled AND actor.profile='owner' AND w.protocol_version=1 AND g.library_id=$1 AND w.revoked_at IS NULL
 		  AND EXISTS (
 			SELECT 1 FROM jsonb_array_elements_text(COALESCE(w.capabilities_json->'job_types','[]'::jsonb)) jt
 			WHERE jt='audiobook'
@@ -88,23 +89,30 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 	queued := 0
 	for _, chIdx := range unique {
 		chapter := audioChapters[chIdx]
-		if chapter.FileIndex >= len(files) || files[chapter.FileIndex].Index != chapter.FileIndex {
-			return failure(409, "book_chapter_changed")
-		}
 		f := &files[chapter.FileIndex]
 		// Existing Go libraries can predate per-file content hashes.
 		if f.SHA == "" {
-			root, release, err := s.bookStorageRoot(ctx, libID)
-			if err != nil {
-				return err
-			}
-			audio, err := root.Open(f.Path)
-			release()
-			if err != nil {
-				return failure(409, "book_chapter_changed")
+			var audio *os.File
+			var closeAudio func()
+			if strings.HasPrefix(f.Path, "gdrive/") {
+				audio, closeAudio, err = s.openDriveBookInput(r, bookID, "audio", f.Index, "")
+				if err != nil {
+					return err
+				}
+			} else {
+				root, release, err := s.bookStorageRoot(ctx, libID)
+				if err != nil {
+					return err
+				}
+				audio, err = root.Open(f.Path)
+				release()
+				if err != nil {
+					return failure(409, "book_chapter_changed")
+				}
+				closeAudio = func() { _ = audio.Close() }
 			}
 			sha, info, err := musicRebindDigest(audio)
-			audio.Close()
+			closeAudio()
 			if err != nil || info.Size() != f.Size {
 				return failure(409, "book_chapter_changed")
 			}
@@ -133,11 +141,11 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 	return nil
 }
 
-func (s *server) completedBookTranscriptSegments(r *http.Request, bookID string, chapterIdx int) ([]transcriptSegment, error) {
+func (s *server) completedBookTranscriptSegments(r *http.Request, bookID string, chapter bookAudioChapter, file bookAudioFile) ([]transcriptSegment, error) {
 	var resultRaw []byte
 	err := s.db.QueryRow(r.Context(), `SELECT result_json FROM compute_jobs
-		WHERE book_id=$1 AND chapter_index=$2 AND status='completed'
-		ORDER BY created_at DESC LIMIT 1`, bookID, chapterIdx).Scan(&resultRaw)
+		WHERE book_id=$1 AND chapter_index=$2 AND status='completed' AND extra_options_json @> ($3::jsonb-'content_mode')
+		ORDER BY created_at DESC LIMIT 1`, bookID, chapter.Index, snapshotChapter(chapter, file, "")).Scan(&resultRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -238,18 +246,11 @@ func (s *server) getBookChapterTranscriptReference(w http.ResponseWriter, r *htt
 		return err
 	}
 	audioChapters := bookAudioChapters(files)
-	chapterFound := false
-	for _, ch := range audioChapters {
-		if ch.Index == chapterIdx && !ch.Hidden {
-			chapterFound = true
-			break
-		}
-	}
-	if !chapterFound {
+	if chapterIdx >= len(audioChapters) || audioChapters[chapterIdx].Hidden {
 		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
-
-	segments, err := s.completedBookTranscriptSegments(r, bookID, chapterIdx)
+	current := audioChapters[chapterIdx]
+	segments, err := s.completedBookTranscriptSegments(r, bookID, current, files[current.FileIndex])
 	if err != nil {
 		return err
 	}

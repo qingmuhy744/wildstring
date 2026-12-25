@@ -75,7 +75,7 @@ internal fun AlbumDetailHeader(vm: MusicViewModel, detail: AlbumDetailState, sta
                         onLongClick = copyMusicText(title, R.string.info_copy_album),
                     ),
                     style = if (pad) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = FontFamily.Default,
                     fontSize = if (pad) 26.sp else 17.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
@@ -125,7 +125,7 @@ internal fun AlbumInfoSheet(
     val description = album?.description?.takeIf(String::isNotBlank)
     MusicInfoSheet(R.string.album_info, "album-info", close, back) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).testTag("album-full-title"), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
+            Text(title, Modifier.weight(1f).testTag("album-full-title"), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Default)
             CopyMusicButton(title, R.string.info_copy_album)
         }
         if (artist.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

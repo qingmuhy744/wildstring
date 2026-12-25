@@ -170,6 +170,7 @@ func (s *server) listening(w http.ResponseWriter, r *http.Request, u user) error
 }
 
 type playbackSnapshot struct {
+	LongForm   object     `json:"long_form,omitempty"`
 	Version    int        `json:"version"`
 	DeviceID   string     `json:"device_id"`
 	TrackIDs   []string   `json:"track_ids"`
@@ -254,6 +255,13 @@ func (s *server) getPlaybackState(w http.ResponseWriter, r *http.Request, u user
 	state.TrackIDs = tracks
 	state.Index = min(index, max(0, len(tracks)-1))
 	state.Eligible = playbackEligible(state)
+	state.LongForm, err = s.longPause(r, u, state)
+	if err != nil {
+		return err
+	}
+	if state.LongForm != nil {
+		state.Eligible = false
+	}
 	writeJSON(w, 200, state)
 	return nil
 }
@@ -336,6 +344,9 @@ func (s *server) putPlaybackState(w http.ResponseWriter, r *http.Request, u user
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if result.State == "paused" || current.State == "paused" {
+		s.getCastHub().publish(u.ID, "playback.changed", object{"kind": "music", "version": result.Version})
 	}
 	writeJSON(w, 200, result)
 	return nil

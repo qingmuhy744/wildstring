@@ -322,11 +322,15 @@ func (s *server) batchMusicRebind(ctx context.Context, library string) ([]musicR
 	defer release()
 	out := []musicRebindPlan{}
 	for _, track := range tracks {
+		var binding *musicRebindPlan
 		if track.source != "" {
 			p, e := s.inspectMusicRebind(ctx, library, musicRebindChoice{TrackID: track.id, SourceID: track.source, SourcePath: track.name})
-			if e == nil && p.Action != "bind" {
-				out = append(out, p)
-				continue
+			if e == nil {
+				if p.Action != "bind" {
+					out = append(out, p)
+					continue
+				}
+				binding = &p
 			}
 		}
 		file, e := root.Open(track.path)
@@ -355,6 +359,11 @@ func (s *server) batchMusicRebind(ctx context.Context, library string) ([]musicR
 		}
 		if len(choices) == 1 {
 			out = append(out, choices[0])
+			continue
+		}
+		// A changed source can still be rebound without replacing the managed file.
+		if len(choices) == 0 && binding != nil {
+			out = append(out, *binding)
 			continue
 		}
 		reason := "noSource"

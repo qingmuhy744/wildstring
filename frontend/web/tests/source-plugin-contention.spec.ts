@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { pluginZip } from './plugin-fixture';
 import { login } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -11,36 +11,7 @@ test('批扫持有来源时，单曲歌词查询等待后完成', async ({ page 
   const track = tracks.find((row: { title: string }) => row.title === '晴天测试曲');
   expect(track).toBeDefined();
   const pluginId = `contention-${info.project.name}`;
-  const zip = execFileSync(
-    'backend/.venv/bin/python',
-    [
-      '-c',
-      `
-import io, json, sys, zipfile
-track = json.load(sys.stdin)
-candidate = {'id': 'song', 'title': track['title'], 'artists': track['artists'], 'duration_ms': track['duration_ms'], 'source_url': 'https://example.com/song'}
-lyrics = {'format':'lrc', 'original':'[00:01]Synthetic lyric', 'normalized':{'kind':'synced', 'format':'lrc', 'lines':[{'time_ms':1000, 'text':'Synthetic lyric', 'words':[{'start_ms':1000, 'end_ms':2000, 'text':'Synthetic lyric'}]}], 'layers':{'translation':[{'time_ms':1000, 'text':'合成译文'}]}}}
-adapter = """
-import time
-class Plugin:
-    def search(self, context, query):
-        if (context.data.get('rate') or {}).get('batch_id'):
-            time.sleep(10)
-        return CANDIDATES
-    def metadata(self, context, request):
-        return []
-    def lyrics(self, context, candidate):
-        return LYRICS
-""".replace('CANDIDATES', repr([candidate])).replace('LYRICS', repr(lyrics))
-data = io.BytesIO()
-with zipfile.ZipFile(data, 'w') as archive:
-    archive.writestr('manifest.json', json.dumps({'id':track['plugin_id'],'name':'并行合成来源','api_version':2,'version':'2.0.0','license':'GPL-3.0-only','upstream':'https://example.com','request_pacing':True,'settings':[]}))
-    archive.writestr('adapter.py', adapter)
-sys.stdout.buffer.write(data.getvalue())
-`,
-    ],
-    { cwd: '../..', input: JSON.stringify({ ...track, plugin_id: pluginId }) },
-  );
+  const zip = pluginZip(pluginId, '并行合成来源', { track, slow: true });
   const pluginUrl = `/api/v1/manage/source-plugins/${pluginId}`;
   let batchId: string | undefined;
   try {
@@ -53,10 +24,18 @@ sys.stdout.buffer.write(data.getvalue())
       (
         await page.request.put(pluginUrl, {
           headers,
-          data: { version: 1, enabled: true, priority: 0 },
+          data: { version: 1, enabled: true, lyrics_enabled: true, priority: 0 },
         })
       ).ok(),
     ).toBe(true);
+    // Open before the batch starts so the manual request overlaps the active lookup.
+    await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+    await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+    await editor.getByRole('button', { name: '歌词', exact: true }).click();
+    const panel = editor.locator('.online-lyrics');
+    const search = panel.getByRole('button', { name: '查找联网歌词', exact: true });
+    await expect(search).toBeEnabled();
     const scan = await page.request.post('/api/v1/manage/lyric-scans', {
       headers,
       data: { scope: 'album', scope_id: track.album_id, force: true },
@@ -75,13 +54,6 @@ sys.stdout.buffer.write(data.getvalue())
       )
       .toBe('running');
 
-    await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
-    await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
-    const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
-    await editor.getByRole('button', { name: '歌词', exact: true }).click();
-    const panel = editor.locator('.online-lyrics');
-    const search = panel.getByRole('button', { name: '查找联网歌词', exact: true });
-    await expect(search).toBeEnabled();
     const currentBatch = await (
       await page.request.get(`/api/v1/manage/lyric-scans/${batchId}`)
     ).json();

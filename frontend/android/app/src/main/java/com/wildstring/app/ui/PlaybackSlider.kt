@@ -1,6 +1,8 @@
 package com.wildstring.app.ui
 
+import android.view.KeyEvent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -8,9 +10,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -26,8 +34,8 @@ import com.wildstring.app.data.formatTime
 
 /**
  * Seek bar per DESIGN.md §5.3: 5px `--border` inactive track, `--accent` @ 28% buffered range,
- * `--accent-text` played range, 14px paper thumb with 2px `--accent` stroke.
- * Values and range are in milliseconds.
+ * `--accent-text` played range, 14px thumb with 2px `--accent` stroke.
+ * Values and range are in milliseconds. A null preview cancels the drag without seeking.
  */
 @Composable internal fun PlaybackSlider(
     value: Float,
@@ -35,7 +43,7 @@ import com.wildstring.app.data.formatTime
     enabled: Boolean,
     bufferedValue: Float = valueRange.start,
     modifier: Modifier = Modifier,
-    onValueChange: (Float) -> Unit,
+    onValueChange: (Float?) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -56,15 +64,32 @@ import com.wildstring.app.data.formatTime
         onValueChange(target)
         onValueChangeFinished()
     }
+    var focused by remember { mutableStateOf(false) }
     val gestureModifier = if (!enabled) Modifier
     else Modifier
+        .onKeyEvent { key ->
+            val event = key.nativeKeyEvent
+            if (!event.hasNoModifiers()) return@onKeyEvent false
+            val step = when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> -5_000f
+                KeyEvent.KEYCODE_DPAD_RIGHT -> 5_000f
+                else -> return@onKeyEvent false
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val target = (currentValue + step).coerceIn(valueRange)
+                if (target != currentValue) commitValue(target)
+            }
+            true
+        }
+        .onFocusChanged { focused = it.isFocused }
+        .focusable()
         .pointerInput(valueRange, span) {
             detectTapGestures { offset -> commitValue(valueAt(offset.x, size.width.toFloat())) }
         }
         .pointerInput(valueRange, span) {
             detectHorizontalDragGestures(
                 onDragStart = { offset -> onValueChange(valueAt(offset.x, size.width.toFloat())) },
-                onDragCancel = { onValueChangeFinished() },
+                onDragCancel = { onValueChange(null) },
                 onDragEnd = { onValueChangeFinished() },
             ) { change, _ ->
                 change.consume()
@@ -102,6 +127,9 @@ import com.wildstring.app.data.formatTime
             }
             if (pin > left) {
                 drawRoundRect(played, Offset(left, midY - trackHeight / 2f), androidx.compose.ui.geometry.Size(pin - left, trackHeight), CornerRadius(trackHeight / 2f, trackHeight / 2f))
+            }
+            if (enabled && focused) {
+                drawCircle(accent.copy(alpha = .22f), thumbRadius + 6.dp.toPx(), Offset(pin, midY))
             }
             drawCircle(thumbFill, thumbRadius, Offset(pin, midY))
             drawCircle(thumbStroke, thumbRadius, Offset(pin, midY), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))

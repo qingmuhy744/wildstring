@@ -452,7 +452,7 @@ export function Bookshelf({
   const [batchError, setBatchError] = useState('');
   const selectionAnchor = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<'ebook' | 'audio'>();
   const [revision, refresh] = useState(0);
   const [curationRevision, setCurationRevision] = useState(0);
   const [rescanRevision, setRescanRevision] = useState(0);
@@ -493,6 +493,7 @@ export function Bookshelf({
   const readActionRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const audioUploadInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const attachEbookInputRef = useRef<HTMLInputElement>(null);
   const loadMoreController = useRef<AbortController | null>(null);
@@ -694,6 +695,10 @@ export function Bookshelf({
           (library) => library.storage_backend !== 'gdrive' && isLibraryUploadWritable(library),
         );
   const canUploadToAnyTarget = Boolean(uploadTarget || owner);
+  const cloudReadOnly =
+    selection?.storage_backend === 'gdrive' && !isLibraryUploadWritable(selection);
+  const canUploadAudio =
+    owner && selection?.storage_backend === 'gdrive' && isLibraryUploadWritable(selection);
   const attachBlocked =
     selectedLibrary?.storage_backend === 'gdrive' && !isLibraryUploadWritable(selectedLibrary);
   const pendingCount = libraries.reduce(
@@ -1496,26 +1501,29 @@ export function Bookshelf({
       });
   }
 
-  async function uploadEbookFile(file: File, attach?: Book) {
+  async function uploadBookFiles(files: File[], kind: 'ebook' | 'audio', attach?: Book) {
     const body = new FormData();
-    body.append('file', file);
-    if (!attach && uploadTarget) {
+    for (const file of files) body.append('file', file);
+    if (kind === 'ebook' && !attach && uploadTarget) {
       body.append('library_id', uploadTarget.id);
     }
-    setUploading(true);
+    const path =
+      kind === 'audio'
+        ? `/book-libraries/${libraryId}/audiobooks`
+        : attach
+          ? `/books/${attach.id}/ebook`
+          : '/books/upload';
+    setUploading(kind);
     try {
       await write(async () => {
-        const result = await api<{ id: string }>(
-          attach ? `/books/${attach.id}/ebook` : '/books/upload',
-          { method: 'POST', body },
-        );
+        const result = await api<{ id: string }>(path, { method: 'POST', body, timeoutMs: 0 });
         const book = await api<Book>(`/books/${result.id}`);
         if (!attach && libraryId && libraryId !== book.library_id) setLibraryId(book.library_id);
         if (attach) setSelected(book);
         else changeBook(book);
       });
     } finally {
-      setUploading(false);
+      setUploading(undefined);
     }
   }
 
@@ -1848,8 +1856,36 @@ export function Bookshelf({
                 {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
               </button>
             )}
-            {!selecting && canUpload && (
+            {!selecting && canUpload && !cloudReadOnly && (
               <>
+                {canUploadAudio && (
+                  <>
+                    <input
+                      ref={audioUploadInputRef}
+                      className="sr-only"
+                      type="file"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      multiple
+                      accept=".mp3,.m4a,.m4b,.flac,.ogg,.opus,.wav"
+                      onChange={(event) => {
+                        const files = Array.from(event.currentTarget.files ?? []);
+                        event.currentTarget.value = '';
+                        if (files.length) void uploadBookFiles(files, 'audio');
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="bookshelf-upload-btn"
+                      disabled={pending}
+                      onClick={() => audioUploadInputRef.current?.click()}
+                    >
+                      {uploading === 'audio'
+                        ? t('bookshelf.uploading')
+                        : t('bookshelf.uploadAudio')}
+                    </button>
+                  </>
+                )}
                 <input
                   ref={uploadInputRef}
                   className="sr-only"
@@ -1860,7 +1896,7 @@ export function Bookshelf({
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = '';
-                    if (file) void uploadEbookFile(file);
+                    if (file) void uploadBookFiles([file], 'ebook');
                   }}
                 />
                 <button
@@ -1870,7 +1906,7 @@ export function Bookshelf({
                   aria-describedby={!canUploadToAnyTarget ? 'book-upload-unavailable' : undefined}
                   onClick={() => uploadInputRef.current?.click()}
                 >
-                  {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                  {uploading === 'ebook' ? t('bookshelf.uploading') : t('bookshelf.upload')}
                 </button>
               </>
             )}
@@ -2409,7 +2445,7 @@ export function Bookshelf({
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
-                      if (file) void uploadEbookFile(file, selected);
+                      if (file) void uploadBookFiles([file], 'ebook', selected);
                     }}
                   />
                   <div className="book-edit-row-actions">
@@ -2418,7 +2454,7 @@ export function Bookshelf({
                       disabled={pending}
                       onClick={() => attachEbookInputRef.current?.click()}
                     >
-                      {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                      {uploading === 'ebook' ? t('bookshelf.uploading') : t('bookshelf.upload')}
                     </button>
                   </div>
                 </div>
