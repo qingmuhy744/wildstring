@@ -71,6 +71,10 @@ jobs:
     if: needs.source.outputs.run_ci_verify == 'true'
     uses: ./.github/workflows/ci.yml
 
+  verify_go:
+    needs: source
+    uses: ./.github/workflows/go.yml
+
   verify_android:
     needs: source
     uses: ./.github/workflows/android.yml
@@ -184,15 +188,16 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [source, verify, verify_android, android]
+    needs: [source, verify, verify_go, verify_android, android]
     if: >-
       !failure() && !cancelled() &&
       needs.source.result == 'success' &&
       (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      needs.verify_go.result == 'success' &&
       needs.verify_android.result == 'success' &&
       needs.android.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: write
       packages: write
@@ -242,7 +247,7 @@ jobs:
         with:
           images: ${{ steps.image.outputs.name }}
           flavor: latest=false
-          tags: |
+          tags: &release-tags |
             type=raw,value=${{ env.RELEASE_TAG }}
             type=semver,pattern={{version}},value=${{ env.RELEASE_TAG }}
             type=sha
@@ -257,7 +262,8 @@ jobs:
           labels: |
             ${{ steps.metadata.outputs.labels }}
             org.opencontainers.image.revision=${{ needs.source.outputs.commit_sha }}
-          build-args: |
+          build-args: &release-build-args |
+            WILDSTRING_APP_VERSION=${{ needs.source.outputs.version }}
             WILDSTRING_BUILD_NUMBER=${{ needs.source.outputs.build_number }}
             WILDSTRING_COMMIT_SHA=${{ needs.source.outputs.commit_sha }}
             WILDSTRING_COMMIT_TIME=${{ needs.source.outputs.commit_time }}
@@ -276,11 +282,33 @@ jobs:
             echo "::warning::Unable to compare Docker manifests with the previous release"
             echo "Docker 增量未知，请检查镜像清单读取日志。" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: go_metadata
+        with:
+          images: ${{ steps.image.outputs.name }}-go
+          flavor: latest=false
+          tags: *release-tags
+      - name: Publish Go and PostgreSQL backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: go_container
+        with:
+          context: .
+          file: deploy/Dockerfile.go
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.go_metadata.outputs.tags }}
+          labels: |
+            ${{ steps.go_metadata.outputs.labels }}
+            org.opencontainers.image.revision=${{ needs.source.outputs.commit_sha }}
+          build-args: *release-build-args
+          cache-from: type=registry,ref=${{ steps.image.outputs.name }}-go:buildcache
+          cache-to: type=registry,ref=${{ steps.image.outputs.name }}-go:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
       - name: Publish the complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ${{ steps.image.outputs.name }}
           IMAGE_DIGEST: ${{ steps.container.outputs.digest }}
+          GO_IMAGE_DIGEST: ${{ steps.go_container.outputs.digest }}
           BUILD_NUMBER: ${{ needs.source.outputs.build_number }}
           COMMIT_SHA: ${{ needs.source.outputs.commit_sha }}
           COMMIT_TIME: ${{ needs.source.outputs.commit_time }}
@@ -288,6 +316,8 @@ jobs:
           cp "docs/releases/$RELEASE_TAG.md" "$RUNNER_TEMP/release-notes.md"
           # shellcheck disable=SC2016
           printf '\n容器镜像：`%s:%s`\n\n镜像摘要：`%s`\n' "$IMAGE" "$RELEASE_TAG" "$IMAGE_DIGEST" >> "$RUNNER_TEMP/release-notes.md"
+          # shellcheck disable=SC2016
+          printf '\nGo + PostgreSQL 镜像：`%s-go:%s`\n\nGo 镜像摘要：`%s`\n' "$IMAGE" "$RELEASE_TAG" "$GO_IMAGE_DIGEST" >> "$RUNNER_TEMP/release-notes.md"
           APK_SHAS=$(cd artifacts/release && sha256sum -- *.apk | awk '{printf "- `%s`: `%s`\n", $2, $1}')
           MAPPING_SHA=$(sha256sum artifacts/release/*mapping.txt | cut -d' ' -f1)
           printf '\nCommit SHA: `%s`\n\nCommit Time (UTC): `%s`\n\nBuild number: `%s`\n\nAPK SHA-256:\n%s\n\nMapping SHA-256: `%s`\n' "$COMMIT_SHA" "$COMMIT_TIME" "$BUILD_NUMBER" "$APK_SHAS" "$MAPPING_SHA" >> "$RUNNER_TEMP/release-notes.md"

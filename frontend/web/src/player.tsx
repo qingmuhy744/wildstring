@@ -222,6 +222,10 @@ export function usePlayer(userId: string) {
           const active = queueEntries[index];
           if (filtered.length !== queue.length) {
             if (active && !permitted(active.track)) {
+              sourceRequest.current?.abort();
+              loading.current = false;
+              desiredPlay.current = false;
+              setBuffering(false);
               audio.current?.pause();
               setPlaying(false);
             }
@@ -586,7 +590,11 @@ export function usePlayer(userId: string) {
     restored.current = true;
     const state = saved;
     if (!state || state.bookId) return;
+    // Authorizing the saved track is part of loading its source. Play and pause
+    // update the same intent, and selecting another track cancels this request.
     const controller = new AbortController();
+    sourceRequest.current = controller;
+    loading.current = true;
     const restore = async () => {
       let track = state.tracks[state.index];
       // A saved queue restores paused, with a fresh authorization check while online.
@@ -598,11 +606,15 @@ export function usePlayer(userId: string) {
         if (track !== state.tracks[state.index]) refreshTrack(track);
         podcastTrack.current = track;
         tracker.current.start(track, audio.current!);
-        await loadSource(track, state.position, false);
+        await loadSource(track, state.position, desiredPlay.current);
       }
     };
     void restore().catch(() => {
-      if (!controller.signal.aborted) setError(i18n.t('playerPage.restoreFailed'));
+      if (controller.signal.aborted) return;
+      loading.current = false;
+      desiredPlay.current = false;
+      setBuffering(false);
+      setError(i18n.t('playerPage.restoreFailed'));
     });
     return () => {
       controller.abort();
@@ -684,7 +696,7 @@ export function usePlayer(userId: string) {
     playbackGain.prepare();
     if (podcastRead.current) return;
     if (loading.current) {
-      desiredPlay.current = true;
+      setBuffering(true);
       return;
     }
     const element = audio.current;
@@ -2033,7 +2045,8 @@ export function usePlayer(userId: string) {
       return;
     }
     if (loading.current) {
-      desiredPlay.current = !desiredPlay.current;
+      if (desiredPlay.current) pauseUser();
+      else playLocal();
       return;
     }
     if (!audio.current.paused) {
@@ -2304,7 +2317,7 @@ export function usePlayer(userId: string) {
     index,
     current,
     playing,
-    wantsPlayback: playing || (!!current?.podcast_id && desiredPlay.current),
+    wantsPlayback: playing || ((loading.current || !!current?.podcast_id) && desiredPlay.current),
     position,
     duration,
     volume,

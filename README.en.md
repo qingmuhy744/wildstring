@@ -17,21 +17,15 @@
 
 ## Quick start
 
-Install Git, Make, and Docker Compose. From the repository root, run:
+**Already using Python and SQLite?** Keep your existing Compose project and upgrade with `ghcr.io/qingmuhy744/wildstring:v0.10.0`. Changing the image to Go will not convert your database. To switch, follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the new API.
+
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.10.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
-make env
+docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 ```
 
-Set `WILDSTRING_MUSIC_DIR` in `.env` to the folder you want to import, then run:
-
-```sh
-make docker-up
-make docker-admin
-make docker-import
-```
-
-Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Compose binds to the host loopback address by default, mounts the source folder read-only, and stores the database and managed library in a persistent volume. Use `make docker-down` to stop the service and keep its data. Set `WILDSTRING_COOKIE_SECURE=true` for HTTPS deployments.
+Open [http://127.0.0.1:18791](http://127.0.0.1:18791) and sign in as `admin`. Compose binds to loopback and keeps PostgreSQL and managed media in separate volumes. To import music, [mount a read-only source](docs/development.md#go-与-postgresql) and add its container path to a library in the admin center.
 
 ## Clients
 
@@ -44,7 +38,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 
 ## Source plugins
 
-The [separate plugin repository](https://github.com/qingmuhy744/wildstring-plugin) provides optional source ZIPs, compatibility notes and build instructions. Owners can import a compatible ZIP and enable it in the Web admin center under Server settings → Source plugins. Application upgrades preserve installed packages.
+Get a compatible ZIP from [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin). In the Web admin center, the owner can import and enable it under Server settings → Source plugins. Go uses WASM v3 packages for NetEase Cloud Music and Kugou. Migrated Python v2 plugins stay disabled. QQ Music has no v3 package in this release.
 
 ## Screenshots
 
@@ -58,13 +52,15 @@ The [separate plugin repository](https://github.com/qingmuhy744/wildstring-plugi
 
 ## Release highlights
 
-- **Stable [v0.9.2](docs/releases/v0.9.2.md)** · Fixes the `v0.9.1` Android release (R8) crash in PDF Search, Notes, and handwriting recognition settings; enables `.so` compression with universal (~21.5 MiB) plus `arm64-v8a` / `armeabi-v7a` / `x86_64` / `x86` split APKs (`arm64-v8a` ~10.9 MiB); adds ABI-aware in-app updates with universal fallback; carries forward all [v0.9.1](docs/releases/v0.9.1.md) bookshelf, Jetpack Ink, scoped book AI, and custom font features. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
+- **Stable [v0.10.0](docs/releases/v0.10.0.md)** · Adds the Go server with PostgreSQL and an explicit SQLite import. Web now remembers a play request made while checking access to a saved track on startup. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
 ## Local development
 
-Install Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22.12+, and Make.
+For Go, see [building from source](backend-go/README.md#从源码启动) and run `make go-check go-test`.
+
+For Python and Web development, install Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22.12+, and Make.
 
 ```sh
 make setup
@@ -75,7 +71,7 @@ make check
 
 In a separate terminal, use `make admin` to set the administrator password and `make import-music` to import your library. Run `make browser-install` before your first browser test and use `make ci` for the full checks.
 
-[Development and deployment](docs/development.md) · [Backend](backend) · [Web](frontend/web) · [API contracts](contracts) · [Container configuration](deploy) · [Design guide](DESIGN.md)
+[Development and deployment](docs/development.md) · [Go](backend-go) · [Python](backend) · [Web](frontend/web) · [API contracts](contracts) · [Container configuration](deploy) · [Design guide](DESIGN.md)
 
 ## Project and community
 

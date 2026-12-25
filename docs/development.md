@@ -4,6 +4,32 @@
 
 ## 本地启动
 
+### Go 与 PostgreSQL
+
+新装请先按[快速开始](../README.md#快速开始)准备 `.env.go`，文件权限设为 `600`。若从 Python 迁移，先读[导入步骤](../backend-go/README.md#从-python-sqlite-迁移)，移除 `WILDSTRING_ADMIN_PASSWORD`，只启动 PostgreSQL，导入前保持 API 关闭。
+
+在私有 Compose 覆盖文件 `.env.go.mounts.yaml` 中将下例的 `/srv/music` 换成宿主机的音乐源目录。只读挂载与托管媒体卷分开，容器用户应有读取源文件的权限。
+
+```yaml
+services:
+  api:
+    volumes:
+      - /srv/music:/import:ro
+```
+
+新装时在仓库根目录执行以下命令。以后更新、停止和重启时保留同一组 Compose 文件。停止时将 `up` 及其后的参数换成 `down`，保留两个持久卷。
+
+```sh
+docker compose --env-file .env.go -f deploy/compose.go.yaml -f .env.go.mounts.yaml up -d --wait
+curl --fail http://127.0.0.1:18791/health/ready
+```
+
+以 `admin` 登录，在「管理中心 → 音乐库与导入」创建曲库并将 `/import` 添加为只读来源。数据库和媒体需配套备份和恢复，具体步骤见 [备份与回退](../backend-go/README.md#备份与回退)。
+
+从源码运行请准备 [go.mod](../backend-go/go.mod) 指定的 Go 版本和独立 PostgreSQL，按[源码启动说明](../backend-go/README.md#从源码启动)构建。Go 依赖校验记录在 [go.sum](../backend-go/go.sum)。
+
+### Python 与 SQLite
+
 准备 Python 3.12、uv、Node 22、Make 和 Git；容器部署另需 Docker Compose。版本锁分别保存在 `backend/uv.lock` 与各 `package-lock.json`。
 
 ```sh
@@ -27,7 +53,9 @@ API 默认监听 `127.0.0.1:18780`，Web 开发服务器默认监听 `127.0.0.1:
 
 ## 导入与扫描
 
-全新空实例默认以 0 个音乐库冷启动：如需管理音乐，请在网页「管理中心 → 音乐库与导入 → 存储与曲库」新建音乐库（或通过 `make local-env-*` 写入）；在 `.env` 将 `WILDSTRING_MUSIC_DIR` 指向只读导入源会作为目录选择器快捷入口，且与保存数据库、托管副本的 `WILDSTRING_DATA_DIR` 保持分离，导入不会移动或修改源文件。
+新实例默认没有音乐库。请在网页「管理中心 → 音乐库与导入 → 存储与曲库」新建音乐库。Go 的来源挂载与导入见[上文](#go-与-postgresql)。
+
+使用 Python 后端时，在 `.env` 中将 `WILDSTRING_MUSIC_DIR` 指向只读导入源。它会出现在目录选择器中。请将来源与保存数据库和托管副本的 `WILDSTRING_DATA_DIR` 分开。导入不会移动或修改源文件。
 
 ```sh
 make import-music
@@ -40,11 +68,15 @@ make scan SCAN_ARGS=--full
 ## 检查与测试
 
 ```sh
+make go-check              # Go 格式与静态检查
+make go-test               # Go 测试，集成用例需要独立测试库
 make check                 # 提交前静态检查
 make test-affected        # 受影响的后端、Web 桌面与匹配的手机冒烟用例
 make test-affected-desktop # 受影响的后端与 Web 桌面用例
-make ci                   # 全量后端、Web 与构建检查
+make ci                   # 全量 Python、Web 与构建检查
 ```
+
+Go 检查与测试单独运行，集成测试的数据库和 SQLite 导入夹具见[验收入口](../backend-go/README.md#验收入口)。
 
 转写节点的测试素材、单卡测量步骤和分批结果见[Worker 首轮基准](research/worker-benchmark-round1.md)。调优和运行参数见[节点本地配置](../contracts/compute.md#节点本地配置)。
 
@@ -58,7 +90,7 @@ make ci                   # 全量后端、Web 与构建检查
 
 ### 后端请求耗时
 
-启动服务时设定 `WILDSTRING_SERVER_TIMING=1`，HTTP 响应会包含 `Server-Timing`。`db` 为请求中的 SQLite 操作耗时，`app` 为其余耗时，`total` 计至响应头发出。流式响应的后续传输时间不计入。默认关闭。
+启动 Python 服务时设定 `WILDSTRING_SERVER_TIMING=1`，HTTP 响应会包含 `Server-Timing`。`db` 为请求中的 SQLite 操作耗时，`app` 为其余耗时，`total` 计至响应头发出。流式响应的后续传输时间不计入。默认关闭。
 
 ### 本地 AI 测试
 
@@ -175,6 +207,10 @@ adb connect 127.0.0.1:15567
 
 ## 容器运行
 
+新装见 [Go 与 PostgreSQL](#go-与-postgresql)。以下 `make docker-*` 命令使用 Python 和 SQLite。已有 Python 实例原地升级前先备份数据和私有配置，保持原项目名、挂载与数据卷，在 `.env` 中将 `WILDSTRING_IMAGE` 设为 `ghcr.io/qingmuhy744/wildstring:v0.10.0`，运行 `make docker-pull docker-smoke`。此操作不会切换数据库。
+
+本地从源码构建 Python 镜像时使用以下命令。
+
 ```sh
 make docker-config
 make docker-up
@@ -186,7 +222,7 @@ make docker-down
 
 容器包含后端、已构建 Web 和 FFmpeg。Compose 使用非 root 用户与只读根文件系统，仅持久数据目录和临时目录可写，导入源只读挂载。`make docker-down` 不删除数据卷。
 
-容器内使用 `make docker-import`、`make docker-scan` 和 `make docker-admin` 导入、扫描及设置管理员。使用已发布镜像时，在 `.env` 将 `WILDSTRING_IMAGE` 设为实际发布标签，再运行 `make docker-pull`；版本与发布状态见 `docs/releases/`。
+容器内使用 `make docker-import`、`make docker-scan` 和 `make docker-admin` 导入、扫描及设置管理员。
 
 ### Docker 增量拉取
 
@@ -206,6 +242,7 @@ make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring PREVIOUS=v0.9.0-alpha.30 
 
 - 构建代理使用 `.env` 中的 `DOCKER_HTTP_PROXY` 与 `DOCKER_HTTPS_PROXY`，地址必须能从 Docker 构建环境访问，不要使用容器内的 `127.0.0.1` 指向宿主机代理。
 - 播客 RSS、封面和音频默认只连接公网地址。fake-ip DNS 与显式放行开关的边界见 [远程播客访问](../contracts/storage-and-podcast-resources.md#远程播客访问)。
+- Go 备份时停写，同步保存 PostgreSQL 导出、完整媒体卷和私有配置。恢复到空卷后再启动 API，检查授权、书籍章节和音频播放。
 - SQLite 使用 WAL。备份须使用 SQLite backup API 获取一致快照，不能在运行时只复制主数据库文件而遗漏 WAL。当前 schema 以 `backend/src/wildstring/database.py` 的 `SCHEMA_VERSION` 为准，旧版本不能自动降级打开较新数据库。
 - 过期草案、扫描流水、通知、编辑版本和孤立封面由服务端定期清理。所有者可在管理中心「服务器状态」预览及执行，详见[历史记录与空间清理](../contracts/history-retention.md)。
-- TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段，不要额外启用 Uvicorn 的代理头处理。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。
+- 通过 HTTPS 部署时设置 `WILDSTRING_COOKIE_SECURE=true`。TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段，使用 Python 后端时不要额外启用 Uvicorn 的代理头处理。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。

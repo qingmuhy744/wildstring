@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [0.10.0] - 2026-12-26
+
+- 新装推荐使用 Go 服务端与 PostgreSQL。已有 Python 实例可沿用原镜像和 SQLite 数据卷升级，更新镜像不会自动迁移数据库。
+- 新增 `import-sqlite`，可预检并将 SQLite schema 86–88 的数据导入独立 PostgreSQL 和媒体目录。迁移包含书籍正文、逐章进度、笔记、转写任务与逐字稿，切换后需重新登录。Go 支持 Worker 协议 V1。
+- 数据源插件由[独立仓库](https://github.com/qingmuhy744/wildstring-plugin)分发。Go 版支持网易云、酷狗的 WASM v3 包，迁移后旧 v2 插件保持禁用，QQ 音乐暂无 v3 包。
+- 修复 Web 恢复上次曲目时首次点击播放或按系统播放键无响应的问题。等待权限检查时仍可暂停或切歌。
+- 安装、升级和回退步骤见 [0.10.0 发布说明](docs/releases/v0.10.0.md)。
+
 ## [0.9.2]
 
 - 修复 Android 正式包（R8 Full Mode）下在 PDF 打开搜索、批注、选区转文字或手写识别语言包设置时闪退的问题（保留 ML Kit `ComponentRegistrar` 无参构造函数并防御 `RemoteModelManager` 初始化异常），同时保留 `StoredPageNote` 与 `PdfBrush` 的 Gson 持久化字段防止跨版本混淆错乱。

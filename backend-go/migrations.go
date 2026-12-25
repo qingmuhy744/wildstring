@@ -1,0 +1,137 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const migrationAdvisoryLockID int64 = 0x57535F4D49475231 // "WS_MIGR1"
+
+type schemaMigration struct {
+	version int
+	name    string
+	sql     string
+}
+
+var schemaMigrations = []schemaMigration{
+	{
+		version: 1,
+		name:    "migration_commits_guard",
+		sql: `
+CREATE TABLE IF NOT EXISTS migration_commits (
+    job_id text PRIMARY KEY,
+    kind text NOT NULL,
+    committed_at timestamptz NOT NULL DEFAULT now()
+);
+`,
+	},
+	{
+		version: 2,
+		name:    "edit_history_and_lyrics_alignment",
+		sql: `
+CREATE TABLE IF NOT EXISTS track_edit_history (
+    id text PRIMARY KEY,
+    track_id text NOT NULL,
+    library_id text NOT NULL,
+    actor_id text NOT NULL,
+    action text NOT NULL,
+    before_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    after_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS track_edit_history_track_idx ON track_edit_history(track_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS album_edit_history (
+    id text PRIMARY KEY,
+    album_id text NOT NULL,
+    library_id text NOT NULL,
+    actor_id text NOT NULL,
+    action text NOT NULL,
+    before_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    after_state jsonb NOT NULL DEFAULT '{}'::jsonb,
+    cover_data bytea,
+    cover_media_type text,
+    note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS album_edit_history_album_idx ON album_edit_history(album_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS lyrics_alignment_jobs (
+    id text PRIMARY KEY,
+    track_id text NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    actor_id text NOT NULL,
+    status text NOT NULL DEFAULT 'queued',
+    model text NOT NULL DEFAULT 'native-heuristic',
+    source_text text NOT NULL DEFAULT '',
+    result jsonb NOT NULL DEFAULT '{}'::jsonb,
+    error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS lyrics_alignment_jobs_track_idx ON lyrics_alignment_jobs(track_id, created_at DESC);
+`,
+	},
+	{
+		version: 3,
+		name:    "browse_index_performance",
+		sql: `
+CREATE INDEX IF NOT EXISTS tracks_library_trashed_sort_idx ON tracks(library_id, trashed, sort_key);
+CREATE INDEX IF NOT EXISTS tracks_album_id_idx ON tracks((metadata->>'album_id')) WHERE NOT trashed;
+CREATE INDEX IF NOT EXISTS music_jobs_library_status_idx ON music_jobs(library_id, status);
+`,
+	},
+}
+
+func runMigrations(ctx context.Context, db *pgxpool.Pool) error {
+	conn, err := db.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration connection: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationAdvisoryLockID); err != nil {
+		return fmt.Errorf("acquire migration advisory lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, migrationAdvisoryLockID)
+	}()
+
+	if _, err := conn.Exec(ctx, `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version integer PRIMARY KEY,
+    name text NOT NULL,
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+`); err != nil {
+		return fmt.Errorf("create schema_migrations table: %w", err)
+	}
+
+	for _, m := range schemaMigrations {
+		var applied bool
+		if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, m.version).Scan(&applied); err != nil {
+			return fmt.Errorf("check migration %d: %w", m.version, err)
+		}
+		if applied {
+			continue
+		}
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("begin migration %d: %w", m.version, err)
+		}
+		if _, err := tx.Exec(ctx, m.sql); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version, name) VALUES($1, $2)`, m.version, m.name); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("record migration %d (%s): %w", m.version, m.name, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit migration %d (%s): %w", m.version, m.name, err)
+		}
+	}
+	return nil
+}

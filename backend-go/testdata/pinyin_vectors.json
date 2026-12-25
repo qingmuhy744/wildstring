@@ -1,0 +1,209 @@
+{
+  "browse_keys": [
+    "0–9",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "#"
+  ],
+  "vectors": [
+    {
+      "input": "",
+      "name_order": [
+        "#",
+        "27::"
+      ]
+    },
+    {
+      "input": "   ",
+      "name_order": [
+        "#",
+        "27::"
+      ]
+    },
+    {
+      "input": "3号",
+      "name_order": [
+        "0–9",
+        "00:3hao:3号"
+      ]
+    },
+    {
+      "input": "09",
+      "name_order": [
+        "0–9",
+        "00:09:09"
+      ]
+    },
+    {
+      "input": "ＡＢＣ",
+      "name_order": [
+        "A",
+        "01:abc:abc"
+      ]
+    },
+    {
+      "input": "Album",
+      "name_order": [
+        "A",
+        "01:album:album"
+      ]
+    },
+    {
+      "input": "Été",
+      "name_order": [
+        "E",
+        "05:ete:été"
+      ]
+    },
+    {
+      "input": " B   SIDE ",
+      "name_order": [
+        "B",
+        "02:b side:b side"
+      ]
+    },
+    {
+      "input": "Ｆｕｌｌ Width",
+      "name_order": [
+        "F",
+        "06:full width:full width"
+      ]
+    },
+    {
+      "input": "重庆",
+      "name_order": [
+        "C",
+        "03:chongqing:重庆"
+      ]
+    },
+    {
+      "input": "音乐",
+      "name_order": [
+        "Y",
+        "25:yinyue:音乐"
+      ]
+    },
+    {
+      "input": "银行",
+      "name_order": [
+        "Y",
+        "25:yinhang:银行"
+      ]
+    },
+    {
+      "input": "长春",
+      "name_order": [
+        "C",
+        "03:changchun:长春"
+      ]
+    },
+    {
+      "input": "重金属",
+      "name_order": [
+        "Z",
+        "26:zhongjinshu:重金属"
+      ]
+    },
+    {
+      "input": "张三",
+      "name_order": [
+        "Z",
+        "26:zhangsan:张三"
+      ]
+    },
+    {
+      "input": "中国",
+      "name_order": [
+        "Z",
+        "26:zhongguo:中国"
+      ]
+    },
+    {
+      "input": "白色",
+      "name_order": [
+        "B",
+        "02:baise:白色"
+      ]
+    },
+    {
+      "input": "昨日",
+      "name_order": [
+        "Z",
+        "26:zuori:昨日"
+      ]
+    },
+    {
+      "input": "A面 测试",
+      "name_order": [
+        "A",
+        "01:amian ceshi:a面 测试"
+      ]
+    },
+    {
+      "input": "[demo]",
+      "name_order": [
+        "#",
+        "27:[demo]:[demo]"
+      ]
+    },
+    {
+      "input": "*星",
+      "name_order": [
+        "#",
+        "27:*xing:*星"
+      ]
+    },
+    {
+      "input": "Ω",
+      "name_order": [
+        "#",
+        "27:ω:ω"
+      ]
+    },
+    {
+      "input": "🎵",
+      "name_order": [
+        "#",
+        "27:🎵:🎵"
+      ]
+    },
+    {
+      "input": "世界",
+      "name_order": [
+        "S",
+        "19:shijie:世界"
+      ]
+    },
+    {
+      "input": "你好",
+      "name_order": [
+        "N",
+        "14:nihao:你好"
+      ]
+    }
+  ]
+}

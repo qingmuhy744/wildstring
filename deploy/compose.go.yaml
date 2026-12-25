@@ -1,0 +1,54 @@
+name: wildstring-go
+
+services:
+  api:
+    image: ${WILDSTRING_GO_IMAGE:-ghcr.io/qingmuhy744/wildstring-go:v0.10.0}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WILDSTRING_GO_PORT:-18791}:8000"
+    environment:
+      PGHOST: postgres
+      PGDATABASE: wildstring
+      PGUSER: wildstring
+      PGSSLMODE: disable
+      PGPASSWORD: ${WILDSTRING_GO_PG_PASSWORD:?set WILDSTRING_GO_PG_PASSWORD}
+      WILDSTRING_ADMIN_PASSWORD: ${WILDSTRING_ADMIN_PASSWORD:-}
+      WILDSTRING_COOKIE_SECURE: ${WILDSTRING_COOKIE_SECURE:-false}
+      WILDSTRING_SERVER_NAME: ${WILDSTRING_SERVER_NAME:-}
+      WILDSTRING_CONNECTION_POLICY: ${WILDSTRING_CONNECTION_POLICY:-}
+      WILDSTRING_TRUSTED_PROXIES: ${WILDSTRING_TRUSTED_PROXIES:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost,postgres}
+    volumes:
+      - media:/data
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  postgres:
+    image: ${WILDSTRING_GO_PG_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: wildstring
+      POSTGRES_USER: wildstring
+      POSTGRES_PASSWORD: ${WILDSTRING_GO_PG_PASSWORD:?set WILDSTRING_GO_PG_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "wildstring", "-d", "wildstring"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+volumes:
+  media:
+  postgres:

@@ -1,0 +1,453 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type noteSettings struct {
+	SyncRecognizedNotes       bool `json:"sync_recognized_notes"`
+	AllowWorkerNoteProcessing bool `json:"allow_worker_note_processing"`
+}
+
+func loadNoteSettings(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID string) (noteSettings, error) {
+	var ns noteSettings
+	err := q.QueryRow(ctx, `SELECT sync_recognized_notes, allow_worker_note_processing
+		FROM user_note_settings WHERE user_id=$1`, userID).
+		Scan(&ns.SyncRecognizedNotes, &ns.AllowWorkerNoteProcessing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return noteSettings{}, nil
+	}
+	return ns, err
+}
+
+func (s *server) getNoteSettings(w http.ResponseWriter, r *http.Request, u user) error {
+	ns, err := loadNoteSettings(r.Context(), s.db, u.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, ns)
+	return nil
+}
+
+func (s *server) putNoteSettings(w http.ResponseWriter, r *http.Request, u user) error {
+	var raw map[string]json.RawMessage
+	if err := readJSON(w, r, &raw); err != nil {
+		return err
+	}
+	if len(raw) != 2 {
+		return failure(http.StatusUnprocessableEntity, "invalid_note_settings")
+	}
+	syncRaw, ok1 := raw["sync_recognized_notes"]
+	workerRaw, ok2 := raw["allow_worker_note_processing"]
+	if !ok1 || !ok2 {
+		return failure(http.StatusUnprocessableEntity, "invalid_note_settings")
+	}
+	parseStrictBool := func(b []byte) (bool, bool) {
+		trimmed := strings.TrimSpace(string(b))
+		if trimmed == "true" {
+			return true, true
+		}
+		if trimmed == "false" {
+			return false, true
+		}
+		return false, false
+	}
+	syncVal, ok := parseStrictBool(syncRaw)
+	if !ok {
+		return failure(http.StatusUnprocessableEntity, "invalid_note_settings")
+	}
+	workerVal, ok := parseStrictBool(workerRaw)
+	if !ok {
+		return failure(http.StatusUnprocessableEntity, "invalid_note_settings")
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
+	_, err := s.db.Exec(r.Context(), `INSERT INTO user_note_settings
+		(user_id, sync_recognized_notes, allow_worker_note_processing, updated_at)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT(user_id) DO UPDATE SET
+			sync_recognized_notes=EXCLUDED.sync_recognized_notes,
+			allow_worker_note_processing=EXCLUDED.allow_worker_note_processing,
+			updated_at=EXCLUDED.updated_at`,
+		u.ID, syncVal, workerVal, now)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, noteSettings{
+		SyncRecognizedNotes:       syncVal,
+		AllowWorkerNoteProcessing: workerVal,
+	})
+	return nil
+}
+
+func noteExcerpt(text, needleLower string, radius int) string {
+	lower := strings.ToLower(text)
+	pos := strings.Index(lower, needleLower)
+	if pos < 0 {
+		runes := []rune(text)
+		maxLen := radius*2 + utf8.RuneCountInString(needleLower)
+		if len(runes) > maxLen {
+			return string(runes[:maxLen])
+		}
+		return text
+	}
+	prefixRunes := len([]rune(lower[:pos]))
+	needleRunes := utf8.RuneCountInString(needleLower)
+	runes := []rune(text)
+	start := prefixRunes - radius
+	if start < 0 {
+		start = 0
+	}
+	end := prefixRunes + needleRunes + radius*2
+	if end > len(runes) {
+		end = len(runes)
+	}
+	return string(runes[start:end])
+}
+
+func escapeSQLLike(term string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(strings.ToLower(term)) + "%"
+}
+
+func bookPathFormat(p string) string {
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
+	if ext == "" {
+		return ""
+	}
+	return ext
+}
+
+func jsonIntPtr(m map[string]any, key string) *int {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return nil
+	}
+	switch n := v.(type) {
+	case float64:
+		i := int(n)
+		return &i
+	case int:
+		i := n
+		return &i
+	default:
+		return nil
+	}
+}
+
+func jsonString(m map[string]any, key string) string {
+	v, _ := m[key].(string)
+	return v
+}
+
+func jsonFloat(m map[string]any, key string) float64 {
+	v, _ := m[key].(float64)
+	return v
+}
+
+func chapterTitleAt(chapters []bookChapter, spine *int) any {
+	if spine == nil || *spine < 0 || *spine >= len(chapters) {
+		return nil
+	}
+	if chapters[*spine].Title == "" {
+		return nil
+	}
+	return chapters[*spine].Title
+}
+
+func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user) error {
+	q := r.URL.Query()
+	rawQ := q.Get("q")
+	if len([]rune(rawQ)) < 1 || len([]rune(rawQ)) > 200 {
+		return failure(http.StatusUnprocessableEntity, "invalid_query")
+	}
+	mode := q.Get("mode")
+	if mode == "" {
+		mode = "hybrid"
+	}
+	if mode != "hybrid" && mode != "keyword" {
+		return failure(http.StatusUnprocessableEntity, "invalid_mode")
+	}
+	limit := 50
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			return failure(http.StatusUnprocessableEntity, "invalid_limit")
+		}
+		limit = n
+	}
+	offset := 0
+	if raw := q.Get("offset"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return failure(http.StatusUnprocessableEntity, "invalid_offset")
+		}
+		offset = n
+	}
+	libraryID := strings.TrimSpace(q.Get("library_id"))
+	term := strings.TrimSpace(rawQ)
+	if term == "" {
+		writeJSON(w, http.StatusOK, object{
+			"items":              []object{},
+			"total":              0,
+			"has_more":           false,
+			"semantic_available": false,
+		})
+		return nil
+	}
+	needle := strings.ToLower(term)
+	like := escapeSQLLike(term)
+	ctx := r.Context()
+
+	if libraryID != "" {
+		var ok bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM book_libraries l WHERE l.id=$3 AND `+visibleBookLibrary+`)`,
+			u.ID, u.Profile, libraryID).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return failure(http.StatusNotFound, "book_library_not_found")
+		}
+	}
+
+	type scoredItem struct {
+		kindOrder int
+		updatedAt float64
+		doc       object
+	}
+	collected := []scoredItem{}
+
+	// 1 & 2. Text annotations and bookmarks from book_personal_items.
+	rows, err := s.db.Query(ctx, `SELECT p.id, p.book_id, p.kind, p.state,
+			b.title, b.library_id, b.path, b.chapters
+		FROM book_personal_items p
+		JOIN books b ON b.id=p.book_id
+		JOIN book_libraries l ON l.id=b.library_id
+		WHERE p.user_id=$1 AND `+visibleBookLibrary+` AND ($3='' OR l.id=$3)
+		  AND p.kind IN ('annotations', 'bookmarks')
+		  AND (
+			LOWER(COALESCE(p.state->>'note','')) LIKE $4 ESCAPE '\'
+			OR LOWER(COALESCE(p.state->>'selected_text','')) LIKE $4 ESCAPE '\'
+			OR LOWER(COALESCE(p.state->>'excerpt','')) LIKE $4 ESCAPE '\'
+		  )`,
+		u.ID, u.Profile, libraryID, like)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var itemID, bookID, kind, bookTitle, libID, bookPath string
+		var state map[string]any
+		var chapters []bookChapter
+		if err := rows.Scan(&itemID, &bookID, &kind, &state, &bookTitle, &libID, &bookPath, &chapters); err != nil {
+			return err
+		}
+		if state == nil {
+			continue
+		}
+		format := bookPathFormat(bookPath)
+		var formatVal any
+		if format != "" {
+			formatVal = format
+		}
+		noteText := jsonString(state, "note")
+		updatedAt := jsonFloat(state, "updated_at")
+		spine := jsonIntPtr(state, "spine_index")
+		chTitle := chapterTitleAt(chapters, spine)
+
+		if kind == "annotations" {
+			selected := jsonString(state, "selected_text")
+			inNote := strings.Contains(strings.ToLower(noteText), needle)
+			if !inNote && !strings.Contains(strings.ToLower(selected), needle) {
+				continue
+			}
+			source := selected
+			resultKind := "highlight"
+			order := 2
+			if inNote {
+				source = noteText
+				resultKind = "annotation_note"
+				order = 0
+			}
+			var colorVal any
+			if c := jsonString(state, "color"); c != "" {
+				colorVal = c
+			}
+			collected = append(collected, scoredItem{
+				kindOrder: order,
+				updatedAt: updatedAt,
+				doc: object{
+					"id":            "ann:" + itemID,
+					"kind":          resultKind,
+					"match_kind":    "exact",
+					"book_id":       bookID,
+					"book_title":    bookTitle,
+					"library_id":    libID,
+					"book_format":   formatVal,
+					"spine_index":   spine,
+					"block_index":   jsonIntPtr(state, "start_block_index"),
+					"char_offset":   jsonIntPtr(state, "start_char_offset"),
+					"chapter_title": chTitle,
+					"page":          nil,
+					"sha256":        nil,
+					"ink_version":   nil,
+					"edited":        false,
+					"bboxes":        nil,
+					"color":         colorVal,
+					"excerpt":       noteExcerpt(source, needle, 40),
+					"updated_at":    updatedAt,
+				},
+			})
+		} else {
+			excerptText := jsonString(state, "excerpt")
+			inNote := strings.Contains(strings.ToLower(noteText), needle)
+			if !inNote && !strings.Contains(strings.ToLower(excerptText), needle) {
+				continue
+			}
+			source := excerptText
+			if inNote {
+				source = noteText
+			}
+			var pageVal any
+			if format == "pdf" && spine != nil {
+				pageVal = *spine
+			}
+			collected = append(collected, scoredItem{
+				kindOrder: 1,
+				updatedAt: updatedAt,
+				doc: object{
+					"id":            "mark:" + itemID,
+					"kind":          "bookmark",
+					"match_kind":    "exact",
+					"book_id":       bookID,
+					"book_title":    bookTitle,
+					"library_id":    libID,
+					"book_format":   formatVal,
+					"spine_index":   spine,
+					"block_index":   jsonIntPtr(state, "block_index"),
+					"char_offset":   jsonIntPtr(state, "char_offset"),
+					"chapter_title": chTitle,
+					"page":          pageVal,
+					"sha256":        nil,
+					"ink_version":   nil,
+					"edited":        false,
+					"bboxes":        nil,
+					"color":         nil,
+					"excerpt":       noteExcerpt(source, needle, 40),
+					"updated_at":    updatedAt,
+				},
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	// 3. Synced PDF handwriting notes bound to current edition sha256 and non-empty ink.
+	inkRows, err := s.db.Query(ctx, `SELECT n.book_id, n.sha256, n.page, n.language, n.ink_version,
+			n.recognized_text, n.manual_text, n.bboxes_json, n.updated_at,
+			b.title, b.library_id
+		FROM book_pdf_ink_notes n
+		JOIN books b ON b.id=n.book_id
+		JOIN book_libraries l ON l.id=b.library_id
+		JOIN book_pdf_ink i ON i.book_id=n.book_id AND i.user_id=n.user_id
+			AND i.sha256=n.sha256 AND i.page=n.page AND i.strokes_json != '[]'::jsonb
+		WHERE n.user_id=$1 AND `+visibleBookLibrary+` AND ($3='' OR l.id=$3)
+		  AND lower(right(b.path, 4))='.pdf' AND lower(b.sha256)=lower(n.sha256)
+		  AND LOWER(COALESCE(n.manual_text, n.recognized_text)) LIKE $4 ESCAPE '\'
+		ORDER BY n.updated_at DESC`,
+		u.ID, u.Profile, libraryID, like)
+	if err != nil {
+		return err
+	}
+	defer inkRows.Close()
+	for inkRows.Next() {
+		var bookID, sha, lang, recognized, bookTitle, libID string
+		var page, inkVersion int
+		var manual *string
+		var bboxesRaw []byte
+		var updatedAt float64
+		if err := inkRows.Scan(&bookID, &sha, &page, &lang, &inkVersion,
+			&recognized, &manual, &bboxesRaw, &updatedAt, &bookTitle, &libID); err != nil {
+			return err
+		}
+		effective := recognized
+		edited := false
+		if manual != nil {
+			effective = *manual
+			edited = true
+		}
+		var bboxesVal any
+		if len(bboxesRaw) > 0 && string(bboxesRaw) != "null" {
+			bboxesVal = json.RawMessage(bboxesRaw)
+		}
+		collected = append(collected, scoredItem{
+			kindOrder: 0,
+			updatedAt: updatedAt,
+			doc: object{
+				"id":            "ink:" + bookID + ":" + sha + ":" + strconv.Itoa(page),
+				"kind":          "pdf_ink",
+				"match_kind":    "exact",
+				"book_id":       bookID,
+				"book_title":    bookTitle,
+				"library_id":    libID,
+				"book_format":   "pdf",
+				"spine_index":   page,
+				"block_index":   0,
+				"char_offset":   0,
+				"chapter_title": nil,
+				"page":          page,
+				"sha256":        sha,
+				"ink_version":   inkVersion,
+				"edited":        edited,
+				"bboxes":        bboxesVal,
+				"color":         nil,
+				"excerpt":       noteExcerpt(effective, needle, 40),
+				"updated_at":    updatedAt,
+			},
+		})
+	}
+	if err := inkRows.Err(); err != nil {
+		return err
+	}
+
+	sort.SliceStable(collected, func(i, j int) bool {
+		if collected[i].kindOrder != collected[j].kindOrder {
+			return collected[i].kindOrder < collected[j].kindOrder
+		}
+		return collected[i].updatedAt > collected[j].updatedAt
+	})
+
+	total := len(collected)
+	start := offset
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total {
+		end = total
+	}
+	items := make([]object, 0, end-start)
+	for _, it := range collected[start:end] {
+		items = append(items, it.doc)
+	}
+	writeJSON(w, http.StatusOK, object{
+		"items":              items,
+		"total":              total,
+		"has_more":           start+len(items) < total,
+		"semantic_available": false,
+	})
+	return nil
+}
