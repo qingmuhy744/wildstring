@@ -1,0 +1,230 @@
+{
+  "browse_keys": [
+    "0–9",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "#"
+  ],
+  "vectors": [
+    {
+      "input": "北京 00",
+      "name_order": [
+        "B",
+        "02:beijing 00:北京 00"
+      ]
+    },
+    {
+      "input": "北京 000000 123456 林声",
+      "name_order": [
+        "B",
+        "02:beijing 000000 123456 linsheng:北京 000000 123456 林声"
+      ]
+    },
+    {
+      "input": "Amber 000001 654321",
+      "name_order": [
+        "A",
+        "01:amber 000001 654321:amber 000001 654321"
+      ]
+    },
+    {
+      "input": "乐人 00",
+      "name_order": [
+        "L",
+        "12:leren 00:乐人 00"
+      ]
+    },
+    {
+      "input": "Artist 01",
+      "name_order": [
+        "A",
+        "01:artist 01:artist 01"
+      ]
+    },
+    {
+      "input": "周杰伦",
+      "name_order": [
+        "Z",
+        "26:zhoujielun:周杰伦"
+      ]
+    },
+    {
+      "input": "陈奕迅",
+      "name_order": [
+        "C",
+        "03:chenyixun:陈奕迅"
+      ]
+    },
+    {
+      "input": "邓紫棋",
+      "name_order": [
+        "D",
+        "04:dengziqi:邓紫棋"
+      ]
+    },
+    {
+      "input": "五月天",
+      "name_order": [
+        "W",
+        "23:wuyuetian:五月天"
+      ]
+    },
+    {
+      "input": "林俊杰",
+      "name_order": [
+        "L",
+        "12:linjunjie:林俊杰"
+      ]
+    },
+    {
+      "input": "王菲",
+      "name_order": [
+        "W",
+        "23:wangfei:王菲"
+      ]
+    },
+    {
+      "input": "张学友",
+      "name_order": [
+        "Z",
+        "26:zhangxueyou:张学友"
+      ]
+    },
+    {
+      "input": "刘德华",
+      "name_order": [
+        "L",
+        "12:liudehua:刘德华"
+      ]
+    },
+    {
+      "input": "01 Intro",
+      "name_order": [
+        "0–9",
+        "00:01 intro:01 intro"
+      ]
+    },
+    {
+      "input": "99 Luftballons",
+      "name_order": [
+        "0–9",
+        "00:99 luftballons:99 luftballons"
+      ]
+    },
+    {
+      "input": "!!! Special",
+      "name_order": [
+        "#",
+        "27:!!! special:!!! special"
+      ]
+    },
+    {
+      "input": "",
+      "name_order": [
+        "#",
+        "27::"
+      ]
+    },
+    {
+      "input": "   ",
+      "name_order": [
+        "#",
+        "27::"
+      ]
+    },
+    {
+      "input": "αβγ",
+      "name_order": [
+        "#",
+        "27:αβγ:αβγ"
+      ]
+    },
+    {
+      "input": "日本語",
+      "name_order": [
+        "R",
+        "18:ribenyu:日本語"
+      ]
+    },
+    {
+      "input": "한국어",
+      "name_order": [
+        "#",
+        "27:한국어:한국어"
+      ]
+    },
+    {
+      "input": "café",
+      "name_order": [
+        "C",
+        "03:cafe:café"
+      ]
+    },
+    {
+      "input": "The Beatles",
+      "name_order": [
+        "T",
+        "20:the beatles:the beatles"
+      ]
+    },
+    {
+      "input": "重金属",
+      "name_order": [
+        "Z",
+        "26:zhongjinshu:重金属"
+      ]
+    },
+    {
+      "input": "重庆",
+      "name_order": [
+        "C",
+        "03:chongqing:重庆"
+      ]
+    },
+    {
+      "input": "长春",
+      "name_order": [
+        "C",
+        "03:changchun:长春"
+      ]
+    },
+    {
+      "input": "银行",
+      "name_order": [
+        "Y",
+        "25:yinhang:银行"
+      ]
+    },
+    {
+      "input": "快乐",
+      "name_order": [
+        "K",
+        "11:kuaile:快乐"
+      ]
+    }
+  ]
+}

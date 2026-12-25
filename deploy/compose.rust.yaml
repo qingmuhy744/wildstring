@@ -1,0 +1,29 @@
+name: wildstring-rust
+
+services:
+  api:
+    image: ${WILDSTRING_RUST_IMAGE:-wildstring:rust-complete}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.rust
+    ports:
+      - "127.0.0.1:${WILDSTRING_RUST_PORT:-18792}:8000"
+    environment:
+      WILDSTRING_DATA_DIR: /data
+      WILDSTRING_MUSIC_DIR: /music
+      WILDSTRING_PODCASTS_DIR: /data/podcasts
+      WILDSTRING_ADMIN_PASSWORD: ${WILDSTRING_ADMIN_PASSWORD:?set WILDSTRING_ADMIN_PASSWORD}
+      WILDSTRING_SERVER_TIMING: ${WILDSTRING_SERVER_TIMING:-0}
+    volumes:
+      - data:/data
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

@@ -1,0 +1,24 @@
+[package]
+name = "ws-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ws-core.workspace = true
+tokio.workspace = true
+lofty.workspace = true
+image.workspace = true
+fast_image_resize.workspace = true
+sha2.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+moka.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tempfile.workspace = true
+mime_guess.workspace = true
+uuid.workspace = true
+chrono.workspace = true

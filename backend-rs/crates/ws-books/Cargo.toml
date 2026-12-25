@@ -1,0 +1,40 @@
+[package]
+name = "ws-books"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ws-core.workspace = true
+ws-media.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+bytes.workspace = true
+http.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+roxmltree.workspace = true
+lopdf.workspace = true
+encoding_rs.workspace = true
+unicode-normalization.workspace = true
+base64.workspace = true
+flate2 = "1.1"
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+regex.workspace = true
+walkdir.workspace = true
+reqwest.workspace = true
+url.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tempfile.workspace = true
+mime_guess.workspace = true
+parking_lot.workspace = true
+moka.workspace = true

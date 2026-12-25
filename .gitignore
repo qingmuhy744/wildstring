@@ -44,3 +44,7 @@ local.properties
 
 # Cast bridge Rust build artifacts
 cast-bridge/target/
+
+# Rust backend build artifacts
+backend-rs/target/
+backend-rs/target-*/
