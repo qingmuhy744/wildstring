@@ -42,7 +42,7 @@ data class MusicState(
     val restore: SessionRestore = SessionRestore.Idle,
     val server: String = "", val serverSelection: String = "", val localHttp: Boolean = false, val error: String? = null,
     val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.vm_title_discover),
-    val query: String = "", val offset: Int = 0, val total: Int = 0,
+    val query: String = "", val offset: Int = 0, val total: Int = 0, val catalogAccessDenied: Boolean = false,
     val collection: String? = null, val collectionId: String? = null, val activePlaylist: Playlist? = null,
     val tracks: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
     val addedTracks: List<Track> = emptyList(),
@@ -1084,6 +1084,7 @@ class MusicViewModel @Inject constructor(
                 it.copy(
                     loading = true,
                     error = null,
+                    catalogAccessDenied = false,
                     rangeErrors = emptyMap(),
                     rangeLoading = emptySet(),
                     browseIndex = if (keepVisualState && request.indexed) it.browseIndex else browseIndices[request.key],
@@ -1118,6 +1119,7 @@ class MusicViewModel @Inject constructor(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (generation == loadGeneration) mutable.update { it.copy(offline = e is IOException,
+                    catalogAccessDenied = e is HttpException && e.code() == 403,
                     error = if (e is IOException && e !is javax.net.ssl.SSLException && it.hasContent) null else friendlyError(e)) }
             } finally { if (generation == loadGeneration) mutable.update { it.copy(loading = false) } }
         }

@@ -8,7 +8,7 @@ Go 服务提供现有 Web、Android 和 MCP 客户端使用的接口。PostgreSQ
 | 播客 | 目录检索、RSS 和 OPML、关注与后台刷新、发布者管理、远端播放、下载复用、收藏、队列、跨端进度和资源回收。 |
 | 书架 | EPUB、TXT 和有声书导入，章节读取与播放、书签、批注、字体、阅读问答、逐章历史、进度、系列与配对整理、待确认文本、元数据草案和书库文件迁移。 |
 | 助手与 MCP | 本地检索、模型连接、流式运行及恢复、联网检索、巡检和调度、草案审批与撤销、个人记忆、站内通知与 Telegram、OAuth 和个人令牌。 |
-| 外部数据源 | [WASM v3 数据源插件](../contracts/plugin-abi-v3.md)、MusicBrainz、Cover Art Archive、AcoustID、Last.fm 绑定和 scrobble、Google Drive 音乐与书库同步、分页诊断和固定提供方网络探测。 |
+| 外部数据源 | [WASM v3 数据源插件](../contracts/plugin-abi-v3.md)、MusicBrainz、Cover Art Archive、AcoustID、Last.fm 绑定和 scrobble、[Google Drive 音乐、书籍和播客存储](../contracts/storage-and-podcast-resources.md)、分页诊断和固定提供方网络探测。 |
 
 ## 用 Docker 新装
 
@@ -76,7 +76,7 @@ go build -o /tmp/wildstring-go .
 - 保留账号、密码摘要、MCP 授权和 Worker 库授权。原 Web 与移动端登录会话不导入，需要重新登录。已失效或撤销的凭据不会因此恢复。
 - 保留用户音乐修正、歌词和已选候选、反馈、封面、播放记录、书籍正文和逐章历史、Google Ink 和识别笔记、转写任务及原始和校订逐字稿。导入时不调用外部服务。
 - 保留助手草案、消息、阅读范围、通知和审核记录。只迁移有效连接的每日用量总数。已删除连接的账目、临时授权码、旧任务日志、外部缓存和提供方发送队列保留在原备份。切换前先处理待发送记录。
-- 旧 Python v2 插件保持禁用，需通过管理页更新为兼容的 WASM v3 包并按需启用。参见 [打包说明](https://github.com/qingmuhy744/wildstring-plugin#本地开发)。Go 服务不调用 Python 运行这些插件。
+- 旧 Python v2 插件保持禁用，需通过管理页更新为兼容的 WASM v3 包并按需启用。参见 [打包说明](https://github.com/qingmuhy744/wildstring-plugin#开发)。Go 服务不调用 Python 运行这些插件。
 
 ## 验收入口
 
@@ -85,4 +85,4 @@ make go-check
 make go-test GO_TEST_FLAGS='-count=1 -race'
 ```
 
-运行 PostgreSQL 集成测试时，将 `WILDSTRING_TEST_POSTGRES_DSN`、`WILDSTRING_BOOK_TEST_DSN` 和 `WILDSTRING_DRIVE_TEST_DSN` 指向独立试验数据库。SQLite 端到端测试还需要设置 `WILDSTRING_TEST_PYTHON_SRC` 指向相应 Python 版本的 `backend/src`，可用 `WILDSTRING_TEST_PYTHON` 选择已安装依赖的解释器。集成测试使用合成媒体，部分用例会在独立库内创建专用 schema。外部集成使用协议兼容的模拟提供方，真实账户的授权另行验证。
+运行 PostgreSQL 集成测试时，将 `WILDSTRING_TEST_POSTGRES_DSN`、`WILDSTRING_BOOK_TEST_DSN` 和 `WILDSTRING_DRIVE_TEST_DSN` 指向独立试验数据库。SQLite 迁移回归直接读取合成的 [schema 88 快照](testdata/sqlite88.sql)。集成测试使用合成媒体，部分用例会在独立库内创建专用 schema。外部集成使用协议兼容的模拟提供方，真实账户的授权另行验证。

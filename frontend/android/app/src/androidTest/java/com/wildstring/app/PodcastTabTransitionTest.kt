@@ -162,7 +162,7 @@ class PodcastTabTransitionTest {
                 vm.settings.interfaceAnimations(animations)
                 vm.repository.rememberPlaybackTrack(track)
                 compose.activity.setContent {
-                    MaterialTheme(colorScheme = classicLightColors) {
+                    MaterialTheme(colorScheme = lightColors) {
                         Surface(Modifier.fillMaxSize()) {
                             // The cover switch exists only on narrow windows, including split-screen on Pad.
                             val bounds = if (wide) Modifier else Modifier.widthIn(max = 360.dp)
@@ -203,7 +203,7 @@ class PodcastTabTransitionTest {
         val motion = mutableStateOf(true)
         compose.runOnIdle {
             compose.activity.setContent {
-                MaterialTheme(colorScheme = classicLightColors) {
+                MaterialTheme(colorScheme = lightColors) {
                     PodcastArticleViewport(rememberScrollState(), motion.value) { body, onBounds ->
                         PodcastArticleText(description.value, body, 7200_000, { position.longValue }, onBounds) {
                             fail("Returning to the paragraph must not seek audio")

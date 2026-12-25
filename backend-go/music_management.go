@@ -88,7 +88,7 @@ func (s *server) prepareMusicSources(r *http.Request, input localLibraryInput, e
 			return nil, failure(422, "invalid_source_root")
 		}
 	}
-	rows, err := s.db.Query(r.Context(), "SELECT root FROM music_sources WHERE library_id<>$1 UNION ALL SELECT root FROM book_sources UNION ALL SELECT managed_root FROM book_libraries WHERE managed_root<>'' UNION ALL SELECT managed_root FROM music_library_storage WHERE managed_root<>'' UNION ALL SELECT recovery->>'old_root' FROM music_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>'' UNION ALL SELECT recovery->>'old_root' FROM book_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>''", except)
+	rows, err := s.db.Query(r.Context(), "SELECT root FROM music_sources WHERE library_id<>$1 AND NOT(root=ANY($2::text[])) UNION ALL SELECT root FROM book_sources UNION ALL SELECT managed_root FROM book_libraries WHERE managed_root<>'' UNION ALL SELECT managed_root FROM music_library_storage WHERE managed_root<>'' UNION ALL SELECT recovery->>'old_root' FROM music_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>'' UNION ALL SELECT recovery->>'old_root' FROM book_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>''", except, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func saveMusicSources(ctx context.Context, tx pgx.Tx, id string, roots, paused [
 				enabled = false
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO music_sources(id,library_id,root,watch_enabled) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET watch_enabled=excluded.watch_enabled`, importID(id, root), id, root, enabled)
+		_, err := tx.Exec(ctx, `INSERT INTO music_sources(id,library_id,root,watch_enabled) VALUES($1,$2,$3,$4) ON CONFLICT(library_id,root) DO UPDATE SET watch_enabled=excluded.watch_enabled`, importID(id, root), id, root, enabled)
 		if err != nil {
 			return err
 		}
@@ -134,7 +134,22 @@ func (s *server) musicFolders(w http.ResponseWriter, r *http.Request, u user) er
 	}
 	root := r.URL.Query().Get("path")
 	if root == "" {
-		items := []object{{"name": "/", "path": "/", "kind": "server_root"}}
+		items := []object{}
+		add := func(kind, root string) {
+			if st, err := os.Stat(root); err == nil && st.IsDir() {
+				items = append(items, object{"name": filepath.Base(root), "path": root, "kind": kind})
+			}
+		}
+		if purpose == "" || purpose == "music_source" {
+			add("music_source", environment("WILDSTRING_MUSIC_DIR", "/music"))
+		}
+		if purpose == "" || purpose == "music_managed" {
+			add("music_managed_root", filepath.Join(s.media.Name(), "imported"))
+		}
+		if purpose == "" || purpose == "book_managed" {
+			add("book_managed_root", filepath.Join(s.media.Name(), "books"))
+		}
+		add("server_root", "/")
 		writeJSON(w, 200, object{"path": nil, "parent": nil, "items": items, "truncated": false, "can_create": false})
 		return nil
 	}
@@ -147,7 +162,7 @@ func (s *server) musicFolders(w http.ResponseWriter, r *http.Request, u user) er
 }
 func (s *server) musicFolderListing(r *http.Request, root string) (object, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
-		return nil, failure(404, "folder_not_found")
+		return nil, failure(422, "folder_path_invalid")
 	}
 	actual, err := filepath.EvalSymlinks(root)
 	if err != nil || actual != root {
@@ -217,7 +232,7 @@ func (s *server) createMusicFolder(w http.ResponseWriter, r *http.Request, u use
 	}
 	name := strings.TrimSpace(body.Name)
 	if name == "" || name != body.Name || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\\") || len([]rune(name)) > 255 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return failure(422, "invalid_folder_name")
+		return failure(422, "folder_name_invalid")
 	}
 	listing, err := s.musicFolderListing(r, body.Parent)
 	if err != nil {
@@ -225,7 +240,7 @@ func (s *server) createMusicFolder(w http.ResponseWriter, r *http.Request, u use
 	}
 	if listing["can_create"] != true {
 		if listing["creation_blocked_reason"] == "read_only_source" {
-			return failure(403, "read_only_source")
+			return failure(403, "folder_source_read_only")
 		}
 		return failure(403, "folder_not_writable")
 	}
@@ -236,7 +251,7 @@ func (s *server) createMusicFolder(w http.ResponseWriter, r *http.Request, u use
 	defer root.Close()
 	if err := root.Mkdir(name, 0700); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return failure(409, "folder_exists")
+			return failure(409, "folder_already_exists")
 		}
 		return failure(403, "folder_not_writable")
 	}
@@ -695,6 +710,53 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 			return err
 		}
 		defer release()
+		// Legacy shared storage also holds other libraries, books and podcasts.
+		if storage != s.media {
+			known := make(map[string]bool, len(records))
+			for _, track := range records {
+				known[track.path] = true
+			}
+			err = fs.WalkDir(storage.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if walkErr != nil {
+					addError(name, walkErr)
+					return nil
+				}
+				if name != "." && (strings.HasPrefix(entry.Name(), ".") || name == "trash") {
+					if entry.IsDir() {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if !entry.Type().IsRegular() || known[name] {
+					return nil
+				}
+				format := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+				if mediaTypes[format].media == "" {
+					return nil
+				}
+				counts["visited"]++
+				p := prepareTrackImport(ctx, storage, storage.Name(), storage.Name(), lib, "managed", name, format, importOverrides{inPlace: true}, nil)
+				if p.err != nil {
+					addError(name, p.err)
+					return nil
+				}
+				if err := commitPreparedTrack(ctx, s.db, storage.Name(), p); err != nil {
+					addError(name, err)
+					return nil
+				}
+				counts["added"]++
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if counts["added"] > 0 {
+				s.invalidateCatalogCache()
+			}
+		}
 		var profile string
 		if err := s.db.QueryRow(ctx, "SELECT profile FROM users WHERE id=$1", userID).Scan(&profile); err != nil {
 			return err

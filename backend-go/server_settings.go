@@ -324,7 +324,7 @@ func (s *server) requestSecurity(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		api := strings.HasPrefix(path, "/api/v1/")
+		api := strings.HasPrefix(path, "/api/v1/") || path == "/api/cast/ws"
 		mcp := path == "/mcp" || strings.HasPrefix(path, "/mcp/") || path == "/oauth" ||
 			strings.HasPrefix(path, "/oauth/") || strings.HasPrefix(path, "/.well-known/oauth")
 		if api {

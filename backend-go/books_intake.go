@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func canonicalBookPatterns(input []string) ([]string, error) {
@@ -56,34 +57,68 @@ func bookPatternMatches(name string, patterns []string) bool {
 	}
 	return false
 }
-func (s *server) queueShortBookText(r *http.Request, library string, source bookSource, group string, item bookScanFile, chapters []bookChapter) error {
-	var associated *string
-	var bookID string
-	err := s.db.QueryRow(r.Context(), `SELECT book_id FROM book_audio_groups WHERE library_id=$1 AND source_id=$2 AND source_group=$3`, library, source.ID, group).Scan(&bookID)
-	if err == nil {
-		associated = &bookID
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
+
+var (
+	bookBBImage    = regexp.MustCompile(`(?is)\[img(?:=[^\]]*)?\].*?(?:\[/img\]|$)`)
+	bookBBTag      = regexp.MustCompile(`(?i)\[/?(?:b|i|u|s|color|size|font|align|center|url|quote)(?:=[^\]\n]*)?\]`)
+	bookDisclaimer = regexp.MustCompile(`(?i)^(?:warning:?)$|仅(?:供|用于).{0,20}(?:试听|试读|学习交流|学习和交流)|(?:24|二十四)\s*(?:个\s*)?小时.{0,24}删除|版权(?:归|声明)|如有侵权.{0,20}(?:联系|删除)|原抓作品.{0,12}严禁转载|for (?:preview|evaluation|listening) (?:use |test )?only|only used for listening test|commercial purposes are strictly prohibited|delete .{0,16}within 24 hours|all (?:rights reserved|copyrights belong)`)
+)
+
+func cleanBookPreview(preview string) string {
+	stripped := bookBBTag.ReplaceAllString(bookBBImage.ReplaceAllString(preview, ""), "")
+	var lines []string
+	for _, line := range strings.Split(stripped, "\n") {
+		if !bookDisclaimer.MatchString(strings.TrimSpace(line)) {
+			lines = append(lines, line)
+		}
 	}
-	var text strings.Builder
-	for _, chapter := range chapters {
-		for _, block := range chapter.Blocks {
-			if text.Len() > 0 {
-				text.WriteByte('\n')
-			}
-			text.WriteString(block.Text)
-			if len([]rune(text.String())) >= 800 {
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// A small TXT alongside audio or subdirectories needs a semantic chapter
+// heading to enter the automatic pairing candidates.
+func skippedBookText(root *os.Root, item bookScanFile, hasAudio bool) string {
+	if item.size >= 16<<10 || !strings.EqualFold(filepath.Ext(item.name), ".txt") {
+		return ""
+	}
+	if !hasAudio {
+		entries, _ := fs.ReadDir(root.FS(), filepath.Dir(item.name))
+		for _, entry := range entries {
+			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+				hasAudio = true
 				break
 			}
 		}
-		if len([]rune(text.String())) >= 800 {
-			break
+		if !hasAudio {
+			return ""
 		}
 	}
-	preview := string([]rune(text.String())[:min(800, len([]rune(text.String())))])
-	clean := regexp.MustCompile(`(?i)\[/?[a-z][^\]]{0,100}\]`).ReplaceAllString(preview, "")
+	data, err := readPortableAsset(root, item.name, 16<<10)
+	if err != nil {
+		return ""
+	}
+	text, err := decodeBookTXT(data)
+	if err != nil {
+		return ""
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	for _, line := range strings.Split(text, "\n") {
+		if bookTXTLevel(strings.TrimSpace(line)) > 0 {
+			return ""
+		}
+	}
+	runes := []rune(strings.TrimSpace(text))
+	return string(runes[:min(len(runes), 800)])
+}
+
+type bookIntakeDB interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func queueShortBookText(ctx context.Context, db bookIntakeDB, library string, source bookSource, group string, item bookScanFile, preview string, requeue bool) error {
+	clean := cleanBookPreview(preview)
 	id := importID("book-skipped", source.ID, item.name)
-	_, err = s.db.Exec(r.Context(), `INSERT INTO book_skipped_files(id,library_id,source_id,relative_path,book_id,source_size,source_mtime_ns,reason,preview_text,cleaned_preview) VALUES($1,$2,$3,$4,$5,$6,$7,'short_txt', $8,$9) ON CONFLICT(source_id,relative_path) DO UPDATE SET book_id=excluded.book_id,status=CASE WHEN book_skipped_files.source_size<>excluded.source_size OR book_skipped_files.source_mtime_ns<>excluded.source_mtime_ns THEN 'pending' ELSE book_skipped_files.status END,updated_at=CASE WHEN book_skipped_files.source_size<>excluded.source_size OR book_skipped_files.source_mtime_ns<>excluded.source_mtime_ns THEN extract(epoch from now()) ELSE book_skipped_files.updated_at END,source_size=excluded.source_size,source_mtime_ns=excluded.source_mtime_ns,preview_text=excluded.preview_text,cleaned_preview=excluded.cleaned_preview`, id, library, source.ID, item.name, associated, item.size, item.mtime, preview, clean)
+	_, err := db.Exec(ctx, `INSERT INTO book_skipped_files(id,library_id,source_id,relative_path,book_id,source_size,source_mtime_ns,reason,preview_text,cleaned_preview) VALUES($1,$2,$3,$4,(SELECT book_id FROM book_audio_groups WHERE library_id=$2 AND source_id=$3 AND source_group=$5),$6,$7,'short_txt', $8,$9) ON CONFLICT(source_id,relative_path) DO UPDATE SET book_id=excluded.book_id,status=CASE WHEN $10 OR book_skipped_files.source_size<>excluded.source_size OR book_skipped_files.source_mtime_ns<>excluded.source_mtime_ns THEN 'pending' ELSE book_skipped_files.status END,updated_at=CASE WHEN $10 OR book_skipped_files.source_size<>excluded.source_size OR book_skipped_files.source_mtime_ns<>excluded.source_mtime_ns THEN extract(epoch from now()) ELSE book_skipped_files.updated_at END,source_size=excluded.source_size,source_mtime_ns=excluded.source_mtime_ns,preview_text=excluded.preview_text,cleaned_preview=excluded.cleaned_preview`, id, library, source.ID, item.name, group, item.size, item.mtime, preview, clean, requeue)
 	return err
 }
 func (s *server) bookSkippedFiles(w http.ResponseWriter, r *http.Request, u user) error {
@@ -146,6 +181,46 @@ func (s *server) bookSkippedFiles(w http.ResponseWriter, r *http.Request, u user
 	}
 	writeJSON(w, 200, object{"items": items, "total": total, "pending_count": pending})
 	return nil
+}
+
+func requeueBookText(ctx context.Context, tx pgx.Tx, library, book string) (bool, error) {
+	var source bookSource
+	var relative string
+	var patterns []string
+	err := tx.QueryRow(ctx, `SELECT s.id,s.root,e.source_path,l.ignore_patterns FROM book_ebook_sources e JOIN book_sources s ON s.id=e.source_id JOIN book_libraries l ON l.id=s.library_id WHERE e.book_id=$1 AND l.id=$2`, book, library).Scan(&source.ID, &source.Root, &relative, &patterns)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !strings.EqualFold(filepath.Ext(relative), ".txt") || bookPatternMatches(relative, patterns) {
+		return false, nil
+	}
+	name := strings.ToLower(filepath.Base(relative))
+	if name == "desc.txt" || name == "reader.txt" {
+		return false, nil
+	}
+	root, err := os.OpenRoot(source.Root)
+	if err != nil {
+		return false, nil
+	}
+	defer root.Close()
+	info, err := root.Lstat(relative)
+	if err != nil || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	item := bookScanFile{relative, info.Size(), info.ModTime().UnixNano()}
+	group := bookAudioSourceGroup(filepath.Dir(relative))
+	var hasAudio bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM book_audio_groups WHERE source_id=$1 AND source_group=$2)`, source.ID, group).Scan(&hasAudio); err != nil {
+		return false, err
+	}
+	preview := skippedBookText(root, item, hasAudio)
+	if preview == "" {
+		return false, nil
+	}
+	return true, queueShortBookText(ctx, tx, library, source, group, item, preview, true)
 }
 
 type bookSkippedResolution struct {
@@ -252,10 +327,7 @@ func (s *server) resolveBookSkippedItem(r *http.Request, u user, library, id str
 			return nil, failure(409, "book_skipped_file_source_changed")
 		}
 		group := filepath.Dir(relative)
-		if group == "." {
-			group = "./" + strings.TrimSuffix(filepath.Base(relative), filepath.Ext(relative))
-		}
-		_, _, err = s.scanBookEbook(r, library, source, root, group, bookScanFile{relative, size, mtime}, false, false, true, target)
+		_, _, err = s.scanBookEbook(r, library, source, root, group, bookScanFile{relative, size, mtime}, false, true, target)
 		if err != nil {
 			return nil, err
 		}

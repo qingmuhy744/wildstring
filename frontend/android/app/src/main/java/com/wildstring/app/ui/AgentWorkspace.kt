@@ -181,7 +181,7 @@ internal fun SimpleNotificationsSheet(
                     draftStatus?.let { status ->
                         val pending = status == "pending" || status == "approved"
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = if (pending) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
@@ -1195,52 +1195,31 @@ internal fun catalogGapArtist(content: String): String? {
                             if (showSummary) { Text(summary.text("summary"), style = MaterialTheme.typography.bodySmall); TextButton({ scope.launch { action.run { val id = conversation!!.text("id"); vm.agent.request("conversations/$id/summary", "DELETE"); selectConversation(vm.agent.request("conversations/$id")) } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_clear_summary)) } }
                         } }
                         if (conversation == null && topic == null) item {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                            ) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(28.dp)) {
-                                            Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-                                        }
-                                        Text(stringResource(R.string.agent_ws_assistant_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Text(stringResource(R.string.agent_ws_assistant_intro), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(stringResource(R.string.agent_ws_assistant_prompt_examples_heading), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(
-                                            stringResource(R.string.agent_ws_prompt_example_1),
-                                            stringResource(R.string.agent_ws_prompt_example_2),
-                                            stringResource(R.string.agent_ws_prompt_example_3),
-                                        ).forEach { prompt ->
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
-                                                    .clickable(enabled = !running && !action.busy && input.isBlank()) { input = prompt },
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.agent_ws_quote_prompt, prompt),
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    Icon(
-                                                        Icons.Default.ArrowOutward,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(14.dp),
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                    )
-                                                }
-                                            }
+                            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    stringResource(R.string.agent_ws_assistant_title),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                )
+                                listOf(
+                                    stringResource(R.string.agent_ws_prompt_example_1),
+                                    stringResource(R.string.agent_ws_prompt_example_2),
+                                    stringResource(R.string.agent_ws_prompt_example_3),
+                                ).forEach { prompt ->
+                                    Surface(
+                                        onClick = { input = prompt },
+                                        enabled = !running && !action.busy && input.isBlank(),
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surface,
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Text(prompt, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                            Icon(Icons.Default.ArrowOutward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -1329,7 +1308,7 @@ internal fun catalogGapArtist(content: String): String? {
                                 }
                             } else {
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.widthIn(max = 300.dp)) {
+                                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.widthIn(max = 300.dp)) {
                                         SelectionContainer {
                                             Text(message.text("content"), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
                                         }
@@ -1369,7 +1348,7 @@ internal fun catalogGapArtist(content: String): String? {
                             { input = it },
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("agent-chat-input"),
                             placeholder = { Text(stringResource(R.string.agent_ws_chat_placeholder)) },
-                            shape = RoundedCornerShape(24.dp),
+                            shape = MaterialTheme.shapes.large,
                             maxLines = 4,
                             enabled = !action.busy && !running,
                             textStyle = MaterialTheme.typography.bodyMedium,
@@ -1386,11 +1365,11 @@ internal fun catalogGapArtist(content: String): String? {
                                 }
                             },
                             colors = TextFieldDefaults.colors(
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 unfocusedIndicatorColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
+                                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
                                 disabledIndicatorColor = Color.Transparent,
                             ),
                         )

@@ -24,21 +24,24 @@ func newHistoryEntryID(kind, targetID string) string {
 	return importID(kind+"-history", targetID, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
-func recordTrackHistory(ctx context.Context, db interface {
-	Exec(context.Context, string, ...any) (interface{ RowsAffected() int64 }, error)
-}, trackID, libraryID, actorID, action string, beforeState, afterState any, note string) error {
-	return nil
+func historyNote(source, ref string, version int, changed []string) string {
+	var sourceRef *string
+	if ref != "" {
+		sourceRef = &ref
+	}
+	note, _ := json.Marshal(object{"source": source, "source_ref": sourceRef, "before_version": version, "after_version": version + 1, "changed_fields": changed})
+	return string(note)
 }
 
 func insertTrackHistory(ctx context.Context, db queryable, trackID, libraryID, actorID, action string, beforeState, afterState any, note string) (string, error) {
 	id := newHistoryEntryID("track", trackID)
 	beforeJSON, err := json.Marshal(beforeState)
 	if err != nil {
-		beforeJSON = []byte("{}")
+		return "", err
 	}
 	afterJSON, err := json.Marshal(afterState)
 	if err != nil {
-		afterJSON = []byte("{}")
+		return "", err
 	}
 	err = db.QueryRow(ctx, `INSERT INTO track_edit_history(id,track_id,library_id,actor_id,action,before_state,after_state,note)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
@@ -50,11 +53,11 @@ func insertAlbumHistory(ctx context.Context, db queryable, albumID, libraryID, a
 	id := newHistoryEntryID("album", albumID)
 	beforeJSON, err := json.Marshal(beforeState)
 	if err != nil {
-		beforeJSON = []byte("{}")
+		return "", err
 	}
 	afterJSON, err := json.Marshal(afterState)
 	if err != nil {
-		afterJSON = []byte("{}")
+		return "", err
 	}
 	err = db.QueryRow(ctx, `INSERT INTO album_edit_history(id,album_id,library_id,actor_id,action,before_state,after_state,cover_data,cover_media_type,note)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,

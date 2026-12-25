@@ -1,6 +1,6 @@
 # 音乐标签与撒野字段映射
 
-目标是让 Mp3tag、MusicBrainz Picard 整理的文件能被撒野正确读取，未来写回托管副本后仍能被这些工具识别。本文定义字段互操作边界，不发布新 API，也不改变导入源只读、数据库修正先行、显式写回副本的边界；当前字段读取以 [TagReader](../../backend/src/wildstring/library/tag_fields.py) 为准。
+目标是让 Mp3tag、MusicBrainz Picard 整理的文件能被撒野正确读取，未来写回托管副本后仍能被这些工具识别。本文定义字段互操作边界，不发布新 API，也不改变导入源只读、数据库修正先行、显式写回副本的边界；当前字段读取以 [TagReader](../../backend-go/music_tags.go) 为准。
 
 ## 1. 统一语义，按格式读写
 
@@ -104,4 +104,4 @@ ARRANGER=戊
 4. 用 Mp3tag、Picard 生成的合成文件验证“读取 → 改一个字段 → 写回副本 → 外部编辑器重读”；比较多值、未知字段、歌词、图片和音频内容是否保留。
 5. 本地字段模型和映射验证先完成，再把 MusicBrainz、Last.fm 建议转换到同一模型。联网结果确认后才能生效，不另外维护一套不兼容的标签名称。
 
-当前[标签读取](../../backend/src/wildstring/library/metadata.py)调用 [TagReader](../../backend/src/wildstring/library/tag_fields.py)，包含独立 `ARTISTS` / `ALBUMARTISTS`、词曲编、曲碟总数、日期与外部 ID 的读取；具体格式映射以 `TagReader` 为准。上述音频标签写回与外部编辑器往返验证仍是后续目标。
+当前[标签读取](../../backend-go/import.go)调用 [TagReader](../../backend-go/music_tags.go)，包含独立 `ARTISTS` / `ALBUMARTISTS`、词曲编、曲碟总数、日期与外部 ID 的读取；具体格式映射以 `TagReader` 为准。上述音频标签写回与外部编辑器往返验证仍是后续目标。

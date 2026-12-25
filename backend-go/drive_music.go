@@ -108,13 +108,13 @@ func (d *driveService) driveJSON(r *http.Request, a driveAccount, method, addres
 }
 func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request, u user) error {
 	var b struct {
-		Collection    string  `json:"collection"`
-		Name          string  `json:"name"`
-		AccountID     string  `json:"account_id"`
-		FolderID      *string `json:"folder_id"`
-		CacheMaxMB    *int    `json:"cache_max_mb"`
-		DefaultAccess bool    `json:"default_access"`
-		AutoPair      bool    `json:"auto_pair"`
+		Collection    string `json:"collection"`
+		Name          string `json:"name"`
+		AccountID     string `json:"account_id"`
+		FolderID      string `json:"folder_id"`
+		CacheMaxMB    *int   `json:"cache_max_mb"`
+		DefaultAccess bool   `json:"default_access"`
+		AutoPair      bool   `json:"auto_pair"`
 	}
 	b.AutoPair = true
 	if err := readJSON(w, r, &b); err != nil {
@@ -134,24 +134,9 @@ func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request
 	if a.Status != "connected" {
 		return failure(503, "remote_storage_auth_required")
 	}
-	var folder driveFile
-	if b.FolderID == nil || *b.FolderID == "" {
-		if a.ScopeMode != "drive_file" {
-			return failure(422, "remote_storage_folder_required")
-		}
-		if err = d.driveJSON(r, a, "POST", driveFilesURL+"?fields=id%2Cname%2CmimeType", object{"name": b.Name, "mimeType": driveFolderMIME}, &folder); err != nil {
-			return err
-		}
-	} else {
-		if !driveIDPattern.MatchString(*b.FolderID) {
-			return failure(422, "remote_storage_folder_invalid")
-		}
-		if err = d.driveJSON(r, a, "GET", driveFilesURL+"/"+*b.FolderID+"?fields=id%2Cname%2CmimeType%2Ctrashed", nil, &folder); err != nil {
-			return err
-		}
-	}
-	if !driveIDPattern.MatchString(folder.ID) || folder.MIME != driveFolderMIME || folder.Trashed {
-		return failure(422, "remote_storage_folder_invalid")
+	folder, err := d.driveStorageFolder(r, a, b.FolderID, b.Name)
+	if err != nil {
+		return err
 	}
 	idBytes := make([]byte, 16)
 	if _, err = rand.Read(idBytes); err != nil {
@@ -432,14 +417,18 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 		}
 		metadata["relative_path"] = relative
 		metadata["_lyric_version"] = lyricVersion
-		if lyric.ID != "" {
+		isText := strings.EqualFold(filepath.Ext(lyric.Name), ".txt")
+		if lyric.ID != "" && (!isText || metadata["_embedded_lyrics"] == nil) {
 			data, err := d.downloadDriveBook(r, a, lyric.ID, 512<<10)
 			if err != nil {
 				failed++
 				continue
 			}
 			if parsed, err := parseMusicLyricsMode(string(data), false); err == nil && parsed.Kind != "none" {
-				label := "sidecar"
+				label := "sidecar_lrc"
+				if isText {
+					label = "sidecar_text"
+				}
 				parsed.Source = &label
 				metadata["_embedded_lyrics"] = parsed
 			}
@@ -704,6 +693,8 @@ func (d *driveService) openDriveTranscodeSource(r *http.Request, a driveAccount,
 		return nil, nil, failure(503, "remote_storage_auth_required")
 	}
 	ctx := r.Context()
+	unlock := lockDriveFill(collection, library, id)
+	defer unlock()
 	var path string
 	err := d.s.db.QueryRow(ctx, `SELECT path FROM drive_media_cache WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3
 	 AND remote_version=$4 AND size_bytes=$5`, collection, library, id, version, size).Scan(&path)
@@ -752,6 +743,7 @@ func (d *driveService) openDriveTranscodeSource(r *http.Request, a driveAccount,
 		release()
 		return nil, nil, err
 	}
+	d.commitCacheFile(r, collection, library, id, version, filepath.Join("drive-tmp", filepath.Base(file.Name())), size)
 	return file, release, nil
 }
 
@@ -777,4 +769,28 @@ func (s *server) openMusicAnalysisFile(ctx context.Context, id string, track tra
 		return nil, nil, err
 	}
 	return d.openDriveTranscodeSource(r, a, "music", library, remote, version, track.Size)
+}
+
+func (d *driveService) driveStorageFolder(r *http.Request, a driveAccount, folderID, name string) (driveFile, error) {
+	var err error
+	var folder driveFile
+	if folderID == "" {
+		if a.ScopeMode != "drive_file" {
+			return folder, failure(422, "remote_storage_folder_required")
+		}
+		if err = d.driveJSON(r, a, "POST", driveFilesURL+"?fields=id%2Cname%2CmimeType", object{"name": name, "mimeType": driveFolderMIME}, &folder); err != nil {
+			return folder, err
+		}
+	} else {
+		if !driveIDPattern.MatchString(folderID) {
+			return folder, failure(422, "remote_storage_folder_invalid")
+		}
+		if err = d.driveJSON(r, a, "GET", driveFilesURL+"/"+folderID+"?fields=id%2Cname%2CmimeType%2Ctrashed", nil, &folder); err != nil {
+			return folder, err
+		}
+	}
+	if !driveIDPattern.MatchString(folder.ID) || folder.MIME != driveFolderMIME || folder.Trashed {
+		return folder, failure(422, "remote_storage_folder_invalid")
+	}
+	return folder, nil
 }

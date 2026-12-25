@@ -17,7 +17,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -377,7 +376,7 @@ internal fun PdfUnifiedSearchPane(
                                     }.onSuccess { value = it }
                                 }
                                 if (thumb != null) {
-                                    Box(Modifier.size(84.dp, 46.dp).background(Color(0xFFFAF9F4), MaterialTheme.shapes.small).padding(4.dp)) {
+                                    Box(Modifier.size(84.dp, 46.dp).background(lightColors.surface, MaterialTheme.shapes.small).padding(4.dp)) {
                                         Image(checkNotNull(thumb).asImageBitmap(), null, Modifier.fillMaxSize())
                                     }
                                 } else Icon(Icons.Default.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

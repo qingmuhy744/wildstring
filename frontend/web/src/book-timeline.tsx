@@ -47,6 +47,7 @@ export function BookTimeline({
       if (target === span) return session.seekToChapterMs(ms - target.start);
       session.choose(target.chapter.chapter_index, session.playing, ms - target.start);
     },
+    1000 / unit,
   );
   const elapsed = Math.min(max, Math.round(position * unit));
   const preview = whole && previewing ? locate(elapsed) : null;

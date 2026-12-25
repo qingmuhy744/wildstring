@@ -163,3 +163,11 @@ CREATE INDEX IF NOT EXISTS tracks_global_available_sort_idx ON tracks (sort_key 
 CREATE INDEX IF NOT EXISTS tracks_album_id_idx ON tracks ((metadata->>'album_id')) WHERE NOT trashed;
 ALTER TABLE tracks ADD COLUMN IF NOT EXISTS source_sha256 text;
 CREATE INDEX IF NOT EXISTS tracks_library_sha256_idx ON tracks (library_id, source_sha256) WHERE source_sha256 IS NOT NULL;
+
+-- A pause points to an authorized progress record. It never duplicates media metadata.
+CREATE TABLE IF NOT EXISTS long_form_pauses (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    kind text NOT NULL, content_id text NOT NULL, device_id text NOT NULL,
+    session_id text NOT NULL, version bigint NOT NULL,
+    paused_at timestamptz NOT NULL DEFAULT now(), source text
+);

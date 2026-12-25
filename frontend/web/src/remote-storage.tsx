@@ -30,6 +30,8 @@ export interface DriveBinding {
 
 const endpoints = {
   accounts: '/remote-storage/accounts',
+  server: '/remote-storage/cache/server',
+  podcasts: '/remote-storage/podcasts',
   authorize: '/remote-storage/authorize',
   test: '/remote-storage/test',
   revoke: '/remote-storage/revoke',
@@ -261,7 +263,230 @@ export function DriveAccounts() {
           {t('drive.addAccount')}
         </button>
       )}
+      {accounts && accounts.length > 0 && !adding && <DriveServerStorage accounts={accounts} />}
     </section>
+  );
+}
+
+type DriveServerCache = { cache_max_mb: number; cache_used_bytes: number };
+type PodcastTarget = {
+  account_id: string | null;
+  root_folder_name: string | null;
+  remote_episodes: number;
+};
+
+function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [cache, setCache] = useState<DriveServerCache>();
+  const [podcasts, setPodcasts] = useState<PodcastTarget>();
+  const [limit, setLimit] = useState('');
+  const [target, setTarget] = useState('');
+  const [folder, setFolder] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [revision, setRevision] = useState(0);
+  const writable = accounts.filter(
+    (a) => a.scope_mode === 'drive_file' && a.status === 'connected',
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    setError('');
+    Promise.all([
+      api<DriveServerCache>(endpoints.server, options),
+      api<PodcastTarget>(endpoints.podcasts, options),
+    ])
+      .then(([c, p]) => {
+        setCache(c);
+        setLimit(String(c.cache_max_mb));
+        setPodcasts(p);
+        setTarget(p.account_id ?? '');
+      })
+      .catch((cause: Error) => {
+        if (!controller.signal.aborted) setError(cause.message);
+      });
+    return () => controller.abort();
+  }, [revision]);
+  async function update(action: 'limit' | 'clear' | 'podcasts') {
+    setBusy(action);
+    setError('');
+    setNotice('');
+    try {
+      if (action === 'podcasts') {
+        const result = await api<PodcastTarget>(endpoints.podcasts, {
+          method: 'PUT',
+          body: JSON.stringify({ account_id: target || null, folder_id: folder.trim() }),
+        });
+        setPodcasts(result);
+        setFolder('');
+        setNotice(t('drive.podcastSaved'));
+      } else if (action === 'clear') {
+        await post(endpoints.clear, { collection: 'server', library_id: '' });
+        setCache(await api<DriveServerCache>(endpoints.server));
+        setNotice(t('drive.clearDone'));
+      } else {
+        const result = await api<DriveServerCache>(endpoints.server, {
+          method: 'PUT',
+          body: JSON.stringify({ cache_max_mb: Number(limit) }),
+        });
+        setCache(result);
+        setLimit(String(result.cache_max_mb));
+        setNotice(t('drive.cacheDone'));
+      }
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+  if (!cache || !podcasts)
+    return error ? (
+      <div className="drive-account-row">
+        <p role="alert" className="error">
+          {error}
+        </p>
+        <button type="button" onClick={() => setRevision((v) => v + 1)}>
+          {t('bookshelf.retry')}
+        </button>
+      </div>
+    ) : (
+      <p role="status" className="muted">
+        {t('drive.loadingStorage')}
+      </p>
+    );
+  const used = cache.cache_used_bytes / 1048576;
+  const unavailable = target !== '' && !writable.some((a) => a.id === target);
+  return (
+    <div className="drive-server-settings" aria-busy={!!busy}>
+      <div className="drive-server-grid">
+        <form
+          aria-labelledby={id + '-cache'}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void update('limit');
+          }}
+        >
+          <h3 id={id + '-cache'}>{t('drive.serverCache')}</h3>
+          <label htmlFor={id + '-budget'}>{t('drive.serverLimit')}</label>
+          <input
+            id={id + '-budget'}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={1048576}
+            required
+            value={limit}
+            disabled={!!busy}
+            onChange={(event) => setLimit(event.target.value)}
+          />
+          <div className="drive-stats">
+            <meter
+              min={0}
+              max={Math.max(1, cache.cache_max_mb)}
+              value={used}
+              aria-label={t('drive.serverCache')}
+            />
+            <span>
+              {t('drive.cacheUsed', {
+                used: used > 0 && used < 0.1 ? '< 0.1' : Number(used.toFixed(1)).toLocaleString(),
+              })}
+            </span>
+          </div>
+          <p className="muted">{t('drive.serverHint')}</p>
+          <div className="music-library-actions">
+            <button
+              type="submit"
+              className="primary"
+              disabled={!!busy || limit === '' || Number(limit) === cache.cache_max_mb}
+            >
+              {t('drive.saveLimit')}
+            </button>
+            <button
+              type="button"
+              disabled={!!busy || used === 0}
+              onClick={() => void update('clear')}
+            >
+              {t('drive.clearServer')}
+            </button>
+          </div>
+        </form>
+        <form
+          aria-labelledby={id + '-podcasts'}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void update('podcasts');
+          }}
+        >
+          <h3 id={id + '-podcasts'}>{t('drive.podcastStorage')}</h3>
+          <label htmlFor={id + '-where'}>{t('drive.podcastDestination')}</label>
+          <select
+            id={id + '-where'}
+            value={target}
+            disabled={!!busy}
+            onChange={(event) => {
+              setTarget(event.target.value);
+              setFolder('');
+            }}
+          >
+            <option value="">{t('drive.local')}</option>
+            {unavailable && (
+              <option disabled value={target}>
+                {t('drive.authRequired')}
+              </option>
+            )}
+            {writable.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+          {target && !unavailable && (
+            <>
+              <label htmlFor={id + '-folder'}>{t('drive.podcastFolder')}</label>
+              <input
+                id={id + '-folder'}
+                disabled={!!busy}
+                value={folder}
+                placeholder={
+                  target === podcasts.account_id
+                    ? (podcasts.root_folder_name ?? '')
+                    : t('drive.folderOptional')
+                }
+                onChange={(event) => setFolder(event.target.value)}
+              />
+            </>
+          )}
+          <p className="muted">
+            {writable.length === 0
+              ? t('drive.podcastNeedsWrite')
+              : t('drive.podcastHint', { count: podcasts.remote_episodes })}
+          </p>
+          <div className="music-library-actions">
+            <button
+              type="submit"
+              className="primary"
+              disabled={
+                !!busy || unavailable || (target === (podcasts.account_id ?? '') && !folder.trim())
+              }
+            >
+              {t('drive.saveDestination')}
+            </button>
+          </div>
+        </form>
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {(notice || busy) && (
+        <p className="muted" role="status">
+          {busy ? t('drive.savingStorage') : notice}
+        </p>
+      )}
+    </div>
   );
 }
 

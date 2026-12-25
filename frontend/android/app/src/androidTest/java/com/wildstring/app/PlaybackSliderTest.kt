@@ -1,6 +1,10 @@
 package com.wildstring.app
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -30,6 +34,38 @@ internal fun SemanticsNodeInteraction.seekPlaybackTo(positionMs: Long) =
 
 class PlaybackSliderTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun focusedArrowsSeekOnceAndCancelledDragRestoresPlayback() {
+        val seeks = mutableListOf<Float>()
+        var position by mutableStateOf(2_000f)
+        var preview by mutableStateOf<Float?>(null)
+        compose.setContent {
+            MaterialTheme {
+                PlaybackSlider(
+                    value = preview ?: position,
+                    valueRange = 0f..10_000f,
+                    enabled = true,
+                    onValueChange = { preview = it },
+                    onValueChangeFinished = {
+                        position = checkNotNull(preview)
+                        seeks += position
+                        preview = null
+                    },
+                )
+            }
+        }
+        val slider = compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label))
+        slider.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        for (key in listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight, Key.DirectionLeft)) {
+            slider.performKeyInput { pressKey(key) }
+        }
+        slider.assertPlaybackProgress(5_000L, 10_000L)
+        slider.performTouchInput { down(center); moveTo(centerRight) }
+        compose.runOnIdle { assertTrue(checkNotNull(preview) > position) }
+        slider.performTouchInput { cancel() }
+        slider.assertPlaybackProgress(5_000L, 10_000L)
+        compose.runOnIdle { assertEquals(listOf(7_000f, 10_000f, 5_000f), seeks) }
+    }
 
     @Test fun disabledSliderAnnouncesItsRangeButCannotSeek() {
         var commits = 0

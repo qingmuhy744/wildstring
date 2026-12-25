@@ -66,7 +66,7 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 		}
 	}
 	bookLibraries := []object{}
-	bookRows, err := s.db.Query(r.Context(), `SELECT b.id, b.name FROM book_libraries b WHERE NOT EXISTS (SELECT 1 FROM drive_book_libraries d WHERE d.library_id=b.id) ORDER BY b.name`)
+	bookRows, err := s.db.Query(r.Context(), `SELECT b.id, b.name FROM book_libraries b ORDER BY b.name`)
 	if err == nil {
 		defer bookRows.Close()
 		for bookRows.Next() {

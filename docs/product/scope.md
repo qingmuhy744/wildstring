@@ -4,7 +4,10 @@
 
 ## 当前状态
 
-- 当前稳定发布基线 [0.10.0](../releases/v0.10.0.md) 推荐新实例使用 [Go 和 PostgreSQL](../../backend-go/README.md)。已有 Python 实例可继续使用 SQLite schema 88 原地升级。切换到 Go 需要单独[导入 SQLite 数据](../../backend-go/README.md#从-python-sqlite-迁移)，使用新的数据库和媒体目录，客户端需重新登录。Android Room 保持 v3。正式发布状态以 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 为准。
+- [Google Drive](../../contracts/storage-and-podcast-resources.md) 支持音乐、电子书、有声书和播客。服务器按库和全服配额管理原件缓存，媒体由服务端统一中转。
+- Web、PWA 和 Android 共用静态封面播放布局，支持日间和夜间模式。按窗口宽度调整单栏和分栏，Android 支持外接键盘。
+
+- 当前稳定发布基线 [0.10.0](../releases/v0.10.0.md) 使用 [Go 和 PostgreSQL](../../backend-go/README.md)。旧 Python 镜像保留在 0.9.2。切换到 Go 需要单独[导入 SQLite 数据](../../backend-go/README.md#从-python-sqlite-迁移)，使用新的数据库和媒体目录，客户端需重新登录。Android Room 保持 v3。正式发布状态以 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 为准。
 - Go 支持[数据源插件 ABI v3](../../contracts/plugin-abi-v3.md) 和[转写节点协议 V1](../../contracts/compute.md)。迁移的 Python v2 插件保持禁用，需另行安装兼容包。Web 恢复上次播放时默认暂停，等待曲目授权期间按下播放，在授权通过后从保存位置继续。
 - Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。助手和阅读、听书问答需要已启用的模型连接。EPUB 和 TXT 支持跨段选取、批注、服务端托管自定义阅读字体与本机排版偏好。PDF 支持原版页阅读、内嵌目录、全文与笔记检索、按书与横竖屏缩放记忆；Android 平板支持 Jetpack Ink / Google Ink 手写与离线识别，手机和 Web 只读回显。阅读「问 AI」区分按书保存的历史会话与一次性提问通道。有声书支持逐字稿与原文对齐及站内校订草案，配套 [Worker v0.1.3](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.3)（协议 V1）。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
@@ -26,7 +29,7 @@
 
 ## 定位
 
-撒野是 **AI native 的自托管音乐与播客播放器**，当前提供 Go（PostgreSQL）与 Python（SQLite）后端，活跃维护 React Web、Android（Kotlin / Compose / Media3）客户端（桌面端以 Web 为主；由于维护精力有限且 Apple Developer Program 注册受阻，原生 macOS 与 iOS 客户端已暂时归档，历史代码快照见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
+撒野是 **AI native 的自托管音乐与播客播放器**，服务端为 Go 与 PostgreSQL，活跃维护 React Web、Android（Kotlin / Compose / Media3）客户端（桌面端以 Web 为主；由于维护精力有限且 Apple Developer Program 注册受阻，原生 macOS 与 iOS 客户端已暂时归档，历史代码快照见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
 
 完整流程：挂载只读导入源 → 复制并整理到托管曲库 → 多端浏览曲库与订阅播客 → 播放与查看双语/逐字歌词 → 用自然语言或 MCP 找到真实曲目并生成整理/歌单草案 → 预览或按授权应用 → 播放。
 
@@ -50,7 +53,7 @@
 | 歌单管理 | 创建、重命名、增删曲目与排序 | AI 与普通界面共用业务校验 |
 | 基础管理 | 本地账号、管理员/普通用户、改密/重置、模型配置和任务状态 | 密钥不下发浏览器；认证完成后再考虑局域网开放 |
 | 后台任务 | 扫描等任务的持久状态、可恢复执行和失败反馈 | 重启后不把未完成任务当成功，可查看进度和原因 |
-| 自托管 | 应用镜像包含后端与 Web。Go 使用独立 PostgreSQL 和媒体卷，Python 使用 SQLite 和数据卷 | 容器重建不丢数据；音乐只读；无模型时仍可浏览和播放 |
+| 自托管 | 应用镜像包含后端与 Web。Go 使用独立的 PostgreSQL 和媒体卷 | 容器重建不丢数据；音乐只读；无模型时仍可浏览和播放 |
 
 “可扫描”与“目标浏览器可播放”分别验收。首版不承诺所有编码均可直放；已实现客户端明确请求的无损到 AAC 转码与偏移跳转；平台兼容状态见交付说明。
 
@@ -76,7 +79,7 @@ Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写�
 ## 里程碑
 
 1. **M0 工程基座**：依赖锁、Make、hooks、测试、Docker、Actions；网页显示真实连接状态。
-2. **M1 曲库与整理**：SQLite 模型、扫描、浏览、搜索、管理员认证，以及元数据修复的预览、应用和显式写回。
+2. **M1 曲库与整理**：PostgreSQL 模型、扫描、浏览、搜索、管理员认证，以及元数据修复的预览、应用和显式写回。
 3. **M2 播放**：原文件串流、网页队列、本地歌词与浏览器兼容验证。
 4. **M3 AI**：模型适配、受控工具、自然语言找歌与歌单预览/保存。
 

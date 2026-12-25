@@ -61,22 +61,6 @@ class AccountPreferencesTest {
         assertEquals("light", reopened.state.value.appearance)
     }
 
-    @Test fun vinylIsDefaultWithoutOverwritingSavedStyles() = isolated { context ->
-        val settings = AppSettings(context)
-        assertEquals("vinyl", settings.state.value.playbackStyle)
-        settings.bindAccount("server", "first")
-        assertEquals("vinyl", settings.state.value.playbackStyle)
-        settings.playbackStyle("cover")
-        settings.bindAccount("server", "second")
-        assertEquals("vinyl", settings.state.value.playbackStyle)
-        settings.playbackStyle("cassette")
-        val reopened = AppSettings(context)
-        reopened.bindAccount("server", "first")
-        assertEquals("cover", reopened.state.value.playbackStyle)
-        reopened.bindAccount("server", "second")
-        assertEquals("cassette", reopened.state.value.playbackStyle)
-    }
-
     @Test fun podcastBoostPersistsPerShowAccountAndServerAndResetsToUnity() = isolated { context ->
         val settings = AppSettings(context)
         settings.bindAccount("server-a", "listener")

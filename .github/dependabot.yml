@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: uv
-    directory: /backend
+    directory: /scripts
     schedule:
       interval: weekly
       day: monday
@@ -10,6 +10,17 @@ updates:
     open-pull-requests-limit: 5
     groups:
       python-minor-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: gomod
+    directory: /backend-go
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:15"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 5
+    groups:
+      go-minor-patch:
         update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /frontend/web

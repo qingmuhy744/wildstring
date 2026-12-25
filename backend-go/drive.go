@@ -64,6 +64,10 @@ func (d *driveService) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/remote-storage/sync", d.s.protected(d.owner(d.syncMusicLibrary)))
 	mux.HandleFunc("POST /api/v1/remote-storage/cache", d.s.protected(d.owner(d.setCacheLimit)))
 	mux.HandleFunc("POST /api/v1/remote-storage/cache/clear", d.s.protected(d.owner(d.clearCache)))
+	mux.HandleFunc("GET /api/v1/remote-storage/cache/server", d.s.protected(d.owner(d.serverCache)))
+	mux.HandleFunc("PUT /api/v1/remote-storage/cache/server", d.s.protected(d.owner(d.serverCache)))
+	mux.HandleFunc("GET /api/v1/remote-storage/podcasts", d.s.protected(d.owner(d.podcastStorage)))
+	mux.HandleFunc("PUT /api/v1/remote-storage/podcasts", d.s.protected(d.owner(d.podcastStorage)))
 	mux.HandleFunc("GET /api/v1/remote-storage/callback", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")

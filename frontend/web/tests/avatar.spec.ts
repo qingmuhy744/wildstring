@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { login, section, leaveSettings } from './helpers';
 
 const photo = execFileSync(
-  'backend/.venv/bin/python',
+  'scripts/.venv/bin/python',
   [
     '-c',
     'import io,sys; from PIL import Image; b=io.BytesIO(); Image.new("RGB",(120,80),"#458c91").save(b,format="PNG"); sys.stdout.buffer.write(b.getvalue())',

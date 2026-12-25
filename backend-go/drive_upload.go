@@ -23,7 +23,9 @@ type driveUploadedBook struct {
 
 func (d *driveService) beginBookUpload(r *http.Request, u user, library, name, contentType string, data []byte) (*driveUploadedBook, error) {
 	var accountID, folderID string
-	err := d.s.db.QueryRow(r.Context(), `SELECT account_id,root_folder_id FROM drive_book_libraries WHERE library_id=$1`, library).Scan(&accountID, &folderID)
+	err := d.s.db.QueryRow(r.Context(), `SELECT l.account_id, coalesce(g.folder_id, l.root_folder_id)
+		FROM drive_book_libraries l LEFT JOIN drive_book_groups g ON g.library_id=l.library_id AND g.book_id=$2
+		WHERE l.library_id=$1`, library, r.PathValue("book")).Scan(&accountID, &folderID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

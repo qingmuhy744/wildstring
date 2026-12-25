@@ -21,11 +21,13 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-internal val LocalWaveformMotion = staticCompositionLocalOf { true }
+internal val LocalWaveformMotion = compositionLocalOf { true }
 
 // A pending action is locked against another tap. Keep the spinner legible on its surface.
 @Composable
 internal fun playbackButtonColors() = IconButtonDefaults.filledIconButtonColors(
+    containerColor = MaterialTheme.colorScheme.primary,
+    contentColor = MaterialTheme.colorScheme.onPrimary,
     disabledContainerColor = MaterialTheme.colorScheme.primary,
     disabledContentColor = MaterialTheme.colorScheme.onPrimary,
 )

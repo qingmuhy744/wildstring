@@ -81,6 +81,7 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 	default:
 		return failure(422, "invalid_request")
 	}
+	requeued := 0
 	succeeded := []string{}
 	skipped := []object{}
 	failed := []object{}
@@ -146,6 +147,17 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 		recorder := httptest.NewRecorder()
 		err := handler(recorder, request, u)
 		if err == nil && recorder.Code < 400 {
+			if body.Action == "remove_carrier" {
+				var result struct {
+					Requeued bool `json:"requeued_skipped"`
+				}
+				if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+					return err
+				}
+				if result.Requeued {
+					requeued++
+				}
+			}
 			succeeded = append(succeeded, id)
 			continue
 		}
@@ -162,6 +174,6 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 			failed = append(failed, object{"book_id": id, "reason": reason})
 		}
 	}
-	writeJSON(w, 200, object{"action": body.Action, "total": len(ids), "succeeded": succeeded, "skipped": skipped, "failed": failed, "requeued_skipped_count": 0})
+	writeJSON(w, 200, object{"action": body.Action, "total": len(ids), "succeeded": succeeded, "skipped": skipped, "failed": failed, "requeued_skipped_count": requeued})
 	return nil
 }

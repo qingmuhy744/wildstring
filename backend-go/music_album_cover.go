@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -53,15 +54,15 @@ func (s *server) uploadMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 	if saveSidecar != "" && saveSidecar != "true" && saveSidecar != "false" {
 		return failure(422, "invalid_request")
 	}
-	return s.changeMusicAlbumCover(w, r, u, encoded, r.FormValue("expected_membership"), saveSidecar != "false")
+	return s.changeMusicAlbumCover(w, r, u, encoded, r.FormValue("expected_membership"), saveSidecar != "false", nil)
 }
 func (s *server) removeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := musicEditor(u); err != nil {
 		return err
 	}
-	return s.changeMusicAlbumCover(w, r, u, nil, r.URL.Query().Get("expected_membership"), false)
+	return s.changeMusicAlbumCover(w, r, u, nil, r.URL.Query().Get("expected_membership"), false, nil)
 }
-func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u user, data []byte, expected string, saveSidecar bool) error {
+func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u user, data []byte, expected string, saveSidecar bool, restore *coverRestore) error {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
@@ -79,6 +80,23 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 	if expected != "" && expected != musicMembership(rows) {
 		return failure(409, "album_membership_changed")
 	}
+	if restore != nil {
+		if albumCoverVersion(rows) != restore.version {
+			return failure(409, "cover_version_conflict")
+		}
+		// Historical snapshots include only tracks whose custom artwork changed.
+		targets := rows[:0]
+		for _, row := range rows {
+			if _, ok := restore.files[row.id]; ok {
+				targets = append(targets, row)
+			}
+		}
+		if len(targets) == 0 || len(targets) != len(restore.files) {
+			return failure(409, "album_membership_changed")
+		}
+		rows = targets
+	}
+	before := coverSnapshot(rows)
 	storage, release, _, err := s.musicStorageRoot(ctx, rows[0].track.LibraryID)
 	if err != nil {
 		return err
@@ -159,13 +177,23 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 			}
 		}
 	}
+	source, ref := "manual", ""
+	after := make([]albumCoverChoice, 0, len(rows))
 	for _, row := range rows {
-		if data != nil {
+		var filename *string
+		if restore != nil {
+			source, ref = "restore", restore.ref
+			filename = restore.files[row.id]
+		} else if data != nil {
+			filename = &coverPath
+		}
+		after = append(after, albumCoverChoice{TrackID: row.id, Filename: filename})
+		if filename != nil {
 			_, err = tx.Exec(ctx, `INSERT INTO music_cover_overrides(track_id,original_path,original_source,original_has_cover) VALUES($1,$2,$3,$4) ON CONFLICT(track_id) DO NOTHING`, row.id, row.track.CoverPath, stringField(row.metadata, "cover_source"), row.track.CoverPath != nil)
 			if err != nil {
 				return err
 			}
-			_, err = tx.Exec(ctx, `UPDATE tracks SET cover_path=$2,metadata=metadata||'{"cover_source":"user","has_cover":true}'::jsonb WHERE id=$1`, row.id, coverPath)
+			_, err = tx.Exec(ctx, `UPDATE tracks SET cover_path=$2,metadata=metadata||'{"cover_source":"user","has_cover":true}'::jsonb WHERE id=$1`, row.id, *filename)
 		} else {
 			var oldPath, oldSource *string
 			var had bool
@@ -195,11 +223,22 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 			return err
 		}
 	}
+	if alignmentDigest(before) != alignmentDigest(after) {
+		note, _ := json.Marshal(object{"source": source, "source_ref": ref, "changed_fields": []string{"cover"}})
+		if _, err = insertAlbumHistory(ctx, tx, album, rows[0].track.LibraryID, u.ID, "cover", object{"tracks": before}, object{"tracks": after}, nil, nil, string(note)); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
 	committed = true
 	s.refreshMusicPortable(ctx, ids...)
-	writeJSON(w, 200, object{"album_id": album, "updated": len(rows)})
+	result := object{"album_id": album, "updated": len(rows)}
+	if restore != nil {
+		result["restored"] = true
+		result["object_kind"] = "cover"
+	}
+	writeJSON(w, 200, result)
 	return nil
 }

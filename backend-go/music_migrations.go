@@ -240,7 +240,7 @@ func (s *server) startMusicMigration(w http.ResponseWriter, r *http.Request, lib
 	if job == "" {
 		job = importID("music-migration", library, time.Now().UTC().Format(time.RFC3339Nano))
 	}
-	state := object{"id": job, "status": "running", "target_root": target.Name(), "target_storage_mode": mode, "copied_files": 0, "total_files": len(files), "copied_bytes": int64(0), "total_bytes": int64(0), "relinked_files": 0, "kept_standalone_files": 0, "reclaimed_bytes": 0, "sidecars_written": 0, "error": nil}
+	state := object{"id": job, "status": "running", "rebind": len(plans) > 0, "target_root": target.Name(), "target_storage_mode": mode, "copied_files": 0, "total_files": len(files), "copied_bytes": int64(0), "total_bytes": int64(0), "relinked_files": 0, "kept_standalone_files": 0, "reclaimed_bytes": 0, "sidecars_written": 0, "error": nil}
 	for _, f := range files {
 		state["total_bytes"] = state["total_bytes"].(int64) + f.size
 	}
@@ -322,6 +322,10 @@ func (s *server) musicMigrationFiles(ctx context.Context, library string, root *
 	trash.Close()
 	if err != nil {
 		return nil, err
+	}
+	if root != s.media {
+		// A dedicated library may have files indexed directly from its managed root.
+		paths = []string{"."}
 	}
 	files := []bookMigrationFile{}
 	for _, base := range paths {

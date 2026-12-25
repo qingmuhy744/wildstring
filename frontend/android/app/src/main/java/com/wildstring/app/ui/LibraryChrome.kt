@@ -19,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
     unread: Int = 0,
     notifications: (() -> Unit)? = null,
     assistant: (() -> Unit)? = null,
+    personal: (() -> Unit)? = null,
     openSearch: (() -> Unit)? = null,
     showSettings: Boolean = true,
 ) {
@@ -38,8 +41,7 @@ import androidx.compose.ui.unit.dp
         val albumDetail = state.collection == "albums" || state.albumFilter != null
         if (!albumDetail || LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad) Text(
             if (albumDetail) stringResource(R.string.album_page_title) else catalogTitle(state),
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
@@ -51,13 +53,20 @@ import androidx.compose.ui.unit.dp
             }
         }
         assistant?.let { open ->
-            TextButton(open, Modifier.heightIn(min = 48.dp).testTag("nav-assistant")) {
-                Text(stringResource(R.string.nav_assistant), maxLines = 1)
+            IconButton(open, Modifier.testTag("nav-assistant")) {
+                Icon(Icons.Default.AutoAwesome, stringResource(R.string.nav_assistant))
             }
         }
         notifications?.let { open -> IconButton(open, Modifier.testTag("open-notifications")) {
             BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) { Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications)) }
         } }
+        personal?.let { open ->
+            val active = state.tab == "mine"
+            IconButton(open, Modifier.testTag("nav-mine").semantics { selected = active }) {
+                Icon(Icons.Default.Person, stringResource(R.string.nav_mine),
+                    tint = if (active) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+            }
+        }
         if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
     }
     val barColors = TopAppBarDefaults.topAppBarColors(
@@ -79,6 +88,8 @@ import androidx.compose.ui.unit.dp
                 tabs.forEach { (id, label) ->
                     Tab(
                         selected = kind == id,
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         onClick = {
                             if (kind != id) feedback(TactileKind.Tap)
                             change(id)
@@ -118,7 +129,7 @@ import androidx.compose.ui.unit.dp
         placeholder = { Text(stringResource(R.string.search_music)) }, singleLine = true, shape = RoundedCornerShape(10.dp),
         leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = {
             if (input.text.isNotEmpty()) IconButton({ input = TextFieldValue(""); search("") }) { Icon(Icons.Default.Close, stringResource(R.string.clear_search)) }
-        }, colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        }, colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
             focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
             focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant),

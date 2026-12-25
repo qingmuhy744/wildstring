@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 func (s *server) enrichDriveBookLibrary(r *http.Request, u user, item object) error {
@@ -40,10 +43,30 @@ func (s *server) enrichDriveBookLibrary(r *http.Request, u user, item object) er
 	return nil
 }
 
-type driveBookFile struct {
-	driveFile
-	Folder     string
-	FolderName string
+// Remove only server cache entries for this carrier. A full scan can re-index
+// the untouched Drive original even when no provider change has been recorded.
+func (s *server) evictDriveBook(r *http.Request, library, book, kind string) error {
+	driveCacheMu.Lock()
+	defer driveCacheMu.Unlock()
+	rows, err := s.db.Query(r.Context(), `WITH reset AS (
+ UPDATE drive_book_libraries SET changes_cursor=NULL WHERE library_id=$1)
+ DELETE FROM drive_media_cache c USING drive_book_items i
+ WHERE c.collection='books' AND c.library_id=$1 AND i.library_id=$1 AND i.book_id=$2 AND ($3='' OR i.kind=$3)
+ AND split_part(c.remote_file_id,':',1)=i.remote_file_id RETURNING c.path`, library, book, kind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if err := s.media.Remove(name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, library string) error {
@@ -75,37 +98,21 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 		writeJSON(w, 200, object{"status": "completed", "counts": object{"visited": 0, "added": 0, "updated": 0, "paired": 0, "errors": 0}})
 		return nil
 	}
-	groups := map[string][]driveBookFile{}
-	names := map[string]string{}
+	groups := map[string][]driveFile{}
 	all := []string{}
 	for _, file := range tree {
 		ext := strings.ToLower(filepath.Ext(file.Name))
-		if ext != ".epub" && ext != ".txt" && !isDriveBookAudio(ext) {
+		if ext != ".epub" && ext != ".txt" && ext != ".pdf" && !bookAudioExtension(ext) {
 			continue
 		}
 		for _, parent := range file.Parents {
 			if parent == rootID || tree[parent].MIME == driveFolderMIME {
-				name := tree[parent].Name
-				groups[parent] = append(groups[parent], driveBookFile{file, parent, name})
-				names[parent] = name
+				groups[parent] = append(groups[parent], file)
 				all = append(all, file.ID)
 				break
 			}
 		}
 	}
-	if err = d.s.media.MkdirAll("drive-book-tmp", 0700); err != nil {
-		return err
-	}
-	temp, err := os.MkdirTemp(filepath.Join(d.s.media.Name(), "drive-book-tmp"), "sync-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temp)
-	stage, err := os.OpenRoot(temp)
-	if err != nil {
-		return err
-	}
-	defer stage.Close()
 	keys := make([]string, 0, len(groups))
 	for key := range groups {
 		keys = append(keys, key)
@@ -114,18 +121,17 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 	added, paired, failed, updated := 0, 0, 0, 0
 	for _, folderID := range keys {
 		files := groups[folderID]
-		sort.Slice(files, func(i, j int) bool { return normalize(files[i].Name) < normalize(files[j].Name) })
-		audio := []driveBookFile{}
-		ebooks := []driveBookFile{}
+		audio := []driveFile{}
+		ebooks := []driveFile{}
 		for _, file := range files {
-			if isDriveBookAudio(strings.ToLower(filepath.Ext(file.Name))) {
+			if bookAudioExtension(strings.ToLower(filepath.Ext(file.Name))) {
 				audio = append(audio, file)
 			} else {
 				ebooks = append(ebooks, file)
 			}
 		}
 		if len(audio) > 0 {
-			wasAdded, changed, err := d.syncDriveBookAudio(r, account, stage, library, folderID, names[folderID], audio)
+			wasAdded, changed, err := d.syncDriveBookAudio(r, account, library, folderID, tree[folderID].Name, audio, nil)
 			if err != nil {
 				failed++
 			} else if wasAdded {
@@ -135,7 +141,7 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 			}
 		}
 		for _, file := range ebooks {
-			wasAdded, wasPaired, wasUpdated, err := d.syncDriveBookEbook(r, account, library, folderID, file, len(ebooks) == 1)
+			wasAdded, wasPaired, wasUpdated, err := d.syncDriveBookEbook(r, account, library, folderID, file, folderID != rootID && len(ebooks) == 1)
 			if err != nil {
 				failed++
 				continue
@@ -167,9 +173,6 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 	writeJSON(w, 200, object{"status": status, "counts": object{"visited": len(all), "added": added, "updated": updated, "paired": paired, "errors": failed}})
 	return nil
 }
-func isDriveBookAudio(ext string) bool {
-	return ext == ".mp3" || ext == ".m4a" || ext == ".m4b" || ext == ".flac" || ext == ".ogg" || ext == ".opus" || ext == ".wav"
-}
 func (d *driveService) downloadDriveBook(r *http.Request, a driveAccount, id string, limit int64) ([]byte, error) {
 	response, err := d.driveMedia(r, a, id, "")
 	if err != nil {
@@ -188,7 +191,14 @@ func (d *driveService) downloadDriveBook(r *http.Request, a driveAccount, id str
 	}
 	return data, nil
 }
-func (d *driveService) syncDriveBookAudio(r *http.Request, a driveAccount, stage *os.Root, library, folderID, folderName string, files []driveBookFile) (bool, bool, error) {
+func (d *driveService) syncDriveBookAudio(r *http.Request, a driveAccount, library, folderID, folderName string, files []driveFile, uploaded map[string]bookAudioCopy) (bool, bool, error) {
+	collator := collate.New(language.English, collate.Numeric)
+	sort.Slice(files, func(i, j int) bool {
+		if cmp := collator.CompareString(files[i].Name, files[j].Name); cmp != 0 {
+			return cmp < 0
+		}
+		return files[i].ID < files[j].ID
+	})
 	ctx := r.Context()
 	id := importID("drive-book-audio", library, folderID)
 	var mapped string
@@ -234,13 +244,20 @@ func (d *driveService) syncDriveBookAudio(r *http.Request, a driveAccount, stage
 		}
 		entry, exists := prior[file.ID]
 		if !exists || version != versions[file.ID] {
-			copy, err := d.probeDriveBookAudio(r, a, stage, library, id, file)
-			if err != nil {
-				return false, false, err
+			copy, ok := uploaded[file.ID]
+			if !ok {
+				copy, err = d.probeDriveBookAudio(r, a, file)
+				if err != nil {
+					return false, false, err
+				}
 			}
-			entry.path, entry.codec, entry.duration, entry.size, entry.parts = copy.path, copy.codec, copy.duration, copy.sizeBytes, copy.parts
+			entry.path = "gdrive/" + file.ID + strings.ToLower(filepath.Ext(file.Name))
+			entry.codec, entry.duration, entry.size, entry.parts = copy.codec, copy.duration, copy.sizeBytes, copy.parts
 			if !exists {
 				entry.title = copy.title
+				if i == 0 && copy.album != "" {
+					folderName = copy.album
+				}
 			}
 			entry.sha = copy.sha
 			entry.source = bookScanFile{name: file.ID, size: copy.sizeBytes}
@@ -300,7 +317,7 @@ func (d *driveService) syncDriveBookAudio(r *http.Request, a driveAccount, stage
 	return len(old) == 0, true, tx.Commit(ctx)
 }
 
-func (d *driveService) probeDriveBookAudio(r *http.Request, a driveAccount, stage *os.Root, library, book string, file driveBookFile) (bookAudioCopy, error) {
+func (d *driveService) probeDriveBookAudio(r *http.Request, a driveAccount, file driveFile) (bookAudioCopy, error) {
 	response, err := d.driveMedia(r, a, file.ID, "")
 	if err != nil {
 		return bookAudioCopy{}, err
@@ -309,37 +326,42 @@ func (d *driveService) probeDriveBookAudio(r *http.Request, a driveAccount, stag
 	if response.StatusCode != http.StatusOK {
 		return bookAudioCopy{}, driveHTTPError(response.StatusCode)
 	}
-	name := file.ID + strings.ToLower(filepath.Ext(file.Name))
-	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	audio, temp, err := d.stageDriveAudio(r.Context(), file.Name, response.Body)
 	if err != nil {
 		return bookAudioCopy{}, err
 	}
-	copied, writeErr := io.Copy(out, io.LimitReader(response.Body, 1<<30+1))
-	if err = errors.Join(writeErr, out.Close()); err != nil {
-		return bookAudioCopy{}, err
-	}
-	if copied > 1<<30 {
-		return bookAudioCopy{}, failure(422, "remote_storage_file_too_large")
-	}
-	info, err := stage.Stat(name)
-	if err != nil {
-		return bookAudioCopy{}, err
-	}
-	copy, err := d.s.copyBookAudio(r, stage, library, book, bookScanFile{name, info.Size(), info.ModTime().UnixNano()})
-	if err != nil {
-		return bookAudioCopy{}, err
-	}
-	if err = d.s.media.Remove(copy.path); err != nil {
-		return bookAudioCopy{}, err
-	}
-	if copy.title == file.ID {
-		copy.title = strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
-	}
-	copy.path = "gdrive/" + name
-	return copy, nil
+	temp.Close()
+	return audio, nil
 }
 
-func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, library, folderID string, file driveBookFile, unique bool) (bool, bool, bool, error) {
+// Only one track is staged at a time. An upload reuses the open descriptor after probing.
+func (d *driveService) stageDriveAudio(ctx context.Context, name string, source io.Reader) (bookAudioCopy, *os.File, error) {
+	out, err := os.CreateTemp(d.s.media.Name(), ".drive-audio-*")
+	if err != nil {
+		return bookAudioCopy{}, nil, err
+	}
+	defer os.Remove(out.Name())
+	hash := sha256.New()
+	copied, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(source, 1<<30+1))
+	if err != nil {
+		out.Close()
+		return bookAudioCopy{}, nil, err
+	}
+	if copied > 1<<30 {
+		out.Close()
+		return bookAudioCopy{}, nil, failure(422, "remote_storage_file_too_large")
+	}
+	audio, err := probeBookAudio(ctx, out.Name(), name, out)
+	if err != nil {
+		out.Close()
+		return bookAudioCopy{}, nil, failure(422, "audiobook_invalid")
+	}
+	audio.sha = hex.EncodeToString(hash.Sum(nil))
+	audio.sizeBytes = copied
+	return audio, out, nil
+}
+
+func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, library, folderID string, file driveFile, unique bool) (bool, bool, bool, error) {
 	var id, oldVersion string
 	err := d.s.db.QueryRow(r.Context(), `SELECT book_id,remote_version FROM drive_book_items WHERE library_id=$1 AND remote_file_id=$2`, library, file.ID).Scan(&id, &oldVersion)
 	version := file.Version
@@ -364,6 +386,8 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 	assets := map[string][]byte{}
 	if ext == ".epub" {
 		title, authors, chapters, assets, err = parseBookEPUBFull(data)
+	} else if ext == ".pdf" {
+		chapters, err = parseBookPDF(r.Context(), data)
 	} else {
 		chapters, err = parseBookTXT(data)
 	}
@@ -427,11 +451,50 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 	}
 	return !paired && !existing, paired, existing, nil
 }
+
+// Open an indexed original for a server-side consumer (PDF renderer or
+// chapter encoder). Do not expose cloud URLs or credentials to clients.
+func (s *server) openDriveBookInput(r *http.Request, book, kind string, index int, expected string) (*os.File, func(), error) {
+	var library, accountID, fileID, version string
+	var size int64
+	err := s.db.QueryRow(r.Context(), `SELECT i.library_id,l.account_id,i.remote_file_id,i.remote_version,i.file_size
+	FROM drive_book_items i JOIN drive_book_libraries l ON l.library_id=i.library_id
+	JOIN books b ON b.id=i.book_id AND b.library_id=i.library_id
+	WHERE i.book_id=$1 AND i.kind=$2 AND ($2='ebook' OR i.file_index=$3) AND i.available`, book, kind, index).Scan(&library, &accountID, &fileID, &version, &size)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, failure(404, "remote_storage_file_not_found")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	d := &driveService{s: s, client: driveHTTPClient}
+	account, err := d.account(r, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	file, release, err := d.openDriveTranscodeSource(r, account, "books", library, fileID, version, size)
+	if err != nil {
+		return nil, nil, err
+	}
+	if expected != "" {
+		digest, _, err := musicRebindDigest(file)
+		if err != nil || digest != expected {
+			release()
+			return nil, nil, failure(409, "book_repair_source_changed")
+		}
+		if _, err = file.Seek(0, io.SeekStart); err != nil {
+			release()
+			return nil, nil, err
+		}
+	}
+	return file, release, nil
+}
+
 func (s *server) streamDriveBook(w http.ResponseWriter, r *http.Request, bookID, kind string, index int, audio *bookAudioFile) (bool, error) {
 	var accountID, fileID, library, version string
 	var available bool
 	var size int64
-	err := s.db.QueryRow(r.Context(), `SELECT l.account_id,i.remote_file_id,i.available,i.library_id,i.remote_version,i.file_size FROM drive_book_items i JOIN drive_book_libraries l ON l.library_id=i.library_id WHERE i.book_id=$1 AND i.kind=$2 AND ($2='ebook' OR i.file_index=$3)`, bookID, kind, index).Scan(&accountID, &fileID, &available, &library, &version, &size)
+	err := s.db.QueryRow(r.Context(), `SELECT l.account_id,i.remote_file_id,i.available,i.library_id,i.remote_version,i.file_size FROM drive_book_items i JOIN drive_book_libraries l ON l.library_id=i.library_id JOIN books b ON b.id=i.book_id AND b.library_id=i.library_id WHERE i.book_id=$1 AND i.kind=$2 AND ($2='ebook' OR i.file_index=$3)`, bookID, kind, index).Scan(&accountID, &fileID, &available, &library, &version, &size)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

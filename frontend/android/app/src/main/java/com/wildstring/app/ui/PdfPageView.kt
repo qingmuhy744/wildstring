@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.MotionPredictor
 import android.view.ScaleGestureDetector
@@ -42,6 +43,25 @@ internal class PdfPageView(
     private val magnified: Boolean = false,
 ) : FrameLayout(context) {
     init { setWillNotDraw(false) }
+
+    var pageKeysEnabled = false
+        set(value) {
+            if (field == value) return
+            field = value
+            isFocusableInTouchMode = value
+            if (value) requestFocus()
+        }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val step = event.readerPageStep() ?: return super.onKeyDown(keyCode, event)
+        if (!pageKeysEnabled) return false
+        if (stylusId == MotionEvent.INVALID_POINTER_ID && ink.selection == null && !pens.settings) {
+            cancelTap()
+            navigate(step)
+        }
+        return true
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent) = true
 
     private val aspect = bitmap.height.toFloat() / bitmap.width

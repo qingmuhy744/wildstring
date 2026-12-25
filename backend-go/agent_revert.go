@@ -90,7 +90,7 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 		return s.agentGetDraft(w, r, u)
 	}
 	var preview *string
-	err := s.db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND kind='lyrics_revision' AND `+visibleRevision, id, u.ID).Scan(&preview)
+	err := s.db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND kind IN ('lyrics_revision','podcast_transcript_review','album_metadata') AND `+visibleRevision, id, u.ID).Scan(&preview)
 	if err == nil {
 		if r.Header.Get("Authorization") != "" {
 			return failure(403, "draft_session_required")
@@ -129,6 +129,12 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 	var snapshot agentRevertSnapshot
 	if err := json.Unmarshal(row.Raw, &snapshot); err != nil {
 		return err
+	}
+	if snapshot.Kind == albumDraftKind {
+		return revertDraftAlbum(ctx, tx, u, row, alias)
+	}
+	if snapshot.Kind == reviewKindPodcastTranscript {
+		return restorePodcastReview(ctx, tx, u, row)
 	}
 	if snapshot.Kind == "metadata" || snapshot.Kind == "metadata_batch" {
 		return s.agentRevertMetadata(ctx, tx, u, row, alias)
@@ -184,13 +190,16 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 		}
 		alias[snapshot.PlaylistID] = agentRevertAlias{logical: snapshot.BeforeVersion, physical: current + 1}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE go_agent_drafts SET status='reverted',version=version+1,reverted_at=now(),revert_values=NULL,updated_at=now() WHERE id=$1`, row.ID); err != nil {
+	return finishDraftRevert(ctx, tx, u, row, snapshot.PlaylistID)
+}
+func finishDraftRevert(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, objectID string) error {
+	if _, err := tx.Exec(ctx, `UPDATE go_agent_drafts SET status='reverted',version=version+1,reverted_at=now(),revert_values=NULL,updated_at=now() WHERE id=$1`, row.ID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO go_agent_draft_audit(user_id,draft_id,action,object_id) VALUES($1,$2,'revert',$3)`, u.ID, row.ID, snapshot.PlaylistID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO go_agent_draft_audit(user_id,draft_id,action,object_id) VALUES($1,$2,'revert',$3)`, u.ID, row.ID, objectID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type IN ('draft.pending','draft.applied')`, u.ID, row.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type IN ('draft.pending','draft.applied')`, u.ID, row.ID); err != nil {
 		return err
 	}
 	return agentNotify(ctx, tx, u.ID, "draft.reverted", "草案已撤销", row.Title, &row.ID, true)
@@ -255,6 +264,10 @@ func (s *server) agentRevertDraft(w http.ResponseWriter, r *http.Request, u user
 			ids = append(ids, item.Snapshot.TrackID)
 		}
 		s.refreshMusicPortable(ctx, ids...)
+	}
+	var album albumDraftUndo
+	if json.Unmarshal(row.Raw, &album) == nil && album.Kind == albumDraftKind {
+		s.refreshMusicPortable(ctx, album.Tracks...)
 	}
 	var metadata agentMetadataSnapshot
 	if json.Unmarshal(row.Raw, &metadata) == nil && (metadata.Kind == "metadata" || metadata.Kind == "metadata_batch") {
@@ -368,6 +381,10 @@ func (s *server) agentRevertBatch(w http.ResponseWriter, r *http.Request, u user
 				ids = append(ids, item.Snapshot.TrackID)
 			}
 			s.refreshMusicPortable(ctx, ids...)
+		}
+		var album albumDraftUndo
+		if json.Unmarshal(row.Raw, &album) == nil && album.Kind == albumDraftKind {
+			s.refreshMusicPortable(ctx, album.Tracks...)
 		}
 		var metadata agentMetadataSnapshot
 		if json.Unmarshal(row.Raw, &metadata) == nil && (metadata.Kind == "metadata" || metadata.Kind == "metadata_batch") {

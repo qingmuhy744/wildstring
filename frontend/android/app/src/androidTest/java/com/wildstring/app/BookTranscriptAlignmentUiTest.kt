@@ -9,7 +9,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -54,9 +53,9 @@ class BookTranscriptAlignmentUiTest {
         val nextSpines = mutableListOf<Int>()
 
         compose.setContent {
-            Row(Modifier.testTag("book-original-preview").width(840.dp).background(Color(0xFF181614))) {
+            Row(Modifier.testTag("book-original-preview").width(840.dp).background(darkColors.background)) {
                 listOf(true, false).forEach { dark ->
-                    val scheme = if (dark) classicDarkColors else classicLightColors
+                    val scheme = if (dark) darkColors else lightColors
                     CompositionLocalProvider(LocalDarkAppearance provides dark) {
                         MaterialTheme(colorScheme = scheme) {
                             Surface(color = scheme.surface, modifier = Modifier.weight(1f).height(460.dp)) {
@@ -119,9 +118,9 @@ class BookTranscriptAlignmentUiTest {
             })
         }
         compose.setContent {
-            Row(Modifier.testTag("book-draft-preview").width(840.dp).background(Color(0xFF181614))) {
+            Row(Modifier.testTag("book-draft-preview").width(840.dp).background(darkColors.background)) {
                 listOf(true, false).forEach { dark ->
-                    val scheme = if (dark) classicDarkColors else classicLightColors
+                    val scheme = if (dark) darkColors else lightColors
                     CompositionLocalProvider(LocalDarkAppearance provides dark) {
                         MaterialTheme(colorScheme = scheme) {
                             Surface(color = scheme.surface, modifier = Modifier.weight(1f)) {

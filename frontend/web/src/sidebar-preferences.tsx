@@ -7,11 +7,11 @@ import './sidebar-preferences.css';
 
 const groups = [
   { name: 'discoverGroup', keys: ['discover', 'podcasts', 'books'] },
-  { name: 'workspace', keys: ['assistant', 'organize'] },
   {
     name: 'library',
     keys: ['tracks', 'albums', 'artists', 'playlists', 'favorites', 'listening', 'offline'],
   },
+  { name: 'workspace', keys: ['assistant', 'organize'] },
 ] as const;
 type Entry = (typeof groups)[number]['keys'][number];
 const key = 'wildstring:sidebar';

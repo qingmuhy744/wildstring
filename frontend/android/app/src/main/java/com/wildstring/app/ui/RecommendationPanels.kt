@@ -479,7 +479,7 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
                             FilterChip(
                                 selected = scope == id, onClick = { scope = id }, label = { Text(title) },
                                 modifier = if (id == "community") Modifier.semantics { contentDescription = "$title · $privacy" } else Modifier,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = MaterialTheme.shapes.small,
                                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.onSurface, selectedLabelColor = colors.surface),
                             )
                         }

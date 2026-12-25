@@ -240,7 +240,6 @@ internal fun PodcastPlayerScreen(
                                     Text(
                                         track.title,
                                         style = MaterialTheme.typography.titleLarge,
-                                        fontFamily = FontFamily.Serif,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Row(
@@ -305,7 +304,7 @@ internal fun PodcastPlayerScreen(
                             Modifier
                                 .weight(1f, fill = false)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                                 .combinedClickable(
                                     onClick = tactile { page = PodcastPage.Notes },
                                     onLongClick = { preview = true },

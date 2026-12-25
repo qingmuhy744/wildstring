@@ -25,6 +25,7 @@ services:
       NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost,postgres}
     volumes:
       - media:/data
+      - ${WILDSTRING_MUSIC_DIR:-./music}:/music:ro
     init: true
     read_only: true
     tmpfs:

@@ -10,7 +10,6 @@ import {
   useId,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,10 +17,9 @@ import { api, time, type Lyrics, type Track } from './api';
 import type { CastController } from './cast';
 import { CastOutputControl } from './cast-output';
 import { Icon } from './icons';
-import { Cover, coverUrl } from './cover';
+import { Cover, coverUrl, useArtworkBackdrop } from './cover';
 import { openModalDialog } from './modal-dialog';
 import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
-import { PlaybackVisual, usePlaybackStyle } from './playback-style';
 import { FavoriteButton, type Favorites } from './favorites';
 import {
   PlaybackControls,
@@ -35,46 +33,6 @@ import {
 import { QueuePanel } from './queue-panel';
 import { PodcastStage } from './podcast-stage';
 import { ThemeToggleCompact } from './theme';
-
-function coverPalette(image: HTMLImageElement): string[] | null {
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 32;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) return null;
-    context.drawImage(image, 0, 0, 32, 32);
-    const pixels = context.getImageData(0, 0, 32, 32).data;
-    const buckets = new Map<string, { color: number[]; weight: number }>();
-    for (let index = 0; index < pixels.length; index += 4) {
-      const color = [pixels[index], pixels[index + 1], pixels[index + 2]];
-      const high = Math.max(...color),
-        low = Math.min(...color);
-      if (pixels[index + 3] < 128 || high < 25 || low > 235) continue;
-      const key = color.map((value) => Math.floor(value / 32)).join(',');
-      const bucket = buckets.get(key) || { color: [0, 0, 0], weight: 0 };
-      const weight = 1 + (high - low) / 128;
-      bucket.weight += weight;
-      color.forEach((value, channel) => {
-        bucket.color[channel] += value * weight;
-      });
-      buckets.set(key, bucket);
-    }
-    const ranked = [...buckets.values()]
-      .sort((a, b) => b.weight - a.weight)
-      .map((bucket) => bucket.color.map((value) => Math.round(value / bucket.weight)));
-    if (!ranked.length) return null;
-    const main = ranked[0];
-    const accent =
-      ranked.find(
-        (color) =>
-          color.reduce((distance, value, channel) => distance + (value - main[channel]) ** 2, 0) >
-          12000,
-      ) || main;
-    return [main, accent].map((color) => `rgb(${color.join(' ')})`);
-  } catch {
-    return null;
-  }
-}
 
 export function NowPlaying({
   active = true,
@@ -127,11 +85,8 @@ export function NowPlaying({
     !target.closest(
       'button, a, input, select, textarea, .playback-visual, .lyric-scroll, .fullscreen-controls',
     );
-  const [landscape, setLandscape] = useState(
-    () => matchMedia('(orientation: landscape) and (max-height: 540px)').matches,
-  );
   const [panel, setPanel] = useState<'lyrics' | 'queue' | null>(() =>
-    landscape ? null : 'lyrics',
+    matchMedia('(orientation: landscape) and (max-height: 540px)').matches ? null : 'lyrics',
   );
   const present = useIsPresent();
   const overlay = useOverlayMotion({ y: 24 });
@@ -141,6 +96,8 @@ export function NowPlaying({
   queueOpenRef.current = queueOpen;
   const casting = !!cast.activeTargetId;
   const current = (casting ? cast.activeTrack : null) ?? player.current;
+  const artworkUrl = current && coverUrl(current.id, 768, current.cover_url);
+  const { backdrop, paint } = useArtworkBackdrop(artworkUrl);
   const queueIndex = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
   const queueLength = casting ? (cast.remoteQueue?.tracks.length ?? 0) : player.queue.length;
   const positionSource = casting ? cast.position : player.position;
@@ -149,20 +106,11 @@ export function NowPlaying({
   const canSeek = duration > 0 && (!casting || !!cast.activeDevice?.capabilities.can_seek);
   const isPodcast = current?.id.startsWith('podcast_ep_') || false;
   const onReadingChapters = useCallback((show: boolean) => setPanel(show ? null : 'queue'), []);
-  const style = usePlaybackStyle();
-  const [palette, setPalette] = useState<{ track: string; colors: string[] } | null>(null);
-  const colors = palette?.track === current?.id ? palette?.colors : null;
   useEffect(() => () => clearTimeout(holdTimer.current), []);
   useEffect(() => {
     if (!artwork) return;
     return openModalDialog(artworkDialog.current);
   }, [artwork]);
-  useEffect(() => {
-    const query = matchMedia('(orientation: landscape) and (max-height: 540px)');
-    const changed = () => setLandscape(query.matches);
-    query.addEventListener('change', changed);
-    return () => query.removeEventListener('change', changed);
-  }, []);
   useEffect(() => {
     if (!active || !present) {
       setArtwork(false);
@@ -255,7 +203,6 @@ export function NowPlaying({
           isPodcast ? t('nowPlaying.podcastFullscreenAria') : t('nowPlaying.fullscreenAria')
         }
         data-player-kind={isPodcast ? 'podcast' : 'music'}
-        data-music-style={isPodcast ? undefined : style}
         data-panel={panel || 'cover'}
         onPointerDown={(event) => {
           cancelHold();
@@ -314,21 +261,9 @@ export function NowPlaying({
             event.stopPropagation();
           }
         }}
-        style={
-          {
-            '--cover-primary': colors?.[0] || '#2a2622',
-            '--cover-accent': colors?.[1] || '#211e1b',
-            display: active ? undefined : 'none',
-          } as CSSProperties
-        }
+        style={{ display: active ? undefined : 'none' }}
       >
-        {current && colors && !isPodcast && style !== 'vinyl' && (
-          <div
-            className="player-atmosphere"
-            style={{ backgroundImage: `url("${coverUrl(current.id, 768, current.cover_url)}")` }}
-            aria-hidden="true"
-          />
-        )}
+        {backdrop}
         <header className="fullscreen-header">
           <button
             ref={close}
@@ -341,9 +276,6 @@ export function NowPlaying({
             </svg>
             <span>{t('nowPlaying.collapse')}</span>
           </button>
-          <span className="eyebrow">
-            撒野 <span aria-hidden="true">/</span> WILDSTRING
-          </span>
           {isPodcast ? (
             <ThemeToggleCompact />
           ) : (
@@ -376,6 +308,7 @@ export function NowPlaying({
             <PodcastStage
               cast={casting ? cast : undefined}
               onOpenPodcast={onOpenPodcast}
+              onImage={paint}
               player={player}
               active={active}
               showQueue={panel === 'queue'}
@@ -385,31 +318,25 @@ export function NowPlaying({
           ) : (
             <div className={`fullscreen-content ${panel ? '' : 'is-cover-only'}`}>
               <div className="fullscreen-record">
-                <PlaybackVisual
-                  track={current}
-                  style={style}
-                  playing={
-                    active && present && playing && !(landscape && (panel || queueOpen)) && !artwork
-                  }
-                  progressSource={positionSource}
-                  active={active}
-                  duration={duration}
-                  phase={player.visualPhase}
-                  onPreview={() => setArtwork(true)}
-                  onImage={(image) => {
-                    if (
-                      image.currentSrc !==
-                      new URL(coverUrl(current.id, 768, current.cover_url), location.href).href
-                    )
-                      return;
-                    const colors = coverPalette(image);
-                    if (colors) setPalette({ track: current.id, colors });
-                  }}
-                />
+                <button
+                  type="button"
+                  className="playback-visual"
+                  aria-label={t('nowPlaying.viewCoverLarge')}
+                  onClick={() => setArtwork(true)}
+                >
+                  <Cover
+                    trackId={current.id}
+                    title={current.album || current.title}
+                    size={768}
+                    className="fullscreen-cover"
+                    onImage={paint}
+                    source={current.cover_url}
+                  />
+                </button>
                 <div className="fullscreen-metadata">
                   <FavoriteButton track={current} favorites={favorites} />
                   <>
-                    <h1>{current.title}</h1>
+                    <h1 title={current.title}>{current.title}</h1>
                     <div className="fullscreen-subtitles">
                       <span className="fullscreen-artists">
                         {current.artists.map((name, index) => (
@@ -418,6 +345,7 @@ export function NowPlaying({
                             <button
                               type="button"
                               className="player-meta-link player-artist-link"
+                              title={name}
                               onClick={() => onOpenArtist(name, current)}
                             >
                               {name}
@@ -436,6 +364,7 @@ export function NowPlaying({
                           <button
                             type="button"
                             className="player-meta-link player-album-link"
+                            title={current.album ?? undefined}
                             aria-label={t('nowPlaying.viewAlbumAria', {
                               album: current.album || t('nowPlaying.unknownAlbum'),
                             })}
@@ -568,6 +497,7 @@ export function NowPlaying({
                 ref={queueToggle}
                 aria-label={isPodcast ? t('nowPlaying.showUpNext') : t('nowPlaying.showQueue')}
                 aria-pressed={isPodcast ? panel === 'queue' : queueOpen}
+                aria-expanded={isPodcast ? panel === 'queue' : queueOpen}
                 data-help={isPodcast ? t('nowPlaying.viewUpNext') : t('nowPlaying.viewQueue')}
                 onClick={() =>
                   isPodcast
@@ -614,18 +544,19 @@ export function NowPlaying({
             if (event.target === event.currentTarget) setArtwork(false);
           }}
         >
-          {(current.has_cover ||
-            Boolean(current.album) ||
-            Boolean(current.album_id) ||
-            current.id.startsWith('podcast_ep_')) && (
-            <a
-              className="artwork-preview-download"
-              href={coverUrl(current.id, 768)}
-              download={`${current.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 100) || 'WildString'}-${t('nowPlaying.coverFilename')}.jpg`}
-            >
-              {t('nowPlaying.downloadCover')}
-            </a>
-          )}
+          {artworkUrl &&
+            (current.has_cover ||
+              Boolean(current.album) ||
+              Boolean(current.album_id) ||
+              current.id.startsWith('podcast_ep_')) && (
+              <a
+                className="artwork-preview-download"
+                href={artworkUrl}
+                download={`${current.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 100) || 'WildString'}-${t('nowPlaying.coverFilename')}.jpg`}
+              >
+                {t('nowPlaying.downloadCover')}
+              </a>
+            )}
           <button
             className="artwork-preview-close"
             aria-label={t('nowPlaying.closeArtwork')}

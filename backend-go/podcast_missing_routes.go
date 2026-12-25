@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u user) error {
@@ -15,7 +17,7 @@ func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	if len(body.EpisodeIDs) == 0 {
-		writeJSON(w, http.StatusOK, object{"items": []any{}})
+		writeJSON(w, http.StatusOK, []any{})
 		return nil
 	}
 	rows, err := s.db.Query(r.Context(), episodeDocuments+` WHERE e.id=ANY($2)
@@ -43,166 +45,248 @@ func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u u
 			ordered = append(ordered, raw)
 		}
 	}
-	writeJSON(w, http.StatusOK, object{"items": ordered})
+	writeJSON(w, http.StatusOK, ordered)
 	return nil
 }
 
 func (s *server) podcastEpisodesList(w http.ResponseWriter, r *http.Request, u user) error {
+	ctx := r.Context()
 	showID := r.PathValue("show")
-	if !managesPodcasts(u) {
-		var allowed bool
-		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM podcast_catalog_access WHERE show_id=$1 AND user_id=$2)`, showID, u.ID).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return failure(http.StatusNotFound, "podcast_not_found")
-		}
-	}
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 500 {
-			limit = v
-		}
-	}
-	offset := 0
-	if raw := r.URL.Query().Get("offset"); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 {
-			offset = v
-		}
-	}
-	filter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter")))
-	extraWhere := ""
-	switch filter {
-	case "unplayed":
-		extraWhere = " AND NOT coalesce(p.completed,false)"
-	case "downloaded":
-		extraWhere = " AND e.relative_path<>''"
-	case "favorites", "loved":
-		extraWhere = " AND f.user_id IS NOT NULL"
-	}
-	rows, err := s.db.Query(r.Context(), episodeDocuments+` WHERE e.show_id=$2`+extraWhere+`
-		ORDER BY e.published_at DESC, e.id LIMIT $3 OFFSET $4`, u.ID, showID, limit, offset)
+	show, err := s.showDocument(r, u)
 	if err != nil {
 		return err
 	}
-	items, err := collectJSON(rows)
-	if err != nil {
-		return err
+	q := r.URL.Query()
+	limit, err := strconv.Atoi(q.Get("limit"))
+	if q.Get("limit") == "" {
+		limit = 25
+	} else if err != nil || limit < 1 || limit > 100 {
+		return failure(422, "invalid_limit")
 	}
-	var total int64
-	if err := s.db.QueryRow(r.Context(), `SELECT count(*) FROM podcast_episodes WHERE show_id=$1`, showID).Scan(&total); err != nil {
-		return err
+	order, field, filter, scope := q.Get("order"), q.Get("sort"), q.Get("filter"), q.Get("scope")
+	if !slices.Contains([]string{"", "asc", "desc"}, order) || !slices.Contains([]string{"", "pub_date", "episode_number", "duration", "title"}, field) ||
+		!slices.Contains([]string{"", "all", "unplayed", "favorited"}, filter) || !slices.Contains([]string{"", "all", "downloaded", "saved"}, scope) {
+		return failure(422, "invalid_request")
 	}
-	writeJSON(w, http.StatusOK, object{
-		"items":  items,
-		"total":  total,
-		"limit":  limit,
-		"offset": offset,
-	})
-	return nil
-}
-
-func (s *server) podcastPlaybackSummary(w http.ResponseWriter, r *http.Request, u user) error {
-	showID := r.PathValue("show")
-	var total, completed, inProgress int64
-	err := s.db.QueryRow(r.Context(), `SELECT
-		count(e.id),
-		count(e.id) FILTER (WHERE coalesce(p.completed,false)),
-		count(e.id) FILTER (WHERE NOT coalesce(p.completed,false) AND coalesce(p.position_seconds,0)>0)
-		FROM podcast_episodes e
-		LEFT JOIN podcast_progress p ON p.episode_id=e.id AND p.user_id=$1
-		WHERE e.show_id=$2`, u.ID, showID).Scan(&total, &completed, &inProgress)
-	if err != nil {
-		return err
+	type item struct {
+		ID                      string `json:"id"`
+		Version                 int64  `json:"version"`
+		Saved                   bool   `json:"saved"`
+		Completed               bool   `json:"completed"`
+		Favorite                bool   `json:"favorite"`
+		kept, downloaded, match bool
+		sortKey                 string
 	}
-	writeJSON(w, http.StatusOK, object{
-		"podcast_id":  showID,
-		"total":       total,
-		"completed":   completed,
-		"in_progress": inProgress,
-		"unplayed":    total - completed,
-	})
-	return nil
-}
-
-func (s *server) podcastEpisodeSelection(w http.ResponseWriter, r *http.Request, u user) error {
-	showID := r.PathValue("show")
-	rows, err := s.db.Query(r.Context(), `SELECT e.id FROM podcast_episodes e
-		WHERE e.show_id=$1 ORDER BY e.published_at DESC, e.id`, showID)
+	// Keep descriptions out of the sort and bulk selection. Resolve the cursor before
+	// applying filters so a newly completed episode can still anchor the next page.
+	number := `coalesce((e.metadata->>'episode_number')::bigint,left(substring(e.metadata->>'title' from '(?:#|第)\s*([0-9]+)'),18)::bigint,0)`
+	sortKey := "e.published_at"
+	switch field {
+	case "episode_number":
+		sortKey = number
+	case "duration":
+		sortKey = "coalesce((e.metadata->>'duration_seconds')::numeric,0)"
+	}
+	direction := " DESC"
+	if order == "asc" {
+		direction = " ASC"
+	}
+	tie := " DESC"
+	if sortKey == "e.published_at" && field != "title" {
+		tie = direction
+	}
+	rows, err := s.db.Query(ctx, `SELECT e.id,coalesce(p.version,0),saved.user_id IS NOT NULL,coalesce(p.completed,false),f.user_id IS NOT NULL,
+ automatic.user_id IS NOT NULL OR cached.user_id IS NOT NULL,e.relative_path<>'',
+ CASE WHEN $3='' THEN true ELSE strpos(lower(e.metadata->>'title'),lower($3))>0 OR strpos(lower(coalesce(e.metadata->>'description','')),lower($3))>0 END,
+ coalesce(e.metadata->>'title','')`+
+		episodeJoins+` WHERE e.show_id=$2 ORDER BY `+sortKey+direction+`,e.published_at`+tie+`,`+number+tie+`,e.metadata->>'created_at'`+tie+`,e.id`+tie, u.ID, showID, strings.TrimSpace(q.Get("q")))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	ids := []string{}
+	all := []item{}
+	savedCount := 0
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var ep item
+		if err := rows.Scan(&ep.ID, &ep.Version, &ep.Saved, &ep.Completed, &ep.Favorite, &ep.kept, &ep.downloaded, &ep.match, &ep.sortKey); err != nil {
 			return err
 		}
-		ids = append(ids, id)
+		ep.kept = ep.kept || ep.Saved
+		if ep.kept {
+			savedCount++
+		}
+		if field == "title" {
+			ep.sortKey = browseSortKey(ep.sortKey)
+		}
+		all = append(all, ep)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, object{"podcast_id": showID, "episode_ids": ids, "count": len(ids)})
+	if field == "title" {
+		slices.SortStableFunc(all, func(a, b item) int {
+			if order == "asc" {
+				return strings.Compare(a.sortKey, b.sortKey)
+			}
+			return strings.Compare(b.sortKey, a.sortKey)
+		})
+	}
+	selection := r.PathValue("section") == "episode-selection"
+	after := q.Get("after")
+	page := []item{}
+	ids := []string{}
+	count, remaining := 0, 0
+	for _, ep := range all {
+		if ep.match && (scope != "saved" || ep.kept) && (scope != "downloaded" || ep.downloaded) && (filter != "unplayed" || !ep.Completed) && (filter != "favorited" || ep.Favorite) {
+			count++
+			if after == "" {
+				remaining++
+			}
+			if after == "" && (selection || len(page) < limit) {
+				page = append(page, ep)
+				ids = append(ids, ep.ID)
+			}
+		}
+		if ep.ID == after {
+			after = ""
+		}
+	}
+	if after != "" {
+		return failure(422, "invalid_episode_cursor")
+	}
+	if selection {
+		writeJSON(w, 200, page)
+		return nil
+	}
+	var resume string
+	if len(all) > 0 {
+		err = s.db.QueryRow(ctx, `SELECT e.id FROM podcast_episodes e LEFT JOIN podcast_progress p ON p.user_id=$1 AND p.episode_id=e.id
+   WHERE e.show_id=$2 ORDER BY coalesce(p.completed,false),
+   CASE WHEN p.position_seconds>0 and NOT p.completed THEN p.updated_at END DESC NULLS LAST,e.published_at DESC,e.id DESC LIMIT 1`, u.ID, showID).Scan(&resume)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, resume)
+	}
+	docs, err := s.db.Query(ctx, episodeDocuments+` WHERE e.show_id=$2 AND e.id=ANY($3)`, u.ID, showID, ids)
+	if err != nil {
+		return err
+	}
+	defer docs.Close()
+	details := map[string]object{}
+	for docs.Next() {
+		var doc object
+		if err := docs.Scan(&doc); err != nil {
+			return err
+		}
+		desc, _ := doc["description"].(string)
+		text := []rune(desc)
+		doc["description_truncated"] = len(text) > 160
+		doc["description"] = string(text[:min(160, len(text))])
+		details[doc["id"].(string)] = doc
+	}
+	if err := docs.Err(); err != nil {
+		return err
+	}
+	episodes := make([]object, 0, len(page))
+	for _, ep := range page {
+		episodes = append(episodes, details[ep.ID])
+	}
+	var cursor any
+	if len(page) == limit && remaining > len(page) {
+		cursor = page[len(page)-1].ID
+	}
+	writeJSON(w, 200, object{"podcast": show, "episodes": episodes, "total": count, "saved_episodes": savedCount, "resume_episode": details[resume], "next_cursor": cursor})
 	return nil
 }
 
 func (s *server) podcastEpisodeActions(w http.ResponseWriter, r *http.Request, u user) error {
-	showID := r.PathValue("show")
 	var body struct {
-		Action     string   `json:"action"`
-		EpisodeIDs []string `json:"episode_ids"`
+		Action   string           `json:"action"`
+		IDs      []string         `json:"episode_ids"`
+		Versions map[string]int64 `json:"versions"`
+		Device   string           `json:"device_id"`
 	}
+	body.Device = "web"
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if len(body.EpisodeIDs) == 0 {
-		writeJSON(w, http.StatusOK, object{"ok": true, "updated": 0})
-		return nil
+	if len(body.IDs) == 0 || len(body.Device) == 0 || len(body.Device) > 128 {
+		return failure(422, "invalid_episode_action")
 	}
+	show := r.PathValue("show")
 	ctx := r.Context()
-	var updated int64
-	switch body.Action {
-	case "mark_played":
-		tag, err := s.db.Exec(ctx, `INSERT INTO podcast_progress
-			(user_id, episode_id, version, session_id, device_id, sequence, position_seconds, duration_seconds, completed, updated_at)
-			SELECT $1, e.id, 1, 'batch', 'server', 1, 0, 0, true, now()
-			FROM podcast_episodes e WHERE e.show_id=$2 AND e.id=ANY($3)
-			ON CONFLICT (user_id, episode_id) DO UPDATE SET completed=true, version=podcast_progress.version+1, updated_at=now()`,
-			u.ID, showID, body.EpisodeIDs)
-		if err != nil {
-			return err
-		}
-		updated = tag.RowsAffected()
-	case "mark_unplayed":
-		tag, err := s.db.Exec(ctx, `UPDATE podcast_progress p SET completed=false, position_seconds=0,
-			version=p.version+1, updated_at=now()
-			FROM podcast_episodes e WHERE p.episode_id=e.id AND e.show_id=$2 AND p.user_id=$1 AND p.episode_id=ANY($3)`,
-			u.ID, showID, body.EpisodeIDs)
-		if err != nil {
-			return err
-		}
-		updated = tag.RowsAffected()
-	case "favorite":
-		tag, err := s.db.Exec(ctx, `INSERT INTO podcast_favorites(user_id, episode_id)
-			SELECT $1, e.id FROM podcast_episodes e WHERE e.show_id=$2 AND e.id=ANY($3)
-			ON CONFLICT DO NOTHING`, u.ID, showID, body.EpisodeIDs)
-		if err != nil {
-			return err
-		}
-		updated = tag.RowsAffected()
-	case "unfavorite":
-		tag, err := s.db.Exec(ctx, `DELETE FROM podcast_favorites f USING podcast_episodes e
-			WHERE f.episode_id=e.id AND e.show_id=$2 AND f.user_id=$1 AND f.episode_id=ANY($3)`,
-			u.ID, showID, body.EpisodeIDs)
-		if err != nil {
-			return err
-		}
-		updated = tag.RowsAffected()
-	default:
-		return failure(http.StatusUnprocessableEntity, "invalid_episode_action")
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
 	}
-	writeJSON(w, http.StatusOK, object{"ok": true, "action": body.Action, "updated": updated})
+	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM users WHERE id=$1 FOR UPDATE", u.ID); err != nil {
+		return err
+	}
+	progress := []episodeBookmark{}
+	conflicts := map[string]int64{}
+	for _, id := range body.IDs {
+		var duration int64
+		if err := tx.QueryRow(ctx, `SELECT coalesce((metadata->>'duration_seconds')::numeric,0)::bigint FROM podcast_episodes WHERE id=$1 AND show_id=$2`, id, show).Scan(&duration); err != nil {
+			return err
+		}
+		if err := requireEpisode(r, tx, u, id); err != nil {
+			return err
+		}
+		switch body.Action {
+		case "save":
+			_, err = s.retainEpisode(ctx, tx, u, id)
+		case "release":
+			if _, err = tx.Exec(ctx, "DELETE FROM podcast_saved_episodes WHERE user_id=$1 AND episode_id=$2", u.ID, id); err == nil {
+				err = syncPodcastResourceState(ctx, tx, id, "")
+			}
+		case "favorite":
+			_, err = tx.Exec(ctx, "INSERT INTO podcast_favorites(user_id,episode_id) VALUES($1,$2) ON CONFLICT DO NOTHING", u.ID, id)
+		case "unfavorite":
+			_, err = tx.Exec(ctx, "DELETE FROM podcast_favorites WHERE user_id=$1 AND episode_id=$2", u.ID, id)
+		case "complete", "uncomplete":
+			r.SetPathValue("episode", id)
+			old, readErr := loadEpisodeProgress(r, tx, u)
+			if readErr != nil {
+				return readErr
+			}
+			completed := body.Action == "complete"
+			if old.Completed == completed {
+				continue
+			}
+			if v, ok := body.Versions[id]; !ok || v != old.Version {
+				conflicts[id] = old.Version
+				continue
+			}
+			if duration == 0 {
+				duration = max(1, old.Duration)
+			}
+			now := time.Now().UTC()
+			next := episodeBookmark{EpisodeID: id, Version: old.Version + 1, SessionID: newID(""), DeviceID: body.Device, Sequence: 1, Duration: duration, Completed: completed, UpdatedAt: &now}
+			if completed {
+				next.Position = duration
+			}
+			err = writeEpisodeProgress(ctx, tx, u, next)
+			progress = append(progress, next)
+		default:
+			return failure(422, "invalid_episode_action")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(progress) != 0 {
+		if err := reconcilePodcastDownloads(ctx, tx, show, u.ID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"progress": progress, "conflicts": conflicts})
 	return nil
 }

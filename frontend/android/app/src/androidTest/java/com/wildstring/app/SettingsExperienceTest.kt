@@ -81,6 +81,12 @@ class SettingsExperienceTest {
         compose.onNodeWithTag("setting-category-$name").performScrollTo().performClick()
     }
 
+    private fun returnToCategories() {
+        if (!compose.onNodeWithTag("settings-two-pane").isDisplayed()) {
+            compose.onNodeWithTag("settings-back").performClick()
+        }
+    }
+
     private fun capture(name: String) {
         compose.waitForIdle()
         val root = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
@@ -159,7 +165,7 @@ class SettingsExperienceTest {
                     capture("settings-assistant-$theme.png")
                 }
                 compose.runOnIdle { vm.settings.appearance("system") }
-                compose.onNodeWithTag("settings-back").performClick()
+                returnToCategories()
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("nav-assistant").performClick()
                 compose.onNodeWithTag("agent-chat-input").assertIsDisplayed()
@@ -191,13 +197,16 @@ class SettingsExperienceTest {
                 val reopened = AppSettings(InstrumentationRegistry.getInstrumentation().targetContext)
                 reopened.bindAccount(vm.repository.session.activeServerId, vm.state.value.account!!.id)
                 assertEquals(2048, reopened.state.value.audioMb)
-                compose.onNodeWithTag("settings-back").performClick()
+                returnToCategories()
                 compose.onNodeWithTag("setting-category-storage").assertIsDisplayed()
-                compose.onNodeWithTag("setting-audio-cache").assertDoesNotExist()
                 category("playback")
+                compose.onNodeWithTag("setting-audio-cache").assertDoesNotExist()
+                val twoPane = compose.onNodeWithTag("settings-two-pane").isDisplayed()
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                compose.onNodeWithTag("setting-category-playback").assertIsDisplayed()
-                compose.onNodeWithTag("settings-back").performClick()
+                if (!twoPane) {
+                    compose.onNodeWithTag("setting-category-playback").assertIsDisplayed()
+                    compose.onNodeWithTag("settings-back").performClick()
+                }
                 compose.onNodeWithTag("discovery-page").assertIsDisplayed()
             } finally { runBlocking { vm.logout().join() } }
         }
@@ -260,11 +269,12 @@ class SettingsExperienceTest {
                 compose.onNodeWithText("Custom profile picture").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Connect Last.fm").performScrollTo().assertIsDisplayed()
                 capture("settings-account-en.png")
-                compose.onNodeWithTag("settings-back").performClick()
+                returnToCategories()
                 category("about")
                 compose.onNodeWithText("Check for updates").assertIsDisplayed()
-                compose.onNodeWithTag("settings-back").performClick()
+                returnToCategories()
                 category("appearance")
+                capture("settings-appearance.png")
                 compose.onNodeWithTag("interface-animations").assertIsDisplayed().performClick()
                 compose.runOnIdle { assertFalse(vm.settings.state.value.interfaceAnimations) }
                 compose.onNodeWithTag("interface-animations").performClick()
@@ -277,7 +287,7 @@ class SettingsExperienceTest {
                     }.getOrDefault(false)
                 }
                 compose.onNodeWithText("语言").assertIsDisplayed()
-                compose.onNodeWithTag("settings-back").performClick()
+                returnToCategories()
                 compose.onNodeWithText("缓存与下载").assertIsDisplayed()
                 capture("settings-categories-zh.png")
                 compose.onNodeWithTag("settings-back").performClick()

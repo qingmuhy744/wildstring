@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWorkerV1AudioTasks(t *testing.T) {
@@ -52,6 +54,7 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 			req.SetPathValue(key, id)
 		}
 		req.SetPathValue("job", job)
+		req.SetPathValue("worker_id", node)
 		req.SetPathValue("batch_id", job)
 		req.SetPathValue("job_id", job)
 		req.SetPathValue("chapter_index", "0")
@@ -268,5 +271,73 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 		if transcript["segments"].([]any)[0].(map[string]any)["speaker"] != "说书人" {
 			t.Fatal(transcript)
 		}
+	})
+	t.Run("Drive chapter", func(t *testing.T) {
+		audio, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "3", "-f", "flac", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql("INSERT INTO drive_accounts(id,name,scope_mode,client_id,status) VALUES($1,'Drive','drive_readonly','test','connected')", id)
+		defer sql("DELETE FROM drive_accounts WHERE id=$1", id)
+		sql("INSERT INTO book_libraries(id,name) VALUES($1,'Cloud')", id)
+		defer sql("DELETE FROM book_libraries WHERE id=$1", id)
+		sql("INSERT INTO drive_book_libraries(library_id,account_id,root_folder_id,root_folder_name) VALUES($1,$1,'root','Root')", id)
+		sql(`INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$1,'Book','[]','','','[]',0)`, id)
+		// Two files have identical contents. Only the second is available to the worker.
+		sql(`INSERT INTO book_audio_files(book_id,file_index,source_key,source_size,source_mtime_ns,managed_path,relative_name,duration_ms,codec,file_size,start_book_ms,chapter_title,source_sha256,hidden)
+ SELECT $1,n,'f'||n,$2,0,'gdrive/f'||n||'.flac','F'||n,3000,'flac',$2,n*3000,'Part'||n,$3,n=0 FROM generate_series(0,1) n`, id, len(audio), tokenHash(string(audio)))
+		sql(`INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_index,file_size,available)
+ SELECT $1,'f'||n,'1',$1,'audio',n,$2,n=1 FROM generate_series(0,1) n`, id, len(audio))
+		d := &driveService{s: s}
+		if err := d.saveSecret(id+".token", driveToken{AccessToken: "access", RefreshToken: "refresh", ExpiresAt: time.Now().Unix() + 3600}); err != nil {
+			t.Fatal(err)
+		}
+		oldClient := driveHTTPClient
+		defer func() { driveHTTPClient = oldClient }()
+		driveHTTPClient = &http.Client{Transport: driveMockTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != driveFilesURL+"/f1?alt=media" {
+				t.Fatalf("wrong Drive source: %v", r.URL)
+			}
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(audio)), Request: r}, nil
+		})}
+		available, _ := json.Marshal(call(s.listTranscriptionWorkers, nil, "", 200)["book_libraries"])
+		if !bytes.Contains(available, []byte(id)) {
+			t.Fatal("missing Drive book library")
+		}
+		claim([]string{"audiobook"}, 204)
+		body := object{"chapters": []int{1}}
+		call(s.transcribeBookAudiobook, body, "", 409)
+		grant := object{"library_ids": []string{id}}
+		call(s.setWorkerBookLibraries, grant, "", 200)
+		call(s.transcribeBookAudiobook, object{"chapters": []int{1, 0}}, "", 404)
+		claim([]string{"audiobook"}, 204)
+		call(s.transcribeBookAudiobook, body, "", 200)
+		job := claim([]string{"audiobook"}, 200)
+		url := job["nas_audio_url"].(string)
+		if !strings.HasPrefix(url, jobs) || job["chapter_index"] != float64(1) || job["source_audio_url"] != nil || job["audio_fetch_mode"] != "nas_only" {
+			t.Fatal(job)
+		}
+		if !bytes.HasPrefix(worker(url, nil, 200).Body.Bytes(), []byte("OggS")) {
+			t.Fatal("missing cloud chapter Opus stream")
+		}
+		call(s.setWorkerBookLibraries, object{"library_ids": []string{}}, "", 200)
+		worker(url, nil, 403)
+		call(s.setWorkerBookLibraries, grant, "", 200)
+		sql("UPDATE drive_accounts SET status='auth_required' WHERE id=$1", id)
+		worker(url, nil, 409)
+		complete := jobs + job["job_id"].(string) + "/complete"
+		result := object{"segments": []object{{"start": 0, "end": 1, "text": "云端"}}}
+		worker(complete, result, 409)
+		sql("UPDATE drive_accounts SET status='connected' WHERE id=$1", id)
+		worker(complete, result, 200)
+		req := httptest.NewRequest("GET", "/stream?format=aac&start_ms=500", nil)
+		req.SetPathValue("book", id)
+		req.SetPathValue("file", "1")
+		rec := httptest.NewRecorder()
+		if err := s.audioStream(rec, req, u); err != nil || rec.Header().Get("X-Wildstring-Codec") != "aac" || !bytes.Contains(rec.Body.Bytes(), []byte("ftyp")) {
+			t.Fatalf("Drive AAC: %v %v", err, rec.Header())
+		}
+		sql("DELETE FROM book_audio_files WHERE book_id=$1 AND file_index=0", id)
+		call(s.getBookChapterTranscript, nil, "", 409)
 	})
 }

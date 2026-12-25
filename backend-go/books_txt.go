@@ -44,15 +44,15 @@ func bookTXTLevel(line string) int {
 	}
 	return 0
 }
-func parseBookTXT(data []byte) ([]bookChapter, error) {
+func decodeBookTXT(data []byte) (string, error) {
 	if bookAudioHeader(data) {
-		return nil, failure(422, "audio_upload_forbidden")
+		return "", failure(422, "audio_upload_forbidden")
 	}
 	var text string
 	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
 		decoded, err := unicode.UTF16(unicode.LittleEndian, unicode.ExpectBOM).NewDecoder().Bytes(data)
 		if err != nil {
-			return nil, failure(422, "ebook_encoding_unsupported")
+			return "", failure(422, "ebook_encoding_unsupported")
 		}
 		text = string(decoded)
 	} else if utf8.Valid(data) {
@@ -63,12 +63,19 @@ func parseBookTXT(data []byte) ([]bookChapter, error) {
 			decoded, err = traditionalchinese.Big5.NewDecoder().Bytes(data)
 		}
 		if err != nil || strings.ContainsRune(string(decoded), '�') {
-			return nil, failure(422, "ebook_encoding_unsupported")
+			return "", failure(422, "ebook_encoding_unsupported")
 		}
 		text = string(decoded)
 	}
 	if strings.ContainsRune(text, 0) || strings.ContainsRune(text, '�') {
-		return nil, failure(422, "ebook_encoding_unsupported")
+		return "", failure(422, "ebook_encoding_unsupported")
+	}
+	return text, nil
+}
+func parseBookTXT(data []byte) ([]bookChapter, error) {
+	text, err := decodeBookTXT(data)
+	if err != nil {
+		return nil, err
 	}
 	chapters := []bookChapter{}
 	current := bookChapter{Blocks: []bookBlock{}}

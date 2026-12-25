@@ -11,13 +11,14 @@
 ## 主要功能
 
 - **音乐** · 从只读目录导入音乐，由服务器管理副本。支持多曲库、按用户授权、个人收藏和跨库歌单。
-- **播放** · 支持 FLAC、ALAC 等无损格式与 ReplayGain。可查看同步歌词与双语歌词，也可以切换黑胶、卡带等全屏样式。
+- **播放** · 支持 FLAC、ALAC 等无损格式与 ReplayGain。日间与夜间都能查看封面、同步歌词和双语歌词。
 - **播客** · 通过目录搜索或 RSS 添加节目，支持 OPML 导入导出、后台下载、单集收藏、待播排序和跨端续听。
+- **书架与云存储** · 阅读电子书、收听有声书。音乐、书籍和播客可使用 [Google Drive](contracts/storage-and-podcast-resources.md)，由服务器中转并统一限制缓存。
 - **助手** · 用自然语言检索真实曲目，生成歌单或元数据整理草案。可配置模型连接，也可通过 [MCP](contracts/agent-platform.md) 接入外部客户端。基础播放无需配置模型。
 
 ## 快速开始
 
-**已在使用 Python 和 SQLite？** 保留原 Compose 项目，用 `ghcr.io/qingmuhy744/wildstring:v0.10.0` 原地升级。直接更换为 Go 镜像不会转换数据库。若要切换，请在启动新 API 前先按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入数据。
+**从 Python 和 SQLite 迁移**。旧镜像停在 v0.9.2。请备份原部署，按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入独立数据库，再启动 Go API。保留原服务和数据供回退。
 
 **新安装**推荐使用 Go 和 PostgreSQL。[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.10.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
@@ -38,7 +39,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 数据源插件
 
-从[独立插件仓库](https://github.com/qingmuhy744/wildstring-plugin)获取兼容的 ZIP，由所有者在 Web 管理中心「服务设置 → 数据源插件」导入并启用。Go 版可使用网易云和酷狗的 WASM v3 包。迁移后旧版 Python v2 插件保持禁用，QQ 音乐暂无 v3 包。
+从[独立插件发布页](https://github.com/qingmuhy744/wildstring-plugin/releases)获取 WASM v3 ZIP。所有者在 Web 管理中心的「服务设置 → 数据源插件」导入并启用。网易云、酷狗和 QQ 音乐三个包均从 0.1.0 起独立计数，与接口和服务端版本分开。
 
 ## 界面预览
 
@@ -48,11 +49,11 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 **全屏播放**
 
-![中文 Web 黑胶播放器与同步歌词](assets/readme-player-zh.webp)
+![中文 Web 封面播放器与同步歌词](assets/readme-player-zh.webp)
 
 ## 版本动态
 
-- **稳定版本 [v0.10.0](docs/releases/v0.10.0.md)** · 新增 Go 服务端和 PostgreSQL 部署，支持从 SQLite 显式导入。Web 重新打开时，在曲目权限检查期间点一次播放，通过后即可继续。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.10.0](docs/releases/v0.10.0.md)** · 服务端切换为 Go 与 PostgreSQL，支持显式导入 SQLite，更新 WASM 数据源、封面播放器、外接键盘与 PWA 体验。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
@@ -60,18 +61,18 @@ Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](d
 
 Go 后端见[从源码启动](backend-go/README.md#从源码启动)，用 `make go-check go-test` 运行检查和测试。
 
-开发 Python 后端和 Web 时，准备 Python 3.12、[uv](https://docs.astral.sh/uv/)、Node 22.12+ 和 Make。
+准备 [go.mod](backend-go/go.mod) 指定的 Go、PostgreSQL、Node 22、Docker 和 Make。开发和发布工具使用 Python 3.12 与 [uv](https://docs.astral.sh/uv/)。
 
 ```sh
 make setup
-make dev       # 后端 API · http://127.0.0.1:18780
+make dev       # 后端 API · http://127.0.0.1:18791
 make dev-web   # Web 开发服务器 · http://127.0.0.1:18781
 make check
 ```
 
-在另一个终端用 `make admin` 设置管理员密码、`make import-music` 导入曲库。首次运行浏览器测试前执行 `make browser-install`，完整检查使用 `make ci`。
+按 Go 启动说明配置数据库和管理员。首次运行浏览器测试前执行 `make browser-install`，完整检查使用 `make ci`。
 
-[开发与本地部署](docs/development.md) · [Go 后端](backend-go) · [Python 后端](backend) · [Web](frontend/web) · [接口契约](contracts) · [容器配置](deploy) · [视觉规范](DESIGN.md)
+[开发与本地部署](docs/development.md) · [Go 后端](backend-go) · [Web](frontend/web) · [接口契约](contracts) · [容器配置](deploy) · [视觉规范](DESIGN.md)
 
 ## 项目与社区
 

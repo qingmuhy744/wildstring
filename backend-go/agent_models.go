@@ -466,6 +466,9 @@ func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, 
 		return nil, errors.New("connection failed")
 	}
 	client := http.Client{Timeout: time.Duration(c.Timeout) * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if s.agentTransport != nil {
+		client.Transport = s.agentTransport
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, failure(502, "ai_request_failed")

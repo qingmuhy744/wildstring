@@ -76,6 +76,38 @@ func canonicalBookRules(raw bookRules) (bookRules, error) {
 	sort.Strings(out.NoiseWords)
 	return out, nil
 }
+
+var numberedBookFolder = regexp.MustCompile(`^([1-9][0-9]{0,2}|0[1-9][0-9]?)[\s._·-]+.+`)
+
+// Infer a series only when the directory contains distinct numbered volumes.
+func numberedBookSeries(folders []string) map[string]float64 {
+	groups := map[string]map[int][]string{}
+	for _, folder := range folders {
+		parent := filepath.Dir(folder)
+		match := numberedBookFolder.FindStringSubmatch(filepath.Base(folder))
+		if match == nil || parent == "." {
+			continue
+		}
+		index, _ := strconv.Atoi(match[1])
+		if groups[parent] == nil {
+			groups[parent] = map[int][]string{}
+		}
+		groups[parent][index] = append(groups[parent][index], folder)
+	}
+	result := map[string]float64{}
+	for _, indices := range groups {
+		if len(indices) < 2 {
+			continue
+		}
+		for index, names := range indices {
+			for _, folder := range names {
+				result[folder] = float64(index)
+			}
+		}
+	}
+	return result
+}
+
 func ruleSeries(name string, index any, folder string, rules bookRules) (any, any) {
 	if name == "" {
 		candidate := filepath.Base(folder)
@@ -90,14 +122,19 @@ func ruleSeries(name string, index any, folder string, rules bookRules) (any, an
 	if name == "" {
 		return nil, nil
 	}
+	original := name
 	for _, word := range rules.NoiseWords {
-		if normalize(name) == word {
-			name = ""
-			break
+		// Literal words must not turn a name such as "HDMI" into "MI".
+		boundary := `[^a-zA-Z0-9]`
+		if len(word) != len([]rune(word)) {
+			boundary = `[^\pL\pN]`
 		}
+		pattern := regexp.MustCompile(`(?i)(^|` + boundary + `)` + regexp.QuoteMeta(word) + `($|` + boundary + `)`)
+		name = pattern.ReplaceAllString(name, "${1} ${2}")
 	}
+	name = strings.Trim(strings.Join(strings.Fields(name), " "), " 《》-·：:_.")
 	if name == "" {
-		return nil, nil
+		name = original
 	}
 	if value, ok := rules.SeriesAliases[normalize(name)]; ok {
 		name = value
@@ -129,25 +166,48 @@ type bookRuleDB interface {
 
 func bookRulesPreview(ctx context.Context, db bookRuleDB, library string, rules bookRules, apply bool) (object, error) {
 	var version int
-	if err := db.QueryRow(ctx, `SELECT version FROM book_libraries WHERE id=$1`, library).Scan(&version); err != nil {
+	var scan *string
+	if err := db.QueryRow(ctx, `SELECT version,(SELECT id FROM book_scan_jobs WHERE library_id=$1 AND state->>'status'='completed' ORDER BY started_at DESC,id DESC LIMIT 1) FROM book_libraries WHERE id=$1`, library).Scan(&version, &scan); err != nil {
 		return nil, err
 	}
-	rows, err := db.Query(ctx, `SELECT b.id,b.title,b.metadata_version,b.extra_metadata,COALESCE((SELECT source_group FROM book_audio_groups g WHERE g.book_id=b.id LIMIT 1),(SELECT source_path FROM book_ebook_sources e WHERE e.book_id=b.id LIMIT 1),'') FROM books b WHERE b.library_id=$1 ORDER BY b.id`, library)
+	rows, err := db.Query(ctx, `SELECT b.id,b.title,b.metadata_version,b.extra_metadata,coalesce(g.source_id,e.source_id,''),coalesce(g.source_group,regexp_replace(e.source_path,'[^/]+$',''),'') FROM books b
+	LEFT JOIN LATERAL (SELECT source_id,source_group FROM book_audio_groups WHERE book_id=b.id LIMIT 1) g ON true
+	LEFT JOIN LATERAL (SELECT source_id,source_path FROM book_ebook_sources WHERE book_id=b.id LIMIT 1) e ON true
+	WHERE b.library_id=$1 ORDER BY b.id`, library)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	changes := []object{}
-	snapshot := []object{}
-	lockedCount := 0
+	type candidate struct {
+		id, title      string
+		version        int
+		extra          object
+		source, folder string
+	}
+	var books []candidate
+	folders := map[string][]string{}
 	for rows.Next() {
-		var id, title, folder string
-		var version int
-		var extra object
-		if err = rows.Scan(&id, &title, &version, &extra, &folder); err != nil {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.title, &c.version, &c.extra, &c.source, &c.folder); err != nil {
 			return nil, err
 		}
-		snapshot = append(snapshot, object{"id": id, "version": version, "extra": extra, "folder": folder})
+		c.folder = filepath.Clean(c.folder)
+		folders[c.source] = append(folders[c.source], c.folder)
+		books = append(books, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	numbers := map[string]map[string]float64{}
+	for source, names := range folders {
+		numbers[source] = numberedBookSeries(names)
+	}
+	changes := []object{}
+	snapshot := []object{}
+	lockedCount, sidecarCount := 0, 0
+	for _, c := range books {
+		id, title, extra, folder := c.id, c.title, c.extra, c.folder
+		snapshot = append(snapshot, object{"id": id, "version": c.version, "extra": extra, "folder": folder, "source": c.source})
 		locked := false
 		if fields, ok := extra["locked_fields"].([]any); ok {
 			for _, field := range fields {
@@ -161,26 +221,38 @@ func bookRulesPreview(ctx context.Context, db bookRuleDB, library string, rules 
 			_, b := overrides["series_index"]
 			locked = locked || a || b
 		}
-		if locked {
+		if locked || extra["series_origin"] == "manual" {
 			lockedCount++
+			continue
+		}
+		if extra["series_origin"] == "sidecar" {
+			sidecarCount++
 			continue
 		}
 		name, _ := extra["series_name"].(string)
 		oldIndex := extra["series_index"]
-		newName, newIndex := ruleSeries(name, oldIndex, folder, rules)
+		index := oldIndex
+		if number, ok := numbers[c.source][folder]; ok {
+			name, index = filepath.Base(filepath.Dir(folder)), number
+		} else if bookSeriesNumber.MatchString(filepath.Base(folder)) {
+			value, n := ruleSeries("", nil, folder, bookRules{})
+			name, index = value.(string), n
+		}
+		newName, newIndex := ruleSeries(name, index, folder, rules)
+		origin := "scan"
+		if newName != name {
+			origin = "rule"
+		}
 		if newName != extra["series_name"] || newIndex != oldIndex {
-			changes = append(changes, object{"book_id": id, "title": title, "before": object{"series_name": extra["series_name"], "series_index": oldIndex}, "after": object{"series_name": newName, "series_index": newIndex, "series_origin": "rule"}})
+			changes = append(changes, object{"book_id": id, "title": title, "before": object{"series_name": extra["series_name"], "series_index": oldIndex}, "after": object{"series_name": newName, "series_index": newIndex, "series_origin": origin}})
 		}
 	}
-	if rows.Err() != nil {
-		return nil, rows.Err()
-	}
-	digestBytes, err := json.Marshal([]any{library, version, rules, apply, snapshot, changes})
+	digestBytes, err := json.Marshal([]any{library, version, scan, rules, apply, snapshot, changes})
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(digestBytes)
-	return object{"scope": "series_only", "excludes": []string{"titles", "sidecars", "unscanned_files", "shell_ambiguity"}, "rules": rules, "valid": true, "changes": changes, "skipped": object{"locked_protected": lockedCount, "sidecar_protected": 0}, "preview_digest": hex.EncodeToString(digest[:])}, nil
+	return object{"scope": "series_only", "excludes": []string{"titles", "sidecars", "unscanned_files", "shell_ambiguity"}, "rules": rules, "valid": true, "changes": changes, "skipped": object{"locked_protected": lockedCount, "sidecar_protected": sidecarCount}, "preview_digest": hex.EncodeToString(digest[:])}, nil
 }
 func (s *server) previewBookRules(w http.ResponseWriter, r *http.Request, u user) error {
 	if u.Profile != "owner" && u.Profile != "librarian" {
@@ -274,6 +346,9 @@ func applyScannedBookRules(ctx context.Context, tx pgx.Tx, library, id, folder s
 	var extra object
 	if err := tx.QueryRow(ctx, `SELECT l.book_rules,b.extra_metadata FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$1 AND l.id=$2`, id, library).Scan(&rules, &extra); err != nil {
 		return err
+	}
+	if extra["series_origin"] == "sidecar" || extra["series_origin"] == "manual" {
+		return nil
 	}
 	for _, field := range []string{"series_name", "series_index"} {
 		if overrides, ok := extra["overrides"].(map[string]any); ok {

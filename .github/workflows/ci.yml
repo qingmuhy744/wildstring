@@ -50,6 +50,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -58,13 +62,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
+          python-version: "3.12"
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
+          cache-dependency-glob: "scripts/uv.lock"
       - run: make setup
       - name: Run code checks and dependency audit
         run: |
           make check dependency-audit
-          uv lock --check --project backend
+          uv lock --check --project scripts
 
   backend:
     name: Backend Tests
@@ -83,36 +88,27 @@ jobs:
         if: needs.changes.outputs.backend == 'true'
         with:
           version: "0.13.1"
+          python-version: "3.12"
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
-      - name: Read OS version
-        id: os
+          cache-dependency-glob: "scripts/uv.lock"
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         if: needs.changes.outputs.backend == 'true'
-        run: |
-          os_ver=$(. /etc/os-release && printf '%s' "${VERSION_ID:-unknown}")
-          echo "version=$os_ver" >> "$GITHUB_OUTPUT"
-      - name: Cache apt packages
-        if: needs.changes.outputs.backend == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/apt-archives
-          key: apt-audio-${{ runner.os }}-${{ steps.os.outputs.version }}-${{ hashFiles('backend/pyproject.toml') }}
-          restore-keys: apt-audio-${{ runner.os }}-${{ steps.os.outputs.version }}-
-      - name: Install system dependencies for audio decoding
-        if: needs.changes.outputs.backend == 'true'
-        run: scripts/install_audio_deps.sh
-      - name: Run backend pytest suite
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - name: Test development and release tools
         if: needs.changes.outputs.backend == 'true'
         run: |
-          uv sync --frozen --project backend
-          make test PYTEST_ARGS="-n auto"
+          uv sync --frozen --project scripts
+          scripts/install_audio_deps.sh
+          make test-tools
 
   web_shard:
     name: Web E2E Shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -121,6 +117,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -129,12 +129,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
+          python-version: "3.12"
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
-      - name: Sync Python and Web dependencies
+          cache-dependency-glob: "scripts/uv.lock"
+      - name: Sync tool and Web dependencies
         run: |
           python3 scripts/setup.py
-          uv sync --frozen --project backend
+          uv sync --frozen --project scripts
           npm --prefix frontend/web ci
       - name: Read OS and Playwright versions
         id: meta
@@ -147,11 +148,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/apt-archives
-          key: apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-${{ hashFiles('backend/pyproject.toml') }}
+          key: apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-${{ hashFiles('scripts/install_audio_deps.sh') }}
           restore-keys: |
             apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-
             apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-
-      - name: Install system dependencies for audio decoding
+      - name: Install audio and PDF tools
         run: scripts/install_audio_deps.sh
       - name: Cache Playwright browser
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -242,6 +243,12 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      WILDSTRING_GO_IMAGE: wildstring-go:ci
+      WILDSTRING_GO_PG_PASSWORD: isolated-ci-postgres
+      WILDSTRING_ADMIN_PASSWORD: isolated-ci-admin
+      WILDSTRING_APP_VERSION: ci
+      WILDSTRING_COMMIT_SHA: ${{ github.sha }}
     steps:
       - name: Container checks not needed for this change
         if: needs.changes.outputs.container != 'true'
@@ -252,10 +259,13 @@ jobs:
           persist-credentials: false
       - name: Build, start and smoke-check the container
         if: needs.changes.outputs.container == 'true'
-        run: make docker-up docker-smoke
-      - name: Run the backend suite with the container FFmpeg
+        run: |
+          make docker-up docker-smoke
+          curl -fsS http://127.0.0.1:18791/api/v1/auth/status \
+            | jq -e '.configured and .version == "ci" and .build.commit_sha == env.GITHUB_SHA'
+      - name: Test Go with PostgreSQL and packaged media tools
         if: needs.changes.outputs.backend == 'true'
-        run: make docker-test SKIP_RUNTIME_BUILD=1
+        run: make docker-test
       - if: failure() && needs.changes.outputs.container == 'true'
         run: make docker-logs LOG_ARGS='--tail=200'
       - if: always() && needs.changes.outputs.container == 'true'

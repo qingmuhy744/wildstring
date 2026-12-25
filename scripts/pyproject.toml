@@ -1,0 +1,43 @@
+[project]
+name = "wildstring-tools"
+version = "0.1.0"
+description = "Development and release tools for WildString"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "mutagen>=1.47,<2",
+  "pillow>=13,<14",
+  "semver>=3,<4",
+  "websockets>=14,<18",
+  "mcp>=2,<3",
+  "bandit>=1.8,<2",
+  "httpx2>=2,<3",
+  "pre-commit>=4,<5",
+  "pre-commit-hooks>=5,<7",
+  "pytest>=8,<10",
+  "pytest-xdist>=3.6,<4",
+  "ruff>=0.16.8,<1",
+]
+
+[tool.uv]
+required-version = ">=0.13.1"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".cache", "runtime", "music"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4", "G"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["web_suites", "local_env", "gdrive_test_fixture"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-config --strict-markers"
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
+
+[tool.bandit]
+exclude_dirs = ["scripts/tests", ".cache", ".venv"]

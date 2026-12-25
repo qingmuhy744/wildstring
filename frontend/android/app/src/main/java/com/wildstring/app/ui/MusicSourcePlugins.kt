@@ -77,7 +77,7 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
 
 @Composable private fun LyricBadgePill(text: String, highlighted: Boolean = false) {
     Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+        shape = MaterialTheme.shapes.small,
         color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
     ) {

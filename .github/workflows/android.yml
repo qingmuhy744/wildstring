@@ -5,7 +5,9 @@ on:
     branches: [main]
     paths:
       - "frontend/android/**"
-      - "backend/**"
+      - "backend-go/**"
+      - "scripts/install_audio_deps.sh"
+      - "scripts/ci_synthetic_api.sh"
       - "scripts/serve_web_tests.py"
       - "tests/fixtures/audio/**"
       - "scripts/package_android.py"
@@ -203,7 +205,7 @@ jobs:
     needs: apk
     if: ${{ inputs.run_emulator == true || github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -227,14 +229,20 @@ jobs:
         with:
           name: android-instrumented-apks
           path: artifacts/test-apks
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
+          python-version: "3.12"
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
+          cache-dependency-glob: "scripts/uv.lock"
       - name: Start disposable synthetic API for native integration
         run: |
-          uv sync --frozen --project backend
+          uv sync --frozen --project scripts
+          scripts/install_audio_deps.sh
           bash scripts/ci_synthetic_api.sh start artifacts/android-synthetic-api.log
       - name: Enable emulator acceleration
         run: |

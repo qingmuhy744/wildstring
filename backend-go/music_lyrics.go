@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type lyricLine struct {
@@ -238,55 +241,83 @@ func (s *server) saveMusicLyrics(w http.ResponseWriter, r *http.Request, u user)
 	if body.Version < 1 || len(body.FileVersion) != 64 {
 		return failure(422, "invalid_lyrics")
 	}
-	var parsed lyricsValue
-	if body.Text != nil {
-		parsed, err = parseMusicLyrics(*body.Text)
-		if err != nil {
-			return err
-		}
-	}
-	tx, err := s.db.Begin(r.Context())
+	return s.writeLyricsEdit(w, r, u, id, t, body.Version, body.FileVersion, lyricEditSnapshot{Text: body.Text}, "")
+}
+
+type lyricEditSnapshot struct {
+	Text      *string         `json:"text"`
+	Selection *string         `json:"selected_candidate"`
+	Bundle    json.RawMessage `json:"portable_bundle"`
+	Lyrics    json.RawMessage `json:"lyrics,omitempty"`
+}
+
+func (s *server) writeLyricsEdit(w http.ResponseWriter, r *http.Request, u user, id string, t trackRecord, version int, fileVersion string, next lyricEditSnapshot, ref string) error {
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(r.Context())
+	defer tx.Rollback(ctx)
 	var locked int
-	if err = tx.QueryRow(r.Context(), "SELECT lyrics_version FROM tracks WHERE id=$1 FOR UPDATE", id).Scan(&locked); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT lyrics_version FROM tracks WHERE id=$1 FOR UPDATE", id).Scan(&locked); err != nil {
 		return err
 	}
 	doc, err := s.musicLyricsState(r, id, t, tx)
 	if err != nil {
 		return err
 	}
-	if locked != body.Version || doc["file_version"] != body.FileVersion {
+	if locked != version || doc["file_version"] != fileVersion {
 		return failure(409, "lyrics_version_conflict")
 	}
-	var effective any
-	if body.Text == nil {
-		effective = doc["observed"]
-		_, err = tx.Exec(r.Context(), "DELETE FROM music_lyric_overrides WHERE track_id=$1", id)
+	var before lyricEditSnapshot
+	err = tx.QueryRow(ctx, `SELECT o.text,o.selected_candidate,o.portable_bundle,t.lyrics
+	  FROM music_lyric_overrides o JOIN tracks t ON t.id=o.track_id WHERE t.id=$1 AND o.lyrics_version=$2`, id, locked).Scan(&before.Text, &before.Selection, &before.Bundle, &before.Lyrics)
+	if err != nil && err != pgx.ErrNoRows {
+		return err
+	}
+	source := "manual"
+	if ref != "" {
+		source = "restore"
+	} else if next.Text != nil && before.Text != nil && *next.Text == *before.Text {
+		next = before
+	}
+	effective := doc["observed"]
+	if next.Text == nil {
+		_, err = tx.Exec(ctx, "DELETE FROM music_lyric_overrides WHERE track_id=$1", id)
 	} else {
-		effective = parsed
-		if *body.Text == doc["text"] {
-			effective = doc["effective"]
+		if len(next.Lyrics) == 0 {
+			parsed, parseErr := parseMusicLyrics(*next.Text)
+			if parseErr != nil {
+				return parseErr
+			}
+			next.Lyrics, _ = json.Marshal(parsed)
 		}
-		_, err = tx.Exec(r.Context(), `INSERT INTO music_lyric_overrides(track_id,observed,text,lyrics_version) VALUES($1,$2,$3,$4) ON CONFLICT(track_id) DO UPDATE SET observed=excluded.observed,text=excluded.text,lyrics_version=excluded.lyrics_version,
- selected_candidate=CASE WHEN music_lyric_overrides.lyrics_version=$4-1 AND music_lyric_overrides.text=excluded.text THEN music_lyric_overrides.selected_candidate END,
- portable_bundle=CASE WHEN music_lyric_overrides.lyrics_version=$4-1 AND music_lyric_overrides.text=excluded.text THEN music_lyric_overrides.portable_bundle END`, id, doc["observed"], *body.Text, locked+1)
+		effective = next.Lyrics
+		_, err = tx.Exec(ctx, `INSERT INTO music_lyric_overrides(track_id,observed,text,lyrics_version,selected_candidate,portable_bundle)
+		 VALUES ($1,$2,$3,$4,$5,$6)
+		 ON CONFLICT(track_id) DO UPDATE SET observed=excluded.observed,text=excluded.text,lyrics_version=excluded.lyrics_version,selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle`, id, doc["observed"], *next.Text, locked+1, next.Selection, next.Bundle)
 	}
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(r.Context(), "UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1", id, effective); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1", id, effective); err != nil {
 		return err
 	}
-	if err = tx.Commit(r.Context()); err != nil {
+	if !reflect.DeepEqual(before, next) {
+		if _, err = insertTrackHistory(ctx, tx, id, t.LibraryID, u.ID, "track_lyrics", before, next, historyNote(source, ref, locked, []string{"lyrics"})); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.refreshMusicPortable(r.Context(), id)
+	s.refreshMusicPortable(ctx, id)
 	doc, err = s.musicLyricsState(r, id, t, s.db)
 	if err != nil {
 		return err
+	}
+	if ref != "" {
+		doc = object{"object_kind": "track_lyrics", "track_id": id, "restored": true, "record": doc}
 	}
 	writeJSON(w, 200, doc)
 	return nil

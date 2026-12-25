@@ -1,5 +1,3 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
-
 package com.wildstring.app
 
 import androidx.compose.foundation.background
@@ -7,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -24,21 +21,18 @@ import org.junit.Test
 class SongSheetMotionTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun interruptedThumbKeysAndArtistPageSettleAndSnap() {
-        val broken = InstrumentationRegistry.getArguments().getString("injectInstantThumb") == "true"
-        var style by mutableStateOf("vinyl")
+    @Test fun keysAndArtistPageSettleAndSnap() {
         var motion by mutableStateOf(true)
         var choosing by mutableStateOf(false)
         val taps = mutableListOf<TactileKind>()
         compose.setContent {
-            MaterialTheme(colorScheme = classicLightColors, motionScheme = MotionScheme.expressive()) {
+            MaterialTheme(colorScheme = lightColors, shapes = appShapes) {
                 CompositionLocalProvider(LocalTactileFeedback provides { taps += it }) {
-                    Box(Modifier.size(320.dp, 280.dp).background(classicLightColors.surfaceContainerHigh).testTag("page")) {
+                    Box(Modifier.size(320.dp, 280.dp).background(lightColors.surfaceContainerHigh).testTag("page")) {
                         SongActionPages(choosing, motion, listOf("First", "Second"), { choosing = false }, {}) {
                             Row(Modifier.fillMaxWidth().height(56.dp)) {
                                 QuickAction("Like", Icons.Default.Favorite, motion) {}
                             }
-                            PlaybackSkinSelector(style, motion && !broken) { style = it }
                             Spacer(Modifier.height(320.dp))
                         }
                     }
@@ -66,10 +60,7 @@ class SongSheetMotionTest {
                         last = image
                     } else changed += -1
                 }
-                // On reversal the retained velocity takes the thumb past its position at the tap.
-                // Measure each leg from its real turning point, not the smaller net displacement.
-                val movement = if (name == "retarget") edges.drop(edges.indexOf(edges.min())) else edges
-                val errors = MotionAssertions.continuousCurve(name, movement) +
+                val errors = MotionAssertions.continuousCurve(name, edges) +
                     MotionAssertions.landsAndStays(name, edges.indices.map { it * 16 }, edges, changed, settle)
                 assertTrue("$errors $edges", errors.isEmpty())
                 val peak = edges.zipWithNext().maxOf { (a, b) -> kotlin.math.abs(b - a) }
@@ -77,25 +68,6 @@ class SongSheetMotionTest {
                 return edges
             }
             val original = bounds("song-action-Like")
-            val start = bounds("skin-thumb").left
-            compose.onNodeWithTag("skin-vinyl").performClick()
-            assertTrue(taps.isEmpty())
-            val positions = sample("thumb", 560, {
-                assertEquals(original, bounds("song-action-Like"))
-                bounds("skin-thumb").left
-            }) { compose.onNodeWithTag("skin-cover").performClick() }
-            assertTrue(positions.last() - start > MotionAssertions.MIN_TRAVEL_PX)
-            assertEquals(listOf(TactileKind.Tap), taps)
-            style = "vinyl"
-            val incoming = listOf(positions.last()) + List(5) { clock.advanceTimeByFrame(); bounds("skin-thumb").left }
-            assertTrue(bounds("skin-thumb").left in (start + 1f)..(positions.last() - 1f))
-            val reversed = sample("retarget", 560, { bounds("skin-thumb").left }) { style = "cover" }
-            val approach = incoming + reversed.take(reversed.indexOf(reversed.min()) + 1)
-            // The first leg is interrupted before easing out. Bound every step against the intended travel.
-            assertTrue("Discontinuous interruption: $approach",
-                approach.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) <= (positions.last() - start) * .35f })
-            assertEquals(positions.last(), bounds("skin-thumb").left, 1f)
-
             key.performTouchInput { down(center) }
             // Clickable in a scroll parent waits for the platform tap timeout before emitting Press.
             clock.advanceTimeBy(android.view.ViewConfiguration.getTapTimeout().toLong(), ignoreFrameDuration = true)
@@ -107,12 +79,12 @@ class SongSheetMotionTest {
                 bounds("song-key-Like").width
             }) { key.performTouchInput { up() } }
             assertEquals(original.width, released.last(), 1f)
-            assertEquals(listOf(TactileKind.Tap, TactileKind.Tap), taps)
+            assertEquals(listOf(TactileKind.Tap), taps)
             val scroll = compose.onNodeWithTag("song-actions-scroll")
             // A press converted to scrolling must release the key without activating it.
             key.performTouchInput { swipe(center, center.copy(y = center.y - 220.dp.toPx()), durationMillis = 90) }
             clock.advanceTimeBy(800)
-            assertEquals(2, taps.size)
+            assertEquals(1, taps.size)
             val offset = scroll.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
             assertTrue(offset > 0f)
             val picker = sample("picker", 272, {
@@ -127,9 +99,6 @@ class SongSheetMotionTest {
             key.performScrollTo()
             clock.autoAdvance = false
             motion = false
-            style = "vinyl"
-            clock.advanceTimeByFrame()
-            assertEquals(start, bounds("skin-thumb").left, 1f)
             choosing = true
             clock.advanceTimeByFrame()
             compose.onNodeWithTag("song-actions-scroll").assertDoesNotExist()
@@ -147,7 +116,7 @@ class SongSheetMotionTest {
             assertFalse("Static press must be visible", still.sameAs(stage.captureToImage().asAndroidBitmap()))
             key.performTouchInput { cancel() }
             clock.advanceTimeByFrame()
-            assertEquals(2, taps.size)
+            assertEquals(1, taps.size)
             assertTrue("Cancelled press must clear in one frame", still.sameAs(stage.captureToImage().asAndroidBitmap()))
         } finally { clock.autoAdvance = true }
     }

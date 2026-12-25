@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
-import { audio, manageTab, test } from './helpers';
+import { readFile } from 'node:fs/promises';
+import { audio, manageTab, section, test } from './helpers';
 
 test.skip(
   process.env.WILDSTRING_TEST_GDRIVE !== '1',
@@ -83,6 +84,16 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await account.getByRole('button', { name: '测试连接' }).click();
   await expect(accounts.getByText('连接正常。', { exact: true })).toBeVisible();
 
+  const cache = accounts.getByRole('form', { name: '服务器缓存' });
+  const limit = cache.getByRole('spinbutton');
+  await expect(limit).toHaveValue('4096');
+  await limit.fill('512');
+  await cache.getByRole('button', { name: '保存缓存上限' }).click();
+  await expect(accounts.getByText('缓存上限已保存。')).toBeVisible();
+  const target = accounts.getByRole('form', { name: '播客存储' }).getByRole('combobox');
+  await expect(target.getByRole('option')).toHaveCount(1);
+  await cache.scrollIntoViewIfNeeded();
+  await visual(page, info, 'vps');
   const music = page.getByRole('region', { name: '音乐库配置', exact: true });
   const musicName = `我的云端音乐 ${info.project.name}`;
   await music.getByRole('button', { name: '新建音乐库', exact: true }).click();
@@ -141,6 +152,14 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   const selectedBookLibrary = page.getByLabel('书库', { exact: true });
   await expect(selectedBookLibrary.locator('option:checked')).toHaveText(bookName);
   const bookLibraryId = await selectedBookLibrary.inputValue();
+  await expect(page.getByRole('button', { name: '上传有声书' })).toHaveCount(0);
+  expect(
+    (
+      await page.request.post(`/api/v1/book-libraries/${bookLibraryId}/audiobooks`, {
+        headers: { 'X-Wildstring-Client': 'web' },
+      })
+    ).status(),
+  ).toBe(409);
   await page
     .locator('.bookshelf-grid')
     .getByRole('button', { name: /云端读本/ })
@@ -169,6 +188,39 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
     .poll(() => audiobook.evaluate((el: HTMLAudioElement) => el.currentTime))
     .toBeGreaterThan(0);
 
+  const bar = page.locator('.book-player-bar');
+  await bar.getByRole('button', { name: '暂停', exact: true }).click();
+  const root = '/api/v1/podcasts/transcription-';
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const worker = await (
+    await page.request.post(root + 'workers', { headers, data: { name: 'cloud-book' } })
+  ).json();
+  const claim = () =>
+    page.request.post(root + 'jobs/claim', {
+      headers: { Authorization: 'Bearer ' + worker.token, 'X-WildString-Worker-Protocol': '1' },
+      data: { capabilities: { job_types: ['audiobook'] } },
+    });
+  expect((await claim()).status()).toBe(204);
+  expect(
+    (
+      await page.request.put(root + 'workers/' + worker.worker.id + '/book-libraries', {
+        headers,
+        data: { library_ids: [bookLibraryId] },
+      })
+    ).ok(),
+  ).toBe(true);
+  await bar.getByRole('button', { name: '展开有声书播放器' }).click();
+  const stage = page.getByRole('dialog', { name: '展开有声书播放器' });
+  await stage.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await expect(stage.getByRole('status')).toContainText('本章暂无逐字稿');
+  await visual(page, info, 'book-transcript');
+  await stage.getByRole('button', { name: '生成逐字稿', exact: true }).click();
+  await expect(stage.getByText(/已加入转写队列/)).toBeVisible();
+  const job = await (await claim()).json();
+  expect(job.chapter_index).toBe(0);
+  expect(job.nas_audio_url).toBe(root + 'jobs/' + job.job_id + '/audio');
+  await stage.getByRole('button', { name: '收起全屏播放' }).click();
+
   await manageTab(page, '书库与存储');
   await books.getByRole('button', { name: bookName, exact: true }).click();
   await expect(bookControls.getByRole('button', { name: '清理缓存' })).toBeEnabled();
@@ -195,4 +247,82 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await expect(musicControls.getByRole('button', { name: '重新授权' })).toBeVisible();
   await musicControls.scrollIntoViewIfNeeded();
   await visual(page, info, 'reconnect');
+});
+
+test('可写 Drive 书库直传多轨有声书，配对原文后重新同步保持书目', async ({ page }, info) => {
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const post = async (path: string, data: object) => {
+    const response = await page.request.post('/api/v1/' + path, { headers, data });
+    expect(response.ok(), path).toBe(true);
+    return response.json();
+  };
+  await post('auth/login', { username: 'admin', password: 'disposable-browser-test-password' });
+  const { id: account_id } = await post('remote-storage/accounts', {
+    name: '云端托管',
+    scope_mode: 'drive_file',
+    client_id: 'browser-client-id',
+    client_secret: 'browser-fixture-secret',
+  });
+  const { authorization_url } = await post('remote-storage/authorize', { account_id });
+  const state = new URL(authorization_url).searchParams.get('state');
+  await post('remote-storage/finish', { state, code: 'browser-test-code' });
+  const { id: library_id } = await post('remote-storage/libraries', {
+    name: '托管有声书',
+    account_id,
+    collection: 'books',
+  });
+  await page.goto('/');
+  await section(page, '书架');
+  await page.getByLabel('书库', { exact: true }).selectOption(library_id);
+  const upload = page.getByRole('button', { name: '上传有声书' });
+  await expect(upload).toBeVisible();
+  await visual(page, info, 'audio-upload');
+  await page.setViewportSize({ width: 900, height: 720 });
+  await visual(page, info, 'audio-upload-narrow');
+  const buffer = await readFile(
+    new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url),
+  );
+  const choose = async (button: typeof upload) => {
+    const chooser = page.waitForEvent('filechooser');
+    await button.click();
+    return chooser;
+  };
+  const response = page.waitForResponse((r) => r.url().endsWith('/audiobooks'));
+  await (
+    await choose(upload)
+  ).setFiles(
+    ['第10章.mp3', '第2章.mp3'].map((name) => ({
+      name,
+      mimeType: 'audio/mpeg',
+      buffer,
+    })),
+  );
+  const result = await response;
+  expect(result.status()).toBe(201);
+  const { id } = await result.json();
+  const book = '/api/v1/books/' + id;
+  const manifest = await (await page.request.get(book + '/audiobook')).json();
+  expect(manifest.files.map((file: { relative_name: string }) => file.relative_name)).toEqual([
+    '第2章.mp3',
+    '第10章.mp3',
+  ]);
+  await page.getByRole('button', { name: '编辑书籍' }).click();
+  const attach = page.getByRole('button', { name: '上传电子书' });
+  const paired = page.waitForResponse((r) => r.url().endsWith(book + '/ebook'));
+  await (
+    await choose(attach)
+  ).setFiles({
+    name: '原文.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('第二章\n原文测试。'),
+  });
+  expect((await paired).status()).toBe(201);
+  const sync = await post('remote-storage/sync', { collection: 'books', library_id });
+  expect(sync.counts.errors).toBe(0);
+  const { items } = await (await page.request.get('/api/v1/books?library_id=' + library_id)).json();
+  expect(items).toMatchObject([{ id, has_audiobook: true, has_ebook: true }]);
+  expect(await (await page.request.get(book + '/audiobook/files/1/stream')).body()).toEqual(buffer);
+  expect((await (await page.request.get(book + '/ebook/download')).body()).toString()).toContain(
+    '原文测试',
+  );
 });

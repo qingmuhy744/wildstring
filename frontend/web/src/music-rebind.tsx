@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
 import { ImportFolderDialog, type ImportSelection } from './import-folder-dialog';
@@ -202,6 +202,20 @@ export function TrackSourceRebind({
     if (review && !moving) previewRegion.current?.scrollIntoView({ block: 'nearest' });
   }, [review, moving]);
 
+  const receiveJob = useCallback(
+    (next: RebindJob) => {
+      setJob(next);
+      if (next.status === 'completed') {
+        setReview(undefined);
+        setMessage(t('musicRebind.completed'));
+        applied.current();
+      } else if (next.status === 'failed') {
+        setError(errorCodeMessage(next.error || ''));
+      }
+    },
+    [t],
+  );
+
   useEffect(() => {
     if (!moving || !job) return;
     const controller = new AbortController();
@@ -210,14 +224,7 @@ export function TrackSourceRebind({
         .then(({ items }) => {
           const next = items.find((item) => item.id === job.id);
           if (!next || controller.signal.aborted) return;
-          setJob(next);
-          if (next.status === 'completed') {
-            setReview(undefined);
-            setMessage(t('musicRebind.completed'));
-            applied.current();
-          } else if (next.status === 'failed') {
-            setError(errorCodeMessage(next.error || ''));
-          }
+          receiveJob(next);
         })
         .catch((cause: Error) => {
           if (!controller.signal.aborted) setError(cause.message);
@@ -227,7 +234,7 @@ export function TrackSourceRebind({
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [endpoint, moving, job?.id, t]);
+  }, [endpoint, moving, job?.id, receiveJob]);
 
   async function openPicker() {
     setBusy(true);
@@ -281,7 +288,7 @@ export function TrackSourceRebind({
     setBusy(true);
     setError('');
     try {
-      setJob(
+      receiveJob(
         await api<RebindJob>(
           retry ? `${endpoint}/migrations/${job?.id}/retry` : `${endpoint}/rebind`,
           {

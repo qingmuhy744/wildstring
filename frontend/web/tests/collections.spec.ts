@@ -85,7 +85,7 @@ test('我喜欢重连分别恢复歌单目录和歌曲分页', async ({ page }, 
   await expect(page.getByRole('heading', { name: '♥ 我喜欢', exact: true })).toBeVisible();
   await expect(retry).toHaveCount(0);
   await expect(
-    page.getByText('喜欢的歌，留在这里。').or(page.getByRole('table', { name: '歌曲列表' })),
+    page.getByText('暂无喜欢的歌曲').or(page.getByRole('table', { name: '歌曲列表' })),
   ).toBeVisible();
   expect([lists, pages]).toEqual([2, 2]);
 });
@@ -120,7 +120,7 @@ test('默认我喜欢歌单、心形状态与刷新后持久化', async ({ page 
     .getByRole('table')
     .getByRole('button', { name: '取消喜欢 晴天测试曲', exact: true })
     .click();
-  await expect(page.getByText('喜欢的歌，留在这里。')).toBeVisible();
+  await expect(page.getByText('暂无喜欢的歌曲')).toBeVisible();
 });
 
 test('普通歌单创建、单曲与整页加入、排序移除和持久化', async ({ page }, info) => {

@@ -178,7 +178,7 @@ func (s *server) bookCover(w http.ResponseWriter, r *http.Request, u user) error
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	return nil
 }
-func (s *server) importBookCover(r *http.Request, root *os.Root, library, group string) (string, error) {
+func (s *server) importBookCover(r *http.Request, root *os.Root, library, group string, titles ...string) (string, error) {
 	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
 	if err != nil {
 		return "", err
@@ -192,7 +192,7 @@ func (s *server) importBookCover(r *http.Request, root *os.Root, library, group 
 	if err != nil {
 		return "", err
 	}
-	bases := []string{"cover", "folder", "front", filepath.Base(group)}
+	bases := append([]string{"cover", "folder", "front", filepath.Base(filepath.Join(root.Name(), dir))}, titles...)
 	for _, base := range bases {
 		for _, entry := range entries {
 			if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), ".") {

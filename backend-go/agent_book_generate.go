@@ -131,12 +131,31 @@ func (s *server) agentGenerateBookRule(w http.ResponseWriter, r *http.Request, u
 	if err != nil {
 		return err
 	}
-	proposal, err := s.agentBookModel(r, u, input.Connection, "Return a JSON object with proposed_rules containing series_aliases and noise_words, and book_ids containing evidence. Return {} when no change is justified.", object{"rules": rules, "books": books, "instructions": input.Instructions})
+	trace, err := agentID()
+	if err != nil {
+		return err
+	}
+	accepted := []object{}
+	if input.SourceDraft != "" {
+		err := s.db.QueryRow(r.Context(), `SELECT coalesce(jsonb_agg(jsonb_build_object('book_id',item->>'book_id','series_name',item->'metadata'->'series_name','series_index',item->'metadata'->'series_index')),'[]'::jsonb)
+		FROM go_agent_book_drafts d CROSS JOIN LATERAL jsonb_array_elements(d.payload->'items') item JOIN books b ON b.id=item->>'book_id' AND b.library_id=$3
+		WHERE d.id=$1 AND d.user_id=$2 AND d.kind='book_curation_batch' AND d.status='applied' AND d.before_values->>'library_id'=$3`, input.SourceDraft, u.ID, library).Scan(&accepted)
+		if err != nil {
+			return err
+		}
+		if len(accepted) == 0 {
+			return failure(404, "draft_not_found")
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	proposal, err := s.agentBookModel(r, u, input.Connection, "Return a JSON object with proposed_rules containing series_aliases and noise_words, and book_ids containing evidence. Return {} when no change is justified.", object{"rules": rules, "books": books, "instructions": input.Instructions, "accepted": accepted})
 	if err != nil {
 		return err
 	}
 	if len(proposal) == 0 {
-		writeJSON(w, 200, object{"status": "skipped_clean"})
+		writeJSON(w, 200, object{"status": "skipped_clean", "trace_id": trace})
 		return nil
 	}
 	var now int
@@ -148,12 +167,16 @@ func (s *server) agentGenerateBookRule(w http.ResponseWriter, r *http.Request, u
 	}
 	proposal["library_id"] = library
 	proposal["apply_to_existing"] = input.Apply
-	raw, _ := json.Marshal(object{"kind": "book_rule", "title": "Series recognition rules", "payload": proposal})
+	title := "系列识别规则"
+	if input.Locale == "en" {
+		title = "Series recognition rules"
+	}
+	raw, _ := json.Marshal(object{"kind": "book_rule", "title": title, "payload": proposal})
 	draft, _, err := s.agentCreateBookDraft(r, u, raw)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"status": "pending", "draft": draft})
+	writeJSON(w, 200, object{"status": "pending", "draft": draft, "trace_id": trace})
 	return nil
 }
 func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, u user) error {

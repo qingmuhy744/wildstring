@@ -8,7 +8,7 @@
 - **书架工具与封面边界**：[电台书架契约](../../contracts/bookshelf.md#ai-书目整理)
 - **整理授权与撤销边界**：[用户选择整理方式](../product/agent-application-policy.md)
 - **接入、传输、日志与运维**：[Agent、MCP 与通知运行说明](agent-platform.md)
-- **代码事实来源**：工具注册与必填声明以 `backend/src/wildstring/agent_common.py`、`backend/src/wildstring/agent_music_models.py`、`backend/src/wildstring/agent_book_models.py`、`backend/src/wildstring/agent_diagnostics.py` 为准；能力校验与执行路径以 `agent_platform.py`、`mcp_bridge.py`、`mcp_http.py` 为准；工具契约与变更流程约束见[工作约定](../../AGENTS.md)。
+- **代码事实来源** 以 [Go MCP 入口](../../backend-go/agent_mcp.go)、[音乐工具](../../backend-go/agent_music_tools.go)、[书籍工具](../../backend-go/agent_book_tools.go)与[诊断工具](../../backend-go/agent_diagnostic_tools.go)为准。变更流程见[工作约定](../../AGENTS.md)。
 
 ## 2. 六条硬准则与可检查判据
 
@@ -50,7 +50,7 @@
 
 1. **新旧任务对照**：以实际目标任务对比修改前后的工具调用链路、总调用次数、回包规模及错误分支。
 2. **契约与 Schema 实测**：列出真实生成（非手拼）的公开 Schema、`tools/list` 目录字节增量、角色/scope 可见性、`annotations` 四项布尔提示的准确语义，以及典型成功与失败样例。
-3. **双传输验证**：至少覆盖 stdio（`mcp_bridge`）与 Streamable HTTP（`/mcp`）两条传输路径，实测跨库越权/404 掩码、版本/摘要冲突、大对象分页或摘要截断，以及输入校验 `422`（`issues`）恢复路径。
+3. **双传输验证**：至少覆盖 stdio（`wildstring-go mcp-stdio`）与 Streamable HTTP（`/mcp`）两条传输路径，实测跨库越权/404 掩码、版本/摘要冲突、大对象分页或摘要截断，以及输入校验 `422`（`issues`）恢复路径。
 
 ## 5. 短例对照
 

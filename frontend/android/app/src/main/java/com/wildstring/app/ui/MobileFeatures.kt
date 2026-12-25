@@ -66,9 +66,9 @@ internal fun MobileShortcuts(
             OutlinedButton(
                 onClick = { open(route) },
                 modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 54.dp),
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface),
+                shape = MaterialTheme.shapes.small,
+                border = null,
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface),
                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 6.dp),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
@@ -289,7 +289,7 @@ private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
     var capacity by remember { mutableIntStateOf(downloads.capacityGb) }
     var confirm by remember { mutableStateOf<OfflineEntry?>(null) }
     val panel = MaterialTheme.colorScheme.surfaceContainer
-    val shape = RoundedCornerShape(14.dp)
+    val shape = MaterialTheme.shapes.large
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val numbers = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
     LazyColumn(Modifier.fillMaxSize().testTag("offline-list"), contentPadding = PaddingValues(16.dp),

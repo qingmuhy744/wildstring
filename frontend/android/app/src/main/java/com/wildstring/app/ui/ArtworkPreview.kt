@@ -58,7 +58,7 @@ import kotlinx.coroutines.withContext
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF10110F)).safeDrawingPadding()
+        BoxWithConstraints(Modifier.fillMaxSize().background(darkColors.background).safeDrawingPadding()
             .testTag("artwork-preview").pointerInput(onClose) { detectTapGestures(onTap = { onClose() }) }, contentAlignment = Alignment.Center) {
             val density = androidx.compose.ui.platform.LocalDensity.current
             val imageSize = minOf(maxWidth, maxHeight, 900.dp)

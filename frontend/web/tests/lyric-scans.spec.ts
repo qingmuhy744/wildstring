@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { pluginZip } from './plugin-fixture';
 import { login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -19,24 +19,7 @@ test('真实后台歌词洗版：范围、频率设置、确认与恢复，保�
   const lockUrl = `/api/v1/manage/tracks/${track.id}/lyric-lock`;
   const original = await (await page.request.get(editorUrl)).json();
   const pluginId = `lyric-${info.project.name}`;
-  const zip = execFileSync(
-    'backend/.venv/bin/python',
-    [
-      '-c',
-      `
-import io,json,zipfile,sys
-t=json.load(sys.stdin); b=io.BytesIO()
-detail={'id':'song','title':t['title'],'artists':t['artists'],'duration_ms':t['duration_ms'],'fields':{'title':t['title'],'artists':t['artists']},'source_url':'https://example.com/song'}
-lyrics={'kind':'synced','format':'krc','lines':[{'time_ms':1000,'text':'Synthetic lyric','words':[{'start_ms':1000,'end_ms':2000,'text':'Synthetic lyric'}]}],'layers':{'translation':[{'time_ms':1000,'text':'合成中文译文'}]}}
-adapter='class Plugin:\\n def search(self,c,q): return '+repr([detail])+'\\n def metadata(self,c,v): return '+repr([detail])+'\\n def lyrics(self,c,v): return '+repr({'original':'synthetic','normalized':lyrics})+'\\n'
-with zipfile.ZipFile(b,'w') as z:
- z.writestr('manifest.json',json.dumps({'id':t['plugin_id'],'name':'洗版合成来源','version':'1.0.0','api_version':2,'request_pacing':True,'license':'GPL-3.0-only','upstream':'https://example.com','settings':[]}))
- z.writestr('adapter.py',adapter.replace('\\\\n','\\n'))
-sys.stdout.buffer.write(b.getvalue())
-`,
-    ],
-    { cwd: '../..', input: JSON.stringify({ ...track, plugin_id: pluginId }) },
-  );
+  const zip = pluginZip(pluginId, '洗版合成来源', { track });
   const pluginUrl = `/api/v1/manage/source-plugins/${pluginId}`;
   expect(
     (
@@ -50,7 +33,7 @@ sys.stdout.buffer.write(b.getvalue())
     (
       await page.request.put(pluginUrl, {
         headers,
-        data: { version: 1, enabled: true, priority: 0 },
+        data: { version: 1, enabled: true, lyrics_enabled: true, priority: 0 },
       })
     ).ok(),
   ).toBe(true);

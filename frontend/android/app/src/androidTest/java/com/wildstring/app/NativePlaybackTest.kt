@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
+import android.view.KeyEvent
 import android.view.ViewTreeObserver
 import androidx.compose.ui.test.*
 import androidx.compose.ui.geometry.Offset
@@ -180,7 +181,7 @@ class NativePlaybackTest {
         } finally { executor.shutdownNow() }
     }
 
-    private fun capture(name: String, resized: Boolean = false, style: String? = null, dark: Boolean? = null) {
+    private fun capture(name: String, resized: Boolean = false, dark: Boolean? = null) {
         stage("capture begin $name")
         if (dark != null) {
             val tag = if (dark) "appearance-dark" else "appearance-light"
@@ -196,35 +197,14 @@ class NativePlaybackTest {
         automation.waitForIdle(500, 5_000)
         val deadline = SystemClock.elapsedRealtime() + 15_000
         while (true) {
-            if (style != null) {
-                compose.mainClock.advanceTimeBy(50)
-                compose.waitForIdle()
-            }
             val image = checkNotNull(automation.takeScreenshot())
             // SurfaceFlinger can still expose the old portrait buffer after layout has resized.
             val resizedFrame = !resized || (image.width == expectedWindow.width && image.height == expectedWindow.height &&
                 android.graphics.Color.red(image.getPixel(image.width - 20, image.height / 2)) > 8)
-            // Semantics can update before the emulator compositor presents the new visual.
-            // Check a blank part of the cassette label / record surface in the real screenshot.
-            val styleFrame = if (style == null) true else {
-                val bounds = compose.onNodeWithTag("playback-visual-$style").fetchSemanticsNode().boundsInRoot
-                val side = minOf(bounds.width, bounds.height)
-                val x = (bounds.left + side * if (style == "cassette") .85f else .5f).toInt()
-                val y = (bounds.top + side * if (style == "cassette") .44f else .18f).toInt()
-                if (x !in 0 until image.width || y !in 0 until image.height) false else {
-                    val pixel = image.getPixel(x, y)
-                    val red = android.graphics.Color.red(pixel)
-                    val green = android.graphics.Color.green(pixel)
-                    val blue = android.graphics.Color.blue(pixel)
-                    if (style == "cassette") kotlin.math.abs(red - 233) < 12 && kotlin.math.abs(green - 221) < 12 && kotlin.math.abs(blue - 196) < 12
-                    else red in 15..65 && green in 20..75 && blue in 10..60
-                }
-            }
-            // The cassette paper is light in both themes. Also check the surrounding deck.
             val frameReady = dark == null || android.graphics.Color.red(
                 image.getPixel(image.width - 20, image.height / 2),
             ).let { if (dark) it in 9..110 else it >= 160 }
-            val fresh = resizedFrame && styleFrame && frameReady
+            val fresh = resizedFrame && frameReady
             if (fresh) {
                 file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 image.recycle()
@@ -232,7 +212,7 @@ class NativePlaybackTest {
                 return
             }
             image.recycle()
-            check(SystemClock.elapsedRealtime() < deadline) { "Display has not rendered a complete ${style ?: "resized"} frame" }
+            check(SystemClock.elapsedRealtime() < deadline) { "Display has not rendered a complete resized frame" }
             SystemClock.sleep(200)
         }
     }
@@ -273,7 +253,7 @@ class NativePlaybackTest {
             runCatching { captureFailure() }
             throw failure
         } finally {
-            runCatching { onAndroidMain { resumedActivity()?.let { ViewModelProvider(it)[MusicViewModel::class.java] }?.let { vm -> vm.settings.playbackStyle("cover"); vm.settings.appearance("system"); vm.settings.orientation("auto"); vm.repository.session.invalidate(); vm.controller?.stop(); vm.controller?.clearMediaItems() } } }
+            runCatching { onAndroidMain { resumedActivity()?.let { ViewModelProvider(it)[MusicViewModel::class.java] }?.let { vm -> vm.settings.appearance("system"); vm.settings.orientation("auto"); vm.repository.session.invalidate(); vm.controller?.stop(); vm.controller?.clearMediaItems() } } }
             shellForTest("cmd uimode night $previousNight")
             activeVm = null
             stage("test cleanup complete $name")
@@ -316,12 +296,12 @@ class NativePlaybackTest {
         changeSystemNightMode("yes")
         waitForConfigurationTag("appearance-dark")
         compose.onNodeWithTag("player-phone").assertExists()
-        capture("classic-dark-phone.png")
+        capture("lyrics-dark-phone.png")
         changeSystemNightMode("no")
         waitForConfigurationTag("appearance-light")
         compose.onNodeWithTag("player-phone").assertExists()
         assertTrue(kotlin.math.abs(compose.runOnIdle { player.currentPosition } - nightPosition) < 500)
-        capture("classic-light-phone.png")
+        capture("lyrics-light-phone.png")
         assertNotNull(runBlocking { vm.repository.cachedCatalog(CatalogQuery()) })
         assertNotNull(runBlocking { vm.repository.cachedLyrics("fixture-track") })
         assertTrue(session.requests.filter { it.path?.contains("/stream") == true }.all { it.getHeader("Cookie")?.contains("wildstring_session=instrumentation") == true })
@@ -347,8 +327,7 @@ class NativePlaybackTest {
         assertFalse(vm.state.value.current!!.loved)
     }
 
-    /** One display change for every tablet check: the record and tape styles, then lyrics. */
-    @Test fun tabletLayoutKeepsStylesLyricsAndPosition() = withPlayback("tablet") { session ->
+    @Test fun tabletLayoutKeepsCoverLyricsAndPosition() = withPlayback("tablet") { session ->
         val vm = session.vm
         val player = session.player
         val before = compose.runOnIdle { player.currentPosition }
@@ -358,109 +337,97 @@ class NativePlaybackTest {
             compose.onNodeWithTag("player-visual-stage-tablet").assertIsDisplayed()
             checkPlayerActions()
             capture("tablet-player.png", resized = true)
-            for (style in listOf("vinyl", "cassette")) {
-                compose.runOnIdle { vm.settings.playbackStyle(style) }
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("playback-visual-$style").fetchSemanticsNodes().isNotEmpty() }
-                compose.mainClock.advanceTimeBy(450)
-                compose.waitForIdle()
-                capture("player-$style-tablet.png", resized = true, style = style)
-            }
-            compose.runOnIdle { vm.settings.playbackStyle("cover") }
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("playback-visual-cover").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("来自测试接口的歌词").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
             assertTrue(kotlin.math.abs(compose.runOnIdle { player.currentPosition } - before) < 500)
             capture("tablet-lyrics.png", resized = true)
 
-            // A landscape window shows the cassette deck itself, not the wide two-column layout.
-            compose.runOnIdle { vm.settings.playbackStyle("cassette") }
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag("cassette-deck").fetchSemanticsNodes().isNotEmpty() }
             compose.runOnIdle { vm.settings.appearance("light") }
-            capture("cassette-tablet-landscape-light.png", resized = true, style = "cassette", dark = false)
+            capture("player-tablet-landscape-light.png", resized = true, dark = false)
             compose.runOnIdle { vm.settings.appearance("dark") }
-            capture("cassette-tablet-landscape-dark.png", resized = true, style = "cassette", dark = true)
-
-            // Portrait keeps the cassette on top with a lyric frame below it.
+            capture("player-tablet-landscape-dark.png", resized = true, dark = true)
             shellForTest("wm size 1000x1600")
             expectedWindow = WindowSpec(1000, 1600, 160)
             waitForAndroidWindow("portrait tablet")
             compose.onNodeWithTag("player-tablet").assertIsDisplayed()
-            compose.onNodeWithTag("cassette-deck").assertDoesNotExist()
-            capture("cassette-tablet-portrait-dark.png", resized = true, style = "cassette", dark = true)
+            compose.onNodeWithTag("playback-visual-cover").assertIsDisplayed()
+            capture("player-tablet-portrait-dark.png", resized = true, dark = true)
             compose.runOnIdle { vm.settings.appearance("light") }
-            capture("cassette-tablet-portrait-light.png", resized = true, style = "cassette", dark = false)
-            compose.runOnIdle { vm.settings.appearance("system"); vm.settings.playbackStyle("cover") }
+            capture("player-tablet-portrait-light.png", resized = true, dark = false)
+            compose.runOnIdle { vm.settings.appearance("system") }
         } finally { resetToPhoneBaseline() }
         waitForConfigurationTag("player-phone")
     }
 
-    /** Styles share the same Media3 entry and fully cached audio while paused. */
-    @Test fun playbackStylesKeepTheSameAudioAndArtworkPreview() = withPlayback("styles") { session ->
+    @Test fun hardwareKeysActivateControlsAndRespectTextEditing() = withPlayback("keyboard") { session ->
+        fun key(code: Int, modifiers: Int = 0) {
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                InstrumentationRegistry.getInstrumentation().sendKeySync(
+                    KeyEvent(now, SystemClock.uptimeMillis(), action, code, 0, modifiers),
+                )
+            }
+            compose.waitForIdle()
+        }
+        key(KeyEvent.KEYCODE_SPACE)
+        compose.waitUntil(10_000) { session.vm.state.value.playing }
+        key(KeyEvent.KEYCODE_SPACE)
+        compose.waitUntil(10_000) { !session.vm.state.value.playing }
+        val sleep = compose.onNodeWithTag("music-sleep-timer")
+        key(KeyEvent.KEYCODE_TAB)
+        sleep.performSemanticsAction(SemanticsActions.RequestFocus)
+        sleep.assertIsFocused()
+        key(KeyEvent.KEYCODE_TAB)
+        sleep.assertIsNotFocused()
+        key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+        sleep.assertIsFocused()
+        key(KeyEvent.KEYCODE_SPACE)
+        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertIsDisplayed()
+        key(KeyEvent.KEYCODE_ESCAPE)
+        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertDoesNotExist()
+        assertFalse(session.vm.state.value.playing)
+        key(KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON)
+        compose.waitUntil(10_000) { session.vm.state.value.playing }
+        key(KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON)
+        compose.waitUntil(10_000) { !session.vm.state.value.playing }
+        key(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("catalog-search") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        key(KeyEvent.KEYCODE_A)
+        key(KeyEvent.KEYCODE_SPACE)
+        key(KeyEvent.KEYCODE_B)
+        key(KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON)
+        compose.onNodeWithTag("catalog-search").assertTextContains("a b")
+        assertFalse(session.vm.state.value.playing)
+    }
+
+    @Test fun artworkPreviewAndThemeKeepTheSameAudio() = withPlayback("cover") { session ->
         val vm = session.vm
         val player = session.player
         compose.waitUntil(20_000) { vm.audioCache.bytes() >= session.audio.size }
-        compose.runOnIdle { vm.settings.appearance("system") }
-        val styleEntry = compose.runOnIdle { player.currentMediaItem!!.mediaId }
-        val stylePosition = compose.runOnIdle { player.currentPosition }
-        val styleStreams = session.streamRequests()
-        for ((key, labelResource) in listOf("vinyl" to R.string.style_vinyl, "cassette" to R.string.style_cassette, "cover" to R.string.style_cover)) {
-            val label = compose.activity.getString(labelResource)
-            stage("style begin $key")
-            val playerBack = if (compose.onAllNodesWithContentDescription("返回封面").fetchSemanticsNodes().isNotEmpty()) "返回封面" else uiString(R.string.player_collapse)
-            compose.onNodeWithContentDescription(playerBack).performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.settings_title)).fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithTag("mini-player-open").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithTag("player-phone").fetchSemanticsNodes().isNotEmpty() }
-            if (compose.onAllNodesWithContentDescription(uiString(R.string.settings_title)).fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithTag("mini-player-open").fetchSemanticsNodes().isNotEmpty()) {
-                compose.onNodeWithTag("mini-player-open").performClick()
-            } else if (compose.onAllNodesWithContentDescription(uiString(R.string.settings_title)).fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithTag("player-visual-stage").fetchSemanticsNodes().isNotEmpty()) {
-                compose.onNodeWithTag("player-visual-stage").performTouchInput { swipeDown(startY = 120f, endY = 680f, durationMillis = 500) }
-            }
-            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(uiString(R.string.settings_title)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
-            compose.onNodeWithTag("setting-category-appearance").performClick()
-            compose.onNodeWithTag("setting-playback-style").performScrollTo().performClick()
-            waitForDialogWindow("style choice $key")
-            compose.onNode(hasText(label) and hasAnyAncestor(isDialog()), useUnmergedTree = true).performClick()
-            waitForActivityWindow()
-            compose.onNodeWithTag("settings-back").performClick()
-            compose.onNodeWithTag("settings-back").performClick()
-            compose.onNodeWithTag("mini-player-open").performClick()
-            compose.mainClock.advanceTimeBy(250)
-            compose.waitForIdle()
-            // The platform dialog exits on Android's clock, independently of Compose's clock.
-            compose.waitUntil(10_000) {
-                runCatching { compose.onNodeWithTag("playback-visual-$key").assertIsDisplayed() }.isSuccess
-            }
-            compose.onNodeWithTag("playback-visual-$key").assertIsDisplayed()
-            compose.onNodeWithContentDescription(uiString(R.string.settings_playback_style)).assertDoesNotExist()
-            assertEquals(key, vm.settings.state.value.playbackStyle)
-            assertEquals(styleEntry, compose.runOnIdle { player.currentMediaItem!!.mediaId })
-            assertFalse(compose.runOnIdle { player.playWhenReady })
-            assertTrue(kotlin.math.abs(compose.runOnIdle { player.currentPosition } - stylePosition) < 250)
-            compose.onNodeWithTag("playback-visual-$key").performTouchInput { longClick() }
+        val entry = compose.runOnIdle { player.currentMediaItem!!.mediaId }
+        val position = compose.runOnIdle { player.currentPosition }
+        val streams = session.streamRequests()
+        for (dark in listOf(false, true)) {
+            compose.runOnIdle { vm.settings.appearance(if (dark) "dark" else "light") }
+            compose.onNodeWithTag("playback-visual-cover").assertIsDisplayed()
+            capture(if (dark) "player-dark-phone.png" else "player-light-phone.png", dark = dark)
+            compose.onNodeWithTag("playback-visual-cover").performTouchInput { longClick() }
             waitForArtworkWindow()
-            if (key == "vinyl") capture("player-artwork-preview.png")
-            if (key == "cassette") InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            else compose.onNodeWithContentDescription(uiString(R.string.art_prev_close)).performClick()
+            if (dark) {
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            } else {
+                capture("player-artwork-preview.png")
+                compose.onNodeWithContentDescription(uiString(R.string.art_prev_close)).performClick()
+            }
             waitForActivityWindow()
             compose.onNodeWithTag("artwork-preview").assertDoesNotExist()
-            compose.onNodeWithTag("playback-visual-$key").assertIsDisplayed()
-            assertEquals(styleEntry, compose.runOnIdle { player.currentMediaItem!!.mediaId })
+            compose.onNodeWithTag("playback-visual-cover").assertIsDisplayed()
+            assertEquals(entry, compose.runOnIdle { player.currentMediaItem!!.mediaId })
             assertFalse(compose.runOnIdle { player.playWhenReady })
-            assertTrue(kotlin.math.abs(compose.runOnIdle { player.currentPosition } - stylePosition) < 250)
-            if (key != "cover") {
-                capture("player-$key-phone.png", style = key)
-            }
-            if (key == "vinyl") {
-                changeSystemNightMode("yes")
-                waitForConfigurationTag("appearance-dark")
-                compose.onNodeWithTag("playback-visual-vinyl").assertIsDisplayed()
-                capture("player-vinyl-dark-phone.png", style = key)
-                changeSystemNightMode("no")
-                waitForConfigurationTag("appearance-light")
-            }
-            stage("style complete $key")
+            assertTrue(kotlin.math.abs(compose.runOnIdle { player.currentPosition } - position) < 250)
         }
-        assertEquals("Changing style must not reopen audio", styleStreams, session.streamRequests())
+        assertEquals("Preview must not reopen audio", streams, session.streamRequests())
     }
 
     @Test fun artworkPreviewPanTracksScreenDistanceAfterZoom() = withPlayback("artwork-pan") { _ ->
@@ -777,7 +744,7 @@ class NativePlaybackTest {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         activeVm = vm
         compose.runOnIdle {
-            vm.settings.playbackStyle("cover"); vm.settings.appearance("system"); vm.settings.orientation("sensor")
+            vm.settings.appearance("system"); vm.settings.orientation("sensor")
             if (vm.state.value.connected || vm.repository.session.endpoint != null) {
                 vm.repository.session.invalidate(); vm.controller?.stop(); vm.controller?.clearMediaItems()
             }
@@ -842,7 +809,7 @@ class NativePlaybackTest {
         compose.onNodeWithText(uiString(R.string.connect_sign_in)).performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.waitUntil(30_000) { compose.onAllNodesWithText("接口测试专辑").fetchSemanticsNodes().isNotEmpty() }
         stage("login complete")
-        compose.runOnIdle { vm.settings.playbackStyle("cover"); vm.settings.appearance("system"); vm.settings.orientation("sensor") }
+        compose.runOnIdle { vm.settings.appearance("system"); vm.settings.orientation("sensor") }
         compose.onNodeWithText("接口测试专辑").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("接口测试歌曲").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("接口测试歌曲").performClick()

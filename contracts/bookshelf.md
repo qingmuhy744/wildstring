@@ -38,7 +38,7 @@ Android 阅读器长按选段后可直接打开阅读助手，手机使用已有
 
 Web「管理中心 → 书架 → 书库与存储」默认显示库列表。卡片进入管理详情，更多操作按钮与桌面右键共用快捷菜单。所有者在独立页内表单新建或编辑，创建和保存后回到目标库的详情。创建后由用户决定是否扫描。详情提供库概览、扫描与待确认文件或 Drive 同步、成员授权、迁移及删除。使用「在书架中打开」按目标库筛选书目，空库也保留当前筛选。
 
-`DELETE /api/v1/books/{book_id}` 和 `POST /api/v1/books/{book_id}/rescan` 需要 `books:manage_libraries`、实际书库访问授权和客户端标头。所有者和曲库管理员可用该入口及配对拆分。资料编辑员可编辑元数据及章节标题。删除书目返回 204，级联删除账号进度、书签和批注，清理托管副本、电子书缓存，以及 Drive 的服务端索引和本机热缓存。保留导入源与 Drive 原文件，后续扫描可再次导入。
+`DELETE /api/v1/books/{book_id}` 和 `POST /api/v1/books/{book_id}/rescan` 需要 `books:manage_libraries`、实际书库访问授权和客户端标头。所有者和曲库管理员可用该入口及配对拆分。资料编辑员可编辑元数据及章节标题。删除书目返回 204，级联删除账号进度、书签和批注，清理托管副本、电子书缓存，以及 Drive 的服务端索引和服务器热缓存。保留导入源与 Drive 原文件，后续扫描可再次导入。
 
 单书重扫读取该书关联的导入文件、所属分盘目录或直传托管副本，沿用本地修复的元数据与进度保留规则，并刷新封面与便携侧车。已有章节无法安全匹配时按修复冲突返回。Drive 单书重扫返回 409 `remote_storage_local_operation`。
 
@@ -103,11 +103,13 @@ Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架
 
 ### Google Drive 书库
 
-所有者在「管理中心 → 书架 → 书库与存储」选择 Google Drive，按[共享存储契约](storage-and-podcast-resources.md#google-drive-音乐库与书库schema-64)绑定目录和设置本机缓存。书库列表提供 `storage_backend`，所有者可查看绑定、授权状态、最近同步时间与热缓存占用。书库默认授权、明确成员授权与自动配对沿用书架规则。
+所有者在「管理中心 → 书架 → 书库与存储」选择 Google Drive，按[共享存储契约](storage-and-podcast-resources.md#google-drive-媒体存储)绑定目录和设置服务器热缓存。书库列表提供 `storage_backend`，所有者可查看绑定、授权状态、最近同步时间与热缓存占用。书库默认授权、明确成员授权与自动配对沿用书架规则。
 
-所选目录首次树扫描、后续变更同步入库。电子书首次解析在有体积上限的临时文件中进行，章节和图片落在 `book_cache`，日常阅读只读本机缓存。电子书原文件以及有声书分章播放走同源既有端点，有声书头部和容器末尾按需通过 Range 获取，需探测 M4B 章节时使用临时文件。远端文件移出或删除时，已解析电子书仍可阅读，受影响的原书下载或有声文件播放需要重新同步或恢复原文件。多文件有声书重新同步时按保留的文件更新章节表。
+首次同步扫描所选目录，后续按变更同步。EPUB 和 TXT 的章节与图片在服务端解析并保存。PDF 的目录、检索、分行和页面渲染由服务端按版本读取原件。电子书下载和有声书播放使用同源端点，支持 Range。客户端无需 Drive 凭据。音频探测逐个暂存文件，读取标签、时长和内嵌章节后释放临时文件。已解析的 EPUB 和 TXT 正文在云端原件缺失后仍可阅读。下载原件、收听缺失音轨或渲染尚未缓存的 PDF 页面需先恢复文件并同步。
 
-云端书库的 EPUB/TXT/PDF 直传仅向已授权的 `drive.file` 托管书库开放，仍使用 `POST /api/v1/books/upload` 或 `POST /api/v1/books/{id}/ebook`。云端上传需由所有者显式选定书库。省略 `library_id` 的上传继续选择本地独立副本书库。有声书由目录同步入库。配对与拆分转移服务端载体引用和个人状态，源文件继续存放在原 Drive 路径。
+所有者在 Web 书架选定已连接的 `drive.file` 托管书库后，可上传电子书和有声书。选择只读 Drive 书库时隐藏两项上传操作。电子书仍使用 `POST /api/v1/books/upload` 或 `POST /api/v1/books/{id}/ebook`。省略 `library_id` 的独立上传继续选择本地独立副本书库。通过「编辑书籍 → 上传电子书」附加原文时，文件存入对应的有声书文件夹。配对与拆分仅转移服务端载体引用和个人状态，Drive 上的原文件保留在原处。
+
+`POST /api/v1/book-libraries/{library}/audiobooks` 只允许所有者向可写 Drive 书库上传，每次提交一本书。以 multipart 的一个或多个 `file` 字段提交 MP3、M4A、M4B、FLAC、OGG、Opus 或 WAV 音轨。服务端在绑定目录下创建独立文件夹，逐轨上传，按文件名自然排序，成功返回 201 和 `{id}`。账号角色不足返回 403，Drive 只读返回 409，无法识别音频返回 422 `audiobook_invalid`。上传失败时尝试清理本次创建的目录，原有文件不变。也可直接同步已有的 Drive 目录。仅当子目录内有唯一一本电子书且书库启用了自动配对，才尝试与同目录的有声书自动配对。
 
 ## 载体、上传与阅读协议
 
@@ -115,11 +117,11 @@ Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标
 
 同一本书可含电子书、有声书或两者。扫描同库识别配对，同文件夹已有外部上传书籍或候选歧义时保持独立，多文件有声书目录追加文件增量保留书目与进度；有管理权限的账号可显式配对（迁移并清理被并入目录的托管副本与侧车）或拆分。章节和媒体请求按书籍真实所属库授权，未授权时返回 404。有声书独立播放和记录进度，音乐和播客继续使用各自的队列、接续和统计。
 
-上传入口只收 EPUB、TXT、PDF 和书籍封面（上传封面限制体积与像素解码边界）。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。有声书通过只读扫描来源进入书库。
+电子书上传入口只收 EPUB、TXT 和 PDF。书籍封面单独上传，限制体积与像素解码边界。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 
-EPUB、TXT 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。正文与图片放入 `book_cache`，缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
+EPUB、TXT 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
 
 `GET /api/v1/books/{book_id}/ebook/manifest` 逐章返回 `is_group` 与可空 `target_spine_index`。TXT 仅季或卷层级的单标题块、EPUB 仅含标题块的页面在后面有可读章时视作分组。连续分组指向之后首个非空可读章的原始 `spine_index`。普通章、无标题续段、卷首正文、纯图封面与无后继的尾页返回 false 和 null。客户端目录与顺序导航可跳转到目标，恢复、搜索、书签、批注仍使用原锚点，不重排或删除章节。
 
@@ -252,7 +254,7 @@ Web 播放条的封面或章节名展开双栏播放器，书名返回书籍详�
 
 已配对时另有「原文」。优先匹配服务端返回的对齐章节，也可手动选章，跨章演播时可切到下一段原文。补齐或换版后，检查配对原文或重新匹配即可复用现有稿件，无需重新转写。后端采用两阶段确定性对齐：先做全局唯一 8 字短语与严格递增序列（LIS）快匹配，不足时在 3-gram IDF 加权候选窗口内做局部 5-gram / 3-gram 容错精对齐（容忍一定程度的中文同音错字及一轨跨多章／多轨合一章）；证据不足时诚实返回 `insufficient` 而不瞎猜。Web 与 Android 共用服务端返回的 `paragraph_anchors` 为已对齐段落提供时间锚点与点击跳听，未匹配段落保留原文，不对缺失段落推算时间，不覆盖电子书或改写阅读断点。
 
-Android 手机上从播放器顶部点击或左右滑动切换封面、逐字稿和「问 AI」。「章节」打开独立的底部目录，宽屏在播放器右侧切换。听书逐字稿只显示起始时间和有意义的角色名，匿名编号不占一行。逐字稿使用本章任务，允许具有编辑权限的用户在已授权的本地书库发起生成。当前句高亮、点击跳转和恢复跟读沿用播客组件。整本进度按可见音轨时长累加，落在章节边界时定位到下一可见章节。音轨时长不全或正在播放隐藏章节时只提供本章进度。整本切换只改变定位方式，存储和跨设备接续仍按章记录。
+Android 手机上从播放器顶部点击或左右滑动切换封面、逐字稿和「问 AI」。「章节」打开独立的底部目录，宽屏在播放器右侧切换。听书逐字稿只显示起始时间和有意义的角色名，匿名编号不占一行。逐字稿使用本章任务，允许具有编辑权限的用户在已授权的本地或 Google Drive 书库发起生成。当前句高亮、点击跳转和恢复跟读沿用播客组件。整本进度按可见音轨时长累加，落在章节边界时定位到下一可见章节。音轨时长不全或正在播放隐藏章节时只提供本章进度。整本切换只改变定位方式，存储和跨设备接续仍按章记录。
 
 Web 和 Android 的阅读与听书「问 AI」仅在有可用模型连接时展示。听书支持回顾近期情节或提出一个具体问题，点击发送时按当前章内位置确定截止点。引用默认折叠，点开可回听并返回原位置，保留播放或暂停状态。回退至截止点之前、切换章节或离开问答页后清除旧结果。位置限制不等于实际听过，跳过的前文也可能入选。
 
@@ -260,4 +262,4 @@ Web 和 Android 的阅读与听书「问 AI」仅在有可用模型连接时展�
 - `GET /api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}` 读取从零开始的章节。需要 `books:read` 和书库可见性。返回任务状态（含 `version`）、授权节点是否已配置和可用稿件。时间码以章首为零，单位为秒。
 - `GET /api/v1/books/{book_id}/audiobook/transcripts/{chapter_index}/reference?reference_book_id=...&reference_spine=...` 为已完成转写的有声章节定位配对（或手动指定参考书的）电子书章节锚点，返回 `status`、`reference_book_id`、`reference_book_title`、`reference_revision`、`chapters`、命中段落锚点 `anchors`、`aligned_spine` 与单章段落时间锚点 `paragraph_anchors`（`{block_index, segment_index, start_ms, end_ms}`，供 Web 与 Android 共用，不插值缺失段落）；PDF 参考书返回 `status="unsupported"`，无匹配或证据不足时保留带时间逐字稿并允许手选章节。
 - `POST /api/v1/books/{book_id}/audiobook/transcribe` 需要 `books:write`，`chapters` 一次接受 1 至 500 个章节索引。整批检查可见性和隐藏状态，任一无效则不入队。重复索引只计一次。默认跳过已有稿件，`force=true` 可重新转写。进行中的任务始终跳过。新稿成功前仍可读上次成功稿，失败或取消不清除旧稿。提交成功后，旧版本校对不能套用到新稿。支持 `content_mode`，默认为 `audiobook`。返回 `queued` 与 `skipped`。可从[通用任务接口](compute.md)取消当前任务。
-- 目前限本地托管书库。在同库手动配对或拆分时，录音、转写任务、稿件和已应用的校对一起迁移。按原任务撤销时核验新书目和稿件版本。章节重建或移除载体会随对应章节记录删除任务和稿件。书架权限独立于音乐库。详情见[有声书逐字稿校对](agent-platform.md#有声书逐字稿校对)。
+- 本地与 Drive 书库共用[章节任务及节点授权](compute.md#有声书章节)。在同库手动配对或拆分时，录音、转写任务、稿件和已应用的校对一起迁移。按原任务撤销时核验新书目和稿件版本。章节重建或移除载体会随对应章节记录删除任务和稿件。书架权限独立于音乐库。详情见[有声书逐字稿校对](agent-platform.md#有声书逐字稿校对)。

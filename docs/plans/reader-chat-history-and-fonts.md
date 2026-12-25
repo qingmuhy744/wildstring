@@ -39,5 +39,5 @@
 
 ## 风险与回滚
 
-- 已反查受影响测试：`backend/tests/test_agent_pagination.py`（显式列插入 + 保持 1 参数 `conversations(actor)` 调用兼容 monkeypatch）、`backend/tests/test_reader_recap.py`、`frontend/web/tests/assistant-playable-context.spec.ts`、`frontend/web/tests/bookshelf.spec.ts`、`frontend/android/app/src/test/java/com/wildstring/app/BookReaderTextTest.kt`。
+- 已反查受影响测试：[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_agent_pagination.py)（显式列插入 + 保持 1 参数 `conversations(actor)` 调用兼容 monkeypatch）、[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_reader_recap.py)、`frontend/web/tests/assistant-playable-context.spec.ts`、`frontend/web/tests/bookshelf.spec.ts`、`frontend/android/app/src/test/java/com/wildstring/app/BookReaderTextTest.kt`。
 - 迁移使用 `BEGIN IMMEDIATE` 幂等判断列是否存在；回滚只需切回旧代码并恢复迁移前数据库备份（或在开发测试库重新初始化）。

@@ -383,7 +383,7 @@ private fun CastNodeRow(
                     modifier = Modifier.weight(1f),
                 )
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = colors.surfaceContainerHighest,
                 ) {
                     Text(

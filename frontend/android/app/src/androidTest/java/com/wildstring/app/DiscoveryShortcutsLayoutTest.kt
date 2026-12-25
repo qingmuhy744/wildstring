@@ -28,8 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.LocalDarkAppearance
 import com.wildstring.app.ui.MobileShortcuts
-import com.wildstring.app.ui.classicDarkColors
-import com.wildstring.app.ui.classicLightColors
+import com.wildstring.app.ui.darkColors
+import com.wildstring.app.ui.lightColors
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -65,7 +65,7 @@ class DiscoveryShortcutsLayoutTest {
                     LocalDensity provides Density(density, 1f),
                     LocalDarkAppearance provides dark.value,
                 ) {
-                    MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
+                    MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                         Surface(Modifier.width(width.value.dp).testTag("shortcuts-preview")) {
                             MobileShortcuts(discovery = true) {}
                         }
@@ -107,7 +107,7 @@ class DiscoveryShortcutsLayoutTest {
                     LocalDensity provides Density(density, 1f),
                     LocalDarkAppearance provides dark.value,
                 ) {
-                    MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
+                    MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                         Surface(Modifier.width(width.value.dp).testTag("shortcuts-preview")) {
                             MobileShortcuts(discovery = false, horizontalPadding = 16.dp) {}
                         }

@@ -56,7 +56,7 @@ class PodcastGainTest {
                     vm.repository.session.write("wildstring_session=fixture; Path=/; Max-Age=3600")
                     vm.repository.session.bindAccount(Account("offline-listener", "offline-listener", "listener"))
                     compose.activity.setContent {
-                        MaterialTheme(colorScheme = classicLightColors) {
+                        MaterialTheme(colorScheme = lightColors) {
                             PodcastChannelPage(vm, kotlinx.coroutines.flow.emptyFlow(), Modifier.safeDrawingPadding())
                         }
                     }
@@ -102,7 +102,7 @@ class PodcastGainTest {
                 vm.settings.podcastGainDb(show.id, 0)
                 compose.activity.setContent {
                     CompositionLocalProvider(LocalDarkAppearance provides dark.value) {
-                        MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
+                        MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                             Surface(Modifier.fillMaxSize()) {
                                 BoxWithConstraints(Modifier.fillMaxSize()) {
                                     wide = maxWidth >= 840.dp

@@ -109,6 +109,16 @@ for (const theme of ['light', 'dark'] as const) {
 test('专辑菜单、普通队列与助手示例保留键盘上下文', async ({ page }) => {
   await mockAssistantModel(page);
   await login(page);
+  for (const [width, height] of [
+    [1360, 900],
+    [900, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const nav = page.getByRole('navigation', { name: '主导航' });
+    await expect(nav.getByRole('button', { name: '助手', exact: true })).toBeVisible();
+    expect(await nav.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
   await section(page, '专辑');
   const trigger = page.locator('.album-card-action').first();
   if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {

@@ -181,7 +181,7 @@ interface MockNodeHandle {
 }
 
 function startMockCastNode(wsUrl: string, token: string): MockNodeHandle {
-  const pythonBin = path.resolve(import.meta.dirname, '../../../backend/.venv/bin/python');
+  const pythonBin = path.resolve(import.meta.dirname, '../../../scripts/.venv/bin/python');
   const child = spawn(pythonBin, ['-c', MOCK_NODE_SCRIPT, wsUrl, token], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -6855,12 +6855,12 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await page.keyboard.press('Escape');
   await captureThemes(page, page.locator('.player'), info, 'cast-restricted-volume');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await expect(page.locator('.newspaper-body')).toContainText('00:05');
+  await expect(page.locator('.episode-notes-body')).toContainText('00:05');
   await expect(page.locator('.podcast-timecode')).toHaveCount(0);
-  await expect(page.locator('.radio-newspaper')).not.toContainText('当前设备不支持跳转');
-  await expect(page.locator('.retro-tuner-hint')).toHaveCount(0);
-  await expect(page.locator('.retro-tuner-track')).not.toHaveAttribute('title');
-  const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+  await expect(page.locator('.episode-content')).not.toContainText('当前设备不支持跳转');
+  const tuner = page
+    .locator('.fullscreen-controls')
+    .getByRole('slider', { name: '播放进度', exact: true });
   await expect(tuner).toBeDisabled();
   await tuner.press('ArrowRight');
   const seekHint = page.getByText('当前设备不支持跳转。');
@@ -6870,7 +6870,7 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await expect(page.getByText('当前设备不支持调节音量。')).toHaveCount(0);
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);
   expect(commands.map((command) => command.action)).toEqual(['play_queue']);
-  await expect(page.locator('.radio-newspaper')).not.toContainText('点击时间码跳转');
+  await expect(page.locator('.episode-content')).not.toContainText('点击时间码跳转');
   await captureExperience(page, 'cast-no-seek', [1360, 900]);
 });
 
@@ -6895,14 +6895,14 @@ for (const podcast of [false, true]) {
     await page.getByRole('button', { name: '全屏播放', exact: true }).click();
     const full = page.locator('.fullscreen-player');
     const output = full.getByTestId('fullscreen-cast-output');
-    const reader = full.locator('.newspaper-reader');
+    const reader = full.locator('.episode-notes-reader');
     const jump = full.getByRole('button', { name: '回到当前段落' });
     const current = reader.locator('[aria-current="time"]');
     const scroll = () => reader.evaluate((el) => el.scrollTop);
     let top = 0;
     if (podcast) {
       await expect(full.getByText('顺着《午后广播测试》播放')).toBeVisible();
-      await full.getByRole('slider', { name: '收音机调谐进度' }).fill('6');
+      await full.getByRole('slider', { name: '播放进度' }).fill('6');
       await expect(current).toContainText('[00:05]');
       await current.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {

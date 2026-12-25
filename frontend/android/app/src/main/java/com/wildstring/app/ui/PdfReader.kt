@@ -251,6 +251,8 @@ internal fun PdfReader(
                                 discard = { drafts.discard(book.id, document.sha256, page) },
                                 chromeTopInset = if (chromeVisible) 52.dp else 0.dp,
                                 closing = closing,
+                                keysEnabled = !searchOpen && !outline && !notes && !jump && !gestures &&
+                                    !magnify && !closing && convertStrokes == null && !pens.settings,
                             ) { delta ->
                                 if (delta == 0) chromeVisible = !chromeVisible
                                 else if (page + delta in 0 until count) move(page + delta)
@@ -713,7 +715,8 @@ private fun ColumnScope.PdfPage(
     scale: Float, fit: (Float) -> Unit, fullscreen: Boolean, pages: PdfPages, direction: Int,
     magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
     enterAtBottom: Boolean, highlights: List<List<Float>>, previousScreen: () -> Unit,
-    discard: suspend () -> Unit, chromeTopInset: Dp = 0.dp, closing: Boolean = false, navigate: (Int) -> Unit,
+    discard: suspend () -> Unit, chromeTopInset: Dp = 0.dp, closing: Boolean = false,
+    keysEnabled: Boolean, navigate: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var image by remember { mutableStateOf(pages.cached(page)) }
@@ -817,6 +820,7 @@ private fun ColumnScope.PdfPage(
                     }
                 },
                 update = { view ->
+                    view.pageKeysEnabled = keysEnabled
                     if (closing) view.prepareDetach()
                     view.lens(lens)
                     view.highlights(highlights)

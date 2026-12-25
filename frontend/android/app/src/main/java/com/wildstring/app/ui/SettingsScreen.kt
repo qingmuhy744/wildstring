@@ -143,7 +143,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 sidebarScrollState = sidebarScroll, sidebar = sidebar,
                 title = stringResource(if (wide) R.string.settings_title else activeSection?.title ?: R.string.settings_title)) {
             when (activeSection) {
-                null -> Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+                null -> Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                     Column {
                         SettingsSection.entries.forEach { item ->
                             SettingsAction(stringResource(item.title), item.icon,
@@ -285,21 +285,11 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                 }
                 SettingsSection.Appearance -> {
-                    SettingsGroup(stringResource(R.string.settings_group_appearance)) {
+                    SettingsGroup() {
                         state.account?.let { account -> LanguageChoice(vm, account.language) { message = it } }
-                        Text(
-                            stringResource(R.string.settings_appearance_note),
-                            Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
                         SettingsChoice(stringResource(R.string.settings_song_list_size), stringResource(songListSizeLabel(preferences.songListSize)), Icons.Default.FormatSize,
                             com.wildstring.app.data.SongListSize.entries.map { it to resources.getString(songListSizeLabel(it)) }, preferences.songListSize,
-                            stringResource(R.string.settings_song_list_size_hint), vm.settings::songListSize, tag = "song-list-size")
-                        val styles = playbackStyles.map { (id, _) -> id to resources.getString(playbackStyleLabel(id)) }
-                        SettingsChoice(stringResource(R.string.settings_playback_style), styles.first { it.first == preferences.playbackStyle }.second, Icons.Default.Style,
-                            styles, preferences.playbackStyle, change = vm.settings::playbackStyle, tag = "playback-style")
+                            change = vm.settings::songListSize, tag = "song-list-size")
                         SettingsChoice(stringResource(R.string.settings_day_night), stringResource(when (preferences.appearance) { "light" -> R.string.appearance_light; "dark" -> R.string.appearance_dark; else -> R.string.appearance_system }), Icons.Default.BrightnessAuto,
                             listOf("system" to stringResource(R.string.appearance_system), "light" to stringResource(R.string.appearance_light), "dark" to stringResource(R.string.appearance_dark)), preferences.appearance, change = vm.settings::appearance, tag = "day-night")
                         ListItem(headlineContent = { Text(stringResource(R.string.settings_interface_animations)) }, supportingContent = { Text(stringResource(R.string.settings_interface_animations_hint)) },
@@ -489,7 +479,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                 }
                 SettingsSection.Assistant -> {
-                    SettingsGroup(stringResource(R.string.settings_group_assistant)) {
+                    SettingsGroup() {
                         val unread = if (inbox.owner == vm.repository.session.cacheScope() && inbox.unread > 0)
                             stringResource(R.string.settings_unread, inbox.unread) else null
                         SettingsAction(stringResource(R.string.notifications), Icons.Default.Notifications,
@@ -501,7 +491,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                 }
                 SettingsSection.About -> {
-                    SettingsGroup(stringResource(R.string.settings_group_about)) {
+                    SettingsGroup() {
                         com.wildstring.app.update.UpdateSettings()
                         SettingsAction(
                             stringResource(R.string.settings_crash_reports),
@@ -584,10 +574,10 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     }
 }
 
-@Composable private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable private fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+        if (title != null) Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }
@@ -745,12 +735,6 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     com.wildstring.app.data.SongListSize.SMALL -> R.string.size_small
     com.wildstring.app.data.SongListSize.MEDIUM -> R.string.size_medium_recommended
     com.wildstring.app.data.SongListSize.LARGE -> R.string.size_large
-}
-
-@androidx.annotation.StringRes internal fun playbackStyleLabel(id: String): Int = when (id) {
-    "vinyl" -> R.string.style_vinyl
-    "cassette" -> R.string.style_cassette
-    else -> R.string.style_cover
 }
 
 @Composable

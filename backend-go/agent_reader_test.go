@@ -287,3 +287,48 @@ func TestReaderFontLifecycle(t *testing.T) {
 		t.Fatalf("font files retained: %v %v", children, err)
 	}
 }
+
+func TestBookRecapOnlyUsesFinishedLinesOfCurrentAudio(t *testing.T) {
+	s, mux := readerTestServer(t)
+	mux.HandleFunc("POST /api/v1/books/{book}/audiobook/recap", s.protected(s.recapBookAudiobook))
+	_, err := s.db.Exec(t.Context(), `INSERT INTO book_libraries(id,name) VALUES('shelf','Shelf');
+	INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES('book','shelf','Example','[]','','','[]',0);
+	INSERT INTO book_audio_files(book_id,file_index,source_key,source_size,source_mtime_ns,managed_path,relative_name,duration_ms,codec,file_size,start_book_ms,chapter_title,source_sha256)
+	VALUES('book',0,'audio',0,0,'audio.mp3','audio.mp3',10000,'mp3',1,0,'Opening','current');
+	INSERT INTO compute_jobs(id,book_id,chapter_index,status,extra_options_json,result_json,created_at) VALUES
+	('current','book',0,'completed','{"sha256":"current","start_file_ms":0,"end_file_ms":10000,"content_mode":"audiobook"}',
+	'{"raw":[{"start":0,"end":2,"text":"Opening detail"},{"start":2,"end":4,"text":"Unfinished line"}]}',now()-interval '1 minute'),
+	('old','book',0,'completed','{"sha256":"different","start_file_ms":0,"end_file_ms":10000}',
+	'{"raw":[{"start":0,"end":1,"text":"Other edition"}]}',now())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(data, []byte("Opening detail")) || bytes.Contains(data, []byte("Unfinished line")) || bytes.Contains(data, []byte("Other edition")) {
+			t.Error("unexpected model evidence")
+		}
+		writeJSON(w, 200, object{"choices": []object{{"message": object{"role": "assistant", "content": "Recap [1][99]"}}}})
+	}))
+	defer model.Close()
+	post := func(path string, body object) object {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequest("POST", path, bytes.NewReader(data))
+		req.Header.Set("X-Wildstring-Client", "web")
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var result object
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &result) != nil {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		return result
+	}
+	connection := post("/api/v1/agent/connections", object{"name": "recap", "base_url": model.URL, "model": "local"})
+	result := post("/api/v1/books/book/audiobook/recap", object{"connection_id": connection["id"], "chapter_index": 0, "position_ms": 3000})
+	passages := result["passages"].([]any)
+	if result["summary"] != "Recap" || len(passages) != 1 || passages[0].(map[string]any)["text"] != "Opening detail" {
+		t.Fatal(result)
+	}
+}

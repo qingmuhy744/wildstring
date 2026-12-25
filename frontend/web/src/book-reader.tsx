@@ -513,7 +513,10 @@ export function BookReader({
   const [failedSpine, setFailedSpine] = useState<number | null>(null);
   const [chapterAttempt, setChapterAttempt] = useState(0);
   const [mode, setMode] = useState<Mode>('scroll');
-  const [dark, setDark] = useState(() => readPreference('reader-dark') === '1');
+  const [dark, setDark] = useState(() => {
+    const saved = readPreference('reader-dark');
+    return saved === null ? document.documentElement.dataset.theme === 'dark' : saved === '1';
+  });
   const [typography, setTypography] = useState(loadReaderType);
   const { font, size, lineHeight, gap, indent, width } = typography;
   const [fontsData, setFontsData] = useState<ReaderFontList>({ items: [], can_manage: false });
@@ -970,9 +973,22 @@ export function BookReader({
     }
     const box = viewport.getBoundingClientRect();
     const range = document.createRange();
-    for (const block of viewport.querySelectorAll<HTMLElement>('[data-block]')) {
+    const elements = viewport.querySelector('.book-reader-document')!.children;
+    let first = 0;
+    // Scroll mode stacks blocks vertically. In paginated mode one block can span columns.
+    if (mode === 'scroll') {
+      let end = elements.length;
+      while (first < end) {
+        const mid = (first + end) >>> 1;
+        if (elements[mid].getBoundingClientRect().bottom <= box.top) first = mid + 1;
+        else end = mid;
+      }
+    }
+    for (let i = first; i < elements.length; i++) {
+      const block = elements[i] as HTMLElement;
+      const image = block instanceof HTMLImageElement;
       range.selectNodeContents(block);
-      const boxes = block.querySelector('img') ? block.getClientRects() : range.getClientRects();
+      const boxes = image ? block.getClientRects() : range.getClientRects();
       const fragment = [...boxes].find(
         (rect) =>
           rect.bottom > box.top &&
@@ -982,7 +998,7 @@ export function BookReader({
       );
       if (!fragment) continue;
       let charOffset = 0;
-      if (!block.querySelector('img')) {
+      if (!image) {
         const top = Math.max(fragment.top, box.top);
         const bottom = Math.min(fragment.bottom, box.bottom);
         const caret = document.caretRangeFromPoint(
@@ -2061,9 +2077,9 @@ export function BookReader({
                   fontFamily:
                     font.startsWith('custom:') &&
                     loadedFontCss === readerFontCssName(font.slice('custom:'.length))
-                      ? `"${loadedFontCss}", var(--font-display)`
+                      ? `"${loadedFontCss}", var(--font-reading-serif)`
                       : font === 'serif'
-                        ? 'var(--font-display)'
+                        ? 'var(--font-reading-serif)'
                         : 'var(--font-sans)',
                   fontSize: size,
                   lineHeight,

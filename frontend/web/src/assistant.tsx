@@ -870,7 +870,6 @@ export function Assistant({
                 !chatMessages.length && (
                   <div className="workspace-empty-guide">
                     <h3>{t('assistant.emptyTitle')}</h3>
-                    <p className="muted">{t('assistant.emptyDescription')}</p>
                     <div className="workspace-prompts">
                       {[
                         t('assistant.prompt1'),
@@ -888,7 +887,7 @@ export function Assistant({
                             textarea.current?.focus();
                           }}
                         >
-                          “{prompt}”
+                          {prompt}
                         </button>
                       ))}
                     </div>

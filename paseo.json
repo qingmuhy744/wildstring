@@ -2,18 +2,18 @@
   "worktree": {
     "setup": [
       "make env",
-      "UV_CACHE_DIR=\"${HOME}/.cache/uv\" uv sync --locked --project backend",
+      "UV_CACHE_DIR=\"${HOME}/.cache/uv\" uv sync --locked --project scripts",
       "npm --prefix frontend/web ci --prefer-offline"
     ]
   },
   "scripts": {
     "app": {
       "type": "service",
-      "command": "make build-web && WILDSTRING_PORT=\"${PASEO_PORT:-18780}\" make dev"
+      "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18791}\" make dev"
     },
     "audiobook-preview": {
       "type": "service",
-      "command": "make audiobook-preview"
+      "command": "WILDSTRING_TEST_BOOKSHELF=1 make build-web web-test-server"
     },
     "local-test": {
       "type": "service",
@@ -21,7 +21,7 @@
     },
     "dev-api": {
       "type": "service",
-      "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18780}\" make dev"
+      "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18791}\" make dev"
     },
     "dev-web": {
       "type": "service",

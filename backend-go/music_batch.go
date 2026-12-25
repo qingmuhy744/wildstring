@@ -79,8 +79,15 @@ func stringList(value any) []string {
 	return out
 }
 func stringField(m map[string]any, key string) string { v, _ := m[key].(string); return v }
+func (row musicBatchRow) customCover() *string {
+	if row.custom || stringField(row.metadata, "cover_source") == "online" {
+		return row.track.CoverPath
+	}
+	return nil
+}
+
 func musicBatchTrack(row musicBatchRow) object {
-	return object{"track_id": row.id, "title": row.metadata["title"], "album": row.metadata["album"], "album_artists": stringList(row.metadata["album_artists"]), "artists": stringList(row.metadata["artists"]), "track_number": row.metadata["track_number"], "disc_number": row.metadata["disc_number"], "metadata_version": row.version, "metadata": row.metadata, "overrides": row.overrides, "has_cover": row.track.CoverPath != nil, "custom_cover": nil}
+	return object{"track_id": row.id, "title": row.metadata["title"], "album": row.metadata["album"], "album_artists": stringList(row.metadata["album_artists"]), "artists": stringList(row.metadata["artists"]), "track_number": row.metadata["track_number"], "disc_number": row.metadata["disc_number"], "metadata_version": row.version, "metadata": row.metadata, "overrides": row.overrides, "has_cover": row.track.CoverPath != nil, "custom_cover": row.customCover()}
 }
 func musicGroupSummary(rows []musicBatchRow, folder string) object {
 	albums, artists, genres := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -188,6 +195,7 @@ func (s *server) getMusicAlbumMetadata(w http.ResponseWriter, r *http.Request, u
 		return err
 	}
 	summary := musicGroupSummary(rows, "")
+	summary["cover_version"] = albumCoverVersion(rows)
 	summary["description"] = description
 	summary["album_metadata_version"] = version
 	writeJSON(w, 200, summary)
@@ -238,9 +246,11 @@ func (s *server) getMusicFolderMetadata(w http.ResponseWriter, r *http.Request, 
 }
 
 type musicBatchRequest struct {
-	AlbumID string `json:"album_id"`
-	Folder  string `json:"folder"`
-	Tracks  []struct {
+	AlbumDescription *string `json:"album_description"`
+	AlbumVersion     *int    `json:"album_metadata_version"`
+	AlbumID          string  `json:"album_id"`
+	Folder           string  `json:"folder"`
+	Tracks           []struct {
 		TrackID string `json:"track_id"`
 		Version int    `json:"version"`
 	} `json:"tracks"`
@@ -263,6 +273,12 @@ func (s *server) putMusicBatch(w http.ResponseWriter, r *http.Request, u user, a
 	}
 	if (album && body.AlbumID == "") || (!album && (body.Folder == "" || !fs.ValidPath(body.Folder))) || len(body.Tracks) > 1000 {
 		return failure(422, "invalid_metadata")
+	}
+	if !album && (body.AlbumDescription != nil || body.AlbumVersion != nil) {
+		return failure(422, "invalid_metadata")
+	}
+	if body.AlbumDescription != nil && body.Overrides == nil {
+		body.Overrides = json.RawMessage("{}")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(body.Overrides)))
 	decoder.UseNumber()
@@ -294,6 +310,21 @@ func (s *server) putMusicBatch(w http.ResponseWriter, r *http.Request, u user, a
 			return failure(404, "album_not_found")
 		}
 		return failure(404, "folder_not_found")
+	}
+	if body.AlbumDescription != nil && len(patch) == 0 {
+		if err := saveAlbumDescription(ctx, tx, rows[0].track.LibraryID, body.AlbumID, *body.AlbumDescription, body.AlbumVersion, u.ID, "manual", ""); err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.id
+		}
+		s.refreshMusicPortable(ctx, ids...)
+		writeJSON(w, 200, object{"album_id": body.AlbumID, "updated": 0, "album_ids": []string{body.AlbumID}, "destination_track_count": len(rows), "destination_membership": musicMembership(rows)})
+		return nil
 	}
 	available := map[string]musicBatchRow{}
 	for _, row := range rows {
@@ -340,7 +371,7 @@ func (s *server) putMusicBatch(w http.ResponseWriter, r *http.Request, u user, a
 		for k, v := range patch {
 			combined[k] = v
 		}
-		doc, err := saveMetadataEdit(ctx, tx, id, requested[id], combined, row.track)
+		doc, err := saveMetadataWithHistory(ctx, tx, id, requested[id], combined, row.track, u.ID, "manual", "")
 		if err != nil {
 			return err
 		}
@@ -352,6 +383,14 @@ func (s *server) putMusicBatch(w http.ResponseWriter, r *http.Request, u user, a
 		if !seen[albumIDs[id]] {
 			seen[albumIDs[id]] = true
 			destinations = append(destinations, albumIDs[id])
+		}
+	}
+	if body.AlbumDescription != nil {
+		if len(destinations) != 1 || destinations[0] != body.AlbumID {
+			return failure(409, "album_metadata_version_conflict")
+		}
+		if err := saveAlbumDescription(ctx, tx, rows[0].track.LibraryID, body.AlbumID, *body.AlbumDescription, body.AlbumVersion, u.ID, "manual", ""); err != nil {
+			return err
 		}
 	}
 	var count, membership any

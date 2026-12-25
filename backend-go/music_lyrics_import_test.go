@@ -25,6 +25,7 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
  CREATE TABLE track_metadata(track_id,observed,overrides,version);
  CREATE TABLE track_lyrics(track_id,text,version,remote_text,selected_candidate,portable_bundle);
  CREATE TABLE lyric_candidates(id,track_id,normalized,source_id,source_url);
+ CREATE TABLE edit_history(id,library_id,object_kind,object_id,user_id,source,source_ref,before_version,after_version,before_snapshot,after_snapshot,summary,created_at);
  INSERT INTO track_lyrics VALUES
  ('plain','平原',3,NULL,NULL,NULL),
  ('manual','[00:00.500]上行',4,'底稿',NULL,NULL),
@@ -33,6 +34,9 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
  ('picked','[00:00.800]溪流',8,NULL,'{"id":"best","offset_ms":-200}','{"kind":"plain","lines":[{"time_ms":null,"text":"备用"}]}'),
  ('cleared',NULL,9,NULL,NULL,NULL);
  INSERT INTO lyric_candidates VALUES('best','picked','{"kind":"synced","source":"fixture","format":"lrc","lines":[{"time_ms":1000,"end_ms":1400,"text":"溪流","words":[{"text":"溪","start_ms":1100,"end_ms":1150}]}],"layers":{"romanization":[{"time_ms":1030,"text":"xi liu"}]}}','synthetic','https://example.invalid/id');
+ INSERT INTO edit_history SELECT track_id,'lib','track_lyrics',track_id,'owner','manual',null,1,2,
+ json_object('text',text,'selected_candidate',selected_candidate,'portable_bundle',portable_bundle),'{"text":"later edit"}','{}','2026-11-01T00:00:00Z'
+ FROM track_lyrics WHERE track_id IN ('picked','bundle');
  INSERT INTO tracks SELECT track_id,'lib',track_id||'.mp3',track_id,'tag','[]',NULL,'[]',NULL,NULL,3000,'mp3',44100,2,0,1,1,'available','','','2025-01-01T00:00:00Z','{}',NULL FROM track_lyrics;`)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +59,9 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = imp.migrateCatalog(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err = imp.migrateEditHistory(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -84,6 +91,15 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
 		}
 		if doc["text"] != tt.text || doc["version"] != tt.ver || musicLyricDigest(playing) != doc["source_digest"] {
 			t.Fatalf("%s editor: %+v", tt.id, doc)
+		}
+		if tt.id == "picked" || tt.id == "bundle" {
+			var snapshot lyricEditSnapshot
+			if err = s.db.QueryRow(ctx, `SELECT before_state FROM track_edit_history WHERE track_id=$1`, tt.id).Scan(&snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.Text == nil || *snapshot.Text != tt.text || musicLyricDigest(lyricValue(snapshot.Lyrics)) != musicLyricDigest(playing) {
+				t.Fatalf("%s: history lost the original timeline or translation", tt.id)
+			}
 		}
 		switch tt.id {
 		case "manual":
@@ -123,6 +139,35 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
 			if err != nil || payload.Text != "[00:01.500]平原" || payload.Mode != "calibrate" {
 				t.Fatal("calibration", err, payload)
 			}
+		}
+	}
+}
+
+func TestLyricSidecarPriorityAndSource(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, sample := range []struct{ extension, embedded, source, text string }{
+		{"LRC", "embedded line", "sidecar_lrc", "sidecar line"},
+		{"lryc", "embedded line", "sidecar_lrc", "sidecar line"},
+		{"txt", "embedded line", "embedded", "embedded line"},
+		{"txt", "", "sidecar_text", "sidecar line"},
+	} {
+		if err := root.WriteFile("track."+sample.extension, []byte("sidecar line"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readSidecarWithTags(root, "track.mp3", map[string]string{"lyrics": sample.embedded})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["source"] != sample.source || got["lines"].([]any)[0].(map[string]any)["text"] != sample.text {
+			t.Errorf("%s with embedded %q: got %v", sample.extension, sample.embedded, got)
+		}
+		if err := root.Remove("track." + sample.extension); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

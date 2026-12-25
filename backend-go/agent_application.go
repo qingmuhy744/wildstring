@@ -19,7 +19,10 @@ type agentAutomaticContext struct{}
 
 func agentAllowedApplicationKinds(u user) []string {
 	if u.Profile == "owner" {
-		return []string{"playlist", "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation"}
+		return []string{"playlist", albumDraftKind, "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation", reviewKindPodcastTranscript}
+	}
+	if u.Profile == "librarian" {
+		return []string{"playlist", albumDraftKind, reviewKindPodcastTranscript}
 	}
 	return []string{"playlist"}
 }
@@ -63,7 +66,7 @@ func (s *server) agentPutApplicationPolicy(w http.ResponseWriter, r *http.Reques
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if (body.Mode != "manual" && body.Mode != "automatic") || body.Kinds == nil || len(body.Kinds) > 7 || body.Version < 1 {
+	if (body.Mode != "manual" && body.Mode != "automatic") || body.Kinds == nil || body.Version < 1 {
 		return failure(422, "agent_invalid_input")
 	}
 	allowed := agentAllowedApplicationKinds(u)
@@ -122,7 +125,7 @@ func (s *server) agentMaybeAutoApply(r *http.Request, u user, id, kind string, d
 	}
 	clone := r.Clone(context.WithValue(r.Context(), agentAutomaticContext{}, true))
 	arguments := object{"version": 1, "idempotency_key": "auto:" + id + ":1"}
-	if kind == "metadata_batch" || kind == "cover" {
+	if kind == albumDraftKind || kind == "metadata_batch" || kind == "cover" || kind == reviewKindPodcastTranscript {
 		var draft struct {
 			PreviewDigest string `json:"preview_digest"`
 		}

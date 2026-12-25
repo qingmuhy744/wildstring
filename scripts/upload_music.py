@@ -136,12 +136,12 @@ def main():
         description="Upload audio files or folders to WildString server."
     )
     parser.add_argument("path", help="Local music file or folder path to upload")
-    port = os.environ.get("WILDSTRING_PORT") or "18780"
+    port = os.environ.get("WILDSTRING_PORT") or "18791"
     parser.add_argument(
         "--server",
         "-s",
         default=os.environ.get("WILDSTRING_SERVER") or f"http://127.0.0.1:{port}",
-        help="WildString server URL (default: WILDSTRING_SERVER, otherwise loopback at WILDSTRING_PORT or 18780)",
+        help="WildString server URL (default: WILDSTRING_SERVER, otherwise loopback at WILDSTRING_PORT or 18791)",
     )
     parser.add_argument(
         "--token",

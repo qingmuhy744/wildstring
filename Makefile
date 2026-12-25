@@ -4,11 +4,9 @@ SHELL := /bin/bash
 UV ?= uv
 PYTHON ?= python3
 COMPOSE ?= docker compose
-PROJECT ?= wildstring
-TEST_RUNTIME_IMAGE ?= wildstring:dev
-TEST_BUILDER_IMAGE ?= wildstring-builder:dev
-TEST_IMAGE ?= wildstring-tests:dev
-SKIP_RUNTIME_BUILD ?= 0
+PROJECT ?= wildstring-go-dev
+GO_DEV_IMAGE ?= wildstring-go:dev
+GO_API_PORT ?= 18791
 SKIP_WEB_BUILD ?= 0
 WEB_TEST_ARGS ?=
 LOG_ARGS ?= -f --tail=100
@@ -16,7 +14,7 @@ SCAN_ARGS ?=
 PYTEST_ARGS ?=
 export UV_CACHE_DIR ?= $(CURDIR)/.cache/uv
 export PRE_COMMIT_HOME ?= $(CURDIR)/.cache/pre-commit
-RUN = $(UV) run --frozen --project backend
+RUN = $(UV) run --frozen --project scripts
 ANDROID_JAVA_HOME ?= $(shell \
 	if [ -n "$${JAVA_HOME:-}" ] && [ -x "$${JAVA_HOME}/bin/java" ] && "$${JAVA_HOME}/bin/java" -version 2>&1 | grep -q 'version "21\.'; then \
 		printf '%s' "$${JAVA_HOME}"; \
@@ -44,15 +42,14 @@ ANDROID_TEST_RETRIES ?= 1
 ANDROID_TEST_BACKEND ?=
 ANDROID_TEST_DISABLE_ANIMATIONS ?= 0
 DEV_WEB_HOST ?= 127.0.0.1
-DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJECT)" -f deploy/compose.yaml
+DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJECT)" -f deploy/compose.go.yaml
 
-.PHONY: help env setup sync dev dev-web android-design scan import-music admin check hooks-check lint format format-check security test build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-delta docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-scan docker-import docker-admin docker-test fingerprint-check
-
+.PHONY: help env setup sync dev dev-web android-design import-music check hooks-check lint format format-check security test test-tools build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-delta docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-import docker-test fingerprint-check
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 BENCH_SIZE ?= small
-BENCH_TARGETS ?= python-1w=wildstring:dev
+BENCH_TARGETS ?= go-pg=wildstring-go:dev
 export BENCH_SIZE BENCH_TARGETS BENCH_OUT BENCH_COMPARE BENCH_CACHE BENCH_TRACKS BENCH_SECONDS BENCH_RATE
 export K6_BIN K6_IMAGE BENCH_POSTGRES_IMAGE
 
@@ -69,19 +66,15 @@ env: ## Create local .env and directories without overwriting settings
 	$(PYTHON) scripts/setup.py
 
 sync: ## Install locked Python and Web dependencies
-	$(UV) sync --locked --project backend
+	$(UV) sync --locked --project scripts
+	$(GO) -C backend-go mod download
 	npm --prefix frontend/web ci
-
-.PHONY: test-native-plugin
-test-native-plugin: ## Compile a synthetic Nuitka module and test ZIP installation, invocation and upgrade
-	$(UV) run --no-project --python 3.12 --with Nuitka==2.8.10 python -m nuitka --module --output-dir=.cache/plugin-native --remove-output --no-pyi-file tests/fixtures/plugins/native_core.py
-	WILDSTRING_NATIVE_PLUGIN_DIR="$(CURDIR)/.cache/plugin-native" $(RUN) pytest -c backend/pyproject.toml backend/tests/test_source_plugins.py -k native_module -q
 
 setup: env sync ## Set up dependencies and install the local Git hook
 	$(RUN) pre-commit install --install-hooks
 
-dev: env ## Run the Python API at 127.0.0.1:18780 with reload
-	$(RUN) python -m wildstring
+dev: build-web ## Start Go against the configured development PostgreSQL database
+	$(GO) -C backend-go run .
 
 dev-web: ## Run React at 127.0.0.1:18781 with an API proxy
 	npm --prefix frontend/web run dev -- --host "$(DEV_WEB_HOST)"
@@ -225,23 +218,18 @@ android-locks: ## Refresh Android dependency locks and SHA-256 verification meta
 clean: ## Clean build artifacts
 	rm -rf artifacts/*.noindex dist/ build/
 
-scan: env ## Rescan the managed library; use SCAN_ARGS=--full to refresh all tags
-	$(RUN) python -m wildstring.scan $(SCAN_ARGS)
-
-import-music: env ## Copy and organize source music into the managed library, then scan
-	$(RUN) python -m wildstring.import_music $(SCAN_ARGS)
+import-music: ## Import an absolute SOURCE into LIBRARY with the configured PostgreSQL connection
+	@test -n "$(LIBRARY)" && test -n "$(SOURCE)"
+	$(GO) -C backend-go run . import-music "$(LIBRARY)" "$(SOURCE)"
 
 upload-music: ## Upload a local folder or file via CLI (e.g. make upload-music TARGET=/path/to/music)
-	@test -n "$(TARGET)" || (echo "Usage: make upload-music TARGET=/path/to/music [SERVER=http://127.0.0.1:$${WILDSTRING_PORT:-18780}]" >&2; exit 1)
+	@test -n "$(TARGET)" || (echo "Usage: make upload-music TARGET=/path/to/music [SERVER=http://127.0.0.1:$${WILDSTRING_PORT:-18791}]" >&2; exit 1)
 	$(PYTHON) scripts/upload_music.py "$(TARGET)" $${SERVER:+--server "$$SERVER"}
-
-admin: env ## Set/reset admin password interactively; revoke existing sessions
-	$(RUN) python -m wildstring.admin
 
 hooks-check: ## Check tracked and new project files
 	$(RUN) python scripts/run_pre_commit.py
 
-check: hooks-check ## Run pre-commit, including Ruff, security and Web checks
+check: go-check hooks-check ## Run pre-commit, including Ruff, security and Web checks
 
 CODEQL_LANGS ?=
 
@@ -250,21 +238,23 @@ codeql-local: ## Run CodeQL locally with the CI query configuration
 	python3 scripts/run_codeql_local.py $(if $(CODEQL_LANGS),--languages "$(CODEQL_LANGS)")
 
 lint: ## Lint Python without modifying files
-	$(RUN) ruff check --config backend/pyproject.toml backend scripts
+	$(RUN) ruff check --config scripts/pyproject.toml scripts
 
 format: ## Format Python and Web sources
-	$(RUN) ruff format --config backend/pyproject.toml backend scripts
+	$(RUN) ruff format --config scripts/pyproject.toml scripts
 	npm --prefix frontend/web run format
 
 format-check: ## Check formatting without modifying files
-	$(RUN) ruff format --config backend/pyproject.toml --check backend scripts
+	$(RUN) ruff format --config scripts/pyproject.toml --check scripts
 	npm --prefix frontend/web run format:check
 
-security: ## Scan Python application and maintenance scripts
-	$(RUN) bandit -r backend/src scripts -ll -c backend/pyproject.toml
+security: ## Scan development and maintenance scripts
+	$(RUN) bandit -r scripts -ll -c scripts/pyproject.toml
 
-test: ## Run backend tests without external services (PYTEST_ARGS="-n auto" runs them in parallel)
-	$(RUN) pytest -c backend/pyproject.toml backend/tests $(PYTEST_ARGS)
+test: go-test test-tools ## Run server and development-tool tests
+
+test-tools: ## Run the development and release tool tests
+	$(RUN) pytest -c scripts/pyproject.toml scripts/tests $(PYTEST_ARGS)
 
 build-web: ## Build the versioned Web release input
 	if [ "$(SKIP_WEB_BUILD)" != "1" ]; then npm --prefix frontend/web run build; fi
@@ -289,20 +279,11 @@ test-web: build-web ## Run default desktop and mobile smoke specs (special fixtu
 test-gdrive-web: build-web ## Verify Google Drive storage with the isolated fixture
 	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
-.PHONY: test-podcast-publishers test-publisher-web
-test-podcast-publishers: ## Verify shared podcast publisher assignments and account isolation
-	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_podcast_publishers.py backend/tests/test_podcasts.py backend/tests/test_podcast_progress.py
-
+.PHONY: test-publisher-web
 test-publisher-web: build-web ## Verify publisher confirmation, correction and browsing on desktop
 	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
-.PHONY: test-storage test-multiple-libraries test-libraries-web
-test-storage: ## Verify safe managed-directory migrations and personal podcast resource collection
-	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_storage_resources.py
-
-test-multiple-libraries: ## Verify grants, cross-library playlists, personal follows and shared cache retention
-	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_multiple_libraries.py backend/tests/test_storage_resources.py backend/tests/test_podcast_follows.py backend/tests/test_podcast_progress.py backend/tests/test_podcast_user_settings.py
-
+.PHONY: test-libraries-web
 test-libraries-web: build-web ## Verify library selection, owner configuration, grants and personal podcast follows
 	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
@@ -321,22 +302,8 @@ test-catalog-web: build-web ## Verify sorting, remembered preferences and contin
 test-transcoding-web: build-web ## Verify real AAC playback and seeking (requires FFmpeg)
 	@if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then $(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS); else echo "AAC browser tests skipped: install FFmpeg or run on CI."; fi
 
-audiobook-preview: build-web ## Run an isolated listener-only audiobook demo for Paseo
-	$(RUN) python scripts/serve_audiobook_preview.py
-
 web-test-server: ## Internal: serve a disposable library for browser tests
 	$(RUN) python scripts/serve_web_tests.py
-
-AI_TEST_ENV ?= .env.test.local
-AI_TEST_PORT ?=
-AI_TEST_RUN = $(RUN) $(if $(wildcard $(AI_TEST_ENV)),--env-file "$(AI_TEST_ENV)",--no-env-file)
-
-.PHONY: test-ai-local test-ai-live
-test-ai-local: build-web ## Start a persistent loopback test instance for manual AI checks
-	@$(AI_TEST_RUN) python scripts/ai_test.py serve $(if $(AI_TEST_PORT),--port "$(AI_TEST_PORT)")
-
-test-ai-live: ## Probe the configured AI model using a disposable test database
-	@$(AI_TEST_RUN) python scripts/ai_test.py probe
 
 CONFIG ?= .env.test.toml
 SERVER ?=
@@ -368,35 +335,33 @@ dependency-audit: ## Audit complete Web and provider npm lockfiles, including bu
 	$(PYTHON) scripts/audit_web_dependencies.py
 
 ci: check dependency-audit test test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
-	$(UV) lock --check --project backend
+	$(UV) lock --check --project scripts
 
-health: ## Check the locally configured API readiness
-	$(RUN) python -m wildstring.healthcheck
+health: ## Check the local Go API
+	curl -fsS http://127.0.0.1:$(GO_API_PORT)/health/ready
 
 docker-config: env ## Validate resolved Compose configuration
 	$(DOCKER) config --quiet
 
 docker-build: env ## Build backend image with the React Web UI
-	$(DOCKER) build
+	docker build -f deploy/Dockerfile.go -t "$${WILDSTRING_GO_IMAGE:-$(GO_DEV_IMAGE)}" --build-arg WILDSTRING_APP_VERSION --build-arg WILDSTRING_COMMIT_SHA .
 
 docker-delta: ## Compare compressed layers (IMAGE=repository PREVIOUS=tag CURRENT=tag-or-digest)
 	@$(PYTHON) scripts/docker_delta.py "$(IMAGE)" "$(PREVIOUS)" "$(CURRENT)"
 
-docker-up: docker-build ## Build and start the local container; wait for health
-	$(DOCKER) up -d --no-build --wait --wait-timeout 60
+docker-up: docker-build ## Build and start the local Go API and PostgreSQL
+	WILDSTRING_GO_IMAGE="$${WILDSTRING_GO_IMAGE:-$(GO_DEV_IMAGE)}" $(DOCKER) up -d --no-build --wait --wait-timeout 90
 
-docker-test: env ## Run all backend tests with the container FFmpeg
-	if [ "$(SKIP_RUNTIME_BUILD)" != "1" ]; then WILDSTRING_IMAGE=$(TEST_RUNTIME_IMAGE) $(DOCKER) build; fi
-	docker build --target builder -f deploy/Dockerfile --build-arg HTTP_PROXY="$(DOCKER_HTTP_PROXY)" --build-arg HTTPS_PROXY="$(DOCKER_HTTPS_PROXY)" -t $(TEST_BUILDER_IMAGE) .
-	WILDSTRING_TEST_RUNTIME_IMAGE=$(TEST_RUNTIME_IMAGE) WILDSTRING_TEST_BUILDER_IMAGE=$(TEST_BUILDER_IMAGE) WILDSTRING_TEST_IMAGE=$(TEST_IMAGE) $(DOCKER) -f deploy/compose.tests.yaml build tests
-	WILDSTRING_TEST_RUNTIME_IMAGE=$(TEST_RUNTIME_IMAGE) WILDSTRING_TEST_BUILDER_IMAGE=$(TEST_BUILDER_IMAGE) WILDSTRING_TEST_IMAGE=$(TEST_IMAGE) $(DOCKER) -f deploy/compose.tests.yaml run --rm --no-deps tests
+docker-test: env ## Run the Go integration tests with isolated PostgreSQL and FFmpeg
+	docker build -f deploy/Dockerfile.tests -t wildstring-go-tests:dev .
+	$(DOCKER) -f deploy/compose.tests.yaml run --rm tests
 
-docker-pull: env ## Pull and run WILDSTRING_IMAGE configured in .env
+docker-pull: env ## Pull and run WILDSTRING_GO_IMAGE configured in .env
 	$(DOCKER) pull
 	$(DOCKER) up -d --no-build --wait --wait-timeout 60
 
 docker-down: env ## Stop the project; preserve its data volume
-	$(DOCKER) down
+	$(DOCKER) -f deploy/compose.tests.yaml down
 
 docker-status: env ## Show project container status
 	$(DOCKER) ps
@@ -404,37 +369,24 @@ docker-status: env ## Show project container status
 docker-logs: env ## Follow application logs
 	$(DOCKER) logs $(LOG_ARGS)
 
-docker-smoke: env ## Verify HTTP, packaged Web, FFmpeg, UID and music mount
-	$(DOCKER) exec -T api python -m wildstring.smokecheck
+docker-smoke: env ## Verify packaged Web, readiness, FFmpeg, Poppler and unprivileged execution
+	$(DOCKER) exec -T api sh -ec 'test "$$(id -u)" != 0; test -s /app/web/index.html; test -w /data; command -v ffmpeg fpcalc pdftotext; wildstring-go healthcheck'
+	$(MAKE) health
 
-docker-scan: env ## Rescan the persistent managed library
-	$(DOCKER) exec -T api python -m wildstring.scan $(SCAN_ARGS)
-
-docker-import: env ## Import from the read-only source into the persistent managed library
-	$(DOCKER) exec -T api python -m wildstring.import_music $(SCAN_ARGS)
-
-docker-admin: env ## Set/reset the container administrator password interactively
-	$(DOCKER) exec api python -m wildstring.admin
+docker-import: env ## Import a mounted SOURCE into LIBRARY
+	@test -n "$(LIBRARY)" && test -n "$(SOURCE)"
+	$(DOCKER) exec -T api wildstring-go import-music "$(LIBRARY)" "$(SOURCE)"
 
 fingerprint-check: ## Check the optional native Chromaprint fingerprint tool
 	fpcalc -version
 
-.PHONY: mcp mcp-remote-smoke test-agent test-network
-mcp: ## Run the stdio MCP bridge (URL and scoped token must be environment variables)
-	@$(RUN) python -m wildstring.mcp_bridge
+.PHONY: mcp
+mcp: ## Connect an MCP stdio client to the configured server
+	@$(GO) -C backend-go run . mcp-stdio
 
+.PHONY: mcp-remote-smoke
 mcp-remote-smoke: ## Check a deployed Streamable HTTP MCP endpoint with a scoped token
 	$(RUN) python scripts/mcp_remote_smoke.py
-
-test-agent: ## Verify controlled tools, drafts, notifications, inspection and the real MCP protocol
-	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_agent*.py backend/tests/test_mcp*.py backend/tests/test_diagnostics.py backend/tests/test_task_notifications.py
-
-test-network: ## Verify probes and production requests share actual proxy and model clients
-	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_outbound.py backend/tests/test_provider_network.py
-
-.PHONY: test-research
-test-research: ## Verify model protocols, live-search contracts, summaries and user-owned memories
-	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_agent_research.py
 
 .PHONY: test-mcp-setup
 test-mcp-setup: ## Check external-client MCP templates without credentials or external services

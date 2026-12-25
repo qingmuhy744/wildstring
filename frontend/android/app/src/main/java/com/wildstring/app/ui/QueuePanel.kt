@@ -487,7 +487,7 @@ internal fun QueueList(
                 title,
                 Modifier.weight(1f),
                 style = if (flatRows) MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = FontFamily.Default,
                     fontWeight = FontWeight.Medium,
                     fontFeatureSettings = "tnum",
                 ) else MaterialTheme.typography.titleMedium,

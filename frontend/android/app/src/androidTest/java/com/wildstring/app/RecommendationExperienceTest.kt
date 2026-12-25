@@ -1,12 +1,10 @@
 package com.wildstring.app
 
 import android.animation.ValueAnimator
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.*
-import com.wildstring.app.ui.CoverPhase
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -261,7 +259,6 @@ class RecommendationExperienceTest {
                 compose.runOnIdle {
                     vm.settings.appearance(theme)
                     vm.settings.interfaceAnimations(true)
-                    vm.settings.playbackStyle("cover")
                     vm.openAlbum(Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a"))
                 }
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-description").fetchSemanticsNodes().isNotEmpty() }
@@ -302,47 +299,9 @@ class RecommendationExperienceTest {
                 compose.waitForIdle()
                 auditShot("player-transition")
                 compose.mainClock.autoAdvance = true
-                if (Build.VERSION.SDK_INT < 33) {
-                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("artwork-atmosphere").fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithTag("artwork-atmosphere").assertIsDisplayed()
-                    compose.onNodeWithTag("cover-fluid").assertDoesNotExist()
-                } else {
-                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("cover-fluid").fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithTag("cover-fluid").assertIsDisplayed()
-                    val phase = compose.onNodeWithTag("cover-fluid").fetchSemanticsNode().config[CoverPhase]
-                    compose.runOnIdle { vm.settings.interfaceAnimations(false) }
-                    compose.waitForIdle()
-                    compose.mainClock.autoAdvance = false
-                    fun sample(moving: Boolean) {
-                        compose.mainClock.advanceTimeBy(128)
-                        val before = phase.value
-                        compose.mainClock.advanceTimeBy(240)
-                        if (moving) assertTrue("cover clock must tick", phase.value > before)
-                        else assertEquals(before, phase.value, 0f)
-                    }
-                    compose.runOnUiThread { vm.settings.interfaceAnimations(true) }
-                    sample(true)
-                    compose.runOnUiThread { vm.pausePlayback() }
-                    compose.waitUntil(5_000) { !vm.state.value.playing }
-                    sample(false)
-                    compose.runOnUiThread { vm.toggle() }
-                    compose.waitUntil(5_000) { vm.state.value.playing && !vm.state.value.buffering }
-                    sample(true)
-                    compose.runOnUiThread { vm.settings.interfaceAnimations(false) }
-                    sample(false)
-                    compose.runOnUiThread { vm.settings.interfaceAnimations(true) }
-                    sample(true)
-                    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-                    sample(false)
-                    compose.mainClock.autoAdvance = true
-                    shell("settings put global animator_duration_scale 0.0")
-                    compose.waitUntil(5_000) { !ValueAnimator.areAnimatorsEnabled() }
-                    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-                    compose.waitForIdle()
-                    compose.mainClock.autoAdvance = false
-                    sample(false)
-                    compose.mainClock.autoAdvance = true
-                }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("artwork-atmosphere").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("artwork-atmosphere").assertIsDisplayed()
+                compose.onNodeWithTag("playback-visual-cover").assertIsDisplayed()
                 compose.waitForIdle()
                 auditShot("player-cover")
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()

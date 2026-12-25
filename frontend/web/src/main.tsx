@@ -65,30 +65,8 @@ function Login({
         <ThemeControl />
       </div>
       <div className="login-layout">
-        <section className="login-intro">
-          <p className="eyebrow">{t('login.eyebrow')}</p>
-          <h1>
-            {t('login.headlineLine1')}
-            <br />
-            {t('login.headlineLine2')}
-            <span>{t('login.headlineAccent')}</span>
-          </h1>
-          <p>
-            {t('login.introLine1')}
-            <br />
-            {t('login.introLine2')}
-          </p>
-          <div className="grooves" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-            <span>W</span>
-          </div>
-        </section>
         <section className="login-card" aria-labelledby="login-title">
-          <span className="eyebrow">{t('login.cardEyebrow')}</span>
-          <h2 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h2>
+          <h1 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h1>
           {configured ? (
             <form onSubmit={submit}>
               {notice && <p role="status">{notice}</p>}
@@ -141,7 +119,6 @@ function Login({
           )}
         </section>
       </div>
-      <footer>{t('login.footer')}</footer>
     </main>
   );
 }
@@ -341,9 +318,3 @@ createRoot(document.getElementById('root')!).render(
     </MotionConfig>
   </StrictMode>,
 );
-
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
-  });
-}

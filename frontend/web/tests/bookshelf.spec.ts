@@ -170,7 +170,7 @@ async function captureReader(page: Page, name: string) {
   const size = page.viewportSize()!;
   const togglePaper = async () => {
     await reader.getByRole('button', { name: '排版', exact: true }).click();
-    await reader.getByRole('button', { name: '深色纸张' }).click();
+    await reader.getByRole('button', { name: '深色阅读' }).click();
     await reader.getByRole('button', { name: '排版', exact: true }).click();
     await expect(reader.locator('.book-reader-drawer')).toHaveCount(0);
   };
@@ -563,10 +563,10 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     await rm(source, { recursive: true, force: true });
   }
 });
-test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile }, info) => {
+test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMobile }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
-  const title = `双载体暖纸复验 ${info.project.name} ${Date.now()}`;
+  const title = `双载体配色复验 ${info.project.name} ${Date.now()}`;
   const source = await mkdtemp(join(tmpdir(), 'wildstring-book-alignment-'));
   try {
     const series = join(source, title);
@@ -707,10 +707,10 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     await expect(hint).toContainText('有声书已听到「第二章」');
     await expect(reader.getByRole('article')).toContainText('晨间正文。');
     await expect(hint.getByRole('button', { name: '从对应章节继续阅读' })).toBeEnabled();
-    const setPaper = async (theme: '浅色纸张' | '深色纸张') => {
+    const setPaper = async (theme: '浅色阅读' | '深色阅读') => {
       await reader.getByRole('button', { name: '排版', exact: true }).click();
-      const dark = reader.getByRole('button', { name: '深色纸张' });
-      if ((await dark.getAttribute('aria-pressed')) !== String(theme === '深色纸张'))
+      const dark = reader.getByRole('button', { name: '深色阅读' });
+      if ((await dark.getAttribute('aria-pressed')) !== String(theme === '深色阅读'))
         await dark.click();
       await reader
         .getByRole('group', { name: '排版' })
@@ -721,12 +721,12 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
       path: info.outputPath('align-reading-light.png'),
       animations: 'disabled',
     });
-    await setPaper('深色纸张');
+    await setPaper('深色阅读');
     await page.screenshot({
       path: info.outputPath('align-reading-dark.png'),
       animations: 'disabled',
     });
-    await setPaper('浅色纸张');
+    await setPaper('浅色阅读');
     await hint.getByRole('button', { name: '忽略' }).click();
     await expect(hint).toHaveCount(0);
     expect((await (await page.request.get(prefix + '/reading-progress')).json()).version).toBe(1);
@@ -780,8 +780,8 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
       path: info.outputPath('custom-mark-light.png'),
       animations: 'disabled',
     });
-    await setPaper('深色纸张');
-    await expect(mark).toHaveCSS('color', 'rgb(232, 227, 217)');
+    await setPaper('深色阅读');
+    await expect(mark).toHaveCSS('color', 'rgb(243, 243, 243)');
     await page.screenshot({
       path: info.outputPath('custom-mark-dark.png'),
       animations: 'disabled',
@@ -973,7 +973,7 @@ test('正文、目录和初次阅读进度读取失败各自原位重试', async
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-load-errors-light.png') });
   const appearance = reader.getByRole('button', { name: '排版', exact: true });
   await appearance.click();
-  await reader.getByRole('button', { name: '深色纸张' }).click();
+  await reader.getByRole('button', { name: '深色阅读' }).click();
   await appearance.click();
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-load-errors-dark.png') });
 
@@ -988,6 +988,49 @@ test('正文、目录和初次阅读进度读取失败各自原位重试', async
   await expect(reader.getByRole('article')).toContainText('午后正文。');
   await expect(reader.getByRole('alert')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/books/${id}/read$`));
+});
+
+test('长章滚动到后段只测量可见文字并保存首行锚点', async ({ page }, info) => {
+  await login(page);
+  const title = `长章定位 ${info.project.name} ${Date.now()}`;
+  const lines = Array.from({ length: 1800 }, (_, i) => `段${i}。`);
+  const { id } = await uploadReaderFixture(page, title, lines.join('\n'));
+  await page.goto(`/books/${id}/read`);
+  const reader = page.getByRole('dialog', { name: title });
+  await expect(reader.getByText(lines[1700], { exact: true })).toBeVisible();
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith(`/books/${id}/reading-progress`) && r.request().method() === 'PUT',
+  );
+  const reads = await reader.getByRole('article').evaluate(async (article) => {
+    const viewport = article.parentElement!;
+    const measure = Range.prototype.getClientRects;
+    let count = 0;
+    Range.prototype.getClientRects = function () {
+      count++;
+      return measure.call(this);
+    };
+    const target = article.children[1700];
+    const scrolled = new Promise<void>((resolve) =>
+      viewport.addEventListener('scroll', () => resolve(), { once: true }),
+    );
+    viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    await scrolled;
+    Range.prototype.getClientRects = measure;
+    return count;
+  });
+  expect(await (await saved).json()).toMatchObject({ spine_index: 0, block_index: 1700 });
+  await info.attach('reader-scroll', {
+    body: JSON.stringify({ reads }),
+    contentType: 'application/json',
+  });
+  expect(reads).toBeLessThan(100);
+  await reader.screenshot({ path: info.outputPath('long-chapter-light.png') });
+  const appearance = reader.getByRole('button', { name: '排版', exact: true });
+  await appearance.click();
+  await reader.getByRole('button', { name: '深色阅读' }).click();
+  await appearance.click();
+  await expect(reader.getByRole('button', { name: '深色阅读' })).toBeHidden();
+  await reader.screenshot({ path: info.outputPath('long-chapter-dark.png') });
 });
 
 test('阅读进度冲突保持正文，显式读取最新位置后恢复保存', async ({ page }, info) => {
@@ -1038,7 +1081,7 @@ test('阅读进度冲突保持正文，显式读取最新位置后恢复保存',
   });
   const appearance = reader.getByRole('button', { name: '排版', exact: true });
   await appearance.click();
-  await reader.getByRole('button', { name: '深色纸张' }).click();
+  await reader.getByRole('button', { name: '深色阅读' }).click();
   await appearance.click();
   await page.screenshot({
     scale: 'css',
@@ -1141,7 +1184,7 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
     animations: 'disabled',
     path: info.outputPath('reader-appearance-light.png'),
   });
-  await tools.getByRole('button', { name: '深色纸张' }).click();
+  await tools.getByRole('button', { name: '深色阅读' }).click();
   await page.screenshot({
     scale: 'css',
     animations: 'disabled',
@@ -1249,7 +1292,7 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-light.png') });
   await reader.getByRole('button', { name: '分页', exact: true }).click();
   await reader.getByRole('button', { name: '排版', exact: true }).click();
-  await reader.getByRole('button', { name: '深色纸张', exact: true }).click();
+  await reader.getByRole('button', { name: '深色阅读', exact: true }).click();
   await reader.getByRole('button', { name: '排版', exact: true }).click();
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-dark.png') });
   await expect(
@@ -1322,7 +1365,7 @@ test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({
         path: info.outputPath(`reader-tools-${width}-${paper}.png`),
         animations: 'disabled',
       });
-      await reader.getByRole('button', { name: '深色纸张' }).click();
+      await reader.getByRole('button', { name: '深色阅读' }).click();
       await tools.click();
       await expect(reader.getByRole('group', { name: '排版' })).toHaveCount(0);
     }
@@ -1363,7 +1406,7 @@ test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({
   await reader.getByRole('button', { name: '窄', exact: true }).click();
   await reader.getByRole('slider', { name: '段距' }).press('End');
   await reader.getByRole('slider', { name: '字号' }).press('End');
-  await reader.getByRole('button', { name: '深色纸张' }).click();
+  await reader.getByRole('button', { name: '深色阅读' }).click();
   await page.reload();
   await expect(reader).toHaveClass(/book-reader-dark/);
   await expect(body.locator('p').first()).toHaveCSS('text-indent', '24px');
@@ -2683,7 +2726,7 @@ test('听书换文件失败后阅读器和迷你条可从目标章位置重试',
       animations: 'disabled',
     });
     await page.getByRole('button', { name: '排版', exact: true }).click();
-    await page.getByRole('button', { name: '深色纸张', exact: true }).click();
+    await page.getByRole('button', { name: '深色阅读', exact: true }).click();
     await page.getByRole('group', { name: '排版' }).getByRole('button', { name: '关闭' }).click();
     await reader.screenshot({
       path: info.outputPath('reader-audio-retry-dark.png'),

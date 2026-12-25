@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ import (
 type audioStored struct {
 	source                        bookScanFile
 	path, title, codec, name, sha string
+	tagTitle                      string
 	section                       *string
 	hidden                        bool
 	duration, size, start         int64
@@ -86,12 +88,7 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 			}
 		}
 	}
-	if exists && same {
-		if repair && custom {
-			if _, err = s.db.Exec(r.Context(), `UPDATE books SET audio_order_custom=false WHERE id=$1`, id); err != nil {
-				return false, false, err
-			}
-		}
+	if exists && same && !repair {
 		cover, err := s.importBookCover(r, root, library, group)
 		if err != nil {
 			return false, false, err
@@ -111,10 +108,10 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 	}
 	plan := []audioStored{}
 	changed := map[string]bool{}
-	bookTitle := filepath.Base(group)
+	bookTitle := filepath.Base(filepath.Join(source.Root, group))
 	authors, narrators := []string{}, []string{}
 	groupedDiscs := slices.ContainsFunc(files, func(file bookScanFile) bool {
-		return bookDiscDirectory.MatchString(filepath.Base(filepath.Dir(file.name)))
+		return filepath.Dir(file.name) != group
 	})
 	var start int64
 	for _, file := range files {
@@ -122,6 +119,15 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 		oldN, found := oldIndex[file.name]
 		if found && old[oldN].source == file {
 			value = old[oldN]
+			if len(files) > 1 && len(value.parts) == 0 {
+				input, err := root.Open(file.name)
+				if err != nil {
+					return false, false, err
+				}
+				format := strings.TrimPrefix(strings.ToLower(filepath.Ext(file.name)), ".")
+				value.tagTitle = readMusicAudioTags(input, format, nil).first("title")
+				input.Close()
+			}
 		} else {
 			copied, err := s.copyBookAudio(r, root, library, id, file)
 			if err != nil {
@@ -140,7 +146,7 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 			if copied.narrator != "" && !slices.Contains(narrators, copied.narrator) {
 				narrators = append(narrators, copied.narrator)
 			}
-			value = audioStored{source: file, path: copied.path, sha: copied.sha, name: filepath.Base(file.name), title: copied.title, codec: copied.codec, duration: copied.duration, size: copied.sizeBytes, parts: copied.parts}
+			value = audioStored{source: file, path: copied.path, sha: copied.sha, name: filepath.Base(file.name), title: copied.title, tagTitle: copied.title, codec: copied.codec, duration: copied.duration, size: copied.sizeBytes, parts: copied.parts}
 			if found {
 				previous := old[oldN]
 				changed[file.name] = previous.path != copied.path
@@ -152,6 +158,26 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 		value.start = start
 		start += value.duration
 		plan = append(plan, value)
+	}
+	// Compare original tags, not manually edited chapter names. A repair
+	// also replaces old repeated labels that still match the source tag.
+	stems := map[string]string{}
+	repeated := map[string]bool{}
+	for _, v := range plan {
+		if len(v.parts) > 0 || v.tagTitle == "" {
+			continue
+		}
+		key := normalize(v.tagTitle)
+		stem := strings.TrimSuffix(v.name, filepath.Ext(v.name))
+		if previous, ok := stems[key]; ok && previous != stem {
+			repeated[key] = true
+		}
+		stems[key] = stem
+	}
+	for i, v := range plan {
+		if len(v.parts) == 0 && repeated[normalize(v.tagTitle)] && normalize(v.title) == normalize(v.tagTitle) {
+			plan[i].title = strings.TrimSuffix(v.name, filepath.Ext(v.name))
+		}
 	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
@@ -183,7 +209,7 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 			return false, false, err
 		}
 	}
-	cover, err := s.importBookCover(r, root, library, group)
+	cover, err := s.importBookCover(r, root, library, group, bookTitle)
 	if err != nil {
 		return false, false, err
 	}

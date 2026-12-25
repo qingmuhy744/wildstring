@@ -83,6 +83,11 @@ CREATE INDEX IF NOT EXISTS tracks_album_id_idx ON tracks((metadata->>'album_id')
 CREATE INDEX IF NOT EXISTS music_jobs_library_status_idx ON music_jobs(library_id, status);
 `,
 	},
+	{
+		version: 4, name: "shared_read_only_music_sources",
+		sql: `ALTER TABLE music_sources DROP CONSTRAINT IF EXISTS music_sources_root_key;
+CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(library_id, root);`,
+	},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

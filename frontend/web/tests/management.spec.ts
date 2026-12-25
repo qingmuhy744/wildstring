@@ -276,8 +276,12 @@ test('导入任务关闭页面继续处理、持久历史与逐文件错误', as
 
 test('自动导入设置、待整理快照、冲突反馈与手机布局', async ({ page }, info) => {
   await login(page);
+  const scoped = { ...headers, 'X-Wildstring-Library': 'main' };
   const submitted = await (
-    await page.request.post('/api/v1/manage/jobs', { headers, data: { kind: 'import' } })
+    await page.request.post('/api/v1/manage/jobs', {
+      headers: scoped,
+      data: { kind: 'import' },
+    })
   ).json();
   await expect
     .poll(
@@ -291,7 +295,9 @@ test('自动导入设置、待整理快照、冲突反馈与手机布局', async
   const before = await audio(page);
   await manage(page, info.project.name === 'mobile');
   await manageTab(page, '导入与整理');
-  const original = await (await page.request.get('/api/v1/manage/intake/settings')).json();
+  const original = await (
+    await page.request.get('/api/v1/manage/intake/settings', { headers: scoped })
+  ).json();
   try {
     await page.getByLabel('自动导入新音乐', { exact: true }).check();
     await page.getByText('检查间隔与下载规则', { exact: true }).click();
@@ -301,10 +307,13 @@ test('自动导入设置、待整理快照、冲突反馈与手机布局', async
     await page.getByLabel('下载中文件／目录后缀（空格或逗号分隔）').fill('.part, .uploading');
     await page.getByRole('button', { name: '保存自动导入设置', exact: true }).click();
     await expect(page.getByText('自动导入设置已保存。', { exact: true })).toBeVisible();
-    const policy = (await (await page.request.get('/api/v1/manage/intake/settings')).json())
-      .download_policy;
+    const policy = (
+      await (await page.request.get('/api/v1/manage/intake/settings', { headers: scoped })).json()
+    ).download_policy;
     expect(policy).toEqual({ wait_for_album: false, partial_suffixes: ['.part', '.uploading'] });
-    const response = await (await page.request.get('/api/v1/manage/intake/items?limit=100')).json();
+    const response = await (
+      await page.request.get('/api/v1/manage/intake/items?limit=100', { headers: scoped })
+    ).json();
     const item = response.items.find(
       (value: { source_path: string }) => value.source_path === `待整理-${info.project.name}.mp3`,
     );
@@ -324,7 +333,7 @@ test('自动导入设置、待整理快照、冲突反馈与手机布局', async
       route.fulfill({ json: { ...response, limit: 20, offset: 0 } }),
     );
     const ignored = await page.request.post(`/api/v1/manage/intake/items/${item.id}/ignore`, {
-      headers,
+      headers: scoped,
       data: { version: item.version },
     });
     expect(ignored.ok()).toBe(true);
@@ -334,9 +343,11 @@ test('自动导入设置、待整理快照、冲突反馈与手机布局', async
     expect((await tracks(page)).length).toBe(2);
     await page.unroute('**/api/v1/manage/intake/items?*');
   } finally {
-    const current = await (await page.request.get('/api/v1/manage/intake/settings')).json();
+    const current = await (
+      await page.request.get('/api/v1/manage/intake/settings', { headers: scoped })
+    ).json();
     await page.request.put('/api/v1/manage/intake/settings', {
-      headers,
+      headers: scoped,
       data: { ...original, version: current.version },
     });
   }

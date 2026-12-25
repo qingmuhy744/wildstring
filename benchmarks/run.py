@@ -624,7 +624,7 @@ def terminate(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--targets", default=os.getenv("BENCH_TARGETS") or "python-1w=wildstring:dev"
+        "--targets", default=os.getenv("BENCH_TARGETS") or "go-pg=wildstring-go:dev"
     )
     parser.add_argument("--size", choices=SIZES, default=os.getenv("BENCH_SIZE") or "small")
     parser.add_argument("--tracks", type=int, default=os.getenv("BENCH_TRACKS") or None)

@@ -1,6 +1,6 @@
 # 数据源插件 ABI v3
 
-适用于 Go（`wazero`）与 Rust（`wasmi`）后端。运行时不依赖 Python 或 Node。API v2 的 Python ZIP 插件返回 `422 python_plugin_runtime_removed`。
+适用于 Go（`wazero`）后端。运行时不依赖 Python 或 Node。API v2 的 Python ZIP 插件返回 `422 python_plugin_runtime_removed`。
 
 ## 包结构
 
@@ -10,7 +10,7 @@ ZIP 根目录包含 `manifest.json` 和入口文件。
 {
   "id": "netease",
   "name": "网易云音乐",
-  "version": "3.0.0",
+  "version": "0.1.0",
   "api_version": 3,
   "runtime": "wasm",
   "entrypoint": "plugin.wasm",

@@ -3,7 +3,7 @@ import { test, login, podcastCatalog, section } from './helpers';
 
 declare global {
   interface Window {
-    bench: { frames: number; spins: number; duplicateWrites: number; longTasks: number };
+    bench: { frames: number; duplicateWrites: number; longTasks: number };
   }
 }
 
@@ -16,7 +16,7 @@ test('playback and large lists', async ({ page }, info) => {
       (await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]),
     );
   await page.addInitScript(() => {
-    window.bench = { frames: 0, spins: 0, duplicateWrites: 0, longTasks: 0 };
+    window.bench = { frames: 0, duplicateWrites: 0, longTasks: 0 };
     const raf = window.requestAnimationFrame;
     window.requestAnimationFrame = (callback) => {
       window.bench.frames++;
@@ -30,10 +30,6 @@ test('playback and large lists', async ({ page }, info) => {
     new PerformanceObserver((entries) => {
       window.bench.longTasks += entries.getEntries().length;
     }).observe({ type: 'longtask' });
-    new MutationObserver((entries) => {
-      for (const entry of entries)
-        if ((entry.target as Element).matches('.playback-visual')) window.bench.spins++;
-    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
   });
   let requests = 0,
     reports = 0;
@@ -45,7 +41,7 @@ test('playback and large lists', async ({ page }, info) => {
   async function sample(scene: string, ms = 2900) {
     await page.waitForTimeout(800);
     await page.evaluate(() => {
-      window.bench = { frames: 0, spins: 0, duplicateWrites: 0, longTasks: 0 };
+      window.bench = { frames: 0, duplicateWrites: 0, longTasks: 0 };
     });
     requests = reports = 0;
     const start = await metrics();
@@ -64,6 +60,9 @@ test('playback and large lists', async ({ page }, info) => {
       ...(await page.evaluate(() => ({
         ...window.bench,
         dom: document.getElementsByTagName('*').length,
+        transcriptRows: document.querySelectorAll('.transcript-lines:not(.notes-timeline) li')
+          .length,
+        episodeRows: document.querySelectorAll('.podcast-episode-row').length,
       }))),
     };
     console.log(JSON.stringify(result));
@@ -76,13 +75,13 @@ test('playback and large lists', async ({ page }, info) => {
   await button('播放 晴天测试曲').click();
   await sample('mini');
   await button('全屏播放').click();
-  await page.locator('.playback-visual[data-moving=true]').waitFor();
-  const vinyl = await sample('vinyl', 3500);
-  expect(vinyl.spins).toBe(0);
-  await page
-    .getByRole('dialog', { name: '全屏播放' })
-    .getByRole('button', { name: '暂停', exact: true })
-    .click();
+  const fullscreen = page.getByRole('dialog', { name: '全屏播放' });
+  const pause = fullscreen
+    .locator('.fullscreen-controls')
+    .getByRole('button', { name: '暂停', exact: true });
+  await pause.waitFor();
+  await sample('music-fullscreen', 3500);
+  await pause.click();
   const paused = await sample('paused', 5600);
   expect.soft(paused.duplicateWrites).toBe(0);
   expect.soft(paused.reports).toBe(0);
@@ -92,24 +91,23 @@ test('playback and large lists', async ({ page }, info) => {
   await show.click();
   await page.locator('.episode-play-btn').first().click();
   await button('全屏播放').click();
-  await button('收音机暂停').waitFor();
-  await sample('radio');
-  const paper = page.locator('.radio-newspaper');
-  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await pause.waitFor();
+  await sample('podcast-fullscreen');
+  await fullscreen.getByRole('button', { name: '逐字稿', exact: true }).click();
   const lines = Array.from({ length: 2000 }, (_, start) => ({
     start,
     end: start + 1,
     speaker: 'S01',
     text: '欢迎收听合成节目。',
   }));
-  await paper.locator('input[type=file]').setInputFiles({
+  await fullscreen.locator('input[type=file]').setInputFiles({
     name: 'segments.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(lines)),
   });
-  await paper.locator('.transcript-lines li').first().waitFor({ state: 'attached' });
+  await fullscreen.locator('.transcript-lines li').first().waitFor({ state: 'attached' });
   await sample('transcript-2000');
-  await button('收音机暂停').click();
+  await pause.click();
   await button('收起全屏播放').click();
   await section(page, '书架');
   await page

@@ -17,6 +17,7 @@ BUILD_MODES = {
     "javascript-typescript": "none",
     "actions": "none",
     "java-kotlin": "manual",
+    "go": "manual",
 }
 DEFAULT_LANGUAGES = tuple(name for name, mode in BUILD_MODES.items() if mode == "none")
 
@@ -74,7 +75,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"--codescanning-config={CONFIG}",
                 "--threads=4",
             ]
-            if mode == "manual":
+            if language == "go":
+                create.append("--command=go -C backend-go build -o /dev/null ./...")
+            elif mode == "manual":
                 create.append("--command=bash scripts/retry_on_429.sh make android-codeql")
             subprocess.run(create, cwd=ROOT, check=True)  # nosec B603
             subprocess.run(  # nosec B603

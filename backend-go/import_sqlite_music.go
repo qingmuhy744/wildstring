@@ -16,10 +16,6 @@ import (
 )
 
 const sqliteMusicExtrasSchema = `
-CREATE TABLE IF NOT EXISTS music_album_metadata (
- library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE,
- album_id text NOT NULL,description text NOT NULL,version integer NOT NULL,
- updated_at timestamptz NOT NULL, PRIMARY KEY(library_id,album_id));
 ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS choice_mode text;
 ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS choice_version integer;
 ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS source_url text;
@@ -64,6 +60,25 @@ func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) er
 	return nil
 }
 
+func (imp *sqliteImporter) copyMusicArtwork(key string, candidates []string) (string, error) {
+	for _, candidate := range candidates {
+		st, e := os.Stat(candidate)
+		if e != nil || !st.Mode().IsRegular() || st.Size() > 8<<20 {
+			continue
+		}
+		data, e := os.ReadFile(candidate)
+		if e != nil {
+			return "", e
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != key || !validMusicCover(data) {
+			continue
+		}
+		return imp.transferMedia(candidate, filepath.Join("provider-covers", key+".jpg"))
+	}
+	return "", nil
+}
+
 func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) error {
 	rows, err := imp.sdb.QueryContext(ctx, `SELECT a.track_id,a.filename,a.mode,a.version,a.source_url,t.library_id,t.path
         FROM artwork_choices a JOIN tracks t ON t.id=a.track_id`)
@@ -93,26 +108,11 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 			if filepath.IsLocal(path) && imp.libRoots[library] != "" {
 				candidates = append(candidates, filepath.Join(folder, "covers", key+".jpg"), filepath.Join(folder, "cover.jpg"))
 			}
-			for _, candidate := range candidates {
-				st, e := os.Stat(candidate)
-				if e != nil || !st.Mode().IsRegular() || st.Size() > 8<<20 {
-					continue
-				}
-				data, e := os.ReadFile(candidate)
-				if e != nil {
-					return e
-				}
-				sum := sha256.Sum256(data)
-				if hex.EncodeToString(sum[:]) != key || !validMusicCover(data) {
-					continue
-				}
-				cover, err = imp.transferMedia(candidate, filepath.Join("provider-covers", key+".jpg"))
-				if err != nil {
-					return err
-				}
-				copied[key] = cover
-				break
+			cover, err = imp.copyMusicArtwork(key, candidates)
+			if err != nil {
+				return err
 			}
+			copied[key] = cover
 		}
 		if cover == "" {
 			skipped++

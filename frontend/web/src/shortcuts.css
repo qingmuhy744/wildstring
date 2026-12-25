@@ -63,8 +63,24 @@
   border-top: 1px solid var(--border);
 }
 .sidebar .command-trigger {
-  gap: 6px;
-  padding-inline: 6px;
+  gap: 8px;
+  padding-inline: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sidebar .command-trigger:hover {
+    background: var(--surface-subtle);
+  }
+}
+@media (max-width: 1100px) {
+  .sidebar .command-trigger {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .sidebar .command-trigger kbd {
+    font-size: 11px;
+  }
 }
 .desktop-dialog kbd,
 .sidebar kbd {

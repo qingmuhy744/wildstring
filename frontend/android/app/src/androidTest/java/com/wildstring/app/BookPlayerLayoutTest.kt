@@ -172,7 +172,7 @@ class BookPlayerLayoutTest {
         compose.runOnIdle {
             compose.activity.setContent {
                 CompositionLocalProvider(LocalDarkAppearance provides dark) {
-                    MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+                    MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
                         Surface(Modifier.fillMaxSize()) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 val wide = maxWidth >= 840.dp && maxHeight >= 480.dp

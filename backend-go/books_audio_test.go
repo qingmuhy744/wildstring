@@ -207,12 +207,16 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	ruleRaw, _ := json.Marshal(object{"kind": "book_rule", "title": "Fixture rules", "payload": object{"library_id": library, "proposed_rules": object{"series_aliases": object{"Old saga": "New saga"}, "noise_words": []string{}}, "apply_to_existing": true}})
-	_, ruleID, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, ruleRaw)
+	ruleDoc, ruleID, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, ruleRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	draftID = ruleID
-	decode(action("accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"fixture-456"}`), 200)
+	var ruleDraft object
+	if err := json.Unmarshal(ruleDoc, &ruleDraft); err != nil {
+		t.Fatal(err)
+	}
+	decode(action("accept", s.agentBookAcceptDraft, fmt.Sprintf(`{"version":1,"idempotency_key":"fixture-456","preview_digest":%q}`, ruleDraft["preview_digest"])), 200)
 	ruleMeta := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
 	if ruleMeta["series_name"] != "New saga" {
 		t.Fatal(ruleMeta)
@@ -471,7 +475,7 @@ func TestBookScanAutoPairFixture(t *testing.T) {
 	if err = os.Mkdir(mediaPath, 0700); err != nil {
 		t.Fatal(err)
 	}
-	audio, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", "mp3", "-").Output()
+	audio, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Repeated", "-f", "mp3", "-").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,6 +492,14 @@ func TestBookScanAutoPairFixture(t *testing.T) {
 		}
 	}
 	if err = os.WriteFile(filepath.Join(source, "Novel", "Novel.txt"), []byte("第一章 开始\n正文内容\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Novel/Notes.txt", "Novel/CD 1/Notes.txt"} {
+		if err := os.WriteFile(filepath.Join(source, name), []byte("[b]Useful note[/b]\n[img]cover.jpg[/img]\n请在24小时内删除"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(source, "Novel", "metadata.json"), []byte(`{"title":"Library Edition","series":["Saga #1.5"],"publishedYear":"2024","description":"<p>Synopsis</p><script>ignored</script>"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.OpenRoot(mediaPath)
@@ -537,10 +549,60 @@ func TestBookScanAutoPairFixture(t *testing.T) {
 		t.Fatal(manifest)
 	}
 
+	if item["title"] != "Library Edition" || item["series_name"] != "Saga" || item["series_index"] != 1.5 || item["published_year"] != float64(2024) || item["description"] != "Synopsis" {
+		t.Fatal(item)
+	}
+	queue := decode(request("GET", "/api/v1/book-libraries/"+lib+"/skipped-files", ""), 200)
+	if queue["total"] != float64(2) {
+		t.Fatal(queue)
+	}
+	for _, value := range queue["items"].([]any) {
+		note := value.(map[string]any)
+		if note["cleaned_preview"] != "Useful note" || note["book_id"] != item["id"] {
+			t.Fatal(note)
+		}
+	}
+	chapters := manifest["chapters"].([]any)
+	if chapters[0].(map[string]any)["title"] != "part1" || chapters[1].(map[string]any)["title"] != "part2" {
+		t.Fatal(chapters)
+	}
 	again := decode(request("POST", "/api/v1/book-libraries/"+lib+"/scan", `{}`), 200)
 	if again["added_books"] != float64(0) || again["paired_books"] != float64(0) || again["errors"] != float64(0) {
 		t.Fatal(again)
 	}
+
+	// Repair an old repeated label but leave explicit edits untouched.
+	if _, err := db.Exec(ctx, `UPDATE book_audio_files SET chapter_title=CASE WHEN file_index=0 THEN 'Repeated' ELSE 'Edited' END WHERE book_id=$1`, item["id"]); err != nil {
+		t.Fatal(err)
+	}
+	repaired := decode(request("POST", "/api/v1/book-libraries/"+lib+"/scan?repair=true", `{}`), 200)
+	if repaired["errors"] != float64(0) {
+		t.Fatal(repaired)
+	}
+	reloaded := decode(request("GET", "/api/v1/books/"+item["id"].(string)+"/audiobook", ""), 200)["chapters"].([]any)
+	if reloaded[0].(map[string]any)["title"] != "part1" || reloaded[1].(map[string]any)["title"] != "Edited" {
+		t.Fatal(reloaded)
+	}
+	// A root-level source already registered by a prior Go server must
+	// retain its book ID and listening state on the next scan.
+	if err := os.WriteFile(filepath.Join(source, "old.mp3"), audio, 0600); err != nil {
+		t.Fatal(err)
+	}
+	scanPath := "/api/v1/book-libraries/" + lib + "/scan"
+	added := decode(request("POST", scanPath, `{}`), 200)
+	if added["added_books"] != float64(1) {
+		t.Fatal(added)
+	}
+	var oldID string
+	if err := db.QueryRow(ctx, `UPDATE book_audio_groups SET source_group='./old' WHERE library_id=$1 AND source_group='.' RETURNING book_id`, lib).Scan(&oldID); err != nil {
+		t.Fatal(err)
+	}
+	stable := decode(request("POST", scanPath, `{}`), 200)
+	if stable["added_books"] != float64(0) || stable["errors"] != float64(0) {
+		t.Fatal(stable)
+	}
+	decode(request("GET", "/api/v1/books/"+oldID+"/audiobook", ""), 200)
+
 }
 func TestBookHardlinkAndIntakeFixture(t *testing.T) {
 	dsn := os.Getenv("WILDSTRING_BOOK_TEST_DSN")

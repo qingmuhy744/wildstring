@@ -36,3 +36,45 @@
 .drive-stats {
   font-variant-numeric: tabular-nums;
 }
+
+.drive-server-settings {
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.drive-server-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0 32px;
+}
+.drive-server-grid form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.drive-server-grid :is(input, select) {
+  min-height: 48px;
+}
+.drive-server-grid h3,
+.drive-server-grid p {
+  margin: 0;
+}
+.drive-server-grid .drive-stats {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--muted);
+}
+.drive-server-grid meter {
+  min-width: 60px;
+  flex: 1;
+  height: 12px;
+}
+.drive-server-grid meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.drive-server-grid .music-library-actions {
+  margin-top: auto;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}

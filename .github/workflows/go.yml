@@ -6,18 +6,16 @@ on:
   pull_request:
     paths:
       - backend-go/**
-      - backend/src/**
-      - backend/pyproject.toml
-      - backend/uv.lock
-      - frontend/web/**
-      - deploy/Dockerfile.go
-      - deploy/compose.go.yaml
+      - tests/fixtures/**
       - scripts/install_audio_deps.sh
-      - .dockerignore
       - .github/workflows/go.yml
       - .github/workflows/release.yml
       - Makefile
   workflow_call:
+    inputs:
+      run_container_smoke:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -45,8 +43,6 @@ jobs:
           --health-cmd "pg_isready -U wildstring -d wildstring_test"
           --health-interval 2s --health-timeout 2s --health-retries 20
     env:
-      WILDSTRING_TEST_PYTHON_SRC: ${{ github.workspace }}/backend/src
-      WILDSTRING_TEST_PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
       WILDSTRING_TEST_POSTGRES_DSN: postgresql://wildstring:isolated-ci-fixture@127.0.0.1:5432/wildstring_test?sslmode=disable
       WILDSTRING_BOOK_TEST_DSN: postgresql://wildstring:isolated-ci-fixture@127.0.0.1:5432/wildstring_test?sslmode=disable
       WILDSTRING_DRIVE_TEST_DSN: postgresql://wildstring:isolated-ci-fixture@127.0.0.1:5432/wildstring_test?sslmode=disable
@@ -58,24 +54,14 @@ jobs:
         with:
           go-version-file: backend-go/go.mod
           cache-dependency-path: backend-go/go.sum
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.1"
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
-      - name: Install the Python backend for SQLite migration tests
-        run: uv sync --frozen --project backend
       - run: scripts/install_audio_deps.sh
-      - run: sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Verify Go, PostgreSQL and SQLite migration
-        run: |
-          test -x "$WILDSTRING_TEST_PYTHON"
-          test -d "$WILDSTRING_TEST_PYTHON_SRC/wildstring"
-          make go-check
-          make go-test GO_TEST_FLAGS="-count=1 -race"
+        run: make go-test GO_TEST_FLAGS="-count=1 -race"
 
   go-container:
     name: Go Container Smoke
+    # Core CI already smoke-tests the image when the Release runs its full suite.
+    if: inputs.run_container_smoke
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

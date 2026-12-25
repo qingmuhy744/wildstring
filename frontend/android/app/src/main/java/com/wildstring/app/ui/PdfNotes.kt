@@ -330,7 +330,7 @@ private fun NoteRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            Modifier.size(96.dp, 60.dp).background(Color(0xFFFAF9F4), MaterialTheme.shapes.small).padding(6.dp),
+            Modifier.size(96.dp, 60.dp).background(lightColors.surface, MaterialTheme.shapes.small).padding(6.dp),
             contentAlignment = Alignment.Center,
         ) {
             val image = preview

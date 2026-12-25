@@ -27,6 +27,7 @@ func (imp *sqliteImporter) migrateServices(ctx context.Context, tx pgx.Tx) error
 		{"book_scan_skipped_files", "book_skipped_files", `SELECT f.id,f.library_id,s.id AS source_id,f.relative_path,f.book_id,f.file_size AS source_size,
 			f.source_mtime_ns,f.status,f.reason,f.preview_text,f.cleaned_preview,f.updated_at
 			FROM book_scan_skipped_files f JOIN book_library_sources s ON f.library_id=s.library_id AND f.source_root=s.root`},
+		{"long_form_pauses", "long_form_pauses", "*"},
 		{"podcast_user_catalog", "podcast_catalog_access", "SELECT user_id,podcast_id AS show_id FROM podcast_user_catalog UNION SELECT user_id,podcast_id FROM podcast_follows"},
 		{"podcast_user_settings", "podcast_download_preferences", "user_id,podcast_id AS show_id,download_policy,retention_policy,version"},
 		{"podcast_resource_refs", "podcast_saved_episodes", "SELECT user_id,episode_id FROM podcast_resource_refs WHERE manual"},

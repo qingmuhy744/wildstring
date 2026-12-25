@@ -73,9 +73,8 @@ internal fun BookCoverThumb(
 ) {
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(cornerRadius)
-    val dark = LocalDarkAppearance.current
-    val placeholderBg = if (dark) Color(0xFF2B2521) else Color(0xFFE7E2D4)
-    val monogramColor = if (dark) Color(0xFFE8E3D9) else Color(0xFF423D32)
+    val placeholderBg = MaterialTheme.colorScheme.surfaceVariant
+    val monogramColor = MaterialTheme.colorScheme.onSurfaceVariant
     val monogram = book.title.trim().firstOrNull()?.uppercase() ?: "B"
 
     @Composable
@@ -86,7 +85,6 @@ internal fun BookCoverThumb(
         ) {
             Text(
                 monogram,
-                fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Medium,
                 fontSize = monogramSize,
                 color = monogramColor,
@@ -163,6 +161,7 @@ internal fun BookAudioPlayerScreen(
             .testTag("book-audio-player"),
         color = MaterialTheme.colorScheme.background,
     ) {
+        if (book.hasCover) ArtworkBackdrop(vm, vm.repository.url("api", "v1", "books", book.id, "cover") + "?rev=0")
         Row(
             Modifier.fillMaxSize().safeDrawingPadding()
                 .padding(horizontal = if (wide) 24.dp else 20.dp)
@@ -338,7 +337,6 @@ private fun ColumnScope.BookPlayerCover(
         vm = vm,
         book = book,
         modifier = Modifier.height(coverHeight).aspectRatio(.72f).testTag("book-player-cover"),
-        cornerRadius = 12.dp,
         monogramSize = 42.sp,
     )
     Spacer(Modifier.height(18.dp))
@@ -625,7 +623,7 @@ internal fun BookPlayerActions(
                         if (bookState.casting) android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
                         else speedMenuOpen = true
                     },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = MaterialTheme.shapes.small,
                     contentPadding = padding,
                     modifier = Modifier.width(sideWidth).heightIn(min = 48.dp).alpha(if (bookState.casting) 0.68f else 1f).testTag("book-audio-speed"),
                 ) {
@@ -654,7 +652,7 @@ internal fun BookPlayerActions(
                 onClick = tactile(if (bookState.seriesAutoplay) TactileKind.ToggleOff else TactileKind.ToggleOn) {
                     onSeriesAutoplay(!bookState.seriesAutoplay)
                 },
-                shape = RoundedCornerShape(999.dp),
+                shape = MaterialTheme.shapes.small,
                 contentPadding = padding,
                 colors = if (bookState.seriesAutoplay) {
                     ButtonDefaults.outlinedButtonColors(
@@ -689,7 +687,7 @@ internal fun BookPlayerActions(
             if (onOpenChapters != null) {
                 OutlinedButton(
                     onClick = tactile(onOpenChapters),
-                    shape = RoundedCornerShape(999.dp),
+                    shape = MaterialTheme.shapes.small,
                     contentPadding = padding,
                     modifier = Modifier.width(sideWidth).heightIn(min = 48.dp).testTag("book-player-chapters-open"),
                 ) {
@@ -803,7 +801,7 @@ internal fun BookPlayerChapterList(
                         locate = 0
                     },
                     label = { Text(stringResource(R.string.books_all_chapter_sections)) },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = MaterialTheme.shapes.small,
                 )
                 groups.forEach { group ->
                     FilterChip(
@@ -814,7 +812,7 @@ internal fun BookPlayerChapterList(
                             locate = 0
                         },
                         label = { Text(group ?: stringResource(R.string.books_ungrouped_chapters), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.widthIn(max = 220.dp),
                     )
                 }

@@ -21,7 +21,6 @@ import {
   useState,
   type FormEvent,
   type SetStateAction,
-  Fragment,
 } from 'react';
 import {
   api,
@@ -69,6 +68,7 @@ import { TrackFileInfoDialog } from './track-file-info-dialog';
 import { resetWorkspaceDetail } from './workspace-history';
 import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
+import { DesktopInstall } from './desktop-install';
 import { TrackList } from './track-list';
 import type { TrackBlockMeasurements } from './track-window';
 import {
@@ -621,6 +621,7 @@ export function Library({
     volume: player.volume,
   });
   useSystemMediaSession(player, bookAudio);
+  const playing = player.playing || player.wantsPlayback || bookAudio.playing || cast.playing;
   useEffect(() => {
     if (bookAudio.book) {
       setQueueOpen(false);
@@ -1725,7 +1726,12 @@ export function Library({
               );
               return (
                 visible.length > 0 && (
-                  <Fragment key={name}>
+                  <div
+                    key={name}
+                    className="sidebar-group"
+                    role="group"
+                    aria-label={t('nav.' + name)}
+                  >
                     <p className="sidebar-group-label">{t('nav.' + name)}</p>
                     {visible.map(({ id }) =>
                       id === 'organize' ? (
@@ -1746,7 +1752,7 @@ export function Library({
                         nav(id)
                       ),
                     )}
-                  </Fragment>
+                  </div>
                 )
               );
             })}
@@ -1764,28 +1770,31 @@ export function Library({
                 <span className="nav-label">{t('nav.manage')}</span>
               </button>
             )}
-            <button
-              aria-current={accountOpen ? 'page' : undefined}
-              className={`nav-button account-entry ${accountOpen ? 'nav-current' : ''}`}
-              onClick={() => openPersonalSettings()}
-            >
-              <span className="nav-icon" aria-hidden="true">
-                <AccountAvatar user={currentUser} />
-              </span>
-              <span className="nav-label">{t('nav.account')}</span>
-            </button>
-            <button
-              type="button"
-              className="nav-button shortcut-help-entry"
-              onClick={() => setPanel('help')}
-              aria-keyshortcuts="Shift+Slash"
-            >
-              <span className="nav-icon" aria-hidden="true">
-                <Icon name="keyboard" />
-              </span>
-              <span className="nav-label">{t('commands.shortcutsNav')}</span>
-              <kbd>?</kbd>
-            </button>
+            <div className="sidebar-account">
+              <button
+                aria-current={accountOpen ? 'page' : undefined}
+                className={`nav-button account-entry ${accountOpen ? 'nav-current' : ''}`}
+                onClick={() => openPersonalSettings()}
+              >
+                <span className="nav-icon" aria-hidden="true">
+                  <AccountAvatar user={currentUser} />
+                </span>
+                <span className="nav-label">{t('nav.account')}</span>
+              </button>
+              <button
+                type="button"
+                className="nav-button shortcut-help-entry"
+                aria-label={t('commands.shortcutsNav')}
+                title={t('commands.shortcutsNav') + ' (?)'}
+                onClick={() => setPanel('help')}
+                aria-keyshortcuts="Shift+Slash"
+              >
+                <span className="nav-icon" aria-hidden="true">
+                  <Icon name="keyboard" />
+                </span>
+              </button>
+            </div>
+            {!accountOpen && <DesktopInstall compact playing={playing} />}
             <div className="sidebar-bottom-actions">
               <ThemeToggleCompact />
               <button
@@ -1849,6 +1858,7 @@ export function Library({
         {accountOpen && (
           <PersonalSettings
             key={connectionSettingsRevision}
+            playing={playing}
             user={currentUser}
             player={player}
             cast={cast}
@@ -1978,7 +1988,7 @@ export function Library({
             {isMusicOverview && (
               <div className="topbar-heading">
                 <h1>{title}</h1>
-                <span className="collection-stat">{collectionCount}</span>
+                {!activePlaylist && <span className="collection-stat">{collectionCount}</span>}
                 {subtitle && <p className="muted">{subtitle}</p>}
               </div>
             )}
@@ -2167,7 +2177,9 @@ export function Library({
                     />
                   )}
                 </div>
-                {!album && <div className="collection-stat">{collectionCount}</div>}
+                {!album && !activePlaylist && (
+                  <div className="collection-stat">{collectionCount}</div>
+                )}
                 {album?.description && <AlbumDescription key={album.id} text={album.description} />}
               </section>
             )}

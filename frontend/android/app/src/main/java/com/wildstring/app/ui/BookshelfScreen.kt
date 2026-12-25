@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -869,7 +870,7 @@ internal fun BookshelfScreen(
                                 ) {
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (thumb != null) {
-                                            Box(Modifier.size(72.dp, 46.dp).background(Color(0xFFFAF9F4), RoundedCornerShape(6.dp)).padding(4.dp)) {
+                                            Box(Modifier.size(72.dp, 46.dp).background(lightColors.surface, RoundedCornerShape(6.dp)).padding(4.dp)) {
                                                 Image(checkNotNull(thumb).asImageBitmap(), null, Modifier.fillMaxSize())
                                             }
                                         }
@@ -1496,7 +1497,6 @@ private fun BookDetailScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 book.title,
-                                fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 22.sp,
                                 lineHeight = 28.sp,
@@ -3034,8 +3034,9 @@ private fun BookReading(
     }
     var editingAnnotation by remember(book.id) { mutableStateOf<BookAnnotation?>(null) }
     var jump by remember(book.id) { mutableIntStateOf(0) }
-    val palette = if (dark) Color(0xFF181614) else Color(0xFFF6F3ED)
-    val ink = if (dark) Color(0xFFE8E3D9) else Color(0xFF2A2B25)
+    val readerColors = if (dark) darkColors else lightColors
+    val palette = readerColors.background
+    val ink = readerColors.onBackground
 
     fun savePosition(index: Int, offset: Int = 0, completed: Boolean = false) {
         anchor = index
@@ -3086,7 +3087,7 @@ private fun BookReading(
         jump++
     }
 
-    // Only the end-of-chapter footer or a swipe past the last page confirms a short chapter.
+    // Advancing past the last page or the chapter footer confirms a short chapter.
     fun advanceFromEnd(target: Int) {
         blocks?.lastOrNull()?.let { last ->
             val end = last.text.codePointCount(0, last.text.length)
@@ -3315,7 +3316,7 @@ private fun BookReading(
     }
 
     CompositionLocalProvider(LocalDarkAppearance provides dark) {
-        MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+        MaterialTheme(colorScheme = readerColors) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -3420,7 +3421,9 @@ private fun BookReading(
                             val highlights = annotations.filter { it.spine == spine }
                             val imageBase = repository.url("api", "v1", "books", book.id, "ebook", "assets")
                             val imageScope = "$owner:${book.id}:${manifest?.sha256}"
-                            ReaderTextArea(selectionState, selectionMenuProvider, Modifier.weight(1f).fillMaxWidth()) {
+                            val keysEnabled = !showTools && !showPanel && !showTypography && !hasSelection &&
+                                annotation == null && editingAnnotation == null && !syncConflict && !error
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                                 val density = LocalDensity.current
                                 val measurer = rememberTextMeasurer()
                                 val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -3503,51 +3506,60 @@ private fun BookReading(
                                             }
                                         }
                                     }
-                                    Column(Modifier.fillMaxSize().readerTap(hasSelection, handleStageTap)) {
-                                        HorizontalPager(
-                                            pager,
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f)
-                                                .nestedScroll(chapterBoundaryConnection)
-                                                .testTag("book-reader-pager"),
-                                            userScrollEnabled = !hasSelection,
-                                        ) { page ->
-                                            val pageBody = @Composable {
-                                                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(spacing)) {
-                                                    pages[page].forEach { piece ->
-                                                        val image = piece.block.imageKey
-                                                        if (image != null) {
-                                                            BookImage(
-                                                                images,
-                                                                "$imageBase/$image",
-                                                                "$imageScope:$image",
-                                                                Modifier
-                                                                    .fillMaxWidth()
-                                                                    .height(with(density) { piece.imageHeight.toDp() }),
-                                                            )
-                                                        } else {
-                                                            BookParagraph(piece, typography, ink, highlights, customFont)
+                                    ReaderTextArea(selectionState, selectionMenuProvider, keysEnabled, turn = { step ->
+                                        val target = pager.currentPage + step
+                                        when {
+                                            target in pages.indices -> scope.launch { pager.scrollToPage(target) }
+                                            step > 0 -> nextSpine?.let { advanceFromEnd(it) }
+                                            else -> previousSpine?.let { moveTo(it) }
+                                        }
+                                    }) {
+                                        Column(Modifier.fillMaxSize().readerTap(hasSelection, handleStageTap)) {
+                                            HorizontalPager(
+                                                pager,
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f)
+                                                    .nestedScroll(chapterBoundaryConnection)
+                                                    .testTag("book-reader-pager"),
+                                                userScrollEnabled = !hasSelection,
+                                            ) { page ->
+                                                val pageBody = @Composable {
+                                                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(spacing)) {
+                                                        pages[page].forEach { piece ->
+                                                            val image = piece.block.imageKey
+                                                            if (image != null) {
+                                                                BookImage(
+                                                                    images,
+                                                                    "$imageBase/$image",
+                                                                    "$imageScope:$image",
+                                                                    Modifier
+                                                                        .fillMaxWidth()
+                                                                        .height(with(density) { piece.imageHeight.toDp() }),
+                                                                )
+                                                            } else {
+                                                                BookParagraph(piece, typography, ink, highlights, customFont)
+                                                            }
                                                         }
                                                     }
                                                 }
+                                                if (page == pager.settledPage) pageBody() else DisableSelection(pageBody)
                                             }
-                                            if (page == pager.settledPage) pageBody() else DisableSelection(pageBody)
-                                        }
-                                        DisableSelection {
-                                            Box(
-                                                Modifier.fillMaxWidth().height(with(density) { footerSpacePx.toDp() }),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                val hideForAudio = audioBarOpen && !immersive
-                                                Text(
-                                                    "${pager.currentPage + 1} / ${pages.size}",
-                                                    modifier = Modifier
-                                                        .graphicsLayer { alpha = if (hideForAudio) 0f else 1f }
-                                                        .testTag("book-reader-page-indicator"),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
+                                            DisableSelection {
+                                                Box(
+                                                    Modifier.fillMaxWidth().height(with(density) { footerSpacePx.toDp() }),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    val hideForAudio = audioBarOpen && !immersive
+                                                    Text(
+                                                        "${pager.currentPage + 1} / ${pages.size}",
+                                                        modifier = Modifier
+                                                            .graphicsLayer { alpha = if (hideForAudio) 0f else 1f }
+                                                            .testTag("book-reader-page-indicator"),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -3590,96 +3602,107 @@ private fun BookReading(
                                             } else savePosition(first.index, chars)
                                         }
                                     }
-                                    LazyColumn(
-                                        Modifier.fillMaxSize().readerTap(hasSelection, handleStageTap),
-                                        state = list,
-                                        contentPadding = PaddingValues(bottom = if (audioBarOpen && !immersive) 88.dp else 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(spacing),
-                                    ) {
-                                        items(chapter, key = { it.index }) { block ->
-                                            val image = block.imageKey
-                                            if (image != null) {
-                                                val scrollImgHeightPx = computeBookImageHeight(width, height, imageSizes[image], density.density)
-                                                BookImage(
-                                                    images,
-                                                    "$imageBase/$image",
-                                                    "$imageScope:$image",
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .let { mod ->
-                                                            if (imageSizes.containsKey(image)) mod.height(with(density) { scrollImgHeightPx.toDp() })
-                                                            else mod.heightIn(max = with(density) { (height * 0.55f).roundToInt().coerceAtLeast(1).toDp() })
-                                                        },
-                                                )
-                                            } else {
-                                                BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
+                                    ReaderTextArea(selectionState, selectionMenuProvider, keysEnabled, turn = { step ->
+                                        when {
+                                            step < 0 && !list.canScrollBackward -> previousSpine?.let { moveTo(it) }
+                                            step > 0 && !list.canScrollForward -> nextSpine?.let { advanceFromEnd(it) }
+                                            else -> scope.launch {
+                                                val viewport = list.layoutInfo
+                                                list.scrollBy(step * (viewport.viewportEndOffset - viewport.afterContentPadding) * 0.85f)
                                             }
                                         }
-                                        if (order.size > 1) {
-                                            item(key = "chapter-nav-footer") {
-                                                DisableSelection {
-                                                    Column(
+                                    }) {
+                                        LazyColumn(
+                                            Modifier.fillMaxSize().readerTap(hasSelection, handleStageTap),
+                                            state = list,
+                                            contentPadding = PaddingValues(bottom = if (audioBarOpen && !immersive) 88.dp else 28.dp),
+                                            verticalArrangement = Arrangement.spacedBy(spacing),
+                                        ) {
+                                            items(chapter, key = { it.index }) { block ->
+                                                val image = block.imageKey
+                                                if (image != null) {
+                                                    val scrollImgHeightPx = computeBookImageHeight(width, height, imageSizes[image], density.density)
+                                                    BookImage(
+                                                        images,
+                                                        "$imageBase/$image",
+                                                        "$imageScope:$image",
                                                         Modifier
                                                             .fillMaxWidth()
-                                                            .padding(top = 20.dp, bottom = 12.dp)
-                                                            .testTag("book-reader-chapter-footer"),
-                                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                                    ) {
-                                                        HorizontalDivider(
-                                                            thickness = 0.5.dp,
-                                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                                        )
-                                                        Row(
-                                                            Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            .let { mod ->
+                                                                if (imageSizes.containsKey(image)) mod.height(with(density) { scrollImgHeightPx.toDp() })
+                                                                else mod.heightIn(max = with(density) { (height * 0.55f).roundToInt().coerceAtLeast(1).toDp() })
+                                                            },
+                                                    )
+                                                } else {
+                                                    BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
+                                                }
+                                            }
+                                            if (order.size > 1) {
+                                                item(key = "chapter-nav-footer") {
+                                                    DisableSelection {
+                                                        Column(
+                                                            Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(top = 20.dp, bottom = 12.dp)
+                                                                .testTag("book-reader-chapter-footer"),
+                                                            verticalArrangement = Arrangement.spacedBy(12.dp),
                                                         ) {
-                                                            if (previousSpine != null) {
-                                                                OutlinedButton(
-                                                                    onClick = tactile(TactileKind.Select) { moveTo(previousSpine) },
-                                                                    shape = RoundedCornerShape(10.dp),
-                                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                                                ) {
-                                                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, Modifier.size(18.dp))
-                                                                    Text(
-                                                                        stringResource(R.string.books_prev_chapter),
-                                                                        modifier = Modifier.weight(1f, fill = false),
-                                                                        maxLines = 1,
-                                                                        softWrap = false,
-                                                                        overflow = TextOverflow.Ellipsis,
-                                                                    )
-                                                                }
-                                                            } else {
-                                                                Spacer(Modifier.weight(1f))
-                                                            }
-                                                            Text(
-                                                                if (position >= 0) "${position + 1} / ${order.size}" else "",
-                                                                modifier = Modifier.weight(1f).testTag("book-reader-chapter-indicator"),
-                                                                maxLines = 1,
-                                                                textAlign = TextAlign.Center,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                                                color = ink.copy(alpha = 0.65f),
+                                                            HorizontalDivider(
+                                                                thickness = 0.5.dp,
+                                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                                             )
-                                                            if (nextSpine != null) {
-                                                                FilledTonalButton(
-                                                                    onClick = tactile(TactileKind.Select) { advanceFromEnd(nextSpine) },
-                                                                    shape = RoundedCornerShape(10.dp),
-                                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                                                ) {
-                                                                    Text(
-                                                                        stringResource(R.string.books_next_chapter),
-                                                                        modifier = Modifier.weight(1f, fill = false),
-                                                                        maxLines = 1,
-                                                                        softWrap = false,
-                                                                        overflow = TextOverflow.Ellipsis,
-                                                                    )
-                                                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp))
+                                                            Row(
+                                                                Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                if (previousSpine != null) {
+                                                                    OutlinedButton(
+                                                                        onClick = tactile(TactileKind.Select) { moveTo(previousSpine) },
+                                                                        shape = RoundedCornerShape(10.dp),
+                                                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                                                                    ) {
+                                                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, Modifier.size(18.dp))
+                                                                        Text(
+                                                                            stringResource(R.string.books_prev_chapter),
+                                                                            modifier = Modifier.weight(1f, fill = false),
+                                                                            maxLines = 1,
+                                                                            softWrap = false,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                        )
+                                                                    }
+                                                                } else {
+                                                                    Spacer(Modifier.weight(1f))
                                                                 }
-                                                            } else {
-                                                                Spacer(Modifier.weight(1f))
+                                                                Text(
+                                                                    if (position >= 0) "${position + 1} / ${order.size}" else "",
+                                                                    modifier = Modifier.weight(1f).testTag("book-reader-chapter-indicator"),
+                                                                    maxLines = 1,
+                                                                    textAlign = TextAlign.Center,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                                    color = ink.copy(alpha = 0.65f),
+                                                                )
+                                                                if (nextSpine != null) {
+                                                                    FilledTonalButton(
+                                                                        onClick = tactile(TactileKind.Select) { advanceFromEnd(nextSpine) },
+                                                                        shape = RoundedCornerShape(10.dp),
+                                                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                                                                    ) {
+                                                                        Text(
+                                                                            stringResource(R.string.books_next_chapter),
+                                                                            modifier = Modifier.weight(1f, fill = false),
+                                                                            maxLines = 1,
+                                                                            softWrap = false,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                        )
+                                                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp))
+                                                                    }
+                                                                } else {
+                                                                    Spacer(Modifier.weight(1f))
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -4750,16 +4773,16 @@ private fun Modifier.readerTap(
 private fun ReaderTextArea(
     selection: SelectionState,
     menu: TextContextMenuProvider,
-    modifier: Modifier,
-    content: @Composable BoxWithConstraintsScope.() -> Unit,
+    keysEnabled: Boolean,
+    turn: (Int) -> Unit,
+    content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
         LocalTextContextMenuToolbarProvider provides menu,
         LocalTextContextMenuDropdownProvider provides menu,
     ) {
-        SelectionContainer(selection, modifier) {
-            BoxWithConstraints(Modifier.fillMaxSize(), content = content)
-        }
+        // SelectionContainer owns the focus target for both page keys and long-press selection.
+        SelectionContainer(selection, Modifier.fillMaxSize().readerPageKeys(keysEnabled, turn), content)
     }
 }
 
@@ -4785,11 +4808,11 @@ private fun BookParagraph(
                 val color = annotationHighlightColorOrNull(mark.color) ?: continue
                 if (start < end) {
                     val custom = mark.color.startsWith('#')
-                    val paper = if (ink.luminance() > 0.5f) Color(0xFF181614) else Color(0xFFF6F3ED)
+                    val background = if (ink.luminance() > 0.5f) darkColors.background else lightColors.background
                     addStyle(
                         SpanStyle(
-                            color = if (custom) ink else Color(0xFF2A2B25),
-                            background = if (custom) lerp(paper, color, 0.25f) else color,
+                            color = if (custom) ink else lightColors.onBackground,
+                            background = if (custom) lerp(background, color, 0.25f) else color,
                         ),
                         text.offsetByCodePoints(0, start),
                         text.offsetByCodePoints(0, end),

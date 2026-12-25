@@ -53,6 +53,7 @@ type server struct {
 	dummyHash         string
 	podcastHTTP       *http.Client
 	providerTransport http.RoundTripper
+	agentTransport    http.RoundTripper
 	diagnostics       *diagnosticState
 	transcoding       *transcodeCache
 	catalogCache      *catalogCache
@@ -67,8 +68,10 @@ func environment(name, fallback string) string {
 	return fallback
 }
 
+const defaultAppVersion = "0.10.0"
+
 func appVersion() string {
-	return environment("WILDSTRING_APP_VERSION", "0.10.0")
+	return environment("WILDSTRING_APP_VERSION", defaultAppVersion)
 }
 
 // The HTTP server starts only after all application migrations succeed.
@@ -138,6 +141,9 @@ func goMediaDir(dataDir string) string {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "mcp-stdio" {
+		return mcpStdio(os.Stdin, os.Stdout)
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "healthcheck" {
 		return runHealthcheck(os.Args[2:])
 	}
@@ -212,7 +218,7 @@ func run() error {
 		return err
 	}
 	if len(os.Args) != 1 {
-		return errors.New("usage: wildstring-go [healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE | import-sqlite --sqlite PATH --data-dir DIR]")
+		return errors.New("usage: wildstring-go [mcp-stdio | healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE | import-sqlite --sqlite PATH --data-dir DIR]")
 	}
 	if err := os.MkdirAll(mediaDir, 0700); err != nil {
 		return err
@@ -467,9 +473,20 @@ func (s *server) handler(webDir string) http.Handler {
 		writeError(w, failure(404, "route_not_found"))
 	})
 	mux.HandleFunc("GET /books/{book}/read", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, webDir+"/index.html")
 	})
-	mux.Handle("/", http.FileServer(http.Dir(webDir)))
+	web := http.FileServer(http.Dir(webDir))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
+			w.Header().Set("Cache-Control", "no-cache")
+		case "/", "/sw.js", "/index.html":
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		web.ServeHTTP(w, r)
+	})
 	return withServerTiming(s.diagnosticHandler(s.requestSecurity(mux)))
 }
 

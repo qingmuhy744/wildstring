@@ -26,4 +26,4 @@
 
 - 所有者全量授权的 `tools/list` 从 66 项、62944 字节变为 68 项、63212 字节，增量 268 字节。`create_draft` 的联合 schema 从 16064 字节降至 14676 字节，仅移除了自动生成的显示标题，字段名和约束仍在。按 `test_owner_tool_catalog_budget` 的 UTF-8 紧凑 JSON 口径，维持原有字节上限。两个读工具的只读、破坏性、幂等、外部访问提示依次为 true、false、true、false。
 - 单集 1000 段的合成数据，默认待审列表业务数据 256 字节，单集默认 30 段 5484 字节，一页 100 段 17386 字节。提交 1 条和 100 条修改的反馈摘要分别 532 与 534 字节。越界分页的结构化错误 139 字节。实际 HTTP MCP 结果含文本与结构化两份内容，对应为 773、12567、39451、1354、1358、379 字节。读完这份样例再提交一份草案按最大页为 12 次调用。
-- `backend/tests/test_agent_podcast_review.py` 覆盖 stdio 与 Streamable HTTP 调用、权限降级、草案归属、过期版本、无改动整集确认、原稿和已校订稿撤销、重转写以及 schema 80 升级。节目管理者具有全部节目访问权，针对不存在的单集检查 404，另按当前用户隔离草案及通知。
+- [历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_agent_podcast_review.py) 覆盖 stdio 与 Streamable HTTP 调用、权限降级、草案归属、过期版本、无改动整集确认、原稿和已校订稿撤销、重转写以及 schema 80 升级。节目管理者具有全部节目访问权，针对不存在的单集检查 404，另按当前用户隔离草案及通知。

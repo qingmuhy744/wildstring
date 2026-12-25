@@ -212,15 +212,15 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
         await expect(allSongs).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(allSongs).toHaveCSS(
           'color',
-          theme === 'light' ? 'rgb(98, 100, 87)' : 'rgb(170, 165, 154)',
+          theme === 'light' ? 'rgb(101, 101, 101)' : 'rgb(182, 182, 182)',
         );
         await expect(artists).toHaveCSS(
           'background-color',
-          theme === 'light' ? 'rgb(221, 226, 208)' : 'rgb(52, 47, 42)',
+          theme === 'light' ? 'rgb(235, 235, 234)' : 'rgb(41, 41, 41)',
         );
         await expect(artists).toHaveCSS(
           'color',
-          theme === 'light' ? 'rgb(87, 73, 47)' : 'rgb(240, 220, 198)',
+          theme === 'light' ? 'rgb(32, 32, 32)' : 'rgb(243, 243, 243)',
         );
         await screenshot(page, `lyricist-works-desktop-${theme}`);
       }

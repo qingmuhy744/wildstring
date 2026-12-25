@@ -88,7 +88,11 @@ func (s *server) musicFileInfo(w http.ResponseWriter, r *http.Request, u user) e
 	if err = json.Unmarshal(t.Metadata, &meta); err != nil {
 		return err
 	}
+	binding := s.lookupTrackSourcePath(r.Context(), id)
 	sourceName := filepath.Base(meta.Source)
+	if binding != "" {
+		sourceName = filepath.Base(binding)
+	}
 	if sourceName == "." || sourceName == "" {
 		sourceName = filepath.Base(t.RelativePath)
 	}
@@ -110,25 +114,29 @@ func (s *server) musicFileInfo(w http.ResponseWriter, r *http.Request, u user) e
 		root = storage.Name()
 		absolute = filepath.Join(storage.Name(), t.RelativePath)
 		full = absolute
-		rows, e := s.db.Query(r.Context(), "SELECT root FROM music_sources WHERE library_id=$1", meta.LibraryID)
-		if e != nil {
-			return e
-		}
-		for rows.Next() {
-			var source string
-			if e := rows.Scan(&source); e != nil {
-				rows.Close()
+		if binding != "" {
+			sourcePath = binding
+		} else {
+			rows, e := s.db.Query(r.Context(), "SELECT root FROM music_sources WHERE library_id=$1", meta.LibraryID)
+			if e != nil {
 				return e
 			}
-			if importID(meta.LibraryID, source, meta.Source) == id {
-				sourcePath = filepath.Join(source, meta.Source)
-				break
+			for rows.Next() {
+				var source string
+				if e := rows.Scan(&source); e != nil {
+					rows.Close()
+					return e
+				}
+				if importID(meta.LibraryID, source, meta.Source) == id {
+					sourcePath = filepath.Join(source, meta.Source)
+					break
+				}
 			}
-		}
-		e = rows.Err()
-		rows.Close()
-		if e != nil {
-			return e
+			e = rows.Err()
+			rows.Close()
+			if e != nil {
+				return e
+			}
 		}
 	}
 	writeJSON(w, 200, object{"track_id": id, "format": t.Format, "size_bytes": t.Size, "path": t.RelativePath, "source_path": sourcePath, "source_filename": sourceName, "absolute_path": absolute, "full_path": full, "library_root": root, "suggested_path": suggested, "in_sync": t.RelativePath == suggested, "file_exists": fileExists})

@@ -36,7 +36,7 @@ async function startZeroMusicServer(): Promise<{
   let logs = '';
   const child: ChildProcess = spawn(
     'uv',
-    ['run', '--frozen', '--project', 'backend', 'python', 'scripts/serve_web_tests.py'],
+    ['run', '--frozen', '--project', 'scripts', 'python', 'scripts/serve_web_tests.py'],
     {
       cwd: ROOT,
       env: {

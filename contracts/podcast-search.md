@@ -173,7 +173,7 @@ Web 从「添加节目」进入搜索页，能添加节目的账号可在这里�
 
 ## 验证
 
-- 后端：`backend/tests/test_podcast_search.py`，使用录制的 us / tw / cn iTunes 响应（`backend/tests/fixtures/itunes/`），不访问网络；`backend/tests/test_podcast_opml.py` 覆盖 OPML 解析、导入与导出；`backend/tests/test_podcast_identity_backfill.py` 覆盖迁移 45、只按 RSS 核实的回填（含 etw.fm 重定向到 fireside、同名不同源、多编号）、幂等与限流等待、重复报告和保留关注/进度/下载的合并。
+- 后端：[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_podcast_search.py)，使用录制的 us / tw / cn iTunes 响应（`tests/fixtures/itunes/`），不访问网络；[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_podcast_opml.py) 覆盖 OPML 解析、导入与导出；[历史测试](https://github.com/qingmuhy744/wildstring/blob/92bcd6a38a0652cae956850b60a5fe15a068d277/backend/tests/test_podcast_identity_backfill.py) 覆盖迁移 45、只按 RSS 核实的回填（含 etw.fm 重定向到 fireside、同名不同源、多编号）、幂等与限流等待、重复报告和保留关注/进度/下载的合并。
 - 网页：`frontend/web/tests/podcast-search.spec.ts` 、`podcast-opml.spec.ts`、`podcast-search-settings.spec.ts` 与 `podcast-identity-admin.spec.ts`（模拟 API，桌面与移动端），随 `make test-podcast-web` 运行。
 
 ## 与账号语言迁移合并

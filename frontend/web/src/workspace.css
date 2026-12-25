@@ -1,14 +1,8 @@
 :root {
   --workspace-panel: var(--surface);
   --workspace-selected: var(--tag-bg);
-  --workspace-bg: #1d1a18;
+  --workspace-bg: var(--surface-subtle);
   --workspace-text: var(--text);
-}
-:root[data-theme='light'] {
-  --workspace-panel: #faf9f4;
-  --workspace-selected: #e6e9dc;
-  --workspace-bg: #f2f0e9;
-  --workspace-text: #272a23;
 }
 .workspace-page {
   margin-top: 38px;
@@ -138,10 +132,10 @@
   padding-inline: 12px;
 }
 .workspace-card {
-  padding: 26px;
+  padding: 24px;
   margin: 18px 0;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  border: 0;
+  border-radius: 16px;
   background: var(--workspace-panel);
   min-width: 0;
 }
@@ -255,22 +249,11 @@
   align-items: center;
   gap: 12px;
 }
-.workspace-empty-icon {
-  font-size: 32px;
-  color: var(--accent);
-  opacity: 0.8;
-  margin-bottom: 4px;
-}
 .workspace-empty-guide h3 {
   font-size: 18px;
   font-weight: 550;
   margin: 0;
   color: var(--workspace-text);
-}
-.workspace-empty-guide p {
-  font-size: 13px;
-  max-width: 44ch;
-  margin: 0;
 }
 .workspace-prompts {
   display: flex;
@@ -288,10 +271,7 @@
   border-radius: 20px;
   font-size: 12px;
   cursor: pointer;
-  transition:
-    border-color 150ms ease,
-    background-color 150ms ease,
-    transform 150ms var(--ease-out);
+  transition: transform 150ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .prompt-pill:hover {
@@ -804,14 +784,17 @@
   gap: 8px;
 }
 .assistant-page .workspace-empty-guide {
+  min-height: 100%;
+  justify-content: center;
   padding: 12px 4px;
 }
 .assistant-page .workspace-prompts {
   margin-top: 0;
 }
 .assistant-page .workspace-card {
-  border-radius: 14px;
+  border-radius: 0;
   padding: 14px 18px;
+  background: transparent;
 }
 .assistant-page .workspace-card-head,
 .assistant-history-head {
@@ -1444,12 +1427,6 @@
 }
 .network-checks small {
   color: var(--muted);
-}
-.sidebar {
-  overflow-y: auto;
-}
-.sidebar .nav-button {
-  min-height: 43px;
 }
 .sidebar .nav-button:not(.nav-current) .notification-count {
   color: var(--accent-text);

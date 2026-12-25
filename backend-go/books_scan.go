@@ -35,9 +35,6 @@ func bookAudioSourceGroup(directory string) string {
 
 func bookScanGroup(name string, audio bool) string {
 	group := filepath.Dir(name)
-	if group == "." {
-		return "./" + strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
-	}
 	if audio {
 		return bookAudioSourceGroup(group)
 	}
@@ -48,6 +45,15 @@ type bookSource struct {
 	ID    string `json:"id"`
 	Root  string `json:"root"`
 	Watch bool   `json:"watch_enabled"`
+}
+
+// Book and music library editors use the same numeric source flag.
+func (source bookSource) MarshalJSON() ([]byte, error) {
+	watch := 0
+	if source.Watch {
+		watch = 1
+	}
+	return json.Marshal(object{"id": source.ID, "root": source.Root, "watch_enabled": watch})
 }
 
 func bookPathsOverlap(a, b string) bool {
@@ -180,11 +186,14 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 		return err
 	}
 	var patterns []string
-	if err = s.db.QueryRow(r.Context(), `SELECT ignore_patterns FROM book_libraries WHERE id=$1`, library).Scan(&patterns); err != nil {
+	var externalMode string
+	var rules bookRules
+	if err = s.db.QueryRow(r.Context(), `SELECT ignore_patterns,external_metadata_mode,book_rules FROM book_libraries WHERE id=$1`, library).Scan(&patterns, &externalMode, &rules); err != nil {
 		return err
 	}
 	scanned, added, updated, paired, failed, restored := 0, 0, 0, 0, 0, 0
-	newBooks := map[string]string{}
+	repair := r.URL.Query().Get("repair") == "true"
+	affected := map[string]bool{}
 	for _, source := range sources {
 		if only := r.URL.Query().Get("source_id"); only != "" && only != source.ID {
 			continue
@@ -199,6 +208,7 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 			failed++
 			continue
 		}
+		metadataBooks := map[string]string{}
 		groups := map[string][]bookScanFile{}
 		ebooks := map[string][]bookScanFile{}
 		seenPaths := []string{}
@@ -216,7 +226,8 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 				return nil
 			}
 			format := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
-			if !bookAudioExtension("."+format) && format != "epub" && format != "txt" {
+			audio := bookAudioExtension("." + format)
+			if !audio && format != "epub" && format != "txt" && format != "pdf" {
 				return nil
 			}
 			if format == "txt" {
@@ -232,9 +243,9 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 			if err != nil {
 				return err
 			}
-			group := bookScanGroup(name, format != "epub" && format != "txt")
+			group := bookScanGroup(name, audio)
 			item := bookScanFile{name, info.Size(), info.ModTime().UnixNano()}
-			if format == "epub" || format == "txt" {
+			if !audio {
 				ebooks[group] = append(ebooks[group], item)
 			} else {
 				groups[group] = append(groups[group], item)
@@ -250,6 +261,28 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 			if _, err = s.db.Exec(r.Context(), `DELETE FROM book_skipped_files WHERE source_id=$1 AND NOT(relative_path=ANY($2::text[]))`, source.ID, seenPaths); err != nil {
 				root.Close()
 				return err
+			}
+		}
+		rootAudio := groups["."]
+		if len(rootAudio) > 0 {
+			// Older Go scans assigned one book per root file. Keep those
+			// existing IDs and checkpoints instead of importing them twice.
+			var mapped map[string]string
+			if err := s.db.QueryRow(r.Context(), `SELECT coalesce(jsonb_object_agg(f.source_key,g.source_group),'{}')
+				FROM book_audio_groups g JOIN book_audio_files f ON f.book_id=g.book_id
+				WHERE g.source_id=$1 AND g.source_group LIKE './%'`, source.ID).Scan(&mapped); err != nil {
+				root.Close()
+				return err
+			}
+			if len(mapped) > 0 {
+				delete(groups, ".")
+				for _, file := range rootAudio {
+					group := mapped[file.name]
+					if group == "" {
+						group = "."
+					}
+					groups[group] = append(groups[group], file)
+				}
 			}
 		}
 		keys := make([]string, 0, len(groups))
@@ -280,14 +313,19 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 				failed++
 				continue
 			}
-			if wasAdded {
-				added++
+			if wasAdded || changed {
+				if wasAdded {
+					added++
+				} else {
+					updated++
+				}
 				var id string
 				if e := s.db.QueryRow(r.Context(), `SELECT book_id FROM book_audio_groups WHERE source_id=$1 AND source_group=$2`, source.ID, group).Scan(&id); e == nil {
-					newBooks[id] = filepath.Dir(files[0].name)
+					affected[id] = true
+					if wasAdded || repair {
+						metadataBooks[id] = bookAudioSourceGroup(filepath.Dir(files[0].name))
+					}
 				}
-			} else if changed {
-				updated++
 			}
 		}
 		ebookKeys := make([]string, 0, len(ebooks))
@@ -296,7 +334,29 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 		}
 		sort.Strings(ebookKeys)
 		for _, group := range ebookKeys {
+			audioGroup := bookAudioSourceGroup(group)
+			hasAudio := len(groups[audioGroup]) > 0 || audioGroup == "." && len(rootAudio) > 0
+			candidates := []bookScanFile{}
 			for _, file := range ebooks[group] {
+				if preview := skippedBookText(root, file, hasAudio); preview != "" {
+					var tracked bool
+					if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM book_ebook_sources WHERE source_id=$1 AND source_path=$2)`, source.ID, file.name).Scan(&tracked); err != nil {
+						root.Close()
+						return err
+					}
+					if !tracked {
+						if r.URL.Query().Get("book_id") == "" {
+							scanned++
+							if err := queueShortBookText(r.Context(), s.db, library, source, audioGroup, file, preview, false); err != nil {
+								failed++
+							}
+						}
+						continue
+					}
+				}
+				candidates = append(candidates, file)
+			}
+			for _, file := range candidates {
 				if only := r.URL.Query().Get("book_id"); only != "" {
 					var mapped string
 					err := s.db.QueryRow(r.Context(), `SELECT book_id FROM book_ebook_sources WHERE source_id=$1 AND source_path=$2`, source.ID, file.name).Scan(&mapped)
@@ -311,16 +371,26 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 					}
 				}
 				scanned++
-				wasAdded, wasPaired, err := s.scanBookEbook(r, library, source, root, group, file, len(ebooks[group]) == 1, len(groups[group]) > 0, false, "")
+				wasAdded, wasPaired, err := s.scanBookEbook(r, library, source, root, group, file, len(candidates) == 1, false, "")
 				if err != nil {
 					failed++
 					continue
 				}
-				if wasAdded {
-					added++
+				if wasAdded || wasPaired || repair {
+					if wasAdded {
+						added++
+					}
 					var id string
 					if e := s.db.QueryRow(r.Context(), `SELECT book_id FROM book_ebook_sources WHERE source_id=$1 AND source_path=$2`, source.ID, file.name).Scan(&id); e == nil {
-						newBooks[id] = filepath.Dir(file.name)
+						if repair && !wasAdded && !wasPaired && !affected[id] {
+							updated++
+						}
+						affected[id] = true
+						if wasAdded || repair {
+							if _, seen := metadataBooks[id]; !seen {
+								metadataBooks[id] = group
+							}
+						}
 					}
 				}
 				if wasPaired {
@@ -328,14 +398,30 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 				}
 			}
 		}
-		for id, folder := range newBooks {
+		numbers := numberedBookSeries(append(keys, ebookKeys...))
+		for id, folder := range metadataBooks {
+			if number, ok := numbers[folder]; ok && !repair {
+				name := filepath.Base(filepath.Dir(folder))
+				series, _ := ruleSeries(name, number, folder, rules)
+				origin := "scan"
+				if series != name {
+					origin = "rule"
+				}
+				if _, err := s.db.Exec(r.Context(), `UPDATE books SET extra_metadata=extra_metadata||$2::jsonb WHERE id=$1 AND NOT (extra_metadata ? 'series_name')`, id, object{"series_name": series, "series_index": number, "series_origin": origin}); err != nil {
+					root.Close()
+					return err
+				}
+			}
+			fields := readBookFolderMetadata(root, folder, externalMode == "sanitized", patterns)
+			if err := s.importBookFolderMetadata(r, id, fields); err != nil {
+				failed++
+			}
 			ok, e := s.restoreBookSidecar(r, root, library, id, folder)
 			if e != nil {
 				failed++
 			} else if ok {
 				restored++
 			}
-			delete(newBooks, id)
 		}
 		root.Close()
 	}
@@ -344,7 +430,12 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 		status = "completed_with_errors"
 	}
 	id := importID("book-scan", library, time.Now().UTC().Format(time.RFC3339Nano))
-	result := object{"id": id, "status": status, "scanned_files": scanned, "added_books": added, "updated_books": updated, "paired_books": paired, "sidecars_applied": restored, "errors": failed, "error_message": nil}
+	ids := make([]string, 0, len(affected))
+	for book := range affected {
+		ids = append(ids, book)
+	}
+	sort.Strings(ids)
+	result := object{"id": id, "status": status, "affected_book_ids": ids, "scanned_files": scanned, "added_books": added, "updated_books": updated, "paired_books": paired, "sidecars_applied": restored, "errors": failed, "error_message": nil}
 	if failed > 0 {
 		result["error_message"] = "book_scan_item_failed"
 	}
@@ -426,9 +517,32 @@ func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id strin
 	if info.Size() != item.size || info.ModTime().UnixNano() != item.mtime {
 		return out, errors.New("source changed during copy")
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	out, err = probeBookAudio(r.Context(), filepath.Join(storage.Name(), temp), item.name, in)
+	if err != nil {
+		return out, err
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	final := dir + "/" + importID(item.name) + "-" + digest + strings.ToLower(filepath.Ext(item.name))
+	var mode string
+	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
+		return out, err
+	}
+	if mode == "hardlink" {
+		if err = safeBookHardlink(root, item.name, filepath.Join(storage.Name(), final), in); err != nil {
+			return out, err
+		}
+	} else if err = storage.Rename(temp, final); err != nil {
+		return out, err
+	}
+	out.path, out.sha, out.sizeBytes = final, digest, size
+	return out, nil
+}
+
+func probeBookAudio(ctx context.Context, path, name string, in *os.File) (bookAudioCopy, error) {
+	var out bookAudioCopy
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", filepath.Join(storage.Name(), temp))
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", path)
 	data, err := cmd.Output()
 	if err != nil {
 		return out, err
@@ -451,28 +565,15 @@ func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id strin
 	if codec == "" {
 		return out, errors.New("missing audio stream")
 	}
-	digest := hex.EncodeToString(hash.Sum(nil))
-	final := dir + "/" + importID(item.name) + "-" + digest + strings.ToLower(filepath.Ext(item.name))
-	var mode string
-	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
-		return out, err
-	}
-	if mode == "hardlink" {
-		if err = safeBookHardlink(root, item.name, filepath.Join(storage.Name(), final), in); err != nil {
-			return out, err
-		}
-	} else if err = storage.Rename(temp, final); err != nil {
-		return out, err
-	}
-	tags := readMusicAudioTags(in, strings.TrimPrefix(strings.ToLower(filepath.Ext(item.name)), "."), probe.Format.Tags)
+	tags := readMusicAudioTags(in, strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), "."), probe.Format.Tags)
 	title := tags.first("title")
 	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(item.name), filepath.Ext(item.name))
+		title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
 	}
 	duration := int64(seconds * 1000)
 	parts := parseBookAudioParts(data, duration, title)
-	return bookAudioCopy{path: final, sha: digest, title: title, codec: codec, album: tags.first("album"), author: tags.first("author"),
-		narrator: tags.first("narrator"), duration: duration, sizeBytes: size, parts: parts}, nil
+	return bookAudioCopy{title: title, codec: codec, album: tags.first("album"), author: tags.first("author"),
+		narrator: tags.first("narrator"), duration: duration, parts: parts}, nil
 }
 func parseBookAudioParts(data []byte, duration int64, fallback string) []bookAudioPart {
 	var embedded struct {
@@ -521,7 +622,7 @@ func parseBookAudioParts(data []byte, duration int64, fallback string) []bookAud
 	}
 	return parts
 }
-func (s *server) scanBookEbook(r *http.Request, library string, source bookSource, root *os.Root, group string, item bookScanFile, unique, hasAudio, force bool, target string) (bool, bool, error) {
+func (s *server) scanBookEbook(r *http.Request, library string, source bookSource, root *os.Root, group string, item bookScanFile, unique, force bool, target string) (bool, bool, error) {
 	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
 	if err != nil {
 		return false, false, err
@@ -605,32 +706,11 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	assets := map[string][]byte{}
 	if extension == ".epub" {
 		title, authors, chapters, assets, err = parseBookEPUBFull(data)
+	} else if extension == ".pdf" {
+		chapters, err = parseBookPDF(r.Context(), data)
 	} else {
 		chapters, err = parseBookTXT(data)
-		hasChildren := false
-		if entries, e := fs.ReadDir(root.FS(), filepath.Dir(item.name)); e == nil {
-			for _, entry := range entries {
-				if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-					hasChildren = true
-					break
-				}
-			}
-		}
-		if err == nil && !force && (hasAudio || hasChildren) && len(data) < 16<<10 {
-			semantic := false
-			for _, c := range chapters {
-				if c.Level > 0 {
-					semantic = true
-					break
-				}
-			}
-			if !semantic {
-				if err = s.queueShortBookText(r, library, source, group, item, chapters); err != nil {
-					return false, false, err
-				}
-				return false, false, nil
-			}
-		}
+
 	}
 	if err != nil {
 		return false, false, err
@@ -715,7 +795,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	}
 	if err == nil {
 		var cover string
-		cover, err = s.importBookCover(r, root, library, group)
+		cover, err = s.importBookCover(r, root, library, group, title)
 		if err == nil && cover != "" {
 			_, err = tx.Exec(r.Context(), `UPDATE books SET cover_path=COALESCE(cover_path,$2) WHERE id=$1`, bookID, cover)
 		}

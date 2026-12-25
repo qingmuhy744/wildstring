@@ -579,7 +579,6 @@ export function AlbumEditor({
                     ) : (
                       <DefaultArtwork
                         title={title || record?.primary_title || initialTitle}
-                        artist={albumArtists}
                         interactive={!coverReadOnly}
                       />
                     )}

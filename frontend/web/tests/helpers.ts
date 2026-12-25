@@ -268,7 +268,7 @@ export async function captureExperience(page: Page, name: string, widths = [1360
           (theme === 'dark')
         ) {
           await reader.getByRole('button', { name: '排版', exact: true }).click();
-          await reader.getByRole('button', { name: '深色纸张' }).click();
+          await reader.getByRole('button', { name: '深色阅读' }).click();
           await reader
             .getByRole('button', {
               name:

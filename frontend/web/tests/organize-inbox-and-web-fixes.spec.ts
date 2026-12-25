@@ -87,17 +87,11 @@ test('书架按范围显示提醒并直达书库待确认文件，整理可切�
   );
   if (!isMobile) {
     const sidebar = page.locator('.sidebar-navigation');
-    await expect(sidebar.locator('.sidebar-group-label')).toHaveText([
-      '发现',
-      '工作台',
-      '我的音乐',
+    await expect(sidebar.locator('.sidebar-group-label')).toHaveText(['发现', '我的音乐', '工具']);
+    await expect(sidebar.getByRole('group', { name: '工具' }).getByRole('button')).toHaveText([
+      '助手',
+      '整理',
     ]);
-    await expect(
-      sidebar
-        .locator('.sidebar-group-label')
-        .nth(1)
-        .locator('xpath=following-sibling::*[position() <= 2]'),
-    ).toHaveText(['助手', '整理']);
   }
   await section(page, '书架');
   await expect(page.getByText('有 2 个扫描跳过的待确认文件')).toBeVisible();

@@ -5,8 +5,6 @@ import { AccountSettings, LanguageControl } from './accounts';
 import { DesktopInstall } from './desktop-install';
 import { SidebarPreferences } from './sidebar-preferences';
 import { ThemeControl } from './theme';
-import { PlaybackStyleControl } from './playback-style';
-import { RadioClickControl } from './radio-click';
 import { TrackListSizeControl } from './track-list-size';
 import { LyricPreferenceControls } from './lyric-preferences';
 import { OfflineSettings } from './offline-panel';
@@ -34,7 +32,13 @@ const AssistantSettings = lazy(() =>
 
 export type PersonalSection =
   'account' | 'appearance' | 'playback' | 'downloads' | 'assistant' | 'about';
-function AboutSettings({ onOpenShortcuts }: { onOpenShortcuts?: () => void }) {
+function AboutSettings({
+  onOpenShortcuts,
+  playing,
+}: {
+  onOpenShortcuts?: () => void;
+  playing: boolean;
+}) {
   const { t } = useTranslation();
   const [server, setServer] = useState<{ version: string; build?: BuildInfo | null } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -88,7 +92,7 @@ function AboutSettings({ onOpenShortcuts }: { onOpenShortcuts?: () => void }) {
   return (
     <>
       <div className="management-card">
-        <DesktopInstall />
+        <DesktopInstall playing={playing} />
         {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
         {server && details(t('settings.buildServer'), server.version, server.build)}
         {!server && !failed && (
@@ -127,6 +131,7 @@ function AboutSettings({ onOpenShortcuts }: { onOpenShortcuts?: () => void }) {
 export function PersonalSettings({
   user,
   player,
+  playing,
   cast,
   initialSection,
   initialAssistantTab,
@@ -137,6 +142,7 @@ export function PersonalSettings({
 }: {
   user: User;
   player: Player;
+  playing: boolean;
   cast?: CastController;
   initialSection: PersonalSection | null;
   initialAssistantTab?: AssistantSettingsTab;
@@ -184,8 +190,6 @@ export function PersonalSettings({
           <>
             <p className="settings-scope">{t('settings.localScope')}</p>
             <section className="management-card settings-control-card">
-              <PlaybackStyleControl />
-              <RadioClickControl />
               <LyricPreferenceControls />
             </section>
             <CastNodesSettings cast={cast} />
@@ -211,7 +215,9 @@ export function PersonalSettings({
             <AssistantSettings user={user} initialTab={initialAssistantTab} embedded />
           </Suspense>
         )}
-        {section === 'about' && <AboutSettings onOpenShortcuts={onOpenShortcuts} />}
+        {section === 'about' && (
+          <AboutSettings onOpenShortcuts={onOpenShortcuts} playing={playing} />
+        )}
       </SettingsLayout>
     </main>
   );

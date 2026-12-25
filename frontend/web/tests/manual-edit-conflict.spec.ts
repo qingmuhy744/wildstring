@@ -244,12 +244,12 @@ test('手填同值安全合并，文件观测值变化后恢复文件值须确�
   const { dialog, path } = await trackEditor(page);
   const base = await (await page.request.get(path)).json();
   const { library } = await (await page.request.get('/api/v1/manage/overview')).json();
-  expect(basename(dirname(library.path))).toMatch(/^wildstring-browser-/);
+  expect(basename(dirname(library.path))).toMatch(/^TestBrowserFixture\d+$/);
   const audio = join(library.path, base.path);
   const original = await readFile(audio);
   const rescanned = async () => {
     const pending = await page.request.post('/api/v1/manage/jobs', {
-      headers,
+      headers: { ...headers, 'X-Wildstring-Library': 'main' },
       data: { kind: 'scan', full: true },
     });
     expect(pending.status()).toBe(202);
@@ -660,14 +660,8 @@ for (const books of [false, true]) {
   test(`${books ? '书库' : '音乐库'}配置冲突展示差异并显式覆盖`, async ({ page }, info) => {
     const endpoint = books ? '/api/v1/book-libraries' : '/api/v1/libraries';
     const list = books ? endpoint : `${endpoint}?include_disabled=true`;
-    const libraries = await (await page.request.get('/api/v1/libraries')).json();
-    const primary =
-      libraries.find((item: { name: string }) => item.name === '默认音乐库') ?? libraries[0];
-    const source = join(
-      dirname(primary.managed_root),
-      `conflict-${books ? 'books' : 'music'}-${info.project.name}-${'long-source-'.repeat(5)}`,
-    );
-    await mkdir(source);
+    const source = info.outputPath('long-source-'.repeat(5));
+    await mkdir(source, { recursive: true });
     const created = await page.request.post(endpoint, {
       headers,
       data: {
@@ -676,7 +670,7 @@ for (const books of [false, true]) {
         paused_source_roots: [source],
       },
     });
-    expect(created.status()).toBe(201);
+    expect(created.status(), await created.text()).toBe(201);
     const baseline = await created.json();
     const sources = baseline.sources.map((item: { root: string }) => item.root);
     const paused = baseline.sources
@@ -767,11 +761,7 @@ for (const books of [false, true]) {
           : { enabled: false }),
       });
     } finally {
-      const current = await (await page.request.get(list)).json();
-      const item = (books ? current.items : current).find(
-        (entry: { id: string }) => entry.id === baseline.id,
-      );
-      await page.request.put(url, { headers, data: { ...payload, version: item.version } });
+      await expect(await page.request.delete(url, { headers })).toBeOK();
     }
   });
 }

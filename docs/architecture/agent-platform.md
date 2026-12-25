@@ -2,7 +2,7 @@
 
 本文说明 WildString 内置 AI 助手、MCP 接入、诊断日志、Telegram 通知及后台升级运维方式。设计边界与演进评审请先看 [MCP 设计规范](mcp-design.md)，现行接口、scope 与工具字段以 [Agent 平台与 MCP 契约](../../contracts/agent-platform.md)为准，整理策略详见[用户选择整理方式](../product/agent-application-policy.md)。
 
-0.4.0 起采用 Python／FastAPI、React、Android 与 SQLite 构成统一业务内核：内置助手使用有界工具循环，MCP 同时提供官方 Python SDK 的 stdio 桥接与原生 Streamable HTTP（`/mcp`）双入口；早期演进及各版本实机验证记录见 [0.4.0](../../docs/releases/v0.4.0.md)、[0.5.7](../../docs/releases/v0.5.7.md) 与 [0.9.0-alpha.7](../../docs/releases/v0.9.0-alpha.7.md) 等发布说明。
+Go 与 PostgreSQL 为 Web、Android 和 MCP 提供相同的业务数据与权限校验。
 
 ## 使用入口
 
@@ -22,9 +22,9 @@ WildString 同时支持两条接入路径，共用服务端权限、多库隔离
    - 浏览器/云端 MCP 客户端（如 Gemini、Claude Web 等）可通过 **OAuth 2.1 + PKCE `S256`** 授权确认自动换票；
    - 支持自定义请求头的客户端（如 Antigravity、Cursor、OpenCode 等）也可直接在站内「设置 → MCP 与外部工具」签发 `Authorization: Bearer ws_…` 静态个人访问令牌（PAT）并配置 `https://你的域名/mcp`。
    - 反向代理需保留 `/mcp` 及 `.well-known/oauth-*` 路由、规范 `Authorization` 请求头与流式超时配置；浏览器 Origin 仍受服务端 `HostAllowlist` 与同源规则校验。
-2. **stdio 桥接（`python -m wildstring.mcp_bridge`）**：
+2. **stdio 桥接（`wildstring-go mcp-stdio`）**：
    - 在启动 MCP 客户端的环境中注入 `WILDSTRING_MCP_URL` 和 `WILDSTRING_MCP_TOKEN`，不要把令牌放进启动参数、聊天记录或仓库。URL 默认要求 HTTPS；本机回环 HTTP 可用于开发，其他 HTTP 必须显式设置 `WILDSTRING_MCP_ALLOW_HTTP=true`。桥接进程不直连数据库或音乐目录。
-   - Codex 配置模板见[不含秘密的示例](../../deploy/mcp.codex.toml.example)；注意本地桥接进程与远端工具 API 分属两层，`/mcp` 与网页首页路径不可混用。
+   - Codex 配置模板见[不含秘密的示例](../../deploy/mcp.codex.toml.example)；地址填站点根地址或完整的 `/mcp` 端点，桥接进程通过 HTTP 直接调用该端点。
 
 只读查询不要求服务器配置内置模型。工具目录随凭据 scope、账号角色与书库权限实时裁剪；完整参数 Schema 与默认摘要参数以 `tools/list` / `/capabilities` 返回与[契约说明](../../contracts/agent-platform.md)为准。
 
@@ -33,16 +33,15 @@ WildString 同时支持两条接入路径，共用服务端权限、多库隔离
 ```sh
 make setup
 make mcp             # 启动 stdio 协议监听，非交互命令行
-make test-agent      # 合成曲库、权限、草案、任务、通知与双传输 MCP 测试
+make go-test         # 使用合成数据验证工具权限和业务操作
 make mcp-remote-smoke  # 需在环境提供 WILDSTRING_MCP_URL / WILDSTRING_MCP_TOKEN，仅打印工具计数与名称前缀
-make test-network    # 共用出站代理与网络边界的真实 HTTP 夹具
 ```
 
 `make mcp-remote-smoke` 默认跟随系统 HTTP(S) 代理（需直连时设 `WILDSTRING_MCP_NO_PROXY=true`），绝不打印令牌。
 
 ## 网络与日志
 
-AI 测试、助手、联网来源与 Telegram 出站请求统一复用 `outbound.py`，遵守直连、HTTP 代理与 `NO_PROXY` 配置。API 与凭据状态、图片代理下载与解码分别检验；预期 `404` 不能替代完整封面链路验收。
+AI 测试、助手、联网来源与 Telegram 出站请求统一复用 Go 服务的出站网络策略，遵守直连、HTTP 代理与 `NO_PROXY` 配置。API 与凭据状态、图片代理下载与解码分别检验；预期 `404` 不能替代完整封面链路验收。
 
 响应头 `X-Wildstring-Trace-Id` 贯穿请求、工具执行与后台任务。诊断存储只记录脱敏字段（错误码、异常类型、代码位置、结构化调用栈与异常因果链），严禁写入异常原文、请求正文、歌词、音频、绝对路径、完整 URL、模型对话或凭据秘密；详细截断、留存与临时 `DEBUG` 边界见[日志等级与诊断调用栈](../../contracts/diagnostics.md)。日志不可写时诊断状态降级，不影响既有业务结果与基础播放。
 

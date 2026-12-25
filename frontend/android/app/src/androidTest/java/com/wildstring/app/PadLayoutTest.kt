@@ -316,7 +316,19 @@ class PadLayoutTest {
             compose.onNodeWithTag("catalog-list").performScrollToIndex(20)
             compose.onNodeWithTag("catalog-item-19").assertIsDisplayed()
             window(1200, 800)
-            compose.onNodeWithTag("navigation-rail").assertIsDisplayed()
+            val rail = compose.onNodeWithTag("navigation-rail").assertIsDisplayed().getBoundsInRoot()
+            val destinations = listOf(
+                "nav-search", "nav-library", "nav-podcast", "nav-books",
+                "nav-mine", "nav-assistant", "open-notifications", "rail-settings",
+            ).map { tag ->
+                compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag("navigation-rail")))
+                    .assertIsDisplayed().getBoundsInRoot()
+            }
+            assertTrue("Rail destinations overlap or are out of order: $destinations",
+                destinations.zipWithNext().all { (first, next) -> first.bottom <= next.top })
+            val settings = destinations.last()
+            assertTrue("Settings should stay at the bottom of the rail",
+                rail.bottom - settings.bottom < settings.bottom - settings.top)
             compose.onNodeWithTag("catalog-item-19").assertIsDisplayed()
             compose.onNodeWithTag("track-duration-19", useUnmergedTree = true).assertExists()
             capture("pad-landscape-tracks-dark")

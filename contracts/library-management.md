@@ -1,6 +1,6 @@
 # 曲库管理接口
 
-首批管理页在 schema 11 引入；当前 schema 以 `backend/src/wildstring/database.py` 为准。`/api/v1/manage` 要求 `library:inspect`，写操作另按各接口校验权限，写请求和模型测试还要求 `X-Wildstring-Client: web|android|ios|macos`。共用当前 Python 服务，不增加独立任务服务。
+首批管理页在 schema 11 引入；当前 schema 以 `backend-go/migrations.go` 为准。`/api/v1/manage` 要求 `library:inspect`，写操作另按各接口校验权限，写请求和模型测试还要求 `X-Wildstring-Client: web|android|ios|macos`。Go 服务负责接收请求和执行后台任务。
 
 ## 概览与设置
 
@@ -17,17 +17,15 @@
 - `GET /jobs?limit=20&offset=0`、`GET /jobs/{id}`：分页任务历史和单项状态。包含关联导入/扫描记录、当前计数与最多 100 条逐文件错误；不伪造全库处理百分比。
 - 状态为 `queued`、`running`、`completed`、`completed_with_errors`、`failed`、`interrupted`。网页任务历史从本功能启用后开始记录；既有 CLI 扫描可在“最近扫描”查看。
 
-任务写入 SQLite 后再交给工作线程。每个运行目录通过 `admin-worker.lock` 选出一个消费者，实际导入/扫描沿用 `library-scan.lock` 与 CLI 互斥。同库只有一个排队或执行中的任务：相同请求返回已有任务，其他请求返回 409；等待 CLI 时仍为排队状态。
+任务保存在 PostgreSQL 的 `music_jobs` 中。每个音乐库最多有一个排队或执行中的任务。同库提交相同的任务类型、重扫范围、来源与路径时返回已有任务，其他请求返回 409。后台按创建时间领取任务，并核对发起人的库权限。
 
-关闭网页不停止任务。服务重启后排队任务继续，丢失执行进程的任务及其关联运行记录标记中断，不自动重放；可重新提交一次任务。单进程正常关闭会等待工作线程最多 5 秒，较长任务在进程退出后由下次启动识别为中断。尚无取消、定时计划或分阶段断点续传。
-
-工作线程检查运行目录的文件系统标识；目录丢失或被替换时停止领取任务，恢复原目录或重启服务后再处理。运行中的普通数据库连接不创建缺失的数据库，避免存储失联后误建空库；只有服务初始化显式创建数据库。
+关闭网页不停止任务。服务重启后继续处理排队任务，之前仍为执行中的记录标为 `interrupted`，可重新提交。实现见[曲库管理](../backend-go/music_management.go)。
 
 ## 单曲编辑
 
 - `GET /tracks/{id}/metadata`：返回 `{track_id, album_id, version, observed, overrides, effective}`。
 - `PUT /tracks/{id}/metadata`：提交 `{version, overrides}`；`overrides` 为完整的人工覆盖集合，移除键即恢复该字段的文件观测值。
-- Android 单曲表单提供 `title`、`artists`、`album`、`album_artists`、`vocalists`、`lyricists`、`composers`、`arrangers`、`track_number`、`disc_number`。完整覆盖字段以 [Overrides](../backend/src/wildstring/library/edits.py) 为准，客户端只修改选定字段并保留其他人工覆盖。艺人使用真实字符串数组，网页和 Android 每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；编号为 1–99999 整数或 null，标题不能为空。
+- Android 单曲表单提供 `title`、`artists`、`album`、`album_artists`、`vocalists`、`lyricists`、`composers`、`arrangers`、`track_number`、`disc_number`。完整覆盖字段以 [Overrides](../backend-go/music_edits.go) 为准，客户端只修改选定字段并保留其他人工覆盖。艺人使用真实字符串数组，网页和 Android 每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；编号为 1–99999 整数或 null，标题不能为空。
 - 版本冲突返回 409，未知/跨库 ID 返回 404，未知字段或错误类型返回 422。编辑版本在人工保存或文件观测值变化时递增，未变化的全量重扫不制造冲突。
 
 文件观测值与人工覆盖分别保存；事务中更新 `tracks` 的生效字段、搜索文本和专辑 ID，因此歌曲、艺人、专辑、收藏与普通/规则歌单查询共用生效值。重扫更新观测值再应用覆盖，保留曲目 ID、收藏/歌单引用和收听记录。变更艺人/专辑名称可能改变其派生聚合 ID，不改变歌曲 ID。
@@ -39,6 +37,8 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 ### 单曲历史版本
 
 从 schema 77 开始，曲目资料与歌词分开记录每次实际变化。旧的 `metadata_history` 不迁入。人工编辑、导入修正、文件夹和专辑批量编辑、候选应用、歌词扫描与恢复、侧车同步、重绑、草案应用与撤回都在同一写事务中留存修改前后状态。纯文件观测值变化不生成覆盖历史。
+
+从 SQLite 迁移时保留曲目、歌词、专辑简介和专辑封面历史的类型、来源、关联记录、版本与摘要。旧封面按内容摘要校验后复制。恢复只作用于快照记录的曲目，缺失原图或快照成员已移出专辑时返回 409。
 
 - `GET /tracks/{id}/history` 需要 `library:inspect` 和当前库授权。可按 `kind=track_metadata|track_lyrics` 过滤，支持 `limit`（默认 20，范围 1–100）和 `offset`。返回 `{items,total,limit,offset}`，按时间倒序列出来源、操作者、版本号和摘要。
 - `GET /tracks/{id}/history/{entry_id}` 另返回 `before_snapshot` 和 `after_snapshot`。资料保存完整 `overrides`，歌词保存 `text`、候选选择与便携时间轴。歌词的空字符串与 null 含义见[歌词编辑](lyrics-editing.md)。不匹配的库、曲目或条目返回 404。

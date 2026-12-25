@@ -1,25 +1,20 @@
 """Serve a disposable, synthetic music library for browser integration tests."""
 
 import io
-import json
 import os
+import secrets
 import shutil
+import signal
 import subprocess
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import uvicorn
 from mutagen.flac import FLAC
 from mutagen.id3 import APIC, TALB, TIT2, TPE1, TPE2, TPOS, TRCK, USLT
 from mutagen.mp3 import MP3
 from PIL import Image
-from pydantic import SecretStr
-
-from wildstring.config import Settings
-from wildstring.database import Database
-from wildstring.library.scanner import scan_library
-from wildstring.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,18 +32,6 @@ def main() -> None:
         if os.environ.get("WILDSTRING_TEST_API_ONLY") != "1":
             # Keep this server's assets stable while another independent check rebuilds dist.
             shutil.copytree(ROOT / "frontend/web/dist", web)
-        settings = Settings(
-            _env_file=None,
-            environment="test",
-            music_dir=source,
-            library_dir=music,
-            data_dir=root / "runtime",
-            web_dir=(None if os.environ.get("WILDSTRING_TEST_API_ONLY") == "1" else web),
-            admin_password=SecretStr("disposable-browser-test-password"),
-            cookie_secure=False,
-        )
-        database = Database(settings.data_dir)
-        database.initialize()
         if not zero_music:
             music.mkdir()
             (source / "broken.flac").write_bytes(b"Not a valid music file")
@@ -57,16 +40,6 @@ def main() -> None:
                 shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", pending)
                 audio = MP3(pending)
                 audio.delete()
-            from wildstring.library.catalog import LibraryCatalog, LibraryInput
-
-            LibraryCatalog(database, settings).save(
-                LibraryInput(
-                    name="默认音乐库",
-                    source_roots=[str(source)],
-                    managed_root=str(music),
-                    default_access=True,
-                )
-            )
             (music / "COVER.PNG").write_bytes(picture.getvalue())
             for index, title in enumerate(("晴天测试曲", "夜晚测试曲")):
                 path = music / f"{index}.mp3"
@@ -178,22 +151,17 @@ def main() -> None:
                     audio["TRCK"] = TRCK(encoding=3, text=[str(index % 3 + 1)])
                     audio["TPOS"] = TPOS(encoding=3, text=[str(index // 3 + 1)])
                     audio.save()
-            scan_library(settings)
             if os.environ.get("WILDSTRING_TEST_LIBRARIES") == "1":
                 extra_source = root / "classical-source"
                 extra_source.mkdir()
-                catalog = LibraryCatalog(Database(settings.data_dir), settings)
-                second = catalog.save(
-                    LibraryInput(name="古典测试库", source_roots=[str(extra_source)])
-                )
-                second_root = Path(second["managed_root"])
+                second_root = root / "classical"
+                second_root.mkdir()
                 path = second_root / "classical.mp3"
                 shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", path)
                 tags = MP3(path)
                 tags["TIT2"] = TIT2(encoding=3, text=["跨库测试曲"])
                 tags["TALB"] = TALB(encoding=3, text=["跨库测试专辑"])
                 tags.save()
-                scan_library(settings.model_copy(update={"library_dir": second_root}))
         else:
             sample = source / "零库试听.mp3"
             shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", sample)
@@ -204,115 +172,95 @@ def main() -> None:
             tags["TPE2"] = TPE2(encoding=3, text=["撒野测试"])
             tags.save()
         api_only = os.environ.get("WILDSTRING_TEST_API_ONLY") == "1"
-        if api_only or os.environ.get("WILDSTRING_TEST_PODCAST") == "1":
-            seed_podcast(settings, picture.getvalue())
+
         if api_only or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1":
-            seed_bookshelf(settings, root, picture.getvalue())
+            seed_bookshelf(root, picture.getvalue())
         if api_only:
-            seed_listening_recap(settings)
-        if os.environ.get("WILDSTRING_TEST_PUBLISHERS") == "1":
-            with Database(settings.data_dir).connect(write=True) as connection:
-                for identifier, title, author in (
-                    ("publisher-second", "同出品方节目测试", "另一种作者署名"),
-                    ("publisher-unconfirmed", "未确认归属节目测试", "撒野测试"),
-                ):
-                    connection.execute(
-                        "INSERT INTO podcasts(id,title,author,feed_url,auto_update,download_policy,created_at) "
-                        "VALUES (?,?,?,?,0,'none','2026-10-25')",
-                        (
-                            identifier,
-                            title,
-                            author,
-                            f"https://example.invalid/{identifier}.xml",
-                        ),
-                    )
+            web.mkdir()
+            (web / "index.html").touch()
+        binary = root / "browser-server"
+        subprocess.run(["go", "test", "-c", "-o", str(binary)], cwd=ROOT / "backend-go", check=True)
         fixture = (
             google_drive(root, picture.getvalue())
             if os.environ.get("WILDSTRING_TEST_GDRIVE") == "1"
             else nullcontext()
         )
-        with fixture as drive:
-            app = create_app(settings)
-            platform = app.state.agent_platform
-            if api_only:
-                from wildstring.agent_models import Connection
-
-                original_lifespan = app.router.lifespan_context
-
-                @asynccontextmanager
-                async def with_reading_model(application):
-                    async with original_lifespan(application):
-                        with database.connect() as db:
-                            owner = db.execute(
-                                "SELECT id FROM users WHERE profile='owner'"
-                            ).fetchone()
-                        platform.save_connection(
-                            platform.current_actor(owner[0]),
-                            Connection(
-                                name="阅读测试",
-                                base_url="https://fixture.invalid",
-                                model="reading-fixture",
-                            ),
-                        )
-                        yield
-
-                app.router.lifespan_context = with_reading_model
-
-            model_request = platform.model_request
-
-            def reading_model(actor, configuration, messages, **kwargs):
-                if configuration["model"] != "reading-fixture":
-                    return model_request(actor, configuration, messages, **kwargs)
-                if kwargs.get("tools"):
-                    return {"content": "Synthetic response"}
-                source = json.loads(messages[-1]["content"])
-                if "selection" in source:
-                    if "完全没有出现" in source["question"]:
-                        return {"content": "还没找到相符的原文。"}
-                    if "JSON" in messages[0]["content"]:
-                        first = source["evidence"][0]
-                        return {
-                            "content": json.dumps(
-                                {"events": [{"text": first["text"], "source": 1}]}
-                            )
-                        }
-                    return {"content": source["selection"] or "还没找到相符的原文。"}
-                return {"content": "刚刚回顾了开头的情节。 [1][2]"}
-
-            platform.model_request = reading_model
-            model_loop = platform.model_loop
-
-            def fixture_model(actor, configuration, messages, **kwargs):
-                if configuration["model"] != "bookshelf-rules-fixture":
-                    return model_loop(actor, configuration, messages, **kwargs)
-                context = json.loads(messages[-1]["content"])
-                proposal = {}
-                if context.get("instructions") or context["accepted"]:
-                    proposal = {
-                        "proposed_rules": {
-                            "noise_words": ["典藏版"] if context["accepted"] else ["HD"]
-                        },
-                        "book_ids": [context["books"][0]["book_id"]],
-                    }
-                return {"content": json.dumps(proposal)}
-
-            platform.model_loop = fixture_model
-            if drive is not None:
-                accounts = app.state.remote_storage.accounts
-                accounts.drive_base = accounts.oauth_base = drive.base
-            uvicorn.run(
-                app,
-                host=os.environ.get("WILDSTRING_WEB_TEST_BIND", "127.0.0.1"),
-                port=int(os.environ.get("WILDSTRING_WEB_TEST_PORT", "18782")),
-                access_log=False,
+        with fixture as drive, test_postgres() as dsn:
+            env = os.environ.copy()
+            env.update(
+                WILDSTRING_BROWSER_ROOT=str(root),
+                WILDSTRING_TEST_POSTGRES_DSN=dsn,
+                WILDSTRING_DRIVE_FIXTURE=drive.base if drive else "",
             )
+            import build_identity
+
+            env.update(
+                {
+                    "WILDSTRING_" + k.upper(): str(v)
+                    for k, v in build_identity.resolve_build(
+                        ROOT, ROOT / "build-info.json", strict=False
+                    ).items()
+                    if v is not None
+                }
+            )
+            with subprocess.Popen(
+                [str(binary), "-test.run=^TestBrowserFixture$", "-test.v", "-test.timeout=0"],
+                env=env,
+            ) as server:
+                signal.signal(signal.SIGTERM, lambda *_: server.terminate())
+                try:
+                    if server.wait() not in (0, -signal.SIGTERM):
+                        raise SystemExit("Go browser test server failed")
+                finally:
+                    if server.poll() is None:
+                        server.terminate()
+
+
+@contextmanager
+def test_postgres():
+    password = secrets.token_hex(16)
+    image = os.environ.get("WILDSTRING_GO_PG_IMAGE", "postgres:16-alpine")
+    container = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-d",
+            "--tmpfs",
+            "/var/lib/postgresql/data",
+            "-e",
+            "POSTGRES_PASSWORD",
+            "-p",
+            "127.0.0.1::5432",
+            image,
+        ],
+        env={**os.environ, "POSTGRES_PASSWORD": password},
+        text=True,
+    ).strip()
+    try:
+        port = (
+            subprocess.check_output(["docker", "port", container, "5432/tcp"], text=True)
+            .strip()
+            .split(":")[-1]
+        )
+        for _ in range(100):
+            if not subprocess.call(
+                ["docker", "exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+                stdout=subprocess.DEVNULL,
+            ):
+                break
+            time.sleep(0.2)
+        else:
+            raise SystemExit("Test PostgreSQL did not start")
+        yield f"postgres://postgres:{password}@127.0.0.1:{port}/postgres?sslmode=disable"
+    finally:
+        subprocess.run(
+            ["docker", "stop", "-t", "1", container], check=True, stdout=subprocess.DEVNULL
+        )
 
 
 @contextmanager
 def google_drive(root, picture):
-    import sys
-
-    sys.path.insert(0, str(ROOT / "backend/tests"))
     from gdrive_test_fixture import drive_fixture
 
     with drive_fixture() as drive:
@@ -336,55 +284,6 @@ def google_drive(root, picture):
         tags.save()
         drive.file("cloud-audiobook", "story.mp3", "cloud-books", track.read_bytes())
         yield drive
-
-
-def seed_podcast(settings: Settings, picture: bytes) -> None:
-    """Local audio and inline art keep the podcast UI regression fully offline."""
-    import base64
-
-    settings.podcasts_dir.mkdir(parents=True, exist_ok=True)
-    database = Database(settings.data_dir)
-    with database.connect(write=True) as connection:
-        connection.execute(
-            "INSERT INTO podcasts (id,title,author,feed_url,cover_url,auto_update,"
-            "download_policy,created_at) VALUES (?,?,?,?,?,0,'none',?)",
-            (
-                "radio-test",
-                "午后广播测试",
-                "撒野测试",
-                "https://example.invalid/radio-test.xml",
-                "data:image/png;base64," + base64.b64encode(picture).decode(),
-                "2026-01-01T00:00:00Z",
-            ),
-        )
-        for number in range(1, 7):
-            audio = settings.podcasts_dir / f"radio-{number}.mp3"
-            shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", audio)
-            connection.execute(
-                "INSERT INTO podcast_episodes (id,podcast_id,guid,title,description,"
-                "audio_url,duration_seconds,pub_date,episode_number,created_at,"
-                "local_path,download_status) VALUES (?,'radio-test',?,?,?, ?,25,?,?,?,?,'downloaded')",
-                (
-                    f"radio-{number}",
-                    f"radio-{number}",
-                    f"第 {number} 集：给午后的一封声音来信",
-                    "<p>在旧收音机的刻度之间，留一点时间听故事。</p>"
-                    "<h3>本期话题</h3><p><strong>[00:05]</strong> 从声音到<em>记忆</em></p>" * 12,
-                    "https://example.invalid/audio.mp3",
-                    f"2026-01-{number:02d}T00:00:00Z",
-                    number,
-                    "2026-01-01T00:00:00Z",
-                    str(audio),
-                ),
-            )
-        connection.execute(
-            "INSERT INTO podcast_episodes (id,podcast_id,guid,title,description,"
-            "audio_url,duration_seconds,pub_date,created_at,download_status) "
-            "VALUES ('radio-online','radio-test','radio-online',"
-            "'在线单集：还没有下载','可在全部单集中找到',"
-            "'https://example.invalid/not-downloaded.mp3',25,"
-            "'2025-12-31T00:00:00Z','2025-12-31T00:00:00Z','none')"
-        )
 
 
 def _minimal_epub_bytes(title: str, author: str, cover: bytes) -> bytes:
@@ -514,39 +413,7 @@ def _paired_guide_epub_bytes(title: str, author: str, cover: bytes) -> bytes:
     return buf.getvalue()
 
 
-def seed_listening_recap(settings: Settings) -> None:
-    from uuid import uuid4
-
-    from wildstring.books.transcripts import CHAPTER, signature
-
-    with Database(settings.data_dir).connect(write=True) as db:
-        book = db.execute("SELECT id FROM books WHERE title='雨夜电台故事集'").fetchone()[0]
-        chapter = db.execute(CHAPTER + " AND c.chapter_index=0", (book,)).fetchone()
-        lines = [
-            {"start": 0.5, "end": 2, "text": "雨夜里收到了一封信。", "speaker": "讲述人"},
-            {"start": 3, "end": 7, "text": "信封里装着车票。", "speaker": "讲述人"},
-        ]
-        db.execute(
-            """INSERT INTO compute_jobs
-            (id,book_id,chapter_index,job_type,status,stage,audio_fetch_mode,extract_voiceprints,
-            extra_options_json,result_json,created_at,updated_at)
-            VALUES(?,?,0,'transcribe','completed','completed','nas_only',0,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
-            (
-                uuid4().hex,
-                book,
-                json.dumps(signature(chapter) | {"content_mode": "audiobook"}),
-                json.dumps({"raw": lines}),
-            ),
-        )
-
-
-def seed_bookshelf(settings: Settings, root: Path, picture: bytes) -> None:
-    """Seed ebook-only, audiobook-only, and paired dual-carrier books for bookshelf tests."""
-    import time
-    from uuid import uuid4
-
-    from wildstring.books.service import Books
-
+def seed_bookshelf(root: Path, picture: bytes) -> None:
     book_src = root / "books_source"
     book_managed = root / "books_managed"
     book_managed.mkdir(parents=True, exist_ok=True)
@@ -591,32 +458,6 @@ def seed_bookshelf(settings: Settings, root: Path, picture: bytes) -> None:
         tags["TPE2"] = TPE2(encoding=3, text=["撒野编辑部"])
         tags["TRCK"] = TRCK(encoding=3, text=[str(chapter_no)])
         tags.save()
-
-    database = Database(settings.data_dir)
-    lib_id = uuid4().hex
-    now = time.time()
-    with database.connect(write=True) as connection:
-        connection.execute(
-            """INSERT INTO book_libraries(id,name,managed_root,storage_mode,default_access,auto_pair,created_at,updated_at)
-               VALUES (?,?,?,'copy','all',0,?,?)""",
-            (lib_id, "Synthetic Books", str(book_managed), now, now),
-        )
-        connection.execute(
-            "INSERT INTO book_library_sources(library_id,id,root,watch_enabled) VALUES (?,?,?,1)",
-            (lib_id, uuid4().hex, str(book_src)),
-        )
-        library = dict(
-            connection.execute("SELECT * FROM book_libraries WHERE id=?", (lib_id,)).fetchone()
-        )
-    Books(database, settings).scan(library)
-    with database.connect(write=True) as connection:
-        connection.execute(
-            """UPDATE book_audiobook_chapters
-               SET section_title=CASE WHEN chapter_index < 11 THEN '雨夜' ELSE '晨间' END,
-                   hidden=chapter_index IN (1,21)
-               WHERE book_id=(SELECT id FROM books WHERE library_id=? AND title='雨夜电台故事集')""",
-            (lib_id,),
-        )
 
 
 if __name__ == "__main__":

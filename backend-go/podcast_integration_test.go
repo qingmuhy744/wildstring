@@ -140,6 +140,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		t.Fatalf("historical episodes were put in the queue: %v", queue)
 	}
 	mediaPath := "/podcasts/episodes/" + episode + "/stream?proxy=1"
+	reader.assertRange("/podcasts/episodes/"+episode+"/stream", audio[10:30])
 	reader.assertRange(mediaPath, audio[10:30])
 	savePath := "/podcasts/episodes/" + episode + "/download"
 	if status := reader.request("POST", savePath, nil, 200)["status"]; status != "queued" {

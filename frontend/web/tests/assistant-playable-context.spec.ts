@@ -396,7 +396,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
         ) {
           await reader.getByRole('button', { name: '阅读助手' }).click();
           await reader.getByRole('button', { name: '排版', exact: true }).click();
-          await reader.getByRole('button', { name: '深色纸张' }).click();
+          await reader.getByRole('button', { name: '深色阅读' }).click();
           await reader
             .getByRole('group', { name: '排版' })
             .getByRole('button', { name: '关闭' })

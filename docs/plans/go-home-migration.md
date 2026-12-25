@@ -29,4 +29,4 @@
 
 ## 自动化验收
 
-L3。通过 make ci、make check、make go-check、Go 竞态测试、独立迁移回归、双传输 MCP 发现和跨库可见性检查。Python 套件跳过的两个用例已分别通过 make test-native-plugin 和带 Chromaprint 的 AcoustID 补测。浏览器套件主要使用原有 Python 测试服务器，另用独立 Go 服务与 PostgreSQL 跑完 6 项冷启动首播用例。
+L3。通过 make ci、make check、make go-check、Go 竞态测试、独立迁移回归、双传输 MCP 发现和跨库可见性检查。Python 套件跳过的两个用例已分别通过 make go-test 和带 Chromaprint 的 AcoustID 补测。浏览器套件主要使用原有 Python 测试服务器，另用独立 Go 服务与 PostgreSQL 跑完 6 项冷启动首播用例。

@@ -206,7 +206,6 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
 });
 
 test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async ({ page }, info) => {
-  await page.addInitScript(() => localStorage.setItem('wildstring-playback-style', 'cover'));
   await login(page);
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items as {
     id: string;
@@ -222,14 +221,16 @@ test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '全屏播放', exact: true });
-  await expect
-    .poll(async () => dialog.evaluate((node) => node.style.getPropertyValue('--cover-primary')))
-    .toBe('rgb(189 40 40)');
+  const sampleBackdrop = () =>
+    dialog
+      .locator('canvas.artwork-backdrop')
+      .evaluate((canvas: HTMLCanvasElement) => [
+        ...canvas.getContext('2d')!.getImageData(24, 24, 1, 1).data,
+      ]);
+  await expect.poll(sampleBackdrop).toEqual([189, 40, 40, 255]);
   await page.screenshot({ path: `../../artifacts/album-red-${info.project.name}.png` });
   await dialog.getByRole('button', { name: '下一首', exact: true }).click();
-  await expect
-    .poll(async () => dialog.evaluate((node) => node.style.getPropertyValue('--cover-primary')))
-    .toBe('rgb(40 106 189)');
+  await expect.poll(sampleBackdrop).toEqual([40, 106, 189, 255]);
   await page.screenshot({ path: `../../artifacts/album-blue-${info.project.name}.png` });
   await page.unroute('**/tracks/*/cover?size=768');
   await page.route('**/tracks/*/cover?size=768', (route) =>
@@ -237,12 +238,7 @@ test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async
   );
   await dialog.getByRole('button', { name: '上一首', exact: true }).click();
   await expect(dialog.locator('.fullscreen-cover img')).toHaveCount(0);
-  await expect
-    .poll(async () => dialog.evaluate((node) => node.style.getPropertyValue('--cover-primary')))
-    .toBe('#2a2622');
-  await expect(dialog).toHaveAttribute('data-music-style', 'cover');
-  await expect(dialog.locator('.player-atmosphere')).toHaveCount(0);
-  await expect(dialog).toHaveCSS('--cover-accent', 'rgb(33, 30, 27)');
+  await expect.poll(sampleBackdrop).toEqual([0, 0, 0, 0]);
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);

@@ -108,3 +108,26 @@ func TestMainParitySchemaAppliesPostgres(t *testing.T) {
 		t.Fatalf("apply mainParitySchema: %v", err)
 	}
 }
+
+func TestCastStopOvertakesUnsentQueue(t *testing.T) {
+	var node castNodeConn
+	start, play := node.reserveSend("speaker", "play_queue", 1)
+	start()
+	waitSeek, seek := node.reserveSend("speaker", "seek", 2)
+	waitOther, other := node.reserveSend("other", "play_queue", 3)
+	waitOther()
+	stopNow, stop := node.reserveSend("speaker", "stop", 4)
+	stopNow()
+	if stop() || other() {
+		t.Fatal("stop or other device suppressed")
+	}
+	again, playAgain := node.reserveSend("speaker", "play_queue", 5)
+	again()
+	if !play() {
+		t.Fatal("queued music restarted after stop")
+	}
+	waitSeek()
+	if !seek() || playAgain() {
+		t.Fatal("stop crossed a new queue boundary")
+	}
+}

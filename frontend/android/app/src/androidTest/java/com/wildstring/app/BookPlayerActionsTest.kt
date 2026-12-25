@@ -30,8 +30,8 @@ import com.wildstring.app.ui.TactileKind
 import com.wildstring.app.ui.BookPlaybackState
 import com.wildstring.app.ui.BookPlayerActions
 import com.wildstring.app.ui.BookPlayerChapterList
-import com.wildstring.app.ui.classicDarkColors
-import com.wildstring.app.ui.classicLightColors
+import com.wildstring.app.ui.darkColors
+import com.wildstring.app.ui.lightColors
 import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Rule
@@ -58,7 +58,7 @@ class BookPlayerActionsTest {
                 LocalResources provides remember(locale) { strings(locale) },
                 LocalDensity provides Density(LocalDensity.current.density, scale),
             ) {
-                MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+                MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.safeDrawingPadding().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
                             Box(Modifier.widthIn(max = if (compact) 280.dp else 460.dp)) {
@@ -137,7 +137,7 @@ class BookPlayerActionsTest {
         compose.setContent {
             val visits = ChapterVisits(mapOf(0 to ChapterVisit(completed = true), 2 to ChapterVisit(fraction = .42f)), incompleteHistory = old)
             CompositionLocalProvider(LocalTactileFeedback provides { effects.add(it) }) {
-                MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+                MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
                     Surface(Modifier.fillMaxSize()) {
                         Column(Modifier.safeDrawingPadding().padding(16.dp)) {
                             listOf("第一章 远方", "第二章 沿途", "第三章 风景", "第四章 归途").forEachIndexed { index, title ->
@@ -188,7 +188,7 @@ class BookPlayerActionsTest {
         var played by mutableIntStateOf(-1)
         var edited: BookAudioChapter? = null
         compose.setContent {
-            MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+            MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.TopCenter) {
                         Surface(
