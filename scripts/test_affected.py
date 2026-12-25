@@ -461,8 +461,6 @@ def main() -> int:
                 "--frozen",
                 "--project",
                 "backend",
-                "--extra",
-                "community-sources",
                 "pytest",
                 "-c",
                 "backend/pyproject.toml",

@@ -177,7 +177,6 @@ def test_http_business_rate_code_preserves_retry_after(tmp_path, monkeypatch):
 
 
 def test_qq_cgi_partial_rate_limit_does_not_return_partial_success(tmp_path):
-    pytest.importorskip("qqmusic_api")
     import importlib.util
     from pathlib import Path
 

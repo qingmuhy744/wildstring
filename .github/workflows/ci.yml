@@ -104,7 +104,7 @@ jobs:
       - name: Run backend pytest suite
         if: needs.changes.outputs.backend == 'true'
         run: |
-          uv sync --frozen --project backend --extra community-sources
+          uv sync --frozen --project backend
           make test PYTEST_ARGS="-n auto"
 
   web_shard:
@@ -134,7 +134,7 @@ jobs:
       - name: Sync Python and Web dependencies
         run: |
           python3 scripts/setup.py
-          uv sync --frozen --project backend --extra community-sources
+          uv sync --frozen --project backend
           npm --prefix frontend/web ci
       - name: Read OS and Playwright versions
         id: meta

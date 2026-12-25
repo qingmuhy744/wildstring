@@ -21,11 +21,6 @@ dependencies = [
   "websockets>=14,<18",
 ]
 
-[project.optional-dependencies]
-community-sources = [
-    "qqmusic-api-python==0.9.1",
-]
-
 [dependency-groups]
 dev = [
   "bandit>=1.8,<2",

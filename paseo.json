@@ -2,7 +2,7 @@
   "worktree": {
     "setup": [
       "make env",
-      "UV_CACHE_DIR=\"${HOME}/.cache/uv\" uv sync --locked --project backend --extra community-sources",
+      "UV_CACHE_DIR=\"${HOME}/.cache/uv\" uv sync --locked --project backend",
       "npm --prefix frontend/web ci --prefer-offline"
     ]
   },

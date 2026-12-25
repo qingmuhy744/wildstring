@@ -1,10 +1,9 @@
 """Adapters for community projects; these are not official music-platform APIs.
 
-QQMusicApi is a pinned runtime dependency. KuGouMusicApi and
-NeteaseCloudMusicApiEnhanced modules ship in the ZIP; external services are optional.
+QQ Music uses a self-contained pure-Python adapter shipped in the ZIP. KuGouMusicApi
+and NeteaseCloudMusicApiEnhanced modules ship in the ZIP; external services are optional.
 """
 
-import asyncio
 import importlib.util
 import json
 import os
@@ -12,7 +11,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
 
 from wildstring.plugin_api import Manifest, PluginError
 
@@ -115,58 +113,24 @@ def positive(value):
         return None
 
 
-class QQTransport:
-    def __init__(self, context):
-        self.context = context
+def _load_qqmusic_client():
+    try:
+        import qqmusic_client
 
-    async def request(self, prepared):
-        if urlsplit(prepared.url).hostname not in {
-            "u.y.qq.com",
-            "c.y.qq.com",
-            "c6.y.qq.com",
-            "api.tencentmusic.com",
-        }:
-            raise PluginError("source_plugin_endpoint_rejected")
-        options = prepared.kwargs
-        url = prepared.url
-        if options.get("params"):
-            url += ("&" if "?" in url else "?") + urlencode(options["params"])
-        payload = options.get("json")
-        result = await asyncio.to_thread(
-            self.context.http,
-            url,
-            payload=payload,
-            headers=options.get("headers"),
-            rate_codes=(429, 2001),
-        )
-        if any(
-            isinstance(item, dict) and item.get("code") in (429, 2001)
-            for key, item in result.items()
-            if key.startswith("req_")
-        ):
-            raise PluginError("source_plugin_rate_limited", upstream_429=True, retry_after=900)
-
-        class Response:
-            status_code = 200
-            content = json.dumps(result).encode()
-            text = content.decode()
-
-            def __init__(self):
-                self.cookies = {}
-                self.headers = {}
-
-            def json(self):
-                return result
-
-            def raise_for_status(self):
-                return None
-
-        response = Response()
-        response.url = url
-        return response
-
-    async def close(self):
-        pass
+        return qqmusic_client
+    except ImportError:
+        path = Path(__file__).with_name("qqmusic_client.py")
+        spec = importlib.util.spec_from_file_location("qqmusic_client", path)
+        if spec is None or spec.loader is None:
+            raise PluginError("source_plugin_dependency_missing") from None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["qqmusic_client"] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop("qqmusic_client", None)
+            raise
+        return module
 
 
 class QQPlugin:
@@ -175,47 +139,16 @@ class QQPlugin:
         "QQ 音乐 / QQMusicApi",
         "https://github.com/L-1124/QQMusicApi",
         "GPL-3.0-only",
-        version="2.0.1",
+        version="2.0.2",
         request_pacing=True,
-        requires_modules=("qqmusic_api",),
         cover_hosts=("gtimg.cn",),
     )
 
     def available(self):
-        return importlib.util.find_spec("qqmusic_api") is not None
+        return True
 
     def call(self, context, operation, value):
-        if not self.available():
-            raise PluginError("source_plugin_dependency_missing")
-        from qqmusic_api import Client
-
-        async def run():
-            async with Client(
-                transport=QQTransport(context),
-                max_concurrency=1,
-                device_path=str(context.directory / "qqmusic-device.json"),
-            ) as client:
-                if operation == "search":
-                    response = await client.search.search_by_type(
-                        keyword=value, num=3, highlight=False
-                    )
-                elif operation in {"song", "album"}:
-                    api = client.song if operation == "song" else client.album
-                    responses = await client.gather(
-                        [api.get_detail(identity) for identity in value],
-                        return_exceptions=True,
-                    )
-                    if responses and all(isinstance(r, Exception) for r in responses):
-                        raise responses[0]
-                    return [
-                        r.model_dump(mode="json") if not isinstance(r, Exception) else None
-                        for r in responses
-                    ]
-                else:
-                    response = await client.lyric.get_lyric(value, qrc=True, trans=True, roma=True)
-                return response.model_dump(mode="json")
-
-        return asyncio.run(asyncio.wait_for(run(), timeout=35))
+        return _load_qqmusic_client().call(context, operation, value)
 
     def search(self, context, query):
         songs = self.call(context, "search", query).get("song", [])[:3]
