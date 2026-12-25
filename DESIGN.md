@@ -6,113 +6,48 @@
 - **Tagline**: 个人声音档案 (Personal Sound Archive)
 - **Category**: AI-native, self-hosted music & podcast player across Web and Android (native macOS and iOS clients are temporarily archived).
 - **Core Value**: A calm, personal, archival listening space for a user's own music collection and subscribed podcasts, paired with a grounded AI music assistant for natural-language track discovery, playlist curation, and metadata organization.
-- **Brand Persona**: Warm, literary, tactile, archival, and unhurried—like album liner notes printed on warm cotton paper, paired with classic analog audio equipment (vinyl turntables, cassette tapes, and bakelite FM radios) and modern typographic clarity.
+- **体验目标** 首屏能看见内容、当前播放状态和下一步操作。音乐、播客和有声书使用同一套播放结构。书籍正文保留读者自己的排版偏好。
 
----
+## 2. 界面原则
 
-## 2. Aesthetic Direction & Design Principles
+1. 内容优先。封面保留原图比例，标题靠字重和间距区分。时间、曲号和计数使用等宽数字。次要信息用中性灰。
+2. 每个区域保留一个明确主操作。常用控件直接可用，低频与破坏性操作放进更多菜单。完成状态用文字与图标，播放中用图标和进度，避免只靠颜色表达含义。
+3. 桌面优先支持鼠标、键盘和窗口缩放。Android 遵守系统导航、触控、返回、焦点和输入法习惯。让同一任务在窄窗顺序展开，在宽窗并排工作。
+4. 读取中保留已有内容，首次加载使用等尺寸占位。区分内容为空、未授权、离线、失败和正在重试。身份恢复完成前保持中性加载状态。
+5. 选择、搜索结果、滚动位置、队列和播放会话跨窗口变化保留。切换主题或展开详情不重建播放器。
 
-1. **Warm Archival Paper & Olive Ink (Not Cold Tech SaaS)**
-   - Rejects pure `#000000` / `#FFFFFF` and generic neon purple/blue streaming aesthetics.
-   - Uses warm unbleached paper (`#F6F3ED`), soft olive-grey stone (`#EEEEE5`), warm carbon (`#181614` / `#211E1B`), and terracotta coral (`#BC5438` / `#E98A6D`).
-2. **Editorial Hierarchy**
-   - Page titles, album headers, and daily curation titles use a refined Serif display voice (`Songti SC`, `Source Han Serif SC`, `Newsreader`, `Iowan Old Style`) to evoke printed liner notes and broadsheets.
-   - Catalog tables, controls, and metadata use crisp system Sans-Serif with strict tabular numerals (`font-variant-numeric: tabular-nums`) for timestamps, track numbers, and audio specs.
-3. **Information De-noising & State Clarity**
-   - Visual emphasis belongs only to what is **currently playing** or **in progress**.
-   - Completed podcast episodes are visually muted (greyed-out title + subtle checkmark + `"已听完"`) with no full-width progress bar clutter.
-   - In-progress podcast episodes highlight remaining time (`"剩 N 分钟"`) in warm terracotta with a slim proportional progress bar.
-4. **Safe & Forgiving Interactions**
-   - Primary actions (`播放全部`, `继续收听`) are prominent warm-coral pills.
-   - Destructive or low-frequency actions (`取消订阅`, `从歌单移除`, `不感兴趣`) are tucked inside `⋯` overflow or context menus, never placed directly adjacent to primary playback buttons.
-5. **Honest Analog Tactility**
-   - Fullscreen playback supports **Cover**, **Vinyl**, **Cassette** (for music), and **Retro Bakelite Radio + Broadsheet** (for podcasts).
-   - Decorative motion (turntable rotation, tape reels, radio dial backlight) is strictly driven by real `isPlaying` state and respects `prefers-reduced-motion`.
-   - The radio play control may pair with a short synthesized power-switch click (≤120 ms, Web Audio, no audio assets). It is strictly opt-in, off by default, and saved per account in the browser.
-   - The radio VU window shows one sample-peak LEVEL ramp (instant attack, smooth release) with a 2px bright hold marker recording the displayed ramp’s maximum on the same track. The marker follows a rising ramp immediately when it catches up and never falls inside the displayed ramp. The ramp releases toward the current sample peak using a time-normalized exponential factor of `0.9^(elapsedSeconds × 60)`. The `AnalyserNode` tap on the shared playback graph down-mixes the output; both readings map −60 dBFS..0 dBFS to 0..1. A dBFS scale above the track marks −40, −20, −10, −3 and 0 with 3px short ticks at their true positions. Numeric labels use 11px tabular monospace and share a single baseline; omit labels as space narrows rather than staggering or redistributing the ticks. Keep −40, −20 and 0 readable at narrow widths; show −10 only above the 760px Web breakpoint and when the meter container is wider than 172px, and use an unlabelled tick for −3. Align scale and peak marker to the same track width. At viewport widths ≤380px, the radio control columns use 1fr / 1fr / 48px with a 6px gap and 4px meter horizontal padding to preserve readable labels at the supported minimum width. Each new displayed maximum resets the marker’s 500 ms hold; after the hold it decays on the normalized dB scale retaining 74% per second, bounded below by the displayed ramp; sampled absolute amplitude ≥1 turns it red for 1 second after the latest full-scale sample. The ramp only enters red near 0 dBFS. Release uses elapsed time so refresh rate does not change the ballistics. Pause, buffering, errors and reduced motion reset the readings and warning, including when reduced motion changes during playback. Reveal the ramp and position the peak marker using `transform` only; never animate layout or `clip-path`.
+## 3. 颜色与表面
 
----
+支持日间、夜间和跟随系统。两端以语义令牌选色。封面、作者图片和书页本身保留内容色。
 
-## 3. Color System & Theme Tokens
+| 令牌 | 日间 | 夜间 | 用途 |
+| --- | --- | --- | --- |
+| `--bg` | `#FAFAFA` | `#121212` | 窗口底色 |
+| `--surface` | `#FFFFFF` | `#1D1D1D` | 内容面板、弹窗、表单 |
+| `--surface-subtle` | `#F2F2F1` | `#292929` | 分组、选中行 |
+| `--text` | `#202020` | `#F3F3F3` | 正文与标题 |
+| `--muted` | `#656565` | `#B6B6B6` | 作者、时间与次要信息 |
+| `--border` | `#E5E5E4` | `#373737` | 必要的细分隔线与封面轮廓 |
+| `--accent` | `#AF4525` | `#F39270` | 主操作、进度、焦点和选中图标 |
+| `--on-accent` | `#FFF9F5` | `#271A14` | 主操作前景 |
+| `--accent-container` | `#FBE8DE` | `#442D24` | 需强调的选中表面 |
+| `--on-accent-container` | `#8D351A` | `#FFC8AE` | 选中表面文字 |
+| `--success` | `#496332` | `#B2C69A` | 成功 |
+| `--warning` | `#80591E` | `#E5BD7C` | 需要注意的状态 |
+| `--danger` | `#A64027` | `#F2A392` | 错误和破坏性操作 |
 
-WildString supports two themes: **Light (Warm Paper — Daylight)** and **Dark (Warm Carbon — Night)**. Android follows the system, or a saved light or dark choice.
+### 3.1 视觉层次
 
-### 3.1 Light Theme (Warm Paper & Daylight Olive)
+列表与分栏优先用间距分组。相邻区块共享背景时，允许一条细分隔线。面板、按钮、封面基础圆角分别为 16、10、8（Web 用 px，Android 用 dp）。主播放键圆形。卡片内避免重复嵌套同级卡片。Web 管理设置卡片内边距为 20px。
 
-| Token | Hex | Role & Usage |
-| :--- | :--- | :--- |
-| `--bg` / `canvas` | `#F6F3ED` | Primary page canvas (warm unbleached paper) |
-| `--surface-subtle` / `sidebar` | `#EEEEE5` | Left navigation sidebar, inspector drawer, inner grouping cards inside modals/forms, secondary chrome |
-| `--surface` / `panel` | `#FAF9F4` | Cards, track rows, hero panels, bottom transport bar, modals, popovers |
-| `--surface-input` / `raised` | `#FFFDF8` | Search inputs, active form fields, slider thumbs, elevated modals |
-| `--bg-hover` | `#E4E7DB` | Hover state for buttons, chips, and interactive surfaces |
-| `--row-active` / `accentSoft` | `#DDE2D0` | Selected sidebar item & currently playing track row background |
-| `--border` | `#DEDED2` | Hairline dividers (`1px`), card borders, inactive progress tracks |
-| `--border-strong` | `#C9CBBD` | Secondary button borders and input outlines |
-| `--text` / `ink` | `#2A2B25` | Primary body text, track titles, active headings |
-| `--muted` | `#626457` | Secondary text, artist/album names, inactive nav labels |
-| `--faint` | `#6A6E5B` | Timestamps, table column headers, completed podcast episodes (≥ 4.5:1 on canvas, panel and sidebar; use `--muted` on `--row-active`) |
-| `--accent` | `#BC5438` | Primary terracotta coral (play buttons, active indicators, progress fill) |
-| `--accent-text` / `accentDeep` | `#9F422B` | High-contrast terracotta for text links, badges, and active icons |
-| `--olive` | `#57492F` | Warm archival olive-brown for recommendation reasons & editorial tags |
-| `--olive-soft` | `#E4E7DB` | Soft sage pill background for AI/editorial badges |
-| `--on-accent` | `#FFFAF3` | Text and icons placed on top of `--accent` buttons |
-| `--success` | `#496332` | Success status text and icons |
-| `--warning` | `#80591E` | Warning status text and icons |
-| `--danger` | `#A64027` | Destructive actions (`取消订阅`, `删除`) |
-| `--danger-container` | `#F5D8CE` | Muted fill behind danger chips/actions |
-| `--on-danger-container` | `#7A2815` | Text/icon on `--danger-container` |
-| `--accent-container` | `#F5DDD4` | Tonal accent fill (accent-container semantics, badges); pairs with an ink `#3A160B` (`on-accent-container`) |
-| `--tag-bg` | `#E0E5D6` | Neutral tag and chip fill |
-| `--accent-hover` | `#A8472E` | Hover state for primary accent controls |
-| `--accent-tint` | `--accent` at 14% | Currently playing podcast episode row fill |
-| `--modal-backdrop` | `rgb(24 22 20 / 34%)` | Scrim behind native `<dialog>` modals (paired with `backdrop-filter: blur(4px)`) |
-| `--modal-shadow` | `0 12px 32px rgb(24 22 20 / 14%), 0 2px 6px rgb(24 22 20 / 8%)` | Restrained elevation shadow for Web dialogs and popovers |
+### 3.2 透明度与合成
 
-### 3.2 Dark Theme (Warm Carbon & Warm Coral)
-
-Dark shares the hue family of Light: every neutral sits at hue 25°–35° with 6%–10% saturation (warm brown-black), matching the terracotta accent. Olive/sage appears only as a text colour, never as a surface fill — an olive fill at night reads as muddy grey-green.
-
-| Token | Hex | Role & Usage |
-| :--- | :--- | :--- |
-| `--bg` / `canvas` | `#181614` | Primary page canvas (warm carbon black) |
-| `--sidebar` | `#1D1A18` | Left navigation sidebar & right inspector background |
-| `--surface` / `panel` | `#211E1B` | Cards, track rows, hero panels, bottom transport bar, modals, popovers |
-| `--surface-subtle` / `raised` | `#2A2622` | Elevated cards, menus, inner grouping cards inside modals/forms |
-| `--surface-input` | `#131110` | Search inputs and form fields (recessed below the canvas) |
-| `--bg-hover` | `#34302A` | Hover state for rows and secondary controls |
-| `--row-active` / `accentSoft` | `#2B2521` | Currently playing track row fill |
-| `--nav-active` / `oliveSoft` / `--tag-bg` | `#2E2924` | Selected sidebar navigation pill, selected chip, AI badge and neutral tag fill (warm taupe) |
-| `--border` | `#3A352F` | Hairline dividers (`1px`) and card strokes |
-| `--text` / `ink` | `#E8E3D9` | Primary warm parchment text |
-| `--muted` | `#AAA59A` | Secondary metadata text (artist, album, descriptions) |
-| `--faint` | `#9A948A` | Timestamps, disabled/completed episode text, section kickers (≥ 4.5:1 on canvas, sidebar, panel, raised, row-active and tag; use `--muted` on `--bg-hover`) |
-| `--accent` / `--accent-text` / `accentDeep` | `#E98A6D` | Warm coral accent for buttons, active waveform, and progress bars |
-| `--accent-hover` | `#F0A48A` | Hover highlight for primary accent controls |
-| `--accent-container` | `#43302A` | Tonal accent fill (queue/play-all buttons, accent badges); text on it uses `#FFDBCC` (9.6:1). Replaces the solid maroon `#5A2E22` |
-| `--olive` | `#B4C09E` | Soft sage-olive **text** for recommendation reasons (`reason`) |
-| `--on-accent` | `#211B17` | Dark ink icon/text on `--accent` primary buttons |
-| `--success` | `#B2C69A` | Success status text and icons |
-| `--warning` | `#E5BD7C` | Warning status text and icons |
-| `--danger` | `#F2A392` | Error banners and destructive menu items |
-| `--danger-container` | `#3F241E` | Muted fill behind danger chips/actions |
-| `--on-danger-container` | `#F2A392` | Text/icon on `--danger-container` |
-| `--accent-tint` | `--accent` at 14% | Currently playing podcast episode row fill and selected states that need warmth |
-| `--modal-backdrop` | `rgb(13 12 11 / 60%)` | Scrim behind native `<dialog>` modals (paired with `backdrop-filter: blur(4px)`) |
-| `--modal-shadow` | `0 18px 44px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 28%)` | Restrained elevation shadow for Web dialogs and popovers |
-
-Dark has no `--border-strong`; secondary button and input outlines use `--border`. Verified contrast: `--text` ≥ 10.2:1, `--muted` ≥ 5.3:1 and `--olive` ≥ 6.8:1 on every surface above; `--accent` ≥ 5.2:1.
-
-**Android Material mapping**: `background`/`surface` = `canvas`; `surfaceContainerLowest` = `--surface-input`; `surfaceContainerLow` = `--sidebar`; `surfaceContainer` = `panel`; `surfaceContainerHigh` = `raised`; `surfaceContainerHighest` = `--bg-hover`; `surfaceVariant` and `secondaryContainer` = `--nav-active`; `primaryContainer` = `--accent-container`; `tertiary` = `--accent-text`; `tertiaryContainer` = `--accent-container`; `error` = `--danger`; `errorContainer` = `--danger-container`; `onError` / `onTertiary` / `onErrorContainer` = `--on-accent` / `--on-accent` / `--on-danger-container`; `inverseSurface` / `inverseOnSurface` = dark: `raised` / `--text`, light: `--text` / `canvas` (status Snackbars stay warm instead of Material's pale inverse bar); `outlineVariant` = `--border`; `onSurface` = `--text`; `onSurfaceVariant` = `--muted`.
-
----
+将播放器背景和前景封面分层。背景使用缩小后的图像和主题遮罩，封面、控件与文字保持清晰。暗色封面在夜间用细轮廓分辨边界。无图、降级或对比不足时使用实色。仅在浮层需要表达空间关系时使用轻微模糊，长列表行和正文保持不透明。封面变化时更新一次背景，进度变化只刷新对应控件。
 
 ## 4. Typography & Scannable Hierarchy
 
 ### Font Stacks
-- **Editorial Display (`--font-display`)**:
-  `"Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Iowan Old Style", "Newsreader", Georgia, serif`
-  - Used for: Brand title (`撒野`), page headers (`24px–28px`, medium weight), daily recommendation hero title (`今天，听点喜欢的`), fullscreen song/podcast titles, and podcast broadsheet articles.
+- **Interface and display** use the platform sans-serif family. Reserve custom reading fonts for the book itself.
 - **UI & Catalog Sans (`--font-sans`)**:
   `-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Inter", system-ui, sans-serif`
   - Used for: Navigation, track lists, buttons, chips, form controls, and settings.
@@ -121,7 +56,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
   - Used for: Track durations (`3:42`), podcast remaining time (`-33:27`), rank badges (`01`, `02`), playback speed pills (`1.5×`), and audio quality badges (`FLAC · 96kHz`).
 
 ### Type Scale
-- **Hero / Page Title**: `24px–28px`, `font-weight: 500–600`, `line-height: 1.25`, Display Serif.
+- **Hero / Page Title**: `24px–28px`, `font-weight: 500–600`, `line-height: 1.25`, system sans.
 - **Section Heading**: `15px–16px`, `font-weight: 600`, Sans-Serif.
 - **Track / Episode Title**: `13px–14px`, `font-weight: 400` (default) / `600` (currently playing), single-line truncated (`text-overflow: ellipsis`).
 - **Secondary Metadata (Artist / Album / Date)**: `12px`, `color: var(--muted)`.
@@ -139,7 +74,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 ## 5. Layout, Grid & Spatial Architecture
 
 ### 5.1 Desktop & Web Shell (Three-Zone + Bottom Bar)
-- **Window Minimum**: `1100px × 720px`
+- **桌面导航** 常规窗口与 900×720px 窄窗均需可操作。高度不超过 1080px 时导航按钮按可用高度在 28–40px 调整。高度不超过 820px 可隐藏分组小标题，保留所有入口和键盘可达性。
 - **Left Sidebar (`228px–240px` fixed)**:
   - Top brand header (`撒野`) + global search trigger (`搜索音乐`, `⌘ K` / `Ctrl + K`).
   - Grouped navigation:
@@ -181,13 +116,13 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - **Android catalog and search**: Keep absolute server item positions and the same scroll state across layouts. Albums use two equal columns on Phone; Pad keeps the adaptive cover grid with a minimum cover width of `140dp`. Covers are square with `16dp` gaps, album titles occupy at most two lines and artist names truncate after one. Loading placeholders follow the same grid. Default album and artist browsing omits total counts; show result counts only for an active search. Album sort controls and track-row overflow icons use the secondary text colour, retaining the existing palette and `48dp` touch targets. The alphabet rail keeps its own column and content gap, fading while idle and restoring emphasis on scrolling or touch. On Pad, artists and playlists use cards of at least `260dp`; track lists show artist, album and tabular duration columns when content width reaches `760dp`. Narrower lists retain the stacked metadata row. All row menus retain `48dp` touch targets.
 - **Android music tabs** — Align the top toolbars and leading edges of 专辑、歌曲、艺人. Keep album sorting left-aligned and start the alphabet rail below the tools. Highlight the playing track with a tinted background and one animated waveform on the left. Omit the edge stripe and trailing static equalizer. Disable the rail ripple (`indication = null`). On API 34+ use `SEGMENT_FREQUENT_TICK` on letter changes at least `22ms` apart. Let adjacent letters rise slightly with a Gaussian falloff. Respect system haptics and keep the waveform and rail still under reduced motion.
 - **Android podcast and assistant**: On Pad with at least `760dp` content width (after navigation and insets), show a `260dp` subscription column beside podcast details, or a `240dp` conversation column beside chat. In Pad split-pane podcast view, omit the redundant back-navigation row in the right show detail pane while retaining the trailing `⋮` overflow action above the episode list. Present the unified podcast queue dialog on wide Pad (`≥ 840dp`) as a centered rounded modal workbench (`maxWidth = 1000dp`, `maxHeight = 760dp`) split into two panes (`待播单集` left, `新集规则` right), keeping the centered single-pane segmented view on Phone and narrow windows. Narrower windows retain hierarchical podcast navigation and the chat history dialog. The selected show/conversation stays shared across modes; each pane scrolls independently. Limit episode and chat reading width to `760dp`, centered in the remaining pane. With no selected podcast, keep subscription actions available and show one selection prompt in the detail pane.
-- **Android player and queue**: Treat the safe drawing area as wide from `840dp` width and `480dp` height. When a wide fullscreen player (music or podcast) has at least `840dp` width and `600dp` height, open the queue as a refined full-height right-side floating panel (`width = 400dp`, matching the player's safe vertical stage height with `16dp` vertical and `24dp` trailing inset, `20dp` rounded corners, soft elevation shadow, warm archival surface, flat seamless rows without nested card-in-card chrome, track covers, subtle hairline dividers, and a light drag handle); enter and exit share one `240ms` `FastOutSlowIn` transform-and-fade transition (one frame under reduced motion); its close button, Back, the transport queue control and tapping outside dismiss it, and it overlays the player without shifting or resizing the stage, controls, or lyrics behind it. Narrower or shorter windows use a bottom sheet. Lyrics stay in place and the transport queue control is the entry point. Queue rows retain their drag handles, insertion feedback, edge scrolling, and accessible move actions.
+- **Android player and queue**: Treat the safe drawing area as wide from `840dp` width and `480dp` height. When a wide fullscreen player (music or podcast) has at least `840dp` width and `600dp` height, open the queue as a refined full-height right-side floating panel (`width = 400dp`, matching the player's safe vertical stage height with `16dp` vertical and `24dp` trailing inset, `20dp` rounded corners, soft elevation shadow, neutral surface, flat seamless rows without nested card-in-card chrome, track covers, subtle hairline dividers, and a light drag handle); enter and exit share one `240ms` `FastOutSlowIn` transform-and-fade transition (one frame under reduced motion); its close button, Back, the transport queue control and tapping outside dismiss it, and it overlays the player without shifting or resizing the stage, controls, or lyrics behind it. Narrower or shorter windows use a bottom sheet. Lyrics stay in place and the transport queue control is the entry point. Queue rows retain their drag handles, insertion feedback, edge scrolling, and accessible move actions.
 - **Android podcast player**: Phones switch Cover and Article with one shared 240ms ease: the content cross-fades with a slight scale while the control area morphs continuously (button sizes, secondary rows and the speed/queue chips animate together) instead of swapping. Article mode uses a compact reading bar (progress, ±15/30s and play/pause); previous/next, speed and queue move into a `⋮` menu. On Phone, keep the Cover, Notes and Transcript tabs centred between the actions. On wide screens, keep the cover and full-size controls visible alongside the reading pane. Motion follows the app preference and Android system animation settings.
 - **Android podcast cover balance**: Centre the artwork, episode title and show line as one group in the space between the header and controls. The group is at most `400dp` wide; measure the title (at most three lines), show line and their gaps first, then give the square artwork the remaining height, bounded by the group width. Keep `18dp` from artwork to title, `6dp` from title to show and `8dp` vertical group padding. Do not reserve blank space for an absent notice or impose a percentage height cap on the artwork. A visible sync or playback notice takes its actual space above the safe bottom edge; controls and notices remain reachable before artwork size is considered.
 - **Android shared playback controls**: The compact mini bar ends with play/pause, output and queue or chapters. From 840dp on Pad, reserve equal leading and trailing space around the centre transport. Keep artwork and title on the leading edge, media-specific transport centred, and secondary actions, output and queue or chapters at the end. Use the compact layout if controls would overlap. In fullscreen playback, group collapse and output on the leading side, sleep and any additional actions on the trailing side. Keep this header with the playback column on wide screens. Align title and transport within a centred column up to `400dp` wide. Place favorites beside the title where supported. Keep play in the centre. For spoken audio, put backward/forward jumps immediately beside play and previous/next episodes or chapters at the ends. Preserve the landscape cassette deck keys in §6.9.
 - **Android podcast alignment**: Group the episode favorite with its title. Keep the title, show credit and transport on the same reading measure as the cover where height permits. On Pad, place back, output and sleep controls over the playback column. Keep Notes and Transcript inside the reading column, aligned to its content inset. Give timestamps a separate column with tabular numerals. On Phone, keep the content tabs stable and the favorite reachable in reading modes.
 - **Podcast transport feedback (all clients)**: Play, pause and buffering share one fixed icon slot inside the existing button. Cross-fade and scale the incoming icon from `0.88` to `1` over the shared `240ms` ease, without animating the outer button or restarting the transition when buffering ends. On reduced motion, replace the icon in the first frame and show a still loading indicator. The accessible action describes the current command, including pause/cancel while playback is being prepared. Mini players use the same slot instead of inserting a separate spinner that pushes adjacent controls.
-- **Web transport glyph sizes**: Keep the slot at `24px`, `25px` in fullscreen controls and `20px` in receiver keys. Centre the 24px buffering SVG inside the fullscreen slot so the ring lands on whole pixels in the 54px button. The buffering ring makes one revolution in `900ms`; reduced motion keeps it still.
+- **Web transport glyph sizes**: Keep the slot at `24px`, `25px` in fullscreen controls and `20px` in compact controls. Centre the 24px buffering SVG inside the fullscreen slot so the ring lands on whole pixels in the 54px button. The buffering ring makes one revolution in `900ms`; reduced motion keeps it still.
 - **Android settings**: On Pad at `840dp` safe width, show a `260dp` category column beside the selected settings content, with independent scrolling and the mini player below both columns. Initially select account and servers; keep the selection when the window changes size. Below that width use the existing hierarchical phone pages. The category column uses concise labels without descriptions or trailing arrows.
 - **Action groups** wrap as whole controls; the primary action stays first and is never clipped. Secondary and destructive actions move into `⋯`.
 - **Safe areas**: native bottom bars, mini players and sheets respect system insets; content never sits under the status bar, home indicator or gesture area.
@@ -215,8 +150,8 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 
 #### 专辑详情、目录与阅读
 
-- Web 专辑头部桌面封面 120×120px、Serif 标题 28px，窄窗为 80×80px、24px，取消 34px 标题。曲数并入副标题，删除重复的 `.collection-stat`。下方按「年份 · 厂牌 · 流派」排一行，缺项连分隔符省略，`tags` 不铺第二排胶囊。简介最大宽 760px，默认两行，仅溢出时提供可访问的展开与收起，无简介零留白。
-- Android Phone 顶栏显示「专辑」，88dp 封面旁显示 17sp Serif 专辑名。Pad 用 120dp 封面与 26sp Serif 专辑名，顶栏只留导航和操作。专辑名和简介各最多两行。点按封面、标题区、简介或 ⓘ 打开可滚动的专辑详情，保持曲目位置。长按名称或使用面板内的复制按钮复制完整文字。专辑操作栏保留播放、排序和整张下载，编辑简介、多选、专辑提问放在详情内。
+- Web 专辑头部桌面封面 120×120px、系统字体标题 28px，窄窗为 80×80px、24px，取消 34px 标题。曲数并入副标题，删除重复的 `.collection-stat`。下方按「年份 · 厂牌 · 流派」排一行，缺项连分隔符省略，`tags` 不铺第二排胶囊。简介最大宽 760px，默认两行，仅溢出时提供可访问的展开与收起，无简介零留白。
+- Android Phone 顶栏显示「专辑」，88dp 封面旁显示 17sp 系统字体专辑名。Pad 用 120dp 封面与 26sp 系统字体专辑名，顶栏只留导航和操作。专辑名和简介各最多两行。点按封面、标题区、简介或 ⓘ 打开可滚动的专辑详情，保持曲目位置。长按名称或使用面板内的复制按钮复制完整文字。专辑操作栏保留播放、排序和整张下载，编辑简介、多选、专辑提问放在详情内。
 - Android 曲库的歌曲行尾只显示 ⓘ，播放与多选手势保持独立。详情内提供常用快捷操作和更多歌曲操作。全屏音乐播放器保留更多操作，旁边提供同一资料入口。
 - 音乐目录 `ALPHABET_RAIL_WIDTH = 28dp`、`gap = 4dp`，去掉左竖线，与 16dp 网格左缘协调。索引从排序区下方开始，拖动热区按 §5.2 向空白处扩展，不盖住卡片或排序按钮。
 - 书架搜索与上传等高 56dp，Phone 上传用 56×56dp 图标按钮。紧凑筛选单行横滚。阅读器安全区内 `contentTopInset = 56dp + 16dp`，章节底栏等宽三栏，中栏保持居中，长标题截断。
@@ -251,7 +186,6 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - 先判断能否被手势打断。可打断用 spring，从当前速度和位置接续。其余入场与退场用 ease-out，退场比入场快约 20%，同屏位移用 ease-in-out。常规动效 150–250ms，以上沿为限。高频操作优先即时反馈，保留已有明确指定的播放器时序。
 - 按钮 `:active` 微按压，不移位或缩小命中区。浮层由触发点附近以 `scale(0.95–0.96)` 配合透明度展开。Web 遵守 §7，减少动态效果时直接到终态。React 进度条局部订阅，歌词仅更新高亮变化行，逐帧值不驱动页面或列表重渲染。
 - Android 启用 Material 3 `MotionScheme.expressive()`，Spatial 物理弹簧控制几何，Effects 控制透明度等有界属性。同组几何共用进度，弹簧收敛即静止。用 `SharedTransitionLayout` 在 MiniPlayer 与全屏播放器间连续展开封面与标题，保持 `WildStringApp` 的 `catalogContent` 组合槽固定，返回时保留列表位置。
-- 仅 Cover 皮肤在 Android 13+ 用 AGSL `RuntimeShader` 从封面采样低饱和暖调慢流背景。暂停、后台或减少动态效果立即停止帧驱动，Android 12 及以下回退静态模糊。Vinyl 与 Cassette 禁用此效果。逐帧验收转场时冻结背景，另验停止条件。
 
 
 A transition reads as one movement only if every element that takes part in it, and the layout around them, changes continuously from the first frame to the last. A screenshot or a before/after comparison cannot show a second jump, so this is verified frame by frame.
@@ -267,13 +201,8 @@ Acceptance for any change to a transition: record the animated edges per frame a
 
 #### Web 播放时的按需更新
 
-- 保持运动连续，避免为匀速旋转逐帧改写父容器的样式。优先用 CSS 或 Web Animations 驱动旋转层的 `transform`，保持反光、投影和读数稳定。暂停、缓冲、播放失败、视图隐藏或开启减少动态效果时停止装饰性旋转，恢复时沿用停下的角度。
-- 进度订阅只交给实际显示进度的控件。磁带卷盘需要进度，封面和黑胶的旋转不需要。页面隐藏时停止可见性相关的绘制，保留音频播放、进度同步、投放和睡眠定时器。切回后先按当前媒体位置校准画面。
-- 区分窗口失焦与页面隐藏。并排工作时可见的播放器仍显示真实状态。切换皮肤、展开或收起歌词、窗口重新获得焦点都不应重启音频。
-- 听书和播客的时间更新仅驱动播放条、当前章节、跟读和系统媒体控件。切换到其他列表时，保留焦点和可见区附近的行，播放计时不得触发无关列表整页更新。已听完的行通过标记和字重区分，保留文本对比度。
-- 比较性能时固定曲目、窗口、主题和播放状态，分别观察收起、黑胶、封面与磁带，以及无歌词、逐行与逐字歌词。分别记录主线程耗时、绘制与实际设备能耗。首屏解析与持续播放分开评估，不能用单个进程的 CPU 百分比推断 GPU 利用率。
-
----
+- 进度更新只驱动可见进度、当前高亮、跟读和系统媒体控制。封面及目录不跟随播放时钟重绘。页面隐藏后暂停可见性相关的计时，重新显示时从真实媒体时间恢复。
+- 基准测试固定曲目、窗口、主题和播放位置。覆盖收起和展开、纯封面、歌词、播客逐字稿和长队列。检查暂停重复上报、长任务、渲染行数与频繁布局测量。
 
 ## 6. Core Component Specifications
 
@@ -289,7 +218,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - **Compact Daily Hero Card**:
   - `16px` radius panel (`var(--surface)` with `1px` border).
   - **Left**: `84×84` **2×2 Cover Mosaic** (`12px` outer radius, `6px` inner cell radius, `4px` gap) composed from the first 4 recommended tracks.
-  - **Center**: Date badge capsule (`11月3日 · 今日推荐`), optional `AI 整理` sage capsule, display serif title (`今天，听点喜欢的`), and source breakdown subtitle (`15 首 · 6 首来自收藏与常听，9 首来自曲库探索`).
+  - **Center**: Date badge capsule (`11月3日 · 今日推荐`), optional `AI 整理` sage capsule, system sans title (`今天，听点喜欢的`), and source breakdown subtitle (`15 首 · 6 首来自收藏与常听，9 首来自曲库探索`).
   - **Right**: Prominent `播放全部` coral button above secondary compact buttons (`换一批`, `保存歌单…`, `挑选歌曲`).
 - **Web 找歌预览**：生成后收起请求表单，保留原文。可编辑歌单名、首数、总时长、试听与保存放在曲目滚动区上方。候选行以 64px 为最小高度，封面 44px，双行显示歌名与艺人、理由。列表按窗口高度的 44% 向下取整到完整行，显示 3–7 行的空间，短歌单按内容收缩。可用宽度不超过 600px 时收起编号和时长，封面改为 40px；不超过 360px 时收起封面。移除放入行菜单，调序入口在悬停、键盘聚焦或触屏时显示。
 - **Per-Track Recommendation Reason**:
@@ -327,7 +256,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
   - 1-hour TTL in-memory caching and silent prefetch on idle (800ms debounce) for discovery charts, ensuring zero-latency reopen without loading flash.
 
 ### 6.4 Search (`搜索`)
-- Warm canvas header with result counter (`共 N 项匹配`), primary `播放歌曲` button when track matches exist, `10px`-radius elevated search input (`var(--surface-input)` with focus accent ring), and category filter capsules (`全部`, `歌曲`, `专辑`, `艺人` with counts).
+- Neutral header with result counter (`共 N 项匹配`), primary `播放歌曲` button when track matches exist, `10px`-radius elevated search input (`var(--surface-input)` with focus accent ring), and category filter capsules (`全部`, `歌曲`, `专辑`, `艺人` with counts).
 - Unified results view displaying interactive Track cards, Album grid cards (`148px` cover + `10px` card frame), and Artist horizontal cards (`48×48` circular avatar + album/track counts + chevron).
 
 ### 6.5 AI Music Assistant (`音乐助手`)
@@ -343,40 +272,22 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - **Follow recovery is shared across pointer types**: 2 s after manual browsing stops while playing; paused playback suspends the timer. Pointer-specific behavior is limited to line taps and seek confirmation.
 - Cross-platform rules and per-platform implementation status: [`contracts/lyric-view.md`](contracts/lyric-view.md).
 
-### 6.7 Music Vinyl Player
+### 6.7 封面播放器与输入
 
-- With no valid saved music player style, default to Vinyl. Preserve an existing explicit Cover, Vinyl, or Cassette choice; changing this default must not overwrite it. Podcast playback keeps its own presentation.
-- Vinyl sits on the theme canvas from §3, with restrained dark olive grooves and a slender tonearm. The disc uses `#2E2A25`, `#0F0D0B`, and `#221E1A` (warm black), with warm `#C8BFB2` hairline grooves whose opacity drifts between 3% and 8% so the disc reads as pressed rather than printed. There is no center dot or spindle: the circular artwork occupies 58% of the disc diameter on Android and approximately 44% on Web. Keep the grooves, sheen and stylus outside the artwork. Use the display face for the track title, tabular figures for time and audio quality, and the theme accent for the primary play control.
-- On a wide Android player, let the visual and controls use available space up to 480dp, with lyrics alongside and the queue presented as in §5.3; preserve the safe area and adapt to shorter windows without fixed-height filler.
-- The disc and arm reflect actual playback, including buffering and failure; stop decorative motion while inactive or when reduced motion is requested. Keep cover preview, lyrics, queue, transport and existing style choices accessible in the native layout.
-- Keep Vinyl on the theme canvas without a full-screen blurred artwork layer. Anchor the disc shadow below the rotating layer with the same upper-left light as the arm. For Cover and Cassette, reuse static artwork effects until the artwork or theme changes.
-- A fixed room-light sheen rests on the disc while the grooves rotate beneath it, as two point-symmetric soft wedges, each about 30° wide with a smooth rise and fall (0% at the edges, at most 12% warm white on the centre line, no hard edges or hairlines). Radially they fade out near the label and at the rim, peaking between 55% and 85% of the disc radius; the disc fill carries no second static highlight, so the wedges are the only light source. The wedges never rotate with the platter. Three irregular smooth dark track-separation rings interrupt the grooves, each spanning approximately 4% of the disc radius. A 2px dark pressed rim and 1px faint bright edge seat the centre artwork into the label area; the disc edge stays subdued instead of looking moulded. Light falls from the upper left, with the arm and pivot casting restrained shadows 3px toward the lower right. The arm is a slim matte warm-metal bar (`#4A443D` → `#B4AA9C` → `#5A534A`, soft centre highlight, never chrome or green) or capsule on a warm-black pivot (`#26221F`) with a warm-black headshell (`#2B2723` → `#5A524A`) carrying a theme-accent stylus tip, pivoting between rest and engaged over the outer grooves. A soft contact shadow sits under the disc and does not rotate; the disc rim is a dark pressed edge with at most a 10% hairline highlight, never a bright ring.
-
-### 6.9 Android Cassette Player
-
-- Cassette is one of the music player styles alongside Cover and Vinyl; Vinyl stays the default, and an explicit style choice is preserved. The switch lives in the player `⋯` menu and the appearance settings.
-- The body is drawn at a `1 : 0.62` width-to-height ratio with corner radii of `6%` width and `10%` height. The shell runs `#6F7860` → `#39422E` → `#192015`, carries at most `12%` warm-white sheen from the upper left, a `1.2dp` bevel (lit top-left, dark bottom-right) and a contact shadow to the lower right, matching the vinyl light direction.
-- The window sits at `14.2%` of the width and `46.5%` of the height, spans `71.6%` × `34.5%`, and is seated in a `16dp` rounded well. Four screws at `1.7%` of the width radius sit in the corners; a trapezoid head plate spans `28%–72%` of the width at `83%` of the height with one slim head opening and two alignment holes.
-- The label paper runs `#ECE2CB` → `#E6D9BE` under a `1.2%`-of-width accent rule. At `≥180dp` show the brand line `撒野 / WILDSTRING`; the title always shows. The second line puts `DISC n · TRACK nn` in Caveat handwriting on the left and the artist, right-aligned, on the right; a missing artist stays blank rather than reading "unknown". Two `1dp` rules at `22%` ink separate the lines. Type scales with the cassette width and clamps: brand `6–9sp`, title `9–17sp`, note `9–15sp`.
-- Tape packs use radii of `0.30–0.46` of the window height and conserve tape area (square interpolation between the two radii), so the supply pack shrinks as the take-up pack grows. Tape speed is constant, so angular speed is inversely proportional to the radius (reference `0.388` of the window height); angles accumulate instead of sharing one phase, so a changing radius never jumps. The two strands are outer tangents of the packs, offset by half the tape width and joined by a short fading arc where the outer layer peels off.
-- Seeking winds both packs in the seek direction: a `0.9s` extra spin that eases out (at most `1.1×`). Pause and reduced motion stop it.
-- Portrait pins the cassette to the top and crops the square canvas to the `1 : 0.62` body. Below it sits a fixed-height lyric frame; the loading skeleton, synced lyrics and the empty state share that frame so the cassette, title and controls never move when lyrics arrive or a track changes.
-- With no lyrics, show one short public-domain verse about freedom plus its attribution. Chinese and English decks hold 47 and 39 verses; a shuffled deck shows every verse once before repeating, one verse per track, with a `400ms` crossfade (instant under reduced motion).
-- Landscape deck (cassette style only): shown in a landscape window, including naturally rotated tablets. On phones it can also be entered from the menu `横屏` item, or by the prompt after the phone has been held sideways on a stand for `4s` even with auto-rotate off. It is a full-bleed gradient surface (`#2B2822` → `#211F1A` dark, `#E9E6DA` → `#DAD6C7` light) with `18dp` padding. The left column holds the cassette (body `1 : 0.62`, up to `58%` of the width and `480dp`), a `4dp` gap, the inline one-line progress and a `6dp` gap above six `54dp` keys at `9dp` radius (previous, play/pause, next, queue, favorite, sleep); the keys wrap into two rows when needed. The right column holds the compact title and lyrics, with playback mode, more actions and collapse controls at the top. The queue follows §5.3 without replacing the lyrics. Keys travel `3dp` in `90ms` while pressed and spring back; state shows in the icon colour, not a latch. A manually entered landscape session hides system bars with swipe-to-reveal; natural tablet rotation retains them and respects the safe area. Back closes the queue first, then leaves manually entered landscape or collapses the player.
-- Lying flat or shaking the phone never triggers the landscape prompt. The prompt hides after `10s`, and the phone must be put upright again before it can appear once more.
-
----
+- 音乐显示静态方形封面、标题、艺人、进度和播放控件。播客和有声书根据内容换用节目说明、逐字稿或章节。图片损坏时保留相同的几何尺寸和可识别的缺省图标。
+- 窄窗口优先展示当前内容，展开队列或正文后仍能直接暂停。大窗口采用[主内容与辅助窗格](https://developer.android.com/develop/adaptive-apps/guides/canonical-layouts)并排布局，播放器与歌词、章节、队列各自可操作。通知和简单表单使用限宽浮层。
+- 外接键盘可用 Tab 和 Shift+Tab 顺序移动焦点，用方向键在相关控件内导航。Enter 激活，Esc 逐层关闭并归还焦点。Android 的 Ctrl+F 进入搜索，Ctrl+P 控制播放。无控件消费空格时允许暂停或继续。翻页键只作用于阅读内容。输入、选区编辑、对话框优先消费自己的按键。参考 [Compose 焦点顺序](https://developer.android.com/develop/ui/compose/touch-input/focus/focus-traversal)。
+- 进度条支持拖动、取消与方向键调整，预览时间与实际播放时钟分开。读屏报告可读的时长，拖动结束只提交一次。交互参考 [React Aria Slider](https://react-aria.adobe.com/Slider) 和 [Vidstack Time Slider](https://vidstack.io/docs/player/components/sliders/time-slider/)。
+- PWA 独立窗口保留系统安全区、返回和离线入口。应用壳只缓存静态文件。下载的媒体按账号隔离。更新通过用户主动操作应用，播放中禁止自动刷新。参考 [web.dev 的更新指南](https://web.dev/learn/pwa/update)。
 
 ## 7. Guardrails for UI Generation (Do's & Don'ts)
 
-- **DO** use the exact warm paper (`#F6F3ED`) / olive stone (`#EEEEE5`) / warm carbon (`#181614`) / terracotta (`#BC5438` & `#E98A6D`) palette across all screens.
 - **DO** keep border radii consistent: `16px` for hero panels and Web dialogs (`var(--surface)` body, `var(--modal-backdrop)` + `blur(4px)`, `var(--modal-shadow)`, circular close button, and `--surface-subtle` `12px`-radius grouping sub-cards for multi-section setting/tool dialogs with clear primary / secondary / danger hierarchy), `14px` for cards, `10px–12px` for track/episode rows, `999px` (capsule) for filter chips and primary pill CTAs. When nesting rounded shapes with `gap < 32px`, follow `inner radius = outer radius - gap` (for values `> 2px`) so concentric corners align cleanly.
 - **DO** style native Web form controls consistently: native checkboxes and radios use `accent-color: var(--accent)`; native `<select>` controls use `appearance: none` with `var(--select-chevron)` at `right 12px center` and `padding-right: 36px` (local rules use `background-color` and preserve trailing padding, never clobbering the chevron with `background:` / `padding:` shorthands or `appearance: auto`).
 - **DO** maintain strict visual and baseline alignment across side-by-side cards, table columns, and action bars; apply `1px–2px` optical centering adjustments for play triangles inside circles and icons beside text.
-- **DO** ship every interactive surface with complete states (`Hover` and visible keyboard `Focus` on Web only, `Active`, layout-matched `Loading`, actionable `Empty`, and inline `Error` / permission feedback). System and error messages must stay calm and specific ("what failed + what to do next"), without exclamation marks or filler copy.
+- **DO** ship every interactive surface with complete states (`Hover` on pointer devices and visible keyboard `Focus` on both platforms, `Active`, layout-matched `Loading`, actionable `Empty`, and inline `Error` / permission feedback). System and error messages must stay calm and specific ("what failed + what to do next"), without exclamation marks or filler copy.
 - **DO** grey out completed podcast episodes and hide their progress bars so only partially played episodes show progress bars.
 - **DON'T** clutter high-frequency listening views with marketing slogans, redundant helper paragraphs, or decorative secondary badges—if a screen needs explanatory text to be understood, fix the layout hierarchy instead.
 - **DON'T** introduce cold blue, neon purple, or pure black (`#000000`) backgrounds, or stack heavy drop shadows on bordered cards; rely on spacing, `1px solid var(--border)` strokes, and subtle surface tonal shifts for depth.
-- **DON'T** use olive or sage as a surface, chip or button fill in the dark theme; use `--nav-active`, `--accent-container` or `--accent-tint`. Olive remains a text colour.
 - **DON'T** animate layout properties (`top`, `left`, `width`, `height`) on Web or attach unthrottled scroll listeners; animate only `transform` and `opacity` and always respect `prefers-reduced-motion`. Native clients may animate size where §5.3 asks for it, under the continuity rules in §5.5.
 - **DON'T** place destructive buttons (`取消订阅`, `删除`) next to primary `播放` / `继续收听` buttons; always place them inside the `⋯` menu.
