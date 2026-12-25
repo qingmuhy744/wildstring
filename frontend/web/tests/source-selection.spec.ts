@@ -43,20 +43,20 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
     await route.fulfill({
       json: {
         available_sources: [
-          { id: 'qqmusic', name: 'QQ 音乐', kind: 'plugin' },
-          { id: 'netease', name: '网易云音乐', kind: 'plugin' },
+          { id: 'fixture_a', name: '合成来源甲', kind: 'plugin' },
+          { id: 'fixture_b', name: '合成来源乙', kind: 'plugin' },
           { id: 'musicbrainz', name: 'MusicBrainz', kind: 'builtin' },
         ],
         provider_names: {
-          qqmusic: 'QQ 音乐',
-          netease: '网易云音乐',
+          fixture_a: '合成来源甲',
+          fixture_b: '合成来源乙',
           musicbrainz: 'MusicBrainz',
         },
         jobs: matcherSearchCount > 0 ? [{ id: 'matcher-job-1', status }] : [],
         suggestions: [
           {
             id: 's-1',
-            provider: 'qqmusic',
+            provider: 'fixture_a',
             status: 'pending',
             match: { score: 0.98 },
             fields: {
@@ -91,10 +91,10 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
     const sources =
       lyricSourceSet === 'two'
         ? [
-            { id: 'qqmusic', name: 'QQ 音乐' },
-            { id: 'netease', name: '网易云音乐' },
+            { id: 'fixture_a', name: '合成来源甲' },
+            { id: 'fixture_b', name: '合成来源乙' },
           ]
-        : [{ id: 'qqmusic', name: 'QQ 音乐' }];
+        : [{ id: 'fixture_a', name: '合成来源甲' }];
     await route.fulfill({
       json: {
         sources,
@@ -102,7 +102,7 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
         items: [
           {
             id: 'cand-1',
-            plugin_id: 'qqmusic',
+            plugin_id: 'fixture_a',
             source_url: 'https://example.com/song',
             lyrics_version: 1,
             file_version: '0'.repeat(64),
@@ -139,9 +139,9 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
     'aria-pressed',
     'true',
   );
-  await matcherSources.getByRole('button', { name: 'QQ 音乐', exact: true }).click();
+  await matcherSources.getByRole('button', { name: '合成来源甲', exact: true }).click();
   await expect(
-    matcherSources.getByRole('button', { name: 'QQ 音乐', exact: true }),
+    matcherSources.getByRole('button', { name: '合成来源甲', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await matcher.getByLabel('歌名', { exact: true }).fill('晴天 自定义');
   await matcher.getByLabel('艺人', { exact: true }).fill('周杰伦');
@@ -155,7 +155,7 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
     track_ids: [track.id],
     interactive: true,
     force: true,
-    sources: ['qqmusic'],
+    sources: ['fixture_a'],
     query_title: '晴天 自定义',
     query_artist: '周杰伦',
   });
@@ -175,14 +175,14 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
   await expect.poll(() => lyricPayloads.length).toBe(1);
   expect(lyricPayloads[0]).toBeNull();
 
-  // Select single source NetEase -> sends { plugin_ids: ['netease'] }
-  await lyricSources.getByRole('button', { name: '网易云音乐', exact: true }).click();
+  // Select only the second source -> sends { plugin_ids: ['fixture_b'] }
+  await lyricSources.getByRole('button', { name: '合成来源乙', exact: true }).click();
   await expect(
-    lyricSources.getByRole('button', { name: '网易云音乐', exact: true }),
+    lyricSources.getByRole('button', { name: '合成来源乙', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await lyricsSection.getByRole('button', { name: '查找联网歌词', exact: true }).click();
   await expect.poll(() => lyricPayloads.length).toBe(2);
-  expect(lyricPayloads[1]).toEqual({ plugin_ids: ['netease'] });
+  expect(lyricPayloads[1]).toEqual({ plugin_ids: ['fixture_b'] });
 
   // Collapse source bar when fewer than 2 sources exist
   lyricSourceSet = 'one';
@@ -204,7 +204,7 @@ test('批量元数据刷新与歌词批扫来源筛选提交与显隐契约', as
     route.fulfill({
       json: {
         items: [
-          { id: 'qqmusic', name: 'QQ 音乐', kind: 'plugin' },
+          { id: 'fixture_a', name: '合成来源甲', kind: 'plugin' },
           { id: 'musicbrainz', name: 'MusicBrainz', kind: 'builtin' },
         ],
       },
@@ -219,7 +219,7 @@ test('批量元数据刷新与歌词批扫来源筛选提交与显隐契约', as
   await page.getByRole('button', { name: '更新元数据', exact: true }).click();
   const refreshDialog = page.getByRole('dialog', { name: '更新元数据', exact: true });
   const refreshGroup = refreshDialog.getByRole('group', { name: '查询来源', exact: true });
-  await expect(refreshGroup.getByLabel('QQ 音乐', { exact: true })).toBeChecked();
+  await expect(refreshGroup.getByLabel('合成来源甲', { exact: true })).toBeChecked();
   await expect(refreshGroup.getByLabel('MusicBrainz', { exact: true })).toBeChecked();
 
   // Default all checked omits `sources`
@@ -228,18 +228,18 @@ test('批量元数据刷新与歌词批扫来源筛选提交与显隐契约', as
   expect(refreshPayloads[0]).not.toHaveProperty('sources');
   await refreshDialog.getByRole('button', { name: '完成', exact: true }).click();
 
-  // Reopen and uncheck MusicBrainz -> sends `sources: ['qqmusic']`; unchecking all disables Start
+  // Reopen and uncheck MusicBrainz -> sends `sources: ['fixture_a']`; unchecking all disables Start
   await page.getByRole('button', { name: `歌曲操作 ${track.title}`, exact: true }).click();
   await page.getByRole('button', { name: '更新元数据', exact: true }).click();
   await refreshGroup.getByLabel('MusicBrainz', { exact: true }).uncheck();
   await captureThemes(page, refreshDialog, 'metadata-refresh-sources', info.project.name);
 
-  await refreshGroup.getByLabel('QQ 音乐', { exact: true }).uncheck();
+  await refreshGroup.getByLabel('合成来源甲', { exact: true }).uncheck();
   await expect(refreshDialog.getByRole('button', { name: '开始更新', exact: true })).toBeDisabled();
-  await refreshGroup.getByLabel('QQ 音乐', { exact: true }).check();
+  await refreshGroup.getByLabel('合成来源甲', { exact: true }).check();
   await refreshDialog.getByRole('button', { name: '开始更新', exact: true }).click();
   await expect.poll(() => refreshPayloads.length).toBe(2);
-  expect(refreshPayloads[1].sources).toEqual(['qqmusic']);
+  expect(refreshPayloads[1].sources).toEqual(['fixture_a']);
   await refreshDialog.getByRole('button', { name: '完成', exact: true }).click();
 
   // Lyric scans source selection
@@ -248,8 +248,8 @@ test('批量元数据刷新与歌词批扫来源筛选提交与显隐契约', as
     route.fulfill({
       json: {
         items: [
-          { id: 'qqmusic', name: 'QQ 音乐' },
-          { id: 'kugou', name: '酷狗音乐' },
+          { id: 'fixture_a', name: '合成来源甲' },
+          { id: 'fixture_c', name: '合成来源丙' },
         ],
       },
     }),
@@ -268,17 +268,17 @@ test('批量元数据刷新与歌词批扫来源筛选提交与显隐契约', as
   await page.getByRole('button', { name: '打开歌词补全与洗版', exact: true }).click();
   const scanPanel = page.getByRole('region', { name: '歌词补全与洗版', exact: true });
   const scanGroup = scanPanel.getByRole('group', { name: '查询来源', exact: true });
-  await expect(scanGroup.getByLabel('QQ 音乐', { exact: true })).toBeChecked();
-  await expect(scanGroup.getByLabel('酷狗音乐', { exact: true })).toBeChecked();
+  await expect(scanGroup.getByLabel('合成来源甲', { exact: true })).toBeChecked();
+  await expect(scanGroup.getByLabel('合成来源丙', { exact: true })).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   await captureThemes(page, scanPanel, 'lyric-scans-sources', info.project.name);
 
-  await scanGroup.getByLabel('酷狗音乐', { exact: true }).uncheck();
+  await scanGroup.getByLabel('合成来源丙', { exact: true }).uncheck();
   await scanPanel.getByRole('button', { name: '检查扫描范围', exact: true }).click();
   await expect.poll(() => scanPreviewPayloads.length).toBe(1);
-  expect(scanPreviewPayloads[0].plugin_ids).toEqual(['qqmusic']);
+  expect(scanPreviewPayloads[0].plugin_ids).toEqual(['fixture_a']);
 
-  await scanGroup.getByLabel('QQ 音乐', { exact: true }).uncheck();
+  await scanGroup.getByLabel('合成来源甲', { exact: true }).uncheck();
   await expect(scanPanel.getByRole('button', { name: '检查扫描范围', exact: true })).toBeDisabled();
 });

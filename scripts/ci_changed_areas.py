@@ -33,11 +33,10 @@ INERT = (
     "LICENSE",
 )
 
-# `scripts/` and `plugins/` feed backend tests, including the containerized backend suite.
+# Backend tests, including the containerized suite, use the shared scripts.
 BACKEND = (
     "backend/",
     "scripts/",
-    "plugins/",
     "tests/",
     "deploy/",
     "Makefile",
@@ -51,7 +50,6 @@ WEB = (
     "frontend/web/",
     "backend/",
     "scripts/",
-    "plugins/",
     "tests/",
     "Makefile",
     ".nvmrc",

@@ -155,6 +155,19 @@ def test_worker_persists_upstream_cooldown_once(tmp_path):
     assert first["retry_after"] == 120
     assert second["upstream_429"] is False
     assert second["cooldown_until"] == first["cooldown_until"]
+    # External runtimes use the same gate through the host's JSON command.
+    gate = subprocess.run(
+        [sys.executable, "-I", "-m", "wildstring.plugin_rate"],
+        input=json.dumps(data["rate"]),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    assert json.loads(gate.stdout) == {
+        "error": "source_plugin_rate_limited",
+        "cooldown_until": first["cooldown_until"],
+    }
     with database.connect() as db:
         assert (
             db.execute("SELECT cooldown_until FROM plugin_request_gates").fetchone()[0]
@@ -174,30 +187,6 @@ def test_http_business_rate_code_preserves_retry_after(tmp_path, monkeypatch):
         context.http("https://example.com/")
     assert failure.value.upstream_429 is True
     assert failure.value.retry_after == 120
-
-
-def test_qq_cgi_partial_rate_limit_does_not_return_partial_success(tmp_path):
-    import importlib.util
-    from pathlib import Path
-
-    spec = importlib.util.spec_from_file_location(
-        "community_adapters_test",
-        Path(__file__).resolve().parents[2] / "plugins/community_adapters.py",
-    )
-    adapters = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(adapters)
-
-    class Context:
-        directory = tmp_path
-
-        def http(self, url, **kwargs):
-            assert kwargs["rate_codes"] == (429, 2001)
-            return {"code": 0, "req_0": {"code": 2001}, "req_1": {"code": 0}}
-
-    with pytest.raises(PluginError) as failure:
-        adapters.QQPlugin().call(Context(), "song", ["a", "b"])
-    assert failure.value.upstream_429 is True
-    assert failure.value.retry_after == 900
 
 
 def test_interactive_request_waits_for_active_source_and_precedes_background(tmp_path, monkeypatch):
@@ -265,24 +254,3 @@ def test_installed_v1_package_reports_unavailable(tmp_path):
         "digest",
     )
     assert not plugin.available()
-
-
-def test_node_gate_runs_without_axios_dependency(tmp_path):
-    import shutil
-    import subprocess
-    from pathlib import Path
-
-    source = Path(__file__).resolve().parents[2] / "plugins/node-runtime/rate.cjs"
-    shutil.copy(source, tmp_path / "rate.cjs")
-    script = """
-require('./rate.cjs').paced({}, async () => ({status: 200}))().then(result => {
-  if (result.status !== 200) process.exit(1);
-});
-"""
-    subprocess.run(
-        ["node", "-e", script],
-        cwd=tmp_path,
-        capture_output=True,
-        check=True,
-        timeout=10,
-    )

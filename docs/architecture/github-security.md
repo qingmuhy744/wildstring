@@ -16,9 +16,7 @@
 
 CodeQL 在主分支推送、PR、每周和手动触发时运行。工作流使用固定提交的官方 Action，最小化权限，不使用 `pull_request_target` 执行 PR 代码，不读取签名或生产凭据。依赖更新仍需通过普通审查和检查；Android 锁文件与校验元数据需要同步维护，必要时运行 `make android-locks`。
 
-社区插件上游使用固定提交的源码归档；GitHub 对这些归档的版本更新支持取决于包管理器，不能把 Dependabot 已启用等同于会自动跟踪上游最新提交。插件维护者继续负责更新提交、锁文件、格式适配和随包许可证。
-
-0.5.4 将酷狗／网易云需要的模块以可核验工作区维护，具体来源、归档和文件校验见各包`UPSTREAM.json`。依赖图记录实际使用的包名，Forge、PAC／FTP从安装图移除；`make ci`同时审计完整Web与插件npm锁文件。升级上游时运行`make source-providers-check`，核对生成器、兼容测试与许可证。
+数据源插件的依赖、许可声明和上游归档校验由 [独立插件仓库](https://github.com/qingmuhy744/wildstring-plugin) 维护。
 
 Android工具链和内部测试平台的安全版本在`frontend/android/gradle/security-versions.properties`维护，应用至构建类路径与各工程配置；`make android-locks`分开解析调试与发布变体，避免新版Lint与Hilt生成文件并发冲突。固定版本仍需随上游及新公告复核，不等同于永久安全。
 
@@ -28,7 +26,7 @@ Android工具链和内部测试平台的安全版本在`frontend/android/gradle/
 
 按运行环境和实际回归决定是否升级。Node 固定为 `.nvmrc` 中的 22，`@types/node` 继续接收 22 系列更新，暂不自动提议跨主版本升级；升级 Node 运行时后再移除这一限定。其他依赖的大版本仍正常提议，安全扫描与依赖审查保持启用。
 
-Android 更新需同步 Gradle 锁文件与 SHA-256 校验元数据，并在严格校验模式下验证构建、Lint、JVM 和模拟器测试。社区插件更新还需维护生成器和 `UPSTREAM.json`：酷狗的 Pako 3 覆盖版本记录在生成器中，通过独立 zlib 生成的中英文 KRC 验证解码兼容性，不能只修改生成后的 `package.json`。
+Android 更新需同步 Gradle 锁文件与 SHA-256 校验元数据，并在严格校验模式下验证构建、Lint、JVM 和模拟器测试。
 
 兼容更新可合并为一次维护 PR；原机器人 PR 在变更合入后标记为已被替代。暂不采用的提案应说明具体兼容原因。合入依赖更新不自动修改已发布的 tag、安装包或家庭服务器部署。
 

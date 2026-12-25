@@ -45,9 +45,9 @@ def test_release_lock_round_trip_and_split_warning(settings, authenticated_clien
             f"/api/v1/manage/albums/{albums[0]['id']}/release-lock",
             headers=HEADERS,
             json={
-                "provider": "qqmusic",
-                "release_id": "002InDza0VPJEH",
-                "source_url": "https://y.qq.com/n/ryqq/songDetail/example",
+                "provider": "fixture-source",
+                "release_id": "fixture-release",
+                "source_url": "https://example.com/release/fixture-release",
                 "snapshot": {"title": albums[0]["title"], "track_count": 1},
             },
         )
@@ -56,7 +56,7 @@ def test_release_lock_round_trip_and_split_warning(settings, authenticated_clien
         assert saved.json()["version"] == 1
         assert (
             client.get(f"/api/v1/manage/albums/{albums[0]['id']}/release-lock").json()["release_id"]
-            == "002InDza0VPJEH"
+            == "fixture-release"
         )
 
     index = InspectionIndex(repository)

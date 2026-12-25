@@ -99,7 +99,7 @@ make local-env-reset YES=1         # 仅清空隔离实例的 data_dir 并按配
 - **多套配置与指定目标**：支持传入 `CONFIG=path/to/profile.toml` 切换配置。`apply` / `verify` 默认允许本机回环、RFC1918 私网、Tailscale 网段（`100.64.0.0/10` / `fd7a:115c:a1e0::/48`）及可解析为上述内网地址的主机（如 `*.ts.net`）；如确需注入公网地址，需显式附加 `ALLOW_REMOTE=1`（或 `[target].allow_remote = true`）。
 - **独立实例与前端联调**：`local-env-up` 支持设置 `HOST=0.0.0.0` 或 Tailscale IP（亦可在 `[instance].host` 配置）供局域网／真机访问；若需 Vite 前端热更新，可另开终端运行 `WILDSTRING_PORT=18785 make dev-web`。支持 `ONCE=1`（同步完成后即退出）与 `VERIFY=1` 串联为真实数据本地冒烟测试。
 - **默认不消耗外部 API 额度**：`apply`、`up` 与默认 `verify` 只写入配置并完成本地音乐／书库导入扫描；仅当显式传入 `LIVE=1` 时才会向配置的 AI、搜索或插件发起外网探活请求。
-- **社区数据源插件前提**：如配置了 `[source_plugins]`（例如 `["netease", "qqmusic", "kugou"]`）而 `artifacts/source-plugins/` 尚无对应 ZIP，流程会直接报错退出并提示先手动执行 `make source-plugins`。
+- 如果本地配置了 `[source_plugins]`，请从 [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin) 获取与服务端匹配的 ZIP，放入 `plugins_dir` 或指定单独的包路径。应用仓库不再构建插件。
 
 ## Android 本地与远程设备调试
 

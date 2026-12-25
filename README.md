@@ -42,6 +42,10 @@ make docker-import
 
 > 原生 macOS 与 iOS 客户端目前已暂时归档，优先集中精力做好 Web 与 Android 体验：一方面个人维护精力有限，另一方面 Apple Developer Program（ADP）一直未能成功注册，缺少签名、公证与 TestFlight 分发条件。完整历史代码快照保留在 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) 标签，早期构建过的 macOS DMG 仍可在历史 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 中找到。
 
+## 数据源插件
+
+[独立插件仓库](https://github.com/qingmuhy744/wildstring-plugin) 提供可选的数据源 ZIP、兼容版本和构建说明。下载与服务端匹配的包后，由所有者在 Web 管理中心的「服务设置 → 数据源插件」导入并启用。应用升级会保留已安装的插件。
+
 ## 界面预览
 
 **每日推荐**

@@ -216,9 +216,7 @@ jobs:
           npm --prefix frontend/web ci
           make build-web
           python3 scripts/package_release.py --tag "$RELEASE_TAG" --output-dir artifacts/web
-          npm --prefix plugins/node-runtime ci --ignore-scripts
-          node scripts/build_source_runtimes.mjs
-          python3 scripts/package_source_plugins.py --output-dir artifacts/release
+          mkdir -p artifacts/release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wildstring-android-release
