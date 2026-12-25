@@ -185,7 +185,7 @@
 
 - 先判断能否被手势打断。可打断用 spring，从当前速度和位置接续。其余入场与退场用 ease-out，退场比入场快约 20%，同屏位移用 ease-in-out。常规动效 150–250ms，以上沿为限。高频操作优先即时反馈，保留已有明确指定的播放器时序。
 - 按钮 `:active` 微按压，不移位或缩小命中区。浮层由触发点附近以 `scale(0.95–0.96)` 配合透明度展开。Web 遵守 §7，减少动态效果时直接到终态。React 进度条局部订阅，歌词仅更新高亮变化行，逐帧值不驱动页面或列表重渲染。
-- Android 启用 Material 3 `MotionScheme.expressive()`，Spatial 物理弹簧控制几何，Effects 控制透明度等有界属性。同组几何共用进度，弹簧收敛即静止。用 `SharedTransitionLayout` 在 MiniPlayer 与全屏播放器间连续展开封面与标题，保持 `WildStringApp` 的 `catalogContent` 组合槽固定，返回时保留列表位置。
+- Android 使用 Material 3 默认 `MotionScheme`，Spatial 物理弹簧控制几何，Effects 控制透明度等有界属性。同组几何共用进度，弹簧收敛即静止。用 `SharedTransitionLayout` 在 MiniPlayer 与全屏播放器间连续展开封面与标题，保持 `WildStringApp` 的 `catalogContent` 组合槽固定，返回时保留列表位置。
 
 
 A transition reads as one movement only if every element that takes part in it, and the layout around them, changes continuously from the first frame to the last. A screenshot or a before/after comparison cannot show a second jump, so this is verified frame by frame.
