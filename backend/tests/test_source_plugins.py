@@ -36,7 +36,7 @@ class Plugin:
     def metadata(self, context, request):
         return [{"id": candidate["id"], "release_id": "synthetic-release", "title": "摇滚", "artists": ["合成乐队"], "duration_ms": 12000, "fields": {"title": "摇滚", "artists": ["合成乐队"], "album": "录音室专辑"}, "source_url": "https://example.com/release?edition=studio"} for candidate in request["candidates"]]
     def lyrics(self, context, candidate):
-        return {"format": "qrc", "original": '<Lyric_1 LyricType="1" LyricContent="[1000,2000]摇(1000,500)滚(1500,1500)"/>', "normalized": {"format": "qrc", "kind": "synced", "layers": {"translation": [{"time_ms": 1000, "text": "Synthetic translation"}]}, "lines": [{"time_ms": 1000, "end_ms": 3000, "text": "摇滚", "words": [{"start_ms": 1000, "end_ms": 1500, "text": "摇"}, {"start_ms": 1500, "end_ms": 3000, "text": "滚"}]}]}}
+        return {"format": "fixture-words", "original": "opaque synthetic payload", "normalized": {"format": "fixture-words", "kind": "synced", "layers": {"translation": [{"time_ms": 1000, "text": "Synthetic translation"}]}, "lines": [{"time_ms": 1000, "end_ms": 3000, "text": "摇滚", "words": [{"start_ms": 1000, "end_ms": 1500, "text": "摇"}, {"start_ms": 1500, "end_ms": 3000, "text": "滚"}]}]}}
 """
 
 
@@ -232,7 +232,12 @@ def test_zip_lifecycle_worker_matching_and_lyrics(settings, authenticated_client
         result = client.get(endpoint).json()
         assert result["jobs"][0]["status"] == "completed", result
         candidate = result["items"][0]
-        assert candidate["normalized"]["lines"][0]["words"][1]["start_ms"] == 1500
+        assert candidate["normalized"]["format"] == "fixture-words"
+        assert candidate["normalized"]["lines"][0]["words"][1] == {
+            "start_ms": 1500,
+            "end_ms": 3000,
+            "text": "滚",
+        }
         assert candidate["normalized"]["lines"][0]["translation"] == "Synthetic translation"
         editor = client.get(f"/api/v1/manage/tracks/{track['id']}/lyrics").json()
         choice = {

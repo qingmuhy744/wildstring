@@ -258,16 +258,31 @@ def test_validate_reset_dir_protects_sources_and_repo_roots(tmp_path):
     )
 
 
-def test_missing_source_plugin_requires_manual_build(tmp_path):
-    cfg = {
-        "source_plugins": {
-            "plugins_dir": str(tmp_path / "empty-plugins"),
-            "items": ["netease"],
-        }
-    }
-    with pytest.raises(local_env.LocalEnvError, match="make source-plugins"):
-        local_env._locate_plugin_zip({"id": "netease"}, tmp_path / "empty-plugins", tmp_path)
-    assert cfg["source_plugins"]["items"] == ["netease"]
+@pytest.mark.parametrize(
+    ("entry", "missing"),
+    [
+        ({"id": "fixture-source"}, "wildstring-fixture-source-*.zip"),
+        ({"path": "imports/custom.zip"}, "custom.zip"),
+    ],
+)
+def test_missing_source_plugin_identifies_expected_zip(tmp_path, entry, missing):
+    with pytest.raises(local_env.LocalEnvError, match="API v2 ZIP") as failure:
+        local_env._locate_plugin_zip(entry, tmp_path / "empty-plugins", tmp_path, 2)
+    assert missing in str(failure.value)
+
+
+def test_source_plugin_selection_uses_host_api_not_filename_order(tmp_path):
+    v2 = _write_plugin_zip(tmp_path / "wildstring-fixture-source-1.0.0.zip")
+    v3 = tmp_path / "wildstring-fixture-source-3.0.0.zip"
+    with ZipFile(v3, "w") as archive:
+        archive.writestr(
+            "manifest.json", json.dumps(MANIFEST | {"api_version": 3, "version": "3.0.0"})
+        )
+    for api, expected in [(2, v2), (3, v3)]:
+        path, _, _ = local_env._locate_plugin_zip({"id": "fixture-source"}, tmp_path, tmp_path, api)
+        assert path == expected
+    with pytest.raises(local_env.LocalEnvError, match="API v2 ZIP"):
+        local_env._locate_plugin_zip({"path": v3.name}, tmp_path, tmp_path, 2)
 
 
 def test_extract_detail_handles_json_and_plain_text():

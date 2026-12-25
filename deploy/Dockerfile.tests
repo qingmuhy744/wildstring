@@ -12,9 +12,7 @@ COPY backend/src/ ./src/
 RUN uv sync --locked
 COPY backend/tests/ ./tests/
 COPY .env.test.example.toml /workspace/.env.test.example.toml
-COPY LICENSE /workspace/LICENSE
 COPY scripts/*.py /workspace/scripts/
-COPY plugins/ /workspace/plugins/
 COPY tests/fixtures/audio/ /workspace/tests/fixtures/audio/
 USER 10001:10001
 CMD ["/workspace/backend/.venv/bin/python", "-m", "pytest", "-p", "no:cacheprovider", "-n", "auto", "-c", "pyproject.toml", "tests"]

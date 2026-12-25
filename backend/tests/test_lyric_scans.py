@@ -2,8 +2,6 @@
 
 import io
 import json
-import shutil
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -390,48 +388,6 @@ def test_paused_work_survives_manager_recreation(settings, authenticated_client,
         assert replacement.step() is False
         replacement.control(batch["id"], "resume")
         assert finish(client, replacement, batch["id"])["counts"] == {"ready": 1}
-
-
-def test_node_physical_requests_share_gate_and_are_serial(
-    settings, authenticated_client, monkeypatch
-):
-    import sys
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Node runtime required for bundled community adapters")
-    prepare(settings, monkeypatch)
-    with authenticated_client(settings) as client:
-        _, scans = setup(settings, client)
-        script = """
-const {paced}=require(process.argv[1]);const data=JSON.parse(process.argv[2]);
-let active=0,max=0;const starts=[];
-const send=paced(data,async()=>{active++;max=Math.max(max,active);starts.push(Date.now());await new Promise(r=>setTimeout(r,50));active--;});
-Promise.all([send(),send()]).then(()=>console.log(JSON.stringify({max,starts})));
-"""
-        value = {
-            "rate": {
-                "database": str(scans.database.path),
-                "plugin_id": "fixture-source",
-                "interval_seconds": 1,
-            },
-            "rate_command": [sys.executable, "-I", "-m", "wildstring.plugin_rate"],
-        }
-        result = subprocess.run(
-            [
-                node,
-                "-e",
-                script,
-                str(Path(__file__).resolve().parents[2] / "plugins/node-runtime/rate.cjs"),
-                json.dumps(value),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        proof = json.loads(result.stdout)
-        assert proof["max"] == 1 and proof["starts"][1] - proof["starts"][0] >= 990
 
 
 def test_metadata_change_after_scan_cannot_apply_old_candidate(

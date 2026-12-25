@@ -72,16 +72,7 @@ sync: ## Install locked Python and Web dependencies
 	$(UV) sync --locked --project backend
 	npm --prefix frontend/web ci
 
-.PHONY: source-plugins source-providers-check test-native-plugin
-source-providers-check: ## Verify provider subsets against integrity-pinned upstream archives
-	$(RUN) python scripts/vendor_source_providers.py --check
-
-source-plugins: ## Package independently importable community source ZIPs
-	npm --prefix plugins/node-runtime ci --ignore-scripts
-	npm --prefix plugins/node-runtime test
-	node scripts/build_source_runtimes.mjs
-	$(RUN) python scripts/package_source_plugins.py
-
+.PHONY: test-native-plugin
 test-native-plugin: ## Compile a synthetic Nuitka module and test ZIP installation, invocation and upgrade
 	$(UV) run --no-project --python 3.12 --with Nuitka==2.8.10 python -m nuitka --module --output-dir=.cache/plugin-native --remove-output --no-pyi-file tests/fixtures/plugins/native_core.py
 	WILDSTRING_NATIVE_PLUGIN_DIR="$(CURDIR)/.cache/plugin-native" $(RUN) pytest -c backend/pyproject.toml backend/tests/test_source_plugins.py -k native_module -q
@@ -375,9 +366,8 @@ shots: ## Capture screenshots through scripts/agent_shot.sh
 .PHONY: dependency-audit
 dependency-audit: ## Audit complete Web and provider npm lockfiles, including build dependencies
 	$(PYTHON) scripts/audit_web_dependencies.py
-	npm --prefix plugins/node-runtime audit --audit-level=low
 
-ci: check source-plugins dependency-audit test test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
+ci: check dependency-audit test test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
 	$(UV) lock --check --project backend
 
 health: ## Check the locally configured API readiness

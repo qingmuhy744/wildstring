@@ -42,6 +42,10 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 
 > The native macOS and iOS clients are temporarily archived while development focuses on Web and Android—both due to limited maintenance bandwidth and because Apple Developer Program (ADP) registration remains blocked, preventing code signing, notarization, and TestFlight distribution. The last complete Apple snapshot is preserved at the [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) tag, and earlier macOS DMG builds remain available in historical [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
+## Source plugins
+
+The [separate plugin repository](https://github.com/qingmuhy744/wildstring-plugin) provides optional source ZIPs, compatibility notes and build instructions. Owners can import a compatible ZIP and enable it in the Web admin center under Server settings → Source plugins. Application upgrades preserve installed packages.
+
 ## Screenshots
 
 **Music recommendations**

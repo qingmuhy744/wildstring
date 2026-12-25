@@ -1,6 +1,6 @@
 # 数据源 ZIP 插件（API v2）
 
-所有者在 Web「管理中心 → 服务设置 → 数据源插件」手动导入 ZIP，配置后启用。新安装默认没有数据源插件，启动或服务升级不会自动导入或启用插件。兼容升级保留已安装的包、启用状态、配置与密钥。首次升级至 API v2 时清理旧插件及其专用配置和凭据，管理员重新导入 v2 ZIP、配置并启用。已应用歌词继续可用。Release 分别提供 QQ、酷狗、网易云三个可选包，源码暂留本仓库。导出得到原始 ZIP，配置、Cookie、查询历史不在导出包内。没有插件时基本播放、MusicBrainz 和 Last.fm 保持可用。插件 ZIP 管理、歌词批扫管理和元数据候选审阅在 Web 提供。Android 保留单曲在线歌词查询、预览和应用。
+所有者在 Web「管理中心 → 服务设置 → 数据源插件」手动导入 ZIP，配置后启用。新安装默认没有数据源插件，启动或服务升级不会自动导入或启用插件。兼容升级保留已安装的包、启用状态、配置与密钥。首次升级至 API v2 时清理旧插件及其专用配置和凭据，管理员重新导入 v2 ZIP、配置并启用。已应用歌词继续可用。参考实现、独立构建和发布见 [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin)。导出得到原始 ZIP，配置、Cookie、查询历史不在导出包内。没有插件时基本播放、MusicBrainz 和 Last.fm 保持可用。插件 ZIP 管理、歌词批扫管理和元数据候选审阅在 Web 提供。Android 保留单曲在线歌词查询、预览和应用。
 
 平台请求、认证差异、字段映射、专辑版本选择及 QRC／KRC／YRC 解码与格式处理位于插件内，由插件维护者更新。核心不识别这些平台的响应字段。核心负责权限、统一结构校验、候选排序、确认应用、数据库和客户端播放格式。元数据与歌词可以选择不同来源，所有候选都需要核对版本、艺人和时长。
 
@@ -111,9 +111,7 @@ class Plugin:
 
 播放和候选预览接口的每个原文行附带可选 `translation`、`romanization` 文本字段，供两端一致显示。语言层仍保留原有结构；服务端按时间配对，容忍最多250毫秒差异，不按数组下标硬拼。修复内容、验证与未实现边界见[歌词视图契约](../../contracts/lyric-view.md)。
 
-0.5.3参考插件版本为1.1.0，当时 QQ SDK 锁定为 0.8.2。可选manifest字段 `request_pacing: true` 声明所有物理请求使用运行时门控；未声明时宿主仅控制调用间隔。后台扫描、设置及兼容边界见[歌词补全与洗版](../product/lyric-scans.md)。
-
-0.5.4参考ZIP为1.1.1。酷狗／网易云使用各自的最小元数据工作区，适配、上游归档哈希、来源文件与许可证在`plugins/node-runtime/vendor`；生成及核验入口为`make source-providers-check`，说明见[插件运行依赖](../../plugins/node-runtime/README.md)。不再安装Forge、PAC解释器及FTP依赖，显式HTTP(S)代理继续支持。
+可选 manifest 字段 `request_pacing: true` 声明所有物理请求使用运行时门控；未声明时宿主仅控制调用间隔。后台扫描、设置及兼容边界见[歌词补全与洗版](../product/lyric-scans.md)。
 
 ## 插件上下文与运行边界
 
@@ -124,12 +122,6 @@ class Plugin:
 - 仅允许 `search`、`metadata`、`lyrics` 方法。子进程调用最长60秒，每个查询上下文90秒；测试按钮25秒。结果缓存30分钟，按包摘要、配置版本和请求隔离。改变配置或升级后旧缓存不会复用。
 - 错误用 `raise PluginError("source_plugin_no_lyrics")` 等简短代码；不要把 Cookie、令牌、URL 查询里的密钥或上游完整异常放入错误文本。stdout 留给协议，普通打印转 stderr 并丢弃。
 
-QQ 包采用随包纯 Python 实现（无核心预装第三方 SDK，协议与 QRC 解密参考 [QQMusicApi](https://github.com/L-1124/QQMusicApi) 和 [LDDC](https://github.com/chenmozhijin/LDDC)）；酷狗包对应 [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)；网易云包对应 [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)。后两个 ZIP 已包含锁定提交的元数据／歌词模块，官方镜像提供 Node 22 通用运行时，默认无需单独部署上游服务；也可填写外部 HTTP 服务地址。平台 Cookie 为可选配置，覆盖仍取决于上游授权。它们均为社区项目，并非平台官方 API；不提供音频下载。格式处理参考 [LDDC](https://github.com/chenmozhijin/LDDC)，不加载 Qt 桌面程序。上游及平台条款、覆盖和可用性由插件说明和维护者核验。
-
-本仓库参考包源码在 `plugins/`，用 `make source-plugins` 打包。网易云／酷狗包内的 `service.cjs` 由 `plugins/node-runtime/package-lock.json` 锁定上游提交与传递依赖，只包含所用元数据和歌词接口；不用上游登录／反作弊模块、PAC／FTP 代理，不包含音频下载。RSA 公钥加密由 `@wildstring/native-rsa` 调用 Node/OpenSSL。扩展接口前需重新审计依赖和可达路径。许可证保留在 `THIRD-PARTY-NOTICES.txt`。
-
 第三方可独立维护同样格式的 ZIP，不需要向核心增加平台枚举。无需为此部署额外 MCP Server。
 
 不同来源可以并行运行，Built-in 元数据源（MusicBrainz/CAA、Last.fm）与数据源插件在建议检索时并发执行。单曲在线歌词、元数据刷新与歌词批扫均支持在可用来源不少于两个时按次选择查询来源；仅缩窄部分来源重查时保留其余来源已有候选，交互式单曲在线歌词在命中高分双语逐字候选后直接短路跳过其余候选详情。单来源内部继续保持串行请求与 429 冷却，单曲交互查询使用独立的 `0.8s` 最小请求间隔而不缩短后台批扫已排定的节奏，首跳请求由 Python 进程直接完成门控。搜索前会去除方括号/圆括号内的无损/封装噪音标签，同时完整保留 `Live`、`Demo`、`Remaster` 等版本标识。
-
-匹配明确且只取一条歌词时，QQ、酷狗（单进程 `/lyric/combined`）与网易云均只需一次搜索和一次节点/歌词执行生命周期，不再重复拉起多余子进程；QQ 插件在设备会话首次建立或刷新时可能发出额外请求，这些请求同样经过来源门控。

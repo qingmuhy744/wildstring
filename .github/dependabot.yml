@@ -12,9 +12,7 @@ updates:
       python-minor-patch:
         update-types: [minor, patch]
   - package-ecosystem: npm
-    directories:
-      - /frontend/web
-      - /plugins/node-runtime
+    directory: /frontend/web
     schedule:
       interval: weekly
       day: monday

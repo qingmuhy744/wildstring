@@ -46,7 +46,6 @@ def test_native_and_documentation_changes_skip_backend_and_web(files):
         "backend/tests/test_albums.py",
         "scripts/serve_web_tests.py",
         "Makefile",
-        "plugins/node-runtime/package.json",
         ".github/workflows/ci.yml",
         # Unknown paths must fail open to both suites.
         "newdir/thing.py",

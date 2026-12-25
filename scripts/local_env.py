@@ -746,39 +746,47 @@ def _normalize_plugin_entries(section: dict[str, Any]) -> list[dict[str, Any]]:
     return entries
 
 
-def _locate_plugin_zip(entry: dict[str, Any], plugins_dir: Path, base_dir: Path) -> Path:
+def _locate_plugin_zip(
+    entry: dict[str, Any], plugins_dir: Path, base_dir: Path, api_version: int
+) -> tuple[Path, str, str]:
     explicit = entry.get("path")
-    if explicit:
-        path = resolve_path(str(explicit), base_dir)
-        if not path.is_file():
-            raise LocalEnvError(
-                f"Source plugin archive not found: {path}. "
-                "Run `make source-plugins` manually first, then retry."
-            )
-        return path
     plugin_id = str(entry.get("id") or entry.get("name") or "").strip()
-    if not plugin_id:
+    if explicit:
+        pattern = str(resolve_path(str(explicit), base_dir))
+        candidates = [Path(pattern)]
+    elif plugin_id:
+        pattern = f"wildstring-{plugin_id}-*.zip"
+        candidates = sorted(plugins_dir.glob(pattern), reverse=True)
+    else:
         raise LocalEnvError("Source plugin entry must specify `id` or `path`.")
-    matches = sorted(plugins_dir.glob(f"wildstring-{plugin_id}-*.zip"))
-    if not matches:
-        raise LocalEnvError(
-            f"Missing built ZIP for source plugin '{plugin_id}' in {plugins_dir}. "
-            "Run `make source-plugins` manually first, then retry."
-        )
-    return matches[-1]
+    for path in candidates:
+        if path.is_file():
+            identity, version, api = _read_plugin_manifest(path)
+            if api == api_version and (explicit or identity == plugin_id):
+                return path, identity, version
+    raise LocalEnvError(
+        f"No compatible API v{api_version} ZIP matching {pattern}. "
+        "Check the source plugin archive or specify its `path`."
+    )
 
 
-def _read_plugin_manifest(zip_path: Path) -> tuple[str, str]:
+def _read_plugin_manifest(zip_path: Path) -> tuple[str, str, int]:
     try:
         with ZipFile(zip_path) as archive:
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
-    except (OSError, KeyError, BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (
+        OSError,
+        KeyError,
+        BadZipFile,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ) as error:
         raise LocalEnvError(f"Invalid source plugin archive {zip_path}: {error}") from error
     plugin_id = str(manifest.get("id") or "").strip()
     version = str(manifest.get("version") or "").strip()
-    if not plugin_id or not version:
-        raise LocalEnvError(f"Plugin manifest missing id/version in {zip_path}")
-    return plugin_id, version
+    if not plugin_id or not version or not isinstance(manifest.get("api_version"), int):
+        raise LocalEnvError(f"Plugin manifest missing id/version/api_version in {zip_path}")
+    return plugin_id, version, manifest["api_version"]
 
 
 def _sync_source_plugins(client: ApiClient, config: dict[str, Any], *, base_dir: Path) -> list[str]:
@@ -791,13 +799,13 @@ def _sync_source_plugins(client: ApiClient, config: dict[str, Any], *, base_dir:
     plugins_dir = resolve_path(str(section.get("plugins_dir", DEFAULT_PLUGINS_DIR)), base_dir)
     installed_ids: list[str] = []
 
-    catalog = {
-        item["id"]: item for item in client.get("/api/v1/manage/source-plugins").get("items", [])
-    }
+    response = client.get("/api/v1/manage/source-plugins")
+    catalog = {item["id"]: item for item in response["items"]}
 
     for entry in entries:
-        zip_path = _locate_plugin_zip(entry, plugins_dir, base_dir)
-        plugin_id, manifest_version = _read_plugin_manifest(zip_path)
+        zip_path, plugin_id, manifest_version = _locate_plugin_zip(
+            entry, plugins_dir, base_dir, response["api_version"]
+        )
         configured_id = str(entry.get("id") or "").strip()
         if configured_id and configured_id != plugin_id:
             raise LocalEnvError(
@@ -1161,7 +1169,7 @@ def verify_environment(
         for entry in entries:
             pid = str(entry.get("id") or "").strip()
             if not pid and entry.get("path"):
-                pid, _ = _read_plugin_manifest(resolve_path(str(entry["path"]), base_dir))
+                pid, _, _ = _read_plugin_manifest(resolve_path(str(entry["path"]), base_dir))
             plugin = catalog.get(pid)
             expected_enabled = bool(entry.get("enabled", True))
             if plugin is None:

@@ -1,6 +1,5 @@
 **
 !.env.test.example.toml
-!LICENSE
 !backend/
 !backend/pyproject.toml
 !backend/uv.lock
@@ -10,8 +9,6 @@
 !backend/tests/**
 !scripts/
 !scripts/*.py
-!plugins/
-!plugins/**
 !tests/
 !tests/fixtures/
 !tests/fixtures/audio/

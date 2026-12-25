@@ -138,27 +138,29 @@ test('手动专辑与单曲调整可叠加归零，保持实际音频播放', as
 });
 
 async function pluginFixture(page: import('@playwright/test').Page, project: string) {
-  let items = ['酷狗音乐 / KuGouMusicApi', '网易云音乐 / API Enhanced', 'QQ 音乐 / QQMusicApi'].map(
-    (name, i) => ({
-      id: `preview-${i}`,
-      name,
-      version: 3,
-      plugin_version: '1.1.3',
-      available: true,
-      enabled: true,
-      metadata_enabled: true,
-      lyrics_enabled: true,
-      priority: 50,
-      upstream: 'https://example.com/plugin',
-      license: 'GPL-3.0-only',
-      config: { base_url: 'https://example.com/service' },
-      configured_secrets: ['cookie'],
-      settings: [
-        { key: 'base_url', label: '外部服务地址（可选）', type: 'url' },
-        { key: 'cookie', label: '平台 Cookie（可选，留空保留）', type: 'secret' },
-      ],
-    }),
-  );
+  let items = [
+    '合成音源一 / Example Lyrics',
+    '合成音源二 / Example Catalog',
+    '合成音源三 / Example Music',
+  ].map((name, i) => ({
+    id: `preview-${i}`,
+    name,
+    version: 3,
+    plugin_version: '1.1.3',
+    available: true,
+    enabled: true,
+    metadata_enabled: true,
+    lyrics_enabled: true,
+    priority: 50,
+    upstream: 'https://example.com/plugin',
+    license: 'GPL-3.0-only',
+    config: { base_url: 'https://example.com/service' },
+    configured_secrets: ['cookie'],
+    settings: [
+      { key: 'base_url', label: '外部服务地址（可选）', type: 'url' },
+      { key: 'cookie', label: '平台 Cookie（可选，留空保留）', type: 'secret' },
+    ],
+  }));
   await page.route('**/api/v1/manage/source-plugins', (route) =>
     route.fulfill({ json: { items } }),
   );
@@ -250,7 +252,7 @@ test('ZIP 拖放和选取校验不会自动上传，取消与重新选择可用'
 
 test('ZIP 上传反馈就地显示，处理中禁用重复提交，失败保留文件可重试', async ({ page }, info) => {
   const { panel, getItems, setItems } = await pluginFixture(page, info.project.name);
-  const other = panel.getByRole('article', { name: 'QQ 音乐 / QQMusicApi', exact: true });
+  const other = panel.getByRole('article', { name: '合成音源三 / Example Music', exact: true });
   await other.getByLabel('来源优先级').fill('7');
   let release: (() => void) | undefined;
   const submissions: Buffer[] = [];
@@ -291,13 +293,13 @@ test('ZIP 上传反馈就地显示，处理中禁用重复提交，失败保留�
 
 test('插件卡片层次、显式升级、错误反馈和浅深色窄屏布局', async ({ page }, info) => {
   const { panel, getItems, setItems } = await pluginFixture(page, info.project.name);
-  const card = panel.getByRole('article', { name: '酷狗音乐 / KuGouMusicApi', exact: true });
+  const card = panel.getByRole('article', { name: '合成音源一 / Example Lyrics', exact: true });
   const maintenance = card.locator('.plugin-maintenance');
   await expect(maintenance).not.toHaveAttribute('open');
   await expect(card.getByLabel('启用此插件')).toBeChecked();
   await card.getByText('版本与维护', { exact: true }).click();
   await expect(
-    maintenance.getByRole('button', { name: '卸载 酷狗音乐 / KuGouMusicApi', exact: true }),
+    maintenance.getByRole('button', { name: '卸载 合成音源一 / Example Lyrics', exact: true }),
   ).toBeDisabled();
   await expect(maintenance.getByRole('link', { name: '导出 ZIP', exact: true })).toHaveAttribute(
     'href',
@@ -319,12 +321,12 @@ test('插件卡片层次、显式升级、错误反馈和浅深色窄屏布局',
     return route.fulfill({ json: getItems()[0] });
   });
   await maintenance
-    .getByLabel('酷狗音乐 / KuGouMusicApi 升级 ZIP', { exact: true })
-    .setInputFiles({ name: 'kugou-update.zip', mimeType: 'application/zip', buffer: zip });
+    .getByLabel('合成音源一 / Example Lyrics 升级 ZIP', { exact: true })
+    .setInputFiles({ name: 'fixture-update.zip', mimeType: 'application/zip', buffer: zip });
   expect(attempts).toBe(0);
   await maintenance.getByRole('button', { name: '确认升级', exact: true }).click();
   await expect(card.locator('.plugin-operation-result')).toContainText('插件 ID 不同');
-  await expect(maintenance).toContainText('kugou-update.zip');
+  await expect(maintenance).toContainText('fixture-update.zip');
   await maintenance.getByRole('button', { name: '确认升级', exact: true }).click();
   await expect(card.locator('.plugin-operation-result')).toContainText('已升级并停用');
   await expect(card.getByLabel('启用此插件')).not.toBeChecked();
@@ -333,9 +335,9 @@ test('插件卡片层次、显式升级、错误反馈和浅深色窄屏布局',
     'placeholder',
     '已保存，留空保留',
   );
-  await expect(maintenance).not.toContainText('kugou-update.zip');
+  await expect(maintenance).not.toContainText('fixture-update.zip');
   await maintenance
-    .getByRole('button', { name: '卸载 酷狗音乐 / KuGouMusicApi', exact: true })
+    .getByRole('button', { name: '卸载 合成音源一 / Example Lyrics', exact: true })
     .scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(maintenance.getByRole('button', { name: '确认升级', exact: true })).toBeDisabled();
