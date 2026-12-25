@@ -2,7 +2,7 @@
 
 ## 1. 定位与文档
 
-- 产品定位为 AI native 的自托管音乐与播客播放器，覆盖 Python 后端及 Web、Android 客户端（原生 macOS 与 iOS 客户端已暂时归档）。
+- 产品定位为 AI native 的自托管音乐与播客播放器，覆盖 Go + PostgreSQL 后端及 Web、Android 客户端（原生 macOS 与 iOS 客户端已暂时归档）。
 - **1.0 前的兼容策略**：优先保证架构清晰、产品逻辑一致，允许不兼容变更（Breaking Change）。默认直接替换旧接口、配置和行为，不为未正式发布的版本保留别名、双轨逻辑或回退分支。同步更新受影响的调用方、契约和测试，交付时说明升级影响。涉及已有用户数据时，保留必要的迁移路径。
 - 动手前先读 `docs/product/scope.md`、`DESIGN.md` 和相关契约。文档中的计划不代表已实现，交付时分别说明实现与验证状态。活动树只保留现行文档与未结束方案；历史方案、审计和批次细节通过 Git 查询，发布记录保留在 `docs/releases/`。
 - 文档职责：`AGENTS.md` 管工作流程与验收，`DESIGN.md` 管视觉与布局规范（数值只在这里维护，技能与其他文档引用而不复制），产品范围以 `docs/product/scope.md` 为准，开发运维入口见 `docs/development.md`，版本记录见 `docs/releases/`，实现状态以其引用契约为准。命令以 `Makefile`、schema 以代码常量为准，其他文档链接而不复制易变数值。
@@ -29,7 +29,7 @@
 | L0 | 文档、注释、不触及 UI 与逻辑的重构 | `make check` |
 | L1 | 单个页面或组件的文案、样式、交互 | L0 + `make test-affected`（或 `make test-affected-desktop`）；Web 受影响页面按桌面宽度渲染浅深主题各一次，逐张查看截图；仅当改动触及登录或 MCP OAuth 2.1 授权时，补充 390px 抽检，确认可用且无横向溢出；走通该页相关的关键路径 |
 | L2 | 共享样式、令牌、共享组件、导航与播放器 | L1 + 用 `git grep` 找出使用该类名／组件的全部页面并逐一核对；覆盖正常、空、加载、错误、权限不足状态及长文案；Web 覆盖桌面常规与窄窗口、浅深主题（仅登录与 MCP OAuth 2.1 授权补充 390px 抽检）；走通播放、切页、返回 |
-| L3 | 发布、依赖升级、跨端改动 | L2 + `make ci`，并按范围补充 `make android-ci`、`make test-native-plugin`；容器验证用 `make docker-up docker-smoke`；打标签前确认待发布的 main 提交已通过主线常规 CI；推送标签后由 Release 工作流自动对比上一版本标签，在存在功能性 Android 改动时并行执行完整设备回归，并始终构建和安装验证正式版 R8 APK |
+| L3 | 发布、依赖升级、跨端改动 | L2 + `make ci`，并按范围补充 `make android-ci`、`make go-test GO_TEST_FLAGS='-count=1 -race'`；容器验证用 `make docker-up docker-smoke`；打标签前确认待发布的 main 提交已通过主线常规 CI；推送标签后由 Release 工作流自动对比上一版本标签，在存在功能性 Android 改动时并行执行完整设备回归，并始终构建和安装验证正式版 R8 APK |
 
 - 视觉验收：Web 采用桌面优先验收，Android 原生端负责手机日常体验。UI 改动（L1 起）必须实际渲染并逐张查看截图，检查按钮间距、对齐、非预期换行、遮挡、溢出、重复信息和异常留白，发现问题后修复并复查。构建、类型检查和自动化功能测试不能替代视觉验收；无法渲染时明确报告验证缺口，不宣称视觉验收通过。
 - Web 截图由 CI 生成：Web E2E 任务上传附件 `browser-visual-evidence`，以桌面浅深主题截图为主，附带手机兜底冒烟截图，任务摘要里有下载链接。本地无法渲染时可下载该附件，逐张查看受影响页面，并写明看了哪些截图、哪些状态没有截到。原生端没有 CI 截图，仍需本地设备或模拟器。
@@ -48,13 +48,13 @@
 
 ## 4. 环境与命令
 
-- Python 使用 3.12 和 `backend/uv.lock`；Web 与插件运行时使用 Node 22 与对应 `package-lock.json`；Android 使用 JDK 21。开发入口统一放入 `Makefile`。
-- 初始化用 `make setup`，日常改动本机自检用 `make check` 与 `make test-affected`。后者运行受影响的后端测试与 Playwright 桌面用例，匹配手机兜底范围的 spec 也在 `mobile` 项目中冒烟。`make test-affected-desktop` 是仅跑桌面浏览器用例的快速入口，仍包含受影响的后端测试。全量回归交由云端 CI 并行执行（本地可运行 `make ci`）。
+- 服务端使用 `backend-go/go.mod` 指定的 Go 版本和 PostgreSQL。Web 使用 Node 22 与 `package-lock.json`，Android 使用 JDK 21。Python 3.12 和 `scripts/uv.lock` 用于开发、测试和发布脚本。开发入口统一放入 `Makefile`。
+- 初始化用 `make setup`，日常改动本机自检用 `make check` 与 `make test-affected`。后者运行受影响的 Go 与开发脚本测试与 Playwright 桌面用例，匹配手机兜底范围的 spec 也在 `mobile` 项目中冒烟。`make test-affected-desktop` 是仅跑桌面浏览器用例的快速入口，仍包含受影响的后端测试。全量回归交由云端 CI 并行执行（本地可运行 `make ci`）。
 - 本地开发、导入扫描、容器、备份与 TLS 入口见 `docs/development.md`；命令与参数以 `Makefile` 为准。
 - 本地 Android 模拟器测试基准保持极简的两套标准形态（Phone: 1080×1920，Pad: 2560×1600），配置与启动时必须开启物理键盘输入（`hw.keyboard = yes`），确保在 Android Studio 内嵌窗口与独立窗口中均可直接使用电脑键盘输入。
 - Android CI 保持快速反馈：普通 push / pull_request 只执行构建、静态检查和单元测试，不自动启动模拟器。保留既有每周定时模拟器回归和 Release 流程中按功能性 Android 改动范围自动触发的并行设备回归、正式包安装冒烟；调整模拟器资源时保持该触发策略，不将模拟器测试加入常规 CI，也不把常规 CI 通过当作设备回归通过。
 - 修改依赖后更新对应锁文件；Gradle 的 `verification-metadata.xml` 在 macOS 上生成时不含 linux 变体（如 aapt2）校验，Android 升级依赖后需从官方 Maven 补齐 linux 条目再推送。
-- Python 使用 Ruff 与 Bandit；pre-commit 工具复用 uv 锁文件，不另维护一套 hook 版本。
+- Go 使用 gofmt、go vet 和 Go 测试，开发脚本使用 Ruff 与 Bandit。pre-commit 工具复用 uv 锁文件，不另维护一套 hook 版本。
 
 ## 5. 数据、AI 与安全
 
