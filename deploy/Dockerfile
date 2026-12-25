@@ -8,7 +8,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56
 
 FROM python-build AS requirements
 COPY backend/pyproject.toml backend/uv.lock ./
-RUN uv export --locked --no-dev --extra community-sources --no-emit-project \
+RUN uv export --locked --no-dev --no-emit-project \
     --no-header --no-annotate --output-file requirements.txt > /dev/null
 
 FROM python-build AS dependencies

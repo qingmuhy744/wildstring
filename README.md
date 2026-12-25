@@ -128,7 +128,7 @@ make check
 
 | 项目 | 在撒野中的用途 |
 | --- | --- |
-| [QQMusicApi](https://github.com/L-1124/QQMusicApi) | QQ 音乐插件使用的歌曲、专辑、封面与歌词接口 |
+| [QQMusicApi](https://github.com/L-1124/QQMusicApi) | QQ 音乐插件协议、歌曲、专辑、封面与歌词接口参考 |
 | [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) | 酷狗插件内置的元数据与歌词接口模块 |
 | [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | 网易云插件内置的元数据与歌词接口模块，亦感谢其上游贡献者 |
 | [LDDC](https://github.com/chenmozhijin/LDDC) | QRC／KRC／YRC 歌词格式解析与逐字时间轴处理的参考 |

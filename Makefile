@@ -16,7 +16,7 @@ SCAN_ARGS ?=
 PYTEST_ARGS ?=
 export UV_CACHE_DIR ?= $(CURDIR)/.cache/uv
 export PRE_COMMIT_HOME ?= $(CURDIR)/.cache/pre-commit
-RUN = $(UV) run --frozen --project backend --extra community-sources
+RUN = $(UV) run --frozen --project backend
 ANDROID_JAVA_HOME ?= $(shell \
 	if [ -n "$${JAVA_HOME:-}" ] && [ -x "$${JAVA_HOME}/bin/java" ] && "$${JAVA_HOME}/bin/java" -version 2>&1 | grep -q 'version "21\.'; then \
 		printf '%s' "$${JAVA_HOME}"; \
@@ -69,7 +69,7 @@ env: ## Create local .env and directories without overwriting settings
 	$(PYTHON) scripts/setup.py
 
 sync: ## Install locked Python and Web dependencies
-	$(UV) sync --locked --project backend --extra community-sources
+	$(UV) sync --locked --project backend
 	npm --prefix frontend/web ci
 
 .PHONY: source-plugins source-providers-check test-native-plugin

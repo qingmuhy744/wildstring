@@ -128,7 +128,7 @@ WildString builds on the generous efforts of open-source projects:
 
 | Project | Role in WildString |
 | --- | --- |
-| [QQMusicApi](https://github.com/L-1124/QQMusicApi) | QQ Music metadata, artwork, and lyric integration |
+| [QQMusicApi](https://github.com/L-1124/QQMusicApi) | Reference for the QQ Music plugin's protocol, metadata, artwork, and lyric integration |
 | [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) | Kugou Music search and lyric integration |
 | [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | NetEase Cloud Music search, album, and lyric provider |
 | [LDDC](https://github.com/chenmozhijin/LDDC) | Reference for QRC / KRC / YRC lyric parsing and timelines |
