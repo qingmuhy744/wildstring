@@ -1,5 +1,6 @@
 **
 !.env.test.example.toml
+!LICENSE
 !backend/
 !backend/pyproject.toml
 !backend/uv.lock
