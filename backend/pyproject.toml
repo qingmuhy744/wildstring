@@ -16,7 +16,7 @@ dependencies = [
   "pillow>=13,<14",
   "pydantic-settings>=2.7,<3",
   "pypdfium2>=5,<6",
-  "pypinyin>=0.55,<0.56",
+  "pypinyin>=0.55,<0.57",
   "uvicorn>=0.34,<1",
   "websockets>=14,<18",
 ]
