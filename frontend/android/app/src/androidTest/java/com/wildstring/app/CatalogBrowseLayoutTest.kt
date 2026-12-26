@@ -144,12 +144,29 @@ class CatalogBrowseLayoutTest {
                     assertEquals(toolbar.top, artistToolbar.top, 1f)
                     assertEquals(toolbar.bottom, artistToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("artist-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
-                    assertAligned(if (profile == "phone") "artist-role-menu" else "artist-role-album_artist")
+                    assertAligned("artist-role-strip")
+                    val menu = compose.onNodeWithTag("artist-role-menu")
                     if (profile == "phone") {
-                        compose.onNodeWithTag("artist-role-lyricist").assertDoesNotExist()
-                        compose.onNodeWithTag("artist-role-menu").performClick()
+                        val arrow = menu.assertIsDisplayed().getBoundsInRoot()
+                        val strip = compose.onNodeWithTag("artist-role-strip")
+                        assertTrue(strip.getBoundsInRoot().right <= arrow.left)
+                        capture("catalog-phone-strip-$mode")
+                        strip.performTouchInput { swipeLeft() }
+                        compose.onNodeWithTag("artist-role-arranger").assertIsDisplayed()
+                        assertEquals(arrow, menu.getBoundsInRoot())
+                        menu.performClick()
                         capture("catalog-phone-roles-$mode")
-                    }
+                        compose.onNodeWithTag("artist-role-option-arranger").performScrollTo().performClick()
+                        loaded(vm, "artists")
+                        compose.onNodeWithTag("artist-role-arranger").assertIsDisplayed().assertIsSelected()
+                        compose.onNodeWithText(uiString(R.string.artist_role_empty)).assertIsDisplayed()
+                        compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
+                        assertEquals(arrow, menu.getBoundsInRoot())
+                        menu.performClick()
+                        androidx.test.espresso.Espresso.pressBack()
+                        compose.onNodeWithTag("artist-role-option-arranger").assertDoesNotExist()
+                        assertEquals("arranger", vm.state.value.role)
+                    } else menu.assertDoesNotExist()
                     compose.onNodeWithTag("artist-role-lyricist").performScrollTo().performClick()
                     loaded(vm, "artists")
                     assertEquals("lyricist", vm.state.value.role)
@@ -345,7 +362,12 @@ class CatalogBrowseLayoutTest {
                     compose.onNodeWithTag("catalog-result-count").assertTextEquals(uiString(R.string.album_count, 12))
                     compose.runOnIdle { vm.kind("artists") }
                     loaded(vm, "artists")
-                    compose.onNodeWithTag("catalog-result-count").assertTextEquals(uiString(R.string.artist_count, 12))
+                    val count = compose.onNodeWithTag("catalog-result-count").assertTextEquals(uiString(R.string.artist_count, 12))
+                    val strip = compose.onNodeWithTag("artist-role-strip").getBoundsInRoot()
+                    val countBounds = count.assertIsDisplayed().getBoundsInRoot()
+                    assertTrue(countBounds.top >= strip.bottom && countBounds.bottom > countBounds.top)
+                    assertEquals(strip.left, countBounds.left)
+                    capture("catalog-$profile-artist-search-$mode")
                     fixture.loading = CountDownLatch(1)
                     compose.runOnIdle { vm.search("loading-$profile-$mode"); vm.kind("albums") }
                     compose.waitUntil(15_000) { compose.onAllNodesWithTag("album-skeleton-1").fetchSemanticsNodes().isNotEmpty() }
@@ -355,6 +377,13 @@ class CatalogBrowseLayoutTest {
                     capture("catalog-$profile-loading-$mode")
                     fixture.loading.countDown()
                     loaded(vm, "albums")
+                    fixture.loading = CountDownLatch(1)
+                    compose.runOnIdle { vm.kind("artists") }
+                    compose.waitUntil(15_000) { compose.onAllNodesWithTag("artist-role-strip").fetchSemanticsNodes().isNotEmpty() }
+                    assertEquals(strip, compose.onNodeWithTag("artist-role-strip").getBoundsInRoot())
+                    capture("catalog-$profile-artist-loading-$mode")
+                    fixture.loading.countDown()
+                    loaded(vm, "artists")
                     for (query in listOf("empty", "error", "denied")) {
                         compose.runOnIdle { vm.search("$query-$profile-$mode"); vm.kind("albums") }
                         compose.waitUntil(15_000) { !vm.state.value.loading }
@@ -366,6 +395,17 @@ class CatalogBrowseLayoutTest {
                             compose.onNodeWithTag("catalog-result-count").assertDoesNotExist()
                         }
                         capture("catalog-$profile-$query-$mode")
+                        compose.runOnIdle { vm.kind("artists") }
+                        compose.waitUntil(15_000) { !vm.state.value.loading }
+                        compose.onNodeWithTag("catalog-result-count").assertDoesNotExist()
+                        val roles = compose.onNodeWithTag("artist-role-strip")
+                        if (query == "denied") roles.assertDoesNotExist() else assertEquals(strip, roles.getBoundsInRoot())
+                        if (query == "empty") compose.onNodeWithText(uiString(R.string.artist_no_matches)).assertIsDisplayed()
+                        else {
+                            val error = compose.onNodeWithText(checkNotNull(vm.state.value.error)).assertIsDisplayed()
+                            assertEquals(strip.left, error.getBoundsInRoot().left)
+                        }
+                        capture("catalog-$profile-artist-$query-$mode")
                     }
                 }
             }
@@ -411,7 +451,9 @@ class CatalogBrowseLayoutTest {
                         path.matches(Regex("/api/v1/tracks/track-[0-9]+")) -> json(tracks.first { path.endsWith("/" + it.id) })
                         path.endsWith("/tracks") -> page(tracks)
                         path.endsWith("/albums") -> page(albums)
-                        path.endsWith("/artists") -> page(artists)
+                        path.endsWith("/artists") -> page(if (url.queryParameter("role") == "arranger") emptyList() else artists)
+                        path.endsWith("/browse-index") && url.queryParameter("kind") == "artists" &&
+                            url.queryParameter("role") == "arranger" -> json(BrowseIndex("artists", 0, emptyList()))
                         path.endsWith("/browse-index") -> json(BrowseIndex(url.queryParameter("kind")!!, 12,
                             (listOf("0–9") + ('A'..'Z').map { it.toString() } + "#").map { BrowseGroup(it, if (it == "H") 0 else null, if (it == "H") 12 else 0) }))
                         path.endsWith("/favorites/ids") -> json(mapOf("ids" to emptyList<String>()))

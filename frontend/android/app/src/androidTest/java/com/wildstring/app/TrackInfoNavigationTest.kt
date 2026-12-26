@@ -106,8 +106,10 @@ class TrackInfoNavigationTest {
                 compose.onNode(hasText(uiString(R.string.tracks)) and hasClickAction()).performClick()
                 waitForTracks(vm, fixture.lyricistWork)
                 val roles = compose.onNodeWithTag("artist-role-menu")
-                if (roles.isDisplayed()) roles.performClick()
-                compose.onNodeWithTag("artist-role-composer").performScrollTo().performClick()
+                if (roles.isDisplayed()) {
+                    roles.performClick()
+                    compose.onNodeWithTag("artist-role-option-composer").performScrollTo().performClick()
+                } else compose.onNodeWithTag("artist-role-composer").performScrollTo().performClick()
                 waitForTracks(vm, fixture.rich)
                 selectedArtistRole("composer", R.string.composers)
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "composer"))

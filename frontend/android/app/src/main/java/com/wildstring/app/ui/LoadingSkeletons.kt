@@ -71,7 +71,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     userScrollEnabled = false,
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (kind != "artists") item(span = { GridItemSpan(maxLineSpan) }) {
                         if (tab == "mine") PadPersonalSkeletonHeader()
                         else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             repeat(5) {
@@ -159,12 +159,9 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                             }
                             SkeletonLine(Modifier.width(110.dp), 1f)
                         }
-                    } else if (musicRoot) item {
-                        if (kind == "tracks") MusicToolbarSkeleton()
-                        else Box(Modifier.height(CATALOG_TOOLBAR_HEIGHT), contentAlignment = Alignment.CenterStart) {
-                            SkeletonLine(Modifier.width(100.dp))
-                        }
-                    } else if (tab.isNotBlank()) item {
+                    } else if (musicRoot && kind == "tracks") item {
+                        MusicToolbarSkeleton()
+                    } else if (tab.isNotBlank() && kind != "artists") item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SkeletonLine(Modifier.width(150.dp), .55f)
                             SkeletonLine(Modifier.width(230.dp), .78f)

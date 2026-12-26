@@ -288,6 +288,9 @@
     <string name="play">Play</string>
     <string name="my_playlists">My playlists</string>
     <string name="playlist_new">New playlist</string>
+    <string name="artist_role_picker">Choose artist role</string>
+    <string name="artist_no_matches">No matching artists</string>
+    <string name="artist_role_empty">No artists for this role</string>
     <string name="album_artists">Album artists</string>
     <string name="vocalists">Vocals</string>
     <string name="lyricists">Lyrics</string>

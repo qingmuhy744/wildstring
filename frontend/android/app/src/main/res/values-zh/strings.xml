@@ -288,6 +288,9 @@
     <string name="play">播放</string>
     <string name="my_playlists">我的歌单</string>
     <string name="playlist_new">新建歌单</string>
+    <string name="artist_role_picker">选择艺人角色</string>
+    <string name="artist_no_matches">没有找到匹配的艺人</string>
+    <string name="artist_role_empty">这个角色下暂无艺人</string>
     <string name="album_artists">专辑艺人</string>
     <string name="vocalists">演唱</string>
     <string name="lyricists">作词</string>

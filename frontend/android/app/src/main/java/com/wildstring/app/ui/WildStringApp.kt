@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -1061,6 +1062,19 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
+                                // Keep the role strip out of the query-keyed grid and its variable alphabet gutter.
+                                if (state.kind == "artists" && state.collection == null && !state.catalogAccessDenied) {
+                                    Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 1180.dp)
+                                        .fillMaxWidth().padding(horizontal = 16.dp)) {
+                                        ArtistRoleFilter(state.role, vm::role,
+                                            Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"))
+                                        if (state.query.isNotBlank() && !state.loading && state.error == null && state.total > 0) {
+                                            Text(stringResource(R.string.artist_count, state.total),
+                                                Modifier.padding(vertical = 4.dp).testTag("catalog-result-count"),
+                                                color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                                        }
+                                    }
+                                }
                             val splitAlbum = albumDetail != null && rail && wideEnough
                             val playCatalog = tactile { vm.playCollection { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } }
                             val header: @Composable () -> Unit = {
@@ -1120,15 +1134,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             }
                                         }
                                     }
-                                    if (!state.catalogAccessDenied && state.kind == "artists" && state.collection == null) {
-                                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"), verticalAlignment = Alignment.CenterVertically) {
-                                            ArtistRoleFilter(state.role, vm::role, Modifier.weight(1f))
-                                            if (state.query.isNotBlank() && !state.loading && state.error == null) {
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
-                                            }
-                                        }
-                                    }
                                     if (state.collection == "artists" && state.albumFilter == null) {
                                         Column(Modifier.fillMaxWidth().padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1136,7 +1141,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
                                                 if (!rail) {
                                                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                                                        ArtistRoleFilter(state.role, vm::role)
+                                                        ArtistRoleFilter(state.role, vm::role, compact = true)
                                                     }
                                                 }
                                             }
@@ -1144,7 +1149,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         }
                                     }
                                     if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
-                                    state.error?.let { ErrorMessage(it, if (state.catalogAccessDenied) null else ({ vm.load() })) }
+                                    state.error?.let { message ->
+                                        Box(Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
+                                            ErrorMessage(message, if (state.catalogAccessDenied) null else ({ vm.load() }))
+                                        }
+                                    }
                                     if (state.offline && state.hasContent && state.total > 0) Text(stringResource(R.string.catalog_offline), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp, vertical = 6.dp))
                                     if (!state.catalogAccessDenied && state.kind == "albums") Row(Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1959,61 +1968,113 @@ private fun TrackNameLink(
     }
 }
 
+private val artistRoles = listOf(
+    "album_artist" to R.string.album_artists,
+    "artist" to R.string.artists,
+    "vocalist" to R.string.vocalists,
+    "lyricist" to R.string.lyricists,
+    "composer" to R.string.composers,
+    "arranger" to R.string.arrangers,
+)
+
 @Composable
-private fun ArtistRoleFilter(role: String, onRoleSelected: (String) -> Unit, modifier: Modifier = Modifier) {
-    val roles = listOf(
-            "album_artist" to R.string.album_artists,
-            "artist" to R.string.artists,
-            "vocalist" to R.string.vocalists,
-            "lyricist" to R.string.lyricists,
-            "composer" to R.string.composers,
-            "arranger" to R.string.arrangers,
-        )
-    if (LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad) {
-        var expanded by remember { mutableStateOf(false) }
-        val current = roles.firstOrNull { it.first == role } ?: roles.first()
-        Box(modifier, contentAlignment = Alignment.CenterStart) {
-            TextButton(
-                onClick = { expanded = true },
-                modifier = Modifier.heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("artist-role-menu"),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-                contentPadding = PaddingValues(0.dp),
+private fun ArtistRoleFilter(
+    role: String, onRoleSelected: (String) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false,
+) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val current = artistRoles.firstOrNull { it.first == role } ?: artistRoles.first()
+    var expanded by remember { mutableStateOf(false) }
+    val activeChip = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (!compact) {
+            val scroll = rememberScrollState()
+            Row(
+                Modifier.weight(1f).testTag("artist-role-strip")
+                    .drawWithCache {
+                        val edge = 14.dp.toPx()
+                        val clear = colors.background.copy(alpha = 0f)
+                        val left = Brush.horizontalGradient(listOf(colors.background, clear), endX = edge)
+                        val right = Brush.horizontalGradient(listOf(clear, colors.background), startX = size.width - edge)
+                        val ltr = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr
+                        onDrawWithContent {
+                            drawContent()
+                            if (scroll.canScrollBackward) drawRect(if (ltr) left else right)
+                            if (scroll.canScrollForward) drawRect(if (ltr) right else left)
+                        }
+                    }.horizontalScroll(scroll),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.FilterList, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(current.second), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Default.ArrowDropDown, null)
+                artistRoles.forEach { (key, label) ->
+                    val active = current.first == key
+                    FilterChip(
+                        selected = active,
+                        onClick = { if (!active) onRoleSelected(key) },
+                        label = { Text(stringResource(label), maxLines = 1) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = colors.surface,
+                            labelColor = colors.onSurfaceVariant,
+                            selectedContainerColor = colors.primary,
+                            selectedLabelColor = colors.onPrimary,
+                        ),
+                        border = if (active) null else BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier.testTag("artist-role-$key")
+                            .then(if (active) Modifier.bringIntoViewRequester(activeChip) else Modifier),
+                    )
+                }
+            }
+            LaunchedEffect(role) {
+                withFrameNanos { }
+                activeChip.bringIntoView()
+            }
+        }
+        if (phone) Box {
+            if (compact) {
+                TextButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier.heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("artist-role-menu"),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Icon(Icons.Default.FilterList, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(current.second), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.Default.ArrowDropDown, null)
+                }
+            } else {
+                IconButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier.testTag("artist-role-menu"),
+                ) {
+                    Box(
+                        Modifier.size(32.dp).background(colors.surfaceContainerHighest, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            stringResource(R.string.artist_role_picker), Modifier.size(20.dp))
+                    }
+                }
             }
             DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                roles.forEach { (key, label) ->
-                    val active = role == key
+                artistRoles.forEach { (key, label) ->
+                    val active = current.first == key
                     DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
-                        trailingIcon = { if (active) Icon(Icons.Default.Check, null) },
-                        modifier = Modifier.testTag("artist-role-$key").semantics { selected = active },
-                        onClick = { expanded = false; if (!active) onRoleSelected(key) },
+                        text = { Text(stringResource(label), color = if (active) colors.primary else colors.onSurface) },
+                        trailingIcon = { if (active) Icon(Icons.Default.Check, null, tint = colors.primary) },
+                        modifier = Modifier.testTag("artist-role-option-$key").semantics { selected = active },
+                        onClick = {
+                            expanded = false
+                            if (!active) onRoleSelected(key)
+                            else if (!compact) scope.launch { activeChip.bringIntoView() }
+                        },
                     )
                 }
             }
         }
-        return
-    }
-    val activeChip = remember(role) { BringIntoViewRequester() }
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        roles.forEach { (key, label) ->
-            val selected = role == key
-            FilterChip(
-                selected = selected,
-                onClick = { onRoleSelected(key) },
-                label = { Text(stringResource(label)) },
-                modifier = Modifier.testTag("artist-role-$key")
-                    .then(if (selected) Modifier.bringIntoViewRequester(activeChip) else Modifier),
-            )
-        }
-    }
-    LaunchedEffect(activeChip) {
-        withFrameNanos { }
-        activeChip.bringIntoView()
     }
 }
 

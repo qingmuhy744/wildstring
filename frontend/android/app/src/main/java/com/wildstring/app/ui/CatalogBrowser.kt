@@ -223,7 +223,7 @@ internal data class TrackSelection(
         }
         if (indexed) {
             val motion = preferences.interfaceAnimations && playbackMotionAllowed()
-            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = CATALOG_TOOLBAR_HEIGHT).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
+            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = if (state.kind == "artists") 0.dp else CATALOG_TOOLBAR_HEIGHT).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
                 jump = { offset ->
                     vm.ensureRange(offset, retry = true)
                     jumpJob?.cancel()
@@ -235,7 +235,9 @@ internal data class TrackSelection(
         }
         if (!state.loading && state.total == 0 && state.error == null) Text(
             stringResource(when {
+                state.kind == "artists" && state.query.isNotBlank() -> R.string.artist_no_matches
                 state.query.isNotBlank() || state.tagFilter != null || state.genreFilter != null || state.labelFilter != null -> R.string.catalog_no_matches
+                state.kind == "artists" -> R.string.artist_role_empty
                 state.kind == "playlists" -> R.string.catalog_no_playlists
                 else -> R.string.catalog_empty
             }),
