@@ -106,10 +106,11 @@ func (s *server) validateBookSources(r *http.Request, roots, paused []string, ex
 		if err != nil {
 			return nil, failure(422, "library_source_invalid")
 		}
-		info, err := os.Stat(root)
-		if err != nil || !info.IsDir() {
+		source, err := os.OpenRoot(root)
+		if err != nil {
 			return nil, failure(422, "library_source_invalid")
 		}
+		source.Close()
 		if bookPathsOverlap(media, root) {
 			return nil, failure(422, "library_sources_overlap")
 		}
@@ -528,7 +529,7 @@ func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id strin
 		return out, err
 	}
 	if mode == "hardlink" {
-		if err = safeBookHardlink(root, item.name, filepath.Join(storage.Name(), final), in); err != nil {
+		if err = linkBookFile(root, item.name, storage, final, in); err != nil {
 			return out, err
 		}
 	} else if err = storage.Rename(temp, final); err != nil {
@@ -760,7 +761,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 		return false, false, err
 	}
 	if mode == "hardlink" {
-		if err = safeBookHardlink(root, item.name, filepath.Join(storage.Name(), managed), in); err != nil {
+		if err = linkBookFile(root, item.name, storage, managed, in); err != nil {
 			return false, false, err
 		}
 	} else {

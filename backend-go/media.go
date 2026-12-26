@@ -249,6 +249,7 @@ func transcodeStream(w http.ResponseWriter, r *http.Request, f *os.File, plan ob
 		return failure(503, "transcoding_unavailable")
 	}
 	w.Header().Set("Content-Type", "audio/mp4")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Accept-Ranges", "none")
 	w.Header().Set("X-Wildstring-Playback", "transcode")
 	w.Header().Set("X-Wildstring-Codec", "aac")
@@ -273,7 +274,7 @@ func transcodeStream(w http.ResponseWriter, r *http.Request, f *os.File, plan ob
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", fmt.Sprintf("%.3f", float64(start)/1000), "-i", "/dev/fd/3", "-map", "0:a:0", "-vn", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", strconv.Itoa(bitrate)+"k", "-ar", "48000", "-ac", strconv.Itoa(channels), "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", fmt.Sprintf("%.3f", float64(start)/1000), "-i", "/dev/fd/3", "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", strconv.Itoa(bitrate)+"k", "-ar", "48000", "-ac", strconv.Itoa(channels), "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
 	cmd.ExtraFiles = []*os.File{f}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {

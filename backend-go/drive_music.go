@@ -237,16 +237,18 @@ func (d *driveService) probeDriveFile(r *http.Request, a driveAccount, file driv
 		return nil, err
 	}
 	defer os.Remove(f.Name())
-	_, copyErr := io.Copy(f, io.LimitReader(response.Body, 1<<30+1))
-	closeErr := f.Close()
-	if err = errors.Join(copyErr, closeErr); err != nil {
+	defer f.Close()
+	if _, err = io.Copy(f, io.LimitReader(response.Body, 1<<30+1)); err != nil {
 		return nil, err
 	}
-	return readDriveMusicTags(r, f.Name(), file)
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return readDriveMusicTags(r, f, file)
 }
 
-func readDriveMusicTags(r *http.Request, filename string, file driveFile) (object, error) {
-	info, err := os.Stat(filename)
+func readDriveMusicTags(r *http.Request, tagFile *os.File, file driveFile) (object, error) {
+	info, err := tagFile.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +257,9 @@ func readDriveMusicTags(r *http.Request, filename string, file driveFile) (objec
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", filename).Output()
+	probeCmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "/dev/fd/3")
+	probeCmd.ExtraFiles = []*os.File{tagFile}
+	data, err := probeCmd.Output()
 	if err != nil {
 		return nil, failure(422, "audio_probe_failed")
 	}
@@ -268,12 +272,7 @@ func readDriveMusicTags(r *http.Request, filename string, file driveFile) (objec
 		return nil, failure(422, "audio_probe_failed")
 	}
 	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(file.Name)), ".")
-	tagFile, err := os.Open(filename)
-	if err != nil {
-		return nil, err
-	}
 	tags := readMusicAudioTags(tagFile, format, probe.Format.Tags)
-	tagFile.Close()
 	title := tags.first("title")
 	titleSource := "tag"
 	if title == "" {
@@ -316,7 +315,7 @@ func readDriveMusicTags(r *http.Request, filename string, file driveFile) (objec
 			metadata["_embedded_lyrics"] = parsed
 		}
 	}
-	if image := readEmbeddedMusicCover(ctx, filename, probe); len(image) > 0 {
+	if image := readEmbeddedMusicCover(ctx, tagFile.Name(), probe); len(image) > 0 {
 		metadata["_embedded_cover"] = image
 	}
 	return metadata, nil

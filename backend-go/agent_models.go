@@ -155,12 +155,8 @@ func agentStoreSecret(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err = file.WriteString(value); err != nil {
-		file.Close()
-		os.Remove(filepath.Join(agentSecretsDir(), id))
-		return "", err
-	}
-	if err = file.Close(); err != nil {
+	_, writeErr := file.WriteString(value)
+	if err = errors.Join(writeErr, file.Close()); err != nil {
 		os.Remove(filepath.Join(agentSecretsDir(), id))
 		return "", err
 	}

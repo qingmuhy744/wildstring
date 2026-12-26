@@ -467,7 +467,7 @@ func (s *server) transcriptionJobAudio(w http.ResponseWriter, r *http.Request, n
 			args = append(args, "-i", "/dev/fd/3")
 		}
 		if job.Book != "" || r.URL.Query().Get("compact") != "0" {
-			args = append(args, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1")
+			args = append(args, "-vn", "-map_metadata", "-1", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1")
 			cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 			cmd.ExtraFiles = []*os.File{file}
 			pipe, err := cmd.StdoutPipe()
@@ -479,6 +479,7 @@ func (s *server) transcriptionJobAudio(w http.ResponseWriter, r *http.Request, n
 				n, _ := pipe.Read(buf)
 				if n > 0 {
 					w.Header().Set("Content-Type", "audio/ogg")
+					w.Header().Set("X-Content-Type-Options", "nosniff")
 					w.Header().Set("X-Wildstring-Audio-Mode", "compact")
 					if _, err = w.Write(buf[:n]); err == nil {
 						_, _ = io.Copy(w, pipe)

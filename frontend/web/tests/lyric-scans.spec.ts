@@ -167,6 +167,9 @@ test('真实后台歌词洗版：范围、频率设置、确认与恢复，保�
   expect(
     (await (await page.request.get(`/api/v1/tracks/${track.id}/lyrics`)).json()).lines[0].text,
   ).toBe('Synthetic baseline');
+  const editor = await (await page.request.get(editorUrl)).json();
+  expect(editor.override).toBe('Synthetic baseline');
+  expect(editor.observed).toEqual(original.observed);
   await panel.getByText('扫描频率默认设置', { exact: true }).click();
   await panel.getByLabel('低频间隔（秒）', { exact: true }).fill('12');
   const saved = page.waitForResponse(

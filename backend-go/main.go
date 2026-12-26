@@ -184,8 +184,9 @@ func run() error {
 			poolCfg.MaxConns = int32(n)
 		}
 	}
+	poolCfg.MinConns = min(poolCfg.MinConns, poolCfg.MaxConns)
 	if raw := os.Getenv("WILDSTRING_PG_MIN_CONNS"); raw != "" {
-		if n, parseErr := strconv.Atoi(raw); parseErr == nil && n >= 0 && n <= int(poolCfg.MaxConns) {
+		if n, parseErr := strconv.ParseInt(raw, 10, 32); parseErr == nil && n >= 0 && n <= int64(poolCfg.MaxConns) {
 			poolCfg.MinConns = int32(n)
 		}
 	}

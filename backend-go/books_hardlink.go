@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func bookDevice(info fs.FileInfo) (uint64, bool) {
@@ -38,76 +40,122 @@ func bookDevice(info fs.FileInfo) (uint64, bool) {
 	}
 	return 0, false
 }
+
 func preflightBookHardlink(media string, sources []bookSource) error {
-	target, err := os.Stat(media)
+	target, err := os.OpenRoot(media)
 	if err != nil {
 		return err
 	}
-	targetDev, ok := bookDevice(target)
+	defer target.Close()
+	info, err := target.Stat(".")
+	if err != nil {
+		return err
+	}
+	targetDev, ok := bookDevice(info)
 	if !ok {
 		return failure(422, "hardlink_not_supported")
 	}
 	for _, source := range sources {
-		info, err := os.Stat(source.Root)
-		if err != nil {
-			return failure(422, "hardlink_not_supported")
-		}
-		sourceDev, ok := bookDevice(info)
-		if !ok {
-			return failure(422, "hardlink_not_supported")
-		}
-		if sourceDev != targetDev {
-			return failure(422, "hardlink_cross_device")
-		}
-		root, err := os.OpenRoot(source.Root)
-		if err != nil {
-			return failure(422, "hardlink_not_supported")
-		}
-		var sample string
-		err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, e error) error {
-			if e != nil {
-				return e
-			}
-			if entry.IsDir() {
-				if name != "." && strings.HasPrefix(entry.Name(), ".") {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if entry.Type().IsRegular() && (bookAudioExtension(strings.ToLower(filepath.Ext(name))) || strings.EqualFold(filepath.Ext(name), ".epub") || strings.EqualFold(filepath.Ext(name), ".txt")) {
-				sample = name
-				return fs.SkipAll
-			}
-			return nil
-		})
-		root.Close()
-		if err != nil {
-			return failure(422, "hardlink_not_supported")
-		}
-		if sample != "" {
-			suffix, err := driveRandom(12)
-			if err != nil {
-				return err
-			}
-			targetPath := filepath.Join(media, ".book-link-test-"+suffix)
-			err = os.Link(filepath.Join(source.Root, sample), targetPath)
-			if err != nil {
-				if errors.Is(err, syscall.EXDEV) {
-					return failure(422, "hardlink_cross_device")
-				}
-				return failure(422, "hardlink_not_supported")
-			}
-			_ = os.Remove(targetPath)
+		if err := probeBookHardlink(source.Root, target, targetDev); err != nil {
+			return err
 		}
 	}
 	return nil
 }
+
+func probeBookHardlink(path string, target *os.Root, targetDev uint64) error {
+	source, err := os.OpenRoot(path)
+	if err != nil {
+		return failure(422, "hardlink_not_supported")
+	}
+	defer source.Close()
+	info, err := source.Stat(".")
+	if err != nil {
+		return failure(422, "hardlink_not_supported")
+	}
+	sourceDev, ok := bookDevice(info)
+	if !ok {
+		return failure(422, "hardlink_not_supported")
+	}
+	if sourceDev != targetDev {
+		return failure(422, "hardlink_cross_device")
+	}
+	var sample string
+	err = fs.WalkDir(source.FS(), ".", func(name string, entry fs.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if entry.IsDir() {
+			if name != "." && strings.HasPrefix(entry.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		if entry.Type().IsRegular() && (bookAudioExtension(ext) || ext == ".epub" || ext == ".txt" || ext == ".pdf") {
+			sample = name
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return failure(422, "hardlink_not_supported")
+	}
+	if sample == "" {
+		return nil
+	}
+	file, err := source.Open(sample)
+	if err != nil {
+		return failure(422, "hardlink_not_supported")
+	}
+	defer file.Close()
+	suffix, err := driveRandom(12)
+	if err != nil {
+		return err
+	}
+	name := ".book-link-test-" + suffix
+	if err = linkBookFile(source, sample, target, name, file); err != nil {
+		return err
+	}
+	return target.Remove(name)
+}
+
+// Migration and music import callers provide a full managed target path.
 func safeBookHardlink(source *os.Root, sourceName, target string, opened *os.File) error {
+	parent := filepath.Dir(target)
+	actual, err := filepath.EvalSymlinks(parent)
+	if err != nil || parent != actual || filepath.Clean(target) != target {
+		return failure(409, "book_managed_path_conflict")
+	}
+	dir, err := os.OpenRoot(parent)
+	if err != nil {
+		return failure(422, "hardlink_not_supported")
+	}
+	defer dir.Close()
+	return linkBookFile(source, sourceName, dir, filepath.Base(target), opened)
+}
+
+// os.Root.Link only links within one root. Resolve both parents inside their own
+// roots and pass only leaf names to linkat, including for the preflight probe.
+func linkBookFile(source *os.Root, sourceName string, target *os.Root, targetName string, opened *os.File) error {
+	if !filepath.IsLocal(sourceName) || !filepath.IsLocal(targetName) {
+		return failure(409, "book_scan_file_unavailable")
+	}
 	before, err := opened.Stat()
 	if err != nil {
 		return err
 	}
-	err = os.Link(filepath.Join(source.Name(), sourceName), target)
+	from, err := source.Open(filepath.Dir(sourceName))
+	if err != nil {
+		return failure(409, "book_scan_file_unavailable")
+	}
+	defer from.Close()
+	to, err := target.Open(filepath.Dir(targetName))
+	if err != nil {
+		return failure(409, "book_managed_path_conflict")
+	}
+	defer to.Close()
+	err = unix.Linkat(int(from.Fd()), filepath.Base(sourceName), int(to.Fd()), filepath.Base(targetName), 0)
 	created := err == nil
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		if errors.Is(err, syscall.EXDEV) {
@@ -115,15 +163,16 @@ func safeBookHardlink(source *os.Root, sourceName, target string, opened *os.Fil
 		}
 		return failure(422, "hardlink_not_supported")
 	}
-	after, err := os.Lstat(target)
+	after, err := target.Lstat(targetName)
 	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
 		if created {
-			_ = os.Remove(target)
+			_ = target.Remove(targetName)
 		}
 		return failure(409, "book_scan_file_unavailable")
 	}
 	return nil
 }
+
 func (s *server) bookStorageRoot(ctx context.Context, library string) (*os.Root, func(), error) {
 	var configured string
 	if err := s.db.QueryRow(ctx, `SELECT managed_root FROM book_libraries WHERE id=$1`, library).Scan(&configured); err != nil {
@@ -150,22 +199,23 @@ func (s *server) validateBookDestination(r *http.Request, raw string, sources []
 	if clean != raw {
 		return "", failure(422, "library_destination_invalid")
 	}
-	info, err := os.Lstat(clean)
+	parentPath, name := filepath.Dir(clean), filepath.Base(clean)
+	actual, err := filepath.EvalSymlinks(parentPath)
+	if err != nil || actual != parentPath || !filepath.IsLocal(name) {
+		return "", failure(422, "library_destination_invalid")
+	}
+	parent, err := os.OpenRoot(parentPath)
+	if err != nil {
+		return "", failure(422, "library_destination_invalid")
+	}
+	defer parent.Close()
+	info, err := parent.Lstat(name)
 	missing := errors.Is(err, fs.ErrNotExist)
-	if missing {
-		parent, err := filepath.EvalSymlinks(filepath.Dir(clean))
-		if err != nil || parent != filepath.Dir(clean) {
+	if !missing {
+		if err != nil || !info.IsDir() {
 			return "", failure(422, "library_destination_invalid")
 		}
-	} else {
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return "", failure(422, "library_destination_invalid")
-		}
-		actual, err := filepath.EvalSymlinks(clean)
-		if err != nil || actual != clean {
-			return "", failure(422, "library_destination_invalid")
-		}
-		entries, err := os.ReadDir(clean)
+		entries, err := fs.ReadDir(parent.FS(), name)
 		if err != nil || len(entries) != 0 {
 			return "", failure(422, "library_destination_not_empty")
 		}
@@ -210,7 +260,7 @@ func (s *server) validateBookDestination(r *http.Request, raw string, sources []
 		return "", rows.Err()
 	}
 	if missing {
-		if err = os.Mkdir(clean, 0700); err != nil {
+		if err = parent.Mkdir(name, 0700); err != nil {
 			return "", failure(422, "library_destination_invalid")
 		}
 	}

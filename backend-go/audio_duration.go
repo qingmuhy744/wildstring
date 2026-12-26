@@ -1629,10 +1629,11 @@ func oggMusicTags(r io.ReaderAt) map[string][]string {
 			continue
 		}
 		bodyPos := p.bodyOffset
+		var segment [255]byte
 		for _, seg := range p.segments {
 			segLen := int64(seg)
 			if segLen > 0 && curPacket.Len() < 12<<20 {
-				chunk := make([]byte, segLen)
+				chunk := segment[:seg]
 				if _, err := r.ReadAt(chunk, bodyPos); err != nil {
 					break
 				}

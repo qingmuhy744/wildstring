@@ -119,10 +119,9 @@ func resolveFeedAsset(base *url.URL, value string) string {
 func (s *server) loadRSS(ctx context.Context, u *url.URL) (loadedFeed, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return loadedFeed{}, failure(422, "podcast_feed_invalid")
-	}
+	// Preserve the parsed address from feedURL. The podcast transport also checks
+	// each redirect and connects only to the resolved public addresses.
+	req := (&http.Request{Method: http.MethodGet, URL: u, Header: make(http.Header)}).WithContext(ctx)
 	req.Header.Set("Accept", "application/rss+xml, application/xml, text/xml;q=0.9")
 	req.Header.Set("User-Agent", "WildString RSS")
 	response, err := s.podcastHTTP.Do(req)

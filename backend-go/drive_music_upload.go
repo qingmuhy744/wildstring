@@ -12,7 +12,7 @@ import (
 )
 
 func (d *driveService) uploadDriveMusic(w http.ResponseWriter, r *http.Request, u user, library, accountID, remoteFolder string,
-	source *os.Root, localPath, relative string, size int64, lyrics bool) error {
+	source *os.Root, relative string, size int64, lyrics bool) error {
 	if err := userOwner(u); err != nil {
 		return err
 	}
@@ -26,6 +26,11 @@ func (d *driveService) uploadDriveMusic(w http.ResponseWriter, r *http.Request, 
 	driveSyncMutex.Lock()
 	defer driveSyncMutex.Unlock()
 	ctx := r.Context()
+	input, err := source.Open(relative)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
 	filename := path.Base(relative)
 	file := driveFile{Name: filename}
 	var tags object
@@ -44,7 +49,7 @@ func (d *driveService) uploadDriveMusic(w http.ResponseWriter, r *http.Request, 
 			return err
 		}
 	} else {
-		tags, err = readDriveMusicTags(r, localPath, file)
+		tags, err = readDriveMusicTags(r, input, file)
 		if err != nil {
 			return failure(422, "metadata_invalid")
 		}
@@ -65,11 +70,6 @@ func (d *driveService) uploadDriveMusic(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 	}
-	input, err := source.Open(relative)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
 	upload, err := d.uploadDriveFile(r, account, remoteFolder, filename, contentType, input, size)
 	if err != nil {
 		return err

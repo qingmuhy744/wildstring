@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -106,14 +107,15 @@ func lastfmSign(values url.Values, creds providerCredentials) {
 		}
 	}
 	slices.Sort(keys)
-	var input strings.Builder
+	// Last.fm requires this exact method signature. Stream the fields to avoid
+	// retaining a concatenated copy of the request parameters and shared secret.
+	signature := md5.New()
 	for _, name := range keys {
-		input.WriteString(name)
-		input.WriteString(values.Get(name))
+		io.WriteString(signature, name)
+		io.WriteString(signature, values.Get(name))
 	}
-	input.WriteString(creds.APISecret)
-	sum := md5.Sum([]byte(input.String())) // The Last.fm method signature specifies MD5.
-	values.Set("api_sig", hex.EncodeToString(sum[:]))
+	io.WriteString(signature, creds.APISecret)
+	values.Set("api_sig", hex.EncodeToString(signature.Sum(nil)))
 	values.Set("format", "json")
 }
 

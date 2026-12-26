@@ -126,6 +126,11 @@ func copyMusicSidecars(source *os.Root, managed, audio, name string, copied *int
 	dir := filepath.Dir(name)
 	stem := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
 	targetStem := strings.TrimSuffix(filepath.Base(audio), filepath.Ext(audio))
+	target, err := os.OpenRoot(managed)
+	if err != nil {
+		return err
+	}
+	defer target.Close()
 	entries, err := fs.ReadDir(source.FS(), dir)
 	if err != nil {
 		return err
@@ -147,8 +152,8 @@ func copyMusicSidecars(source *os.Root, managed, audio, name string, copied *int
 			if len(data) > 512*1024 {
 				return errors.New("lyric_sidecar_too_large")
 			}
-			dest := filepath.Join(managed, targetStem+ext)
-			existing, err := os.ReadFile(dest)
+			dest := targetStem + ext
+			existing, err := target.ReadFile(dest)
 			if err == nil {
 				if !bytes.Equal(existing, data) {
 					return errors.New("sidecar_content_conflict")
@@ -158,7 +163,8 @@ func copyMusicSidecars(source *os.Root, managed, audio, name string, copied *int
 			if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			temp, err := os.CreateTemp(managed, ".sidecar-*")
+			stage := newID(".sidecar-")
+			temp, err := target.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if err != nil {
 				return err
 			}
@@ -166,9 +172,9 @@ func copyMusicSidecars(source *os.Root, managed, audio, name string, copied *int
 			syncErr := temp.Sync()
 			closeErr := temp.Close()
 			if err = errors.Join(writeErr, syncErr, closeErr); err == nil {
-				err = os.Link(temp.Name(), dest)
+				err = target.Link(stage, dest)
 			}
-			os.Remove(temp.Name())
+			target.Remove(stage)
 			if err != nil {
 				return err
 			}

@@ -490,7 +490,7 @@ func archiveCover(payload object) string {
 }
 
 func (s *server) lastfmCandidates(ctx context.Context, cfg providerSettings, creds providerCredentials, title, artist string, force bool) ([]providerCandidate, error) {
-	query := url.Values{"method": {"track.getInfo"}, "track": {title}, "artist": {artist}, "api_key": {creds.APIKey}, "format": {"json"}}
+	query := url.Values{"method": {"track.getInfo"}, "track": {title}, "artist": {artist}, "format": {"json"}}
 	payload, err := s.cachedProvider(ctx, cfg, creds, lastfmAPI, query, force)
 	if err != nil {
 		return nil, err

@@ -319,6 +319,7 @@ func trustedProxyPrefixes() []netip.Prefix {
 func (s *server) requestSecurity(next http.Handler) http.Handler {
 	trusted := trustedProxyPrefixes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		path := r.URL.Path
 		if path == "/health" || path == "/health/ready" {
 			next.ServeHTTP(w, r)

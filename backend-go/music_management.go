@@ -40,16 +40,14 @@ func validateMusicSource(root, media string) (string, error) {
 		return "", failure(422, "invalid_source_root")
 	}
 	actual, err := filepath.EvalSymlinks(root)
+	if err != nil || actual != root {
+		return "", failure(422, "invalid_source_root")
+	}
+	source, err := os.OpenRoot(actual)
 	if err != nil {
 		return "", failure(422, "invalid_source_root")
 	}
-	if actual != root {
-		return "", failure(422, "invalid_source_root")
-	}
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return "", failure(422, "invalid_source_root")
-	}
+	source.Close()
 	managed, err := filepath.EvalSymlinks(media)
 	if err != nil {
 		return "", err
@@ -168,7 +166,12 @@ func (s *server) musicFolderListing(r *http.Request, root string) (object, error
 	if err != nil || actual != root {
 		return nil, failure(404, "folder_not_found")
 	}
-	entries, err := os.ReadDir(root)
+	directory, err := os.OpenRoot(actual)
+	if err != nil {
+		return nil, failure(404, "folder_not_found")
+	}
+	defer directory.Close()
+	entries, err := fs.ReadDir(directory.FS(), ".")
 	if err != nil {
 		return nil, failure(404, "folder_not_found")
 	}
@@ -465,10 +468,11 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 			return e
 		}
 		defer release()
-		managed := filepath.Join(storage.Name(), "imported", importID(lib))
-		if e = os.MkdirAll(managed, 0700); e != nil {
+		dir := filepath.Join("imported", importID(lib))
+		if e = storage.MkdirAll(dir, 0700); e != nil {
 			return e
 		}
+		managed := filepath.Join(storage.Name(), dir)
 		// Import indexes new managed files inline. Count each target once even if
 		// several source names map to the same recording.
 		scanned := map[string]bool{}

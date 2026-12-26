@@ -154,6 +154,10 @@ func (w *diagnosticWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 func (w *diagnosticWriter) Write(b []byte) (int, error) {
+	// A handler streaming untyped bytes must not trigger the browser's HTML sniffing.
+	if w.status == 0 && w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
@@ -312,7 +316,7 @@ func (s *server) diagnosticPage(r *http.Request, limit int) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := make([]object, 0, limit)
+	items := []object{}
 	var next any
 	defer rows.Close()
 	for rows.Next() {
