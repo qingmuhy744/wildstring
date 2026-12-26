@@ -23,6 +23,7 @@ func (imp *sqliteImporter) migrateServices(ctx context.Context, tx pgx.Tx) error
 			 (SELECT min(id) FROM tracks WHERE library_id=s.library_id AND sha256=f.sha256 HAVING count(*)=1)) AS track_id
 			FROM imported_files f JOIN library_sources s ON s.root=f.source_root
 			LEFT JOIN tracks t ON t.library_id=s.library_id AND t.path=f.target_path`},
+		{"book_pdf_stickies", "book_pdf_stickies", "*"},
 		{"book_library_sources", "book_sources", "id,library_id,root,watch_enabled"},
 		{"book_scan_skipped_files", "book_skipped_files", `SELECT f.id,f.library_id,s.id AS source_id,f.relative_path,f.book_id,f.file_size AS source_size,
 			f.source_mtime_ns,f.status,f.reason,f.preview_text,f.cleaned_preview,f.updated_at

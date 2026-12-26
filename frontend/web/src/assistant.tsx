@@ -742,7 +742,9 @@ export function Assistant({
         unavailable={sessions.unsupported}
       />
       {!sessions.unsupported && (
-        <div className={`workspace-two-column ${showHistory && !reader ? '' : 'no-sessions'}`}>
+        <div
+          className={`workspace-two-column ${reader ? '' : 'assistant-workspace'} ${showHistory && !reader ? '' : 'no-sessions'}`}
+        >
           {showHistory && !reader && (
             <aside
               className="workspace-card"
@@ -768,10 +770,13 @@ export function Assistant({
                   type="button"
                   className="assistant-history-toggle"
                   aria-expanded={showHistory}
+                  aria-label={t(showHistory ? 'assistant.hideHistory' : 'assistant.showHistory')}
+                  title={t(showHistory ? 'assistant.hideHistory' : 'assistant.showHistory')}
                   aria-controls={showHistory ? 'assistant-history' : undefined}
                   onClick={() => setHistoryOpen(!historyOpen)}
                 >
-                  {t(showHistory ? 'assistant.hideHistory' : 'assistant.showHistory')}
+                  <Icon name="history" />
+                  {!showHistory && t('assistant.recent')}
                 </button>
               )}
               {reader && (

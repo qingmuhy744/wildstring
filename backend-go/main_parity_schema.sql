@@ -223,3 +223,17 @@ ALTER TABLE transcription_workers ADD COLUMN IF NOT EXISTS telemetry jsonb,
 ALTER TABLE podcast_episode_people ADD COLUMN IF NOT EXISTS auto_score double precision;
 ALTER TABLE go_agent_draft_audit ADD COLUMN IF NOT EXISTS source_id text UNIQUE,
     ADD COLUMN IF NOT EXISTS trace_id text;
+
+CREATE TABLE IF NOT EXISTS book_pdf_stickies (
+    book_id text NOT NULL REFERENCES books ON DELETE CASCADE,
+    user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+    sha256 text NOT NULL,
+    page integer NOT NULL,
+    id uuid NOT NULL,
+    x double precision NOT NULL,
+    y double precision NOT NULL,
+    text text NOT NULL,
+    strokes_json jsonb NOT NULL,
+    version integer NOT NULL,
+    PRIMARY KEY (book_id, user_id, sha256, page, id)
+);

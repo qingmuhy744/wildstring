@@ -232,6 +232,55 @@ func TestNoteSettingsInkNotesAndSearchParity(t *testing.T) {
 	inkB64 := encodeInkInputBatch([][3]float64{{10, 20, 0.4}, {20, 30, 0.8}})
 	putInkBody := fmt.Sprintf(`{"version":0,"format":"google_ink_v1","strokes":[{"tool":"pen","family":"pressure_pen","color":123456,"size":2.5,"inputs":%q}]}`, inkB64)
 	pv := map[string]string{"book": bookID, "sha256": sha, "page": "0"}
+	// The text extract and the image sent to the model must use the same page region.
+	area := `{"left":0,"top":0,"right":1,"bottom":0.2,"image":false}`
+	if r := call(s.bookPDFExcerpt, "POST", "/excerpt", area, pv); r.Code != 200 || r.Body.String() != "WildString Parity PDF Page" {
+		t.Fatalf("excerpt %d %q", r.Code, r.Body.String())
+	}
+	if r := call(s.bookPDFExcerpt, "POST", "/excerpt", strings.Replace(area, "false", "true", 1), pv); r.Code != 200 || !validMusicCover(r.Body.Bytes()) || r.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("image excerpt %d", r.Code)
+	}
+	if r := call(s.bookPDFExcerpt, "POST", "/excerpt", strings.Replace(area, "0.2", "0.01", 1), pv); r.Code != 200 || r.Body.Len() != 0 {
+		t.Fatalf("text outside selection: %s", r.Body.String())
+	}
+	if r := call(s.bookPDFExcerpt, "POST", "/excerpt", strings.Replace(area, "0.2", "1.01", 1), pv); r.Code != 422 {
+		t.Fatalf("out of bounds selection: %d", r.Code)
+	}
+	pv["sticky"] = "80a31fe1-f9fa-4dc9-a994-9bceeb166025"
+	pin := `{"version":0,"text":"便签","x":0.25,"y":0.75}`
+	for _, step := range []struct {
+		method, uri, body string
+		status            int
+		want              string
+	}{
+		{"PUT", "/sticky", pin, 200, `"version":1`},
+		{"PUT", "/sticky", pin, 409, "conflict"},
+		{"PUT", "/sticky", `{"version":1,"text":"out","x":1.1,"y":0}`, 422, ""},
+		{"PUT", "/sticky", fmt.Sprintf(`{"version":1,"x":0,"y":0,"strokes":[{"tool":"pen","family":"pressure_pen","color":123456,"size":2.5,"inputs":%q}]}`, inkB64), 200, `"version":2`},
+		{"GET", "/sticky", "", 200, inkB64},
+		{"DELETE", "/sticky?version=1", "", 409, "conflict"},
+		{"DELETE", "/sticky?version=2", "", 204, ""},
+		{"GET", "/sticky", "", 404, "not_found"},
+	} {
+		r := call(s.bookPDFSticky, step.method, step.uri, step.body, pv)
+		if r.Code != step.status || !strings.Contains(r.Body.String(), step.want) {
+			t.Fatalf("%s %s: %d %s", step.method, step.uri, r.Code, r.Body.String())
+		}
+		if step.method == "GET" && r.Code == 200 {
+			list := call(s.bookPDFStickies, "GET", "/stickies", "", pv)
+			if list.Code != 200 || !strings.Contains(list.Body.String(), `"x":0.25`) || strings.Contains(list.Body.String(), inkB64) {
+				t.Fatalf("sticky summary: %s", list.Body)
+			}
+			owner := u.ID
+			u.ID = "another-account"
+			other := call(s.bookPDFSticky, "GET", "/sticky", "", pv)
+			u.ID = owner
+			if other.Code != 404 {
+				t.Fatalf("private sticky visible: %d", other.Code)
+			}
+		}
+	}
+	delete(pv, "sticky")
 	if r := call(s.bookPDFPutInk, "PUT", "/ink", putInkBody, pv); r.Code != 200 || !strings.Contains(r.Body.String(), `"version":1`) {
 		t.Fatalf("put ink failed: %d %s", r.Code, r.Body.String())
 	}

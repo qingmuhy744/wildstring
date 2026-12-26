@@ -1,3 +1,4 @@
+import { PodcastCover } from './podcast-cover';
 import { PodcastTranscript, useEpisodeTranscript } from './podcast-transcript';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -41,7 +42,7 @@ export function PodcastEpisodeDialog({
   );
   const session = useEpisodeTranscript(transcript ? episode.id : null);
   useEffect(() => openModalDialog(dialog.current), []);
-  const extension = new URL(episode.audio_url).pathname.match(
+  const extension = new URL(episode.audio_url, location.href).pathname.match(
     /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i,
   )?.[1];
   const isFavorited = favorites.isFavorite(episode);
@@ -67,7 +68,7 @@ export function PodcastEpisodeDialog({
       <header className="episode-dialog-header">
         <div className="episode-dialog-identity">
           <div className="episode-dialog-cover" aria-hidden="true">
-            {podcast.cover_url ? <img src={podcast.cover_url} alt="" /> : <Icon name="podcast" />}
+            <PodcastCover src={podcast.cover_url} />
           </div>
           <div className="episode-dialog-heading">
             <span className="episode-dialog-programme">{podcast.title}</span>

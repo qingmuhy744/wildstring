@@ -21,7 +21,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -207,20 +210,62 @@ private fun EraserIcon(name: String) {
 
 @Composable
 private fun PenIcon(brush: PdfBrush, name: String) {
-    val icon = when (brush.nib) {
-        Nib.Ballpoint -> Icons.Default.Edit
-        Nib.Fountain -> Icons.Default.Draw
-        Nib.Fineliner -> Icons.Default.DriveFileRenameOutline
-        Nib.Marker -> Icons.Default.BorderColor
-        Nib.Pencil -> Icons.Default.ModeEditOutline
-        Nib.Brush -> Icons.Default.Brush
-        Nib.Paint -> Icons.Default.FormatPaint
-        Nib.Dashed -> Icons.Default.MoreHoriz
-    }
+    val ink = LocalContentColor.current
+    val color = Color(0xff000000.toInt() or brush.color)
+    val outline = MaterialTheme.colorScheme.outline
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Icon(icon, name, Modifier.size(21.dp))
-        Box(Modifier.size(20.dp, 4.dp).background(Color(0xff000000.toInt() or brush.color), CircleShape)
-            .border(.5.dp, MaterialTheme.colorScheme.outline, CircleShape))
+        Canvas(Modifier.size(28.dp).semantics { contentDescription = name }) {
+            scale(size.width / 28f, pivot = Offset.Zero) {
+                rotate(38f, Offset(14f, 14f)) {
+                    val nib = brush.nib
+                    val broad = nib == Nib.Marker || nib == Nib.Paint
+                    val width = if (broad) 11f else if (nib == Nib.Fineliner) 5f else 7f
+                    val end = if (nib == Nib.Fountain || nib == Nib.Brush) 14f else 18f
+                    drawLine(ink, Offset(14f, 2f), Offset(14f, end), width)
+                    drawLine(color, Offset(14f, 4f), Offset(14f, end - 2f), width - 2.5f)
+                    val tip = Path()
+                    when (nib) {
+                        Nib.Fountain -> {
+                            tip.moveTo(11f, 15f); tip.lineTo(9f, 20f); tip.lineTo(14f, 27f)
+                            tip.lineTo(19f, 20f); tip.lineTo(17f, 15f); tip.close()
+                            drawPath(tip, ink, style = Stroke(1.6f))
+                            drawLine(ink, Offset(14f, 20f), Offset(14f, 26f), 1.3f)
+                            drawCircle(ink, 1.5f, Offset(14f, 20f))
+                        }
+                        Nib.Marker, Nib.Paint -> {
+                            tip.moveTo(10f, 19f); tip.lineTo(10f, 26f)
+                            tip.lineTo(18f, if (nib == Nib.Marker) 23f else 26f)
+                            tip.lineTo(18f, 19f); tip.close()
+                            drawPath(tip, color); drawPath(tip, ink, style = Stroke(1.4f))
+                        }
+                        Nib.Brush -> {
+                            tip.moveTo(11f, 15f); tip.cubicTo(6f, 21f, 14f, 22f, 12f, 27f)
+                            tip.cubicTo(19f, 24f, 20f, 19f, 17f, 15f); tip.close()
+                            drawPath(tip, ink)
+                        }
+                        Nib.Fineliner -> {
+                            drawLine(ink, Offset(14f, 19f), Offset(14f, 23f), 4f)
+                            drawLine(ink, Offset(14f, 23f), Offset(14f, 27f), 1.5f)
+                        }
+                        else -> {
+                            tip.moveTo(10.5f, 19f); tip.lineTo(17.5f, 19f); tip.lineTo(14f, 26f); tip.close()
+                            drawPath(tip, ink, style = Stroke(1.4f))
+                            if (nib == Nib.Ballpoint) {
+                                drawCircle(ink, 1.6f, Offset(14f, 26f))
+                                drawLine(ink, Offset(19.5f, 3f), Offset(19.5f, 11f), 1.6f)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            val segments = if (brush.nib == Nib.Dashed) 3 else 1
+            repeat(segments) {
+                Box(Modifier.size(if (segments == 1) 24.dp else 6.dp, 4.dp).background(color, CircleShape)
+                    .border(.5.dp, outline, CircleShape))
+            }
+        }
     }
 }
 

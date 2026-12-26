@@ -175,7 +175,7 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 		if err = reader.restore(ctx, tx, id, retry); err != nil {
 			return err
 		}
-		if err = reader.prepare(ctx, tx, u); err != nil {
+		if err = reader.prepare(r, s, tx, u); err != nil {
 			return err
 		}
 		if selected == nil {

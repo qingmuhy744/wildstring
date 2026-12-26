@@ -45,10 +45,14 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -401,6 +405,47 @@ internal fun PodcastQueueRows(
     }
 }
 
+private class QueueRemoval(val title: String, val restore: () -> Unit)
+
+@Composable
+private fun QueueUndoBar(
+    latest: QueueRemoval, count: Int, dismissAll: () -> Unit, undo: () -> Unit, modifier: Modifier,
+) {
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(latest) {
+        delay(accessibility?.calculateRecommendedTimeoutMillis(4000L, containsText = true, containsControls = true) ?: 4000L)
+        dismissAll()
+    }
+    SwipeToDismissBox(
+        state = rememberSwipeToDismissBoxState(),
+        modifier = modifier.testTag("queue-undo-bar").semantics {
+            liveRegion = LiveRegionMode.Polite
+            dismiss { dismissAll(); true }
+        },
+        backgroundContent = {},
+        onDismiss = { dismissAll() },
+    ) {
+        Surface(
+            Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp,
+        ) {
+            Row(
+                Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(latest.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.queue_removed_count, count),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(undo) { Text(stringResource(R.string.queue_undo)) }
+            }
+        }
+    }
+}
+
 /** Only the handle starts a reorder; the rest of the row keeps ordinary tap/scroll behavior. */
 @Composable
 internal fun QueueList(
@@ -432,19 +477,15 @@ internal fun QueueList(
     val edge = with(density) { 64.dp.toPx() }
     val speed = with(density) { 900.dp.toPx() }
     val elevation = with(density) { 6.dp.toPx() }
-    val snackbar = remember { SnackbarHostState() }
+    val removals = remember { mutableStateListOf<QueueRemoval>() }
+    val endInset = if (removals.isEmpty()) bottomInset else 0.dp
     val dismissalEpochs = remember { mutableStateMapOf<String, Int>() }
-    val removedLabel = stringResource(R.string.queue_removed)
-    val undoLabel = stringResource(R.string.queue_undo)
     val swipeRemove by rememberUpdatedState(onSwipeRemove)
     fun offerUndo(row: QueueRow, restore: () -> Unit) {
-        scope.launch {
-            val result = snackbar.showSnackbar(removedLabel, undoLabel, duration = SnackbarDuration.Short)
-            if (result == SnackbarResult.ActionPerformed) {
-                dismissalEpochs[row.entryId] = (dismissalEpochs[row.entryId] ?: 0) + 1
-                restore()
-            }
-        }
+        removals.add(QueueRemoval(row.title) {
+            dismissalEpochs[row.entryId] = (dismissalEpochs[row.entryId] ?: 0) + 1
+            restore()
+        })
     }
 
     LaunchedEffect(Unit) {
@@ -480,8 +521,9 @@ internal fun QueueList(
             if (direction != 0f) { list.scrollBy(direction * speed * elapsed); drag.reorder() }
         }
     }
-    Box(modifier) {
-    Column(Modifier.fillMaxWidth()) {
+    // Reserve the footer before measuring the list so its last row remains reachable.
+    Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
+    Column(Modifier.fillMaxWidth().weight(1f, fill = false)) {
         Row(headerModifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 title,
@@ -498,7 +540,7 @@ internal fun QueueList(
                 }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.queue_locate_current), fontSize = 12.sp) }
             }
             if (onClear != null && rows.isNotEmpty()) {
-                TextButton(onClear, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("queue-clear")) {
+                TextButton({ removals.clear(); onClear() }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("queue-clear")) {
                     Text(stringResource(R.string.clear), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -547,8 +589,8 @@ internal fun QueueList(
                 },
             state = list, userScrollEnabled = drag.entryId == null,
             // Inset cards with a gap, like the podcast queue, so the list ends as a soft block above the gesture bar.
-            contentPadding = if (flatRows) PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp + bottomInset)
-                else PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp + bottomInset),
+            contentPadding = if (flatRows) PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp + endInset)
+                else PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp + endInset),
             verticalArrangement = Arrangement.spacedBy(if (flatRows) 2.dp else 8.dp),
         ) {
             itemsIndexed(ordered, key = { _, row -> row.entryId }) { index, row ->
@@ -639,7 +681,13 @@ internal fun QueueList(
             }
         }
     }
-    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(8.dp))
+    removals.lastOrNull()?.let { latest ->
+        QueueUndoBar(
+            latest, removals.size, dismissAll = removals::clear,
+            undo = { removals.removeLastOrNull()?.restore?.invoke() },
+            modifier = Modifier.padding(bottom = bottomInset).padding(8.dp),
+        )
+    }
     }
 }
 

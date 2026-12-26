@@ -7,12 +7,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,9 +68,15 @@ internal fun notePages(remote: List<InkPageSummary>, drafts: Map<Int, List<PdfSt
     return items.values.toList()
 }
 
+internal enum class PdfTab(val label: Int) { Contents(R.string.books_contents), Notes(R.string.ink_notes) }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PdfNotes(
+internal fun PdfNotebook(
     vm: MusicViewModel,
+    directory: BookDirectory,
+    initialTab: PdfTab,
+    stickies: PdfStickies,
     bookId: String,
     bookTitle: String,
     sha256: String,
@@ -77,6 +88,64 @@ internal fun PdfNotes(
     openModels: (String) -> Unit,
     close: () -> Unit,
     select: (Int) -> Unit,
+) {
+    val pager = rememberPagerState(initialPage = initialTab.ordinal) { PdfTab.entries.size }
+    val scope = rememberCoroutineScope()
+    val task by vm.inkRecognition.bookTask.collectAsStateWithLifecycle()
+    fun dismiss() {
+        if (task.phase == RecognitionPhase.Running && task.bookId == bookId) vm.inkRecognition.collapseBook()
+        close()
+    }
+    Dialog(
+        onDismissRequest = ::dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(
+            Modifier.safeDrawingPadding().imePadding().padding(16.dp)
+                .widthIn(max = 600.dp).heightIn(max = 640.dp).fillMaxWidth().fillMaxHeight()
+                .testTag("pdf-notebook"),
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PrimaryTabRow(pager.currentPage, Modifier.weight(1f)) {
+                        PdfTab.entries.forEachIndexed { index, tab ->
+                            Tab(
+                                selected = pager.currentPage == index,
+                                onClick = { scope.launch { pager.scrollToPage(index) } },
+                                modifier = Modifier.testTag(if (tab == PdfTab.Contents) "pdf-contents-tab" else "pdf-notes"),
+                                text = { Text(stringResource(tab.label)) },
+                            )
+                        }
+                    }
+                    IconButton({
+                        dismiss()
+                        stickies.placing = true
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.NoteAdd, stringResource(R.string.pdf_sticky_add))
+                    }
+                    IconButton(::dismiss, Modifier.testTag("pdf-contents-close")) {
+                        Icon(Icons.Default.Close, stringResource(R.string.close))
+                    }
+                }
+                HorizontalPager(pager, Modifier.fillMaxSize().padding(top = 12.dp).testTag("pdf-notebook-pages"),
+                    verticalAlignment = Alignment.Top) { tab ->
+                    if (tab == PdfTab.Contents.ordinal) PdfContents(
+                        vm.repository, directory, current, Modifier.fillMaxSize().testTag("pdf-contents"),
+                        previewEmpty = true, select = select,
+                    )
+                    else PdfNotes(vm, bookId, bookTitle, sha256, pages, current, ink, pending, aspect, stickies, openModels, ::dismiss, select)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfNotes(
+    vm: MusicViewModel, bookId: String, bookTitle: String, sha256: String, pages: PdfPages,
+    current: Int, ink: PdfInkState, pending: List<Pair<Int, PdfInkState>>, aspect: Float,
+    stickies: PdfStickies, openModels: (String) -> Unit, close: () -> Unit, select: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val owner = remember { RequestOwner(vm.repository.session.cacheScope()) }
@@ -129,135 +198,132 @@ internal fun PdfNotes(
     val modelState = modelStates[language] ?: ModelPackState.Unknown
     val langLabel = stringResource(if (language == "zh-Hans") R.string.ink_language_cn else R.string.ink_language_en)
 
-    Dialog(
-        onDismissRequest = {
-            if (thisBookRunning) vm.inkRecognition.collapseBook()
-            close()
-        },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        Surface(
-            Modifier.safeDrawingPadding().imePadding().padding(16.dp)
-                .widthIn(max = 600.dp).heightIn(max = 640.dp).fillMaxWidth().fillMaxHeight()
-                .testTag("pdf-notebook"),
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ink_book), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    IconButton(
-                        onClick = {
-                            if (thisBookRunning) vm.inkRecognition.collapseBook()
-                            close()
-                        },
-                        modifier = Modifier.testTag("pdf-notes-close"),
-                    ) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
+    val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    Column(Modifier.fillMaxSize()) {
+        stickies.failure?.let {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                TextButton({ stickies.refresh++ }) { Text(stringResource(R.string.books_retry)) }
+            }
+        }
+        failure?.let {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                TextButton({ notes = null; retry++ }) { Text(stringResource(R.string.books_retry)) }
+            }
+        }
+        when {
+            all == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            all.isEmpty() && stickies.pins.isEmpty() -> if (failure == null && stickies.failure == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.ink_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            else -> {
+                OutlinedTextField(
+                    query, { query = it },
+                    Modifier.fillMaxWidth().testTag("pdf-note-search"),
+                    placeholder = { Text(stringResource(R.string.ink_search)) },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    singleLine = true,
+                )
+                val term = query.trim()
+                val results = all.filter { note ->
+                    term.isEmpty() || (note.page + 1).toString().contains(term) ||
+                        storedNotes[note.page]?.effectiveText.orEmpty().contains(term, ignoreCase = true)
                 }
-                failure?.let {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                        TextButton({ notes = null; retry++ }) { Text(stringResource(R.string.books_retry)) }
-                    }
+                val pins = stickies.pins.filter { pin ->
+                    pin.text.contains(term, ignoreCase = true) || (pin.page + 1).toString().contains(term)
                 }
-                when {
-                    all == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    all.isEmpty() -> if (failure == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.ink_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                    items(pins, key = { it.id }) { pin ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("sticky-row")
+                            .clickable { select(pin.page); stickies.editor = pin }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.StickyNote2, stringResource(R.string.pdf_sticky), tint = MaterialTheme.colorScheme.primary)
+                            Text(pin.text.ifEmpty { stringResource(R.string.pdf_sticky_handwritten) },
+                                Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.pdf_page_number_label, pin.page + 1), style = MaterialTheme.typography.labelMedium)
+                        }
                     }
-                    else -> {
-                        OutlinedTextField(
-                            query, { query = it },
-                            Modifier.fillMaxWidth().testTag("pdf-note-search"),
-                            placeholder = { Text(stringResource(R.string.ink_search)) },
-                            leadingIcon = { Icon(Icons.Default.Search, null) },
-                            singleLine = true,
+                    if (results.isEmpty() && pins.isEmpty()) item {
+                        Text(stringResource(R.string.ink_no_matches), Modifier.padding(vertical = 24.dp))
+                    }
+                    items(results, key = { it.page }) { note ->
+                        NoteRow(
+                            note = note,
+                            pages = pages,
+                            current = ink.takeIf { note.page == current },
+                            aspect = aspect,
+                            stored = storedNotes[note.page],
+                            onSelect = { select(note.page) },
+                            onEdit = {
+                                editingNote = note to storedNotes[note.page]?.effectiveText.orEmpty()
+                            },
                         )
-                        val term = query.trim()
-                        val results = all.filter { note ->
-                            term.isEmpty() || (note.page + 1).toString().contains(term) ||
-                                storedNotes[note.page]?.effectiveText.orEmpty().contains(term, ignoreCase = true)
+                    }
+                }
+                if (all.isEmpty() || !pad || WindowInsets.ime.getBottom(LocalDensity.current) > 0) return@Column
+                HorizontalDivider()
+                if (thisBookRunning) {
+                    Spacer(Modifier.height(8.dp))
+                    val progress = if (bookTask.total > 0) bookTask.processed.toFloat() / bookTask.total else 0f
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stringResource(R.string.ink_progress, bookTask.processed, bookTask.total),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton({ vm.inkRecognition.cancelBook() }, Modifier.testTag("pdf-book-rec-cancel")) {
+                            Text(stringResource(R.string.ink_cancel_task))
                         }
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                            if (results.isEmpty()) item {
-                                Text(stringResource(R.string.ink_no_matches), Modifier.padding(vertical = 24.dp))
-                            }
-                            items(results, key = { it.page }) { note ->
-                                NoteRow(
-                                    note = note,
-                                    pages = pages,
-                                    current = ink.takeIf { note.page == current },
-                                    aspect = aspect,
-                                    stored = storedNotes[note.page],
-                                    onSelect = { select(note.page) },
-                                    onEdit = {
-                                        editingNote = note to storedNotes[note.page]?.effectiveText.orEmpty()
-                                    },
-                                )
-                            }
+                        TextButton({ vm.inkRecognition.collapseBook(); close() }, Modifier.testTag("pdf-book-rec-hide")) {
+                            Text(stringResource(R.string.ink_collapse_continue))
                         }
-                        HorizontalDivider()
-                        if (thisBookRunning) {
-                            Spacer(Modifier.height(8.dp))
-                            val progress = if (bookTask.total > 0) bookTask.processed.toFloat() / bookTask.total else 0f
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                stringResource(R.string.ink_progress, bookTask.processed, bookTask.total),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton({ vm.inkRecognition.cancelBook() }, Modifier.testTag("pdf-book-rec-cancel")) {
-                                    Text(stringResource(R.string.ink_cancel_task))
-                                }
-                                TextButton({ vm.inkRecognition.collapseBook(); close() }, Modifier.testTag("pdf-book-rec-hide")) {
-                                    Text(stringResource(R.string.ink_collapse_continue))
-                                }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en).forEach { (id, label) ->
+                            FilterChip(language == id, { language = id }, { Text(stringResource(label)) })
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (modelState != ModelPackState.Downloaded) {
+                            Button(onClick = { close(); openModels(language) }, Modifier.testTag("pdf-notes-go-settings")) {
+                                Text(stringResource(R.string.ink_model_go_settings))
                             }
                         } else {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Button(
+                                onClick = {
+                                    vm.inkRecognition.startBook(
+                                        bookId, bookTitle, sha256, all, pages, ink, current, aspect, language, owner,
+                                    ) { pageNum, saved -> storedNotes[pageNum] = saved }
+                                },
+                                modifier = Modifier.testTag("pdf-recognize"),
                             ) {
-                                listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en).forEach { (id, label) ->
-                                    FilterChip(language == id, { language = id }, { Text(stringResource(label)) })
-                                }
-                                Spacer(Modifier.weight(1f))
-                                if (modelState != ModelPackState.Downloaded) {
-                                    Button(onClick = { close(); openModels(language) }, Modifier.testTag("pdf-notes-go-settings")) {
-                                        Text(stringResource(R.string.ink_model_go_settings))
-                                    }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            vm.inkRecognition.startBook(
-                                                bookId, bookTitle, sha256, all, pages, ink, current, aspect, language, owner,
-                                            ) { pageNum, saved -> storedNotes[pageNum] = saved }
-                                        },
-                                        modifier = Modifier.testTag("pdf-recognize"),
-                                    ) {
-                                        Text(stringResource(if (storedNotes.isNotEmpty()) R.string.ink_update else R.string.ink_recognize))
-                                    }
-                                }
+                                Text(stringResource(if (storedNotes.isNotEmpty()) R.string.ink_update else R.string.ink_recognize))
                             }
-                            Text(
-                                when {
-                                    modelState != ModelPackState.Downloaded -> stringResource(R.string.ink_model_missing, langLabel)
-                                    bookTask.phase == RecognitionPhase.Completed && bookTask.failedPages > 0 ->
-                                        stringResource(R.string.ink_recognition_error)
-                                    storedNotes.isNotEmpty() -> stringResource(R.string.ink_indexed, storedNotes.size, all.size)
-                                    else -> ""
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (bookTask.phase == RecognitionPhase.Completed && bookTask.failedPages > 0) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
                         }
                     }
+                    Text(
+                        when {
+                            modelState != ModelPackState.Downloaded -> stringResource(R.string.ink_model_missing, langLabel)
+                            bookTask.phase == RecognitionPhase.Completed && bookTask.failedPages > 0 ->
+                                stringResource(R.string.ink_recognition_error)
+                            storedNotes.isNotEmpty() -> stringResource(R.string.ink_indexed, storedNotes.size, all.size)
+                            else -> ""
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (bookTask.phase == RecognitionPhase.Completed && bookTask.failedPages > 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
                 }
             }
         }

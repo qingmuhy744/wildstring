@@ -21,6 +21,9 @@ func agentModelRequest(c modelConnection, messages []object, definitions []objec
 					item[key] = value
 				}
 			}
+			if jpeg, ok := message["_jpeg"].(string); ok {
+				item["content"] = []object{{"type": "text", "text": message["content"]}, {"type": "image_url", "image_url": object{"url": "data:image/jpeg;base64," + jpeg}}}
+			}
 			clean = append(clean, item)
 		}
 		body := object{"model": c.Model, "messages": clean, "max_tokens": c.MaxOutputTokens, "stream": false}
@@ -56,7 +59,10 @@ func agentModelRequest(c modelConnection, messages []object, definitions []objec
 			} else if m["role"] == "tool" {
 				input = append(input, object{"type": "function_call_output", "call_id": m["tool_call_id"], "output": m["content"]})
 			} else {
-				content, _ := m["content"].(string)
+				content := m["content"]
+				if jpeg, ok := m["_jpeg"].(string); ok {
+					content = []object{{"type": "input_text", "text": content}, {"type": "input_image", "image_url": "data:image/jpeg;base64," + jpeg}}
+				}
 				input = append(input, object{"role": m["role"], "content": content})
 			}
 		}
@@ -162,7 +168,11 @@ func agentModelRequest(c modelConnection, messages []object, definitions []objec
 					contents = append(contents, object{"role": "user", "parts": []object{part}, "tool_turn": true})
 				}
 			default:
-				contents = append(contents, object{"role": "user", "parts": []object{{"text": text}}})
+				parts := []object{{"text": text}}
+				if jpeg, ok := m["_jpeg"].(string); ok {
+					parts = append(parts, object{"inlineData": object{"mimeType": "image/jpeg", "data": jpeg}})
+				}
+				contents = append(contents, object{"role": "user", "parts": parts})
 			}
 		}
 		for _, part := range contents {

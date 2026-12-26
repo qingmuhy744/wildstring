@@ -318,6 +318,118 @@ a {
   font-size: 12px;
   color: var(--muted);
 }
+
+.login-page.sign-in {
+  max-width: none;
+  padding: clamp(16px, 4vw, 56px);
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 25% 62%, rgb(var(--accent-rgb) / 7%), transparent 65%), var(--bg);
+}
+.sign-in-panel {
+  width: min(100%, 984px);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 48% minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  overflow: clip;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 16px 56px rgb(50 24 16 / 6%);
+}
+.sign-in .login-topbar {
+  grid-area: 1 / 1 / 2 / -1;
+  padding: 30px 36px 0;
+  z-index: 1;
+}
+.sign-in-landscape {
+  grid-area: 1 / 1 / -1 / 2;
+  position: relative;
+  --horizon: #f4af83;
+  --ridge: #692c2a;
+  background: linear-gradient(155deg, #ffefe1, #ffddbc 48%, #ffbd93);
+}
+[data-theme='dark'] .sign-in-landscape {
+  --horizon: #9e5450;
+  --ridge: #391e26;
+  background: linear-gradient(155deg, #241e24, #633533 48%, #e38c5c);
+}
+.sign-in-landscape svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sign-in .login-layout {
+  grid-area: 2 / 2;
+  padding: 40px clamp(36px, 5vw, 72px) 76px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sign-in .login-card {
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.sign-in .login-card h1 {
+  font-size: 28px;
+  margin-bottom: 28px;
+}
+.sign-in .login-card label {
+  font-size: 14px;
+  font-weight: 500;
+}
+.sign-in .login-card input {
+  min-height: 46px;
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .sign-in-panel {
+    max-width: 440px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sign-in .login-topbar {
+    align-self: start;
+    padding: 16px 20px;
+    gap: 8px;
+  }
+  .sign-in .theme-control span {
+    display: none;
+  }
+  .sign-in .brand {
+    font-size: 20px;
+    gap: 6px;
+  }
+  .sign-in .mark {
+    width: 32px;
+  }
+  .sign-in-landscape {
+    grid-area: 1 / 1;
+    height: clamp(165px, 25svh, 196px);
+  }
+  .sign-in-landscape svg {
+    top: auto;
+    height: 85%;
+  }
+  .sign-in-landscape circle {
+    cx: 238px;
+    cy: 254px;
+    r: 47px;
+  }
+  .sign-in .theme-control select {
+    background-color: var(--surface);
+    color: var(--text);
+  }
+  .sign-in .login-layout {
+    grid-area: 2 / 1;
+    padding: 28px clamp(20px, 6vw, 32px) 32px;
+  }
+  .sign-in .login-card h1 {
+    font-size: 24px;
+    margin-bottom: 22px;
+  }
+}
 .connection-page {
   max-width: 900px;
   margin: auto;

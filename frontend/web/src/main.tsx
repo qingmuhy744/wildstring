@@ -59,65 +59,94 @@ function Login({
     }
   }
   return (
-    <main className="login-page">
-      <div className="login-topbar">
-        <Brand />
-        <ThemeControl />
-      </div>
-      <div className="login-layout">
-        <section className="login-card" aria-labelledby="login-title">
-          <h1 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h1>
-          {configured ? (
-            <form onSubmit={submit}>
-              {notice && <p role="status">{notice}</p>}
-              <label>
-                {t('login.username')}
-                <input
-                  name="username"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  required
-                  maxLength={32}
-                  autoComplete="username"
-                  placeholder={t('login.usernamePlaceholder')}
-                  autoFocus
+    <main className="login-page sign-in">
+      <div className="sign-in-panel">
+        <div className="login-topbar">
+          <Brand />
+          <ThemeControl />
+        </div>
+        <div className="sign-in-landscape" aria-hidden="true">
+          <svg viewBox="0 0 480 540" preserveAspectRatio="xMidYMid slice" fill="none">
+            <defs>
+              <linearGradient id="sun" x2="0" y2="1">
+                <stop stopColor="#feaa73" />
+                <stop offset="1" stopColor="#e85733" />
+              </linearGradient>
+              <linearGradient id="dusk" x2="0.3" y2="1">
+                <stop stopColor="#e47752" />
+                <stop offset="1" stopColor="#883733" />
+              </linearGradient>
+            </defs>
+            <circle cx="312" cy="228" r="78" fill="url(#sun)" />
+            <path fill="var(--horizon)" d="M0 243C145 164 249 361 480 190V540H0Z" />
+            <path fill="#e67d5c" d="M0 292C162 356 284 156 480 277V540H0Z" />
+            <path fill="url(#dusk)" d="M0 310C218 115 270 472 480 282V540H0Z" />
+            <path fill="var(--ridge)" d="M0 404C208 493 300 245 480 367V540H0Z" />
+            <g stroke="#ffe3bd" strokeWidth="1.1" opacity=".66">
+              {Array.from({ length: 40 }, (_, i) => (
+                <path
+                  key={i}
+                  d={`M-5 ${277 + i * 5} C172 ${470 - i * 6} 321 ${156 + i * 9} 485 ${307 + i * 3}`}
                 />
-              </label>
-              <label>
-                {t('login.password')}
-                <input
-                  name="password"
-                  type="password"
-                  required
-                  maxLength={128}
-                  autoComplete="current-password"
-                  placeholder={t('login.passwordPlaceholder')}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </label>
-              {error && (
-                <p role="alert" className="error">
-                  {error}
+              ))}
+            </g>
+          </svg>
+        </div>
+        <div className="login-layout">
+          <section className="login-card" aria-labelledby="login-title">
+            <h1 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h1>
+            {configured ? (
+              <form onSubmit={submit}>
+                {notice && <p role="status">{notice}</p>}
+                <label>
+                  {t('login.username')}
+                  <input
+                    name="username"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    required
+                    maxLength={32}
+                    autoComplete="username"
+                    placeholder={t('login.usernamePlaceholder')}
+                    autoFocus
+                  />
+                </label>
+                <label>
+                  {t('login.password')}
+                  <input
+                    name="password"
+                    type="password"
+                    required
+                    maxLength={128}
+                    autoComplete="current-password"
+                    placeholder={t('login.passwordPlaceholder')}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </label>
+                {error && (
+                  <p role="alert" className="error">
+                    {error}
+                  </p>
+                )}
+                <button className="primary" disabled={busy}>
+                  {busy ? t('login.submitting') : t('login.submit')}
+                </button>
+              </form>
+            ) : (
+              <>
+                <p className="muted">{t('login.setupHint')}</p>
+                <code>make docker-admin</code>
+                <p className="muted">
+                  {t('login.setupLocalBefore')}
+                  <code>make admin</code>
+                  {t('login.setupLocalAfter')}
                 </p>
-              )}
-              <button className="primary" disabled={busy}>
-                {busy ? t('login.submitting') : t('login.submit')}
-              </button>
-            </form>
-          ) : (
-            <>
-              <p className="muted">{t('login.setupHint')}</p>
-              <code>make docker-admin</code>
-              <p className="muted">
-                {t('login.setupLocalBefore')}
-                <code>make admin</code>
-                {t('login.setupLocalAfter')}
-              </p>
-              <button onClick={() => location.reload()}>{t('login.setupDone')}</button>
-            </>
-          )}
-        </section>
+                <button onClick={() => location.reload()}>{t('login.setupDone')}</button>
+              </>
+            )}
+          </section>
+        </div>
       </div>
     </main>
   );

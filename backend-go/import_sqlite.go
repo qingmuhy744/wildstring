@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -146,8 +147,8 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 	if err := sdb.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return nil, fmt.Errorf("read SQLite schema version: %w", err)
 	}
-	if version < 86 || version > 88 {
-		return nil, fmt.Errorf("unsupported SQLite schema version %d (expected 86, 87 or 88)", version)
+	if version < 86 || version > 89 {
+		return nil, fmt.Errorf("unsupported SQLite schema version %d (expected 86–89)", version)
 	}
 
 	secretsDir := os.Getenv("WILDSTRING_GO_AGENT_SECRETS_DIR")
@@ -782,7 +783,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 	rows, err := imp.sdb.QueryContext(ctx, `SELECT
 		t.id, t.library_id, t.path, t.title, t.title_source, t.artists, t.album, t.album_artists,
 		t.track_number, t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels,
-		t.has_cover, t.size_bytes, t.mtime_ns, t.status, t.search_text, t.album_id,
+		t.size_bytes, t.mtime_ns, t.status, t.search_text, t.album_id,
 		t.added_at, t.extra, t.sha256,
 		tm.observed, tm.overrides, tm.version,
 		tl.text, tl.version, tl.remote_text, tl.selected_candidate, tl.portable_bundle,
@@ -809,11 +810,10 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 		var lyrics sqliteLyrics
 		var trackNum, discNum, sampleRate, channels, tmVersion, tlVersion sql.NullInt64
 		var durationMS, sizeBytes, mtimeNS int64
-		var hasCover int
 		if err := rows.Scan(
 			&id, &libID, &relOrAbsPath, &title, &titleSource, &artistsJSON, &album, &albumArtistsJSON,
 			&trackNum, &discNum, &durationMS, &format, &sampleRate, &channels,
-			&hasCover, &sizeBytes, &mtimeNS, &status, &searchText, &albumID,
+			&sizeBytes, &mtimeNS, &status, &searchText, &albumID,
 			&addedAt, &extraJSON, &sha256Str,
 			&observed, &overrides, &tmVersion,
 			&lyrics.Text, &tlVersion, &lyrics.Remote, &lyrics.Selection, &lyrics.Bundle,
@@ -854,20 +854,18 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			}
 		}
 
-		// Check sidecar cover file (covers/<sha256>.jpg)
+		// The old has_cover flag did not identify a file. Rebuild the base
+		// artwork before migrating any manual choices and their undo state.
 		var coverPath *string
-		if sha256Str.Valid && len(sha256Str.String) == 64 {
-			covSrc := imp.resolveMediaCandidate(
-				filepath.Join(imp.opts.dataDir, "covers", sha256Str.String+".jpg"),
-				filepath.Join(libRoot, "covers", sha256Str.String+".jpg"),
-			)
-			if covSrc != "" {
-				covDst := filepath.ToSlash(filepath.Join("imported", importID(libID), "covers", sha256Str.String+".jpg"))
-				if covRel, cerr := imp.transferMedia(covSrc, covDst); cerr != nil {
-					return cerr
-				} else if covRel != "" {
-					coverPath = &covRel
-				}
+		var coverSource string
+		if srcPath != "" && !imp.opts.dryRun {
+			managed := filepath.Dir(filepath.Join(imp.opts.mediaDir, remapped))
+			cover, origin, err := imp.importTrackCover(ctx, srcPath, managed, ext, sizeBytes)
+			if err != nil {
+				return fmt.Errorf("cover for %s: %w", id, err)
+			}
+			if cover != "" {
+				coverPath, coverSource = &cover, origin
 			}
 		}
 
@@ -915,7 +913,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			"size_bytes":          sizeBytes,
 			"relative_path":       relOrAbsPath,
 			"status":              stringOr(status, "available"),
-			"has_cover":           hasCover != 0 || coverPath != nil,
+			"has_cover":           coverPath != nil,
 			"added_at":            addedTime,
 			"composers":           sliceOrEmpty(extra["composers"]),
 			"lyricists":           sliceOrEmpty(extra["lyricists"]),
@@ -929,9 +927,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			"description":         stringOr(extra["description"], ""),
 		}
 		if coverPath != nil {
-			meta["cover_source"] = "override"
-		} else if hasCover != 0 {
-			meta["cover_source"] = "embedded"
+			meta["cover_source"] = coverSource
 		}
 		for k, v := range extra {
 			if _, exists := meta[k]; !exists {
@@ -1463,6 +1459,27 @@ func (imp *sqliteImporter) migrateEditHistory(ctx context.Context, tx pgx.Tx) er
 
 // --- Domain 7: Podcasts ---
 
+var legacyShowChars = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+func (imp *sqliteImporter) legacyPodcastCover(id string) []byte {
+	key := strings.Trim(legacyShowChars.ReplaceAllString(id, "_"), "._-")
+	name := filepath.Join("podcast-"+key[:min(len(key), 96)], "cover.jpg")
+	for _, dir := range []string{imp.opts.dataDir, filepath.Dir(imp.opts.dataDir)} {
+		f, err := os.OpenInRoot(filepath.Join(dir, "podcasts"), name)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
+		f.Close()
+		if err == nil && len(data) <= 8<<20 {
+			if picture, err := normalizedPicture(data, 768, false); err == nil {
+				return picture
+			}
+		}
+	}
+	return nil
+}
+
 func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error {
 	if ok, _ := imp.sqliteHasTable(ctx, "podcast_publishers"); ok {
 		src := imp.queryCount(ctx, "podcast_publishers")
@@ -1547,6 +1564,11 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 					id, title, metaRaw, feedURL, nullStringPtr(itunesID), pid, pubVer,
 					parseNullableTime(itunesChecked), nullStringPtr(itunesStatus)); err != nil {
 					return err
+				}
+				if picture := imp.legacyPodcastCover(id); len(picture) > 0 {
+					if _, err := tx.Exec(ctx, "INSERT INTO podcast_show_artwork(show_id,source_url,image) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", id, coverURL, picture); err != nil {
+						return err
+					}
 				}
 			}
 			n++

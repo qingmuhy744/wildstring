@@ -55,14 +55,14 @@ internal fun PdfContentsSheet(
         val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .78f }
         PdfContents(repository, directory, page,
             Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(horizontal = 16.dp).padding(bottom = 16.dp)
-                .testTag("pdf-contents"), close, select)
+                .testTag("pdf-contents"), close, select = select)
     }
 }
 
 @Composable
 internal fun PdfContents(
     repository: Repository, directory: BookDirectory, page: Int?, modifier: Modifier,
-    close: (() -> Unit)? = null, select: (Int) -> Unit,
+    close: (() -> Unit)? = null, previewEmpty: Boolean = false, select: (Int) -> Unit,
 ) {
     val bookId = directory.id
     var entries by remember(directory) { mutableStateOf(directory.outline) }
@@ -100,7 +100,7 @@ internal fun PdfContents(
             all == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
             all.isEmpty() -> {
                 Text(stringResource(R.string.pdf_no_outline), style = MaterialTheme.typography.bodyMedium)
-                var previews by remember { mutableStateOf(false) }
+                var previews by remember { mutableStateOf(previewEmpty) }
                 if (!previews) {
                     TextButton({ previews = true }, Modifier.testTag("pdf-previews")) { Text(stringResource(R.string.pdf_thumbnails)) }
                 } else PagePreviews(repository, bookId, checkNotNull(directory.manifest), page) {

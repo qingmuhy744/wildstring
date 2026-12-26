@@ -68,12 +68,20 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	defer media.Close()
 	var newer atomic.Bool
 	audio := rssFixtureWAV()
+	artwork, err := os.ReadFile("../tests/fixtures/audio/cover.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/cover.png":
+			hits.Add(1)
+			w.Write(artwork)
 		case "/feed.xml":
 			w.Header().Set("Content-Type", "application/rss+xml")
 			fmt.Fprint(w, `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel>
-				<title>合成 RSS 电台</title><itunes:author>本地夹具</itunes:author><description>合成音频</description>`)
+				<title>合成 RSS 电台</title><itunes:image href="http://broadcast.example.com/cover.png"/><itunes:author>本地夹具</itunes:author><description>合成音频</description>`)
 			fmt.Fprint(w, `<item><guid>one</guid><title>第一期</title><pubDate>Thu, 10 Dec 2026 10:00:00 GMT</pubDate>
 				<itunes:duration>00:06</itunes:duration><enclosure url="/voice.wav" type="audio/wav"/></item>`)
 			if newer.Load() {
@@ -130,6 +138,27 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	detail := owner.request("POST", "/podcasts", feed, 200)
 	show := detail["podcast"].(map[string]any)["id"].(string)
 	episode := detail["episodes"].([]any)[0].(map[string]any)["id"].(string)
+	coverURL := "/podcasts/" + show + "/cover"
+	if doc := detail["podcast"].(map[string]any); doc["cover_url"] != "/api/v1"+coverURL || doc["upstream_cover"] != nil {
+		t.Fatalf("cover must stay on server: %#v", doc)
+	}
+	reader.request("GET", coverURL, nil, 404)
+	for _, stmt := range []string{"", "DELETE FROM podcast_artwork_sources", `UPDATE podcast_shows SET metadata=metadata||'{"upstream_cover":"http://broadcast.example.com/gone.png"}'::jsonb`} {
+		if stmt != "" {
+			if _, err := db.Exec(ctx, stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		resp, err := owner.http.Get(app.URL + "/api/v1" + coverURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || !validMusicCover(body) || hits.Load() != 1 {
+			t.Fatalf("programme cover: %d hits=%d err=%v", resp.StatusCode, hits.Load(), err)
+		}
+	}
 	reader.request("GET", "/podcasts/"+show, nil, 404)
 	reader.request("GET", "/podcasts/episodes/"+episode+"/stream?proxy=1", nil, 404)
 	detail = reader.request("POST", "/podcasts", feed, 200)

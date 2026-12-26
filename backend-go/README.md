@@ -48,7 +48,7 @@ go build -o /tmp/wildstring-go .
 
 ## 从 Python SQLite 迁移
 
-`import-sqlite` 支持 Python SQLite 86、87、88。导入前准备独立 PostgreSQL 空库与独立媒体目录。先启动 PostgreSQL，确认目标数据库没有用户和曲库。保留原有账号，移除 `WILDSTRING_ADMIN_PASSWORD`，导入前不要启动应用服务或写入测试数据。使用 Compose 时先仅运行 `docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait postgres`。
+`import-sqlite` 支持 Python SQLite 86、87、88 和 89。导入前准备独立 PostgreSQL 空库与独立媒体目录。先启动 PostgreSQL，确认目标数据库没有用户和曲库。保留原有账号，移除 `WILDSTRING_ADMIN_PASSWORD`，导入前不要启动应用服务或写入测试数据。使用 Compose 时先仅运行 `docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait postgres`。
 
 1. 正式切换前停止写入和 Worker，等待任务结束，备份数据目录、托管媒体与私有配置。在线演练可使用 SQLite Backup API 获取一致的数据库副本，仍需单独保存同一时间的媒体和章节缓存。WAL 模式下不要直接复制仍在写入的单个主文件。
 2. 按原容器的绝对路径只读挂载源曲库、导入源、播客和书库。`--data-dir` 指向保留 `book_cache`、字体和连接密钥的 Python 数据目录。`--sqlite` 可以指向独立的 SQLite 快照。设置 `WILDSTRING_GO_MEDIA_DIR` 或 `WILDSTRING_DATA_DIR`，让导入与服务启动使用同一媒体根目录。

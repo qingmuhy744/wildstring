@@ -8,6 +8,10 @@ import com.wildstring.app.ui.QueueDragState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.test.platform.app.InstrumentationRegistry
+import com.wildstring.app.ui.darkColors
+import com.wildstring.app.ui.lightColors
+import androidx.compose.material3.Surface
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -149,6 +153,70 @@ class QueueReorderTest {
         val neighbor = compose.onNodeWithTag("queue-row-entry-2").fetchSemanticsNode().boundsInRoot
         assertEquals("Undo must reset the dismissed offset", neighbor.left, restored.left, 1f)
     }
+    @Test fun consecutiveSwipesOfferLatestFirstAndDismissingForgetsTheBatch() {
+        val original = initial.take(5).mapIndexed { i, row ->
+            row.copy(title = if (i == 2) "漫长的歌名".repeat(12) else row.title)
+        }
+        val queue = mutableStateOf(original)
+        val dark = mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
+                Surface(Modifier.safeDrawingPadding().width(400.dp).height(370.dp)) {
+                    QueueList(queue.value, "entry-0", Modifier.fillMaxSize(), flatRows = true,
+                        onPlay = {}, onRemove = {}, onHaptic = {}, onMove = { _, _ -> },
+                        onSwipeRemove = { row ->
+                            val index = queue.value.indexOfFirst { it.entryId == row.entryId }
+                            queue.value = queue.value.toMutableList().apply { removeAt(index) }
+                            ({ queue.value = queue.value.toMutableList().apply { add(index, row) } })
+                        })
+                }
+            }
+        }
+        fun remove(index: Int) {
+            val row = compose.onNodeWithTag("queue-row-entry-$index")
+            row.performTouchInput { swipeLeft() }
+            compose.waitUntil(5_000) { queue.value.none { it.entryId == "entry-$index" } }
+            compose.waitForIdle()
+        }
+        fun capture(name: String) {
+            compose.waitForIdle()
+            Thread.sleep(200)
+            val run = InstrumentationRegistry.getInstrumentation()
+            val image = checkNotNull(run.uiAutomation.takeScreenshot())
+            java.io.File(run.targetContext.getExternalFilesDir(null), name).outputStream().use {
+                image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+            image.recycle()
+        }
+        val bar = compose.onNodeWithTag("queue-undo-bar")
+        val undo = compose.onNodeWithText(uiString(R.string.queue_undo))
+        remove(3)
+        val first = bar.fetchSemanticsNode().boundsInRoot
+        val last = compose.onNodeWithTag("queue-row-entry-4")
+        last.performScrollTo()
+        assertTrue("The last song must scroll clear of the undo bar", last.fetchSemanticsNode().boundsInRoot.bottom <= first.top)
+        remove(2)
+        compose.onNodeWithText(uiString(R.string.queue_removed_count, 2)).assertIsDisplayed()
+        compose.onNodeWithText(original[2].title).assertIsDisplayed()
+        assertEquals(first, bar.fetchSemanticsNode().boundsInRoot)
+        capture("queue-batch-light.png")
+        compose.runOnIdle { dark.value = true }
+        undo.performClick()
+        compose.runOnIdle { assertEquals(original.filterNot { it.entryId == "entry-3" }, queue.value) }
+        compose.onNodeWithText(uiString(R.string.queue_removed_count, 1)).assertIsDisplayed()
+        last.performScrollTo()
+        assertEquals(first, bar.fetchSemanticsNode().boundsInRoot)
+        capture("queue-last-dark.png")
+        undo.performClick()
+        compose.runOnIdle { assertEquals(original, queue.value) }
+        bar.assertDoesNotExist()
+        remove(1)
+        remove(3)
+        bar.performTouchInput { swipeRight() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("queue-undo-bar").fetchSemanticsNodes().isEmpty() }
+        compose.runOnIdle { assertEquals(listOf("entry-0", "entry-2", "entry-4"), queue.value.map { it.entryId }) }
+    }
+
     @Test fun undoBeforeQueueUpdateResetsSwipeAndAllowsAnotherRemoval() {
         var removals = 0
         var undos = 0

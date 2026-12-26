@@ -1,6 +1,8 @@
 package com.wildstring.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -14,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -86,6 +90,7 @@ private fun EditorLayout(
     canSave: Boolean,
     save: suspend () -> Unit,
     twoColumns: Boolean = true,
+    onMarginTap: (() -> Unit)? = null,
     content: @Composable ColumnScope.(Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -94,10 +99,27 @@ private fun EditorLayout(
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val split = twoColumns && LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
         val width = if (split) maxWidth else if (twoColumns) 560.dp else 720.dp
-        Column(Modifier.widthIn(max = width).fillMaxSize()) {
+        val margin = ((maxWidth - width) / 2).coerceAtLeast(0.dp)
+        val leave by rememberUpdatedState(onMarginTap)
+        val margins = if (margin > 0.dp && onMarginTap != null) Modifier.pointerInput(margin) {
+            val edge = margin.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (down.position.x in edge..(size.width - edge)) return@awaitEachGesture
+                // A drag at either scroll limit must never turn into an outside tap.
+                do {
+                    val change = awaitPointerEvent().changes.singleOrNull() ?: return@awaitEachGesture
+                    if (change.isConsumed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                        return@awaitEachGesture
+                    }
+                } while (change.pressed)
+                leave?.invoke()
+            }
+        } else Modifier
+        Column(Modifier.fillMaxSize().then(margins), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.weight(1f).fillMaxWidth().testTag("editor-scroll").verticalScroll(rememberScrollState())
+                    .padding(horizontal = margin + 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 content(split)
@@ -105,9 +127,9 @@ private fun EditorLayout(
             }
             // FeatureDialog owns the IME inset. Keep the save action outside the scrolling form.
             if (saveLabel != null) {
-                HorizontalDivider()
+                HorizontalDivider(Modifier.widthIn(max = width))
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    Modifier.widthIn(max = width).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -411,7 +433,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
 }
 
 @Composable
-internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track) {
+internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Unit) {
     val scope = rememberCoroutineScope()
     val action = remember(track.id) { FeatureAction() }
     val url = vm.repository.url("api", "v1", "manage", "tracks", track.id, "lyrics")
@@ -455,6 +477,7 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track) {
             restore = false
         },
         twoColumns = false,
+        onMarginTap = leave,
     ) {
         EditorHeader(vm, track.coverId, track.title, track.artist)
         val current = record

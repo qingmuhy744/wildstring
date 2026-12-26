@@ -21,6 +21,41 @@ ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS choice_version intege
 ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS source_url text;
 `
 
+func (imp *sqliteImporter) importTrackCover(ctx context.Context, path, managed, format string, size int64) (string, string, error) {
+	source, err := os.OpenRoot(musicAlbumFolder(path))
+	if err != nil {
+		return "", "", err
+	}
+	defer source.Close()
+	name, err := filepath.Rel(source.Name(), path)
+	if err != nil {
+		return "", "", err
+	}
+	audio, err := source.Open(name)
+	if err != nil {
+		return "", "", err
+	}
+	info, probe, native, probeErr := probeAudioWithFallback(ctx, audio, size, format, path)
+	audio.Close()
+	media := imp.opts.mediaDir
+	if len(info.CoverData) > 0 {
+		rel, err := saveNativeCoverBytes(managed, media, info.CoverData, info.CoverExt)
+		return rel, "embedded", err
+	}
+	// A broken track can still have a valid sidecar.
+	if !native && probeErr == nil {
+		if data := readEmbeddedMusicCover(ctx, path, probe); len(data) > 0 {
+			rel, err := saveNativeCoverBytes(managed, media, data, coverExt(data))
+			return rel, "embedded", err
+		}
+	}
+	rel, origin, err := importSidecarCover(source, managed, media, name)
+	if err == nil && rel == "" && filepath.Dir(name) != "." {
+		return importSidecarCover(source, managed, media, filepath.Base(name))
+	}
+	return rel, origin, err
+}
+
 func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) error {
 	if err := imp.transferTables(ctx, tx, []sqliteTable{
 		{"provider_seen", "music_provider_seen", "track_id"},

@@ -205,6 +205,38 @@ func TestReaderScopedConversationsAndAsk(t *testing.T) {
 	}
 	call("DELETE", byBook, nil, 200)
 	call("GET", path, nil, 404)
+	if err := os.WriteFile(filepath.Join(s.media.Name(), "private.pdf"), makeMinimalPDF("Selected PDF text"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE books SET path='private.pdf',sha256='newpdf',reader_revision='r2' WHERE id='book'")
+	area := object{"left": 0, "right": 1, "top": 0, "bottom": 0.2, "image": false}
+	pdf := object{"book_id": "book", "mode": "safe", "sha256": "newpdf", "revision": "r2", "end": readerPosition{}, "pdf": area}
+	ask := object{"reader": pdf, "content": "请赏析", "connection_id": connection}
+	responses <- "已解读"
+	call("POST", "/agent/reader/ask", ask, 200)
+	if p := takePrompt(); !strings.Contains(p, "Selected PDF text") || strings.Contains(p, "海宁") {
+		t.Fatal("wrong PDF text selection", p)
+	}
+	user = "listener"
+	call("POST", "/agent/reader/ask", ask, 404)
+	user = "owner"
+	if call("GET", byBook, nil, 200)["total"] != float64(0) {
+		t.Fatal("temporary PDF question persisted")
+	}
+	area["image"] = true
+	pdfPath := base + "/" + call("POST", base, scoped, 200)["id"].(string)
+	responses <- "图片解读"
+	call("POST", pdfPath+"/messages", ask, 200)
+	if p := takePrompt(); !strings.Contains(p, "data:image/jpeg;base64,") || strings.Contains(p, "Selected PDF text") {
+		t.Fatal("wrong PDF image selection")
+	}
+	stored, _ := json.Marshal(call("GET", pdfPath, nil, 200))
+	if bytes.Contains(stored, []byte("base64,")) || !bytes.Contains(stored, []byte(`"pdf"`)) {
+		t.Fatal("expected coordinates without embedded image")
+	}
+	exec("UPDATE books SET reader_revision='r3' WHERE id='book'")
+	call("POST", pdfPath+"/messages", ask, 409)
+
 }
 
 func TestReaderFontLifecycle(t *testing.T) {
@@ -330,5 +362,15 @@ func TestBookRecapOnlyUsesFinishedLinesOfCurrentAudio(t *testing.T) {
 	passages := result["passages"].([]any)
 	if result["summary"] != "Recap" || len(passages) != 1 || passages[0].(map[string]any)["text"] != "Opening detail" {
 		t.Fatal(result)
+	}
+}
+
+func TestReaderImageProtocols(t *testing.T) {
+	for protocol, field := range map[string]string{"chat_completions": "image_url", "responses": "input_image", "gemini": "inlineData"} {
+		_, body, err := agentModelRequest(modelConnection{Protocol: protocol, Model: "fixture"}, []object{{"role": "user", "content": "describe", "_jpeg": "aW1hZ2U="}}, nil, false)
+		data, _ := json.Marshal(body)
+		if err != nil || !bytes.Contains(data, []byte(field)) || !bytes.Contains(data, []byte("aW1hZ2U=")) || !bytes.Contains(data, []byte("describe")) || bytes.Contains(data, []byte("_jpeg")) {
+			t.Fatal(protocol, string(data), err)
+		}
 	}
 }

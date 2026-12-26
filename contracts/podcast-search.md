@@ -44,7 +44,7 @@
       "itunes_id": "1183662640",
       "title": "声东击西",
       "author": "声东击西",
-      "artwork_url": "https://…/600x600bb.jpg",
+      "artwork_url": "/api/v1/podcasts/directory-cover/…",
       "feed_url": "https://feeds.fireside.fm/shengdongjixi/rss",
       "genres": ["Society & Culture"],
       "episode_count": 434,

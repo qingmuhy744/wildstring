@@ -93,6 +93,12 @@ internal class PdfPageView(
         }
     }
 
+    var onPaper: ((Rect) -> Unit)? = null
+    var placeSticky: ((Float, Float) -> Unit)? = null
+    var selectExcerpt: ((Rect) -> Unit)? = null
+    private val excerptBox = RectF()
+    private var draggingExcerpt = false
+
     private var selection: InkSelection? = null
     private val polygon = mutableListOf<Offset>()
     private var movingFrom: Offset? = null
@@ -332,6 +338,7 @@ internal class PdfPageView(
         val left = if (w <= width) (width - w) / 2 else x.coerceIn(width - w, 0f)
         val top = if (h <= height) (height - h) / 2 else y.coerceIn(height - h, 0f)
         paper.set(left, top, left + w, top + h)
+        onPaper?.invoke(Rect(left, top, left + w, top + h))
         removeCallbacks(refine)
         postDelayed(refine, 160)
         invalidate()
@@ -400,6 +407,10 @@ internal class PdfPageView(
                     paper.top + r.bottom * paper.height(),
                 )
                 canvas.drawBitmap(tile, null, detailBounds, imagePaint)
+            }
+            if (draggingExcerpt) {
+                canvas.drawRect(excerptBox, highlightFill)
+                canvas.drawRect(excerptBox, highlightStroke)
             }
             if (searchHighlights.isNotEmpty()) {
                 val radius = 2f * this@PdfPageView.density
@@ -654,6 +665,45 @@ internal class PdfPageView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
+        placeSticky?.let { place ->
+            if (action == MotionEvent.ACTION_DOWN) {
+                motion?.cancel()
+                cancelTap()
+            }
+            if (action == MotionEvent.ACTION_UP && paper.contains(event.x, event.y)) {
+                place((event.x - paper.left) / paper.width(), (event.y - paper.top) / paper.height())
+            }
+            return true
+        }
+        selectExcerpt?.let { selected ->
+            when (action) {
+                MotionEvent.ACTION_DOWN -> {
+                    motion?.cancel()
+                    cancelTap()
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    downX = event.x.coerceIn(paper.left, paper.right)
+                    downY = event.y.coerceIn(paper.top, paper.bottom)
+                    excerptBox.setEmpty()
+                    draggingExcerpt = !paper.isEmpty
+                }
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (draggingExcerpt) {
+                    excerptBox.set(downX, downY, event.x.coerceIn(paper.left, paper.right), event.y.coerceIn(paper.top, paper.bottom))
+                    excerptBox.sort()
+                    if (action == MotionEvent.ACTION_UP) {
+                        draggingExcerpt = false
+                        if (excerptBox.width() >= slop && excerptBox.height() >= slop) {
+                            selected(Rect(
+                                (excerptBox.left - paper.left) / paper.width(), (excerptBox.top - paper.top) / paper.height(),
+                                (excerptBox.right - paper.left) / paper.width(), (excerptBox.bottom - paper.top) / paper.height(),
+                            ))
+                        }
+                    }
+                }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> draggingExcerpt = false
+            }
+            invalidate()
+            return true
+        }
         val index = event.actionIndex
         val down = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN
         val tool = event.getToolType(index)

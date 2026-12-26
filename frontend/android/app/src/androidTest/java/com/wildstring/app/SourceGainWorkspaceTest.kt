@@ -4,6 +4,16 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.*
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import com.wildstring.app.ui.LocalAndroidLayoutMode
+import com.wildstring.app.ui.LocalDarkAppearance
+import com.wildstring.app.ui.currentAndroidLayoutMode
+import com.wildstring.app.ui.lightColors
+import com.wildstring.app.ui.darkColors
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -123,11 +133,75 @@ class SourceGainWorkspaceTest {
             assertEquals("http://127.0.0.1:${fixture.server.port}/?manage=1", link)
         }
     }
+    @Test fun lyricsMarginsScrollAndUseTheSameDiscardGuardAsBack() {
+        org.junit.Assume.assumeTrue(compose.activity.resources.configuration.run { screenWidthDp >= 840 && screenHeightDp >= 600 })
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            val track = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000)
+            val dark = mutableStateOf(false)
+            val open = mutableStateOf(true)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    CompositionLocalProvider(LocalAndroidLayoutMode provides currentAndroidLayoutMode(),
+                        LocalDarkAppearance provides dark.value) {
+                        MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
+                            if (open.value) FeatureDialog(vm, "lyrics", track = track) { open.value = false }
+                        }
+                    }
+                }
+            }
+            val field = uiString(R.string.lib_mgmt_paste_lyrics_label)
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(field).fetchSemanticsNodes().isNotEmpty() }
+            val form = compose.onNodeWithTag("editor-scroll")
+            val draft = (1..40).joinToString("\n") { "未保存的歌词 $it" }
+            compose.onNodeWithText(field).performTextReplacement(draft)
+            fun offset() = form.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            fun drag(x: Float, up: Boolean) {
+                form.performTouchInput {
+                    val top = Offset(width * x, height * .15f)
+                    val bottom = Offset(width * x, height * .85f)
+                    if (up) swipe(bottom, top, 480) else swipe(top, bottom, 480)
+                }
+                compose.waitForIdle()
+            }
+            form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -10000f) }
+            compose.waitForIdle()
+            drag(.04f, false)
+            compose.onNodeWithText(uiString(R.string.books_discard_edits)).assertDoesNotExist()
+            val start = offset()
+            drag(.04f, true)
+            val moved = offset()
+            assertTrue("Left margin should scroll the form", moved > start)
+            drag(.96f, false)
+            assertTrue("Right margin should scroll the form", offset() < moved)
+            capture("lyrics-margins-light.png")
+            compose.runOnIdle { dark.value = true }
+            form.performTouchInput { click(Offset(width * .96f, centerY)) }
+            compose.onNodeWithText(uiString(R.string.books_discard_edits)).assertIsDisplayed()
+            Thread.sleep(300)
+            capture("lyrics-discard-dark.png")
+            compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+            compose.onNodeWithText(field).assertTextContains("未保存的歌词 40", substring = true)
+            form.performTouchInput { click(Offset(width * .04f, centerY)) }
+            compose.onNodeWithText(uiString(R.string.books_discard)).performClick()
+            compose.runOnIdle { assertFalse(open.value) }
+        }
+    }
+
     @Test fun singleTrackOnlineLyricsSearchPreviewAndApply() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
             val track = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000, albumId = "album-one")
-            compose.runOnUiThread { compose.activity.setContent { MaterialTheme { Surface { FeatureDialog(vm, "lyrics", track = track) {} } } } }
+            val open = mutableStateOf(true)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    CompositionLocalProvider(LocalAndroidLayoutMode provides currentAndroidLayoutMode()) {
+                        MaterialTheme(colorScheme = darkColors) {
+                            if (open.value) FeatureDialog(vm, "lyrics", track = track) { open.value = false }
+                        }
+                    }
+                }
+            }
             val onlineTab = uiString(R.string.lib_mgmt_lyrics_tab_online)
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(onlineTab) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(onlineTab).performClick()
@@ -150,6 +224,16 @@ class SourceGainWorkspaceTest {
             assertEquals("fixture-file", fixture.lyricApplyBody!!.text("file_version"))
             assertEquals(0, fixture.lyricApplyBody!!.number("offset_ms").toInt())
             compose.waitUntil(10_000) { fixture.paths.count { it == "GET /api/v1/manage/tracks/song-one/lyrics" } >= 2 }
+            if (compose.activity.resources.configuration.screenWidthDp >= 840 &&
+                compose.activity.resources.configuration.screenHeightDp >= 600) {
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithText(uiString(R.string.src_plugin_confirm_use_lyric)).fetchSemanticsNodes().isEmpty()
+                }
+                Thread.sleep(300)
+                capture("lyrics-online-dark.png")
+                compose.onNodeWithTag("editor-scroll").performTouchInput { click(Offset(width * .04f, centerY)) }
+                compose.runOnIdle { assertFalse(open.value) }
+            }
         }
     }
     @Test fun manualAlbumAndTrackGainSaveIndependentlyWithVersions() {

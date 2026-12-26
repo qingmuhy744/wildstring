@@ -1,3 +1,4 @@
+import { PodcastCover } from './podcast-cover';
 import { visibleInterval } from './visible-interval';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
 import type { Player } from './player';
@@ -1317,11 +1318,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         <div className="podcast-detail-view">
           <header className="podcast-meta-card">
             <div className="podcast-meta-cover" aria-hidden="true">
-              {selectedPodcast.cover_url ? (
-                <img src={selectedPodcast.cover_url} alt="" />
-              ) : (
-                <Icon name="podcast" />
-              )}
+              <PodcastCover src={selectedPodcast.cover_url} />
             </div>
             <div className="podcast-meta-info">
               <h1>{selectedPodcast.title}</h1>
@@ -2041,13 +2038,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   tabIndex={0}
                 >
                   <div className="podcast-card-cover">
-                    {p.cover_url ? (
-                      <img src={p.cover_url} alt={p.title} loading="lazy" />
-                    ) : (
-                      <div className="podcast-cover-placeholder">
-                        <Icon name="podcast" />
-                      </div>
-                    )}
+                    <PodcastCover src={p.cover_url} />
                     {p.downloaded_episodes > 0 && (
                       <span
                         className="podcast-badge-count"

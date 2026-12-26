@@ -1,3 +1,4 @@
+import { PodcastCover } from './podcast-cover';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api } from './api';
@@ -125,27 +126,6 @@ function minutes(seconds: number | null) {
     : i18n.t('podcastSearch.minutesOnly', {
         minutes: Math.max(1, Math.round(seconds / 60)),
       });
-}
-
-function Artwork({ src, title }: { src: string; title: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <span className="podcast-search-artwork placeholder" aria-hidden="true">
-        {title.slice(0, 1)}
-      </span>
-    );
-  }
-  return (
-    <img
-      className="podcast-search-artwork"
-      src={src}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-    />
-  );
 }
 
 export function PodcastSearchPage({
@@ -558,7 +538,7 @@ export function PodcastSearchPage({
                         setSelection({ kind: 'result', result: item });
                       }}
                     >
-                      <Artwork src={item.artwork_url} title={item.title} />
+                      <PodcastCover src={item.artwork_url} title={item.title} />
                       <span className="podcast-search-card-text">
                         <span className="podcast-search-card-title">
                           {item.title}
@@ -620,7 +600,7 @@ export function PodcastSearchPage({
               </button>
             )}
             <div className="podcast-search-preview-head">
-              <Artwork
+              <PodcastCover
                 src={preview?.cover_url || result?.artwork_url || ''}
                 title={preview?.title || result?.title || t('podcastSearch.defaultShowLetter')}
               />

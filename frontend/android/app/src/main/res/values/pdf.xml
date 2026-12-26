@@ -132,4 +132,26 @@
     <string name="pdf_reset_scope">Resets page turns, zoom, stylus options, highlighter snapping and toolbar position. Keeps ink, pen presets and cached files.</string>
     <string name="pdf_centre_tap">Tap zones</string>
     <string name="pdf_hand_signals">Stylus detection</string>
+    <string name="pdf_box_text">Text</string>
+    <string name="pdf_box_image">Image</string>
+    <string name="pdf_ask_page">Ask page</string>
+    <string name="pdf_reselect">Reselect</string>
+    <string name="pdf_share_text">Sending shares this text.</string>
+    <string name="pdf_share_image">Send to a model with vision.</string>
+    <string name="pdf_appreciate">Analyze</string>
+    <string name="pdf_plain_language">Plain language</string>
+    <string name="pdf_describe">Describe image</string>
+    <string name="pdf_image_failed">Could not analyze the image. Check that the model supports images and try again.</string>
+    <string name="pdf_ask_failed">Could not answer. Try again.</string>
+    <string name="pdf_sticky">Sticky note</string>
+    <string name="pdf_sticky_add">Add sticky note</string>
+    <string name="pdf_sticky_place">Tap the page to place a note</string>
+    <string name="pdf_sticky_text">Text</string>
+    <string name="pdf_sticky_ink">Handwriting</string>
+    <string name="pdf_sticky_handwritten">Handwritten note</string>
+    <string name="pdf_sticky_hint">Write a note…</string>
+    <string name="pdf_sticky_delete">Delete this sticky note?</string>
+    <string name="pdf_sticky_conflict">This note changed on another device. Close it and reopen the latest version.</string>
+    <string name="pdf_contents_notes">Contents and notes</string>
+    <string name="pdf_sticky_full">This note is full. Undo some strokes and try again.</string>
 </resources>

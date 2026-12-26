@@ -3,6 +3,24 @@ import { audio, login, podcastCatalog } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Use make test-podcast-web.');
 
+test('节目封面失效时保留图标和节目入口', async ({ page }) => {
+  await login(page);
+  await page.route('**/api/v1/podcasts?followed=true', async (route) => {
+    const response = await route.fetch();
+    const shows = await response.json();
+    for (const show of shows) show.cover_url = '/api/v1/podcasts/missing/cover';
+    await route.fulfill({ response, json: shows });
+  });
+  await page.route('**/api/v1/podcasts/missing/cover', (route) => route.fulfill({ status: 502 }));
+  const failed = page.waitForResponse((r) => r.url().endsWith('/missing/cover'));
+  await podcastCatalog(page);
+  await failed;
+  const card = page.locator('.podcast-card').filter({ hasText: '午后广播测试' });
+  await expect(card.locator('.podcast-card-cover > .ui-icon')).toBeVisible();
+  await card.click();
+  await expect(page.locator('.podcast-meta-info h1')).toHaveText('午后广播测试');
+});
+
 async function show(page: Page) {
   await login(page);
   const path = '/api/v1/podcasts/episodes/radio-6/progress';

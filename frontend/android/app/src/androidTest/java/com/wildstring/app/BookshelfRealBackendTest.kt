@@ -7,6 +7,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -509,12 +510,105 @@ class BookshelfRealBackendTest {
                 compose.waitUntil(15_000) { compose.onAllNodesWithTag("pdf-surface").fetchSemanticsNodes().isNotEmpty() }
                 return compose.onNodeWithTag("pdf-surface")
             }
+            fun tool(tag: String) {
+                if (!tablet) compose.onNodeWithTag("pdf-more").performClick()
+                compose.onNodeWithTag(tag).performClick()
+            }
+            fun snapshot(name: String) {
+                compose.waitForIdle()
+                SystemClock.sleep(400)
+                capture("pdf-$name.png")
+            }
+            fun shown(tag: String, count: Int = 1) {
+                compose.waitUntil(12_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().size == count }
+            }
             surface()
+            compose.runOnIdle { vm.settings.appearance("light") }
+            shown("pdf-ask")
+            snapshot("toolbar")
+            compose.onNodeWithTag("pdf-ask").performClick()
+            snapshot("ask-tools")
+            surface().performTouchInput { swipe(Offset(width * .17f, height * .43f), Offset(width * .81f, height * .54f), 300) }
+            shown("pdf-text-preview")
+            compose.onNodeWithTag("pdf-text-preview").assertTextContains("Spring", substring = true)
+                .assert(!hasText("Latitude", substring = true))
+            snapshot("ask-text")
+            compose.onNodeWithText(uiString(R.string.pdf_appreciate)).performScrollTo().performClick()
+            shown("reading-answer")
+            compose.onNodeWithTag("reading-answer").assertTextContains("Spring", substring = true)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("reading-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("reading-input").performTextInput("Explain in detail")
+            compose.onNodeWithTag("reading-send").performClick()
+            shown("reading-answer", 2)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("pdf-reselect") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("pdf-reselect").performScrollTo().performClick()
+            compose.onNodeWithTag("pdf-box-image").performClick()
+            surface().performTouchInput { swipe(Offset(width * .65f, height * .63f), Offset(width * .34f, height * .41f), 300) }
+            shown("pdf-image-preview")
+            compose.onNodeWithTag("reading-ephemeral-toggle").performClick()
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            compose.onNodeWithTag("pdf-image-preview").performScrollTo()
+            snapshot("ask-image")
+            compose.onNodeWithText(uiString(R.string.pdf_describe)).performScrollTo().performClick()
+            shown("reading-answer")
+            compose.onNodeWithTag("reading-answer").assertTextContains("PDF image received")
+            compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+            compose.onNodeWithTag("pdf-ask").performClick()
+            compose.onNodeWithTag("pdf-ask-page").performClick()
+            shown("pdf-text-preview")
+            compose.onNodeWithTag("pdf-text-preview").assertTextContains("Latitude", substring = true)
+            compose.onNodeWithTag("reading-ephemeral-toggle").performClick()
+            compose.onNodeWithTag("reading-answer").assertDoesNotExist()
+            compose.onNodeWithTag("pdf-reselect").performScrollTo().performClick()
+            // A region without a text layer should offer an image preview without sending it.
+            surface().performTouchInput { swipe(Offset(width * .4f, height * .73f), Offset(width * .6f, height * .8f), 260) }
+            shown("pdf-image-preview")
+            compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+
+            tool("pdf-add-sticky")
+            surface().performTouchInput { click(Offset(width * .42f, height * .35f)) }
+            shown("sticky-text")
+            compose.onNodeWithTag("sticky-text").performTextInput("Red chamber")
+            snapshot("sticky-text")
+            compose.onNodeWithTag("sticky-save").performClick()
+            shown("pdf-sticky-marker")
+            compose.onNodeWithTag("pdf-sticky-marker").performClick()
+            shown("sticky-text")
+            compose.onNodeWithTag("sticky-text").assertTextContains("Red chamber")
+            compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+            tool("pdf-add-sticky")
+            surface().performTouchInput { click(Offset(width * .57f, height * .67f)) }
+            shown("sticky-ink")
+            compose.onNodeWithTag("sticky-ink").performClick()
+            compose.onNodeWithTag("sticky-pad").performTouchInput {
+                swipe(Offset(width * .25f, height * .3f), Offset(width * .7f, height * .3f), 180)
+                swipe(Offset(centerX, height * .12f), Offset(centerX, height * .85f), 180)
+            }
+            snapshot("sticky-ink")
+            compose.onNodeWithTag("sticky-save").performClick()
+            shown("pdf-sticky-marker", 2)
+            snapshot("markers")
+            compose.onNodeWithTag("pdf-reader-contents").performClick()
+            compose.onNodeWithTag("pdf-notebook-pages").performTouchInput { swipeLeft() }
+            shown("sticky-row", 2)
+            snapshot("notebook")
+            compose.onAllNodesWithTag("sticky-row")[1].performClick()
+            shown("sticky-pad")
+            compose.onNodeWithTag("sticky-undo").assertIsEnabled()
+            snapshot("sticky-restored")
+            compose.onNodeWithContentDescription(uiString(R.string.delete)).performClick()
+            compose.onNodeWithText(uiString(R.string.delete)).performClick()
+            shown("pdf-sticky-marker")
+            compose.runOnIdle { vm.settings.appearance("light") }
             compose.onNodeWithTag("pdf-reader-contents").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.pdf_no_outline)).fetchSemanticsNodes().isNotEmpty() }
-            capture("pdf-empty-contents.png")
+            snapshot("empty-contents")
             compose.onNodeWithTag("pdf-contents-close").performClick()
-            compose.onNodeWithTag("pdf-gestures").performClick()
+            tool("pdf-gestures")
             compose.onNodeWithTag("pdf-turn-Tap").performClick().assertIsSelected()
             compose.onNodeWithTag("pdf-swipe-range").assertDoesNotExist()
             compose.onNodeWithTag("pdf-turn-Swipe").performClick().assertIsSelected()
@@ -547,7 +641,7 @@ class BookshelfRealBackendTest {
             surface().performTouchInput { click(center) }
             compose.waitUntil(2000) { compose.onAllNodesWithTag("pdf-page-number").fetchSemanticsNodes().isNotEmpty() }
             // Explicit fullscreen button hides system bars.
-            compose.onNodeWithTag("pdf-fullscreen").performClick()
+            tool("pdf-fullscreen")
             compose.waitUntil(5_000) {
                 compose.runOnUiThread {
                     val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
@@ -557,7 +651,7 @@ class BookshelfRealBackendTest {
             capture("pdf-immersive.png")
             surface().performTouchInput { click(center) }
             compose.waitUntil(2000) { compose.onAllNodesWithTag("pdf-page-number").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("pdf-fullscreen").performClick()
+            tool("pdf-fullscreen")
             compose.waitUntil(5_000) {
                 compose.runOnUiThread {
                     val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
@@ -716,7 +810,19 @@ class BookshelfRealBackendTest {
                 compose.onNodeWithTag("pdf-marker").performClick()
                 compose.onNodeWithTag("pdf-color-7").performClick()
                 compose.onNodeWithTag("pdf-width-1").performClick()
-                capture("pdf-palette.png")
+                val trial = compose.onNodeWithTag("pen-sample")
+                trial.performTouchInput {
+                    swipe(Offset(width * .1f, height * .25f), Offset(width * .8f, height * .25f), 200)
+                    swipe(Offset(width * .1f, height * .75f), Offset(width * .8f, height * .75f), 200)
+                }
+                snapshot("palette")
+                val sample = trial.captureToImage().toPixelMap()
+                for (y in listOf(sample.height / 4, sample.height * 3 / 4)) {
+                    val color = sample[sample.width / 2, y]
+                    assertTrue("Both green test strokes must survive until clear", color.green > color.red + .08f)
+                }
+                compose.onNodeWithContentDescription(uiString(R.string.pdf_sample_clear)).performClick()
+                compose.onNodeWithText(uiString(R.string.pdf_try)).assertIsDisplayed()
                 compose.onNodeWithTag("pdf-close-options").performClick()
                 compose.waitForIdle()
 
@@ -784,13 +890,14 @@ class BookshelfRealBackendTest {
                 compose.onNodeWithTag("pdf-scale-1.0").performClick()
                 surface().performTouchInput { click(Offset(width * .92f, centerY)) }
                 compose.waitUntil(8000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
+                compose.onNodeWithTag("pdf-reader-contents").performClick()
                 compose.onNodeWithTag("pdf-notes").performClick()
                 compose.waitUntil(8000) { compose.onAllNodesWithTag("pdf-note-0").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("pdf-note-search").performTextInput("2")
                 compose.onNodeWithTag("pdf-note-0").assertDoesNotExist()
                 compose.onNodeWithTag("pdf-note-search").performTextClearance()
                 compose.waitUntil(8000) { compose.onAllNodesWithTag("pdf-note-image-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-                capture("pdf-notes.png")
+                snapshot("notes")
                 compose.onNodeWithTag("pdf-note-0").performClick()
                 compose.onNodeWithTag("pdf-notebook").assertDoesNotExist()
                 compose.waitUntil(8000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 0 } }
@@ -799,7 +906,10 @@ class BookshelfRealBackendTest {
                 // Verify unified search panel opens alongside the PDF page.
                 compose.onNodeWithTag("pdf-search").performClick()
                 compose.onNodeWithTag("pdf-search-pane").assertIsDisplayed()
-                capture("pdf-search.png")
+                compose.onNodeWithTag("pdf-search-input").performTextInput("Spring")
+                snapshot("search")
+                compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
+                compose.onNodeWithTag("pdf-search-pane").assertIsDisplayed()
                 compose.onNodeWithTag("pdf-search-close").performClick()
 
                 compose.onNodeWithTag("pdf-pen").performClick()
@@ -825,7 +935,7 @@ class BookshelfRealBackendTest {
             }
         } finally {
             runBlocking { api.clearBookProgress(id, owner) }
-            compose.runOnIdle { vm.repository.session.invalidate() }
+            compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
         }
     }
 
