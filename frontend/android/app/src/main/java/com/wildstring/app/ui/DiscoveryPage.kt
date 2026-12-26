@@ -24,7 +24,7 @@ import com.wildstring.app.data.Track
 import kotlinx.coroutines.flow.Flow
 
 /** New library arrivals and personal listening history have independent ordering and queues. */
-@Composable internal fun DiscoveryPage(vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, play: (List<Track>, Int) -> Unit, recent: () -> Unit, header: @Composable () -> Unit = {}, albumActions: (Album) -> Unit = {}) {
+@Composable internal fun DiscoveryPage(vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, play: (List<Track>, Int) -> Unit, recent: () -> Unit, header: @Composable () -> Unit = {}, albumActions: (Album) -> Unit = {}, trackActions: (Track) -> Unit = {}) {
     val feedback = LocalTactileFeedback.current
     val list = rememberLazyListState()
     LaunchedEffect(tabReselections) {
@@ -45,12 +45,12 @@ import kotlinx.coroutines.flow.Flow
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(state.albums, key = { it.id }) { album ->
-                        Column(Modifier.width(116.dp).combinedClickable(
+                        Column(Modifier.width(116.dp).catalogInput({ albumActions(album) }, Modifier.combinedClickable(
                             onClick = { vm.openAlbum(album) },
                             hapticFeedbackEnabled = false,
                             onLongClickLabel = stringResource(R.string.album_actions),
                             onLongClick = { feedback(TactileKind.DragStart); albumActions(album) },
-                        )) {
+                        ))) {
                             Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxWidth().aspectRatio(1f))
                             Text(album.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(album.artists.joinToString(" / "), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall,
@@ -65,7 +65,7 @@ import kotlinx.coroutines.flow.Flow
             }
             items(state.addedTracks, key = { "added-${it.id}" }) { track ->
                 val playTrack = tactile { play(state.addedTracks, state.addedTracks.indexOf(track)) }
-                DiscoveryTrackRow(vm, track, "added", columns, playTrack)
+                DiscoveryTrackRow(vm, track, "added", columns, playTrack) { trackActions(track) }
             }
             item { Spacer(Modifier.height(8.dp)); SectionHeading(stringResource(R.string.recently_played), stringResource(R.string.view_more), recent) }
             if (state.tracks.isEmpty() && !state.loading && state.error == null) item {
@@ -73,7 +73,7 @@ import kotlinx.coroutines.flow.Flow
             }
             items(state.tracks.take(6), key = { "recent-${it.id}" }) { track ->
                 val playTrack = tactile { play(state.tracks, state.tracks.indexOf(track)) }
-                DiscoveryTrackRow(vm, track, "recent", columns, playTrack)
+                DiscoveryTrackRow(vm, track, "recent", columns, playTrack) { trackActions(track) }
             }
         }
         if (state.loading && state.albums.isEmpty() && state.tracks.isEmpty()) DiscoverySkeleton()
@@ -81,10 +81,10 @@ import kotlinx.coroutines.flow.Flow
 }
 
 @Composable
-private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String, columns: Boolean, play: () -> Unit) {
+private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String, columns: Boolean, play: () -> Unit, actions: () -> Unit) {
     if (columns) {
         Row(Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}")
-            .clickable(onClickLabel = stringResource(R.string.play_named, track.title), onClick = play)
+            .catalogInput(actions, Modifier.clickable(onClickLabel = stringResource(R.string.play_named, track.title), onClick = play))
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
@@ -97,7 +97,7 @@ private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String,
             supportingContent = { Text(listOfNotNull(track.artist, track.album).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingContent = { Cover(vm, track.coverId, track.title, Modifier.size(48.dp)) },
             trailingContent = { IconButton(play) { Icon(Icons.Default.PlayCircleOutline, stringResource(R.string.play_named, track.title)) } },
-            modifier = Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}").clickable(onClick = play).padding(horizontal = 4.dp))
+            modifier = Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}").catalogInput(actions, Modifier.clickable(onClick = play)).padding(horizontal = 4.dp))
     }
 }
 

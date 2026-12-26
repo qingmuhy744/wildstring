@@ -216,11 +216,11 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
         );
         await expect(artists).toHaveCSS(
           'background-color',
-          theme === 'light' ? 'rgb(235, 235, 234)' : 'rgb(41, 41, 41)',
+          theme === 'light' ? 'rgb(251, 232, 222)' : 'rgb(68, 45, 36)',
         );
         await expect(artists).toHaveCSS(
           'color',
-          theme === 'light' ? 'rgb(32, 32, 32)' : 'rgb(243, 243, 243)',
+          theme === 'light' ? 'rgb(141, 53, 26)' : 'rgb(255, 200, 174)',
         );
         await screenshot(page, `lyricist-works-desktop-${theme}`);
       }

@@ -1176,7 +1176,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     savedPages.SaveableStateProvider(state.contentKey.ifBlank { "initial" }) {
                                         if (state.kind == "discover") DiscoveryPage(vm, state, tabReselections,
                                             play = { tracks, index -> vm.play(tracks, index); playerReturnDepth = -1; expanded = true; lyrics = false; queue = false }, recent = vm::recent, header = header,
-                                            albumActions = { albumActions = it })
+                                            albumActions = { albumActions = it }, trackActions = { actions = SongActionTarget(it, fromPlayer = false) })
                                         else CatalogBrowser(vm, state, tabReselections, header,
                                             play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
                                             albumArtist = albumDetail?.album?.artists?.singleOrNull(),
@@ -1364,6 +1364,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         )
     }
     playlistActions?.let { playlist -> ModalBottomSheet(onDismissRequest = { playlistActions = null }) {
+        CatalogSheetEscape { playlistActions = null }
         val followed by produceState<Boolean?>(null, playlist.id, state.serverSelection) {
             value = withContext(Dispatchers.IO) { playlist.id in vm.repository.downloads.followedPlaylists() }
         }
@@ -1519,6 +1520,7 @@ private fun AlbumActionsSheet(
         properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
         dragHandle = null,
     ) {
+        CatalogSheetEscape(onDismiss)
         MusicSheetHeader(vm, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
             val artist = album.artists.joinToString(" / ")
             Text(listOf(artist, stringResource(R.string.track_count, album.trackCount)).filter(String::isNotBlank).joinToString(" · "),
@@ -1813,11 +1815,11 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
         else -> null
     }
     val interaction = if (checked != null) Modifier.toggleable(checked, enabled = selectionEnabled, role = Role.Checkbox, onValueChange = { toggle() })
-        else Modifier.semantics { selected = current }.combinedClickable(
+        else Modifier.semantics { selected = current }.catalogInput(actions, Modifier.combinedClickable(
             onClick = tactile(play),
             onLongClickLabel = select?.let { stringResource(R.string.track_select_multiple) },
             onLongClick = select,
-        )
+        ))
     val sameArtist = album && albumArtist != null && track.artists.singleOrNull() == albumArtist &&
         (track.artistCredit.isBlank() || track.artistCredit == albumArtist)
     val compact = !columns && sameArtist && track.unavailableReason == null && metric == null
@@ -1913,13 +1915,13 @@ private fun TrackNameLink(
     Box(Modifier.padding(end = 12.dp)) {
         Row(Modifier.testTag(tag).heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .background(if (highlight) colors.onSurface.copy(alpha = .10f) else Color.Transparent)
-            .then(if (selectionMode) Modifier else Modifier.combinedClickable(
+            .then(if (selectionMode || !enabled) Modifier else Modifier.catalogInput({ menu = true }, Modifier.combinedClickable(
                 interactionSource = source, indication = ListFeedback(colors.onSurface, colors.primary),
-                enabled = enabled, role = Role.Button, hapticFeedbackEnabled = false,
+                role = Role.Button, hapticFeedbackEnabled = false,
                 onLongClickLabel = stringResource(R.string.track_actions_named, name),
                 onLongClick = tactile(TactileKind.DragStart) { menu = true },
                 onClick = tactile { activated = true; open() },
-            ))
+            )))
             .semantics { contentDescription = description }.padding(end = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (enabled) Icon(if (artist) Icons.Default.Person else Icons.Default.Album, null,

@@ -92,6 +92,7 @@ internal fun SongActionsSheet(
             shouldDismissOnBackPress = !picking,
         ),
     ) {
+        CatalogSheetEscape { if (picking) picking = false else onDismiss() }
         BackHandler(picking) { picking = false }
         MusicSheetHeader(vm, track.coverId, track.title, stringResource(R.string.track_actions_close), onDismiss) {
             Text(track.artistCredit.ifBlank { track.artist }, style = MaterialTheme.typography.bodyMedium,
