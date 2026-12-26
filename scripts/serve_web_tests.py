@@ -14,7 +14,6 @@ from tempfile import TemporaryDirectory
 from mutagen.flac import FLAC
 from mutagen.id3 import APIC, TALB, TIT2, TPE1, TPE2, TPOS, TRCK, USLT
 from mutagen.mp3 import MP3
-from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,8 +23,7 @@ def main() -> None:
         root = Path(temporary)
         zero_music = os.environ.get("WILDSTRING_TEST_ZERO_MUSIC") == "1"
         music = root / "music"
-        picture = io.BytesIO()
-        Image.new("RGB", (640, 640), "#8f5b39").save(picture, format="PNG")
+        picture = (ROOT / "tests/fixtures/audio/cover.png").read_bytes()
         source = root / "source"
         source.mkdir()
         web = root / "web"
@@ -40,7 +38,7 @@ def main() -> None:
                 shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", pending)
                 audio = MP3(pending)
                 audio.delete()
-            (music / "COVER.PNG").write_bytes(picture.getvalue())
+            (music / "COVER.PNG").write_bytes(picture)
             for index, title in enumerate(("晴天测试曲", "夜晚测试曲")):
                 path = music / f"{index}.mp3"
                 shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", path)
@@ -65,7 +63,7 @@ def main() -> None:
                         mime="image/png",
                         type=3,
                         desc="",
-                        data=picture.getvalue(),
+                        data=picture,
                     )
                     path.with_suffix(".lrc").write_text(
                         "[00:00]侧车第一行\n[00:03]侧车第二行\n[00:06]侧车第三行\n[00:09]侧车第四行"
@@ -174,14 +172,15 @@ def main() -> None:
         api_only = os.environ.get("WILDSTRING_TEST_API_ONLY") == "1"
 
         if api_only or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1":
-            seed_bookshelf(root, picture.getvalue())
+            seed_bookshelf(root, picture)
         if api_only:
             web.mkdir()
             (web / "index.html").touch()
-        binary = root / "browser-server"
-        subprocess.run(["go", "test", "-c", "-o", str(binary)], cwd=ROOT / "backend-go", check=True)
+        if not (binary := os.environ.get("WILDSTRING_WEB_TEST_BINARY")):
+            binary = str(root / "browser-server")
+            subprocess.run(["go", "test", "-c", "-o", binary], cwd=ROOT / "backend-go", check=True)
         fixture = (
-            google_drive(root, picture.getvalue())
+            google_drive(root, picture)
             if os.environ.get("WILDSTRING_TEST_GDRIVE") == "1"
             else nullcontext()
         )
@@ -204,7 +203,7 @@ def main() -> None:
                 }
             )
             with subprocess.Popen(
-                [str(binary), "-test.run=^TestBrowserFixture$", "-test.v", "-test.timeout=0"],
+                [binary, "-test.run=^TestBrowserFixture$", "-test.v", "-test.timeout=0"],
                 env=env,
             ) as server:
                 signal.signal(signal.SIGTERM, lambda *_: server.terminate())

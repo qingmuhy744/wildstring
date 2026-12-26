@@ -15,15 +15,13 @@
 
 `GET /api/v1/tracks/{id}/cover?size=320` 返回 JPEG 缩略图。size 64–768，归为 96、320、768 三档。没有有效来源返回 404，网页保留占位。
 
-优先级：
+导入时，服务端按顺序查找封面。
 
-1. FLAC PICTURE / MP3 APIC 的正面封面（type 3），再尝试其他内嵌图片；M4A 使用 covr。
-2. 同目录、音频同名的 `.jpg` / `.jpeg` / `.png` / `.webp`。
-3. 同目录 `cover` → `folder` → `front`，每个名称按 JPG、JPEG、PNG、WebP 顺序尝试。文件名匹配不区分大小写，不向上级目录搜索。
+1. 先尝试用 FFmpeg 提取音频中的内嵌图片。
+2. 再查找同目录下与音频同名的图片。
+3. 最后依次尝试 `cover`、`folder`、`front`。外置图片按 `.jpg`、`.jpeg`、`.png` 的顺序查找，文件名匹配不区分大小写。
 
-只接受 Pillow 可解码的 JPEG、PNG、WebP。单张原图上限 8 MiB、2000 万像素；损坏或过大的图片跳过。纠正 EXIF 朝向并缩小，缩略图按原图内容哈希去重，缓存于运行目录 `covers/`，不改音频或源图。封面接口在先完成会话与曲库授权后返回 `Cache-Control: private, no-cache`、强内容 SHA-256 `ETag`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `nosniff`，支持 `If-None-Match` 条件请求返回 `304 Not Modified`；外置图片改动或曲库重扫后可刷新验证。其余音频串流（`/stream`）与歌词接口（`/lyrics`）继续返回 `private, no-store` 并先认证。
-
-格式读取参考 [Mutagen FLAC](https://mutagen.readthedocs.io/en/latest/api/flac.html)、[ID3](https://mutagen.readthedocs.io/en/latest/api/id3_frames.html) 和 [Pillow](https://pillow.readthedocs.io/en/stable/reference/Image.html)。
+服务端校验 JPEG 和 PNG 的格式与尺寸，单张上限 8 MiB、2000 万像素。缩略图按托管路径、文件大小、修改时间和尺寸分档缓存于 `cache/covers/`，不改音频或源图。封面接口在先完成会话与曲库授权后返回 `Cache-Control: private, no-cache`、强内容 SHA-256 `ETag`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `nosniff`，支持 `If-None-Match` 条件请求返回 `304 Not Modified`；外置图片改动或曲库重扫后可刷新验证。其余音频串流（`/stream`）与歌词接口（`/lyrics`）继续返回 `private, no-store` 并先认证。
 
 ## 歌词
 

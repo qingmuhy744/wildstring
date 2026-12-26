@@ -164,8 +164,11 @@ jobs:
             playwright-${{ runner.os }}-
       - name: Install Playwright Chromium and dependencies
         run: bash scripts/install_playwright_chromium.sh
+      - name: Compile browser test server before the readiness timeout
+        run: go -C backend-go test -c -o "$RUNNER_TEMP/browser-server"
       - name: Run Web E2E shard
         env:
+          WILDSTRING_WEB_TEST_BINARY: ${{ runner.temp }}/browser-server
           WEB_SHARD: ${{ matrix.shard }}
         run: python3 scripts/run_web_ci_shard.py --shard "$WEB_SHARD"
       - name: Upload shard visual evidence
