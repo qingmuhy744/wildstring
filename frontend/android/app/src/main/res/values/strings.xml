@@ -1801,6 +1801,7 @@
     <string name="books_stop_listening">Stop audiobook</string>
     <string name="books_all_chapter_sections">All</string>
     <string name="books_ungrouped_chapters">Ungrouped</string>
+    <string name="books_close_search">Close chapter search</string>
     <string name="books_search_chapters">Search chapters</string>
     <string name="books_locate_chapter">Find current chapter</string>
     <string name="books_hide_hidden_chapters">Hide hidden chapters (%1$d)</string>
@@ -1910,7 +1911,8 @@
     <string name="books_conflict_empty_value">Empty</string>
     <string name="books_candidate_replace_draft">This candidate replaces some of your draft. Apply it and keep your other edits?</string>
     <string name="books_candidate_apply">Apply candidate</string>
-    <string name="books_more_metadata">More information</string>
+    <string name="books_detail_title">Book details</string>
+    <string name="books_info">Book information</string>
     <string name="books_scan_busy">The library is scanning. Try again after it finishes.</string>
     <string name="books_migration_busy">The library is migrating. Try again after it finishes.</string>
     <string name="books_copy_selection">Copy</string>

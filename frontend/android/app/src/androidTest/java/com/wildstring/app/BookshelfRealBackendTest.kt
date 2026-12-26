@@ -21,6 +21,7 @@ import androidx.media3.session.SessionToken
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.data.formatTime
 import com.wildstring.app.playback.BookPlaybackService
 import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.PdfPages
@@ -67,6 +68,17 @@ class BookshelfRealBackendTest {
 
     private fun openBookshelf() {
         compose.onNodeWithTag("nav-books").performClick()
+    }
+
+    private fun openBookInfo() {
+        compose.onNodeWithTag("book-progress-actions").performClick()
+        compose.onNodeWithText(uiString(R.string.books_info)).performClick()
+        compose.onNodeWithText(uiString(R.string.books_close)).assertIsDisplayed()
+    }
+
+    private fun leaveBookDetail() {
+        val back = uiString(R.string.books_back)
+        compose.onNode(hasText(back) or hasContentDescription(back)).performClick()
     }
 
     private fun tapReader() {
@@ -156,12 +168,12 @@ class BookshelfRealBackendTest {
         capture("book-detail-dark.png")
         compose.runOnIdle { vm.settings.appearance("light") }
         compose.waitForIdle()
-        compose.onNodeWithText(uiString(R.string.books_more_metadata)).performScrollTo().performClick()
-        compose.onNodeWithText(uiString(R.string.books_ebook) + " · EPUB", substring = true).assertExists()
+        openBookInfo()
+        compose.onNodeWithText("EPUB", substring = true).assertIsDisplayed()
         compose.waitForIdle()
         Thread.sleep(700)
         capture("book-detail-expanded-light.png")
-        compose.onNodeWithText(uiString(R.string.books_more_metadata)).performClick()
+        compose.onNodeWithText(uiString(R.string.books_close)).performClick()
         compose.onNodeWithTag("book-progress-actions").apply { if (!isDisplayed()) performScrollTo() }.performClick()
         compose.onNodeWithTag("books-edit-open").performClick()
         compose.waitUntil(10_000) {
@@ -203,7 +215,9 @@ class BookshelfRealBackendTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-edit-panel").fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { vm.repository.api().book(bookId).description == "A short field guide" })
         if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
+            compose.onNodeWithTag("book-progress-actions").performClick()
+            compose.onNodeWithText(uiString(R.string.ask_assistant)).performClick()
             for (theme in listOf("light", "dark")) {
                 val input = compose.onNodeWithTag("agent-chat-input")
                 compose.runOnIdle { vm.settings.appearance(theme) }
@@ -250,6 +264,7 @@ class BookshelfRealBackendTest {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isEmpty()
         }
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
+        assertEquals(16f, (compose.onNode(chapter).getBoundsInRoot().top - stage.top).value, 1f)
         capture("reader-immersive.png")
         tapReader()
         compose.waitUntil(5_000) {
@@ -405,7 +420,7 @@ class BookshelfRealBackendTest {
         compose.onNodeWithContentDescription(uiString(R.string.books_copy_selection)).performClick()
         toolbar.assertDoesNotExist()
         compose.onNodeWithContentDescription(uiString(R.string.books_back)).performClick()
-        compose.onNodeWithText(uiString(R.string.books_back)).performClick()
+        leaveBookDetail()
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("book-card-resume-$bookId").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-resume-cta").assertDoesNotExist()
         compose.runOnIdle { vm.settings.appearance("light") }
@@ -1043,6 +1058,7 @@ class BookshelfRealBackendTest {
         var controller: MediaController? = null
         var audioSeriesPatched = false
         var guideSeriesPatched = false
+        var duration = 0L
         var audioBookId = ""
         var guideBookId = ""
         try {
@@ -1058,6 +1074,7 @@ class BookshelfRealBackendTest {
             val audioSummary = books.first { it.title == "雨夜电台故事集" }
             val guideSummary = books.first { it.title == "撒野漫游指南" }
             audioBookId = audioSummary.id
+            duration = checkNotNull(audioSummary.audiobookSummary).totalDurationMs
             guideBookId = guideSummary.id
             // This fixture checks the volume label before the first listening checkpoint.
             api.clearBookProgress(audioBookId, owner)
@@ -1126,13 +1143,13 @@ class BookshelfRealBackendTest {
         }
         compose.runOnIdle { vm.settings.appearance("light") }
         compose.waitForIdle()
-        compose.onNodeWithText("雨夜系列 · " + uiString(R.string.books_series_volume, "1")).performClick()
-        compose.onNodeWithText(uiString(R.string.books_field_description)).performClick()
-        compose.waitForIdle()
-        Thread.sleep(700)
+        compose.onNodeWithText(formatTime(duration), substring = true).assertIsDisplayed()
+        compose.onNodeWithText(uiString(R.string.books_field_description)).assertDoesNotExist()
+        openBookInfo()
+        compose.onNodeWithText(uiString(R.string.books_field_description)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("雨夜系列 · " + uiString(R.string.books_series_volume, "1")).performScrollTo().assertIsDisplayed()
         capture("book-info-series-expanded-light.png")
-        compose.onNodeWithText(uiString(R.string.books_field_description)).performClick()
-        compose.onNodeWithText("雨夜系列 · " + uiString(R.string.books_series_volume, "1")).performClick()
+        compose.onNodeWithText(uiString(R.string.books_close)).performClick()
         compose.waitForIdle()
         compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput {
             val fromY = if (height > width) height * 0.90f else height * 0.72f
@@ -1150,13 +1167,15 @@ class BookshelfRealBackendTest {
         compose.runOnIdle { vm.settings.appearance("light") }
         compose.waitForIdle()
         val search = compose.onNode(hasSetTextAction())
-        compose.onNodeWithText(uiString(R.string.books_search_chapters)).assertExists()
+        search.assertDoesNotExist()
+        compose.onNodeWithContentDescription(uiString(R.string.books_search_chapters)).performScrollTo().performClick()
         search.performScrollTo().performTextInput("长街回声")
         compose.onNodeWithText("第二话：长街回声").assertDoesNotExist()
         compose.onNodeWithText(uiString(R.string.books_show_hidden_chapters, 2)).performScrollTo().performClick()
         compose.onNodeWithText("第二话：长街回声").assertExists()
-        search.performTextClearance()
-        search.performImeAction()
+        capture("book-detail-search.png")
+        compose.onNodeWithContentDescription(uiString(R.string.books_close_search)).performScrollTo().performClick()
+        search.assertDoesNotExist()
         compose.onNodeWithText("晨间").performClick()
         compose.onNodeWithText("第一话：雨夜来信").assertDoesNotExist()
         compose.onNodeWithText(uiString(R.string.books_all_chapter_sections)).performClick()
@@ -1275,13 +1294,17 @@ class BookshelfRealBackendTest {
             compose.onNode(listContents and hasText(uiString(R.string.books_locate_chapter))).performClick()
             capture("book-grouped-player-light.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
-            capture("book-grouped-player-dark.png")
+            capture("book-grouped-player-dark.png") { frame ->
+                // Wait for the sheet itself, not just the underlying player, to draw its dark surface.
+                android.graphics.Color.red(frame.getPixel(frame.width * 3 / 4, frame.height / 2)) < 96
+            }
             compose.runOnIdle { vm.settings.appearance("light") }
             compose.onNode(listContents and hasText(uiString(R.string.books_show_hidden_chapters, 2))).performClick()
             compose.onNode(listContents and hasText(uiString(R.string.books_hide_hidden_chapters, 2))).assertExists()
-            compose.onNode(listContents and hasText(uiString(R.string.books_search_chapters))).assertExists()
             val playerSearch = compose.onNode(listContents and hasSetTextAction())
-            playerSearch.performTextReplacement("长街回声")
+            playerSearch.assertDoesNotExist()
+            compose.onNode(hasContentDescription(uiString(R.string.books_search_chapters)) and hasAnyAncestor(hasTestTag("book-player-chapter-tools"))).performClick()
+            playerSearch.assertIsFocused().performTextReplacement("长街回声")
             playerSearch.performImeAction()
             val hiddenChapter = listContents and hasText("第二话：长街回声")
             compose.waitUntil(5_000) { compose.onAllNodes(hiddenChapter).fetchSemanticsNodes().isNotEmpty() }
@@ -1294,7 +1317,7 @@ class BookshelfRealBackendTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithText(uiString(R.string.books_continue_listening_action)).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText(uiString(R.string.books_back)).performClick()
+            leaveBookDetail()
             compose.onNodeWithTag("nav-search").performClick()
             compose.onNodeWithTag("book-mini-player").assertIsDisplayed()
             assertTrue(compose.runOnIdle { activeController.isPlaying })

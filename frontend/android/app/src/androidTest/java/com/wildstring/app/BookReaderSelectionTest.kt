@@ -96,6 +96,14 @@ class BookReaderSelectionTest {
                 card.performClick()
                 val more = compose.onNodeWithTag("book-progress-actions")
                 compose.waitUntil(10_000) { more.isDisplayed() }
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
+                    compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
+                    val title = compose.onNodeWithText(uiString(R.string.books_detail_title)).assertIsDisplayed()
+                    val back = compose.onNodeWithContentDescription(uiString(R.string.books_back)).assertIsDisplayed()
+                    val middle = title.fetchSemanticsNode().boundsInRoot.center.y
+                    assertEquals(middle, back.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+                    assertEquals(middle, more.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+                }
                 val ask = compose.onNodeWithText(uiString(R.string.ask_assistant))
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }

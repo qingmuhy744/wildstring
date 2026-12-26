@@ -155,6 +155,7 @@ private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 
 @Composable
 internal fun BookshelfScreen(
+    shelfTopBar: @Composable () -> Unit,
     onAsk: ((AssistantTopic) -> Unit)? = null,
     vm: MusicViewModel,
     suppressSystemBars: Boolean = false,
@@ -493,6 +494,8 @@ internal fun BookshelfScreen(
         book?.let { vm.bookDirectories.select(directoryOwner, it.id) }
     }
     Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
+    if (book == null) shelfTopBar()
     Box(
         Modifier.fillMaxSize().padding(horizontal = 16.dp)
             .then(if (isActivelyReading) Modifier.clearAndSetSemantics {} else Modifier)
@@ -1052,6 +1055,7 @@ internal fun BookshelfScreen(
             }
         }
     }
+    }
     if (book != null && reading) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             if (book.ebookSummary?.format == "pdf") {
@@ -1346,6 +1350,7 @@ private fun BookDetailScreen(
     }
     var chapterReload by remember(book.id) { mutableIntStateOf(0) }
     var actionsOpen by remember(book.id) { mutableStateOf(false) }
+    var showInfo by rememberSaveable(book.id) { mutableStateOf(false) }
     var editing by rememberSaveable(book.id) { mutableStateOf(false) }
     var outline by remember(book.id) { mutableStateOf(false) }
     var confirmDelete by remember(book.id) { mutableStateOf(false) }
@@ -1398,6 +1403,7 @@ private fun BookDetailScreen(
         if (book.ebookSummary?.format == "pdf") stringResource(R.string.pdf_page_count, book.ebookSummary.chapterCount)
         else stringResource(R.string.books_ebook).takeIf { book.hasEbook },
         stringResource(R.string.books_audiobook).takeIf { book.hasAudiobook },
+        book.audiobookSummary?.totalDurationMs?.takeIf { it > 0 }?.let { formatTime(it) },
         statusLabel,
     ).joinToString(" · ")
 
@@ -1407,22 +1413,22 @@ private fun BookDetailScreen(
     val inlinePdf = pdf && pad
     val sideBySide = pad && config.screenWidthDp > config.screenHeightDp &&
         (book.hasAudiobook || book.hasEbook) && !managing
-    val screen = Modifier.fillMaxSize()
-    Column(
-        (if (sideBySide) screen else screen.verticalScroll(rememberScrollState())).padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                onClick = onBack,
-                contentPadding = PaddingValues(start = 0.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.books_back))
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (pad) {
+                TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.books_back))
+                }
+                Spacer(Modifier.weight(1f))
+            } else {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.books_back))
+                }
+                Text(stringResource(R.string.books_detail_title), Modifier.weight(1f).padding(start = 8.dp),
+                    style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.weight(1f))
             Box {
                 IconButton(
                     onClick = { actionsOpen = true },
@@ -1430,6 +1436,10 @@ private fun BookDetailScreen(
                     modifier = Modifier.testTag("book-progress-actions"),
                 ) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.books_progress_actions)) }
                 DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.books_info)) },
+                        onClick = { actionsOpen = false; showInfo = true },
+                    )
                     if (canEdit || canUpload) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.books_edit_book)) },
@@ -1481,6 +1491,67 @@ private fun BookDetailScreen(
                     Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    val inlineActions = !pad && !pdf && (book.hasAudiobook != book.hasEbook) &&
+                        config.screenWidthDp >= 360 && config.fontScale <= 1.15f
+                    val actions: @Composable () -> Unit = {
+                        BookProgressLines(book)
+                        val readLabel = when {
+                            book.readingProgress?.completed == true -> R.string.books_read
+                            book.readingProgress != null || book.resumeKind == "reading" -> R.string.books_continue_reading_action
+                            else -> R.string.books_read
+                        }
+                        val listenLabel = when {
+                            book.listeningProgress?.completed == true -> R.string.books_listen
+                            book.listeningProgress != null || book.resumeKind == "listening" -> R.string.books_continue_listening_action
+                            else -> R.string.books_listen
+                        }
+                        if (book.hasEbook || book.hasAudiobook) {
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val actionModifier = Modifier.heightIn(min = 48.dp)
+                                val listeningPrimary = book.hasAudiobook && (!book.hasEbook || book.resumeKind == "listening")
+                                val carrierOrder = if (listeningPrimary) listOf(false, true) else listOf(true, false)
+                                carrierOrder.forEach { reading ->
+                                    if (if (reading) book.hasEbook else book.hasAudiobook) {
+                                        Button(
+                                            onClick = tactile {
+                                                when {
+                                                    reading -> onRead(if (book.readingProgress?.completed == true) 0 else null)
+                                                    alignment != null -> offerAlignment = true
+                                                    else -> onListen(null)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            modifier = actionModifier,
+                                            colors = if (reading != listeningPrimary) ButtonDefaults.buttonColors()
+                                                else ButtonDefaults.filledTonalButtonColors(),
+                                        ) {
+                                            Icon(
+                                                if (reading) Icons.AutoMirrored.Filled.MenuBook else Icons.Default.Headphones,
+                                                null, Modifier.size(18.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(if (reading) readLabel else listenLabel))
+                                        }
+                                    }
+                                }
+                                if (pdf && !inlinePdf) {
+                                    FilledTonalButton(
+                                        onClick = { outline = true },
+                                        modifier = actionModifier.testTag("pdf-detail-contents"),
+                                    ) {
+                                        Icon(Icons.Default.List, null, Modifier.size(20.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.books_contents))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1522,72 +1593,17 @@ private fun BookDetailScreen(
                             if (carrierLine.isNotEmpty()) {
                                 Text(
                                     carrierLine,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = if (book.progressStatus == "in_progress") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            if (inlineActions) actions()
                         }
                     }
 
-                    BookProgressLines(book)
-                    val readLabel = when {
-                        book.readingProgress?.completed == true -> R.string.books_read
-                        book.readingProgress != null || book.resumeKind == "reading" -> R.string.books_continue_reading_action
-                        else -> R.string.books_read
-                    }
-                    val listenLabel = when {
-                        book.listeningProgress?.completed == true -> R.string.books_listen
-                        book.listeningProgress != null || book.resumeKind == "listening" -> R.string.books_continue_listening_action
-                        else -> R.string.books_listen
-                    }
-                    if (book.hasEbook || book.hasAudiobook) {
-                        FlowRow(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val actionModifier = Modifier.heightIn(min = 48.dp)
-                            val listeningPrimary = book.hasAudiobook && (!book.hasEbook || book.resumeKind == "listening")
-                            val carrierOrder = if (listeningPrimary) listOf(false, true) else listOf(true, false)
-                            carrierOrder.forEach { reading ->
-                                if (if (reading) book.hasEbook else book.hasAudiobook) {
-                                    Button(
-                                        onClick = tactile {
-                                            when {
-                                                reading -> onRead(if (book.readingProgress?.completed == true) 0 else null)
-                                                alignment != null -> offerAlignment = true
-                                                else -> onListen(null)
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        modifier = actionModifier,
-                                        colors = if (reading != listeningPrimary) ButtonDefaults.buttonColors()
-                                            else ButtonDefaults.filledTonalButtonColors(),
-                                    ) {
-                                        Icon(
-                                            if (reading) Icons.AutoMirrored.Filled.MenuBook else Icons.Default.Headphones,
-                                            null, Modifier.size(18.dp),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(if (reading) readLabel else listenLabel))
-                                    }
-                                }
-                            }
-                            if (pdf && !inlinePdf) {
-                                FilledTonalButton(
-                                    onClick = { outline = true },
-                                    modifier = actionModifier.testTag("pdf-detail-contents"),
-                                ) {
-                                    Icon(Icons.Default.List, null, Modifier.size(20.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.books_contents))
-                                }
-                            }
-                        }
-                    }
+                    if (!inlineActions) actions()
                 }
             }
 
@@ -1611,20 +1627,6 @@ private fun BookDetailScreen(
             }
             if (bookPlaybackState.book?.id == book.id && bookPlaybackState.beforeAlignment != null) {
                 TextButton(onClick = vm.bookPlayback::returnFromAlignment) { Text(stringResource(R.string.books_align_return)) }
-            }
-
-            val seriesName = book.seriesName?.takeIf { it.isNotBlank() }
-            val descriptionText = book.description?.takeIf { it.isNotBlank() }
-            val secondaryFields = bookSecondaryMetadataFields(book)
-            if (seriesName != null || descriptionText != null || secondaryFields.isNotEmpty()) {
-                BookInformationCard(
-                    book = book,
-                    allBooks = allBooks,
-                    seriesName = seriesName,
-                    description = descriptionText,
-                    secondaryFields = secondaryFields,
-                    onOpenSeriesBook = onOpenSeriesBook,
-                )
             }
 
             if (confirmDelete) AlertDialog(
@@ -1656,6 +1658,7 @@ private fun BookDetailScreen(
             if (book.hasAudiobook || textContents) {
                 val showAudio = book.hasAudiobook && (!textContents || chapterTab == "audio")
                 val audioList = displayedAudioChapters
+                val chapterSearch = remember(book.id, showAudio) { mutableStateOf<String?>(null) }
                 val visits = if (managing) null else rememberChapterVisits(vm, book.id, showAudio)
                 val savedAudio = book.listeningProgress
                 val activeAudio = bookPlaybackState.book?.id == book.id
@@ -1717,12 +1720,11 @@ private fun BookDetailScreen(
                                     }
                                 }
                             }
-                            if (showAudio && remainingAudioMs != null) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                ) {
-                                    BookAudioRemaining(remainingAudioMs)
+                            if (showAudio) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    if (remainingAudioMs != null) BookAudioRemaining(remainingAudioMs)
+                                    ChapterSearchButton(audioList.orEmpty().size, chapterSearch)
                                 }
                             }
                         } else {
@@ -1740,15 +1742,17 @@ private fun BookDetailScreen(
                                     stringResource(if (showAudio) R.string.books_chapters else R.string.books_contents),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     headerMeta,
+                                    modifier = Modifier.weight(1f), textAlign = TextAlign.End,
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (showAudio) ChapterSearchButton(audioList.orEmpty().size, chapterSearch)
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         }
@@ -1767,6 +1771,7 @@ private fun BookDetailScreen(
                             } else {
                                 BookPlayerChapterList(
                                     chapters = list,
+                                    search = chapterSearch,
                                     activeIndex = currentAudioIndex,
                                     visits = visits,
                                     positionMs = { audioPosition },
@@ -1810,7 +1815,9 @@ private fun BookDetailScreen(
         }
         // Keep both panes in the same composition slots so rotation retains the loaded directory.
         androidx.compose.ui.layout.Layout(
-            modifier = if (sideBySide) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(
+                if (sideBySide) Modifier.weight(1f) else Modifier.verticalScroll(rememberScrollState())
+            ).padding(bottom = 16.dp),
             content = {
                 Column(if (sideBySide) Modifier.verticalScroll(rememberScrollState()) else Modifier,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) { overview() }
@@ -1830,6 +1837,8 @@ private fun BookDetailScreen(
             }
         }
     }
+
+    if (showInfo) BookInformationDialog(book, allBooks, onOpenSeriesBook, onDismiss = { showInfo = false })
 
     editingChapter?.let { target ->
         var chapterTitle by remember(target.index) { mutableStateOf(target.title) }
@@ -2475,7 +2484,7 @@ private fun bookSecondaryMetadataFields(book: BookSummary): List<Pair<Int, Strin
     book.isbn13?.takeIf { it.isNotBlank() }?.let { R.string.books_field_isbn13 to it },
     book.tags?.takeIf { it.isNotEmpty() }?.let { R.string.books_field_tags to it.joinToString(" · ") },
     book.ebookSummary?.let {
-        if (it.format == "pdf") null
+        if (it.format == "pdf") R.string.books_ebook to "PDF · ${stringResource(R.string.pdf_page_count, it.chapterCount)}"
         else R.string.books_ebook to "${it.format.uppercase()} · ${stringResource(R.string.books_character_count, it.totalChars)}"
     },
     book.audiobookSummary?.let {
@@ -2484,242 +2493,60 @@ private fun bookSecondaryMetadataFields(book: BookSummary): List<Pair<Int, Strin
 )
 
 @Composable
-private fun BookInformationCard(
+private fun BookInformationDialog(
     book: BookSummary,
     allBooks: List<BookSummary>,
-    seriesName: String?,
-    description: String?,
-    secondaryFields: List<Pair<Int, String>>,
     onOpenSeriesBook: (String) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            var hasPrevious = false
-
-            if (seriesName != null) {
-                hasPrevious = true
-                var seriesExpanded by rememberSaveable(book.id, seriesName) { mutableStateOf(false) }
-                val seriesLabel = book.seriesIndex?.let {
-                    "$seriesName · " + stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
-                } ?: seriesName
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .focusProperties { canFocus = false }
-                        .clickable { seriesExpanded = !seriesExpanded }
-                        .semantics { selected = seriesExpanded }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            stringResource(R.string.books_field_series_name),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            seriesLabel,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        if (seriesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.books_info)) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(book.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                val fields = listOfNotNull(
+                    book.authors.takeIf { it.isNotEmpty() }?.let { R.string.books_field_authors to it.joinToString(" · ") },
+                    book.narrators?.takeIf { it.isNotEmpty() }?.let { R.string.books_field_narrators to it.joinToString(" · ") },
+                ) + bookSecondaryMetadataFields(book)
+                for ((label, value) in fields) {
+                    Text(stringResource(R.string.books_credit, stringResource(label), value),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
                 }
-                if (seriesExpanded) {
-                    val seriesItems = allBooks
-                        .filter { it.seriesName.equals(seriesName, ignoreCase = true) }
-                        .sortedWith(compareBy<BookSummary> { it.seriesIndex }.thenBy { it.title })
-                    if (seriesItems.isNotEmpty()) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                book.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(stringResource(R.string.books_field_description), style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface)
+                    Text(it)
+                }
+                book.seriesName?.takeIf { it.isNotBlank() }?.let { series ->
+                    HorizontalDivider()
+                    val seriesLabel = book.seriesIndex?.let {
+                        "$series · ${stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))}"
+                    } ?: series
+                    Text(seriesLabel, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    val volumes = remember(series, allBooks) {
+                        allBooks.filter { it.seriesName.equals(series, ignoreCase = true) }
+                            .sortedWith(compareBy<BookSummary> { it.seriesIndex }.thenBy { it.title })
+                    }
+                    for (item in volumes) {
+                        val current = item.id == book.id
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(enabled = !current) { onDismiss(); onOpenSeriesBook(item.id) }
+                                .semantics { selected = current },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            seriesItems.forEach { item ->
-                                val isCurrent = item.id == book.id
-                                val volume = item.seriesIndex?.let {
-                                    " · " + stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
-                                }.orEmpty()
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isCurrent) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                        .clickable(enabled = !isCurrent) { onOpenSeriesBook(item.id) }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        item.title + volume,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isCurrent) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (isCurrent) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                    }
-                                }
-                            }
+                            val number = item.seriesIndex?.let { stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0")) }
+                            Text(listOfNotNull(number, item.title).joinToString(" · "), Modifier.weight(1f),
+                                color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            if (current) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
             }
-
-            if (description != null) {
-                if (hasPrevious) {
-                    HorizontalDivider(
-                        Modifier.padding(horizontal = 16.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    )
-                }
-                hasPrevious = true
-                var descriptionExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .focusProperties { canFocus = false }
-                        .clickable { descriptionExpanded = !descriptionExpanded }
-                        .semantics { selected = descriptionExpanded }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.books_field_description),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        if (descriptionExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (secondaryFields.isNotEmpty()) {
-                if (hasPrevious) {
-                    HorizontalDivider(
-                        Modifier.padding(horizontal = 16.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    )
-                }
-                var metadataExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
-                val summary = secondaryFields.firstOrNull {
-                    it.first == R.string.books_audiobook || it.first == R.string.books_ebook
-                }?.second
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .focusProperties { canFocus = false }
-                        .clickable { metadataExpanded = !metadataExpanded }
-                        .semantics { selected = metadataExpanded }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.books_more_metadata),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    if (!metadataExpanded && summary != null) {
-                        Text(
-                            summary,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    Icon(
-                        if (metadataExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (metadataExpanded) {
-                    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    val valueColor = MaterialTheme.colorScheme.onSurface
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for ((label, value) in secondaryFields) {
-                            val formatted = stringResource(R.string.books_credit, stringResource(label), value)
-                            val valueStart = formatted.lastIndexOf(value)
-                            Text(
-                                buildAnnotatedString {
-                                    if (valueStart > 0) {
-                                        withStyle(SpanStyle(color = labelColor)) {
-                                            append(formatted.substring(0, valueStart))
-                                        }
-                                        withStyle(SpanStyle(color = valueColor)) {
-                                            append(formatted.substring(valueStart))
-                                        }
-                                    } else {
-                                        append(formatted)
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.books_close)) } },
+    )
 }
 
 private val bookMetadataFields = mapOf(

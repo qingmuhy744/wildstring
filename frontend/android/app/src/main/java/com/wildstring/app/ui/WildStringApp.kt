@@ -936,6 +936,29 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             val selection = selectedTracks
                             val replaceTabs = selection != null && rail && !state.canGoBack &&
                                 state.tab == "library" && state.collection == null
+                            val catalogHeader: @Composable () -> Unit = {
+                                if (state.tab != "assistant" && !readingBook && (!rail || state.canGoBack) &&
+                                    (state.tab != "podcast" || state.podcastId == null)
+                                ) {
+                                    CatalogTopBar(
+                                        state = state,
+                                        back = vm::back,
+                                        settings = { settings = true },
+                                        compact = true,
+                                        unread = unread,
+                                        notifications = if (rail) null else ({ feature = "notifications" }),
+                                        openSearch = if (!rail && state.tab == "library" && state.collection == null) ({
+                                            focusSearch = true
+                                            selectTab("search")
+                                            val restored = vm.state.value
+                                            if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
+                                        }) else null,
+                                        assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
+                                        personal = if (!rail) ({ selectTab("mine") }) else null,
+                                        showSettings = !rail,
+                                    )
+                                }
+                            }
                             if (selection != null) {
                                 val count = selection.count(state.total)
                                 fun useTracks(accept: suspend (List<Track>) -> Unit) {
@@ -985,28 +1008,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     )
                                     if (selectionBusy) LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                                 }
-                            } else if (state.tab != "assistant" &&
-                                !readingBook &&
-                                (!rail || state.canGoBack) &&
-                                (state.tab != "podcast" || state.podcastId == null)
-                            ) {
-                                CatalogTopBar(
-                                    state = state,
-                                    back = vm::back,
-                                    settings = { settings = true },
-                                    compact = true,
-                                    unread = unread,
-                                    notifications = if (rail) null else ({ feature = "notifications" }),
-                                    openSearch = if (!rail && state.tab == "library" && state.collection == null) ({
-                                        focusSearch = true
-                                        selectTab("search")
-                                        val restored = vm.state.value
-                                        if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
-                                    }) else null,
-                                    assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
-                                    personal = if (!rail) ({ selectTab("mine") }) else null,
-                                    showSettings = !rail,
-                                )
+                            } else if (state.kind != "books") {
+                                catalogHeader()
                             }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             if (state.kind == "podcast") {
@@ -1014,6 +1017,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             } else if (state.kind == "books") {
                                 savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
+                                        shelfTopBar = catalogHeader,
                                         onAsk = if (hasAI) ::askAssistant else null,
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,
