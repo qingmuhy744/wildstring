@@ -1065,7 +1065,7 @@ a {
   position: fixed;
   right: 0;
   top: 0;
-  bottom: 112px;
+  bottom: var(--player-bar-height, 112px);
   width: 350px;
   z-index: 3;
   background: var(--surface);
@@ -1103,16 +1103,36 @@ a {
     background: rgba(0, 0, 0, 0.45) !important;
   }
 }
+.queue-panel[data-music-queue] {
+  display: flex;
+  flex-direction: column;
+}
+.queue-panel[data-music-queue] ol {
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+}
 .queue-heading {
   display: flex;
-  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 12px;
   align-items: center;
-  padding-bottom: 20px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
 }
+.queue-heading > div {
+  margin-right: auto;
+}
+.queue-heading .queue-locate {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 28px;
+}
 .queue-heading h2 {
-  margin: 10px 0 0;
-  font-size: 20px;
+  margin: 0;
+  font-size: 16px;
   font-weight: 500;
 }
 .queue-heading h2 small {
@@ -1138,7 +1158,7 @@ a {
   color: var(--muted);
 }
 .queue-panel .track-title strong {
-  font-size: 12px;
+  font-size: 14px;
 }
 .player {
   position: fixed;
@@ -1187,8 +1207,8 @@ a {
   font-size: 12px;
 }
 .now-playing-credits,
-.now-playing-artists,
-.now-playing-artist {
+.player-artists,
+.player-artist {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2135,6 +2155,7 @@ button:enabled:active {
   border-radius: inherit;
 }
 .fullscreen-metadata {
+  --track-title-size: clamp(23px, 2.3vw, 32px);
   min-width: 0;
   width: min(100%, 400px, 46vh);
 }
@@ -2143,7 +2164,7 @@ button:enabled:active {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: clamp(23px, 2.3vw, 32px);
+  font-size: var(--track-title-size);
   letter-spacing: -0.6px;
   line-height: 1.4;
   font-weight: 650;
@@ -2164,34 +2185,22 @@ button:enabled:active {
   line-height: 1.5;
   color: var(--muted);
 }
-.fullscreen-artists,
 .fullscreen-album {
   display: inline-flex;
   min-width: 0;
-  align-items: baseline;
 }
-.fullscreen-artists {
-  overflow-x: auto;
-  scrollbar-width: thin;
+.player-artists:has(.more-artists) {
+  min-width: min(50%, 96px);
 }
-.fullscreen-artists > span {
-  white-space: pre;
-  max-width: 100%;
-  display: flex;
-  align-items: baseline;
-  flex: none;
-}
-.fullscreen-subtitles :is(button, .fullscreen-album > span) {
+.player-meta-link,
+.fullscreen-album > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
 }
-.fullscreen-artists button:focus-visible {
-  outline-offset: -2px;
-}
-.player-meta-link,
-.player-artist-link {
+.player-meta-link {
+  min-height: 28px;
   border: 0;
   padding: 0;
   color: inherit;
@@ -2200,15 +2209,26 @@ button:enabled:active {
   cursor: pointer;
   transition: opacity 150ms ease;
 }
-.player-meta-link:hover,
-.player-meta-link:focus-visible,
-.player-artist-link:hover,
-.player-artist-link:focus-visible {
+.player-meta-link:is(:hover, :focus-visible) {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.fullscreen-subtitles .player-artist-link {
+.player-artists .more-artists {
+  flex: none;
+  min-width: 28px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+}
+.player-artists .artist-popover {
+  inset: auto;
+  overscroll-behavior: contain;
+}
+.artist-popover button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.fullscreen-subtitles .player-artist {
   font-weight: 500;
   color: var(--text);
 }
@@ -2381,12 +2401,20 @@ button:enabled:active {
   line-height: 1.9;
   margin: 30% 10px 20px;
 }
-.lyric-empty > span {
-  font-size: 23px;
-  color: var(--muted);
+.lyric-scroll:has(.lyric-empty) {
+  display: grid;
+  align-items: center;
 }
-.lyric-empty p {
-  font-size: 12px;
+.lyric-scroll .lyric-empty {
+  margin: 24px 10px;
+  text-wrap: balance;
+}
+.lyric-empty[role='alert'] {
+  color: var(--danger);
+}
+.lyric-empty button {
+  display: block;
+  margin: 12px auto 0;
 }
 .fullscreen-controls {
   position: relative;
@@ -4002,9 +4030,6 @@ textarea {
 .embedded-queue li.is-dragging {
   background: var(--bg-hover);
 }
-.embedded-queue .track-title strong {
-  font-size: 14px;
-}
 .embedded-queue .track-title small {
   color: var(--muted);
 }
@@ -4927,12 +4952,14 @@ textarea {
     white-space: nowrap;
     margin-bottom: 4px;
   }
-  .fullscreen-metadata > span,
-  .fullscreen-subtitles {
+  .fullscreen-metadata > span {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .fullscreen-subtitles {
+    justify-content: flex-start;
   }
   .fullscreen-controls {
     grid-column: 2;
@@ -6455,11 +6482,13 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   position: absolute;
   z-index: 5;
   right: 36px;
-  bottom: 126px;
+  grid-row: 2 / 3;
+  grid-column: 1 / -1;
+  bottom: 0;
   display: flex;
   flex-direction: column;
   width: min(410px, calc(100% - 32px));
-  max-height: min(520px, calc(100% - 200px));
+  max-height: min(520px, 100%);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -6490,9 +6519,15 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   .fullscreen-queue-popover {
     right: 16px;
     left: 16px;
-    bottom: 188px;
     width: auto;
-    max-height: calc(100% - 260px);
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .fullscreen-queue-popover {
+    grid-row: 2 / 4;
+    grid-column: 1 / 2;
+    inset: auto 0 0;
+    width: auto;
   }
 }
 /* Use the stage: wider canvas, larger artwork and a tighter gutter on desktop. */
@@ -6513,6 +6548,19 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   }
   .fullscreen-player[data-player-kind='music'] .fullscreen-metadata {
     width: min(100%, 500px, max(280px, var(--art-size)));
+    /* Keep the artwork still when a short title follows a two-line one. */
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: calc(2.8 * var(--track-title-size)) auto;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .fullscreen-player[data-player-kind='music'] .fullscreen-metadata h1 {
+    margin: 0;
+  }
+  .fullscreen-player[data-player-kind='music'] .fullscreen-metadata > .favorite-button {
+    top: calc(1.4 * var(--track-title-size));
+    translate: 0 -50%;
   }
 }
 /* The dismiss layer must stay invisible; the global button:hover fill would otherwise cover the stage. */

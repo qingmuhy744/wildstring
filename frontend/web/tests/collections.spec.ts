@@ -293,6 +293,15 @@ test('长队列上移下移、首尾禁用与暂停状态', async ({ page }, inf
   expect((await audio(page)).paused).toBe(true);
   await queue.getByRole('button', { name: '上移队列第 2 首', exact: true }).click();
   await expect(queue.getByRole('listitem').first()).toContainText(firstTitle);
+  const current = queue.locator('li[aria-current="true"] .track-title');
+  await current.press('End');
+  await expect(current).not.toBeInViewport();
+  const locate = queue.getByRole('button', { name: '定位当前', exact: true });
+  await expect(locate).toBeInViewport({ ratio: 1 });
+  await locate.click();
+  await expect(current).toBeFocused();
+  await expect(current).toBeInViewport({ ratio: 1 });
+  expect(await audio(page)).toEqual(before);
   await page.screenshot({ path: `../../artifacts/queue-reorder-${info.project.name}.png` });
   if (info.project.name === 'mobile') {
     // The queue fills the phone screen, so its own close button is the way out.

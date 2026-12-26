@@ -438,7 +438,7 @@
 
 /* Size the two detail views against the space left by navigation. */
 .library.is-album,
-.library > .podcasts-page {
+.library:has(> .podcasts-page) {
   container: media-detail / inline-size;
 }
 .album-actions {

@@ -608,9 +608,16 @@ class PadLayoutTest {
             val phoneAlbumBounds = compose.onNodeWithTag("player-album").assertIsDisplayed().getBoundsInRoot()
             val phoneQualityBounds = compose.onNodeWithTag("playback-quality", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
             assertTrue("Phone album subtitle ($phoneAlbumBounds) overflowed into quality badge ($phoneQualityBounds)", phoneAlbumBounds.right < phoneQualityBounds.left)
+            // This fixture serves 502 for album art. A retained fallback must also switch themes.
+            fun artworkRed(): Int {
+                val image = compose.onNodeWithTag("playback-visual-cover").captureToImage().asAndroidBitmap()
+                return Color.red(image.getPixel(image.width / 4, image.height / 4))
+            }
             capture("pad-phone-player-light")
+            assertTrue(artworkRed() > 128)
             appearance(vm, "dark")
             capture("pad-phone-player-dark")
+            assertTrue(artworkRed() < 128)
             appearance(vm, "light")
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }

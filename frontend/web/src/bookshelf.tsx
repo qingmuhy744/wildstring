@@ -1836,6 +1836,29 @@ export function Bookshelf({
         listeningProgress?.chapter_position_ms ?? 0,
       );
   const elapsed = Math.max(0, total - remaining);
+  const showIntake = !selected && canManage && pendingCount > 0 && !!onOpenBookIntake;
+
+  function libraryPicker() {
+    return (
+      <select
+        aria-label={t('bookshelf.library')}
+        value={libraryId}
+        disabled={pending}
+        onChange={(event) => {
+          clearBookSelection();
+          setSeriesNameFilter('');
+          setLibraryId(event.target.value);
+        }}
+      >
+        <option value="">{t('bookshelf.allLibraries')}</option>
+        {libraries.map((library) => (
+          <option key={library.id} value={library.id}>
+            {library.name}
+          </option>
+        ))}
+      </select>
+    );
+  }
 
   return (
     <section className="workspace-page bookshelf" ref={shelfRef}>
@@ -1958,7 +1981,7 @@ export function Bookshelf({
           {t('organizeIntake.uploadUnavailable')}
         </p>
       )}
-      {!selected && canManage && pendingCount > 0 && onOpenBookIntake && (
+      {showIntake && (
         <p className="bookshelf-banner bookshelf-banner-notice">
           <span className="tnum">{t('organizeIntake.bookNotice', { count: pendingCount })}</span>
           <button type="button" onClick={() => onOpenBookIntake(selection?.id)}>
@@ -2756,23 +2779,7 @@ export function Bookshelf({
           status !== 'all' ||
           searchMode === 'notes' ? (
             <div className="bookshelf-controls bookshelf-filter-bar">
-              <select
-                aria-label={t('bookshelf.library')}
-                value={libraryId}
-                disabled={pending}
-                onChange={(event) => {
-                  clearBookSelection();
-                  setSeriesNameFilter('');
-                  setLibraryId(event.target.value);
-                }}
-              >
-                <option value="">{t('bookshelf.allLibraries')}</option>
-                {libraries.map((library) => (
-                  <option key={library.id} value={library.id}>
-                    {library.name}
-                  </option>
-                ))}
-              </select>
+              {libraryPicker()}
               <input
                 ref={searchRef}
                 type="search"
@@ -2874,6 +2881,8 @@ export function Bookshelf({
                 </button>
               </div>
             </div>
+          ) : libraries.length > 0 && (canUpload || showIntake) ? (
+            <div className="bookshelf-controls bookshelf-filter-bar">{libraryPicker()}</div>
           ) : null}
           {seriesOptionsError && (
             <div className="bookshelf-series-heading" role="alert">

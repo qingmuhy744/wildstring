@@ -55,9 +55,14 @@ export function QueuePanel({
     .some((track) => track.podcast_queue_origin !== 'auto');
 
   const list = useRef<HTMLOListElement>(null);
+  function locateCurrent(focus: boolean) {
+    const row = list.current?.querySelector('[aria-current="true"]');
+    row?.scrollIntoView({ block: isPodcast ? 'nearest' : 'center' });
+    if (focus)
+      row?.querySelector<HTMLButtonElement>('.track-title')?.focus({ preventScroll: true });
+  }
   useLayoutEffect(() => {
-    if (!present) return;
-    list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    if (present) locateCurrent(false);
   }, [present]);
 
   const restoreFocus = useRef<HTMLElement | null>(null);
@@ -90,7 +95,8 @@ export function QueuePanel({
           onClose();
         }
       }}
-      data-reorder-scroll=""
+      data-reorder-scroll={isPodcast ? '' : undefined}
+      data-music-queue={!isPodcast ? '' : undefined}
       inert={!present}
       aria-hidden={!present || undefined}
       className={`queue-panel ${embedded ? 'embedded-queue' : ''}`}
@@ -111,6 +117,12 @@ export function QueuePanel({
             <small>{queue.length}</small>
           </h2>
         </div>
+        {!isPodcast && index >= 0 && queue.length > 1 && (
+          <button className="text-button queue-locate" onClick={() => locateCurrent(true)}>
+            <Icon name="music" />
+            {t('queuePanel.locateCurrent')}
+          </button>
+        )}
         <button
           ref={closeButton}
           className="dialog-close"
@@ -126,6 +138,7 @@ export function QueuePanel({
       {queue.length ? (
         <ol
           ref={list}
+          data-reorder-scroll={isPodcast ? undefined : ''}
           onKeyDown={(event) => {
             if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (!(event.target instanceof Element) || !event.target.matches('.track-title')) return;
@@ -178,6 +191,7 @@ export function QueuePanel({
                 </span>
                 <button
                   className="track-title"
+                  title={track.title}
                   onClick={() =>
                     casting && cast.remoteQueue
                       ? cast.selectRemoteQueueItem(i)

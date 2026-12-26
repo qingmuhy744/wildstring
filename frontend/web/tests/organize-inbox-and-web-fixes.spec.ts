@@ -144,8 +144,11 @@ test('书架按范围显示提醒并直达书库待确认文件，整理可切�
   await evidence(page, info, 'pending-drive-music', driveEmpty);
 });
 
-test('返回待确认文件时恢复定向书库，并兼容旧历史记录', async ({ page }) => {
+test('返回待确认文件时恢复定向书库，并兼容旧历史记录', async ({ page }, info) => {
   await login(page);
+  await page.route('**/api/v1/books?*', (route) =>
+    route.fulfill({ json: { items: [], total: 0, has_more: false } }),
+  );
   await page.route('**/api/v1/book-libraries', (route) =>
     route.fulfill({ json: { items: [{ ...otherBook, pending_skipped_count: 1 }, localBook] } }),
   );
@@ -153,7 +156,12 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
     route.fulfill({ json: { items: [], total: 0, pending_count: 0 } }),
   );
   await section(page, '书架');
-  await page.getByRole('combobox', { name: '书库', exact: true }).selectOption(localBook.id);
+  const scope = page.getByRole('combobox', { name: '书库', exact: true });
+  await expect(scope).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: '查找书籍' })).toHaveCount(0);
+  await captureThemes(page, page.locator('.bookshelf'), info, 'empty-shelf-scope');
+  await scope.selectOption(localBook.id);
+  await expect(page.getByText('有 2 个扫描跳过的待确认文件')).toBeVisible();
   await page.getByRole('button', { name: '去处理' }).click();
   const box = page.getByRole('region', { name: '待确认文件', exact: true });
   const library = box.getByRole('combobox', { name: '书库', exact: true });

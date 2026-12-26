@@ -85,12 +85,19 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
     Object.assign(body.items[0], {
       title,
       album: 'Historical'.repeat(20),
-      artists: ['演奏者'.repeat(28), 'Chamber'.repeat(15)],
+      artists: ['演奏者'.repeat(28), 'Chamber'.repeat(15), '合唱团', '客席测试'],
     });
     await route.fulfill({ response, json: body });
   });
   await login(page);
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await page.setViewportSize({ width: 900, height: 720 });
+  const more = page.getByRole('button', { name: '查看另外 3 位艺人' });
+  await more.click();
+  await expect(
+    page.locator('.player').getByRole('button', { name: '客席测试', exact: true }),
+  ).toBeInViewport();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   const player = page.getByRole('dialog', { name: '全屏播放', exact: true });
   await expect(player.getByRole('heading', { name: title })).toBeVisible();
@@ -114,4 +121,17 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
         .evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
   }
+  await player.getByRole('button', { name: '查看另外 3 位艺人' }).click();
+  await expect(player.getByRole('button', { name: '合唱团' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(player).toBeVisible();
+  await expect(player.getByRole('button', { name: '合唱团' })).toBeHidden();
+
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const cover = player.locator('.playback-visual');
+  const original = await cover.boundingBox();
+  await player.getByRole('button', { name: '下一首', exact: true }).click();
+  await expect(player.locator('h1')).not.toHaveText(title);
+  await expect(cover).toBeVisible();
+  expect(await cover.boundingBox()).toEqual(original);
 });

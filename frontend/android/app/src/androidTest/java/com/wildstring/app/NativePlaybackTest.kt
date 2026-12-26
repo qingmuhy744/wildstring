@@ -282,6 +282,15 @@ class NativePlaybackTest {
         progress.seekPlaybackTo(4500L)
         compose.waitUntil(10_000) { compose.runOnIdle { player.currentPosition == 4500L } }
         progress.assertPlaybackProgress(4500L, vm.state.value.duration)
+        val lyricsToggle = compose.onNodeWithTag("player-lyrics-toggle")
+        val transport = progress.getBoundsInRoot()
+        lyricsToggle.assertIsOff().performClick()
+        lyricsToggle.assertIsOn()
+        compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
+        assertEquals(transport, progress.getBoundsInRoot())
+        androidx.test.espresso.Espresso.pressBack()
+        lyricsToggle.assertIsOff()
+        compose.onNodeWithTag("playback-visual-cover").assertIsDisplayed()
         compose.onNodeWithTag("player-visual-stage").performTouchInput { click(androidx.compose.ui.geometry.Offset(4f, 4f)) }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("来自测试接口的歌词").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
@@ -306,6 +315,23 @@ class NativePlaybackTest {
         assertNotNull(runBlocking { vm.repository.cachedLyrics("fixture-track") })
         assertTrue(session.requests.filter { it.path?.contains("/stream") == true }.all { it.getHeader("Cookie")?.contains("wildstring_session=instrumentation") == true })
         assertTrue(session.requests.filter { it.path?.contains("/auth/login") == true }.all { it.getHeader("X-Wildstring-Client") == "android" })
+    }
+
+    @Test fun switchingToALongTitleKeepsTheCoverAndTransportInPlace() = withPlayback("title") { session ->
+        val vm = session.vm
+        val original = vm.state.value.current!!
+        val long = original.copy(id = "long", title = "海边最后一趟列车离开小站时，天空正好落下第一场雪",
+            artists = listOf("林川", "海岸边的回声", "北岸"))
+        val cover = compose.onNodeWithTag("playback-visual-cover")
+        val seek = compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label))
+        val artBounds = cover.getBoundsInRoot()
+        val seekBounds = seek.getBoundsInRoot()
+        compose.runOnIdle { vm.play(listOf(original, long), 1, autoplay = false) }
+        compose.waitUntil(10_000) { vm.state.value.current?.id == long.id }
+        compose.onNodeWithTag("player-artists").assertIsDisplayed()
+        assertEquals(artBounds, cover.getBoundsInRoot())
+        assertEquals(seekBounds, seek.getBoundsInRoot())
+        capture("phone-long-title.png")
     }
 
     @Test fun favoriteFailureIsVisibleInThePlayerAndAboveCollapsedPlayback() = withPlayback("favorite-feedback") { session ->
@@ -342,6 +368,11 @@ class NativePlaybackTest {
             compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
             assertTrue(kotlin.math.abs(compose.runOnIdle { player.currentPosition } - before) < 500)
             capture("tablet-lyrics.png", resized = true)
+            compose.onNodeWithTag("player-lyrics-toggle").assertDoesNotExist()
+            compose.onNodeWithTag("playback-visual-cover").performClick()
+            compose.onNodeWithTag("artwork-preview").assertIsDisplayed()
+            compose.onNodeWithContentDescription(uiString(R.string.art_prev_close)).performClick()
+            compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
 
             compose.runOnIdle { vm.settings.appearance("light") }
             capture("player-tablet-landscape-light.png", resized = true, dark = false)
@@ -548,6 +579,12 @@ class NativePlaybackTest {
             throw failure
         }
         waitForActivityWindow()
+        val toggle = compose.onNodeWithTag("queue-toggle")
+        toggle.assertIsDisplayed().assertContentDescriptionEquals(uiString(R.string.pause)).performClick()
+        compose.waitUntil(10_000) { !vm.state.value.playing }
+        toggle.assertContentDescriptionEquals(uiString(R.string.play)).performClick()
+        compose.waitUntil(10_000) { vm.state.value.playing }
+        assertEquals(playingEntry, vm.state.value.entryId)
         val queuePosition = compose.runOnIdle { player.currentPosition }
         dragEntry(playingEntry, originalOrder.last())
         compose.waitUntil(10_000) { vm.state.value.queue.last().entryId == playingEntry }
@@ -578,6 +615,7 @@ class NativePlaybackTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("playback-queue").fetchSemanticsNodes().isNotEmpty() }
             // wm size and wm density recreate the activity separately. Wait for the new
             // SurfaceFlinger buffer as well as semantics before injecting coordinates.
+            toggle.assertDoesNotExist()
             capture("tablet-queue-before-drag.png", resized = true)
             dragEntry(playingEntry, originalOrder[1])
             compose.waitUntil(10_000) { vm.state.value.queue.first().entryId == playingEntry }

@@ -3169,6 +3169,74 @@ function BookPlayerBarContent({
   );
 }
 
+export function PlayerArtists({
+  fullscreen = false,
+  track,
+  onOpenArtist,
+}: {
+  fullscreen?: boolean;
+  track: Track;
+  onOpenArtist: (name: string, track: Track) => void;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const panel = useRef<HTMLSpanElement>(null);
+  const { artists } = track;
+  const overflow = artists.length > 2;
+  return (
+    <span className="player-artists">
+      {!artists.length && artist(track)}
+      {(overflow ? artists.slice(0, 1) : artists).map((name, index) => (
+        <span key={index} className="player-artist">
+          {index > 0 && <span aria-hidden="true">/</span>}
+          <button
+            className="player-meta-link"
+            title={name}
+            aria-label={fullscreen ? undefined : t('library.viewArtistAria', { name })}
+            onClick={() => onOpenArtist(name, track)}
+          >
+            {name}
+          </button>
+        </span>
+      ))}
+      {overflow && (
+        <>
+          <button
+            className="player-meta-link more-artists"
+            popoverTarget={id}
+            aria-label={t('nowPlaying.moreArtists', { total: artists.length - 1 })}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              if (!panel.current) return;
+              const above = box.top >= 100;
+              const available = above ? box.top : innerHeight - box.bottom;
+              panel.current.style.maxHeight = `min(45dvh, ${available - 18}px)`;
+              panel.current.style.left = `${Math.max(12, Math.min(innerWidth - 252, box.left))}px`;
+              panel.current.style.top = above ? 'auto' : `${box.bottom + 6}px`;
+              panel.current.style.bottom = above ? `${innerHeight - box.top + 6}px` : 'auto';
+            }}
+          >
+            +{artists.length - 1}
+          </button>
+          <span id={id} ref={panel} popover="auto" className="track-popover artist-popover">
+            {artists.slice(1).map((name, index) => (
+              <button
+                key={index}
+                onClick={() => {
+                  panel.current?.hidePopover();
+                  onOpenArtist(name, track);
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
 export function PlayerBar({
   player,
   cast,
@@ -3267,23 +3335,7 @@ export function PlayerBar({
               </strong>
               {current && !current.podcast_id ? (
                 <div className="now-playing-credits">
-                  <span className="now-playing-artists">
-                    {current.artists.length
-                      ? current.artists.map((name, index) => (
-                          <span className="now-playing-artist" key={`${name}-${index}`}>
-                            {index > 0 && <span aria-hidden="true">/</span>}
-                            <button
-                              className="now-playing-link"
-                              title={name}
-                              aria-label={t('library.viewArtistAria', { name })}
-                              onClick={() => onOpenArtist(name, current)}
-                            >
-                              {name}
-                            </button>
-                          </span>
-                        ))
-                      : artist(current)}
-                  </span>
+                  <PlayerArtists key={current.id} track={current} onOpenArtist={onOpenArtist} />
                   {(current.album_id || current.album) && (
                     <>
                       <span aria-hidden="true">·</span>

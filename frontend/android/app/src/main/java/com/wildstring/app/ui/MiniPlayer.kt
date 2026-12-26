@@ -322,7 +322,7 @@ private fun MiniPlayerProgress(
 }
 
 @Composable
-private fun MiniPlaybackButton(
+internal fun MiniPlaybackButton(
     playing: Boolean,
     waiting: Boolean,
     onToggle: () -> Unit,
