@@ -9,9 +9,7 @@
 #   scripts/agent_shot.sh web        deterministic capture through Playwright (quick layer)
 #   scripts/agent_shot.sh android    instrumented capture on the connected emulator (quick)
 #
-# `--window` never runs anything: it prints the delivery-time window check (real app, window
-# chrome, materials, focus rings, animations) that the user performs manually before a release.
-# See "Manual sign-off" at the bottom of this file.
+# --window prints review instructions only. --list never captures or clears existing output.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,26 +38,27 @@ Usage: scripts/agent_shot.sh <platform> [--quick|--window] [--state a,b] [--list
 
 platform: web | android
   --quick    deterministic capture layer (the default; the only layer that runs)
-  --window   print the manual window-level sign-off procedure; runs nothing
+  --window   print window review instructions; runs nothing
   --state    only rows whose page, page-state or state matches one of the comma-separated values
-  --list     print the matrix rows for the platform and which ones have no quick trigger
+  --list     list matching rows with quick or manual coverage, without capturing
+
+Set ANDROID_SERIAL to select a specific test device.
 
 Exit status is non-zero when a required (quick) state is missing or a capture step fails.
 USAGE
 }
 
-print_manual_signoff() {
+print_window_check() {
   cat <<'MANUAL'
 
-# Manual sign-off — run once before delivery, not required by default.
-#
-# Window chrome, materials, focus rings and real animations change rarely, so the user checks
-# them by hand before a release. Nothing below runs automatically.
+# Window review instructions only. Inspect the running app for focus, insets and motion.
+Web: use the affected Playwright scenario and check the same path with the keyboard.
+PWA: verify standalone behavior in an installed window when relevant.
 
 Android: the same instrumented capture as the quick layer, on one device.
   adb devices                                             # confirm the serial
   ANDROID_SERIAL=<serial> make android-instrumented-test ANDROID_TEST_CLASSES=PodcastResumeUiTest
-  # PNGs land in artifacts/android-instrumented/iteration-1/attempt-1/screenshots/<Class>/
+  # PNGs land in artifacts/android-instrumented/iteration-1/attempt-<N>/screenshots/<Class>/
   # A one-off full-screen grab instead: adb -s <serial> exec-out screencap -p > out.png
 
 Review the images against DESIGN.md §5 and record which states you saw.
@@ -68,14 +67,14 @@ MANUAL
 
 if [ $# -eq 0 ]; then
   usage
-  print_manual_signoff
+  print_window_check
   exit 0
 fi
 
 case "$1" in
   -h | --help)
     usage
-    print_manual_signoff
+    print_window_check
     exit 0
     ;;
 esac
@@ -92,9 +91,9 @@ while [ $# -gt 0 ]; do
     --quick) ;;
     --window) WINDOW=1 ;;
     --list) LIST=1 ;;
-    --state) shift; STATE_FILTER="${1:-}" ;;
-    --state=*) STATE_FILTER="${1#--state=}" ;;
-    -h | --help) usage; print_manual_signoff; exit 0 ;;
+    --state) shift; STATE_FILTER="${1:-}"; [ -n "$STATE_FILTER" ] || { usage >&2; exit 2; } ;;
+    --state=?*) STATE_FILTER="${1#--state=}" ;;
+    -h | --help) usage; print_window_check; exit 0 ;;
     *)
       echo "Unknown argument: $1" >&2
       usage >&2
@@ -113,71 +112,41 @@ case "$PLATFORM" in
 esac
 
 if [ "$WINDOW" = "1" ]; then
-  print_manual_signoff
+  print_window_check
   exit 0
 fi
 
 OUT="$ROOT/artifacts/shots/$PLATFORM"
 
-# Rows are emitted as platform|page|state|themes|widths|layer|how|shows. The table header and
-# separator are skipped; rows for other platforms are dropped.
-matrix_rows() {
-  awk '
-    /^\| platform \|/ { in_table = 1; next }
-    /^\| --- / { next }
-    in_table && /^\|/ {
-      gsub(/^ *\| */, ""); gsub(/ *\| *$/, "")
-      n = split($0, f, " *\\| *")
-      if (n >= 8) printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", f[1], f[2], f[3], f[4], f[5], f[6], f[7]
-      next
+# Select once so listing, collection and required-file checks use the same rows.
+rows="$(awk -v platform="$PLATFORM" -v filter="$STATE_FILTER" '
+  BEGIN { count = split(filter, keys, ",") }
+  /^\| platform \|/ { in_table = 1; next }
+  in_table && !/^\|/ { in_table = 0 }
+  in_table {
+    gsub(/^ *\| */, ""); gsub(/ *\| *$/, "")
+    split($0, f, " *\\| *")
+    if (f[1] != platform) next
+    selected = (filter == "")
+    for (i = 1; i <= count; i++) {
+      if (keys[i] == f[2] || keys[i] == f[3] || keys[i] == (f[2] "-" f[3])) {
+        matched[i] = selected = 1
+      }
     }
-    in_table { in_table = 0 }
-  ' "$MATRIX" | awk -v want="$PLATFORM" -F'\t' '$1 == want'
-}
+    if (selected) printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", f[2], f[3], f[4], f[5], f[6], f[7], f[8]
+  }
+  END {
+    for (i = 1; filter != "" && i <= count; i++) if (!matched[i]) {
+      print "Unknown " platform " screenshot state: " keys[i] > "/dev/stderr"
+      exit 2
+    }
+  }
+' "$MATRIX")"
+[ -n "$rows" ] || { echo "No $PLATFORM rows in $MATRIX" >&2; exit 2; }
 
-row_selected() {
-  [ -z "$STATE_FILTER" ] && return 0
-  local page="$1" state="$2" item
-  # A here-string keeps the comma split local to this subshell; assigning IFS here would leak
-  # into the caller's tab-separated `read` loop.
-  while IFS= read -r item; do
-    if [ "$item" = "$page" ] || [ "$item" = "$page-$state" ] || [ "$item" = "$state" ]; then
-      return 0
-    fi
-  done <<EOF
-$(printf '%s\n' "$STATE_FILTER" | tr ',' '\n')
-EOF
-  return 1
-}
-
-# Emits <page>-<state>-<theme>-<width>.png for every theme/width of one row.
-row_files() {
-  local page="$1" state="$2" themes="$3" widths="$4" theme width
-  for theme in $(printf '%s' "$themes" | tr ',' ' '); do
-    for width in $(printf '%s' "$widths" | tr ',' ' '); do
-      printf '%s-%s-%s-%s.png\n' "$page" "$state" "$theme" "$width"
-    done
-  done
-}
-
-if [ "$LIST" = "1" ]; then
+if [ "$LIST" = 1 ]; then
   echo "# $PLATFORM rows (docs/screenshot-matrix.md)"
-  echo
-  while IFS=$'\t' read -r ignored page state themes widths layer how; do
-    [ -n "$ignored" ] || continue
-    row_selected "$page" "$state" || continue
-    printf '  %-6s %-22s %-22s %-10s %-12s %s\n' "$layer" "$page" "$state" "$themes" "$widths" "$how"
-  done <<EOF
-$(matrix_rows)
-EOF
-  echo
-  echo "Rows without an automated trigger (manual sign-off before delivery):"
-  manual="$(matrix_rows | awk -F'\t' '$6 == "manual" { printf "  %-24s %-18s %s\n", $2, $3, $7 }')"
-  if [ -n "$manual" ]; then
-    echo "$manual"
-  else
-    echo "  none — every $PLATFORM row has a quick trigger."
-  fi
+  awk -F'\t' '{printf "  %-6s %-22s %-22s %-10s %-12s %s\n", $5, $1, $2, $3, $4, $6}' <<<"$rows"
   exit 0
 fi
 
@@ -190,29 +159,14 @@ trap 'rm -rf "$STAGING"' EXIT
 
 echo "==> $PLATFORM quick layer -> artifacts/shots/$PLATFORM/"
 
-declare -a MISSING=()
-declare -a CAPTURED=()
-
-# Page and state are recorded explicitly: names like "podcasts-show" contain dashes, so parsing
-# them back out of the file name would guess wrong.
-record_shot() {
-  local source="$1" target="$2" page="$3" state="$4" theme="$5" width="$6" note="$7"
-  if [ -f "$source" ]; then
-    cp "$source" "$OUT/$target"
-    CAPTURED+=("$target|$page|$state|$theme|$width|$note")
-  else
-    MISSING+=("$target|$page|$state|$theme|$width|$note|source not produced: ${source#"$ROOT"/}")
-  fi
-}
-
 # --- web -------------------------------------------------------------------
 
 capture_web() {
   local spec="frontend/web/tests/podcast-progress.spec.ts"
   local only="续听界面桌面与手机浅深主题视觉证据"
-  local log="$STAGING/playwright.log" width theme
+  local log="$STAGING/playwright.log"
   echo "Building the Web bundle served by the fixture API"
-  (cd "$ROOT" && make build-web >/dev/null)
+  (cd "$ROOT" && make build-web >/dev/null) || return 1
   echo "Running Playwright: podcast-progress.spec.ts — $only"
   if ! (cd "$ROOT/frontend/web" &&
     WILDSTRING_TEST_PODCAST=1 npx playwright test "$spec" --project=desktop --grep "$only" \
@@ -221,25 +175,6 @@ capture_web() {
     echo "Playwright run failed; the log tail is above." >&2
     return 1
   fi
-  for width in 1360 390; do
-    for theme in light dark; do
-      record_shot "$ROOT/artifacts/resume-show-$width-$theme.png" \
-        "podcasts-show-normal-$theme-$width.png" \
-        podcasts-show normal "$theme" "$width" "节目页：续听中的单集行与进度徽标"
-      record_shot "$ROOT/artifacts/resume-dialog-$width-$theme.png" \
-        "resume-dialog-ask-$theme-$width.png" \
-        resume-dialog ask "$theme" "$width" "续听询问弹窗"
-      record_shot "$ROOT/artifacts/resume-conflict-$width-$theme.png" \
-        "podcasts-show-conflict-$theme-$width.png" \
-        podcasts-show conflict "$theme" "$width" "节目页冲突提示（另一台设备更新了进度）与播放条"
-      record_shot "$ROOT/artifacts/resume-settings-$width-$theme.png" \
-        "settings-podcast-resume-$theme-$width.png" \
-        settings podcast-resume "$theme" "$width" "个人设置：播客单集接续"
-      record_shot "$ROOT/artifacts/resume-settings-error-$width-$theme.png" \
-        "settings-podcast-resume-error-$theme-$width.png" \
-        settings podcast-resume-error "$theme" "$width" "个人设置：保存失败提示"
-    done
-  done
   return 0
 }
 
@@ -256,7 +191,7 @@ check_avd_keyboard() {
     echo "AVD $avd not found ($config); create the Phone 1080x1920 / Pad 2560x1600 AVDs per AGENTS.md §4." >&2
     return 1
   fi
-  if ! grep -Eq '^hw\.keyboard=yes$' "$config"; then
+  if ! grep -Eq '^[[:space:]]*hw\.keyboard[[:space:]]*=[[:space:]]*yes[[:space:]]*$' "$config"; then
     echo "AVD $avd is missing hw.keyboard=yes in $config." >&2
     echo "Add hw.keyboard=yes (and hw.keyboard.charmap=qwerty2), then restart the emulator." >&2
     return 1
@@ -282,8 +217,7 @@ running_serials() {
 
 boot_avd() {
   local avd="$1" serial="$2" emulator deadline pid
-  emulator="$HOME/Library/Android/sdk/emulator/emulator"
-  [ -x "$emulator" ] || emulator="$(command -v emulator || true)"
+  emulator="$(command -v emulator || true)"
   if [ -z "$emulator" ]; then
     echo "Android emulator binary not found; start $avd from Android Studio, then re-run." >&2
     return 1
@@ -310,49 +244,32 @@ boot_avd() {
   return 1
 }
 
-# Copies one width's capture set out of the instrumented run into the matrix names.
-collect_android() {
-  local width="$1" shots="$ANDROID_RAW/iteration-1/attempt-1/screenshots/$ANDROID_CLASS"
-  local spec page state note source theme
-  while IFS='|' read -r source page state note; do
-    [ -z "$source" ] && continue
-    for theme in light dark; do
-      record_shot "$shots/$source-$width-$theme.png" "$page-$state-$theme-$width.png" \
-        "$page" "$state" "$theme" "$width" "$note"
-    done
-  done <<'SPECS'
-podcast-resume-show|podcasts-show|normal|节目页：续听中的单集行
-podcast-resume-show-notice|podcasts-show|resume-notice|节目页：已听完提示条
-podcast-resume-menu|episode-menu|normal|单集操作菜单（进行中）
-podcast-resume-menu-completed|episode-menu|completed|单集操作菜单（已完成，可标为未听）
-podcast-resume-ask|ask-dialog|ask|续听询问弹窗
-podcast-resume-conflict|player|conflict|播放页：设备冲突提示
-podcast-resume-takeover|player|takeover|接管后的播放页
-podcast-resume-settings|settings|podcast-resume|播客设置：续听方式
-SPECS
-}
-
 capture_android() {
-  check_avd_keyboard "$ANDROID_PHONE_AVD" || return 1
-  check_avd_keyboard "$ANDROID_PAD_AVD" || return 1
-
-  local serial token avd
-  serial="$(running_serials | head -1)"
+  local serial avd sdk
+  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+  [ -d "$sdk" ] || sdk="$HOME/Library/Android/sdk"
+  local PATH="$PATH:$sdk/platform-tools:$sdk/emulator"
+  command -v adb >/dev/null || { echo "Android platform-tools not found. Set ANDROID_HOME." >&2; return 1; }
+  serial="${ANDROID_SERIAL:-$(running_serials | head -1)}"
   if [ -z "$serial" ]; then
+    check_avd_keyboard "$ANDROID_PHONE_AVD" || return 1
     boot_avd "$ANDROID_PHONE_AVD" emulator-5554 || return 1
     serial="emulator-5554"
+  elif ! running_serials | grep -Fxq "$serial"; then
+    echo "Android device $serial is not connected." >&2
+    return 1
   fi
-  adb -s "$serial" wait-for-device
-  token="$(serial_width_token "$serial")"
-  case "$token" in
+  device_width="$(serial_width_token "$serial")"
+  case "$device_width" in
     phone) avd="$ANDROID_PHONE_AVD" ;;
     pad) avd="$ANDROID_PAD_AVD" ;;
     *)
-      echo "Device $serial reports size '$(serial_size "$serial")'; expected 1080x1920 (Phone) or 2560x1600 (Pad)." >&2
+      echo "Device $serial reports unsupported size '$(serial_size "$serial")'." >&2
       return 1
       ;;
   esac
-  echo "Capturing $token ($avd) on $serial"
+  check_avd_keyboard "$avd" || return 1
+  echo "Capturing $device_width ($avd) on $serial"
   # A cold emulator spends its instrumentation startup loading dex; on a loaded host that alone
   # can trip the 20s process-start ANR ("Process crashed" before any test is discovered).
   # Precompiling both APKs costs about a minute and removes that failure. Opt-in so the script
@@ -369,112 +286,102 @@ capture_android() {
   # second emulator cannot receive the install.
   if ! (cd "$ROOT" && ANDROID_SERIAL="$serial" make android-instrumented-test \
     ANDROID_TEST_CLASSES="$ANDROID_CLASS" ANDROID_TEST_REPEAT=1 ANDROID_TEST_RETRIES=1 \
-    >"$STAGING/instrumented-$token.log" 2>&1); then
-    tail -40 "$STAGING/instrumented-$token.log" >&2 || true
+    >"$STAGING/instrumented-$device_width.log" 2>&1); then
+    tail -40 "$STAGING/instrumented-$device_width.log" >&2 || true
     echo "Instrumented run on $serial failed; the log tail is above." >&2
     return 1
   fi
-  collect_android "$token"
-  return 0
+  # This invocation runs one class once, with one possible retry. Use only its last attempt.
+  local attempt
+  attempt="$(python3 -c 'import json, sys; print(json.load(sys.stdin)[-1]["attempt"])' \
+    < "$ANDROID_RAW/summary.json")" || return 1
+  source_dir="$ANDROID_RAW/iteration-1/attempt-$attempt/screenshots/$ANDROID_CLASS"
 }
 
-# --- run -------------------------------------------------------------------
-
-status=0
-case "$PLATFORM" in
-  web) capture_web || status=1 ;;
-  android) capture_android || status=1 ;;
-esac
-
-# --- index.md --------------------------------------------------------------
+# Match the names emitted by the existing tests. Themes, widths and captions live in the matrix.
+source_stem() {
+  case "$PLATFORM/$1/$2" in
+    web/podcasts-show/normal) echo resume-show ;;
+    web/resume-dialog/ask) echo resume-dialog ;;
+    web/podcasts-show/conflict) echo resume-conflict ;;
+    web/settings/podcast-resume) echo resume-settings ;;
+    web/settings/podcast-resume-error) echo resume-settings-error ;;
+    android/podcasts-show/normal) echo podcast-resume-show ;;
+    android/podcasts-show/resume-notice) echo podcast-resume-show-notice ;;
+    android/episode-menu/normal) echo podcast-resume-menu ;;
+    android/episode-menu/completed) echo podcast-resume-menu-completed ;;
+    android/ask-dialog/ask) echo podcast-resume-ask ;;
+    android/player/conflict) echo podcast-resume-conflict ;;
+    android/player/takeover) echo podcast-resume-takeover ;;
+    android/settings/podcast-resume) echo podcast-resume-settings ;;
+    *) echo "Missing capture mapping: $PLATFORM/$1/$2" >&2; return 1 ;;
+  esac
+}
 
 index="$OUT/index.md"
+source_dir="$ROOT/artifacts"
+device_width=""
+manual="$(awk -F'\t' '$5 == "manual" { print "| " $1 " | " $2 " | " $3 " | " $4 " | " $6 " |" }' <<<"$rows")"
+quick="$(awk -F'\t' '$5 == "quick"' <<<"$rows")"
+echo "# $PLATFORM screenshots" >"$index"
+echo >>"$index"
+
+# A failed trigger must never certify files left by an earlier run.
+touch "$STAGING/started"
+if [ -n "$quick" ] && ! "capture_$PLATFORM"; then
+  echo "Capture failed. No screenshots verified." | tee -a "$index" >&2
+  exit 1
+fi
+
 captured=0
-missing_required=0
 required=0
 {
-  echo "# $PLATFORM screenshots"
-  echo
-  echo "Generated by \`scripts/agent_shot.sh $PLATFORM\` from \`docs/screenshot-matrix.md\`."
-  echo "Each file follows \`<page>-<state>-<theme>-<width>.png\`."
-  echo
-  echo "| file | page | state | theme | width | shows |"
-  echo "| --- | --- | --- | --- | --- | --- |"
-  for line in "${CAPTURED[@]:-}"; do
-    [ -z "$line" ] && continue
-    IFS='|' read -r file page state theme width note <<<"$line"
-    echo "| $file | $page | $state | $theme | $width | $note |"
-    captured=$((captured + 1))
-  done
-  echo
-  echo "Captured **$captured** file(s)."
-  echo
-  echo "## Not covered"
-  echo
-  if [ "${#MISSING[@]}" -eq 0 ]; then
-    echo "Every required quick row produced its files."
-  else
-    echo "| expected file | shows | why it is missing |"
-    echo "| --- | --- | --- |"
-    for line in "${MISSING[@]}"; do
-      [ -z "$line" ] && continue
-      IFS='|' read -r file page state theme width note reason <<<"$line"
-      echo "| $file | $note | $reason |"
-    done
+  if [ -n "$device_width" ]; then
+    echo "Captured device: $device_width. Other device widths were not tested."
     echo
-    echo "Missing files come from the capture step above or from a width this run did not cover."
   fi
-  echo
-  echo "## Manual rows (user signs these off before delivery)"
-  echo
-  manual="$(matrix_rows | awk -F'\t' '$6 == "manual" { print "| " $2 " | " $3 " | " $4 " | " $5 " | " $7 " |" }')"
+  if [ -n "$quick" ]; then
+    echo "| file | result | shows |"
+    echo "| --- | --- | --- |"
+    while IFS=$'\t' read -r page state themes widths layer how note; do
+      stem="$(source_stem "$page" "$state")"
+      for width in ${widths//,/ }; do
+        if [ -n "$device_width" ] && [ "$width" != "$device_width" ]; then
+          echo "| $page-$state ($width) | not tested | $note |"
+          continue
+        fi
+        for theme in ${themes//,/ }; do
+          source="$source_dir/$stem-$width-$theme.png"
+          target="$page-$state-$theme-$width.png"
+          required=$((required + 1))
+          if [ -s "$source" ] && [ "$source" -nt "$STAGING/started" ]; then
+            cp "$source" "$OUT/$target"
+            echo "| [$target]($target) | captured | $note |"
+            captured=$((captured + 1))
+          else
+            echo "| $target | missing or stale | $note |"
+          fi
+        done
+      done
+    done <<<"$quick"
+    echo
+    echo "Captured $captured of $required required screenshots for this run. Review the images separately."
+  else
+    echo "No automated captures selected."
+  fi
   if [ -n "$manual" ]; then
+    echo
+    echo "## Manual rows (not tested by this script)"
+    echo
     echo "| page | state | themes | widths | how |"
     echo "| --- | --- | --- | --- | --- |"
     echo "$manual"
-    echo
-    echo "These have no automated trigger in this repository; do not treat their absence as a pass."
-  else
-    echo "None."
   fi
-  echo
-  echo "## Window-level sign-off (not run by this script)"
-  echo
-  echo "\`scripts/agent_shot.sh --window\` prints the commands for checking real window chrome,"
-  echo "materials, focus rings and animations. It is a human step before a release, not part of"
-  echo "the routine quick layer."
-} >"$index"
+} >>"$index"
 
-# Required-state gating: only quick rows count, and only the widths this platform actually
-# produced (Android captures one device per run; the other width is reported as not covered).
-while IFS=$'\t' read -r ignored page state themes widths layer how; do
-  [ -n "$ignored" ] || continue
-  row_selected "$page" "$state" || continue
-  [ "$layer" = "quick" ] || continue
-  while IFS= read -r expected; do
-    [ -z "$expected" ] && continue
-    required=$((required + 1))
-    [ -f "$OUT/$expected" ] || missing_required=$((missing_required + 1))
-  done <<EOF
-$(row_files "$page" "$state" "$themes" "$widths")
-EOF
-done <<EOF
-$(matrix_rows)
-EOF
-
-if [ "$status" -ne 0 ]; then
-  echo "A capture step failed; see the messages above." >&2
-  exit 1
-fi
-if [ "$required" -eq 0 ]; then
-  echo "No quick rows selected for $PLATFORM; nothing required."
-  echo "Index: ${index#"$ROOT"/}"
-  exit 0
-fi
-if [ "$missing_required" -gt 0 ]; then
-  echo "$missing_required of $required required $PLATFORM screenshot(s) missing." >&2
-  echo "Index: ${index#"$ROOT"/}" >&2
-  exit 1
-fi
-echo "$required required $PLATFORM screenshot(s) present."
 echo "Index: ${index#"$ROOT"/}"
+if [ "$captured" -ne "$required" ]; then
+  echo "$((required - captured)) of $required required $PLATFORM screenshot(s) missing or stale." >&2
+  exit 1
+fi
+echo "Captured $captured $PLATFORM screenshot(s)."
