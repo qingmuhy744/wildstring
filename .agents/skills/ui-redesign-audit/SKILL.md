@@ -1,26 +1,31 @@
 ---
 name: ui-redesign-audit
-description: "Audits existing WildString screens and components (Web, Android) for generic AI design patterns, visual misalignment, noisy helper copy and missing boundary states, then applies targeted fixes. Numeric values live in DESIGN.md; workflow and acceptance live in AGENTS.md."
+description: "用于 WildString 的 Web、PWA、Android 手机和平板界面评估、设计与改动。动手前区分布局或入口决策与明确小修，交付前验证操作路径、位置稳定、边界状态和可访问性。纯后端、运维及无界面影响的改动不触发。"
 ---
 
-# UI Redesign & De-noising Audit (WildString)
+# WildString 界面审查
 
-In-place audit for existing screens in `frontend/web`, `frontend/android`. All colors, type scale, radii, sizes and breakpoints come from `DESIGN.md` (do not copy them here); acceptance level and commands come from `AGENTS.md` §3.
+以[项目约定](../../../AGENTS.md)决定是否实施和验收级别，以[设计规范](../../../DESIGN.md)决定尺寸、断点、视觉与动效。先读产品范围、相关契约和实际调用方。用同一条真实任务路径做前后对照。
 
-## Workflow: Scan → Diagnose → Fix → Verify
+## 动手前
 
-1. **Scan** — Read the target view and `DESIGN.md`; identify the styling system (Web CSS tokens, Compose).
-2. **Diagnose** — Run the checklist below.
-3. **Fix** — Minimal, targeted changes in place; never rewrite working business logic.
-4. **Verify** — Pick the level from `AGENTS.md` §3, render and review screenshots, walk the key paths, run the listed checks.
+1. 从截图或描述还原用户在做什么、哪一步被挡住、完成后应回到哪里。找出共享组件和相邻页面，区分局部样式问题与共享布局问题。仅请求评估时止于诊断与建议。
+2. 按项目约定 §2 分流。改布局、导航层级或功能入口时，先给两套真正不同的操作路径并等用户选择。每套简述入口、操作和返回方式、可发现性与空间取舍、手机和平板差异，涉及 Web 时说明宽窄窗影响。推荐一套并给理由。已有明确选择直接复用。恢复已有对齐、修复截断或反馈等明确小修直接做，别让未决设计阻塞它们。
+3. 动手前确定可观察的验收条件。写清触发操作、必须固定的控件、允许移动的内容、退出后保留的状态。小修用一句话即可。仅改变颜色或间距不能算两套布局方案。
 
-## Checklist
+例如，首次决定如何收纳章节搜索时，可比较「标题旁点放大镜就地展开」和「更多菜单打开搜索面板」。前者易发现，后者省标题栏宽度但多一步。若已决定就地展开，修正键盘遮挡可直接处理。
 
-1. **De-noising** — Remove slogans, vague subheaders, helper paragraphs and repeated counts or badges. If a screen needs explanation to be understood, fix the layout. Never remove Loading, Empty, Error or insufficient-permission states; each needs calm copy stating what failed and what to do next.
-2. **Alignment** — Baseline-align side-by-side items; optically center play triangles and icons beside text; action groups wrap as whole controls at narrow desktop widths (and 390px on native phones or fallback Web flows); destructive actions stay in `⋯` menus, never next to primary playback buttons.
-3. **Radius & surface** — Follow `DESIGN.md` radii and `inner = outer − gap`; use spacing, hairlines and surface tone instead of heavy shadows; no single-sided card borders (except the playing-row accent indicator).
-4. **Typography** — Tabular numerals for every time, index, counter and audio spec (`tabular-nums`, `tnum`); the three font roles from `DESIGN.md`; no weight 900 or italics; `text-wrap: balance` on headings, `pretty` on body copy.
-5. **Color & state** — Palette tokens only; no pure black or cold blue/purple gradients. Emphasis belongs to what is playing or in progress; completed podcast episodes are muted with a checkmark and `已听完`, no progress bar.
-6. **Motion & AX** — On Web animate only `transform` and `opacity`; honor `prefers-reduced-motion`; verify Hover, Active, Focus, Loading, Empty and Error states; keep semantic structure (`nav`, `main`, `section`) and a single source of truth for state so agents and Playwright/MCP stay reliable; accessibility floor per `DESIGN.md` §5.2.
-7. **Interaction craft** — Apply the easing decision tree in `DESIGN.md` §5.5. Check interruptible gestures, exit timing, press feedback, overlay origin and restrained frequent actions. Sample continuity, settling and reduced motion. Verify the fixed catalog slot and Cover-only background lifecycle.
-8. **React updates** — Profile playback ticks and lyric changes against §5.5. Only progress subscribers and changed highlight rows should render.
+## 实施与复查
+
+- **任务层级**。先看首屏能否辨认内容、状态和下一步。按设计规范 §2 收纳低频动作，检查收纳后是否找得到、能否退出。进行中的任务应能判断关闭是继续还是停止。破坏性操作远离主操作。
+- **导航和返回**。逐个窗格检查全局与局部顶栏、重复返回和无效留白。走通进入、操作、取消或返回，核对滚动、筛选、草稿、焦点与播放进度。手机底栏、平板侧栏和 Web 侧栏按各自职责取舍。
+- **边界先行**。选最容易破坏当前布局的合成数据，如长中英文标题叠加多位艺人、封面加载失败、数量增位或大字号。检查最窄适用窗口与跨断点分屏，再回看常规数据。按验收级别覆盖浅深色、加载、空、失败重试、无权限和离线等适用状态。Web 的手机抽检范围按项目约定 §3。
+- **视觉层级**。逐张检查对齐、间距、嵌套圆角、对比度、等宽数字、播放图标光学居中和无图占位。沿用主题令牌与字体角色，避免过重字重、斜体装饰、单侧装饰边框和重阴影。Web 标题和正文按需使用 `text-wrap: balance` 和 `pretty`。播客已听完时检查勾选、文字和进度条显隐。
+- **可访问性**。检查并列操作按组换行、真实命中区、鼠标悬停、按压反馈、键盘焦点、返回路径、读屏名称与选中状态。分开验证实体键鼠与输入法遮挡。保留 Web 语义结构与单一状态来源。
+- **位置与动效**。按设计规范 §5.5 的表格选择自动化断言。固定项从触发前采样，允许移动的部分检查连续、同步、落位和减少动态效果。阅读器测正文首行或 PDF 页内参照点，不能只量外框。验证中断和快速反向操作。Web 动画遵守 §7，Android 使用平台动效。播放相关改动另查封面背景生命周期、目录组合位置和进度订阅范围，按项目约定触发基准测试。
+
+## 验收与交付
+
+优先扩展能暴露原故障的已有用例，先验证失败再验证修复。Web 可参考 [播放按钮逐帧采样](../../../frontend/web/tests/podcast-presentation.spec.ts)和 [表单焦点采样](../../../frontend/web/tests/helpers.ts)。Android 可复用 [MotionAssertions](../../../frontend/android/app/src/sharedTest/kotlin/com/wildstring/app/MotionAssertions.kt)，对照[阅读正文位置](../../../frontend/android/app/src/androidTest/java/com/wildstring/app/BookReaderSelectionTest.kt)与[分段控件边界](../../../frontend/android/app/src/androidTest/java/com/wildstring/app/BookPlayerActionsTest.kt)。
+
+按项目约定 §3 运行检查、实际渲染并复看修复后的截图。用最短篇幅说明改了什么、验证了哪些平台和状态、量到的结果、还没验证什么。区分已有测试、实际跑过的测试和真机体验。不要用局部通过推断全站通过。
