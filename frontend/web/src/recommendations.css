@@ -71,22 +71,54 @@
   width: 18px;
   height: 18px;
 }
-.recommendation-preferences {
-  margin: 28px 0;
-  background: var(--workspace-panel);
-  scroll-margin-top: 24px;
+.discovery-sections.workspace-tabs {
+  align-items: center;
 }
-.recommendation-preferences summary,
+.discovery-sections .preferences-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding: 8px 10px;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  scroll-margin-top: 16px;
+}
+.discovery-sections .preferences-toggle[aria-expanded='true'] {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+@media (max-width: 600px) {
+  .discovery-sections.workspace-tabs {
+    gap: 4px;
+  }
+  .discovery-sections.workspace-tabs button {
+    padding-inline: 8px;
+  }
+  .discovery-sections .preferences-toggle span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.recommendation-preferences {
+  display: grid;
+  margin: 0 0 22px;
+  padding: 0 0 22px;
+  border-bottom: 1px solid var(--border);
+  gap: 20px;
+  min-width: 0;
+}
 .recommendation-provenance summary {
   padding: 2px 0;
   cursor: pointer;
   line-height: 1.6;
 }
-.recommendation-preferences form {
-  max-width: none;
-  gap: 22px;
-}
-.recommendation-preferences form > .muted {
+.recommendation-preferences > .muted {
   margin: 0;
   font-size: 13px;
   line-height: 1.75;

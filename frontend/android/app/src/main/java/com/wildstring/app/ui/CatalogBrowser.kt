@@ -94,7 +94,7 @@ internal data class TrackSelection(
     val playlistsById = remember(state.playlists) { state.playlists.associateBy { it.id } }
     val groups = state.browseIndex?.groups.orEmpty()
     // The keyboard leaves too little height for 28 readable letter targets.
-    val indexed = groups.isNotEmpty() && !WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    val indexed = state.total > 5 && groups.isNotEmpty() && !WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val albumGrid = state.kind == "albums"
     var jumpJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(tabReselections, state.tab) {
@@ -154,7 +154,7 @@ internal data class TrackSelection(
             item(key = "catalog-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     header()
-                    if (trackColumns && !albumGrid && !cardGrid) {
+                    if (trackColumns && !albumGrid && !cardGrid && state.total > 0 && !state.catalogAccessDenied) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.width(if (state.collection == "albums" || state.albumFilter != null) 30.dp else LocalSongListSize.current.coverDp.dp))
                             Text(stringResource(R.string.sort_track_name), Modifier.weight(2.4f).padding(start = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

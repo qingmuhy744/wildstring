@@ -462,7 +462,7 @@ test('库外推荐未开启时保留设置入口', async ({ page }, info) => {
   await expectInstantFormFocus(
     page.getByRole('button', { name: '设置收歌建议' }),
     preferences,
-    preferences.locator('summary'),
+    page.getByRole('button', { name: '推荐偏好', exact: true }),
   );
   await captureThemes(page, preferences, info, 'preferences', { viewport: true });
 });

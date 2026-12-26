@@ -1,3 +1,4 @@
+import { ActionLabel } from './action-label';
 import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
@@ -798,7 +799,15 @@ export function Library({
       return updated?.page as BrowsePage<Track | Album | Artist | Playlist> | null;
     });
   }
+  const compactHistory =
+    (view === 'listening' || view === 'favorites') &&
+    !album &&
+    !selectedArtist &&
+    !query &&
+    !hasTrackFilter &&
+    !visible?.total;
   const indexEnabled =
+    (visible?.total ?? 0) > 5 &&
     !specialView &&
     !activePlaylist &&
     !album &&
@@ -1678,22 +1687,26 @@ export function Library({
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
   const playCollection = kind === 'tracks' && (
     <button
-      className="primary"
+      className="primary collection-play"
       disabled={loading || !!error || !page?.items.length || collectionBusy}
       onClick={() => void completeCollection()}
     >
       <Icon name="play" />
-      {collectionBusy
-        ? t('library.preparing')
-        : (page?.total ?? 0) > MUSIC_QUEUE_LIMIT
-          ? t('library.playFromStart')
-          : album
-            ? t('library.playAlbum')
-            : selectedArtist
-              ? t('library.playArtist')
-              : activePlaylist
-                ? t('library.playPlaylist')
-                : t('library.playAll')}
+      <ActionLabel
+        active={collectionBusy}
+        alternate={t('library.preparing')}
+        label={
+          (page?.total ?? 0) > MUSIC_QUEUE_LIMIT
+            ? t('library.playFromStart')
+            : album
+              ? t('library.playAlbum')
+              : selectedArtist
+                ? t('library.playArtist')
+                : activePlaylist
+                  ? t('library.playPlaylist')
+                  : t('library.playAll')
+        }
+      />
     </button>
   );
   const moreCollection = kind === 'tracks' && (
@@ -2110,8 +2123,10 @@ export function Library({
             {isMusicOverview && (
               <div className="topbar-heading">
                 <h1>{title}</h1>
-                {!activePlaylist && <span className="collection-stat">{collectionCount}</span>}
-                {subtitle && <p className="muted">{subtitle}</p>}
+                {!activePlaylist && !compactHistory && (
+                  <span className="collection-stat">{collectionCount}</span>
+                )}
+                {subtitle && !compactHistory && <p className="muted">{subtitle}</p>}
               </div>
             )}
           </header>
@@ -2299,7 +2314,7 @@ export function Library({
                     />
                   )}
                 </div>
-                {!album && !activePlaylist && (
+                {!album && !selectedArtist && !activePlaylist && (
                   <div className="collection-stat">{collectionCount}</div>
                 )}
                 {album && (
@@ -2312,7 +2327,7 @@ export function Library({
               </section>
             )}
             <div className={album ? 'album-songs' : undefined}>
-              {view === 'listening' && (
+              {view === 'listening' && !compactHistory && (
                 <div className="listening-summary" aria-label={t('library.listeningStatsAria')}>
                   <div>
                     <strong>{stats?.play_count ?? 0}</strong>
@@ -2360,6 +2375,7 @@ export function Library({
                 </div>
               )}
               <div className="library-toolbar">
+                {album && <h2 className="album-track-heading">{t('library.tabTracks')}</h2>}
                 <div className="toolbar-actions">
                   {selectedArtist && !album && (
                     <div
@@ -2383,7 +2399,7 @@ export function Library({
                   )}
                   {view === 'artists' && !album && (
                     <label className="artist-role">
-                      {t('library.roleLabel')}{' '}
+                      <span className="sr-only">{t('library.roleLabel')}</span>
                       <select
                         aria-label={t('library.roleSelectAria')}
                         value={artistRole}
@@ -2404,7 +2420,7 @@ export function Library({
                       </select>
                     </label>
                   )}
-                  {!album && playCollection}
+                  {!album && !compactHistory && playCollection}
                   {hasAI && (album || activePlaylist) && (
                     <button
                       onClick={() =>
@@ -2427,7 +2443,7 @@ export function Library({
                       {t('companion.ask')}
                     </button>
                   )}
-                  {!album && moreCollection}
+                  {!album && !compactHistory && moreCollection}
                   {(playlistGrid || view === 'favorites') && (
                     <button
                       className="primary"
@@ -2453,7 +2469,7 @@ export function Library({
                       {t('library.editPlaylist')}
                     </button>
                   )}
-                  {sortable && (
+                  {sortable && !compactHistory && (
                     <CatalogSortControl
                       context={sortContext}
                       selection={catalogSort}
@@ -2467,11 +2483,14 @@ export function Library({
                   )}
                 </div>
                 <button
-                  className="text-button"
+                  className="icon-button library-refresh"
                   onClick={() => setRevision((value) => value + 1)}
+                  title={t('library.refreshLibrary')}
+                  aria-label={t('library.refreshLibrary')}
+                  aria-busy={loading}
                   disabled={loading}
                 >
-                  {loading ? t('library.loading') : t('library.refreshLibrary')}
+                  <Icon name="refresh" />
                 </button>
               </div>
               {localError && visible && (

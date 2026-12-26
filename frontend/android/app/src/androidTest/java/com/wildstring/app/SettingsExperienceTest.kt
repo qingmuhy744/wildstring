@@ -50,6 +50,7 @@ class SettingsExperienceTest {
                             queuePolls.incrementAndGet()
                             json("{}")
                         }
+                        path.endsWith("/playback/state") -> json("""{"version":1,"device_id":"peer","track_ids":["one","two"],"index":0,"position_ms":1000,"mode":"sequential","playback_state":"paused"}""")
                         path.endsWith("/auth/logout") -> MockResponse().setResponseCode(204)
                         path.endsWith("/albums") -> json("""{"items":[{"id":"settings-album","title":"中文专辑名","artists":["测试艺人"],"track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") || path.endsWith("/playlists") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
@@ -98,6 +99,36 @@ class SettingsExperienceTest {
         File(root).mkdirs()
         File(root, name).outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
         screenshot.recycle()
+    }
+
+    @Test fun handoffChoiceRevealsManualQueueAndKeepsBothActionsReachable() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.settings.appearance("light"); vm.syncMode("ask") }
+                settings()
+                category("playback")
+                compose.onNodeWithText(compose.activity.getString(R.string.handoff_ask_option)).performScrollTo().assertIsDisplayed()
+                capture("handoff-settings.png")
+                compose.onNodeWithText(compose.activity.getString(R.string.settings_music_handoff)).performScrollTo().performClick()
+                compose.onNodeWithTag("handoff-ask").assertIsSelected()
+                compose.onNodeWithTag("handoff-load").assertDoesNotExist()
+                capture("handoff-choices.png")
+                compose.onNodeWithTag("handoff-off").performClick()
+                compose.onNodeWithTag("handoff-off").assertIsSelected()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("handoff-load").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("handoff-upload").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithTag("handoff-load").assertIsDisplayed().assertIsEnabled()
+                capture("handoff-manual.png")
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                capture("handoff-manual-dark.png")
+                compose.onNodeWithTag("handoff-manual").performClick()
+                compose.onNodeWithTag("handoff-load").assertDoesNotExist()
+            } finally {
+                compose.runOnIdle { vm.syncMode("ask"); vm.settings.appearance("system") }
+                runBlocking { vm.logout().join() }
+            }
+        }
     }
 
     @Test fun downloadPollingStopsAndResumesWithTheScreen() {

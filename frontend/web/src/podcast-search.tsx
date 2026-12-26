@@ -130,18 +130,14 @@ function minutes(seconds: number | null) {
 
 export function PodcastSearchPage({
   canAdd,
-  onImport,
   initialQuery = '',
   initialExplore = false,
-  onClose,
   onSubscribed,
   onOpen,
 }: {
   canAdd: boolean;
-  onImport: () => void;
   initialQuery?: string;
   initialExplore?: boolean;
-  onClose: () => void;
   onSubscribed: (podcastId: string, title: string) => void | Promise<void>;
   onOpen: (podcastId: string) => void | Promise<void>;
 }) {
@@ -376,30 +372,18 @@ export function PodcastSearchPage({
         }
       }}
     >
-      <header className="podcast-explore-header">
-        <h2 id="podcast-search-title" ref={heading} tabIndex={-1}>
-          {explore
-            ? t('podcastSearch.headingExplore')
-            : canAdd
-              ? t('podcastSearch.headingSearchOrAdd')
-              : t('podcastSearch.headingSearch')}
-        </h2>
-        <div className="podcast-explore-actions">
-          {canAdd && (
-            <button
-              type="button"
-              className="podcasts-action-btn"
-              onClick={onImport}
-              title={t('podcasts.opmlImportTitle')}
-            >
-              {t('podcasts.importOpml')}
-            </button>
-          )}
-          <button type="button" className="podcast-back-btn" onClick={onClose}>
-            {t('podcastSearch.backToRadio')}
-          </button>
-        </div>
-      </header>
+      <h2
+        className={explore ? 'sr-only' : 'podcast-search-heading'}
+        id="podcast-search-title"
+        ref={heading}
+        tabIndex={-1}
+      >
+        {explore
+          ? t('podcastSearch.headingExplore')
+          : canAdd
+            ? t('podcastSearch.headingSearchOrAdd')
+            : t('podcastSearch.headingSearch')}
+      </h2>
       <div className="podcast-search-controls">
         <form
           className="podcast-search-form"
@@ -439,28 +423,27 @@ export function PodcastSearchPage({
           >
             {t('podcastSearch.explorePopular')}
           </button>
-          {!term && (
-            <label>
-              {t('podcastSearch.regionLabel')}
-              <select
-                aria-label={t('podcastSearch.regionAriaLabel')}
-                value={region}
-                onChange={(event) => {
-                  setRegion(event.target.value);
-                  setSelection(null);
-                }}
-              >
-                <option value="">{t('podcastSearch.serverDefault')}</option>
-                {Array.from(new Set([...availableRegions, 'us', 'tw', 'cn', 'hk', 'jp', 'gb'])).map(
-                  (code) => (
-                    <option key={code} value={code}>
-                      {regionName(code)}
-                    </option>
-                  ),
-                )}
-              </select>
-            </label>
-          )}
+          <label>
+            {t('podcastSearch.regionLabel')}
+            <select
+              disabled={!!term}
+              aria-label={t('podcastSearch.regionAriaLabel')}
+              value={region}
+              onChange={(event) => {
+                setRegion(event.target.value);
+                setSelection(null);
+              }}
+            >
+              <option value="">{t('podcastSearch.serverDefault')}</option>
+              {Array.from(new Set([...availableRegions, 'us', 'tw', 'cn', 'hk', 'jp', 'gb'])).map(
+                (code) => (
+                  <option key={code} value={code}>
+                    {regionName(code)}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
         </div>
       </div>
       <p className="podcast-search-hint">
@@ -541,7 +524,9 @@ export function PodcastSearchPage({
                       <PodcastCover src={item.artwork_url} title={item.title} />
                       <span className="podcast-search-card-text">
                         <span className="podcast-search-card-title">
-                          {item.title}
+                          <span className="ellipsis" title={item.title}>
+                            {item.title}
+                          </span>
                           {item.explicit && (
                             <span
                               className="podcast-search-explicit"
@@ -551,8 +536,10 @@ export function PodcastSearchPage({
                             </span>
                           )}
                         </span>
-                        <span className="podcast-search-card-author">{item.author}</span>
-                        <span className="podcast-search-card-meta">
+                        <span className="podcast-search-card-author ellipsis" title={item.author}>
+                          {item.author}
+                        </span>
+                        <span className="podcast-search-card-meta ellipsis" title={item.genres[0]}>
                           {[
                             item.episode_count != null
                               ? t('podcastSearch.episodeCount', { count: item.episode_count })
@@ -563,11 +550,16 @@ export function PodcastSearchPage({
                             .join(' · ')}
                         </span>
                         <span className="podcast-search-card-tags">
-                          {item.regions.map((region) => (
-                            <span key={region} className="podcast-search-region">
-                              {regionName(region)}
-                            </span>
-                          ))}
+                          <span
+                            className="ellipsis"
+                            title={item.regions.map(regionName).join(' · ')}
+                          >
+                            {item.regions.map((region) => (
+                              <span key={region} className="podcast-search-region">
+                                {regionName(region)}
+                              </span>
+                            ))}
+                          </span>
                           {item.followed ? (
                             <span className="podcast-search-state followed">
                               {t('podcastSearch.stateFollowed')}

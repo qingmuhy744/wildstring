@@ -616,7 +616,13 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
     .getByRole('group', { name: '曲库显示方式' })
     .getByRole('button', { name: '歌曲' })
     .click();
-  await page.getByRole('button', { name: '播放艺人', exact: true }).click();
+  const playArtist = page.getByRole('button', { name: '播放艺人', exact: true });
+  const playBox = (await playArtist.boundingBox())!;
+  const playIcon = (await playArtist.locator('svg').boundingBox())!;
+  expect(Math.abs(playIcon.y + playIcon.height / 2 - playBox.y - playBox.height / 2)).toBeLessThan(
+    1,
+  );
+  await playArtist.click();
   await expect
     .poll(() => requests.some(({ path, offset }) => path.endsWith('/tracks') && offset === 50))
     .toBe(true);

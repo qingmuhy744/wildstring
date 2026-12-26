@@ -386,6 +386,8 @@ class PadLayoutTest {
             compose.waitUntil(15_000) { !vm.state.value.loading }
             compose.runOnIdle { vm.search("denied") }
             compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.error != null }
+            compose.onNodeWithTag("catalog-play-all").assertDoesNotExist()
+            compose.onNodeWithTag("catalog-count").assertDoesNotExist()
             capture("pad-search-permission-dark")
             compose.runOnIdle { vm.search("合成歌曲") }
             compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.error == null }

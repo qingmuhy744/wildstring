@@ -14,31 +14,15 @@
   max-width: none;
 }
 
-.podcast-explore-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.podcast-explore-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.podcast-explore-header h2 {
-  margin: 0;
+.podcast-search-heading {
+  margin: 0 0 12px;
   color: var(--podcast-ink);
   font-size: 1.05rem;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
-.podcast-explore-header h2:focus {
+#podcast-search-title:focus {
   outline: none;
 }
 
@@ -94,7 +78,8 @@
   display: block;
   width: 100%;
   box-sizing: border-box;
-  padding: 0.75rem 0.9rem;
+  min-height: 44px;
+  padding: 8px 14px;
   border-radius: 10px;
   border: 1px solid var(--podcast-line);
   background: var(--podcast-panel-raised);
@@ -108,7 +93,7 @@
 }
 
 .podcast-search-hint {
-  margin: 16px 0 20px;
+  margin: 10px 0 16px;
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -171,15 +156,19 @@
 
 .podcast-search-page:not(.has-detail) .podcast-search-list {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 
+.podcast-search-list > li {
+  min-width: 0;
+}
 .podcast-search-card {
   width: 100%;
+  height: 100%;
   display: flex;
-  gap: 0.8rem;
-  align-items: flex-start;
-  padding: 0.6rem;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
   text-align: left;
   border-radius: 12px;
   border: 1px solid var(--podcast-line);
@@ -217,46 +206,56 @@
 
 .podcast-search-card-text {
   display: grid;
-  gap: 0.15rem;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+  flex: 1;
+  gap: 2px;
 }
-
 .podcast-search-card-title {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
   font-weight: 600;
   color: var(--text);
-  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
-
+.podcast-search-card-title .ellipsis {
+  min-width: 0;
+}
 .podcast-search-card-author,
-.podcast-search-card-meta {
-  font-size: 0.8rem;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
+.podcast-search-card-meta,
 .podcast-search-card-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  margin-top: 0.2rem;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.35;
+  min-height: 1.35em;
 }
-
-.podcast-search-region,
+.podcast-search-card-meta {
+  font-variant-numeric: tabular-nums;
+}
+.podcast-search-card-tags {
+  min-height: 1.5em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.podcast-search-card-tags .ellipsis {
+  min-width: 0;
+}
+.podcast-search-region + .podcast-search-region::before {
+  content: ' · ';
+}
 .podcast-search-state,
 .podcast-search-explicit {
-  font-size: 0.7rem;
+  flex: none;
+  font-size: 11px;
   line-height: 1.4;
-  padding: 0.05rem 0.45rem;
-  border-radius: 999px;
+  padding: 0 5px;
+  border-radius: 5px;
   border: 1px solid var(--border);
-  color: var(--muted);
   white-space: nowrap;
 }
-
 .podcast-search-state {
   color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
@@ -550,4 +549,22 @@ a.podcasts-action-btn {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.7;
+}
+
+.podcast-search-list .podcast-search-card:not(.active):not(:hover) {
+  background: var(--surface);
+  border-color: transparent;
+}
+.podcast-search-list .podcast-search-card.active {
+  border-color: transparent;
+  background: var(--accent-container);
+}
+.podcast-search-list .podcast-search-card.active .podcast-search-card-title {
+  color: var(--on-accent-container);
+}
+.podcast-search-card-title > .ellipsis {
+  font-size: 14px;
+}
+.podcast-search-controls .podcast-search-filters > button[aria-pressed='true'] {
+  border-color: transparent;
 }

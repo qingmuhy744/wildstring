@@ -1,3 +1,4 @@
+import { ActionLabel } from './action-label';
 import { PdfContents, PdfReader } from './pdf-reader';
 import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
@@ -1880,9 +1881,11 @@ export function Bookshelf({
                       disabled={pending}
                       onClick={() => audioUploadInputRef.current?.click()}
                     >
-                      {uploading === 'audio'
-                        ? t('bookshelf.uploading')
-                        : t('bookshelf.uploadAudio')}
+                      <ActionLabel
+                        active={uploading === 'audio'}
+                        label={t('bookshelf.uploadAudio')}
+                        alternate={t('bookshelf.uploading')}
+                      />
                     </button>
                   </>
                 )}
@@ -1906,7 +1909,11 @@ export function Bookshelf({
                   aria-describedby={!canUploadToAnyTarget ? 'book-upload-unavailable' : undefined}
                   onClick={() => uploadInputRef.current?.click()}
                 >
-                  {uploading === 'ebook' ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                  <ActionLabel
+                    active={uploading === 'ebook'}
+                    label={t('bookshelf.upload')}
+                    alternate={t('bookshelf.uploading')}
+                  />
                 </button>
               </>
             )}
@@ -2454,7 +2461,11 @@ export function Bookshelf({
                       disabled={pending}
                       onClick={() => attachEbookInputRef.current?.click()}
                     >
-                      {uploading === 'ebook' ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                      <ActionLabel
+                        active={uploading === 'ebook'}
+                        label={t('bookshelf.upload')}
+                        alternate={t('bookshelf.uploading')}
+                      />
                     </button>
                   </div>
                 </div>
@@ -2736,125 +2747,134 @@ export function Bookshelf({
               )}
             </div>
           )}
-          <div className="bookshelf-controls bookshelf-filter-bar">
-            <select
-              aria-label={t('bookshelf.library')}
-              value={libraryId}
-              disabled={pending}
-              onChange={(event) => {
-                clearBookSelection();
-                setSeriesNameFilter('');
-                setLibraryId(event.target.value);
-              }}
-            >
-              <option value="">{t('bookshelf.allLibraries')}</option>
-              {libraries.map((library) => (
-                <option key={library.id} value={library.id}>
-                  {library.name}
-                </option>
-              ))}
-            </select>
-            <input
-              ref={searchRef}
-              type="search"
-              aria-label={t(
-                searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
-              )}
-              placeholder={t(
-                searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
-              )}
-              value={filter}
-              disabled={pending}
-              onChange={(event) => {
-                clearBookSelection();
-                setFilter(event.target.value);
-              }}
-            />
-            <div className="bookshelf-view-toggle" role="group" aria-label={t('pdf.search')}>
-              <button
-                type="button"
-                aria-pressed={searchMode === 'books'}
-                onClick={() => setSearchMode('books')}
+          {books?.length ||
+          libraryId ||
+          filter ||
+          debouncedFilter ||
+          seriesNameFilter ||
+          format !== 'all' ||
+          status !== 'all' ||
+          searchMode === 'notes' ? (
+            <div className="bookshelf-controls bookshelf-filter-bar">
+              <select
+                aria-label={t('bookshelf.library')}
+                value={libraryId}
+                disabled={pending}
+                onChange={(event) => {
+                  clearBookSelection();
+                  setSeriesNameFilter('');
+                  setLibraryId(event.target.value);
+                }}
               >
-                {t('pdf.modeBooks')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={searchMode === 'notes'}
-                onClick={() => setSearchMode('notes')}
+                <option value="">{t('bookshelf.allLibraries')}</option>
+                {libraries.map((library) => (
+                  <option key={library.id} value={library.id}>
+                    {library.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                ref={searchRef}
+                type="search"
+                aria-label={t(
+                  searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
+                )}
+                placeholder={t(
+                  searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
+                )}
+                value={filter}
+                disabled={pending}
+                onChange={(event) => {
+                  clearBookSelection();
+                  setFilter(event.target.value);
+                }}
+              />
+              <div className="bookshelf-view-toggle" role="group" aria-label={t('pdf.search')}>
+                <button
+                  type="button"
+                  aria-pressed={searchMode === 'books'}
+                  onClick={() => setSearchMode('books')}
+                >
+                  {t('pdf.modeBooks')}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={searchMode === 'notes'}
+                  onClick={() => setSearchMode('notes')}
+                >
+                  {t('pdf.modeNotes')}
+                </button>
+              </div>
+              <select
+                aria-label={t('bookshelf.format')}
+                value={format}
+                disabled={pending}
+                onChange={(event) => {
+                  clearBookSelection();
+                  setFormat(event.target.value);
+                }}
               >
-                {t('pdf.modeNotes')}
-              </button>
+                <option value="all">{t('bookshelf.allFormats')}</option>
+                <option value="ebook">{t('bookshelf.ebook')}</option>
+                <option value="audio">{t('bookshelf.audiobook')}</option>
+              </select>
+              <select
+                aria-label={t('bookshelf.status')}
+                value={status}
+                disabled={pending}
+                onChange={(event) => {
+                  clearBookSelection();
+                  setStatus(event.target.value);
+                }}
+              >
+                <option value="all">{t('bookshelf.allStatuses')}</option>
+                <option value="unread">{t('bookshelf.unread')}</option>
+                <option value="in_progress">{t('bookshelf.inProgress')}</option>
+                <option value="finished">{t('bookshelf.finished')}</option>
+              </select>
+              <select
+                aria-label={t('bookshelf.allSeries')}
+                value={seriesNameFilter}
+                disabled={pending || (!seriesOptions && !seriesNameFilter)}
+                onChange={(event) => openSeries(event.target.value)}
+              >
+                <option value="">{t('bookshelf.allSeries')}</option>
+                {seriesNameFilter && !activeSeries && (
+                  <option value={seriesNameFilter}>{seriesNameFilter}</option>
+                )}
+                {seriesOptions?.map((series) => (
+                  <option key={series.series_name} value={series.series_name}>
+                    {t('bookshelf.seriesOption', {
+                      name: series.series_name,
+                      count: series.book_count,
+                    })}
+                  </option>
+                ))}
+              </select>
+              <div
+                className="bookshelf-view-toggle"
+                role="group"
+                aria-label={t('bookshelf.shelfView')}
+              >
+                <button
+                  type="button"
+                  aria-pressed={groupBySeries}
+                  disabled={pending || Boolean(seriesNameFilter) || selecting}
+                  onClick={() => setShelfView('series')}
+                >
+                  {t('bookshelf.groupBySeries')}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!groupBySeries}
+                  disabled={pending || Boolean(seriesNameFilter) || selecting}
+                  onClick={() => setShelfView('flat')}
+                >
+                  {t('bookshelf.flatView')}
+                </button>
+              </div>
             </div>
-            <select
-              aria-label={t('bookshelf.format')}
-              value={format}
-              disabled={pending}
-              onChange={(event) => {
-                clearBookSelection();
-                setFormat(event.target.value);
-              }}
-            >
-              <option value="all">{t('bookshelf.allFormats')}</option>
-              <option value="ebook">{t('bookshelf.ebook')}</option>
-              <option value="audio">{t('bookshelf.audiobook')}</option>
-            </select>
-            <select
-              aria-label={t('bookshelf.status')}
-              value={status}
-              disabled={pending}
-              onChange={(event) => {
-                clearBookSelection();
-                setStatus(event.target.value);
-              }}
-            >
-              <option value="all">{t('bookshelf.allStatuses')}</option>
-              <option value="unread">{t('bookshelf.unread')}</option>
-              <option value="in_progress">{t('bookshelf.inProgress')}</option>
-              <option value="finished">{t('bookshelf.finished')}</option>
-            </select>
-            <select
-              aria-label={t('bookshelf.allSeries')}
-              value={seriesNameFilter}
-              disabled={pending || (!seriesOptions && !seriesNameFilter)}
-              onChange={(event) => openSeries(event.target.value)}
-            >
-              <option value="">{t('bookshelf.allSeries')}</option>
-              {seriesNameFilter && !activeSeries && (
-                <option value={seriesNameFilter}>{seriesNameFilter}</option>
-              )}
-              {seriesOptions?.map((series) => (
-                <option key={series.series_name} value={series.series_name}>
-                  {t('bookshelf.seriesOption', {
-                    name: series.series_name,
-                    count: series.book_count,
-                  })}
-                </option>
-              ))}
-            </select>
-            <div
-              className="bookshelf-view-toggle"
-              role="group"
-              aria-label={t('bookshelf.shelfView')}
-            >
-              <button
-                type="button"
-                aria-pressed={groupBySeries}
-                disabled={pending || Boolean(seriesNameFilter) || selecting}
-                onClick={() => setShelfView('series')}
-              >
-                {t('bookshelf.groupBySeries')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={!groupBySeries}
-                disabled={pending || Boolean(seriesNameFilter) || selecting}
-                onClick={() => setShelfView('flat')}
-              >
-                {t('bookshelf.flatView')}
-              </button>
-            </div>
-          </div>
+          ) : null}
           {seriesOptionsError && (
             <div className="bookshelf-series-heading" role="alert">
               <span>{t('bookshelf.seriesLoadError', { error: seriesOptionsError })}</span>

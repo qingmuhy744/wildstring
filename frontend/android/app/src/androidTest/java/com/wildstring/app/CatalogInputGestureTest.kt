@@ -29,6 +29,8 @@ import com.wildstring.app.ui.ALPHABET_RAIL_IDLE_DELAY_MS
 import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
 import com.wildstring.app.ui.LocalTactileFeedback
+import com.wildstring.app.ui.BottomItems
+import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.TactileKind
 import org.junit.Assert.*
 import org.junit.Rule
@@ -36,6 +38,25 @@ import org.junit.Test
 
 class CatalogInputGestureTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun bottomNavigationOnlyPulsesWhenTheDestinationChanges() {
+        val effects = mutableListOf<TactileKind>()
+        val events = mutableListOf<String>()
+        val current = androidx.compose.runtime.mutableStateOf("search")
+        compose.setContent {
+            CompositionLocalProvider(LocalTactileFeedback provides { effects += it }) {
+                androidx.compose.material3.NavigationBar {
+                    BottomItems(MusicState(tab = current.value)) { events += it; current.value = it }
+                }
+            }
+        }
+        val visits = listOf("library", "library", "podcast", "books", "search")
+        visits.forEach { compose.onNodeWithTag("nav-$it").performClick() }
+        compose.runOnIdle {
+            assertEquals(visits, events)
+            assertEquals(List(4) { TactileKind.Select }, effects)
+        }
+    }
 
     @Test fun composingChineseCommitsOnceAndPreservesCursorAndFocus() {
         var query by mutableStateOf("")

@@ -23,6 +23,12 @@ import org.junit.Test
 class TrackInfoNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun selectedArtistRole(id: String, label: Int) {
+        val menu = compose.onNodeWithTag("artist-role-menu")
+        if (menu.isDisplayed()) menu.assertTextContains(uiString(label))
+        else compose.onNodeWithTag("artist-role-$id").assertIsDisplayed().assertIsSelected()
+    }
+
     @Test fun listenerBrowsesTrackMetadataAndPlaysFilteredWorks() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         Fixture().use { fixture ->
@@ -88,20 +94,22 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).assertDoesNotExist()
                 compose.onNodeWithTag("catalog-metadata-filter").assertDoesNotExist()
                 assertEquals("lyricist", vm.state.value.role)
-                compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
+                selectedArtistRole("lyricist", R.string.lyricists)
                 assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist", "exact" to "true"))
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "lyricist"))
                 captureBothThemes(vm, "lyricist-works")
 
                 compose.onNode(hasText(uiString(R.string.albums)) and hasClickAction()).performClick()
                 compose.waitUntil(10_000) { !vm.state.value.loading && vm.state.value.albums.size == 1 }
-                compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
+                selectedArtistRole("lyricist", R.string.lyricists)
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/albums", "role" to "lyricist"))
                 compose.onNode(hasText(uiString(R.string.tracks)) and hasClickAction()).performClick()
                 waitForTracks(vm, fixture.lyricistWork)
+                val roles = compose.onNodeWithTag("artist-role-menu")
+                if (roles.isDisplayed()) roles.performClick()
                 compose.onNodeWithTag("artist-role-composer").performScrollTo().performClick()
                 waitForTracks(vm, fixture.rich)
-                compose.onNodeWithTag("artist-role-composer").assertIsDisplayed().assertIsSelected()
+                selectedArtistRole("composer", R.string.composers)
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "composer"))
 
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()

@@ -48,25 +48,7 @@ async function geometry(page: Page) {
 
 test('歌曲列表中号默认，小中大即时生效、居中对齐并保留播放和本机偏好', async ({ page }, info) => {
   await login(page);
-  for (const theme of ['dark', 'light']) {
-    await page.evaluate(
-      (theme) =>
-        window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: theme })),
-      theme,
-    );
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    const color = await page.getByRole('navigation', { name: '首字母定位' }).evaluate((rail) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 1;
-      const context = canvas.getContext('2d')!;
-      context.fillStyle = getComputedStyle(rail).backgroundColor;
-      context.fillRect(0, 0, 1, 1);
-      return Array.from(context.getImageData(0, 0, 1, 1).data);
-    });
-    expect(color[3]).toBeGreaterThan(200);
-    if (theme === 'light') expect(Math.min(...color.slice(0, 3))).toBeGreaterThan(200);
-    else expect(Math.max(...color.slice(0, 3))).toBeLessThan(60);
-  }
+  await expect(page.getByRole('navigation', { name: '首字母定位' })).toHaveCount(0);
   const list = page.getByRole('table', { name: '歌曲列表' });
   await expect(list).toHaveAttribute('data-list-size', 'medium');
   await page.getByRole('button', { name: '播放全部', exact: true }).click();

@@ -555,29 +555,35 @@ a {
   margin-top: 2px;
 }
 .theme-toggle-compact {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  white-space: nowrap;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  padding: 2px 8px;
-  font-size: 12px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.theme-toggle-compact:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--fg, #fff);
-  border-color: rgba(255, 255, 255, 0.2);
-}
-.theme-toggle-dot {
-  width: 6px;
-  height: 6px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: var(--accent, #e5a93b);
+  background: transparent;
+  color: var(--muted);
+}
+.theme-toggle-compact:enabled:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.action-label {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+  vertical-align: middle;
+}
+.action-label > span {
+  grid-area: 1/1;
+}
+.action-label > [data-reserve] {
+  visibility: hidden;
+}
+.action-label > [data-reserve]::before {
+  content: attr(data-reserve);
 }
 .sidebar-bottom .logout-link {
   padding: 2px 4px;

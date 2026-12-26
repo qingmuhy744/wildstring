@@ -20,6 +20,25 @@ test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及
   await expect(page.locator('.pagination')).toHaveCount(0);
   const rail = page.getByRole('navigation', { name: '首字母定位' });
   await expect(rail.getByRole('button')).toHaveCount(28);
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (theme) =>
+        window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: theme })),
+      theme,
+    );
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const color = await page.getByRole('navigation', { name: '首字母定位' }).evaluate((rail) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = getComputedStyle(rail).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    });
+    expect(color[3]).toBeGreaterThan(200);
+    if (theme === 'light') expect(Math.min(...color.slice(0, 3))).toBeGreaterThan(200);
+    else expect(Math.max(...color.slice(0, 3))).toBeLessThan(60);
+  }
   await expect(rail.getByRole('button', { name: '定位到 C', exact: true })).toBeDisabled();
   const index = await (await page.request.get('/api/v1/browse-index?kind=tracks')).json();
   const last = index.groups.find((group: { key: string }) => group.key === 'Z');

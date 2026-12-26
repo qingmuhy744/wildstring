@@ -1116,9 +1116,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             }
                                         }
                                     }
-                                    if (state.kind == "artists" && state.collection == null) {
+                                    if (!state.catalogAccessDenied && state.kind == "artists" && state.collection == null) {
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"), verticalAlignment = Alignment.CenterVertically) {
-                                            ArtistRoleChips(state.role, vm::role, Modifier.weight(1f))
+                                            ArtistRoleFilter(state.role, vm::role, Modifier.weight(1f))
                                             if (state.query.isNotBlank() && !state.loading && state.error == null) {
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
@@ -1127,22 +1127,27 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     }
                                     if (state.collection == "artists" && state.albumFilter == null) {
                                         Column(Modifier.fillMaxWidth().padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 FilterChip(state.kind == "albums", { vm.kind("albums") }, label = { Text(stringResource(R.string.albums)) })
                                                 FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
+                                                if (!rail) {
+                                                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                                                        ArtistRoleFilter(state.role, vm::role)
+                                                    }
+                                                }
                                             }
-                                            ArtistRoleChips(state.role, vm::role)
+                                            if (rail) ArtistRoleFilter(state.role, vm::role)
                                         }
                                     }
                                     if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
                                     state.error?.let { ErrorMessage(it, if (state.catalogAccessDenied) null else ({ vm.load() })) }
                                     if (state.offline && state.hasContent && state.total > 0) Text(stringResource(R.string.catalog_offline), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp, vertical = 6.dp))
-                                    if (state.kind == "albums") Row(Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"),
+                                    if (!state.catalogAccessDenied && state.kind == "albums") Row(Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         CatalogSortControls(state, vm::sort, vm::toggleSortOrder)
                                         if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
-                                    if (state.kind == "tracks" || state.kind == "recent") CatalogToolbar(state,
+                                    if (!state.catalogAccessDenied && (state.kind == "tracks" || state.kind == "recent")) CatalogToolbar(state,
                                         play = playCatalog, splitAlbum = splitAlbum, sort = vm::sort, reverse = vm::toggleSortOrder,
                                         multi = { selectTracks() }, download = { vm.downloadCollection() },
                                         edit = { featurePlaylist = state.activePlaylist; feature = "playlist" },
@@ -1624,12 +1629,17 @@ private fun RailItems(state: MusicState, select: (String) -> Unit) {
 }
 
 @Composable
-private fun RowScope.BottomItems(state: MusicState, select: (String) -> Unit) {
+internal fun RowScope.BottomItems(state: MusicState, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val feedback = LocalTactileFeedback.current
     contentDestinations().forEach { (id, label, icon) ->
         NavigationBarItem(
             selected = state.tab == id,
-            onClick = { keyboard?.hide(); select(id) },
+            onClick = {
+                keyboard?.hide()
+                if (state.tab != id) feedback(TactileKind.Select)
+                select(id)
+            },
             modifier = Modifier.testTag("nav-$id"),
             icon = { Icon(icon, null) },
             label = { Text(label, maxLines = 1, softWrap = false) },
@@ -1967,17 +1977,47 @@ private fun TrackNameLink(
 }
 
 @Composable
-private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modifier: Modifier = Modifier) {
-    val activeChip = remember(role) { BringIntoViewRequester() }
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(
+private fun ArtistRoleFilter(role: String, onRoleSelected: (String) -> Unit, modifier: Modifier = Modifier) {
+    val roles = listOf(
             "album_artist" to R.string.album_artists,
             "artist" to R.string.artists,
             "vocalist" to R.string.vocalists,
             "lyricist" to R.string.lyricists,
             "composer" to R.string.composers,
             "arranger" to R.string.arrangers,
-        ).forEach { (key, label) ->
+        )
+    if (LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad) {
+        var expanded by remember { mutableStateOf(false) }
+        val current = roles.firstOrNull { it.first == role } ?: roles.first()
+        Box(modifier, contentAlignment = Alignment.CenterStart) {
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.testTag("artist-role-menu"),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Icon(Icons.Default.FilterList, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(current.second), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(Icons.Default.ArrowDropDown, null)
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                roles.forEach { (key, label) ->
+                    val active = role == key
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label)) },
+                        trailingIcon = { if (active) Icon(Icons.Default.Check, null) },
+                        modifier = Modifier.testTag("artist-role-$key").semantics { selected = active },
+                        onClick = { expanded = false; if (!active) onRoleSelected(key) },
+                    )
+                }
+            }
+        }
+        return
+    }
+    val activeChip = remember(role) { BringIntoViewRequester() }
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        roles.forEach { (key, label) ->
             val selected = role == key
             FilterChip(
                 selected = selected,
@@ -1996,7 +2036,7 @@ private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modi
 
 @Composable
 internal fun CatalogPlayButton(state: MusicState, play: () -> Unit, modifier: Modifier = Modifier) {
-    Button(play, modifier.heightIn(min = 48.dp).testTag("catalog-play-all"),
+    Button(play, modifier.minimumInteractiveComponentSize().testTag("catalog-play-all"),
         enabled = state.total > 0 && !state.collecting, shape = MaterialTheme.shapes.small,
         contentPadding = PaddingValues(horizontal = 16.dp)) {
         Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))

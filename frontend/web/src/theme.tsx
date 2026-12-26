@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import {
   preferencesChanged,
   preferenceKey,
@@ -155,8 +156,7 @@ export function ThemeToggleCompact() {
       title={t('theme.compactTitle', { label })}
       aria-label={t('theme.compactAria', { label })}
     >
-      <span className="theme-toggle-dot" />
-      <span>{label}</span>
+      <Icon name={theme} />
     </button>
   );
 }

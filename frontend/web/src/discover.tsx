@@ -1,3 +1,4 @@
+import { ActionLabel } from './action-label';
 import { toast } from 'sonner';
 import './recommendations.css';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -415,6 +416,8 @@ function DiscoveryPage({
   const [lyricTrack, setLyricTrack] = useState<Track | null>(null);
   const [daily, setDaily] = useState<Daily | null>(null),
     [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const preferencesButton = useRef<HTMLButtonElement>(null);
   const [draftPreferences, setDraftPreferences] = useState<Preferences | null>(null);
   const {
     prompt: [prompt, setPrompt],
@@ -617,14 +620,9 @@ function DiscoveryPage({
     });
   }
   function openPreferences() {
-    const details = document.getElementById(
-      'recommendation-preferences',
-    ) as HTMLDetailsElement | null;
-    if (details) {
-      details.open = true;
-      details.querySelector('summary')?.focus({ preventScroll: true });
-      details.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }
+    setPreferencesOpen(true);
+    preferencesButton.current?.focus({ preventScroll: true });
+    preferencesButton.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
   const tabs = (
     <div
@@ -641,6 +639,19 @@ function DiscoveryPage({
       <button aria-pressed={section === 'external'} onClick={() => setSection('external')}>
         {t('discover.tabs.external')}
       </button>
+      {draftPreferences && libraryState === 'available' && (
+        <button
+          className="preferences-toggle"
+          ref={preferencesButton}
+          aria-expanded={preferencesOpen}
+          aria-controls="recommendation-preferences"
+          title={t('recommendations.preferences.summary')}
+          onClick={() => setPreferencesOpen(!preferencesOpen)}
+        >
+          <Icon name="sliders" />
+          <span>{t('recommendations.preferences.summary')}</span>
+        </button>
+      )}
     </div>
   );
   if (libraryState !== 'available') {
@@ -729,7 +740,11 @@ function DiscoveryPage({
               />
             )}
             <button className="primary" aria-live="polite" disabled={!!busy || !prompt.trim()}>
-              {busy === 'discover.ai.busy' ? t(busy) : t('discover.ai.generate')}
+              <ActionLabel
+                active={busy === 'discover.ai.busy'}
+                label={t('discover.ai.generate')}
+                alternate={t('discover.ai.busy')}
+              />
             </button>
           </form>
         )}
@@ -849,6 +864,41 @@ function DiscoveryPage({
         )}
       </details>
       {tabs}
+      {draftPreferences && (
+        <div id="recommendation-preferences" hidden={!preferencesOpen}>
+          <RecommendationPreferencesForm
+            value={draftPreferences}
+            saved={preferences}
+            onChange={setDraftPreferences}
+            busy={!!busy}
+            connections={connections.items}
+            connectionsBusy={connections.loading || !!connections.error}
+            onConnections={onConnections}
+            onSave={() =>
+              void action('discover.messages.savingPreferences', async () => {
+                const body = Array.isArray(draftPreferences.sources)
+                  ? {
+                      ...draftPreferences,
+                      use_ai: (draftPreferences.connection_id || 'local') !== 'local',
+                    }
+                  : {
+                      version: draftPreferences.version,
+                      use_ai: false,
+                      use_lastfm: draftPreferences.use_lastfm,
+                      count: draftPreferences.count,
+                    };
+                const settings = await api<Preferences>('/recommendations/preferences', {
+                  method: 'PUT',
+                  body: JSON.stringify(body),
+                });
+                setPreferences(settings);
+                setDraftPreferences(settings);
+                setMessage(t('discover.messages.preferenceSaved'));
+              })
+            }
+          />
+        </div>
+      )}
       <div hidden={section !== 'daily'}>
         <div className="daily-hero">
           <DailyMosaic tracks={daily?.items.slice(0, 4).map((item) => item.track) ?? []} />
@@ -1021,39 +1071,6 @@ function DiscoveryPage({
           key={lyricTrack.id}
           track={lyricTrack}
           onClose={() => setLyricTrack(null)}
-        />
-      )}
-      {draftPreferences && (
-        <RecommendationPreferencesForm
-          value={draftPreferences}
-          saved={preferences}
-          onChange={setDraftPreferences}
-          busy={!!busy}
-          connections={connections.items}
-          connectionsBusy={connections.loading || !!connections.error}
-          onConnections={onConnections}
-          onSave={() =>
-            void action('discover.messages.savingPreferences', async () => {
-              const body = Array.isArray(draftPreferences.sources)
-                ? {
-                    ...draftPreferences,
-                    use_ai: (draftPreferences.connection_id || 'local') !== 'local',
-                  }
-                : {
-                    version: draftPreferences.version,
-                    use_ai: false,
-                    use_lastfm: draftPreferences.use_lastfm,
-                    count: draftPreferences.count,
-                  };
-              const settings = await api<Preferences>('/recommendations/preferences', {
-                method: 'PUT',
-                body: JSON.stringify(body),
-              });
-              setPreferences(settings);
-              setDraftPreferences(settings);
-              setMessage(t('discover.messages.preferenceSaved'));
-            })
-          }
         />
       )}
       {section === 'rankings' && <ListeningRankings player={player} favorites={favorites} />}

@@ -5,6 +5,10 @@ import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -408,69 +412,87 @@ private fun DevicesPanel(vm: MusicViewModel) {
     val scope = rememberCoroutineScope(); val action = remember { FeatureAction() }
     var remote by remember { mutableStateOf<SharedPlayback?>(null) }
     val device = remember { vm.deviceId() }
-    LaunchedEffect(Unit) { action.run { remote = vm.repository.api().sharedPlayback() } }
-    Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    var manualOpen by rememberSaveable { mutableStateOf(syncMode == "off") }
+    suspend fun fetchQueue() = action.run {
+        remote = vm.repository.api().sharedPlayback()
+        action.message = null
+    }
+    LaunchedEffect(manualOpen) {
+        if (manualOpen) fetchQueue()
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.handoff_mode), style = MaterialTheme.typography.titleMedium)
-        Text(
-            stringResource(R.string.handoff_behavior_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column {
+        Column(Modifier.selectableGroup()) {
             listOf(
-                "ask" to stringResource(R.string.handoff_ask_option),
-                "auto" to stringResource(R.string.handoff_auto_option),
-                "off" to stringResource(R.string.handoff_off_option),
-            ).forEach { (id, label) ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { vm.syncMode(id) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = syncMode == id, onClick = { vm.syncMode(id) })
-                    Text(label, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        HorizontalDivider()
-        Text(stringResource(R.string.handoff_manual), style = MaterialTheme.typography.titleMedium)
-        Text(
-            stringResource(R.string.handoff_manual_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ActionStatus(action)
-        remote?.let { saved ->
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        if (saved.trackIds.isEmpty()) stringResource(R.string.handoff_empty)
-                        else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (saved.deviceId == device && saved.trackIds.isNotEmpty()) {
-                        Text(stringResource(R.string.handoff_this_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Triple("ask", R.string.handoff_ask_option, R.string.handoff_ask_hint),
+                Triple("auto", R.string.handoff_auto_option, R.string.handoff_auto_hint),
+                Triple("off", R.string.handoff_off_option, R.string.handoff_off_hint),
+            ).forEach { (id, label, hint) ->
+                val selected = syncMode == id
+                Row(Modifier.fillMaxWidth().testTag("handoff-$id")
+                    .selectable(selected, role = Role.RadioButton) {
+                        if (!selected) {
+                            vm.syncMode(id)
+                            if (id == "off") manualOpen = true
+                        }
+                    }.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selected, onClick = null)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { scope.launch { action.run { vm.resumeShared(saved); action.message = resources.getString(R.string.handoff_loaded) } } },
-                    enabled = !action.busy && saved.trackIds.isNotEmpty(),
-                ) { Text(stringResource(R.string.handoff_continue)) }
-                OutlinedButton(
-                    onClick = { scope.launch { action.run { remote = vm.sharePlayback(); action.message = resources.getString(R.string.handoff_synced) } } },
-                    enabled = !action.busy && player.queue.isNotEmpty(),
-                ) { Text(stringResource(R.string.handoff_upload)) }
+        }
+        Text(stringResource(R.string.handoff_behavior_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().testTag("handoff-manual").clickable { manualOpen = !manualOpen }.heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.handoff_manual), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Icon(if (manualOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (manualOpen) {
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val saved = remote
+                            Text(if (saved == null) stringResource(R.string.handoff_cloud)
+                                else if (saved.trackIds.isEmpty()) stringResource(R.string.handoff_empty)
+                                else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
+                                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                            if (saved != null && saved.deviceId == device && saved.trackIds.isNotEmpty()) {
+                                Text(stringResource(R.string.handoff_this_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        IconButton({ scope.launch { fetchQueue() } }, enabled = !action.busy) {
+                            Icon(Icons.Default.Refresh, stringResource(R.string.handoff_refresh))
+                        }
+                    }
+                    remote?.takeIf { it.trackIds.isNotEmpty() || player.queue.isNotEmpty() }?.let { saved ->
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Button(
+                                onClick = { scope.launch { action.run { vm.resumeShared(saved); action.message = resources.getString(R.string.handoff_loaded) } } },
+                                modifier = Modifier.weight(1f).testTag("handoff-load"),
+                                enabled = !action.busy && saved.trackIds.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) { Text(stringResource(R.string.handoff_continue)) }
+                            OutlinedButton(
+                                onClick = { scope.launch { action.run { remote = vm.sharePlayback(); action.message = resources.getString(R.string.handoff_synced) } } },
+                                modifier = Modifier.weight(1f).testTag("handoff-upload"),
+                                enabled = !action.busy && player.queue.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) { Text(stringResource(R.string.handoff_upload)) }
+                        }
+                    }
+                    if (action.busy || action.message != null) ActionStatus(action)
+                }
             }
         }
-        TextButton({ scope.launch { action.run { remote = vm.repository.api().sharedPlayback() } } }, enabled = !action.busy) { Text(stringResource(R.string.handoff_refresh)) }
     }
 }
 

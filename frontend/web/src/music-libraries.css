@@ -479,31 +479,36 @@
   line-height: 1.5;
 }
 @media (max-width: 760px) {
-  .topbar-actions {
-    flex-wrap: wrap;
-    width: 100%;
-    min-width: 0;
-  }
-  .topbar-actions > .search {
-    flex: 1;
-    min-width: 0;
-  }
-  .music-library-switcher-browse,
-  .music-access-empty {
-    order: 2;
-    flex-basis: 100%;
-    max-width: none;
-  }
-  .library .topbar-context {
+  .library > .topbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 42px;
     gap: 10px;
   }
-  .topbar-context > div:first-child {
-    grid-column: 1 / -1;
+  .library:not(.is-album) .topbar-actions {
+    display: contents;
   }
-  .topbar-context .topbar-actions {
-    width: auto;
+  .library.is-album .topbar-actions {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .library.is-album .topbar-actions > .search {
+    flex: 1;
+  }
+  .library.is-album :is(.music-library-switcher-browse, .music-access-empty) {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .topbar-brand,
+  .topbar-heading,
+  .topbar-actions > :not(.notification-popover-wrap) {
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-width: none;
+  }
+  .topbar-actions > .notification-popover-wrap {
+    grid-area: 2 / 2;
+    align-self: center;
   }
 }
 .source-root-select {

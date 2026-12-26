@@ -191,16 +191,15 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             stringResource(R.string.settings_lyric_size_hint), vm.settings::lyricSize)
                         SettingsAction(stringResource(R.string.settings_diagnostics), Icons.Default.Troubleshoot, subtitle = stringResource(R.string.settings_diagnostics_hint)) { diagnostics = true }
                     }
-                    SettingsGroup(stringResource(R.string.settings_group_handoff)) {
+                    SettingsGroup(stringResource(R.string.settings_group_devices)) {
                         val syncMode by vm.sharing.mode.collectAsStateWithLifecycle()
                         val syncSubtitle = stringResource(when (syncMode) {
-                            "off" -> R.string.handoff_off
-                            "auto" -> R.string.handoff_auto
-                            else -> R.string.handoff_hint
+                            "off" -> R.string.handoff_off_option
+                            "auto" -> R.string.handoff_auto_option
+                            else -> R.string.handoff_ask_option
                         })
                         SettingsAction(stringResource(R.string.settings_music_handoff), Icons.Default.Devices, subtitle = syncSubtitle) { feature = "devices" }
-                    }
-                    SettingsGroup(stringResource(R.string.cast_settings_group)) {
+
                         val castState by vm.cast.state.collectAsStateWithLifecycle()
                         val onlineCount = castState.nodes.count { it.online }
                         val castSubtitle = when {

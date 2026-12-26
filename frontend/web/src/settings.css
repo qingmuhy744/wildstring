@@ -700,3 +700,53 @@
     font-size: 13px;
   }
 }
+
+@media (min-width: 761px) {
+  .settings-directory {
+    gap: 0 28px;
+    border-top: 0;
+  }
+  .settings-directory > button:nth-child(odd) {
+    border-right: 0;
+  }
+  .settings-directory > button {
+    background: transparent;
+  }
+  .settings-directory > button:is(:hover, :focus-visible) .settings-category-icon {
+    color: var(--accent-text);
+  }
+  .settings-category-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: var(--surface-subtle);
+  }
+  .settings-category-icon svg {
+    width: 21px;
+    height: 21px;
+  }
+  .settings-category-nav {
+    background: color-mix(in srgb, var(--surface-subtle) 55%, var(--surface));
+    padding: 10px;
+    border: 0;
+    border-radius: 16px;
+  }
+  .settings-category-nav button {
+    background: transparent;
+    border-radius: 10px;
+    min-height: 44px;
+  }
+  .settings-category-nav button[aria-current='page'] {
+    color: var(--on-accent-container);
+    background: var(--accent-container);
+  }
+  .settings-category-nav button:not([aria-current]):hover {
+    background: var(--bg-hover);
+  }
+  .settings-category-nav button span {
+    overflow-wrap: anywhere;
+  }
+  .personal-settings .settings-control-card {
+    padding: 0;
+  }
+}

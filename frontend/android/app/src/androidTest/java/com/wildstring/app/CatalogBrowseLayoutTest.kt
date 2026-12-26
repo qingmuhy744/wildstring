@@ -138,7 +138,12 @@ class CatalogBrowseLayoutTest {
                     assertEquals(toolbar.top, artistToolbar.top, 1f)
                     assertEquals(toolbar.bottom, artistToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("artist-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
-                    compose.onNodeWithText(uiString(R.string.lyricists)).performClick()
+                    if (profile == "phone") {
+                        compose.onNodeWithTag("artist-role-lyricist").assertDoesNotExist()
+                        compose.onNodeWithTag("artist-role-menu").performClick()
+                        capture("catalog-phone-roles-$mode")
+                    }
+                    compose.onNodeWithTag("artist-role-lyricist").performScrollTo().performClick()
                     loaded(vm, "artists")
                     assertEquals("lyricist", vm.state.value.role)
                     capture("catalog-$profile-artists-$mode")
