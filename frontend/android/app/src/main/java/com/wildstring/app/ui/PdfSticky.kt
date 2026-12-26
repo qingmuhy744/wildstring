@@ -229,7 +229,7 @@ private class StickyInkView(context: Context, val append: (PdfStroke) -> Unit) :
             parent.requestDisallowInterceptTouchEvent(true)
             samples.clear()
         } else if (event.actionMasked == MotionEvent.ACTION_CANCEL ||
-            (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0)) {
+            (Build.VERSION.SDK_INT >= 33 && ((event.flags and MotionEvent.FLAG_CANCELED) != 0))) {
             jet.cancel()
             samples.clear()
             return true
