@@ -272,13 +272,13 @@ internal fun BoxScope.BookReaderToolbar(
 @Composable
 internal fun BoxScope.BookReaderChrome(
     visible: Boolean,
+    topProgress: State<Float>,
     animate: Boolean,
     topBar: @Composable () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null,
     showBottomBar: Boolean = bottomBar != null,
     onTopBarTap: (() -> Unit)? = null,
 ) {
-    val topProgress = readerRevealProgress(visible, animate, "book-reader-chrome")
     val bottomProgress = readerRevealProgress(visible && showBottomBar && bottomBar != null, animate, "book-reader-bottom")
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
     if (visible || topProgress.isRevealed()) {
@@ -312,7 +312,7 @@ internal fun BoxScope.BookReaderChrome(
 private fun State<Float>.isRevealed(): Boolean = remember(this) { computedStateOf { value > 0.001f } }.value
 
 @Composable
-private fun readerRevealProgress(visible: Boolean, animate: Boolean, label: String): State<Float> {
+internal fun readerRevealProgress(visible: Boolean, animate: Boolean, label: String): State<Float> {
     val target = if (visible) 1f else 0f
     return if (animate) animateFloatAsState(target, tween(240, easing = FastOutSlowInEasing), label = label)
     else rememberUpdatedState(target)

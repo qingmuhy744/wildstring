@@ -198,12 +198,41 @@ class BookReaderSelectionTest {
                 compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("第一卷"))).performScrollTo()
                 volume.performScrollTo().assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
-                fun checkInset() {
-                    val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
-                    val top = compose.onNodeWithTag("book-reader-top-bar").getBoundsInRoot().top
-                    assertEquals(72f, (heading.getBoundsInRoot().top - top).value, 1f)
+                val stage = compose.onNodeWithTag("book-reader-stage")
+                val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
+                fun inset() = (heading.getBoundsInRoot().top - stage.getBoundsInRoot().top).value
+                fun checkFullscreen(mode: String, animate: Boolean) {
+                    assertEquals(72f, inset(), 1f)
+                    compose.runOnIdle { vm.settings.interfaceAnimations(animate) }
+                    compose.waitForIdle()
+                    auditShot("reader-$mode-normal")
+                    compose.mainClock.autoAdvance = false
+                    try {
+                        for (fullscreen in listOf(true, false)) {
+                            stage.performTouchInput {
+                                advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
+                                click(center)
+                            }
+                            val motion = animate && android.animation.ValueAnimator.areAnimatorsEnabled()
+                            val samples = List(if (motion) 25 else 1) {
+                                compose.mainClock.advanceTimeByFrame()
+                                inset()
+                            }
+                            if (fullscreen) auditShot("reader-$mode-full")
+                            assertEquals("Reader heading $mode $samples", if (fullscreen) 16f else 72f, samples.last(), 1f)
+                            if (motion) {
+                                val issues = MotionAssertions.continuousCurve("reader heading", samples) +
+                                    MotionAssertions.staysPut("settled heading", samples.takeLast(5), 0.5f)
+                                assertTrue("$issues $samples", issues.isEmpty())
+                            }
+                        }
+                    } finally {
+                        compose.mainClock.autoAdvance = true
+                        compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+                    }
+                    compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
                 }
-                checkInset()
+                checkFullscreen("scroll", animate = true)
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_indent_value, 2)).assertIsDisplayed()
@@ -274,7 +303,7 @@ class BookReaderSelectionTest {
                 auditShot("reader-selection-end")
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 toolbar.assertDoesNotExist()
-                checkInset()
+                assertEquals(72f, inset(), 1f)
 
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
@@ -285,7 +314,7 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onNodeWithText("After the river").isDisplayed() }
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
                 compose.waitUntil(5_000) { body.isDisplayed() }
-                checkInset()
+                checkFullscreen("pages", animate = false)
                 selectWord()
                 dragEndHandle(across = true)
                 compose.onNodeWithContentDescription(uiString(R.string.books_amber)).performClick()

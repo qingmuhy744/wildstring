@@ -2998,9 +2998,10 @@ private fun BookReading(
     var error by remember(book.id) { mutableStateOf(false) }
     var syncConflict by remember(book.id) { mutableStateOf(false) }
     val topInset = 56.dp
-    val contentTopInset = topInset + 16.dp
     var showTools by remember(book.id) { mutableStateOf(false) }
     var immersive by rememberSaveable(book.id) { mutableStateOf(false) }
+    val toolbarInset = if (immersive) 0.dp else topInset
+    val topProgress = readerRevealProgress(!immersive, animateReaderUi, "book-reader-chrome")
     var showPanel by remember(book.id) { mutableStateOf(false) }
     var pinPanel by rememberSaveable(book.id) { mutableStateOf(false) }
     var previousJump by remember(book.id) { mutableStateOf<ReaderJump?>(null) }
@@ -3361,7 +3362,9 @@ private fun BookReading(
                                 )
                             }
                             .testTag("book-reader-stage")
-                            .padding(top = contentTopInset),
+                            // Measure the final viewport once. Only move the text during the toolbar transition.
+                            .padding(top = 16.dp + toolbarInset)
+                            .offset { IntOffset(0, (topInset.toPx() * topProgress.value).roundToInt() - toolbarInset.roundToPx()) },
                     ) {
                         if (syncConflict) {
                             Row(
@@ -3432,7 +3435,9 @@ private fun BookReading(
                                 if (paged) {
                                     val gap = with(density) { spacing.roundToPx() }
                                     val chromeType = MaterialTheme.typography
-                                    val footerSpacePx = with(density) {
+                                    val footerSpacePx = if (immersive) with(density) {
+                                        chromeType.labelSmall.lineHeight.roundToPx() + 16.dp.roundToPx()
+                                    } else with(density) {
                                         // Compose measures the two text lines and their padding separately.
                                         val textHeight = kotlin.math.ceil(chromeType.labelLarge.lineHeight.toPx()).toInt() +
                                             kotlin.math.ceil(chromeType.bodySmall.lineHeight.toPx()).toInt() +
@@ -3570,7 +3575,8 @@ private fun BookReading(
                                         typography.style(block, customFont = customFont),
                                         constraints = Constraints(maxWidth = width),
                                     )
-                                    LaunchedEffect(list, chapter, typography, customFont, width, height, jump) {
+                                    // A height-only change must keep the exact scroll offset, including a partial line.
+                                    LaunchedEffect(list, chapter, typography, customFont, width, jump) {
                                         val index = anchor.coerceIn(chapter.indices)
                                         val block = chapter[index]
                                         val top = if (charOffset > 0 && block.text.isNotEmpty()) {
@@ -3817,6 +3823,7 @@ private fun BookReading(
 
                     BookReaderChrome(
                         visible = !immersive,
+                        topProgress = topProgress,
                         animate = animateReaderUi,
                         showBottomBar = audioBarOpen,
                         onTopBarTap = { if (hasSelection) clearSelection() else showTools = false },
@@ -4158,7 +4165,7 @@ private fun BookReading(
                 if (selectedRange != null && menu != null && coordinates?.isAttached == true) {
                     val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
                     val inset = with(LocalDensity.current) { 12.dp.roundToPx() }
-                    val chrome = with(LocalDensity.current) { if (immersive) 0 else topInset.roundToPx() }
+                    val chrome = with(LocalDensity.current) { toolbarInset.roundToPx() }
                     val position = remember(menu, coordinates, gap, chrome, inset) {
                         object : PopupPositionProvider {
                             override fun calculatePosition(
