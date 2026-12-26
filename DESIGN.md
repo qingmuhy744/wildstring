@@ -104,6 +104,7 @@
     - `我的音乐`: `全部歌曲`, `专辑`, `艺人`, `歌单`, `我喜欢`, `收听记录`, `离线音乐`
     - `工具`: `助手`, `整理`
   - Bottom pinned area: `管理中心` (for managers), `个人设置`, `快捷键 ?` (opens the two-column non-scrolling shortcut help modal with macOS physical key notes where applicable; also linked from Personal Settings → About), compact appearance cycle toggle + `退出 ↗`.
+- **Web 与 PWA 管理中心** 从侧栏直接进入上次访问的子页，按当前站点和账号在本机记忆。首次进入或子页不可用时显示「概览」。通知、书库、曲库及授权回调指定的目标优先。宽度大于 760px 时在左侧切换分类，其他宽度在顶部下拉选择。切换分类或子页时返回入口与分类控件保持原位，浏览器历史只保留本次进入的一条记录，返回一次回到来处。个人设置保留分类目录。
 - **Main Content Area (`flex: 1`, `background: var(--bg)`)**:
   - Content max-width `1180px` (`860px` for reading-heavy podcast detail panes), `24px` horizontal padding.
 - **Right Inspector & Queue Overlay**:
