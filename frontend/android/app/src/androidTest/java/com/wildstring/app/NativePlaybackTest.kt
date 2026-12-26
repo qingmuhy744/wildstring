@@ -376,7 +376,10 @@ class NativePlaybackTest {
         compose.waitUntil(10_000) { !session.vm.state.value.playing }
         val sleep = compose.onNodeWithTag("music-sleep-timer")
         key(KeyEvent.KEYCODE_TAB)
-        sleep.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).assertIsFocused()
+        key(KeyEvent.KEYCODE_TAB)
+        compose.onNodeWithTag("player-cast-button").assertIsFocused()
+        key(KeyEvent.KEYCODE_TAB)
         sleep.assertIsFocused()
         key(KeyEvent.KEYCODE_TAB)
         sleep.assertIsNotFocused()
