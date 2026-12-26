@@ -77,6 +77,10 @@ func (w *serverTimingResponseWriter) WriteHeader(code int) {
 }
 
 func (w *serverTimingResponseWriter) Write(p []byte) (int, error) {
+	// A handler streaming untyped bytes must not trigger the browser's HTML sniffing.
+	if !w.wroteHeader && w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
 	w.emitHeader()
 	return w.ResponseWriter.Write(p)
 }

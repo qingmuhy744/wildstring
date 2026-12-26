@@ -90,6 +90,7 @@ class Session:
                 parsed = json.loads(raw.decode("utf-8"))
                 is_json = True
             except (UnicodeDecodeError, json.JSONDecodeError):
+                # Retain raw response bytes for non-JSON comparisons.
                 pass
         elif raw and "text/event-stream" in content_type:
             for line in raw.decode("utf-8", errors="replace").splitlines():

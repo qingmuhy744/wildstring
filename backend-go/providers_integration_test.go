@@ -239,3 +239,12 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 		t.Fatalf("provider trace missing: %s", data)
 	}
 }
+
+func TestLastfmMethodSignature(t *testing.T) {
+	values := url.Values{"token": {"fixture"}, "format": {"json"}, "callback": {"ignored"}, "method": {"auth.getSession"}}
+	creds := providerCredentials{APIKey: "example", APISecret: "test-secret"}
+	lastfmSign(values, creds)
+	if values.Get("api_sig") != "42ff2c7722f0397e1475a5fc7a881480" {
+		t.Fatal("Last.fm signature must match the documented sorted parameter encoding")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -71,15 +72,23 @@ func callNativeBinaryPlugin(ctx context.Context, p pluginConfig, payload []byte,
 	if err != nil {
 		return nil, failure(422, "source_plugin_invalid_zip")
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	for _, file := range reader.File {
-		target := filepath.Join(dir, filepath.FromSlash(file.Name))
+		target, err := filepath.Localize(strings.TrimSuffix(file.Name, "/"))
+		if err != nil {
+			return nil, failure(422, "source_plugin_invalid_zip")
+		}
 		if file.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0700); err != nil {
+			if err := root.MkdirAll(target, 0700); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		if err := root.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return nil, err
 		}
 		input, err := file.Open()
@@ -95,7 +104,7 @@ func callNativeBinaryPlugin(ctx context.Context, p pluginConfig, payload []byte,
 		if file.Name == p.Manifest.Entrypoint {
 			mode = 0700
 		}
-		if err := os.WriteFile(target, content, mode); err != nil {
+		if err := root.WriteFile(target, content, mode); err != nil {
 			return nil, err
 		}
 	}
@@ -103,7 +112,11 @@ func callNativeBinaryPlugin(ctx context.Context, p pluginConfig, payload []byte,
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	entryPath := filepath.Join(dir, filepath.FromSlash(p.Manifest.Entrypoint))
+	entry, err := filepath.Localize(p.Manifest.Entrypoint)
+	if err != nil {
+		return nil, failure(422, "source_plugin_invalid_manifest")
+	}
+	entryPath := filepath.Join(dir, entry)
 	stdout := &limitedBuffer{limit: pluginWasmMaxOutputBytes}
 	stderr := &limitedBuffer{limit: 64 << 10}
 	cmd := exec.CommandContext(runCtx, entryPath)

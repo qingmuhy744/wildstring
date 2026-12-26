@@ -724,6 +724,12 @@ func (s *server) applyLyricScanItem(ctx context.Context, r *http.Request, u user
 		if _, err = tx.Exec(ctx, `UPDATE tracks SET lyrics=NULLIF($2::jsonb,'null'),lyrics_version=lyrics_version+1 WHERE id=$1`, track, previous); err != nil {
 			return err
 		}
+		// The scan temporarily hides the manual edit. Restore its association with
+		// the new version so resetting lyrics still reads the original file text.
+		if _, err = tx.Exec(ctx, `UPDATE music_lyric_overrides SET lyrics_version=$3
+			WHERE track_id=$1 AND lyrics_version=$2`, track, baseline.Version, version+1); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, "UPDATE go_lyric_items SET status='restored',updated_at=now() WHERE id=$1", id); err != nil {
 			return err
 		}

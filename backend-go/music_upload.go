@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -202,7 +201,8 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if name == "" {
 		name = header.Filename
 	}
-	if len(name) > 2048 || !fs.ValidPath(name) || name == "." {
+	target, err := filepath.Localize(name)
+	if len(name) > 2048 || err != nil || name == "." {
 		return failure(422, "invalid_file_path")
 	}
 	ext := strings.ToLower(path.Ext(name))
@@ -225,11 +225,15 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	defer os.RemoveAll(temp)
-	target := filepath.Join(temp, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+	source, err := os.OpenRoot(temp)
+	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	defer source.Close()
+	if err := source.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return err
+	}
+	out, err := source.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -237,14 +241,9 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
 	}
-	source, err := os.OpenRoot(temp)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
 	if remoteAccount != nil {
 		drive := &driveService{s: s, client: driveHTTPClient}
-		return drive.uploadDriveMusic(w, r, u, library, *remoteAccount, *remoteFolder, source, target, name, header.Size, lyrics)
+		return drive.uploadDriveMusic(w, r, u, library, *remoteAccount, *remoteFolder, source, name, header.Size, lyrics)
 	}
 	if lyrics {
 		base := strings.TrimSuffix(name, path.Ext(name))
@@ -273,8 +272,8 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	defer release()
-	managed := filepath.Join(storage.Name(), "imported", importID(library))
-	if err := os.MkdirAll(managed, 0700); err != nil {
+	dir := filepath.Join("imported", importID(library))
+	if err := storage.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	id := importID(library, "web-upload", name)
@@ -284,7 +283,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	tags := importOverrides{artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
-	if err := importTrack(ctx, s.db, source, storage.Name(), managed, library, "web-upload", name, kind, tags); err != nil {
+	if err := importTrack(ctx, s.db, source, storage.Name(), filepath.Join(storage.Name(), dir), library, "web-upload", name, kind, tags); err != nil {
 		return failure(422, "metadata_invalid")
 	}
 	var imported string

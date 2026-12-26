@@ -308,6 +308,15 @@ func (s *server) requestProvider(ctx context.Context, settings providerSettings,
 		method = http.MethodPost
 		data = strings.NewReader(values.Encode())
 	} else {
+		// Public metadata cache keys do not contain the API credential.
+		if endpoint == lastfmAPI {
+			q := url.Values{}
+			for k, v := range values {
+				q[k] = v
+			}
+			q.Set("api_key", creds.APIKey)
+			values = q
+		}
 		u.RawQuery = values.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), data)
@@ -369,7 +378,6 @@ func (s *server) lastfmQuery(ctx context.Context, values url.Values) (object, er
 	if !cfg.Enabled || creds.APIKey == "" {
 		return nil, failure(409, "lastfm_not_configured")
 	}
-	values.Set("api_key", creds.APIKey)
 	values.Set("format", "json")
 	return s.cachedProvider(ctx, cfg, creds, lastfmAPI, values, false)
 }

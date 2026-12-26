@@ -46,7 +46,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 0 32px;
 }
-.drive-server-grid form {
+.drive-accounts .drive-server-grid > form {
   display: flex;
   flex-direction: column;
   min-width: 0;

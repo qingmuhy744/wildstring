@@ -124,7 +124,8 @@ class Client:
             if isinstance(parsed, dict) and parsed.get("csrf_token"):
                 self.csrf = str(parsed["csrf_token"])
         except ValueError:
-            pass
+            # Binary and empty responses do not carry a new JSON CSRF token.
+            return
 
 
 def discover_ids(client: Client) -> dict[str, str]:

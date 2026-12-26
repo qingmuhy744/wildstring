@@ -399,7 +399,7 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 	defer temp.Close()
 	ctx, cancel := context.WithTimeout(c.ctx, time.Hour)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", fmt.Sprintf("%.3f", float64(start)/1000), "-i", "/dev/fd/3", "-map", "0:a:0", "-vn", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", strconv.Itoa(bitrate)+"k", "-ar", "48000", "-ac", strconv.Itoa(channels), "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", fmt.Sprintf("%.3f", float64(start)/1000), "-i", "/dev/fd/3", "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", strconv.Itoa(bitrate)+"k", "-ar", "48000", "-ac", strconv.Itoa(channels), "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
 	cmd.ExtraFiles = []*os.File{source}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -438,6 +438,8 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 			}
 			if !clientGone {
 				if !wrote {
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					w.Header().Set("Content-Type", "audio/mp4")
 					transcodeHeaders(w, plan, "encoding")
 					w.Header().Set("Accept-Ranges", "none")
 					wrote = true

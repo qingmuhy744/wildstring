@@ -460,17 +460,24 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		return res
 	}
 	digest := sha256.New()
-	tempName := filepath.Join(media, name)
+	target := source
+	staged := name
 	if overrides.inPlace {
 		_, err = io.Copy(digest, in)
 	} else {
-		temp, createErr := os.CreateTemp(managed, ".import-*."+format)
+		target, err = os.OpenRoot(managed)
+		if err != nil {
+			res.err = err
+			return res
+		}
+		defer target.Close()
+		staged = newID(".import-") + "." + format
+		temp, createErr := target.OpenFile(staged, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if createErr != nil {
 			res.err = createErr
 			return res
 		}
-		tempName = temp.Name()
-		defer os.Remove(tempName)
+		defer target.Remove(staged)
 		_, copyErr := io.Copy(io.MultiWriter(temp, digest), in)
 		err = errors.Join(copyErr, temp.Close())
 	}
@@ -524,14 +531,18 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		return res
 	}
 
-	tagFile, err := os.Open(tempName)
-	if err != nil {
-		res.err = err
-		return res
+	tagFile := in
+	if !overrides.inPlace {
+		tagFile, err = target.Open(staged)
+		if err != nil {
+			res.err = err
+			return res
+		}
+		defer tagFile.Close()
 	}
-	defer tagFile.Close()
+	audioPath := tagFile.Name()
 
-	nativeInfo, probe, usedNative, err := probeAudioWithFallback(ctx, tagFile, before.Size(), format, tempName)
+	nativeInfo, probe, usedNative, err := probeAudioWithFallback(ctx, tagFile, before.Size(), format, audioPath)
 	if err != nil {
 		res.err = err
 		return res
@@ -546,7 +557,6 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	if tags.probe["lyrics"] == "" && nativeInfo.Lyrics != "" {
 		tags.probe["lyrics"] = nativeInfo.Lyrics
 	}
-	tagFile.Close()
 
 	title, titleSource := tags.first("title"), "tag"
 	if title == "" {
@@ -569,9 +579,8 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		albumArtists = artistNames
 	}
 	albumID := musicAlbumID(library, album, albumArtists, name)
-	final := filepath.Join(managed, filename)
 	if overrides.inPlace {
-		final = tempName
+		filename = name
 	} else if overrides.hardlinkSource != nil {
 		original, err := overrides.hardlinkSource.Open(name)
 		if err != nil {
@@ -594,26 +603,26 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 			res.err = errors.New("source_changed")
 			return res
 		}
-		if err := safeBookHardlink(overrides.hardlinkSource, name, final, original); err != nil {
+		if err := linkBookFile(overrides.hardlinkSource, name, target, filename, original); err != nil {
 			res.err = err
 			return res
 		}
-	} else if err := os.Link(tempName, final); err != nil && !errors.Is(err, fs.ErrExist) {
+	} else if err := target.Link(staged, filename); err != nil && !errors.Is(err, fs.ErrExist) {
 		res.err = err
 		return res
 	}
 	if !overrides.inPlace {
-		if err := copyMusicSidecars(source, managed, final, name, overrides.assetsCopied); err != nil {
+		if err := copyMusicSidecars(source, managed, filename, name, overrides.assetsCopied); err != nil {
 			res.err = err
 			return res
 		}
 	}
-	finalInfo, err := os.Stat(final)
+	finalInfo, err := target.Stat(filename)
 	if err != nil {
 		res.err = err
 		return res
 	}
-	relative, err := filepath.Rel(media, final)
+	relative, err := filepath.Rel(media, filepath.Join(target.Name(), filename))
 	if err != nil {
 		res.err = err
 		return res
@@ -657,7 +666,7 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	} else if usedNative {
 		cover, coverSource, err = importSidecarCover(source, managed, media, name)
 	} else {
-		cover, coverSource, err = importMusicCover(ctx, source, tempName, managed, media, name, probe)
+		cover, coverSource, err = importMusicCover(ctx, source, audioPath, managed, media, name, probe)
 	}
 	if err != nil {
 		res.err = err

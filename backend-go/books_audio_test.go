@@ -604,6 +604,49 @@ func TestBookScanAutoPairFixture(t *testing.T) {
 	decode(request("GET", "/api/v1/books/"+oldID+"/audiobook", ""), 200)
 
 }
+func TestBookHardlinkBoundaries(t *testing.T) {
+	source, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	target, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	if err := source.WriteFile("track.mp3", []byte("source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := source.Open("track.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	// A directory link in the managed tree must never write into the source.
+	if err := target.Symlink(source.Name(), "alias"); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkBookFile(source, "track.mp3", target, "alias/new.mp3", file); err == nil {
+		t.Fatal("accepted an external target")
+	}
+	if err := safeBookHardlink(source, "track.mp3", filepath.Join(target.Name(), "alias", "new.mp3"), file); err == nil {
+		t.Fatal("accepted a redirected migration directory")
+	}
+	if _, err := source.Lstat("new.mp3"); !os.IsNotExist(err) {
+		t.Fatal("wrote to the import source", err)
+	}
+	if err := target.WriteFile("occupied.mp3", []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkBookFile(source, "track.mp3", target, "occupied.mp3", file); err == nil {
+		t.Fatal("accepted a different existing file")
+	}
+	if data, err := target.ReadFile("occupied.mp3"); err != nil || string(data) != "existing" {
+		t.Fatal("changed an existing destination", err)
+	}
+}
+
 func TestBookHardlinkAndIntakeFixture(t *testing.T) {
 	dsn := os.Getenv("WILDSTRING_BOOK_TEST_DSN")
 	if dsn == "" {
@@ -671,6 +714,16 @@ func TestBookHardlinkAndIntakeFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		return o
+	}
+	alias := filepath.Join(temp, "redirect")
+	if err = os.Symlink(source, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{alias, filepath.Join(alias, "new")} {
+		decode(request("POST", "/api/v1/book-libraries", fmt.Sprintf(`{"name":"Redirect","managed_root":%q}`, invalid)), 422)
+	}
+	if _, err := os.Stat(filepath.Join(source, "new")); !os.IsNotExist(err) {
+		t.Fatal("created a directory in the import source", err)
 	}
 	libDoc := decode(request("POST", "/api/v1/book-libraries", fmt.Sprintf(`{"name":"Links","source_roots":[%q],"storage_mode":"hardlink","managed_root":%q}`, source, managedRoot)), 201)
 	if libDoc["managed_root"] != managedRoot {
