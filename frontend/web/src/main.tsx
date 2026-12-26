@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import i18n, { applyLanguagePreference } from './i18n';
 import { api, type User } from './api';
 import { Brand } from './brand';
+import { Icon } from './icons';
+import { useQrLogin } from './qr-login';
 import { ModelConnectionsProvider } from './model-connection';
 import { Library } from './library';
 import { OAuthAuthorize } from './oauth-authorize';
@@ -33,7 +35,7 @@ function Login({
   notice,
 }: {
   configured: boolean;
-  onLogin: (user: User) => void | Promise<void>;
+  onLogin: (user?: User) => Promise<void>;
   notice: string;
 }) {
   const [username, setUsername] = useState('');
@@ -41,6 +43,7 @@ function Login({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { t } = useTranslation();
+  const qr = useQrLogin(() => onLogin());
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -93,11 +96,60 @@ function Login({
           </svg>
         </div>
         <div className="login-layout">
-          <section className="login-card" aria-labelledby="login-title">
-            <h1 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h1>
-            {configured ? (
+          <section
+            className="login-card"
+            aria-labelledby="login-title"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && qr.active && qr.display !== 'approved') qr.close();
+            }}
+          >
+            <div className="sign-in-heading">
+              <h1 id="login-title">
+                {!configured
+                  ? t('login.setupTitle')
+                  : qr.active
+                    ? t('login.qr')
+                    : t('login.welcomeBack')}
+              </h1>
+              {configured && (
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy || qr.display === 'approved'}
+                  onClick={qr.active ? qr.close : qr.start}
+                >
+                  <Icon name={qr.active ? 'keyboard' : 'qr'} />
+                  {qr.active ? t('login.byPassword') : t('login.qr')}
+                </button>
+              )}
+            </div>
+            {configured && notice && <p role="status">{notice}</p>}
+            {qr.active ? (
+              <div className="sign-in-qr" aria-live="polite">
+                {typeof qr.display === 'object' ? (
+                  <>
+                    <img
+                      src={`data:image/png;base64,${qr.display.qr_png}`}
+                      alt={t('login.qrImage')}
+                    />
+                    <span>
+                      {t('login.matchCode')} <strong className="tnum">{qr.display.code}</strong>
+                    </span>
+                    <p>{t('login.qrHint')}</p>
+                  </>
+                ) : qr.display === 'loading' || qr.display === 'approved' ? (
+                  <p role="status">
+                    {qr.display === 'loading' ? t('common.loading') : t('login.submitting')}
+                  </p>
+                ) : (
+                  <>
+                    <p role="alert">{t(`login.qrState.${qr.display}`)}</p>
+                    <button onClick={qr.start}>{t('login.newQr')}</button>
+                  </>
+                )}
+              </div>
+            ) : configured ? (
               <form onSubmit={submit}>
-                {notice && <p role="status">{notice}</p>}
                 <label>
                   {t('login.username')}
                   <input
@@ -309,14 +361,16 @@ function App() {
       <Login
         configured={auth.configured}
         notice={notice || (isOAuthAuthorize ? t('oauth.signInToContinue') : '')}
-        onLogin={async (user) => {
+        onLogin={async (passwordUser) => {
+          const status = await api<AuthStatus>('/auth/status', { timeoutMs: 8000 }).catch(
+            () => null,
+          );
+          const user = passwordUser ?? (status?.authenticated ? status.user : undefined);
+          if (!user) throw new Error(t('login.failed'));
           setNotice('');
           if (offlineUser() && offlineUser()?.id !== user.id) await clearOfflineAccount();
           localStorage.removeItem('wildstring:offline-signed-out');
           setOfflineAccount(user);
-          const status = await api<AuthStatus>('/auth/status', { timeoutMs: 8000 }).catch(
-            () => null,
-          );
           setAuth({
             configured: true,
             authenticated: true,

@@ -254,14 +254,14 @@ test('独立窗口保留系统安全区域，并隐藏重复安装入口', async
       const sidebar = page.locator('.sidebar');
       const player = page.locator('.player');
       for (const [width, height, top, bottom] of [
-        [1360, 900, 34, 44],
+        [1360, 900, 34, 38],
         [900, 720, 28, 38],
       ]) {
         await page.setViewportSize({ width, height });
         await expect(sidebar).toHaveCSS('padding-top', top + 'px');
         await expect(player).toHaveCSS('padding-bottom', bottom + 'px');
         const [nav, bar] = await Promise.all([sidebar.boundingBox(), player.boundingBox()]);
-        expect(nav!.y + nav!.height).toBeLessThanOrEqual(bar!.y + 1);
+        expect(Math.abs(nav!.y + nav!.height - bar!.y)).toBeLessThanOrEqual(1);
         await page.screenshot({
           path: info.outputPath(`standalone-${width}.png`),
           animations: 'disabled',

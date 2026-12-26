@@ -210,6 +210,14 @@ const paths = {
     </>
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
+  qr: (
+    <>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h4v4m-7-2v2h2m5-7h.01M6.5 6.5h.01m11 0h.01m-11 11h.01" />
+    </>
+  ),
   keyboard: (
     <>
       <rect x="2" y="5" width="20" height="14" rx="2.5" />

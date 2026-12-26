@@ -1929,7 +1929,7 @@
 }
 .track-info-content {
   display: grid;
-  gap: 16px;
+  gap: 20px;
   overflow-wrap: anywhere;
 }
 .track-info-content :is(h3, h4, p, dl, dd) {
@@ -1942,6 +1942,7 @@
   align-items: center;
 }
 .track-info-heading .cover {
+  border-radius: 12px;
   width: 64px;
   height: 64px;
 }
@@ -1951,14 +1952,17 @@
 }
 .track-info-section {
   border-top: 1px solid var(--border);
-  padding-top: 12px;
+  padding-top: 16px;
 }
 .track-info-section h4 {
-  margin-bottom: 4px;
+  font-size: 14px;
+  margin-bottom: 10px;
 }
 .track-info-fields {
   display: grid;
-  gap: 4px;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 .track-info-fields > div {

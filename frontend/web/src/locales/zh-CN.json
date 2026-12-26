@@ -2465,6 +2465,18 @@
     "watchTitle": "监听与自动导入"
   },
   "login": {
+    "byPassword": "密码登录",
+    "qr": "扫码登录",
+    "qrImage": "登录二维码",
+    "matchCode": "核对码",
+    "qrHint": "用已登录的手机打开「我的 → 登录设备」\n扫码并核对数字，确认登录。",
+    "qrState": {
+      "failed": "扫码登录未完成，请检查连接后重试。",
+      "expired": "二维码已过期，请刷新后重新扫码。",
+      "denied": "手机已拒绝登录。如需继续，请重新扫码。",
+      "limited": "请求过于频繁，请稍后再试。"
+    },
+    "newQr": "刷新二维码",
     "failed": "登录失败，请重试。",
     "password": "密码",
     "passwordPlaceholder": "输入密码",
@@ -2478,6 +2490,20 @@
     "username": "账号",
     "usernamePlaceholder": "输入账号",
     "welcomeBack": "欢迎回来"
+  },
+  "loginDevices": {
+    "current": "当前设备",
+    "lastSeen": "最近活跃",
+    "signedIn": "登录于",
+    "expires": "到期于",
+    "signOut": "退出",
+    "signOutDevice": "退出 {{device}}",
+    "signOutOthers": "退出其他设备",
+    "confirmOne": "退出「{{device}}」？该设备需要重新登录。",
+    "confirmOthers": "退出所有其他设备？当前设备会保持登录。",
+    "loadFailed": "无法读取登录设备，请检查连接后刷新。",
+    "revokeFailed": "未能退出设备，请刷新列表后重试。",
+    "empty": "没有登录设备，请刷新列表。"
   },
   "lyricScans": {
     "actionFailed": "操作失败，请重试。",
@@ -5367,7 +5393,8 @@
     "about": "关于撒野",
     "aboutDescription": "网页与服务器版本",
     "account": "账号与安全",
-    "accountDescription": "个人资料、密码与 Last.fm",
+    "accountDescription": "个人资料、密码、登录设备与 Last.fm",
+    "loginDevices": "登录设备",
     "appearance": "外观与语言",
     "sidebar": "侧栏导航",
     "sidebarReset": "恢复默认",

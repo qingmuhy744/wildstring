@@ -1,5 +1,6 @@
 :root {
   --sidebar-width: 232px;
+  --player-min-height: 92px;
   --font-display: var(--font-sans);
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', Inter,
@@ -372,9 +373,54 @@ a {
   padding: 0;
   overflow-wrap: anywhere;
 }
-.sign-in .login-card h1 {
-  font-size: 28px;
-  margin-bottom: 28px;
+.sign-in-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.sign-in-heading h1 {
+  font-size: clamp(24px, 3vw, 28px);
+  margin: 0;
+}
+.sign-in-heading .text-button {
+  display: inline-flex;
+  padding: 8px 4px;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.sign-in-qr {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 260px;
+  text-align: center;
+  font-size: 14px;
+}
+.sign-in-qr img {
+  width: min(100%, 184px);
+  aspect-ratio: 1;
+  border-radius: 8px;
+  image-rendering: pixelated;
+}
+.sign-in-qr strong {
+  margin-inline-start: 6px;
+  font: 600 19px var(--font-mono);
+  letter-spacing: 0.12em;
+}
+.sign-in-qr p {
+  white-space: pre-line;
+  text-wrap: balance;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 .sign-in .login-card label {
   font-size: 14px;
@@ -425,9 +471,11 @@ a {
     grid-area: 2 / 1;
     padding: 28px clamp(20px, 6vw, 32px) 32px;
   }
-  .sign-in .login-card h1 {
-    font-size: 24px;
-    margin-bottom: 22px;
+  .sign-in-heading {
+    margin-bottom: 20px;
+  }
+  .sign-in-heading h1 {
+    font-size: clamp(20px, 6vw, 24px);
   }
 }
 .connection-page {
@@ -441,7 +489,7 @@ a {
 .app-shell {
   min-height: 100svh;
   display: flex;
-  padding-bottom: 112px;
+  padding-bottom: var(--player-bar-height, var(--player-min-height));
 }
 .sidebar {
   width: var(--sidebar-width);
@@ -449,7 +497,7 @@ a {
   border-right: 1px solid var(--border);
   padding: 24px 16px 20px;
   position: fixed;
-  inset: 0 auto 112px 0;
+  inset: 0 auto var(--player-bar-height, var(--player-min-height)) 0;
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -465,10 +513,10 @@ a {
   gap: 12px;
   border: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: 10px;
   text-align: left;
   font-size: 13px;
-  color: var(--muted, #9f9e8e);
+  color: var(--muted);
   background: transparent;
   cursor: pointer;
 }
@@ -645,7 +693,7 @@ a {
   display: flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
   width: 320px;
   padding-left: 14px;
@@ -796,7 +844,7 @@ a {
   justify-content: space-between;
   align-items: center;
   border-bottom: 1px solid var(--border);
-  padding: 0 0 23px;
+  padding: 0 0 16px;
   gap: 20px;
 }
 .toolbar-actions {
@@ -1065,7 +1113,7 @@ a {
   position: fixed;
   right: 0;
   top: 0;
-  bottom: var(--player-bar-height, 112px);
+  bottom: var(--player-bar-height, var(--player-min-height));
   width: 350px;
   z-index: 3;
   background: var(--surface);
@@ -1165,7 +1213,7 @@ a {
   bottom: 0;
   left: 0;
   right: 0;
-  min-height: 112px;
+  min-height: var(--player-min-height);
   background: var(--surface);
   border-top: 1px solid var(--border);
   z-index: 5;
@@ -1174,7 +1222,7 @@ a {
   gap: 28px;
   align-items: center;
   --player-gutter: 30px;
-  padding: 16px var(--player-gutter);
+  padding: 10px var(--player-gutter) calc(10px + env(safe-area-inset-bottom));
   padding-right: max(0px, calc(var(--player-gutter) + 100% - 100vw));
 }
 .now-playing {
@@ -1186,12 +1234,12 @@ a {
 .now-playing-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .now-playing strong {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1498,14 +1546,13 @@ button:enabled:active {
   .track-identity {
     gap: 10px;
   }
-  .app-shell {
-    padding-bottom: 152px;
+  :root {
+    --player-min-height: 144px;
   }
   .player {
-    min-height: 140px;
-    padding: 14px 20px 18px;
+    --player-gutter: 16px;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 14px 12px;
+    gap: 4px 12px;
   }
   .now-playing {
     grid-row: 1;
@@ -1562,7 +1609,6 @@ button:enabled:active {
     display: none;
   }
   .queue-panel {
-    bottom: 152px;
     width: min(100%, 370px);
     padding: 22px;
   }
@@ -1750,8 +1796,8 @@ button:enabled:active {
 .album-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-  gap: 30px 24px;
-  padding-top: 28px;
+  gap: 26px 24px;
+  padding-top: 24px;
 }
 .album-card {
   border: 0;
@@ -1760,8 +1806,8 @@ button:enabled:active {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 8px;
-  border-radius: 5px;
+  gap: 4px;
+  border-radius: 12px;
 }
 .album-card-main {
   border: 0;
@@ -1770,8 +1816,8 @@ button:enabled:active {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 8px;
-  border-radius: 5px;
+  gap: 4px;
+  border-radius: 12px;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -1846,13 +1892,13 @@ button:enabled:active {
 .album-card .cover {
   width: 100%;
   height: auto;
-  border-radius: 7px;
+  border-radius: 12px;
   margin-bottom: 7px;
   font-size: 60px;
 }
 .album-card strong {
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -1867,8 +1913,7 @@ button:enabled:active {
   font-size: 12px;
   color: var(--muted);
 }
-.album-card-main:hover .cover,
-.album-card:focus-within .cover {
+.album-card:has(:focus-visible) .cover {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -2027,12 +2072,6 @@ button:enabled:active {
     transition: none;
   }
 }
-@media (max-width: 760px) {
-  .player {
-    min-height: 152px;
-  }
-}
-
 /* Immersive player: one persistent audio element, two views of its controls. */
 .transport-buttons .icon-button svg {
   width: 20px;
@@ -2756,9 +2795,16 @@ textarea {
   line-height: 1.6;
   color: var(--muted);
 }
-.artist-card:hover .cover,
-.playlist-card:hover .cover,
-.playlist-card:hover .playlist-art {
+@media (hover: hover) and (pointer: fine) {
+  :is(.album-card-main, .artist-card, .playlist-card):hover :is(.cover, .playlist-art) {
+    box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+  }
+  :is(.album-card-main, .artist-card, .playlist-card):hover strong {
+    color: var(--accent-text);
+  }
+}
+.artist-card:focus-visible .cover,
+.playlist-card:focus-visible :is(.cover, .playlist-art) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -2772,7 +2818,7 @@ textarea {
   width: 100%;
   height: auto;
   aspect-ratio: 1;
-  border-radius: 8px;
+  border-radius: 12px;
   font-size: 60px;
   margin-bottom: 7px;
 }
@@ -5126,7 +5172,7 @@ textarea {
   margin-top: auto;
 }
 .sidebar-group-label {
-  margin: 0 10px 1px;
+  margin: 0 10px 4px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -5212,6 +5258,11 @@ textarea {
 }
 .app-shell > .sidebar {
   --nav-row-gap: 3px;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--accent-container) 28%, var(--surface)),
+    var(--surface) 210px
+  );
   overflow: hidden;
   padding: 18px 12px 14px;
 }
@@ -6701,15 +6752,11 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 }
 
 @media (display-mode: standalone) {
-  .app-shell {
-    padding-bottom: var(--player-bar-height, 112px);
-  }
   .app-shell > .sidebar {
     padding-top: calc(18px + env(safe-area-inset-top));
-    bottom: var(--player-bar-height, 112px);
   }
-  .player {
-    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  .app-shell > .library {
+    padding-top: max(24px, env(safe-area-inset-top));
   }
 }
 
@@ -6778,6 +6825,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   overflow: hidden;
 }
 .player .timeline {
+  margin-top: 4px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
