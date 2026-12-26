@@ -1,41 +1,71 @@
 package com.wildstring.app.ui
 
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.RectF
-import android.os.Build
-import android.view.MotionEvent
-import android.widget.FrameLayout
+import android.content.SharedPreferences
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 
-internal class PdfStickies(val root: String, val api: Api, val owner: RequestOwner) {
+private data class StickyDraft(
+    @SerializedName("pin") val pin: PdfPin,
+    @SerializedName("note") val note: PdfSticky,
+    @SerializedName("keywords") val keywords: String,
+)
+
+internal class PdfStickies(val root: String, val api: Api, val owner: RequestOwner, val local: SharedPreferences) {
+    val gson = Gson()
+    var docked by mutableStateOf(false)
     var pins by mutableStateOf(emptyList<PdfPin>())
     var placing by mutableStateOf(false)
-    var editor by mutableStateOf<PdfPin?>(null)
+    private var editing by mutableStateOf<PdfPin?>(null)
+    var editor: PdfPin?
+        get() = editing
+        set(value) {
+            editing = value
+            docked = false
+        }
     var refresh by mutableIntStateOf(0)
     var failure by mutableStateOf<String?>(null)
 
@@ -46,13 +76,26 @@ internal class PdfStickies(val root: String, val api: Api, val owner: RequestOwn
 }
 
 @Composable
-internal fun PdfStickies.SyncAndEdit() {
+internal fun PdfStickies.SyncAndEdit(canSplit: Boolean, pens: PdfPens, pane: Modifier) {
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(this, refresh) {
         val job = scope.launch {
             failure = null
             try {
-                pins = api.pdfPins("$root/stickies", owner)
+                val saved = api.pdfPins("$root/stickies", owner)
+                pins = withContext(Dispatchers.IO) {
+                    val drafts = local.all.filterKeys { it.startsWith("draft:") }.values.map {
+                        gson.fromJson(it as String, StickyDraft::class.java)
+                    }.associateBy { it.pin.id }
+                    val synced = saved.map { p ->
+                        val draft = drafts[p.id]?.takeIf { it.note.version == p.version }
+                        val label = draft?.let { it.note.text.ifEmpty { it.keywords } }
+                            ?: p.text.ifEmpty { local.getString("index:${p.id}:${p.version}", null).orEmpty() }
+                        p.copy(text = label)
+                    }
+                    synced + drafts.values.filter { it.pin.version == 0 && saved.none { p -> p.id == it.pin.id } }
+                        .map { it.pin.copy(text = it.note.text.ifEmpty { it.keywords }) }
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 pins = emptyList()
@@ -62,7 +105,7 @@ internal fun PdfStickies.SyncAndEdit() {
         onPauseOrDispose { job.cancel() }
     }
     editor?.let { pin ->
-        key(pin.id) { StickyEditor(pin) }
+        key(pin.id) { StickyEditor(pin, canSplit, pens, pane) }
     }
 }
 
@@ -82,7 +125,7 @@ internal fun StickyMarker(pin: PdfPin, paper: () -> Rect, open: () -> Unit) {
 }
 
 @Composable
-private fun PdfStickies.StickyEditor(pin: PdfPin) {
+private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPens, pane: Modifier) {
     val scope = rememberCoroutineScope()
     val path = "$root/${pin.page}/stickies/${pin.id}"
     var original by remember { mutableStateOf<PdfSticky?>(null) }
@@ -94,6 +137,17 @@ private fun PdfStickies.StickyEditor(pin: PdfPin) {
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
+    val draftKey = "draft:${pin.id}"
+    val undo = remember { mutableStateListOf<List<PdfStroke>>() }
+    val redo = remember { mutableStateListOf<List<PdfStroke>>() }
+    val viewport = remember { StickyViewport() }
+    var expanded by remember { mutableStateOf(false) }
+    var pen by remember { mutableStateOf(pens.current) }
+    var eraser by remember { mutableStateOf(false) }
+    var recognizing by remember { mutableStateOf(false) }
+    var transcript by remember { mutableStateOf("") }
+    val split = docked && canSplit
+    val fullScreen = expanded || (docked && !canSplit)
     val conflict = stringResource(R.string.pdf_sticky_conflict)
     val full = stringResource(R.string.pdf_sticky_full)
     LaunchedEffect(retry) {
@@ -101,18 +155,56 @@ private fun PdfStickies.StickyEditor(pin: PdfPin) {
         try {
             val value = if (pin.version == 0) PdfSticky(pin.x, pin.y, "", emptyList(), 0)
                 else api.pdfSticky(path, owner)
+            val restored = withContext(Dispatchers.IO) {
+                local.getString(draftKey, null)?.let { gson.fromJson(it, StickyDraft::class.java) }
+                    ?.takeIf { it.note.version == value.version }
+            }
             original = value
-            text = value.text
-            strokes = value.strokes
-            handwriting = strokes.isNotEmpty()
+            text = restored?.note?.text ?: value.text
+            strokes = restored?.note?.strokes ?: value.strokes
+            handwriting = strokes.isNotEmpty() || value.strokes.isNotEmpty()
+            transcript = restored?.keywords ?: local.getString("index:${pin.id}:${value.version}", null).orEmpty()
+            if (handwriting) {
+                undo.addAll(strokes.indices.map { strokes.subList(0, it) })
+            }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = friendlyError(e) }
     }
     val initial = original
     val dirty = initial != null && (initial.text != text || initial.strokes != strokes)
+    val valid = (text.isNotBlank() || strokes.isNotEmpty())
+    val canSave = dirty && !saving && valid
+    suspend fun checkpoint(value: PdfSticky) {
+        val draft = StickyDraft(pin, value, transcript)
+        val encoded = withContext(Dispatchers.Default) { gson.toJson(draft) }
+        local.edit().putString(draftKey, encoded).apply()
+    }
+    LaunchedEffect(initial, text, strokes, transcript) {
+        if (initial == null) return@LaunchedEffect
+        if (dirty) {
+            delay(350)
+            checkpoint(initial.copy(text = text, strokes = strokes))
+        } else local.edit().remove(draftKey).apply()
+    }
+    fun replace(next: List<PdfStroke>) {
+        strokes = next
+        transcript = if (next == initial?.strokes) local.getString("index:${pin.id}:${initial.version}", null).orEmpty() else ""
+        error = null
+    }
+    fun shift(from: MutableList<List<PdfStroke>>, to: MutableList<List<PdfStroke>>) {
+        if (saving || from.isEmpty()) return
+        to.add(strokes)
+        replace(from.removeAt(from.lastIndex))
+    }
     fun close() {
         if (saving) return
         if (dirty) discard = true else editor = null
+    }
+    fun back() {
+        if (fullScreen) {
+            expanded = false
+            if (!canSplit) docked = false
+        } else close()
     }
     fun commit(delete: Boolean) {
         if (initial == null || saving) return
@@ -120,8 +212,13 @@ private fun PdfStickies.StickyEditor(pin: PdfPin) {
         error = null
         scope.launch {
             try {
+                val saved = local.edit().remove(draftKey).remove("index:${pin.id}:${initial.version}")
                 if (delete) api.deletePdfSticky(path, initial.version, owner)
-                else api.savePdfSticky(path, initial.copy(text = text.trim(), strokes = strokes), owner)
+                else {
+                    val result = api.savePdfSticky(path, initial.copy(text = text.trim(), strokes = strokes), owner)
+                    if (transcript.isNotBlank()) saved.putString("index:${pin.id}:${result.get("version").asInt}", transcript)
+                }
+                saved.apply()
                 refresh++
                 editor = null
             } catch (e: CancellationException) { throw e }
@@ -132,126 +229,258 @@ private fun PdfStickies.StickyEditor(pin: PdfPin) {
         }
     }
 
-    AlertDialog(
-        onDismissRequest = ::close,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.pdf_sticky), Modifier.weight(1f))
+    val edit: @Composable () -> Unit = {
+        val view = LocalView.current
+        val action by rememberUpdatedState<(KeyEvent) -> Boolean> { key ->
+            val pressed = key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0
+            when {
+                key.keyCode == KeyEvent.KEYCODE_ESCAPE && key.hasNoModifiers() -> if (pressed) back()
+                key.isCtrlPressed && key.keyCode == KeyEvent.KEYCODE_S -> if (pressed && canSave) commit(false)
+                handwriting && key.isCtrlPressed && key.keyCode == KeyEvent.KEYCODE_Z -> if (pressed) {
+                    if (key.isShiftPressed) shift(redo, undo) else shift(undo, redo)
+                }
+                else -> return@rememberUpdatedState false
+            }
+            true
+        }
+        DisposableEffect(view) {
+            val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, k -> action(k) }
+            ViewCompat.addOnUnhandledKeyEventListener(view, listener)
+            onDispose { ViewCompat.removeOnUnhandledKeyEventListener(view, listener) }
+        }
+        val small = !fullScreen && !split
+        Column(Modifier.fillMaxWidth().padding(if (small) 12.dp else 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (handwriting) IconButton(::close, enabled = !saving, modifier = Modifier.testTag("sticky-close")) {
+                    Icon(Icons.Default.Close, stringResource(R.string.close))
+                } else TextButton(::close, enabled = !saving) { Text(stringResource(R.string.cancel)) }
+                Text(stringResource(R.string.pdf_sticky), Modifier.weight(1f).padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = if (handwriting) TextAlign.Start else TextAlign.Center)
                 if (handwriting) {
-                    IconButton({ strokes = strokes.dropLast(1); error = null }, Modifier.testTag("sticky-undo"), enabled = !saving && strokes.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.pdf_undo))
+                    if (canSplit) IconToggleButton(split && !fullScreen, {
+                        docked = !split || fullScreen
+                        expanded = false
+                    }, Modifier.testTag("sticky-split")) {
+                        Icon(Icons.Default.VerticalSplit, stringResource(if (split && !fullScreen) R.string.sticky_window else R.string.sticky_split))
+                    }
+                    IconButton({ if (fullScreen) back() else expanded = true }, Modifier.testTag("sticky-fullscreen")) {
+                        Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            stringResource(if (fullScreen) R.string.pdf_exit_fullscreen else R.string.sticky_expand))
                     }
                 }
-                if (pin.version > 0) IconButton({ confirmDelete = true }, enabled = !saving) {
-                    Icon(Icons.Default.DeleteOutline, stringResource(R.string.delete))
+                if (pin.version > 0) Box {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton({ menu = true }, Modifier.testTag("sticky-more"), enabled = !saving) {
+                        Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+                    }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null) },
+                            onClick = { menu = false; confirmDelete = true })
+                    }
                 }
+                Button({ commit(false) }, enabled = canSave, contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.testTag("sticky-save")) { Text(stringResource(R.string.save)) }
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (initial == null) {
-                    if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
-                } else {
-                    if (pin.version == 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (initial == null) {
+                if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
+            } else {
+                if (small && pin.version == 0) {
+                    Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(!handwriting, { handwriting = false }, { Text(stringResource(R.string.pdf_sticky_text)) },
-                            enabled = strokes.isEmpty() && !saving)
+                            enabled = !saving && strokes.isEmpty())
                         FilterChip(handwriting, { handwriting = true }, { Text(stringResource(R.string.pdf_sticky_ink)) },
-                            enabled = text.isEmpty() && !saving, modifier = Modifier.testTag("sticky-ink"))
+                            enabled = !saving && text.isEmpty(), modifier = Modifier.testTag("sticky-ink"))
                     }
-                    if (handwriting) {
-                        AndroidView(
-                            factory = { context -> StickyInkView(context) { stroke ->
-                                if (strokes.size >= 512 || strokes.sumOf { InkCodec.pointCount(it) } + InkCodec.pointCount(stroke) > 64000) {
-                                    error = full
-                                } else strokes = strokes + stroke
-                            } },
-                            modifier = Modifier.fillMaxWidth().aspectRatio(2f).background(Color(0xFFF6F3ED)).testTag("sticky-pad"),
-                            update = { it.show(strokes); it.isEnabled = !saving },
-                        )
-                    } else OutlinedTextField(text, { if (it.length <= 8000) text = it },
-                        Modifier.fillMaxWidth().testTag("sticky-text"), minLines = 3, maxLines = 6,
-                        enabled = !saving, placeholder = { Text(stringResource(R.string.pdf_sticky_hint)) })
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (handwriting) {
+                    StickyTools(pen, eraser, pens, !saving, { pen = it; eraser = false }, { eraser = !eraser },
+                        undo.isNotEmpty(), redo.isNotEmpty(), { shift(undo, redo) }, { shift(redo, undo) },
+                        viewport, strokes.isNotEmpty(), { recognizing = true })
+                    AndroidView(
+                        factory = { context -> StickyInkView(context, viewport) { next ->
+                            if (next.size > 512 || next.sumOf { InkCodec.pointCount(it) } > 64000) {
+                                error = full
+                                false
+                            } else {
+                                if (undo.size >= 512) undo.removeAt(0)
+                                undo.add(strokes)
+                                redo.clear()
+                                replace(next)
+                                true
+                            }
+                        } },
+                        modifier = Modifier.weight(1f, fill = !small).fillMaxWidth()
+                            .then(if (small) Modifier.aspectRatio(2f) else Modifier)
+                            .clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .testTag("sticky-pad"),
+                        update = { it.show(strokes, pen, eraser); it.isEnabled = !saving },
+                    )
+                    if (transcript.isNotBlank()) Text(transcript, Modifier.padding(8.dp), maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    OutlinedTextField(text, { if (it.length <= 8000) text = it },
+                        Modifier.fillMaxWidth().weight(1f, false).padding(horizontal = 8.dp).testTag("sticky-text"),
+                        minLines = 3, maxLines = 6, enabled = !saving, placeholder = { Text(stringResource(R.string.pdf_sticky_hint)) })
+                    Spacer(Modifier.height(8.dp))
+                }
             }
-        },
-        dismissButton = { TextButton(::close, enabled = !saving) { Text(stringResource(R.string.cancel)) } },
-        confirmButton = {
-            TextButton({ commit(false) }, enabled = dirty && !saving && (text.isNotBlank() || strokes.isNotEmpty()),
-                modifier = Modifier.testTag("sticky-save")) { Text(stringResource(R.string.save)) }
-        },
-    )
+            error?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
+            if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+    if (split && !fullScreen) {
+        BackHandler { close() }
+        VerticalDivider()
+        Surface(pane.testTag("sticky-pane"), content = edit)
+    } else {
+        Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            if (fullScreen) Surface(Modifier.fillMaxSize().testTag("sticky-expanded")) {
+                Box(Modifier.safeDrawingPadding()) { edit() }
+            } else Surface(
+                Modifier.safeDrawingPadding().imePadding().padding(12.dp).widthIn(max = if (handwriting) 680.dp else 520.dp)
+                    .fillMaxWidth().testTag("sticky-window"),
+                shape = MaterialTheme.shapes.extraLarge, content = edit,
+            )
+        }
+    }
+    if (recognizing) StickyRecognition(strokes, transcript, { recognizing = false }) { result ->
+        transcript = result
+        if (!dirty) {
+            local.edit().putString("index:${pin.id}:${initial?.version}", result).apply()
+            refresh++
+        }
+    }
     if (confirmDelete || discard) {
         val cancel = { confirmDelete = false; discard = false }
         AlertDialog(
             onDismissRequest = cancel,
             title = { Text(stringResource(if (discard) R.string.books_discard_edits else R.string.pdf_sticky_delete)) },
-            dismissButton = { TextButton(cancel) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = {
+                TextButton(cancel) { Text(stringResource(R.string.cancel)) }
+                if (discard && valid && initial != null) TextButton({
+                    scope.launch {
+                        saving = true
+                        checkpoint(initial.copy(text = text, strokes = strokes))
+                        refresh++
+                        editor = null
+                    }
+                }) { Text(stringResource(R.string.sticky_keep)) }
+            },
             confirmButton = {
-                TextButton({ if (discard) editor = null else { confirmDelete = false; commit(true) } }) {
-                    Text(stringResource(if (discard) R.string.books_discard else R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
+                TextButton({
+                    if (discard) {
+                        local.edit().remove(draftKey).apply()
+                        refresh++
+                        editor = null
+                    } else { confirmDelete = false; commit(true) }
+                }) { Text(stringResource(if (discard) R.string.books_discard else R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
         )
     }
 }
 
-/** Keep a 2:1 writing surface on every device, independent of PDF zoom and page aspect. */
-private class StickyInkView(context: Context, val append: (PdfStroke) -> Unit) : FrameLayout(context) {
-    private val jet = PdfJetInk(this, .5f)
-    private val pen = PdfBrush.create(Nib.Ballpoint).copy(color = 0x292824, width = 4f)
-    private val paper = RectF()
-    private val samples = mutableListOf<InkSample>()
-    private var strokes = emptyList<PdfStroke>()
-
-    init { setWillNotDraw(false) }
-
-    fun show(value: List<PdfStroke>) {
-        if (strokes === value) return
-        strokes = value
-        jet.retain(strokes)
-        invalidate()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = paper.set(0f, 0f, w.toFloat(), h.toFloat())
-
-    override fun onDraw(canvas: Canvas) {
-        strokes.forEach { jet.draw(canvas, paper, it) }
-    }
-
-    override fun onInterceptTouchEvent(ev: MotionEvent) = true
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isEnabled) return false
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            parent.requestDisallowInterceptTouchEvent(true)
-            samples.clear()
-        } else if (event.actionMasked == MotionEvent.ACTION_CANCEL ||
-            (Build.VERSION.SDK_INT >= 33 && ((event.flags and MotionEvent.FLAG_CANCELED) != 0))) {
-            jet.cancel()
-            samples.clear()
-            return true
-        } else if (samples.isEmpty()) return true
-        for (i in 0 until event.historySize) {
-            samples.add(InkSample(event.getHistoricalX(i) / width, event.getHistoricalY(i) / height,
-                event.getHistoricalEventTime(i), event.getHistoricalPressure(i)))
-        }
-        samples.add(InkSample(event.x / width, event.y / height, event.eventTime, event.pressure))
-        jet.startOrAppend(pen, samples, null, 0f, 0f, paper)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP && event.actionIndex == 0) {
-            jet.buildLiveStroke()?.let {
-                append(it)
-                jet.finish(it, samples.last())
+@Composable
+private fun StickyTools(
+    pen: PdfBrush, erasing: Boolean, pens: PdfPens, enabled: Boolean,
+    choose: (PdfBrush) -> Unit, erase: () -> Unit, canUndo: Boolean, canRedo: Boolean,
+    undo: () -> Unit, redo: () -> Unit, viewport: StickyViewport, hasInk: Boolean, recognize: () -> Unit,
+) {
+    var options by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Box {
+            IconToggleButton(!erasing, { if (erasing) choose(pen) else options = true },
+                Modifier.testTag("sticky-pen"), enabled = enabled) {
+                PenIcon(pen, stringResource(R.string.pdf_settings))
             }
-            samples.clear()
+            DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    pens.brushes.filter { it.pinned }.take(5).forEach { brush ->
+                        IconButton({ choose(brush) }) { PenIcon(brush, brush.name ?: stringResource(brush.nib.label)) }
+                    }
+                }
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    val labels = stringArrayResource(R.array.pdf_colors)
+                    penColors.take(5).forEachIndexed { i, color ->
+                        val label = labels[i]
+                        Box(Modifier.size(48.dp).clip(CircleShape)
+                            .selectable(pen.color == color, role = Role.RadioButton) { choose(pen.copy(color = color)) }
+                            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(28.dp).background(Color(0xff000000.toInt() or color), CircleShape))
+                            if (pen.color == color) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = Color.White)
+                        }
+                    }
+                }
+                Text(stringResource(R.string.pdf_ink_width), Modifier.padding(start = 16.dp, top = 4.dp),
+                    style = MaterialTheme.typography.labelLarge)
+                Slider(pen.width, { choose(pen.copy(width = it)) }, Modifier.width(256.dp).padding(horizontal = 16.dp),
+                    valueRange = .5f..if (pen.nib == Nib.Marker) 40f else 10f)
+            }
         }
-        return true
+        IconToggleButton(erasing, { erase() }, Modifier.testTag("sticky-eraser"), enabled = enabled) {
+            EraserIcon(stringResource(R.string.pdf_eraser))
+        }
+        VerticalDivider(Modifier.height(22.dp).padding(horizontal = 4.dp))
+        IconButton(undo, Modifier.testTag("sticky-undo"), enabled = enabled && canUndo) {
+            Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.pdf_undo))
+        }
+        IconButton(redo, Modifier.testTag("sticky-redo"), enabled = enabled && canRedo) {
+            Icon(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.pdf_redo))
+        }
+        IconButton(recognize, Modifier.testTag("sticky-recognize"), enabled = enabled && hasInk) {
+            Icon(Icons.Default.TextFields, stringResource(R.string.ink_recognize))
+        }
+        TextButton({ if (viewport.zoom == 1f) viewport.zoom = 2f else viewport.reset() },
+            Modifier.testTag("sticky-fit"), contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Text("${(viewport.zoom * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+        }
     }
+}
 
-    override fun onDetachedFromWindow() {
-        jet.dispose()
-        super.onDetachedFromWindow()
+@Composable
+private fun StickyRecognition(strokes: List<PdfStroke>, existing: String, close: () -> Unit, apply: (String) -> Unit) {
+    var language by remember { mutableStateOf("zh-Hans") }
+    var running by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf(existing) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val missing = stringResource(R.string.sticky_model)
+    val empty = stringResource(R.string.ink_no_text)
+    val failed = stringResource(R.string.ink_recognition_error)
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        error = null
+        try {
+            result = InkRecognition(language).use { it.recognize(strokes, .5f).first }
+            if (result.isBlank()) error = empty
+        } catch (e: CancellationException) { throw e }
+        catch (_: InkRecognition.ModelUnavailable) { error = missing }
+        catch (_: Exception) { error = failed }
+        finally { running = false }
     }
+    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.sticky_index)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((code, label) in listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en)) {
+                        FilterChip(language == code, { language = code; error = null }, { Text(stringResource(label)) }, enabled = !running)
+                    }
+                }
+                if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else {
+                    OutlinedTextField(result, { result = it }, minLines = 2, maxLines = 5,
+                        label = { Text(stringResource(R.string.sticky_keywords)) })
+                    TextButton({ running = true }) { Text(stringResource(R.string.ink_recognize)) }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = {
+            TextButton({ apply(result.trim()); close() }, enabled = !running && result.isNotBlank()) {
+                Text(stringResource(R.string.save))
+            }
+        })
 }

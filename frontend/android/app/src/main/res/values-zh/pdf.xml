@@ -154,4 +154,11 @@
     <string name="pdf_sticky_conflict">其他设备已修改或删除这张便签，请关闭后重新打开。</string>
     <string name="pdf_contents_notes">目录与批注</string>
     <string name="pdf_sticky_full">手写便签已满，请撤销部分笔画后重试。</string>
+    <string name="sticky_window">小窗书写</string>
+    <string name="sticky_split">分栏书写</string>
+    <string name="sticky_expand">全屏书写</string>
+    <string name="sticky_keep">保留草稿</string>
+    <string name="sticky_model">请在设置的「缓存与下载」中下载对应的手写识别语言包。</string>
+    <string name="sticky_index">本机搜索文字</string>
+    <string name="sticky_keywords">识别结果或关键词</string>
 </resources>

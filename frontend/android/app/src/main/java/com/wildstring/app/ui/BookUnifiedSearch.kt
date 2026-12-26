@@ -60,10 +60,12 @@ private data class PdfSearchResult(
     val edited: Boolean = false,
     val noteVersion: Int? = null,
     val noteLanguage: String = "zh-Hans",
+    val pin: PdfPin? = null,
 )
 
 @Composable
 internal fun PdfUnifiedSearchPane(
+    stickies: PdfStickies,
     vm: MusicViewModel,
     bookId: String,
     bookTitle: String,
@@ -139,6 +141,12 @@ internal fun PdfUnifiedSearchPane(
                 notePagesList = pagesSummary
 
                 val items = mutableListOf<PdfSearchResult>()
+                for (pin in stickies.pins) {
+                    if (pin.text.contains(term, ignoreCase = true)) {
+                        items.add(PdfSearchResult("sticky-${pin.id}", UnifiedSearchScope.Notes, pin.page,
+                            "P${pin.page + 1}", pin.text, pin = pin))
+                    }
+                }
                 val mergedNotes = mutableMapOf<Int, StoredPageNote>()
                 localNotes.forEach { (p, n) -> mergedNotes[p] = n }
                 remoteNotes.forEach { (p, rn) ->
@@ -336,14 +344,17 @@ internal fun PdfUnifiedSearchPane(
                 items(visible, key = { it.id }) { hit ->
                     Surface(
                         Modifier.fillMaxWidth().testTag("pdf-search-hit-${hit.id}")
-                            .clickable { onJump(hit.page, hit.rects) },
+                            .clickable {
+                                onJump(hit.page, hit.rects)
+                                hit.pin?.let { onClose(); stickies.editor = it }
+                            },
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surface,
                     ) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    stringResource(hit.scope.label),
+                                    stringResource(if (hit.pin != null) R.string.pdf_sticky else hit.scope.label),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.tertiary,
                                 )
@@ -366,7 +377,7 @@ internal fun PdfUnifiedSearchPane(
                                     }
                                 }
                             }
-                            if (hit.scope == UnifiedSearchScope.Notes) {
+                            if (hit.scope == UnifiedSearchScope.Notes && hit.pin == null) {
                                 val thumb by produceState<Bitmap?>(null, hit.page, hit.noteVersion) {
                                     val match = notePagesList.firstOrNull { it.page == hit.page } ?: return@produceState
                                     runCatching {

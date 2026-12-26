@@ -587,19 +587,7 @@ internal class PdfPageView(
         val hit = strokes.indices.lastOrNull { index ->
             if (index in erased) return@lastOrNull false
             val samples = InkCodec.samples(strokes[index], aspect)
-            if (samples.isEmpty()) return@lastOrNull false
-            var last = samples.first()
-            samples.any { point ->
-                val dx = (point.x - last.x) * paper.width()
-                val dy = (point.y - last.y) * paper.height()
-                val ax = pageX - (last.x * paper.width())
-                val ay = pageY - (last.y * paper.height())
-                last = point
-                val squaredLength = (dx * dx) + (dy * dy)
-                val projection = (ax * dx) + (ay * dy)
-                val t = (projection / squaredLength.coerceAtLeast(.01f)).coerceIn(0f, 1f)
-                hypot(ax - (t * dx), ay - (t * dy)) <= radius
-            }
+            samples.touchesEraser(pageX, pageY, radius, paper.width(), paper.height())
         }
         if (hit != null) erased.add(hit)
     }

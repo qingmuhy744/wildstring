@@ -129,9 +129,14 @@ internal fun PdfReader(
         }
     }
     val stickies = remember(edition) {
-        edition?.let { PdfStickies("api/v1/books/${book.id}/ebook/pdf/${it.sha256}", repository.api(), owner) }
+        edition?.let {
+            val root = "api/v1/books/${book.id}/ebook/pdf/${it.sha256}"
+            val key = java.util.UUID.nameUUIDFromBytes("$zoomScope/$root".toByteArray())
+            PdfStickies(root, repository.api(), owner, context.getSharedPreferences("stickies-$key", 0))
+        }
     }
-    stickies?.SyncAndEdit()
+    val canSplit = wide && landscape
+    val split = canSplit && stickies?.docked == true
     val placing = stickies?.placing == true
     var notebook by remember { mutableStateOf<PdfTab?>(null) }
     var magnify by remember { mutableStateOf(false) }
@@ -261,10 +266,10 @@ internal fun PdfReader(
                         Column(Modifier.fillMaxSize()) {
                             PdfPage(
                                 repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
-                                pad, pens, ink, zoomResetToken, scale, { updateScale(it) }, fullscreen, pages, direction,
-                                magnify = magnify && pad, dismissLens = { magnify = false }, onAspect = { aspect = it },
+                                pad && !split, pens, ink, zoomResetToken, scale, { updateScale(it) }, fullscreen, pages, direction,
+                                magnify = magnify && pad && !split, dismissLens = { magnify = false }, onAspect = { aspect = it },
                                 enterAtBottom = atBottom,
-                                stickies = checkNotNull(stickies), showPins = ask == null,
+                                stickies = checkNotNull(stickies), showPins = ask == null && !split,
                                 selectExcerpt = if (ask != null && area == null) ({ ask.area = it }) else null,
                                 highlights = when {
                                     area != null -> listOf(listOf(area.left, area.top, area.right, area.bottom))
@@ -283,7 +288,7 @@ internal fun PdfReader(
                             }
                         }
                     }
-                    if (pad && ask == null && !placing) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) 52.dp else 0.dp) { picked -> convertStrokes = picked }
+                    if (pad && ask == null && !placing && !split) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) 52.dp else 0.dp) { picked -> convertStrokes = picked }
                 }
 
                 // Overlay top bar preserves exact PDF coordinates and ink positions during chrome toggle.
@@ -410,7 +415,20 @@ internal fun PdfReader(
                         }
                     }
                 }
-                if (animateChrome) {
+                if (split) {
+                    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.extraLarge,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton({ move(page - 1) }, enabled = page > 0) {
+                                Icon(Icons.Default.ChevronLeft, stringResource(R.string.pdf_previous))
+                            }
+                            Text("${page + 1} / $count", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            IconButton({ move(page + 1) }, enabled = page + 1 < count) {
+                                Icon(Icons.Default.ChevronRight, stringResource(R.string.pdf_next))
+                            }
+                        }
+                    }
+                } else if (animateChrome) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = chromeVisible,
                         enter = fadeIn() + slideInVertically { -it },
@@ -432,9 +450,10 @@ internal fun PdfReader(
 
             // Docked right-hand search pane on tablet landscape keeps PDF visible & highlighted.
             val doc = edition
-            if (searchOpen && wide && doc != null && pages != null && ink != null) {
+            if (searchOpen && wide && !split && doc != null && pages != null && ink != null) {
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 PdfUnifiedSearchPane(
+                    stickies = checkNotNull(stickies),
                     vm = vm,
                     bookId = book.id,
                     bookTitle = book.title,
@@ -466,6 +485,7 @@ internal fun PdfReader(
                     modifier = Modifier.width(340.dp).fillMaxHeight(),
                 )
             }
+            stickies?.SyncAndEdit(canSplit, pens, Modifier.weight(1.2f).fillMaxHeight())
         }
     }
 
@@ -476,6 +496,7 @@ internal fun PdfReader(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             PdfUnifiedSearchPane(
+                stickies = checkNotNull(stickies),
                 vm = vm,
                 bookId = book.id,
                 bookTitle = book.title,

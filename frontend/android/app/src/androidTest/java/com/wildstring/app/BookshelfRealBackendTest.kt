@@ -3,6 +3,7 @@ package com.wildstring.app
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
@@ -589,18 +590,93 @@ class BookshelfRealBackendTest {
                 swipe(Offset(centerX, height * .12f), Offset(centerX, height * .85f), 180)
             }
             snapshot("sticky-ink")
-            compose.onNodeWithTag("sticky-save").performClick()
+            compose.onNodeWithTag("sticky-pad").performTouchInput {
+                down(0, Offset(width * .4f, centerY))
+                down(1, Offset(width * .6f, centerY))
+                updatePointerTo(0, Offset(width * .3f, centerY))
+                updatePointerTo(1, Offset(width * .7f, centerY))
+                move()
+                up(1)
+                up(0)
+            }
+            compose.onNodeWithTag("sticky-fit").assertTextEquals("200%")
+            fun shortcut(code: Int, modifiers: Int = 0) {
+                val now = SystemClock.uptimeMillis()
+                for (event in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    InstrumentationRegistry.getInstrumentation().sendKeySync(
+                        KeyEvent(now, SystemClock.uptimeMillis(), event, code, 0, modifiers)
+                    )
+                }
+                compose.waitForIdle()
+            }
+            val compactWidth = compose.onNodeWithTag("sticky-pad").fetchSemanticsNode().size.width
+            val canSplit = tablet && compose.activity.resources.configuration.let { it.screenWidthDp >= 840 && it.screenWidthDp > it.screenHeightDp }
+            if (canSplit) {
+                compose.onNodeWithTag("sticky-split").performClick()
+                shown("sticky-pane")
+                val original = surface().fetchSemanticsNode().boundsInRoot
+                val pane = compose.onNodeWithTag("sticky-pane").fetchSemanticsNode().boundsInRoot
+                assertTrue(original.right <= pane.left && original.width > 0)
+                snapshot("sticky-split")
+            }
+            compose.onNodeWithTag("sticky-fullscreen").performClick()
+            shown("sticky-expanded")
+            assertTrue(compose.onNodeWithTag("sticky-pad").fetchSemanticsNode().size.width > compactWidth)
+            compose.onNodeWithTag("sticky-fit").assertTextEquals("200%").performClick()
+            compose.onNodeWithTag("sticky-redo").assertIsNotEnabled()
+            shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
+            compose.onNodeWithTag("sticky-redo").assertIsEnabled()
+            snapshot("sticky-expanded")
+            shortcut(KeyEvent.KEYCODE_ESCAPE)
+            shown(if (canSplit) "sticky-pane" else "sticky-window")
+            compose.onNodeWithTag("sticky-redo").assertIsEnabled().performClick()
+            compose.onNodeWithTag("sticky-undo").assertIsEnabled()
+            if (canSplit) {
+                compose.onNodeWithTag("sticky-split").performClick()
+                shown("sticky-window")
+            }
+            compose.onNodeWithTag("sticky-eraser").performClick()
+            compose.onNodeWithTag("sticky-pad").performTouchInput { click(Offset(centerX, height * .7f)) }
+            compose.onNodeWithTag("sticky-undo").performClick()
+            compose.onNodeWithTag("sticky-redo").assertIsEnabled()
+            compose.onNodeWithTag("sticky-close").performClick()
+            compose.onNodeWithText(uiString(R.string.sticky_keep)).performClick()
             shown("pdf-sticky-marker", 2)
+            compose.onAllNodesWithTag("pdf-sticky-marker")[1].performClick()
+            shown("sticky-recognize")
+            compose.onNodeWithTag("sticky-recognize").performClick()
+            compose.onNodeWithText(uiString(R.string.sticky_keywords)).performTextInput("Ink index")
+            compose.onAllNodesWithText(uiString(R.string.save)).onLast().performClick()
+            shown("sticky-pad")
+            shortcut(KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON)
+            shown("pdf-sticky-marker", 2)
+            val pdfPath = "api/v1/books/$id/ebook/pdf/${runBlocking { api.bookManifest(id).sha256 }}"
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("sticky-pad").fetchSemanticsNodes().isEmpty() }
+            val writtenId = runBlocking {
+                val written = api.pdfPins("$pdfPath/stickies", owner).single { it.text.isEmpty() }
+                assertEquals(2, api.pdfSticky("$pdfPath/0/stickies/${written.id}", owner).strokes.size)
+                written.id
+            }
             snapshot("markers")
             compose.onNodeWithTag("pdf-reader-contents").performClick()
             compose.onNodeWithTag("pdf-notebook-pages").performTouchInput { swipeLeft() }
             shown("sticky-row", 2)
+            compose.onNodeWithText("Ink index").assertIsDisplayed()
             snapshot("notebook")
             compose.onAllNodesWithTag("sticky-row")[1].performClick()
             shown("sticky-pad")
             compose.onNodeWithTag("sticky-undo").assertIsEnabled()
             snapshot("sticky-restored")
-            compose.onNodeWithContentDescription(uiString(R.string.delete)).performClick()
+            compose.onNodeWithTag("sticky-close").performClick()
+            compose.onNodeWithTag("pdf-search").performClick()
+            shown("pdf-search-input")
+            compose.onNodeWithTag("pdf-search-input").performTextInput("Ink index")
+            compose.onNodeWithTag("pdf-search-submit").performClick()
+            shown("pdf-search-hit-sticky-$writtenId")
+            compose.onNodeWithTag("pdf-search-hit-sticky-$writtenId").performClick()
+            shown("sticky-pad")
+            compose.onNodeWithTag("sticky-more").performClick()
+            compose.onNodeWithText(uiString(R.string.delete)).performClick()
             compose.onNodeWithText(uiString(R.string.delete)).performClick()
             shown("pdf-sticky-marker")
             compose.runOnIdle { vm.settings.appearance("light") }
