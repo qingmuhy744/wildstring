@@ -23,6 +23,7 @@ ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS source_url text;
 
 func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) error {
 	if err := imp.transferTables(ctx, tx, []sqliteTable{
+		{"provider_seen", "music_provider_seen", "track_id"},
 		{"recommendation_feedback", "music_recommendation_feedback", `user_id,event_id,library_id AS scope,track_id,action,artists,created_at`},
 		{"recommendation_external_feedback", "music_recommendation_external_feedback", `user_id,library_id AS scope,external_id,action,item,updated_at`},
 		{"recommendation_preferences", "music_recommendation_preferences", `user_id,library_id AS scope,version,json_object(

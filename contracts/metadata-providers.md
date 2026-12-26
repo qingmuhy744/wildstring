@@ -2,6 +2,8 @@
 
 所有写操作需要登录与 `X-Wildstring-Client`。管理 API 仅管理员；个人 Last.fm API 使用当前登录账号，不接受其他用户 ID。默认关闭联网。
 
+迁移时保留已查询的曲目标记。启用自动查询后，只有尚未标记的可用曲目会进入队列。Last.fm 的 JSON 错误码 33 在 HTTP 403 和 200 响应中均映射为 `lastfm_error_33`，供联网诊断和[推荐结果](recommendations.md)使用。普通 HTTP 403 保留通用错误。
+
 | 方法与路径（相对 `/api/v1`） | 用途 |
 | --- | --- |
 | GET /manage/providers | 读取公开设置、版本、代理、Last.fm／AcoustID 是否配置及指纹工具是否可用；不返回密钥或代理 URL |

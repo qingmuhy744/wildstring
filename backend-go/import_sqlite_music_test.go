@@ -39,6 +39,8 @@ func TestSQLiteMusicExtras(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = src.ExecContext(ctx, `
+        CREATE TABLE provider_seen(track_id TEXT PRIMARY KEY);
+        INSERT INTO provider_seen VALUES('a');
         CREATE TABLE recommendation_preferences(user_id,library_id,version,use_ai,use_lastfm,count,connection_id,sources,lastfm_tags,external_enabled,external_refresh_days,external_sources,external_use_ai,external_call_limit,daily_enabled,daily_time);
         INSERT INTO recommendation_preferences VALUES('owner','library',9,0,1,15,'local','["discovery","revisit"]','["Jazz"]',1,3,'["lastfm_charts"]',0,6,1,'16:15');
         CREATE TABLE recommendation_feedback(user_id,event_id,library_id,track_id,action,artists,created_at);
@@ -112,6 +114,13 @@ func TestSQLiteMusicExtras(t *testing.T) {
 	}
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.enqueueNewProviderTracks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var queued string
+	if err := s.db.QueryRow(ctx, "SELECT coalesce(string_agg(track_id, ',' ORDER BY track_id),'') FROM music_provider_jobs").Scan(&queued); err != nil || queued != "b" {
+		t.Fatalf("only unseen track b should be queued, got %q, err=%v", queued, err)
 	}
 	owner := user{ID: "owner", Profile: "owner", Enabled: true}
 	history := httptest.NewRequest("GET", "/history?kind=track_lyrics", nil)
