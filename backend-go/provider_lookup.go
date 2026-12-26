@@ -333,7 +333,7 @@ func (s *server) musicBrainzCandidates(ctx context.Context, cfg providerSettings
 		values, err := s.providerFingerprint(ctx, t)
 		if err == nil {
 			values.Set("client", creds.AcoustID)
-			result, err := s.cachedProvider(ctx, cfg, creds, acoustidAPI, values, opt.Force)
+			result, err := s.cachedProvider(ctx, cfg, creds, acoustidAPI, values, opt.Force, nil)
 			lookupError = err
 			for _, value := range remoteItems(result["results"]) {
 				match := remoteObject(value)
@@ -347,7 +347,7 @@ func (s *server) musicBrainzCandidates(ctx context.Context, cfg providerSettings
 						continue
 					}
 					fingerprints[id] = object{"score": score, "method": "acoustid", "acoustid_id": match["id"]}
-					record, err := s.cachedProvider(ctx, cfg, creds, musicBrainzAPI+"recording/"+id, url.Values{"fmt": {"json"}, "inc": {"artists+releases+genres"}}, opt.Force)
+					record, err := s.cachedProvider(ctx, cfg, creds, musicBrainzAPI+"recording/"+id, url.Values{"fmt": {"json"}, "inc": {"artists+releases+genres"}}, opt.Force, nil)
 					if err == nil {
 						recordings = append(recordings, map[string]any(record))
 					} else {
@@ -365,7 +365,7 @@ func (s *server) musicBrainzCandidates(ctx context.Context, cfg providerSettings
 		if artist != "" {
 			query += ` AND artist:"` + escape.Replace(artist) + `"`
 		}
-		result, err := s.cachedProvider(ctx, cfg, creds, musicBrainzAPI+"recording", url.Values{"query": {query}, "fmt": {"json"}, "limit": {"8"}}, opt.Force)
+		result, err := s.cachedProvider(ctx, cfg, creds, musicBrainzAPI+"recording", url.Values{"query": {query}, "fmt": {"json"}, "limit": {"8"}}, opt.Force, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -439,7 +439,7 @@ func (s *server) musicBrainzCandidates(ctx context.Context, cfg providerSettings
 			}
 			cover := ""
 			if cfg.CAA && (t.CoverPath == nil || opt.Mode == "all") && len(items) < 3 {
-				art, err := s.cachedProvider(ctx, cfg, creds, coverArchiveAPI+releaseID, nil, opt.Force)
+				art, err := s.cachedProvider(ctx, cfg, creds, coverArchiveAPI+releaseID, nil, opt.Force, nil)
 				if err == nil {
 					cover = archiveCover(art)
 				}
@@ -491,7 +491,7 @@ func archiveCover(payload object) string {
 
 func (s *server) lastfmCandidates(ctx context.Context, cfg providerSettings, creds providerCredentials, title, artist string, force bool) ([]providerCandidate, error) {
 	query := url.Values{"method": {"track.getInfo"}, "track": {title}, "artist": {artist}, "format": {"json"}}
-	payload, err := s.cachedProvider(ctx, cfg, creds, lastfmAPI, query, force)
+	payload, err := s.cachedProvider(ctx, cfg, creds, lastfmAPI, query, force, nil)
 	if err != nil {
 		return nil, err
 	}
