@@ -5,7 +5,6 @@ description = "Development and release tools for WildString"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "mutagen>=1.47,<2",
-  "pillow>=13,<14",
   "semver>=3,<4",
   "websockets>=14,<18",
   "mcp>=2,<3",
