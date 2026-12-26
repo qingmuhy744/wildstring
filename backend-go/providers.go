@@ -370,19 +370,7 @@ func (s *server) requestProvider(ctx context.Context, settings providerSettings,
 	return result, nil
 }
 
-func (s *server) lastfmQuery(ctx context.Context, values url.Values) (object, error) {
-	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
-	if err != nil {
-		return nil, err
-	}
-	if !cfg.Enabled || creds.APIKey == "" {
-		return nil, failure(409, "lastfm_not_configured")
-	}
-	values.Set("format", "json")
-	return s.cachedProvider(ctx, cfg, creds, lastfmAPI, values, false)
-}
-
-func (s *server) cachedProvider(ctx context.Context, cfg providerSettings, creds providerCredentials, endpoint string, values url.Values, force bool) (object, error) {
+func (s *server) cachedProvider(ctx context.Context, cfg providerSettings, creds providerCredentials, endpoint string, values url.Values, force bool, budget *recommendationBudget) (object, error) {
 	key := importID(endpoint, values.Encode())
 	if !force {
 		var result object
@@ -393,6 +381,13 @@ func (s *server) cachedProvider(ctx context.Context, cfg providerSettings, creds
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
+	}
+	// Only the cache miss that actually sends a request consumes a recommendation call.
+	if budget != nil {
+		if budget.remaining <= 0 {
+			return nil, failure(429, "source_call_budget_exhausted")
+		}
+		budget.remaining--
 	}
 	result, err := s.requestProvider(ctx, cfg, creds, endpoint, values, false)
 	if err == nil {

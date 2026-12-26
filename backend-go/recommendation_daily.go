@@ -251,25 +251,10 @@ func (s *server) recLastFMRequest(ctx context.Context, parameters url.Values, bu
 	if !cfg.Enabled || !cfg.LastFM || creds.APIKey == "" {
 		return nil, failure(409, "lastfm_not_configured")
 	}
-	keyValues := url.Values{}
-	for k, v := range parameters {
-		keyValues[k] = append([]string(nil), v...)
-	}
-	keyValues.Set("api_key", creds.APIKey)
-	keyValues.Set("format", "json")
-	var cached bool
-	if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM music_provider_cache WHERE cache_key=$1 AND expires_at>now())", importID(lastfmAPI, keyValues.Encode())).Scan(&cached); err != nil {
-		return nil, err
-	}
-	if !cached {
-		if budget.remaining <= 0 {
-			return nil, failure(429, "source_call_budget_exhausted")
-		}
-		budget.remaining--
-	}
+	parameters.Set("format", "json")
 	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return s.lastfmQuery(requestCtx, parameters)
+	return s.cachedProvider(requestCtx, cfg, creds, lastfmAPI, parameters, false, budget)
 }
 func (s *server) collectLastFM(ctx context.Context, source string, tags []string, seeds []recommendationCandidate, budget *recommendationBudget) ([]lastFMCandidate, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)

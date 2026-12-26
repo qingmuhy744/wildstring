@@ -132,7 +132,7 @@ func TestRecommendationsHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := url.Values{"method": {"chart.getTopTracks"}, "limit": {"50"}, "api_key": {"synthetic"}, "format": {"json"}}
+	values := url.Values{"method": {"chart.getTopTracks"}, "limit": {"50"}, "format": {"json"}}
 	payload := object{"tracks": object{"track": []object{{"name": "Second", "artist": object{"name": "Two"}, "url": "https://www.last.fm/music/Two/_/Second"}, {"name": "Outside", "artist": object{"name": "Other"}, "url": "https://last.fm/music/Other/_/Outside"}}}}
 	if _, err := db.Exec(ctx, "INSERT INTO music_provider_cache VALUES($1,$2,now()+interval '1 hour')", importID(lastfmAPI, values.Encode()), payload); err != nil {
 		t.Fatal(err)
