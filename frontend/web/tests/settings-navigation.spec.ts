@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import packageInfo from '../package.json' with { type: 'json' };
 import {
   audio,
@@ -12,6 +12,35 @@ import {
 } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
+
+async function sampleNavigation(control: Locator) {
+  const sampling = await control.evaluateHandle((node) => {
+    const back = node.closest('.settings-center')!.querySelector('.settings-back')!;
+    const frames: number[][] = [];
+    let id: number;
+    function sample() {
+      frames.push(
+        [back, node].flatMap((item) => {
+          const { left, top, right, bottom } = item.getBoundingClientRect();
+          return [left, top, right, bottom];
+        }),
+      );
+      id = requestAnimationFrame(sample);
+    }
+    sample();
+    return () => {
+      cancelAnimationFrame(id);
+      return frames;
+    };
+  });
+  return async () => {
+    const frames = await sampling.evaluate(async (stop) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return stop();
+    });
+    for (const frame of frames) expect(frame).toEqual(frames[0]);
+  };
+}
 
 test('管理中心首次直达概览，跨窗口宽度保留子页并一次返回', async ({ page }, info) => {
   await login(page);
@@ -28,9 +57,9 @@ test('管理中心首次直达概览，跨窗口宽度保留子页并一次返�
     'aria-current',
     'page',
   );
-  const before = await back.boundingBox();
   await captureThemes(page, center.locator('header').first(), info, '管理概览', { viewport: true });
   const sources = categories.getByRole('button', { name: '数据源与模型' });
+  const checkDesktop = await sampleNavigation(sources);
   await sources.focus();
   await page.keyboard.press('Enter');
   await expect(sources).toHaveAttribute('aria-current', 'page');
@@ -38,7 +67,7 @@ test('管理中心首次直达概览，跨窗口宽度保留子页并一次返�
   await center.getByRole('button', { name: '模型连接', exact: true }).click();
   const models = center.getByRole('heading', { name: '统一模型连接' });
   await expect(models).toBeVisible();
-  expect(await back.boundingBox()).toEqual(before);
+  await checkDesktop();
   await expect(current).toHaveAccessibleName('管理中心');
   for (const width of [900, 720]) {
     await page.setViewportSize({ width, height: 720 });
@@ -47,13 +76,13 @@ test('管理中心首次直达概览，跨窗口宽度保留子页并一次返�
   }
   await expect(categories).toBeHidden();
   await expect(picker).toHaveValue('sources');
-  const anchor = await picker.boundingBox();
+  const checkNarrow = await sampleNavigation(picker);
   await picker.focus();
   await page.keyboard.press('Home');
   await expect(picker).toHaveValue('library');
   await expect(picker).toBeFocused();
   await expect(center.getByRole('region', { name: '曲库概览' })).toBeVisible();
-  expect(await picker.boundingBox()).toEqual(anchor);
+  await checkNarrow();
   await picker.selectOption({ label: '数据源与模型' });
   await center.getByRole('button', { name: '模型连接', exact: true }).click();
   await back.click();

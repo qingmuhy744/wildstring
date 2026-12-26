@@ -201,7 +201,7 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   const created = await (
     await page.request.post('/api/v1/manage/users', {
       headers,
-      data: { username: name, password: 'personal-test-password' },
+      data: { username: name, password: 'personal-test-password', profile: 'librarian' },
     })
   ).json();
   let settings = await personalSettings(page, 'appearance');
@@ -227,6 +227,10 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await leaveSettings(page);
   await signOut(page);
   await signIn(page, name, 'personal-test-password');
+  await section(page, '管理中心');
+  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('音乐库与导入');
+  await manageTab(page, '任务记录');
+  await leaveSettings(page);
   settings = await personalSettings(page, 'appearance');
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
   await expect(settings.getByRole('radio', { name: '跟随系统' })).toBeChecked();
@@ -238,6 +242,9 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await leaveSettings(page);
   await signOut(page);
   await signIn(page, 'admin', 'disposable-browser-test-password');
+  await section(page, '管理中心');
+  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('播客');
+  await leaveSettings(page);
   settings = await personalSettings(page, 'appearance');
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).not.toBeChecked();
   await settings.getByRole('button', { name: '恢复默认', exact: true }).click();
