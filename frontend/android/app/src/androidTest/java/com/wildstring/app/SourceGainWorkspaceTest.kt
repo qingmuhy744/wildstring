@@ -155,6 +155,8 @@ class SourceGainWorkspaceTest {
             val form = compose.onNodeWithTag("editor-scroll")
             val draft = (1..40).joinToString("\n") { "未保存的歌词 $it" }
             compose.onNodeWithText(field).performTextReplacement(draft)
+            // Let the IME resize the dialog and finish scrolling to the caret before testing both margins.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(500, 5_000)
             fun offset() = form.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
             fun drag(x: Float, up: Boolean) {
                 form.performTouchInput {
@@ -174,6 +176,8 @@ class SourceGainWorkspaceTest {
             assertTrue("Left margin should scroll the form", moved > start)
             drag(.96f, false)
             assertTrue("Right margin should scroll the form", offset() < moved)
+            compose.onNodeWithText(field).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.lib_mgmt_save_lyrics)).assertIsDisplayed()
             capture("lyrics-margins-light.png")
             compose.runOnIdle { dark.value = true }
             form.performTouchInput { click(Offset(width * .96f, centerY)) }
