@@ -129,6 +129,37 @@ class CatalogToolbarLayoutTest {
         assertEquals(16 * unit, toolbar.left - preview.left, 1f)
     }
 
+    @Test fun musicSortKeepsItsAnchorAcrossLabelsCountsAndLoading() {
+        state.value = state.value.copy(tab = "library")
+        show(320)
+        val start = compose.onNodeWithTag("toolbar-preview").getUnclippedBoundsInRoot()
+        fun checkPosition() {
+            val sort = compose.onNodeWithTag("catalog-sort").getUnclippedBoundsInRoot()
+            assertEquals(start.left.value + 16, sort.left.value, 1f)
+            assertEquals(start.top.value, sort.top.value, 1f)
+            assertCountIsComplete()
+            assertControlsInsideToolbar()
+        }
+        checkPosition()
+        compose.onNodeWithTag("catalog-sort").performClick()
+        compose.onNodeWithText(uiString(R.string.recently_played)).performClick()
+        compose.runOnIdle { state.value = state.value.copy(total = 1672) }
+        checkPosition()
+        compose.runOnIdle { state.value = state.value.copy(collecting = true) }
+        checkPosition()
+    }
+
+    @Test fun musicKeepsSortOnTopWhenPlaybackWraps() {
+        state.value = state.value.copy(tab = "library", total = 1672, sort = "last_played_at")
+        show(320, 2f)
+        val play = compose.onNodeWithTag("catalog-play-all").getUnclippedBoundsInRoot()
+        val sort = compose.onNodeWithTag("catalog-sort").getUnclippedBoundsInRoot()
+        assertTrue("Sort stays on the first line", play.top >= sort.bottom)
+        assertCountIsComplete()
+        assertControlsInsideToolbar()
+        capture("music-toolbar-large-font.png")
+    }
+
     @Test fun veryNarrowViewportUsesSecondRowRatherThanClippingCount() {
         show(240)
         assertCountIsComplete(); assertControlsInsideToolbar()

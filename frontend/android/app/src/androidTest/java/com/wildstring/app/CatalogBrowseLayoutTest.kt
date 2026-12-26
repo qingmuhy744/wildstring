@@ -116,7 +116,13 @@ class CatalogBrowseLayoutTest {
                     val grid = compose.onNodeWithTag("album-grid").fetchSemanticsNode().boundsInRoot
                     assertEquals(48f, toolbar.height, 1f)
                     assertEquals(grid.left + 16f, first.left, 1f)
-                    assertEquals(first.left, compose.onNodeWithTag("catalog-sort").fetchSemanticsNode().boundsInRoot.left, 1f)
+                    val albumSort = compose.onNodeWithTag("catalog-sort").fetchSemanticsNode().boundsInRoot
+                    assertEquals(first.left, albumSort.left, 1f)
+                    fun assertAligned(tag: String) {
+                        val control = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                        assertEquals("Leading edge of $tag", albumSort.left, control.left, 1f)
+                        assertEquals("Center of $tag", albumSort.center.y, control.center.y, 1f)
+                    }
                     assertEquals(48f, rail.width, 1f)
                     assertEquals(toolbar.bottom, rail.top, 1f)
                     assertTrue(second.right <= rail.left + 1f)
@@ -138,6 +144,7 @@ class CatalogBrowseLayoutTest {
                     assertEquals(toolbar.top, artistToolbar.top, 1f)
                     assertEquals(toolbar.bottom, artistToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("artist-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
+                    assertAligned(if (profile == "phone") "artist-role-menu" else "artist-role-album_artist")
                     if (profile == "phone") {
                         compose.onNodeWithTag("artist-role-lyricist").assertDoesNotExist()
                         compose.onNodeWithTag("artist-role-menu").performClick()
@@ -156,6 +163,7 @@ class CatalogBrowseLayoutTest {
                     assertEquals(action.right, nextAction.right, 1f)
                     assertTrue(action.width >= with(compose.density) { 48f * density } - 1f)
                     val trackToolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+                    assertAligned("catalog-sort")
                     assertEquals(toolbar.top, trackToolbar.top, 1f)
                     assertEquals(toolbar.bottom, trackToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("track-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)

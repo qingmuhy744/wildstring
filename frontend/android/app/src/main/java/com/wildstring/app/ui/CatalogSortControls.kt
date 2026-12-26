@@ -19,7 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.data.*
 
-@Composable internal fun CatalogSortControls(state: MusicState, sort: (String) -> Unit, reverse: () -> Unit, modifier: Modifier = Modifier) {
+@Composable internal fun CatalogSortControls(state: MusicState, sort: (String) -> Unit, reverse: () -> Unit, modifier: Modifier = Modifier, leading: Boolean = state.kind == "albums") {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val context = catalogSortContext(state.kind, state.collection, state.albumFilter) ?: return
     val choices = catalogSortChoices(context)
@@ -27,9 +27,9 @@ import com.wildstring.app.data.*
     Box(modifier) {
         TextButton({ expanded = true }, Modifier.heightIn(min = 48.dp).testTag("catalog-sort").semantics {
             stateDescription = if (state.order == "asc") resources.getString(R.string.sort_ascending) else resources.getString(R.string.sort_descending)
-        }, colors = ButtonDefaults.textButtonColors(contentColor = if (state.kind == "albums") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
-            contentPadding = if (state.kind == "albums") PaddingValues(0.dp) else PaddingValues(horizontal = 6.dp)) {
-            if (state.kind == "albums") {
+        }, colors = ButtonDefaults.textButtonColors(contentColor = if (leading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
+            contentPadding = if (leading) PaddingValues(0.dp) else PaddingValues(horizontal = 6.dp)) {
+            if (leading) {
                 Icon(Icons.Default.SwapVert, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
             }

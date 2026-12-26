@@ -50,6 +50,10 @@ import kotlin.math.exp
 internal val ALPHABET_RAIL_WIDTH = 28.dp
 internal val ALPHABET_RAIL_GAP = 4.dp
 internal val CATALOG_TOOLBAR_HEIGHT = 48.dp
+
+internal val MusicState.isMusicRoot: Boolean
+    get() = tab == "library" && collection == null && !canGoBack
+
 // Include the catalog's trailing inset in the hit area. No part of a result is underneath it.
 internal val ALPHABET_RAIL_TOUCH_WIDTH = 16.dp + ALPHABET_RAIL_GAP + ALPHABET_RAIL_WIDTH
 
@@ -236,7 +240,7 @@ internal data class TrackSelection(
                 else -> R.string.catalog_empty
             }),
             Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.loading && !state.hasContent) CatalogSkeleton(state.kind, tab = state.tab)
+        if (state.loading && !state.hasContent) CatalogSkeleton(state.kind, tab = state.tab, musicRoot = state.isMusicRoot)
     }
 }
 

@@ -1969,12 +1969,12 @@ private fun ArtistRoleFilter(role: String, onRoleSelected: (String) -> Unit, mod
         Box(modifier, contentAlignment = Alignment.CenterStart) {
             TextButton(
                 onClick = { expanded = true },
-                modifier = Modifier.testTag("artist-role-menu"),
+                modifier = Modifier.heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("artist-role-menu"),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 contentPadding = PaddingValues(0.dp),
             ) {
                 Icon(Icons.Default.FilterList, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(stringResource(current.second), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.Default.ArrowDropDown, null)
             }
@@ -2038,10 +2038,11 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         state.labelFilter != null -> stringResource(R.string.track_info_filter_label, state.labelFilter)
         else -> null
     }
+    val leadingSort = state.isMusicRoot && state.kind == "tracks"
     var more by remember { mutableStateOf(false) }
     val album = state.collection == "albums" || state.albumFilter != null
     val showMore = state.collection != null && !album
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar")) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (leadingSort) 16.dp else 4.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar")) {
         // Measure the current labels with the actual font scale. Use one row
         // whenever all controls and the full count fit, including the rail gutter.
         val measurer = rememberTextMeasurer()
@@ -2054,20 +2055,25 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
+        val countStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        val sortChrome = if (leadingSort) 46.dp else 36.dp
         val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 56.dp) +
-            textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (album) textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp else if (showMore) 64.dp else 16.dp) +
+            textWidth(countLabel, countStyle) + (if (album) textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp else if (showMore) 64.dp else 16.dp) +
             (if (ask != null) 48.dp else 0.dp) +
-            (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + 36.dp) else 0.dp)
+            (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + sortChrome) else 0.dp)
         val stacked = maxWidth < requiredWidth
         val playback: @Composable RowScope.() -> Unit = {
             if (splitAlbum) Text(stringResource(R.string.tracks), style = MaterialTheme.typography.titleMedium)
-            else CatalogPlayButton(state, play)
+            else if (!leadingSort) CatalogPlayButton(state, play)
             if (countInHeader) Spacer(Modifier.weight(1f))
-            else Text(countLabel, Modifier.padding(start = 8.dp).weight(1f).testTag("catalog-count"),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            else Text(countLabel, Modifier.weight(1f).padding(start = 8.dp, end = if (leadingSort) 8.dp else 0.dp)
+                .testTag("catalog-count"), style = countStyle, color = Muted, maxLines = 1, softWrap = false,
+                overflow = TextOverflow.Ellipsis, textAlign = if (leadingSort) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
+            if (leadingSort) CatalogPlayButton(state, play)
         }
         val actions: @Composable RowScope.() -> Unit = {
-            if (state.collection != "playlists") CatalogSortControls(state, sort, reverse, if (stacked) Modifier.weight(1f) else Modifier)
+            if (state.collection != "playlists") CatalogSortControls(state, sort, reverse,
+                if (stacked) Modifier.weight(1f) else Modifier, leading = leadingSort)
             ask?.let { open ->
                 IconButton(open, Modifier.testTag("catalog-ask-assistant")) {
                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
@@ -2104,12 +2110,14 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                     modifier = Modifier.heightIn(min = 48.dp).testTag("catalog-metadata-filter"),
                 )
             }
-            if (stacked) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = playback)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
-            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                playback(); actions()
+            // In Music the first control stays aligned with Albums and Artists even when the group wraps.
+            val first = if (leadingSort) actions else playback
+            val second = if (leadingSort) playback else actions
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                first()
+                if (!stacked) second()
             }
+            if (stacked) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = second)
         }
     }
 }
