@@ -1088,6 +1088,7 @@ export function MetadataReviewWorkbench({
               )}
               {tab === 'lyrics' && (
                 <OnlineLyrics
+                  key={current.id}
                   trackId={current.id}
                   applied={() => {
                     void onApplied?.();
