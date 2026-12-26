@@ -431,6 +431,16 @@ class PodcastTabTransitionTest {
             compose.waitUntil(5_000) { compose.onNodeWithTag("transcript-line-0").isDisplayed() }
             assertEquals(dateBounds, date.fetchSemanticsNode().boundsInRoot)
             capture("podcast-wide-transcript-large-en-dark")
+            for (time in listOf(0L, 8_000L)) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNode(
+                    hasText(formatTime(time)) and hasAnyAncestor(hasTestTag("transcript-line-0")),
+                    useUnmergedTree = true,
+                ).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                assertEquals("Timestamp must fit on a single line", 1, layout.lineCount)
+                assertFalse(layout.isLineEllipsized(0))
+            }
             notes.performMouseInput { click() }
             notes.assertIsSelected()
             compose.onNodeWithTag("podcast-article").assertIsDisplayed()
