@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -479,7 +480,10 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Un
         twoColumns = false,
         onMarginTap = leave,
     ) {
-        EditorHeader(vm, track.coverId, track.title, track.artist)
+        // With the landscape keyboard open, keep the first line above the save bar.
+        if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+            EditorHeader(vm, track.coverId, track.title, track.artist)
+        }
         val current = record
         if (current == null) {
             EditorLoading(action) { load() }
