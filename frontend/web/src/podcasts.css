@@ -3538,7 +3538,8 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-.podcast-detail-view .podcast-episode-row:has([aria-current='true']) {
+/* Transcript cues update aria-current on each line. Keep row highlighting local. */
+.podcast-detail-view .podcast-episode-row.current-episode {
   background: var(--accent-tint);
 }
 

@@ -1712,9 +1712,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         </label>
                       );
                     }
+                    const isCurrentEpisode = currentEpisodeId === ep.id;
+                    const episodePlaying = isCurrentEpisode && isPlayingPodcast;
                     return (
                       <RowMenu
-                        className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}
+                        className={`podcast-episode-row${ep.completed ? ' completed' : ''}${isCurrentEpisode ? ' current-episode' : ''}`}
                         key={ep.id}
                         label={ep.title}
                         actions={[
@@ -1769,7 +1771,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         <button
                           type="button"
                           className="episode-play-btn"
-                          aria-current={currentEpisodeId === ep.id ? 'true' : undefined}
+                          aria-current={isCurrentEpisode ? 'true' : undefined}
                           onClick={() => playEpisode(ep, selectedPodcast)}
                           title={t('podcasts.playEpisodeTitle')}
                           aria-label={t('podcasts.playEpisodeTitle')}
@@ -1904,17 +1906,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           <button
                             type="button"
                             className={`episode-queue-btn${
-                              currentEpisodeId === ep.id && isPlayingPodcast
-                                ? ' active'
-                                : queuedSet.has(ep.id)
-                                  ? ' queued'
-                                  : ''
+                              episodePlaying ? ' active' : queuedSet.has(ep.id) ? ' queued' : ''
                             }`}
-                            aria-pressed={
-                              !(currentEpisodeId === ep.id && isPlayingPodcast) &&
-                              queuedSet.has(ep.id)
-                            }
-                            disabled={currentEpisodeId === ep.id && isPlayingPodcast}
+                            aria-pressed={!episodePlaying && queuedSet.has(ep.id)}
+                            disabled={episodePlaying}
                             onClick={() => {
                               if (queuedSet.has(ep.id) && onRemoveQueuedEpisode) {
                                 onRemoveQueuedEpisode(ep.id);
@@ -1924,7 +1919,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                               }
                             }}
                             title={
-                              currentEpisodeId === ep.id && isPlayingPodcast
+                              episodePlaying
                                 ? t('podcasts.queueStatePlaying')
                                 : queuedSet.has(ep.id)
                                   ? t('podcasts.queueStateRemove')
@@ -1932,7 +1927,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                             }
                           >
                             <span className="episode-queue-label">
-                              {currentEpisodeId === ep.id && isPlayingPodcast
+                              {episodePlaying
                                 ? t('podcasts.nowPlaying')
                                 : queuedSet.has(ep.id)
                                   ? t('podcasts.queuedBadge')
