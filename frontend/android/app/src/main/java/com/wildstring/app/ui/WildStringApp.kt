@@ -929,6 +929,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             val selection = selectedTracks
+                            val replaceTabs = selection != null && rail && !state.canGoBack &&
+                                state.tab == "library" && state.collection == null
                             if (selection != null) {
                                 val count = selection.count(state.total)
                                 fun useTracks(accept: suspend (List<Track>) -> Unit) {
@@ -943,6 +945,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                                 Box {
                                     TopAppBar(
+                                        modifier = if (replaceTabs) Modifier.height(48.dp) else Modifier,
                                         title = { Text(stringResource(R.string.pl_tools_selected_count, count),
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")) },
@@ -1029,7 +1032,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             } else {
                             Column(Modifier.fillMaxSize()) {
                                 MusicLibraryChoice(vm)
-                                if (state.tab == "library" && state.collection == null) LibraryTabs(
+                                if (!replaceTabs && state.tab == "library" && state.collection == null) LibraryTabs(
                                     state.kind,
                                     vm::kind,
                                     openSearch = if (rail) ({
@@ -1915,13 +1918,13 @@ private fun TrackNameLink(
     Box(Modifier.padding(end = 12.dp)) {
         Row(Modifier.testTag(tag).heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
             .background(if (highlight) colors.onSurface.copy(alpha = .10f) else Color.Transparent)
-            .then(if (selectionMode || !enabled) Modifier else Modifier.catalogInput({ menu = true }, Modifier.combinedClickable(
+            .then(if (selectionMode) Modifier else Modifier.catalogInput({ menu = true }, Modifier.combinedClickable(
                 interactionSource = source, indication = ListFeedback(colors.onSurface, colors.primary),
-                role = Role.Button, hapticFeedbackEnabled = false,
+                enabled = enabled, role = Role.Button, hapticFeedbackEnabled = false,
                 onLongClickLabel = stringResource(R.string.track_actions_named, name),
                 onLongClick = tactile(TactileKind.DragStart) { menu = true },
                 onClick = tactile { activated = true; open() },
-            )))
+            ), enabled = enabled))
             .semantics { contentDescription = description }.padding(end = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (enabled) Icon(if (artist) Icons.Default.Person else Icons.Default.Album, null,
