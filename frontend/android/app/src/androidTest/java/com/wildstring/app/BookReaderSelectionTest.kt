@@ -167,31 +167,60 @@ class BookReaderSelectionTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(status) }
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
-                compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
-                val statusChipBounds = compose.onNodeWithText(uiString(R.string.books_all_statuses)).getBoundsInRoot()
-                val seriesChipBounds = compose.onNodeWithTag("books-series-filter").getBoundsInRoot()
-                val groupChipBounds = compose.onNodeWithTag("books-group-series-toggle").getBoundsInRoot()
-                val statusChipHeight = (statusChipBounds.bottom - statusChipBounds.top).value
-                val seriesChipHeight = (seriesChipBounds.bottom - seriesChipBounds.top).value
-                val groupChipHeight = (groupChipBounds.bottom - groupChipBounds.top).value
-                assertTrue(statusChipHeight >= 48f)
-                assertTrue(seriesChipHeight >= 48f)
-                assertTrue(groupChipHeight >= 48f)
-                assertEquals(statusChipHeight, seriesChipHeight, 1f)
-                assertEquals(statusChipHeight, groupChipHeight, 1f)
-                assertEquals(statusChipBounds.top.value, seriesChipBounds.top.value, 1f)
-                assertEquals(statusChipBounds.top.value, groupChipBounds.top.value, 1f)
-                assertEquals(statusChipBounds.bottom.value, seriesChipBounds.bottom.value, 1f)
-                assertEquals(statusChipBounds.bottom.value, groupChipBounds.bottom.value, 1f)
-                fun chipFontSize(labelRes: Int): Float {
-                    val result = mutableListOf<TextLayoutResult>()
-                    compose.onNodeWithText(uiString(labelRes), useUnmergedTree = true)
-                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
-                    return result.single().layoutInput.style.fontSize.value
+                val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
+                val controls = if (phone) {
+                    listOf("books-search-mode-books", "books-search-mode-notes", "books-open-filters")
+                } else {
+                    listOf("books-status-filter", "books-series-filter", "books-group-series-toggle")
                 }
-                val expectedChipFontSize = chipFontSize(R.string.books_all_statuses)
-                assertEquals(expectedChipFontSize, chipFontSize(R.string.books_all_series), 0.1f)
-                assertEquals(expectedChipFontSize, chipFontSize(R.string.books_group_series_toggle), 0.1f)
+                val minimumTouch = with(compose.density) { 48.dp.toPx() } - 1f
+                val chips = controls.map { tag ->
+                    val chip = compose.onNodeWithTag(tag)
+                    if (!phone) chip.performScrollTo()
+                    val node = chip.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
+                    val touch = node.touchBoundsInRoot
+                    assertTrue("$tag touch $touch", touch.width >= minimumTouch && touch.height >= minimumTouch)
+                    node.boundsInRoot
+                }
+                chips.drop(1).forEach {
+                    assertEquals(chips.first().top, it.top, 1f)
+                    assertEquals(chips.first().bottom, it.bottom, 1f)
+                }
+                if (phone) {
+                    val filters = compose.onNodeWithTag("books-open-filters")
+                    filters.assertIsDisplayed().performClick()
+                    compose.onNodeWithTag("books-apply-filters").assertIsDisplayed()
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 5_000)
+                    auditShot("books-filter-dialog")
+                    compose.onNodeWithTag("books-status-filter").performClick()
+                    compose.onNodeWithText(uiString(R.string.books_status_finished)).performClick()
+                    compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                    compose.onNodeWithTag("books-grid").assertIsDisplayed()
+                    filters.performClick()
+                    compose.onNodeWithText(uiString(R.string.books_all_statuses)).assertIsDisplayed().performClick()
+                    compose.onNodeWithText(uiString(R.string.books_status_finished)).performClick()
+                    compose.onNodeWithTag("books-apply-filters").performClick()
+                    compose.onNodeWithText(uiString(R.string.books_empty)).assertDoesNotExist()
+                    val reset = compose.onNodeWithTag("books-clear-filters")
+                    reset.assertIsDisplayed()
+                    compose.onNodeWithText(uiString(R.string.books_no_matches)).assertIsDisplayed()
+                    auditShot("books-filter-empty")
+                    compose.onNodeWithTag("books-search-mode-notes").performClick()
+                    filters.assertDoesNotExist()
+                    compose.onNodeWithTag("books-search-mode-books").performClick()
+                    reset.performClick()
+                    compose.onNodeWithTag("books-grid").assertIsDisplayed()
+                } else {
+                    fun chipFontSize(labelRes: Int): Float {
+                        val result = mutableListOf<TextLayoutResult>()
+                        compose.onNodeWithText(uiString(labelRes), useUnmergedTree = true)
+                            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+                        return result.single().layoutInput.style.fontSize.value
+                    }
+                    val expectedChipFontSize = chipFontSize(R.string.books_all_statuses)
+                    assertEquals(expectedChipFontSize, chipFontSize(R.string.books_all_series), 0.1f)
+                    assertEquals(expectedChipFontSize, chipFontSize(R.string.books_group_series_toggle), 0.1f)
+                }
                 auditShot("bookshelf-filters")
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("book-card-river"))
                 book.performClick()

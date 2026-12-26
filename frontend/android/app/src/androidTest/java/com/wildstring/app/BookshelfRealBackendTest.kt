@@ -1092,12 +1092,14 @@ class BookshelfRealBackendTest {
         }
         openBookshelf()
         val seriesCard = hasTestTag("series-card-雨夜系列") and hasClickAction()
-        compose.waitUntil(20_000) {
-            compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithTag("books-group-series-toggle").fetchSemanticsNodes().isNotEmpty()
-        }
+        compose.waitUntil(20_000) { compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(seriesCard).assertIsDisplayed()
-        compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
+        val compact = compose.onNodeWithTag("bottom-navigation").isDisplayed()
+        fun toggleGrouping() {
+            if (compact) compose.onNodeWithTag("books-open-filters").performClick()
+            compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed().performClick()
+            if (compact) compose.onNodeWithTag("books-apply-filters").performClick()
+        }
         compose.onAllNodesWithText("雨夜电台故事集").assertCountEquals(0)
         compose.waitForIdle()
         Thread.sleep(4000)
@@ -1113,10 +1115,10 @@ class BookshelfRealBackendTest {
         compose.waitForIdle()
         Thread.sleep(300)
 
-        compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed().performClick()
+        toggleGrouping()
         val audio = hasText("雨夜电台故事集", substring = true) and hasClickAction()
         compose.waitUntil(10_000) { compose.onAllNodes(audio).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed().performClick()
+        toggleGrouping()
         compose.waitUntil(10_000) { compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNode(seriesCard).performClick()

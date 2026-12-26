@@ -201,18 +201,14 @@ internal fun BookshelfScreen(
     var localNoteHits by remember(owner) { mutableStateOf<List<LocalNoteHit>>(emptyList()) }
     var noteSearching by remember(owner) { mutableStateOf(false) }
     var noteSearchError by remember(owner) { mutableStateOf<String?>(null) }
-    var libraryFilter by rememberSaveable(owner) { mutableStateOf<String?>(null) }
-    val uploadTarget = resolveEbookUploadTarget(bookLibraries, libraryFilter, profileName == "owner")
-    var formatFilter by rememberSaveable(owner) { mutableStateOf("all") }
-    var statusFilter by rememberSaveable(owner) { mutableStateOf("all") }
-    var groupBySeries by rememberSaveable(owner) { mutableStateOf(true) }
-    var seriesFilterKey by rememberSaveable(owner) { mutableStateOf<String?>(null) }
-    val seriesOptions = remember(books, libraryFilter) {
-        books?.let { extractSeriesOptions(it, libraryFilter) }.orEmpty()
+    var filters by rememberSaveable(owner) { mutableStateOf(ShelfFilters()) }
+    val uploadTarget = resolveEbookUploadTarget(bookLibraries, filters.library, profileName == "owner")
+    val seriesOptions = remember(books, filters.library) {
+        books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
     }
-    LaunchedEffect(books, seriesOptions) {
-        if (books != null && seriesFilterKey != null && seriesOptions.none { it.key == seriesFilterKey }) {
-            seriesFilterKey = null
+    LaunchedEffect(books, seriesOptions, filters.series) {
+        if (books != null && filters.series != null && seriesOptions.none { it.key == filters.series }) {
+            filters = filters.copy(series = null)
         }
     }
     var reload by remember(owner) { mutableIntStateOf(0) }
@@ -359,7 +355,7 @@ internal fun BookshelfScreen(
                         part,
                         reqOwner,
                     )
-                    if (libraryFilter != library?.id) libraryFilter = null
+                    if (filters.library != library?.id) filters = filters.copy(library = null, series = null)
                 }
                 reload++
             } catch (cause: CancellationException) {
@@ -422,8 +418,8 @@ internal fun BookshelfScreen(
         try {
             bookLibraries = repository.api().bookLibraries().items
             librariesLoaded = true
-            if (libraryFilter != null && bookLibraries.none { it.id == libraryFilter }) {
-                libraryFilter = null
+            if (filters.library != null && bookLibraries.none { it.id == filters.library }) {
+                filters = filters.copy(library = null, series = null)
             }
         } catch (cause: CancellationException) {
             throw cause
@@ -486,7 +482,7 @@ internal fun BookshelfScreen(
         onCloseDetail()
     }
     BackHandler(selectedId != null && !reading) { closeDetail() }
-    BackHandler(selectedId == null && !reading && seriesFilterKey != null) { seriesFilterKey = null }
+    BackHandler(selectedId == null && !reading && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
 
     val book = selected
     val directoryOwner = RequestOwner(repository.session.cacheScope())
@@ -616,7 +612,7 @@ internal fun BookshelfScreen(
                     )
                 }
 
-                LaunchedEffect(searchNotesMode, filter, libraryFilter, owner) {
+                LaunchedEffect(searchNotesMode, filter, filters.library, owner) {
                     if (!searchNotesMode) return@LaunchedEffect
                     val term = filter.trim()
                     if (term.isEmpty()) {
@@ -630,7 +626,7 @@ internal fun BookshelfScreen(
                     noteSearchError = null
                     val reqOwner = RequestOwner(repository.session.cacheScope())
                     val remote = runCatching {
-                        repository.api().searchBookNotes(term, libraryId = libraryFilter, owner = reqOwner).items
+                        repository.api().searchBookNotes(term, libraryId = filters.library, owner = reqOwner).items
                     }.onFailure { noteSearchError = friendlyError(it) }.getOrDefault(emptyList())
                     val local = NoteIndex.searchLocalAllBooks(context, owner, term)
                     val remoteKeys = remote.filter { it.kind == "pdf_ink" }.map { "${it.bookId}:${it.sha256}:${it.page}" }.toSet()
@@ -639,120 +635,7 @@ internal fun BookshelfScreen(
                     noteSearching = false
                 }
 
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("books-filters"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilterChip(
-                        selected = !searchNotesMode,
-                        onClick = { searchNotesMode = false },
-                        label = { Text(stringResource(R.string.search_mode_books)) },
-                        modifier = Modifier.testTag("books-search-mode-books"),
-                    )
-                    FilterChip(
-                        selected = searchNotesMode,
-                        onClick = { searchNotesMode = true },
-                        label = { Text(stringResource(R.string.search_mode_notes)) },
-                        modifier = Modifier.testTag("books-search-mode-notes"),
-                    )
-                    if (bookLibraries.size > 1) {
-                        var libMenu by remember { mutableStateOf(false) }
-                        val libLabel = bookLibraries.find { it.id == libraryFilter }?.name
-                            ?: stringResource(R.string.books_all_libraries)
-                        Box {
-                            ShelfFilter(
-                                label = libLabel,
-                                selected = libraryFilter != null,
-                                onClick = { libMenu = true },
-                                trailingIcon = Icons.Default.ArrowDropDown,
-                            )
-                            DropdownMenu(libMenu, { libMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.books_all_libraries)) },
-                                    onClick = { libMenu = false; libraryFilter = null },
-                                )
-                                bookLibraries.forEach { lib ->
-                                    DropdownMenuItem(
-                                        text = { Text(lib.name) },
-                                        trailingIcon = if (libraryFilter == lib.id) {
-                                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                        } else null,
-                                        onClick = { libMenu = false; libraryFilter = lib.id },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    StaticShelfFilter(
-                        formatFilter,
-                        listOf(
-                            "all" to R.string.books_all_formats,
-                            "ebook" to R.string.books_ebook,
-                            "audiobook" to R.string.books_audiobook,
-                        ),
-                    ) { formatFilter = it }
-                    StaticShelfFilter(
-                        statusFilter,
-                        listOf(
-                            "all" to R.string.books_all_statuses,
-                            "in_progress" to R.string.books_status_in_progress,
-                            "unread" to R.string.books_status_unread,
-                            "finished" to R.string.books_status_finished,
-                        ),
-                    ) { statusFilter = it }
-
-                    if (seriesOptions.isNotEmpty()) {
-                        var seriesMenu by remember { mutableStateOf(false) }
-                        val selectedSeries = seriesOptions.firstOrNull { it.key == seriesFilterKey }
-                        val seriesLabel = selectedSeries?.seriesName ?: stringResource(R.string.books_all_series)
-                        Box {
-                            ShelfFilter(
-                                label = seriesLabel,
-                                selected = seriesFilterKey != null,
-                                onClick = { seriesMenu = true },
-                                modifier = Modifier.testTag("books-series-filter"),
-                                trailingIcon = Icons.Default.ArrowDropDown,
-                            )
-                            DropdownMenu(seriesMenu, { seriesMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.books_all_series)) },
-                                    trailingIcon = if (seriesFilterKey == null) {
-                                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                    } else null,
-                                    onClick = { seriesMenu = false; seriesFilterKey = null },
-                                )
-                                seriesOptions.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "${option.seriesName} (${option.books.size})",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                            )
-                                        },
-                                        trailingIcon = if (seriesFilterKey == option.key) {
-                                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                        } else null,
-                                        onClick = { seriesMenu = false; seriesFilterKey = option.key },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (seriesFilterKey == null && seriesOptions.any { it.books.size >= 2 }) {
-                        ShelfFilter(
-                            label = stringResource(R.string.books_group_series_toggle),
-                            selected = groupBySeries,
-                            onClick = { groupBySeries = !groupBySeries },
-                            modifier = Modifier.testTag("books-group-series-toggle"),
-                            trailingIcon = if (groupBySeries) Icons.Default.Check else null,
-                        )
-                    }
-                }
-
-                val activeSeries = seriesFilterKey?.let { key ->
+                val activeSeries = filters.series?.let { key ->
                     seriesOptions.firstOrNull { it.key == key }
                 }
 
@@ -764,13 +647,13 @@ internal fun BookshelfScreen(
                 }
 
                 val q = filter.trim()
-                val visible = remember(books, libraryFilter, formatFilter, statusFilter, q) {
+                val visible = remember(books, filters.library, filters.format, filters.status, q) {
                     books?.filter { item ->
-                        val matchesLib = libraryFilter == null || item.libraryId == libraryFilter
-                        val matchesFmt = formatFilter == "all" ||
-                            (formatFilter == "ebook" && item.hasEbook) ||
-                            (formatFilter == "audiobook" && item.hasAudiobook)
-                        val matchesStatus = statusFilter == "all" || item.progressStatus == statusFilter
+                        val matchesLib = filters.library == null || item.libraryId == filters.library
+                        val matchesFmt = filters.format == "all" ||
+                            (filters.format == "ebook" && item.hasEbook) ||
+                            (filters.format == "audiobook" && item.hasAudiobook)
+                        val matchesStatus = filters.status == "all" || item.progressStatus == filters.status
                         val matchesQuery = q.isEmpty() ||
                             item.title.contains(q, ignoreCase = true) ||
                             item.subtitle?.contains(q, ignoreCase = true) == true ||
@@ -781,11 +664,24 @@ internal fun BookshelfScreen(
                     }
                 }
 
-                val entries = remember(visible, groupBySeries, activeSeries) {
-                    visible?.let { buildBookshelfEntries(it, groupBySeries, activeSeries?.key) }
+                val entries = remember(visible, filters.grouped, activeSeries) {
+                    visible?.let { buildBookshelfEntries(it, filters.grouped, activeSeries?.key) }
                 }
 
-                if (activeSeries != null) {
+                key(owner) {
+                    ShelfFilterBar(
+                        notes = searchNotesMode,
+                        onMode = { searchNotesMode = it },
+                        books = books.orEmpty(),
+                        libraries = bookLibraries,
+                        series = seriesOptions,
+                        filters = filters,
+                        showClear = !entries.isNullOrEmpty(),
+                        onChange = { filters = it },
+                    )
+                }
+
+                if (!searchNotesMode && activeSeries != null) {
                     val seriesCount = entries?.size ?: activeSeries.books.size
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -793,7 +689,7 @@ internal fun BookshelfScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TextButton(
-                            onClick = { seriesFilterKey = null },
+                            onClick = { filters = filters.copy(series = null) },
                             contentPadding = PaddingValues(start = 0.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                             modifier = Modifier.heightIn(min = 48.dp).testTag("books-series-back"),
                         ) {
@@ -926,8 +822,23 @@ internal fun BookshelfScreen(
                         }
                     }
                 } else if (entries?.isEmpty() == true && !error) {
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
-                        Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val total = books.orEmpty().size
+                        if (total == 0) {
+                            Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text(stringResource(R.string.books_no_matches), style = MaterialTheme.typography.titleMedium)
+                            TextButton(
+                                onClick = { filter = ""; filters = ShelfFilters(grouped = filters.grouped) },
+                                modifier = Modifier.testTag("books-clear-filters"),
+                            ) {
+                                Text(stringResource(R.string.books_show_all, total))
+                            }
+                        }
                     }
                 } else if (entries != null) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -977,7 +888,7 @@ internal fun BookshelfScreen(
                                                     highlighted = isActiveAudio || group.progressStatus == "in_progress",
                                                     isActiveAudio = isActiveAudio,
                                                     cardTag = "series-card-${group.key}",
-                                                    onClick = { seriesFilterKey = group.key },
+                                                    onClick = { filters = filters.copy(series = group.key) },
                                                     resumeBook = targetResume,
                                                     showListeningResume = showListeningResume,
                                                     showReadingResume = showReadingResume,
@@ -1000,7 +911,7 @@ internal fun BookshelfScreen(
                                                 val item = entry.book
                                                 val isActiveAudio = bookPlaybackState.book?.id == item.id && bookPlaybackState.playing
                                                 val statusText = progressStatusLabel(item.progressStatus)
-                                                val volumeLabel = if (activeSeries != null) {
+                                                val volumeLabel = if (!searchNotesMode && activeSeries != null) {
                                                     item.seriesIndex?.let {
                                                         stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
                                                     }
@@ -1079,48 +990,6 @@ internal fun BookshelfScreen(
         }
     }
     }
-}
-
-@Composable
-private fun StaticShelfFilter(value: String, choices: List<Pair<String, Int>>, onSelect: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val current = choices.firstOrNull { it.first == value } ?: choices.first()
-    Box {
-        ShelfFilter(
-            label = stringResource(current.second),
-            selected = current.first != "all",
-            onClick = { expanded = true },
-            trailingIcon = Icons.Default.ArrowDropDown,
-        )
-        DropdownMenu(expanded, { expanded = false }) {
-            choices.forEach { (key, label) ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(label)) },
-                    trailingIcon = if (current.first == key) {
-                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                    } else null,
-                    onClick = { expanded = false; onSelect(key) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShelfFilter(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    trailingIcon: ImageVector?,
-    modifier: Modifier = Modifier,
-) {
-    BookChoicePill(
-        label = label,
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.widthIn(min = 48.dp, max = 200.dp).semantics { role = Role.Button },
-        trailingIcon = trailingIcon,
-    )
 }
 
 @Composable

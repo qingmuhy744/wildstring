@@ -1766,6 +1766,14 @@
     <string name="books_find">查找书籍</string>
     <string name="books_error">无法加载或同步书籍，请检查连接后重试。</string>
     <string name="books_retry">重试</string>
+    <string name="books_filters">筛选</string>
+    <string name="books_filter_library">书库</string>
+    <string name="books_filter_format">格式</string>
+    <string name="books_filter_status">进度</string>
+    <string name="books_apply_filters">应用</string>
+    <string name="books_clear_filters">清除筛选</string>
+    <string name="books_no_matches">没有符合条件的书</string>
+    <string name="books_show_all">清除筛选，查看全部 %1$d 本</string>
     <string name="books_empty">没有可用书籍</string>
     <string name="books_ebook">电子书</string>
     <string name="books_audiobook">有声书</string>
