@@ -260,7 +260,7 @@ private fun MiniPlayerBar(
     val start = if (underRail) (CatalogRailWidth - coverWidth) / 2 else 16.dp
     Surface(modifier = modifier, color = colors.surfaceContainer, tonalElevation = 0.dp) {
         Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.35f))
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val expanded = pad && maxWidth >= 840.dp
                 val bottomInset = if (includeBottomInset) {
@@ -309,14 +309,14 @@ private fun MiniPlayerProgress(
     val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val colors = MaterialTheme.colorScheme
     if (fraction > 0f) {
-        Box(modifier.fillMaxWidth().height(2.dp).background(colors.outlineVariant.copy(alpha = 0.35f))) {
+        Box(modifier.fillMaxWidth().height(2.dp).background(colors.outlineVariant)) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary.copy(alpha = 0.9f)))
         }
     } else if (!includeBottomInset) {
         HorizontalDivider(
             modifier = modifier,
             thickness = 0.5.dp,
-            color = colors.outlineVariant.copy(alpha = 0.35f),
+            color = colors.outlineVariant,
         )
     }
 }
@@ -345,7 +345,7 @@ private fun MiniPlaybackButton(
         },
         enabled = !waiting,
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+            containerColor = colors.primary, contentColor = colors.onPrimary,
             disabledContainerColor = colors.primaryContainer, disabledContentColor = colors.onPrimaryContainer,
         ),
     ) {

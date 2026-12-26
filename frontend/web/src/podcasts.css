@@ -3517,3 +3517,38 @@
 .batch-controls {
   max-width: 100%;
 }
+
+.podcast-detail-view .podcast-episodes-list,
+.podcast-detail-view .podcast-episodes-list > [data-track-block] {
+  gap: 0;
+}
+.podcast-detail-view .podcast-episode-row {
+  padding: 16px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--podcast-line);
+}
+.podcast-detail-view .episode-play-btn {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+.podcast-detail-view .podcast-episode-row .episode-play-btn[aria-current='true'],
+.podcast-detail-view .episode-play-btn:enabled:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.podcast-detail-view .podcast-episode-row:has([aria-current='true']) {
+  background: var(--accent-tint);
+}
+
+.podcasts-page :is(.podcast-meta-cover, .podcast-card-cover):has(> .ui-icon) {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.podcasts-page :is(.podcast-meta-cover, .podcast-card-cover) > .ui-icon {
+  width: 32%;
+  height: 32%;
+  max-width: 88px;
+  max-height: 88px;
+}

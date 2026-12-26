@@ -12,6 +12,7 @@ import { bindLibraryUser, selectLibrary, selectedLibrary } from './library-conte
 import { OrganizeIntake, type IntakeLocation } from './organize-intake';
 import { LibrarySwitcher } from './music-libraries';
 import {
+  Fragment,
   Suspense,
   lazy,
   useCallback,
@@ -243,13 +244,20 @@ function closeCollectionMenu(button: HTMLButtonElement) {
 function fitCollectionMenu(menu: HTMLDetailsElement | null) {
   if (!menu?.open || !menu.offsetWidth) return;
   const panel = menu.querySelector(':scope > div');
-  const toolbar = menu.closest('.library-toolbar');
+  const toolbar = menu.closest('.library-toolbar, .album-actions');
   if (!(panel instanceof HTMLElement) || !toolbar) return;
   const bounds = panel.getBoundingClientRect();
   const available = toolbar.getBoundingClientRect();
   const left = bounds.left - (parseFloat(panel.style.translate) || 0);
   const fitted = Math.min(Math.max(left, available.left), available.right - bounds.width);
   panel.style.translate = `${fitted - left}px`;
+  if (toolbar.classList.contains('album-actions')) {
+    const bottom = document.querySelector('.player')?.getBoundingClientRect().top ?? innerHeight;
+    menu.classList.toggle(
+      'opens-up',
+      available.top > bounds.height + 12 && available.top > bottom - available.bottom,
+    );
+  }
 }
 
 function normalizeArtistName(name: string) {
@@ -1573,22 +1581,46 @@ export function Library({
   const albumMeta = [album?.release_date?.slice(0, 4), album?.label, album?.genres?.join(' / ')]
     .filter(Boolean)
     .join(' · ');
-  const subtitle = album
-    ? `${selectedArtist?.name || album.artists.join(' / ') || t('library.unknownArtist')} · ${collectionCount} · ${time(album.duration_ms / 1000)}`
-    : selectedArtist
-      ? t('library.artistSubtitle', {
-          albums: selectedArtist.album_count,
-          tracks: selectedArtist.track_count,
-          duration: time(selectedArtist.duration_ms / 1000),
-        })
-      : activePlaylist
-        ? t('library.playlistSubtitle', {
-            count: activePlaylist.track_count,
-            duration: time(activePlaylist.duration_ms / 1000),
-          })
-        : query
-          ? `“${query}”`
-          : '';
+  const albumArtists = album && (selectedArtist ? [selectedArtist.name] : album.artists);
+  const subtitle =
+    album && albumArtists ? (
+      <>
+        {albumArtists.length
+          ? albumArtists.map((name, index) => (
+              <Fragment key={name}>
+                {index > 0 && ' / '}
+                <button
+                  className="track-artist-link"
+                  onClick={() =>
+                    void openArtistName(name, '', page?.items[0]?.library_id ?? browseLibraryId)
+                  }
+                >
+                  {name}
+                </button>
+              </Fragment>
+            ))
+          : t('library.unknownArtist')}
+        {' · '}
+        {collectionCount}
+        {' · '}
+        {time(album.duration_ms / 1000)}
+      </>
+    ) : selectedArtist ? (
+      t('library.artistSubtitle', {
+        albums: selectedArtist.album_count,
+        tracks: selectedArtist.track_count,
+        duration: time(selectedArtist.duration_ms / 1000),
+      })
+    ) : activePlaylist ? (
+      t('library.playlistSubtitle', {
+        count: activePlaylist.track_count,
+        duration: time(activePlaylist.duration_ms / 1000),
+      })
+    ) : query ? (
+      `“${query}”`
+    ) : (
+      ''
+    );
   function openOrganize(
     target: 'drafts' | 'intake' | 'tasks',
     location: IntakeLocation = {},
@@ -1644,6 +1676,96 @@ export function Library({
   );
   const headingCover =
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
+  const playCollection = kind === 'tracks' && (
+    <button
+      className="primary"
+      disabled={loading || !!error || !page?.items.length || collectionBusy}
+      onClick={() => void completeCollection()}
+    >
+      <Icon name="play" />
+      {collectionBusy
+        ? t('library.preparing')
+        : (page?.total ?? 0) > MUSIC_QUEUE_LIMIT
+          ? t('library.playFromStart')
+          : album
+            ? t('library.playAlbum')
+            : selectedArtist
+              ? t('library.playArtist')
+              : activePlaylist
+                ? t('library.playPlaylist')
+                : t('library.playAll')}
+    </button>
+  );
+  const moreCollection = kind === 'tracks' && (
+    <details
+      className="collection-menu"
+      ref={collectionMenu}
+      onToggle={(event) => fitCollectionMenu(event.currentTarget)}
+    >
+      <summary aria-label={t('library.collectionMoreAria')}>
+        <Icon name="more" />
+      </summary>
+      <div>
+        <button
+          disabled={loading || collectionBusy || !page?.items.length}
+          onClick={() => void completeCollection(undefined, true)}
+        >
+          <Icon name="download" />
+          {t('library.saveCollectionOffline')}
+        </button>
+        {album && canManage && (
+          <button
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              setEditingAlbum(album);
+            }}
+          >
+            <Icon name="edit" />
+            {t('library.editAlbumAndCover')}
+          </button>
+        )}
+        {album && canImport && (
+          <button
+            disabled={albumLoading}
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              setLyricScanAlbum(album.id);
+            }}
+          >
+            <Icon name="music" />
+            {t('library.updateAlbumLyrics')}
+          </button>
+        )}
+        {album && canImport && (
+          <button
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              setMetadataRefresh({
+                scope: 'album',
+                id: album.id,
+                label: album.title,
+              });
+            }}
+          >
+            <Icon name="refresh" />
+            {t('library.refreshAlbumMetadata')}
+          </button>
+        )}
+        {activePlaylist && activePlaylist.kind !== 'favorites' && (
+          <button
+            className="danger-text"
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              void deletePlaylist();
+            }}
+          >
+            <Icon name="remove" />
+            {t('library.deletePlaylist')}
+          </button>
+        )}
+      </div>
+    </details>
+  );
   return (
     <>
       {panel === 'help' && <ShortcutHelp close={() => setPanel(null)} />}
@@ -2138,7 +2260,7 @@ export function Library({
               </div>
             )}
           </Suspense>
-          <div hidden={specialView}>
+          <div hidden={specialView} className={album ? 'album-layout' : undefined}>
             {!specialView && !isMusicOverview && (
               <section
                 className={`collection-heading ${album ? 'album-detail' : ''} ${album || selectedArtist ? 'album-heading' : ''}`}
@@ -2180,583 +2302,503 @@ export function Library({
                 {!album && !activePlaylist && (
                   <div className="collection-stat">{collectionCount}</div>
                 )}
+                {album && (
+                  <div className="album-actions">
+                    {playCollection}
+                    {moreCollection}
+                  </div>
+                )}
                 {album?.description && <AlbumDescription key={album.id} text={album.description} />}
               </section>
             )}
-            {view === 'listening' && (
-              <div className="listening-summary" aria-label={t('library.listeningStatsAria')}>
-                <div>
-                  <strong>{stats?.play_count ?? 0}</strong>
-                  <span data-help={t('library.playCountHelp')}>{t('library.playCount')}</span>
-                </div>
-                <div>
-                  <strong>{listeningTime(stats?.listened_ms || 0)}</strong>
-                  <span>{t('library.totalListening')}</span>
-                </div>
-                <div>
-                  <strong>{stats?.tracks_played ?? 0}</strong>
-                  <span>{t('library.tracksPlayed')}</span>
-                </div>
-                <div>
-                  <strong>{stats?.favorites ?? 0}</strong>
-                  <span>{t('library.favoriteTracks')}</span>
-                </div>
-              </div>
-            )}
-            {hasTrackFilter && (
-              <div className="track-filter-bar">
-                {(['tag', 'genre', 'label'] as const).map((key) => {
-                  const value = trackFilters[key];
-                  if (!value) return null;
-                  const label = t(`trackInfo.filters.${key}`, { value });
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className="track-info-chip"
-                      aria-label={t('trackInfo.removeFilter', { label })}
-                      onClick={() => {
-                        captureCatalogScroll();
-                        setTrackFilters((current) => {
-                          const next = { ...current };
-                          delete next[key];
-                          return next;
-                        });
-                      }}
-                    >
-                      {label} <Icon name="close" />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <div className="library-toolbar">
-              <div className="toolbar-actions">
-                {selectedArtist && !album && (
-                  <div
-                    className="view-switch"
-                    role="group"
-                    aria-label={t('library.viewSwitchAria')}
-                  >
-                    <button
-                      aria-pressed={artistView === 'tracks'}
-                      onClick={() => switchArtistTab('tracks')}
-                    >
-                      {t('library.tabTracks')}
-                    </button>
-                    <button
-                      aria-pressed={artistView === 'albums'}
-                      onClick={() => switchArtistTab('albums')}
-                    >
-                      {t('library.tabAlbums')}
-                    </button>
+            <div className={album ? 'album-songs' : undefined}>
+              {view === 'listening' && (
+                <div className="listening-summary" aria-label={t('library.listeningStatsAria')}>
+                  <div>
+                    <strong>{stats?.play_count ?? 0}</strong>
+                    <span data-help={t('library.playCountHelp')}>{t('library.playCount')}</span>
                   </div>
-                )}
-                {view === 'artists' && !album && (
-                  <label className="artist-role">
-                    {t('library.roleLabel')}{' '}
-                    <select
-                      aria-label={t('library.roleSelectAria')}
-                      value={artistRole}
-                      onChange={(e) => {
-                        setArtistRole(e.target.value);
-                        setSelectedArtist(null);
-                        setArtistLibraryId(undefined);
-                        setAlbum(null);
-                      }}
-                    >
-                      <option value="">{t('library.roleAll')}</option>
-                      <option value="album_artist">{t('library.roleAlbumArtist')}</option>
-                      <option value="artist">{t('library.roleArtist')}</option>
-                      <option value="vocalist">{t('library.roleVocalist')}</option>
-                      <option value="lyricist">{t('library.roleLyricist')}</option>
-                      <option value="composer">{t('library.roleComposer')}</option>
-                      <option value="arranger">{t('library.roleArranger')}</option>
-                    </select>
-                  </label>
-                )}
-                {kind === 'tracks' && (
-                  <button
-                    className="primary"
-                    disabled={loading || !!error || !page?.items.length || collectionBusy}
-                    onClick={() => void completeCollection()}
-                  >
-                    <span aria-hidden="true">▶ </span>
-                    {collectionBusy
-                      ? t('library.preparing')
-                      : (page?.total ?? 0) > MUSIC_QUEUE_LIMIT
-                        ? t('library.playFromStart')
-                        : album
-                          ? t('library.playAlbum')
-                          : selectedArtist
-                            ? t('library.playArtist')
-                            : activePlaylist
-                              ? t('library.playPlaylist')
-                              : t('library.playAll')}
-                  </button>
-                )}
-                {hasAI && (album || activePlaylist) && (
-                  <button
-                    onClick={() =>
-                      ask(
-                        album
-                          ? {
-                              kind: 'album',
-                              title: album.title,
-                              id: album.id,
-                              by: album.artists.join(' / '),
-                            }
-                          : {
-                              kind: 'playlist',
-                              id: activePlaylist!.id,
-                              title: activePlaylist!.name,
-                            },
-                      )
-                    }
-                  >
-                    {t('companion.ask')}
-                  </button>
-                )}
-                {kind === 'tracks' && (
-                  <>
-                    <details
-                      className="collection-menu"
-                      ref={collectionMenu}
-                      onToggle={(event) => fitCollectionMenu(event.currentTarget)}
-                    >
-                      <summary aria-label={t('library.collectionMoreAria')}>
-                        <Icon name="more" />
-                      </summary>
-                      <div>
-                        <button
-                          disabled={loading || collectionBusy || !page?.items.length}
-                          onClick={() => void completeCollection(undefined, true)}
-                        >
-                          <Icon name="download" />
-                          {t('library.saveCollectionOffline')}
-                        </button>
-                        {album && canManage && (
-                          <button
-                            onClick={(event) => {
-                              closeCollectionMenu(event.currentTarget);
-                              setEditingAlbum(album);
-                            }}
-                          >
-                            <Icon name="edit" />
-                            {t('library.editAlbumAndCover')}
-                          </button>
-                        )}
-                        {album && canImport && (
-                          <button
-                            disabled={albumLoading}
-                            onClick={(event) => {
-                              closeCollectionMenu(event.currentTarget);
-                              setLyricScanAlbum(album.id);
-                            }}
-                          >
-                            <Icon name="music" />
-                            {t('library.updateAlbumLyrics')}
-                          </button>
-                        )}
-                        {album && canImport && (
-                          <button
-                            onClick={(event) => {
-                              closeCollectionMenu(event.currentTarget);
-                              setMetadataRefresh({
-                                scope: 'album',
-                                id: album.id,
-                                label: album.title,
-                              });
-                            }}
-                          >
-                            <Icon name="refresh" />
-                            {t('library.refreshAlbumMetadata')}
-                          </button>
-                        )}
-                        {activePlaylist && activePlaylist.kind !== 'favorites' && (
-                          <button
-                            className="danger-text"
-                            onClick={(event) => {
-                              closeCollectionMenu(event.currentTarget);
-                              void deletePlaylist();
-                            }}
-                          >
-                            <Icon name="remove" />
-                            {t('library.deletePlaylist')}
-                          </button>
-                        )}
-                      </div>
-                    </details>
-                  </>
-                )}
-                {(playlistGrid || view === 'favorites') && (
-                  <button
-                    className="primary"
-                    onClick={() => setEditor({ initial: null, track: null })}
-                  >
-                    {t('library.newPlaylist')}
-                  </button>
-                )}
-                {activePlaylist?.kind === 'manual' && (
-                  <PlaylistReorder
-                    key={activePlaylist.id}
-                    playlist={activePlaylist}
-                    filtered={!!query || !!draft.trim() || Object.keys(trackFilters).length > 0}
-                    updated={(list) => {
-                      mutationEpoch.current++;
-                      updateList(list);
-                      setNotice(t('order.saved'));
-                    }}
-                  />
-                )}
-                {activePlaylist && activePlaylist.kind !== 'favorites' && (
-                  <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
-                    {t('library.editPlaylist')}
-                  </button>
-                )}
-                {sortable && (
-                  <CatalogSortControl
-                    context={sortContext}
-                    selection={catalogSort}
-                    change={changeCatalogSort}
-                  />
-                )}
-                {query && !album && (
-                  <button className="text-button" onClick={clearQuery}>
-                    {t('library.clearSearch')}
-                  </button>
-                )}
-              </div>
-              <button
-                className="text-button"
-                onClick={() => setRevision((value) => value + 1)}
-                disabled={loading}
-              >
-                {loading ? t('library.loading') : t('library.refreshLibrary')}
-              </button>
-            </div>
-            {localError && visible && (
-              <div className="browse-error" role="alert">
-                <span>{localError}</span>
-                <button onClick={() => setError('')}>{t('library.close')}</button>
-              </div>
-            )}
-            {page &&
-              page.items.length > 0 &&
-              operations.playlists.length > 0 &&
-              !loading &&
-              !error && (
-                <details className="bulk-playlist-panel">
-                  <summary>{t('library.bulkAddTitle')}</summary>
-                  <div className="bulk-playlist">
-                    <label>
-                      <span>{t('library.bulkAddLabel')}</span>
-                      <select
-                        aria-label={t('library.bulkAddSelectAria')}
-                        value={bulkTarget}
-                        onChange={(event) => setBulkTarget(event.target.value)}
+                  <div>
+                    <strong>{listeningTime(stats?.listened_ms || 0)}</strong>
+                    <span>{t('library.totalListening')}</span>
+                  </div>
+                  <div>
+                    <strong>{stats?.tracks_played ?? 0}</strong>
+                    <span>{t('library.tracksPlayed')}</span>
+                  </div>
+                  <div>
+                    <strong>{stats?.favorites ?? 0}</strong>
+                    <span>{t('library.favoriteTracks')}</span>
+                  </div>
+                </div>
+              )}
+              {hasTrackFilter && (
+                <div className="track-filter-bar">
+                  {(['tag', 'genre', 'label'] as const).map((key) => {
+                    const value = trackFilters[key];
+                    if (!value) return null;
+                    const label = t(`trackInfo.filters.${key}`, { value });
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="track-info-chip"
+                        aria-label={t('trackInfo.removeFilter', { label })}
+                        onClick={() => {
+                          captureCatalogScroll();
+                          setTrackFilters((current) => {
+                            const next = { ...current };
+                            delete next[key];
+                            return next;
+                          });
+                        }}
                       >
-                        <option value="">{t('library.choosePlaylist')}</option>
-                        {operations.playlists.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
+                        {label} <Icon name="close" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="library-toolbar">
+                <div className="toolbar-actions">
+                  {selectedArtist && !album && (
+                    <div
+                      className="view-switch"
+                      role="group"
+                      aria-label={t('library.viewSwitchAria')}
+                    >
+                      <button
+                        aria-pressed={artistView === 'tracks'}
+                        onClick={() => switchArtistTab('tracks')}
+                      >
+                        {t('library.tabTracks')}
+                      </button>
+                      <button
+                        aria-pressed={artistView === 'albums'}
+                        onClick={() => switchArtistTab('albums')}
+                      >
+                        {t('library.tabAlbums')}
+                      </button>
+                    </div>
+                  )}
+                  {view === 'artists' && !album && (
+                    <label className="artist-role">
+                      {t('library.roleLabel')}{' '}
+                      <select
+                        aria-label={t('library.roleSelectAria')}
+                        value={artistRole}
+                        onChange={(e) => {
+                          setArtistRole(e.target.value);
+                          setSelectedArtist(null);
+                          setArtistLibraryId(undefined);
+                          setAlbum(null);
+                        }}
+                      >
+                        <option value="">{t('library.roleAll')}</option>
+                        <option value="album_artist">{t('library.roleAlbumArtist')}</option>
+                        <option value="artist">{t('library.roleArtist')}</option>
+                        <option value="vocalist">{t('library.roleVocalist')}</option>
+                        <option value="lyricist">{t('library.roleLyricist')}</option>
+                        <option value="composer">{t('library.roleComposer')}</option>
+                        <option value="arranger">{t('library.roleArranger')}</option>
                       </select>
                     </label>
-                    <button disabled={!bulkTarget || bulkBusy} onClick={() => void bulkAdd()}>
-                      {bulkBusy
-                        ? t('library.adding')
-                        : t('library.addLoaded', { count: page.items.length })}
+                  )}
+                  {!album && playCollection}
+                  {hasAI && (album || activePlaylist) && (
+                    <button
+                      onClick={() =>
+                        ask(
+                          album
+                            ? {
+                                kind: 'album',
+                                title: album.title,
+                                id: album.id,
+                                by: album.artists.join(' / '),
+                              }
+                            : {
+                                kind: 'playlist',
+                                id: activePlaylist!.id,
+                                title: activePlaylist!.name,
+                              },
+                        )
+                      }
+                    >
+                      {t('companion.ask')}
                     </button>
-                  </div>
-                </details>
-              )}
-            {error && !visible ? (
-              <div className="empty" role="alert">
-                <h2>{t('library.libraryUnavailable')}</h2>
-                <p>{error}</p>
-                <button
-                  onClick={() => {
-                    setError('');
-                    if (view === 'favorites' && !activePlaylist)
-                      setCollectionRevision((value) => value + 1);
-                    else browse.retry();
-                  }}
-                >
-                  {t('library.reconnect')}
-                </button>
-              </div>
-            ) : loading ? (
-              albumLoading ? (
-                <AlbumSkeleton />
-              ) : (
-                <div className="empty" role="status">
-                  {t('library.loadingMusic')}
-                </div>
-              )
-            ) : !visible?.items.length ? (
-              <div className="empty">
-                <span className="empty-symbol">≋</span>
-                <h2>
-                  {query || hasTrackFilter
-                    ? kind === 'artists'
-                      ? t('library.noMatchArtists')
-                      : kind === 'albums'
-                        ? t('library.noMatchAlbums')
-                        : kind === 'playlists'
-                          ? t('library.noMatchPlaylists')
-                          : t('library.noMatchTracks')
-                    : activePlaylist?.kind === 'favorites'
-                      ? t('library.emptyFavorites')
-                      : activePlaylist?.kind === 'smart'
-                        ? t('library.emptySmart')
-                        : activePlaylist
-                          ? t('library.emptyPlaylist')
-                          : view === 'listening'
-                            ? t('library.emptyListening')
-                            : artistGrid
-                              ? t('library.emptyArtists')
-                              : t('library.emptyLibrary')}
-                </h2>
-                {!hasTrackFilter && (
-                  <p>
-                    {query
-                      ? t('library.noMatchHint')
-                      : activePlaylist?.kind === 'favorites'
-                        ? t('library.favoritesHint')
-                        : activePlaylist?.kind === 'smart'
-                          ? t('library.smartHint')
-                          : activePlaylist
-                            ? t('library.playlistHint')
-                            : view === 'listening'
-                              ? t('library.listeningHint')
-                              : t('library.libraryHint')}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div
-                ref={listRoot}
-                tabIndex={-1}
-                className={`continuous-content ${indexEnabled ? 'has-alphabet' : ''}`}
-                data-testid="continuous-list"
-              >
-                <div ref={listStart} className="browse-boundary">
-                  {browse.hasPrevious && (
-                    <button disabled={browse.busy} onClick={loadPrevious}>
-                      {kind === 'tracks'
-                        ? t('library.loadPrevTracks')
-                        : kind === 'albums'
-                          ? t('library.loadPrevAlbums')
-                          : t('library.loadPrevArtists')}
+                  )}
+                  {!album && moreCollection}
+                  {(playlistGrid || view === 'favorites') && (
+                    <button
+                      className="primary"
+                      onClick={() => setEditor({ initial: null, track: null })}
+                    >
+                      {t('library.newPlaylist')}
+                    </button>
+                  )}
+                  {activePlaylist?.kind === 'manual' && (
+                    <PlaylistReorder
+                      key={activePlaylist.id}
+                      playlist={activePlaylist}
+                      filtered={!!query || !!draft.trim() || Object.keys(trackFilters).length > 0}
+                      updated={(list) => {
+                        mutationEpoch.current++;
+                        updateList(list);
+                        setNotice(t('order.saved'));
+                      }}
+                    />
+                  )}
+                  {activePlaylist && activePlaylist.kind !== 'favorites' && (
+                    <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
+                      {t('library.editPlaylist')}
+                    </button>
+                  )}
+                  {sortable && (
+                    <CatalogSortControl
+                      context={sortContext}
+                      selection={catalogSort}
+                      change={changeCatalogSort}
+                    />
+                  )}
+                  {query && !album && (
+                    <button className="text-button" onClick={clearQuery}>
+                      {t('library.clearSearch')}
                     </button>
                   )}
                 </div>
-                {kind === 'artists' ? (
-                  <div className="artist-grid" aria-label={t('library.artistsGridAria')}>
-                    {(visible as ArtistPage).items.map((item) => (
-                      <button
-                        className="artist-card"
-                        key={item.id}
-                        data-browse-id={item.id}
-                        aria-label={t('library.viewArtistAria', { name: item.name })}
-                        onClick={() => openArtist(item)}
-                      >
-                        <Cover trackId={item.cover_track_id} title={item.name} size={320} />
-                        <strong>{item.name}</strong>
-                        <small>
-                          {t('library.artistCardStats', {
-                            albums: item.album_count,
-                            tracks: item.track_count,
-                          })}
-                        </small>
+                <button
+                  className="text-button"
+                  onClick={() => setRevision((value) => value + 1)}
+                  disabled={loading}
+                >
+                  {loading ? t('library.loading') : t('library.refreshLibrary')}
+                </button>
+              </div>
+              {localError && visible && (
+                <div className="browse-error" role="alert">
+                  <span>{localError}</span>
+                  <button onClick={() => setError('')}>{t('library.close')}</button>
+                </div>
+              )}
+              {page &&
+                page.items.length > 0 &&
+                operations.playlists.length > 0 &&
+                !loading &&
+                !error && (
+                  <details className="bulk-playlist-panel">
+                    <summary>{t('library.bulkAddTitle')}</summary>
+                    <div className="bulk-playlist">
+                      <label>
+                        <span>{t('library.bulkAddLabel')}</span>
+                        <select
+                          aria-label={t('library.bulkAddSelectAria')}
+                          value={bulkTarget}
+                          onChange={(event) => setBulkTarget(event.target.value)}
+                        >
+                          <option value="">{t('library.choosePlaylist')}</option>
+                          {operations.playlists.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button disabled={!bulkTarget || bulkBusy} onClick={() => void bulkAdd()}>
+                        {bulkBusy
+                          ? t('library.adding')
+                          : t('library.addLoaded', { count: page.items.length })}
                       </button>
-                    ))}
+                    </div>
+                  </details>
+                )}
+              {error && !visible ? (
+                <div className="empty" role="alert">
+                  <h2>{t('library.libraryUnavailable')}</h2>
+                  <p>{error}</p>
+                  <button
+                    onClick={() => {
+                      setError('');
+                      if (view === 'favorites' && !activePlaylist)
+                        setCollectionRevision((value) => value + 1);
+                      else browse.retry();
+                    }}
+                  >
+                    {t('library.reconnect')}
+                  </button>
+                </div>
+              ) : loading ? (
+                albumLoading ? (
+                  <AlbumSkeleton />
+                ) : (
+                  <div className="empty" role="status">
+                    {t('library.loadingMusic')}
                   </div>
-                ) : kind === 'playlists' ? (
-                  <div className="playlist-grid" aria-label={t('library.playlistsGridAria')}>
-                    {(visible as PlaylistPage).items.map((item) => (
-                      <div className="playlist-tile" key={item.id}>
+                )
+              ) : !visible?.items.length ? (
+                <div className="empty">
+                  <span className="empty-symbol">≋</span>
+                  <h2>
+                    {query || hasTrackFilter
+                      ? kind === 'artists'
+                        ? t('library.noMatchArtists')
+                        : kind === 'albums'
+                          ? t('library.noMatchAlbums')
+                          : kind === 'playlists'
+                            ? t('library.noMatchPlaylists')
+                            : t('library.noMatchTracks')
+                      : activePlaylist?.kind === 'favorites'
+                        ? t('library.emptyFavorites')
+                        : activePlaylist?.kind === 'smart'
+                          ? t('library.emptySmart')
+                          : activePlaylist
+                            ? t('library.emptyPlaylist')
+                            : view === 'listening'
+                              ? t('library.emptyListening')
+                              : artistGrid
+                                ? t('library.emptyArtists')
+                                : t('library.emptyLibrary')}
+                  </h2>
+                  {!hasTrackFilter && (
+                    <p>
+                      {query
+                        ? t('library.noMatchHint')
+                        : activePlaylist?.kind === 'favorites'
+                          ? t('library.favoritesHint')
+                          : activePlaylist?.kind === 'smart'
+                            ? t('library.smartHint')
+                            : activePlaylist
+                              ? t('library.playlistHint')
+                              : view === 'listening'
+                                ? t('library.listeningHint')
+                                : t('library.libraryHint')}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div
+                  ref={listRoot}
+                  tabIndex={-1}
+                  className={`continuous-content ${indexEnabled ? 'has-alphabet' : ''}`}
+                  data-testid="continuous-list"
+                >
+                  <div ref={listStart} className="browse-boundary">
+                    {browse.hasPrevious && (
+                      <button disabled={browse.busy} onClick={loadPrevious}>
+                        {kind === 'tracks'
+                          ? t('library.loadPrevTracks')
+                          : kind === 'albums'
+                            ? t('library.loadPrevAlbums')
+                            : t('library.loadPrevArtists')}
+                      </button>
+                    )}
+                  </div>
+                  {kind === 'artists' ? (
+                    <div className="artist-grid" aria-label={t('library.artistsGridAria')}>
+                      {(visible as ArtistPage).items.map((item) => (
                         <button
-                          className={`playlist-card ${item.kind}`}
+                          className="artist-card"
                           key={item.id}
                           data-browse-id={item.id}
-                          aria-label={t('library.openPlaylistAria', { name: item.name })}
-                          onClick={() => openPlaylist(item)}
-                          onContextMenu={(event) => {
-                            event.preventDefault();
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            setPlaylistMenu({
-                              item,
-                              x: event.clientX || rect.left + 24,
-                              y: event.clientY || rect.top + 24,
-                            });
-                          }}
+                          aria-label={t('library.viewArtistAria', { name: item.name })}
+                          onClick={() => openArtist(item)}
                         >
-                          {item.kind === 'favorites' ? (
-                            <span className="playlist-art favorites-art" aria-hidden="true">
-                              ♥
-                            </span>
-                          ) : item.cover_track_id ? (
-                            <Cover trackId={item.cover_track_id} title={item.name} size={320} />
-                          ) : (
-                            <span className="playlist-art" aria-hidden="true">
-                              {item.kind === 'smart' ? '✦' : '♫'}
-                            </span>
-                          )}
+                          <Cover trackId={item.cover_track_id} title={item.name} size={320} />
                           <strong>{item.name}</strong>
-                          <span>
-                            {item.kind === 'favorites'
-                              ? t('library.kindFavorites')
-                              : item.kind === 'smart'
-                                ? t('library.kindSmart')
-                                : t('library.kindManual')}{' '}
-                            {t('library.playlistCardCount', { count: item.track_count })}
-                          </span>
-                        </button>
-                        <button
-                          className="playlist-menu-trigger icon-button"
-                          aria-label={t('library.playlistActionsAria', { name: item.name })}
-                          onClick={(event) => {
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            setPlaylistMenu({ item, x: rect.right - 220, y: rect.bottom + 4 });
-                          }}
-                        >
-                          <Icon name="more" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : kind === 'albums' ? (
-                  <div className="album-grid" aria-label={t('library.albumsGridAria')}>
-                    {(visible as AlbumPage).items.map((item) => (
-                      <div
-                        className="album-card"
-                        key={item.id}
-                        data-browse-id={item.id}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          event.currentTarget
-                            .querySelector<HTMLButtonElement>('.album-card-action')
-                            ?.focus({ preventScroll: true });
-                          setAlbumMenu({ item, x: event.clientX, y: event.clientY });
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="album-card-action"
-                          aria-label={t('library.albumActionsAria', { name: item.title })}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            setAlbumMenu({ item, x: rect.right - 220, y: rect.bottom + 4 });
-                          }}
-                        >
-                          <Icon name="more" />
-                        </button>
-                        <button
-                          className="album-card-main"
-                          aria-label={t('library.openAlbumAria', { name: item.title })}
-                          onClick={() => {
-                            navigationRequest.current?.abort();
-                            rememberLocation();
-                            window.scrollTo(0, 0);
-                            setAlbumLoading(false);
-                            setAlbum(item);
-                          }}
-                        >
-                          <Cover
-                            key={`${item.id}-${revision}`}
-                            trackId={item.cover_track_id}
-                            title={item.title}
-                            size={320}
-                          />
-                          <strong>{item.title}</strong>
                           <small>
-                            {t('library.albumCardStats', {
-                              count: item.track_count,
-                              duration: time(item.duration_ms / 1000),
+                            {t('library.artistCardStats', {
+                              albums: item.album_count,
+                              tracks: item.track_count,
                             })}
                           </small>
                         </button>
-                        <span className="album-card-artists">
-                          {item.artists.length
-                            ? item.artists.map((name, artistIndex) => (
-                                <span key={`${name}-${artistIndex}`}>
-                                  {artistIndex > 0 && <span aria-hidden="true"> / </span>}
-                                  <button
-                                    type="button"
-                                    className="album-artist-link"
-                                    onClick={() => void openArtistName(name, '', browseLibraryId)}
-                                  >
-                                    {name}
-                                  </button>
-                                </span>
-                              ))
-                            : t('library.unknownArtist')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  page && (
-                    <TrackList
-                      onTrackDrag={(track) => {
-                        setDraggedTrack(track);
-                        setDropTarget('');
-                      }}
-                      page={page}
-                      player={player}
-                      onNotice={setNotice}
-                      revision={revision}
-                      operations={operations}
-                      measurements={trackMeasurements.current}
-                      anchorID={prependAnchor.current?.id}
-                      onPlay={(track) => void completeCollection(track)}
-                      onOpenArtist={(name, track) =>
-                        void openArtistName(name, '', track.library_id)
-                      }
-                      showStats={view === 'listening'}
-                      statsSort={statsSort}
-                      albumTracks={!!album}
-                      groupDiscs={!!album && ['track_number', 'title'].includes(catalogSort.sort)}
-                    />
-                  )
-                )}
-                <div ref={listEnd} className="browse-boundary" aria-live="polite">
-                  {browse.busy ? (
-                    <span>{t('library.loadingMore')}</span>
-                  ) : browse.error ? (
-                    <>
-                      <span role="alert">{browse.error}</span>
-                      <button onClick={browse.retry}>{t('library.retryLoad')}</button>
-                    </>
-                  ) : browse.hasNext ? (
-                    <button onClick={() => void browse.loadNext()}>{t('library.loadMore')}</button>
+                      ))}
+                    </div>
+                  ) : kind === 'playlists' ? (
+                    <div className="playlist-grid" aria-label={t('library.playlistsGridAria')}>
+                      {(visible as PlaylistPage).items.map((item) => (
+                        <div className="playlist-tile" key={item.id}>
+                          <button
+                            className={`playlist-card ${item.kind}`}
+                            key={item.id}
+                            data-browse-id={item.id}
+                            aria-label={t('library.openPlaylistAria', { name: item.name })}
+                            onClick={() => openPlaylist(item)}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              setPlaylistMenu({
+                                item,
+                                x: event.clientX || rect.left + 24,
+                                y: event.clientY || rect.top + 24,
+                              });
+                            }}
+                          >
+                            {item.kind === 'favorites' ? (
+                              <span className="playlist-art favorites-art" aria-hidden="true">
+                                ♥
+                              </span>
+                            ) : item.cover_track_id ? (
+                              <Cover trackId={item.cover_track_id} title={item.name} size={320} />
+                            ) : (
+                              <span className="playlist-art" aria-hidden="true">
+                                {item.kind === 'smart' ? '✦' : '♫'}
+                              </span>
+                            )}
+                            <strong>{item.name}</strong>
+                            <span>
+                              {item.kind === 'favorites'
+                                ? t('library.kindFavorites')
+                                : item.kind === 'smart'
+                                  ? t('library.kindSmart')
+                                  : t('library.kindManual')}{' '}
+                              {t('library.playlistCardCount', { count: item.track_count })}
+                            </span>
+                          </button>
+                          <button
+                            className="playlist-menu-trigger icon-button"
+                            aria-label={t('library.playlistActionsAria', { name: item.name })}
+                            onClick={(event) => {
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              setPlaylistMenu({ item, x: rect.right - 220, y: rect.bottom + 4 });
+                            }}
+                          >
+                            <Icon name="more" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : kind === 'albums' ? (
+                    <div className="album-grid" aria-label={t('library.albumsGridAria')}>
+                      {(visible as AlbumPage).items.map((item) => (
+                        <div
+                          className="album-card"
+                          key={item.id}
+                          data-browse-id={item.id}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.currentTarget
+                              .querySelector<HTMLButtonElement>('.album-card-action')
+                              ?.focus({ preventScroll: true });
+                            setAlbumMenu({ item, x: event.clientX, y: event.clientY });
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="album-card-action"
+                            aria-label={t('library.albumActionsAria', { name: item.title })}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              setAlbumMenu({ item, x: rect.right - 220, y: rect.bottom + 4 });
+                            }}
+                          >
+                            <Icon name="more" />
+                          </button>
+                          <button
+                            className="album-card-main"
+                            aria-label={t('library.openAlbumAria', { name: item.title })}
+                            onClick={() => {
+                              navigationRequest.current?.abort();
+                              rememberLocation();
+                              window.scrollTo(0, 0);
+                              setAlbumLoading(false);
+                              setAlbum(item);
+                            }}
+                          >
+                            <Cover
+                              key={`${item.id}-${revision}`}
+                              trackId={item.cover_track_id}
+                              title={item.title}
+                              size={320}
+                            />
+                            <strong>{item.title}</strong>
+                            <small>
+                              {t('library.albumCardStats', {
+                                count: item.track_count,
+                                duration: time(item.duration_ms / 1000),
+                              })}
+                            </small>
+                          </button>
+                          <span className="album-card-artists">
+                            {item.artists.length
+                              ? item.artists.map((name, artistIndex) => (
+                                  <span key={`${name}-${artistIndex}`}>
+                                    {artistIndex > 0 && <span aria-hidden="true"> / </span>}
+                                    <button
+                                      type="button"
+                                      className="album-artist-link"
+                                      onClick={() => void openArtistName(name, '', browseLibraryId)}
+                                    >
+                                      {name}
+                                    </button>
+                                  </span>
+                                ))
+                              : t('library.unknownArtist')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   ) : (
-                    <span>{t('library.endOfList', { count: visible.total, unit })}</span>
+                    page && (
+                      <TrackList
+                        onTrackDrag={(track) => {
+                          setDraggedTrack(track);
+                          setDropTarget('');
+                        }}
+                        page={page}
+                        player={player}
+                        onNotice={setNotice}
+                        revision={revision}
+                        operations={operations}
+                        measurements={trackMeasurements.current}
+                        anchorID={prependAnchor.current?.id}
+                        onPlay={(track) => void completeCollection(track)}
+                        onOpenArtist={(name, track) =>
+                          void openArtistName(name, '', track.library_id)
+                        }
+                        showStats={view === 'listening'}
+                        statsSort={statsSort}
+                        albumArtists={albumArtists ?? undefined}
+                        groupDiscs={!!album && ['track_number', 'title'].includes(catalogSort.sort)}
+                      />
+                    )
+                  )}
+                  <div ref={listEnd} className="browse-boundary" aria-live="polite">
+                    {browse.busy ? (
+                      <span>{t('library.loadingMore')}</span>
+                    ) : browse.error ? (
+                      <>
+                        <span role="alert">{browse.error}</span>
+                        <button onClick={browse.retry}>{t('library.retryLoad')}</button>
+                      </>
+                    ) : browse.hasNext ? (
+                      <button onClick={() => void browse.loadNext()}>
+                        {t('library.loadMore')}
+                      </button>
+                    ) : (
+                      <span>{t('library.endOfList', { count: visible.total, unit })}</span>
+                    )}
+                  </div>
+                  {indexEnabled && browseIndex?.identity === browseIdentity && (
+                    <AlphabetRail
+                      index={browseIndex.index}
+                      onJump={(offset) => {
+                        pendingJump.current = true;
+                        void browse.jump(offset);
+                      }}
+                    />
+                  )}
+                  {indexEnabled && indexError && (
+                    <button
+                      className="text-button"
+                      onClick={() => setIndexRevision((value) => value + 1)}
+                    >
+                      {t('library.indexRetry')}
+                    </button>
                   )}
                 </div>
-                {indexEnabled && browseIndex?.identity === browseIdentity && (
-                  <AlphabetRail
-                    index={browseIndex.index}
-                    onJump={(offset) => {
-                      pendingJump.current = true;
-                      void browse.jump(offset);
-                    }}
-                  />
-                )}
-                {indexEnabled && indexError && (
-                  <button
-                    className="text-button"
-                    onClick={() => setIndexRevision((value) => value + 1)}
-                  >
-                    {t('library.indexRetry')}
-                  </button>
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </main>
         {queueOpen && (

@@ -1057,9 +1057,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
-                                val header: @Composable () -> Unit = {
+                            val splitAlbum = albumDetail != null && rail && wideEnough
+                            val playCatalog = tactile { vm.playCollection { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } }
+                            val header: @Composable () -> Unit = {
                                 Column(Modifier.fillMaxWidth()) {
-                                    if (albumDetail != null) AlbumDetailHeader(vm, albumDetail, state, rail) { showAlbumInfo = true }
+                                    if (albumDetail != null && !splitAlbum) AlbumDetailHeader(vm, albumDetail, state, rail, play = playCatalog) { showAlbumInfo = true }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
                                             if (route == "recent") vm.recent() else feature = route
@@ -1141,7 +1143,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (state.kind == "tracks" || state.kind == "recent") CatalogToolbar(state,
-                                        play = tactile { vm.playCollection { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } }, sort = vm::sort, reverse = vm::toggleSortOrder,
+                                        play = playCatalog, splitAlbum = splitAlbum, sort = vm::sort, reverse = vm::toggleSortOrder,
                                         multi = { selectTracks() }, download = { vm.downloadCollection() },
                                         edit = { featurePlaylist = state.activePlaylist; feature = "playlist" },
                                         order = { featurePlaylist = state.activePlaylist; feature = "order" },
@@ -1180,12 +1182,25 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         if (state.kind == "discover") DiscoveryPage(vm, state, tabReselections,
                                             play = { tracks, index -> vm.play(tracks, index); playerReturnDepth = -1; expanded = true; lyrics = false; queue = false }, recent = vm::recent, header = header,
                                             albumActions = { albumActions = it }, trackActions = { actions = SongActionTarget(it, fromPlayer = false) })
-                                        else CatalogBrowser(vm, state, tabReselections, header,
-                                            play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
-                                            albumArtist = albumDetail?.album?.artists?.singleOrNull(),
-                                            actions = {
-                                                actions = SongActionTarget(it, fromPlayer = false)
-                                            }, select = ::selectTracks, selection = selectedTracks, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
+                                        else Row(Modifier.fillMaxSize()) {
+                                            if (splitAlbum && albumDetail != null) {
+                                                Surface(Modifier.width(((safeWidth - CatalogRailWidth) * .3f).coerceIn(240.dp, 300.dp))
+                                                    .fillMaxHeight().testTag("album-side"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                                                        AlbumDetailHeader(vm, albumDetail, state, rail, side = true, play = playCatalog) { showAlbumInfo = true }
+                                                    }
+                                                }
+                                                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            }
+                                            Box(Modifier.weight(1f)) {
+                                                CatalogBrowser(vm, state, tabReselections, header,
+                                                    play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
+                                                    albumArtist = albumDetail?.album?.artists?.singleOrNull(),
+                                                    actions = {
+                                                        actions = SongActionTarget(it, fromPlayer = false)
+                                                    }, select = ::selectTracks, selection = selectedTracks, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1827,7 +1842,11 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
         (track.artistCredit.isBlank() || track.artistCredit == albumArtist)
     val compact = !columns && sameArtist && track.unavailableReason == null && metric == null
     Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else size.rowDp.dp).testTag("catalog-item-$index")
-        .background(if (current || checked == true) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+        .background(when {
+            checked == true -> MaterialTheme.colorScheme.secondaryContainer
+            current -> MaterialTheme.colorScheme.primaryContainer
+            else -> Color.Transparent
+        }, MaterialTheme.shapes.small)
         .then(interaction)
         .padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val preparingIndicator: @Composable () -> Unit = {
@@ -1850,7 +1869,7 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             }
         }
         Column(Modifier.weight(if (columns) 2.4f else 1f).padding(start = 14.dp, end = 8.dp)) {
-            Text(track.title, Modifier.testTag("track-title-$index"), color = if (!track.isAvailable) Muted else MaterialTheme.colorScheme.onSurface, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.title, Modifier.testTag("track-title-$index"), color = if (!track.isAvailable) Muted else if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val subtitle = listOfNotNull(track.unavailableReason, if (album && state.discs.size > 1 && state.sort !in listOf("title", "track_number")) "Disc ${track.discNumber ?: 1}" else null, if (!columns && !sameArtist) track.artist else null, metric).joinToString(" · ")
             if (subtitle.isNotBlank()) Text(subtitle, Modifier.testTag("track-subtitle-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1976,9 +1995,26 @@ private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modi
 }
 
 @Composable
+internal fun CatalogPlayButton(state: MusicState, play: () -> Unit, modifier: Modifier = Modifier) {
+    Button(play, modifier.heightIn(min = 48.dp).testTag("catalog-play-all"),
+        enabled = state.total > 0 && !state.collecting, shape = MaterialTheme.shapes.small,
+        contentPadding = PaddingValues(horizontal = 16.dp)) {
+        Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(playLabel(state)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun playLabel(state: MusicState) = when {
+    state.collecting && state.preparingTrackId == null -> R.string.preparing
+    state.total > MUSIC_QUEUE_LIMIT -> R.string.play_from_start
+    else -> R.string.play_all
+}
+
+@Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
     download: () -> Unit, edit: () -> Unit, order: () -> Unit, delete: () -> Unit,
-    ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
+    ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}, splitAlbum: Boolean = false) {
     val filter = when {
         state.tagFilter != null -> stringResource(R.string.track_info_filter_tag, state.tagFilter)
         state.genreFilter != null -> stringResource(R.string.track_info_filter_genre, state.genreFilter)
@@ -1996,25 +2032,19 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         fun textWidth(text: String, style: androidx.compose.ui.text.TextStyle) = with(density) {
             measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1).size.width.toDp()
         }
-        val playLabel = stringResource(when {
-            state.collecting && state.preparingTrackId == null -> R.string.preparing
-            state.total > MUSIC_QUEUE_LIMIT -> R.string.play_from_start
-            else -> R.string.play_all
-        })
+        val playLabel = stringResource(playLabel(state))
         val countInHeader = album
         val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
-        val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 50.dp) +
+        val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 56.dp) +
             textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (album) textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp else if (showMore) 64.dp else 16.dp) +
             (if (ask != null) 48.dp else 0.dp) +
             (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + 36.dp) else 0.dp)
         val stacked = maxWidth < requiredWidth
         val playback: @Composable RowScope.() -> Unit = {
-            FilledTonalButton(play, Modifier.testTag("catalog-play-all"), enabled = state.total > 0 && !state.collecting, contentPadding = PaddingValues(horizontal = 14.dp)) {
-                Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                Text(playLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            }
+            if (splitAlbum) Text(stringResource(R.string.tracks), style = MaterialTheme.typography.titleMedium)
+            else CatalogPlayButton(state, play)
             if (countInHeader) Spacer(Modifier.weight(1f))
             else Text(countLabel, Modifier.padding(start = 8.dp).weight(1f).testTag("catalog-count"),
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)

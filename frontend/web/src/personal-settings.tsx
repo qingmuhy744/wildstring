@@ -179,8 +179,8 @@ export function PersonalSettings({
           <>
             <p className="settings-scope">{t('settings.languageScope')}</p>
             <section className="management-card settings-control-card">
+              <ThemeControl preview />
               <LanguageControl user={user} onUserChange={onUserChange} />
-              <ThemeControl />
               <TrackListSizeControl />
             </section>
             <SidebarPreferences />

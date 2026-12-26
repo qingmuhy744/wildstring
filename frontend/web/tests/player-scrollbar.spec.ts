@@ -13,12 +13,13 @@ test('滚动条出现和消失时目录不跳动，短页播放栏贴齐右缘',
       return {
         width: table.width,
         right: bar.right,
-        play: play.x,
+        play: play.x + play.width / 2,
         gutter: innerWidth - document.documentElement.clientWidth,
       };
     });
   const short = await measure();
   expect(short.right).toBe(page.viewportSize()!.width);
+  expect(Math.abs(short.play - short.right / 2)).toBeLessThanOrEqual(1);
   await page.evaluate(() => {
     document.body.style.minHeight = '200vh';
   });

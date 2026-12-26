@@ -1008,7 +1008,7 @@ private fun PodcastCardItem(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         modifier = modifier.testTag("podcast-show-${podcast.id}").semantics { this.selected = selected }.clickable(onClick = onClick),
     ) {
         Row(
@@ -1386,23 +1386,17 @@ private fun PodcastDetailView(
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showDescription = true },
-                        ) {
+                        val summary = remember(podcast.description) { podcastDescription(podcast.description) }
+                        if (summary.isNotBlank()) {
                             Text(
-                                text = podcastDescription(podcast.description).ifBlank { stringResource(R.string.pod_scr_no_description) },
+                                text = summary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                                 lineHeight = 18.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clickable { showDescription = true }.padding(vertical = 12.dp),
                             )
                         }
                     }
@@ -1494,6 +1488,7 @@ private fun PodcastDetailView(
                         val fav = ep.loved || ep.favorite || isEpisodeFavorite(ep.id)
                         val queued = isEpisodeQueued(ep.id)
                         val active = isEpisodeActive(ep.id)
+                        HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         EpisodeRowItem(
                             episode = ep,
                             queueButton = queueButton,
@@ -1564,30 +1559,136 @@ internal fun EpisodeRowItem(
     val feedback = LocalTactileFeedback.current
     val durationText = formatDuration(episode.durationSeconds)
     val shortDate = formatShortPubDate(episode.pubDate)
+    val wide = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val metadata: @Composable (Modifier) -> Unit = { modifier ->
+        FlowRow(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            val emphasis = if (isActive) MaterialTheme.colorScheme.primary else muted
+            val separator = if (wide) "·  " else ""
+            val statusPrefix = if (shortDate.isBlank() && durationText.isBlank()) "" else separator
+            if (shortDate.isNotBlank()) {
+                Text(
+                    text = shortDate,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (durationText.isNotBlank()) {
+                Text(
+                    text = if (shortDate.isBlank()) durationText else separator + durationText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = emphasis,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (episode.completed) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (statusPrefix.isNotEmpty()) {
+                        Text(statusPrefix, style = MaterialTheme.typography.bodySmall, color = muted)
+                    }
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = stringResource(R.string.pod_scr_completed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            if (!episode.completed && episode.positionSeconds > 0) {
+                Text(
+                    text = statusPrefix + stringResource(
+                        R.string.pod_scr_remaining_minutes,
+                        ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1),
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (isFavorite) {
+                Icon(
+                    Icons.Default.Favorite,
+                    contentDescription = stringResource(R.string.pod_scr_favorite_desc),
+                    modifier = Modifier.size(13.dp),
+                    tint = if (episode.completed) muted else MaterialTheme.colorScheme.error,
+                )
+            }
+            if (episode.resourceSaved || episode.resourceAutomatic) {
+                Text(
+                    text = if (episode.resourceSaved) stringResource(R.string.pod_scr_saved) else stringResource(R.string.pod_scr_auto_saved),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = emphasis,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else if (episode.resourcePlaybackCached) {
+                Text(
+                    text = stringResource(R.string.pod_scr_playback_cached),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+    val queueAction: @Composable () -> Unit = {
+        FilledTonalButton(
+            onClick = { feedback(TactileKind.Tap); if (isQueued) onRemoveFromQueue() else onAddToQueue() },
+            enabled = !isActive,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = if (isQueued) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = if (isQueued) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
+        ) {
+            Text(queueButton.labels[when { playing -> 2; isActive -> 3; isQueued -> 1; else -> 0 }], style = queueButton.style, maxLines = 1, softWrap = false)
+        }
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("podcast-episode-${episode.id}")
             .combinedClickable(onClick = { details = true }, onLongClick = { showMenu = true }, onLongClickLabel = stringResource(R.string.pod_scr_episode_actions))
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
         shape = RoundedCornerShape(12.dp),
-        color = if (isActive) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (isActive) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledIconButton(
                     onClick = tactile(onPlay),
                     modifier = Modifier.size(48.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (episode.completed) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (episode.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+                        containerColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 ) {
                     Icon(
@@ -1599,16 +1700,22 @@ internal fun EpisodeRowItem(
 
                 Spacer(Modifier.width(6.dp))
 
-                Text(
-                    text = episode.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (episode.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).padding(top = 2.dp),
-                )
-
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = episode.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (episode.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (wide) metadata(Modifier.fillMaxWidth())
+                }
+                if (wide) {
+                    Spacer(Modifier.width(8.dp))
+                    queueAction()
+                }
                 Spacer(Modifier.width(4.dp))
 
                 Box {
@@ -1673,117 +1780,11 @@ internal fun EpisodeRowItem(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 54.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                    val emphasis = if (episode.completed) muted else MaterialTheme.colorScheme.tertiary
-                    val separator = if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad) "·  " else ""
-                    val statusPrefix = if (shortDate.isBlank() && durationText.isBlank()) "" else separator
-                    if (shortDate.isNotBlank()) {
-                        Text(
-                            text = shortDate,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (durationText.isNotBlank()) {
-                        Text(
-                            text = if (shortDate.isBlank()) durationText else separator + durationText,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = emphasis,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (episode.completed) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (statusPrefix.isNotEmpty()) {
-                                Text(statusPrefix, style = MaterialTheme.typography.bodySmall, color = muted)
-                            }
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(2.dp))
-                            Text(
-                                text = stringResource(R.string.pod_scr_completed),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                    if (!episode.completed && episode.positionSeconds > 0) {
-                        Text(
-                            text = statusPrefix + stringResource(
-                                R.string.pod_scr_remaining_minutes,
-                                ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1),
-                            ),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (isFavorite) {
-                        Icon(
-                            Icons.Default.Favorite,
-                            contentDescription = stringResource(R.string.pod_scr_favorite_desc),
-                            modifier = Modifier.size(13.dp),
-                            tint = if (episode.completed) muted else MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (episode.resourceSaved || episode.resourceAutomatic) {
-                        Text(
-                            text = if (episode.resourceSaved) stringResource(R.string.pod_scr_saved) else stringResource(R.string.pod_scr_auto_saved),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = emphasis,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    } else if (episode.resourcePlaybackCached) {
-                        Text(
-                            text = stringResource(R.string.pod_scr_playback_cached),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                FilledTonalButton(
-                    onClick = { feedback(TactileKind.Tap); if (isQueued) onRemoveFromQueue() else onAddToQueue() },
-                    enabled = !isActive,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (isQueued) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = if (isQueued) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                        disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
-                ) {
-                    Text(queueButton.labels[when { playing -> 2; isActive -> 3; isQueued -> 1; else -> 0 }], style = queueButton.style, maxLines = 1, softWrap = false)
+            if (!wide) {
+                Row(Modifier.fillMaxWidth().padding(start = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+                    metadata(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    queueAction()
                 }
             }
             // Full-width under the metadata: an unsized LinearProgressIndicator defaults to 240dp and

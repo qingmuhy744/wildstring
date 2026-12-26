@@ -571,3 +571,24 @@
 .completion-page .share-restricted {
   opacity: 0.65;
 }
+
+/* Keep the track and action columns balanced as controls wrap. */
+@media (min-width: 900px) {
+  .player:not(.book-player-bar) {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 24%) minmax(0, 1fr);
+    column-gap: 20px;
+  }
+  .player .player-options {
+    min-width: 0;
+    gap: 2px 6px;
+  }
+  .player .player-options > button:not(.icon-button) {
+    padding-inline: 6px;
+  }
+  .player .player-options .volume input[type='range'] {
+    width: clamp(68px, 6vw, 120px);
+  }
+  .player .player-options .volume > span {
+    width: 4ch;
+  }
+}

@@ -6701,3 +6701,40 @@ dialog.scroll-dialog > .scroll-dialog-frame {
     display: flex;
   }
 }
+
+.player .player-options > :is(button:not(.icon-button), .lyrics-toggle),
+.player .player-options :is(.quality-control, .playback-rate-control) select {
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 8px;
+}
+.player .player-options > :is(button:not(.icon-button), .lyrics-toggle):enabled:hover,
+.player .player-options :is(.quality-control, .playback-rate-control) select:enabled:hover {
+  background-color: var(--bg-hover);
+}
+.player .player-options > .lyrics-toggle.active {
+  color: var(--accent-text);
+  background: var(--accent-tint);
+}
+.player .output-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.player .output-controls > .icon-button:has(small) {
+  padding-inline: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.player .playing-art {
+  border-radius: 10px;
+  overflow: hidden;
+}
+.player .timeline {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}

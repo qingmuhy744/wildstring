@@ -126,7 +126,7 @@ test('个人设置分层导航、昼夜布局、歌词偏好与播放连续', as
   await expect(page.getByRole('dialog')).toHaveCount(0);
   for (const theme of ['light', 'dark']) {
     await personalCategory(page, 'appearance');
-    await center.getByLabel('外观模式').selectOption(theme);
+    await center.getByRole('radio', { name: theme === 'light' ? '浅色' : '深色' }).check();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await page.screenshot({
       path: `../../artifacts/settings-appearance-${theme}-${info.project.name}.png`,

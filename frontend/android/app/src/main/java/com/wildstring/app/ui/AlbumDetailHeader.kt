@@ -52,7 +52,10 @@ internal fun rememberAlbumDetail(vm: MusicViewModel, id: String, libraryId: Stri
 }
 
 @Composable
-internal fun AlbumDetailHeader(vm: MusicViewModel, detail: AlbumDetailState, state: MusicState, pad: Boolean, onInfo: () -> Unit) {
+internal fun AlbumDetailHeader(
+    vm: MusicViewModel, detail: AlbumDetailState, state: MusicState, pad: Boolean,
+    side: Boolean = false, play: () -> Unit, onInfo: () -> Unit,
+) {
     val album = detail.album
     val title = album?.title ?: state.title
     val artist = album?.artists?.joinToString(" / ").orEmpty()
@@ -61,38 +64,55 @@ internal fun AlbumDetailHeader(vm: MusicViewModel, detail: AlbumDetailState, sta
     val description = album?.description?.takeIf { it.isNotBlank() }
     val info = stringResource(R.string.album_info)
     val open = tactile(onInfo)
-    Column(Modifier.fillMaxWidth().testTag("album-detail").padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Cover(vm, album?.coverTrackId ?: state.tracks.firstOrNull()?.coverId, title,
-                Modifier.size(if (pad) 120.dp else 88.dp).clickable(onClickLabel = info, onClick = open))
-            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    title,
-                    Modifier.fillMaxWidth().testTag("album-title").combinedClickable(
-                        onClickLabel = info, onClick = open,
-                        onLongClickLabel = stringResource(R.string.info_copy_album),
-                        onLongClick = copyMusicText(title, R.string.info_copy_album),
-                    ),
-                    style = if (pad) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                    fontFamily = FontFamily.Default,
-                    fontSize = if (pad) 26.sp else 17.sp,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                Text(subtitle, Modifier.fillMaxWidth().testTag("catalog-count").combinedClickable(
-                    onClickLabel = info, onClick = open,
-                    onLongClickLabel = stringResource(R.string.info_copy_artist),
-                    onLongClick = if (artist.isEmpty()) null else copyMusicText(artist, R.string.info_copy_artist),
-                ), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                album?.metadataLine?.takeIf { it.isNotEmpty() }?.let {
-                    Text(it, Modifier.fillMaxWidth().testTag("album-meta").clickable(onClickLabel = info, onClick = open),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+    val text: @Composable ColumnScope.() -> Unit = {
+        Text(
+            title,
+            Modifier.fillMaxWidth().testTag("album-title").combinedClickable(
+                onClickLabel = info, onClick = open,
+                onLongClickLabel = stringResource(R.string.info_copy_album),
+                onLongClick = copyMusicText(title, R.string.info_copy_album),
+            ),
+            style = if (pad) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+            fontFamily = FontFamily.Default,
+            fontSize = if (pad) 26.sp else 17.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Text(subtitle, Modifier.fillMaxWidth().testTag("catalog-count").combinedClickable(
+            onClickLabel = info, onClick = open,
+            onLongClickLabel = stringResource(R.string.info_copy_artist),
+            onLongClick = if (artist.isEmpty()) null else copyMusicText(artist, R.string.info_copy_artist),
+        ), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        album?.metadataLine?.takeIf { it.isNotEmpty() }?.let {
+            Text(it, Modifier.fillMaxWidth().testTag("album-meta").clickable(onClickLabel = info, onClick = open),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val cover: @Composable (Modifier) -> Unit = { modifier ->
+        Cover(vm, album?.coverTrackId ?: state.tracks.firstOrNull()?.coverId, title,
+            modifier.testTag("album-artwork").clickable(onClickLabel = info, onClick = open))
+    }
+    val details: @Composable () -> Unit = {
+        IconButton(open, Modifier.testTag("album-info")) {
+            Icon(Icons.Outlined.Info, info, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Column(Modifier.fillMaxWidth().testTag("album-detail")
+        .padding(horizontal = if (side) 20.dp else 16.dp, vertical = if (side) 20.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (side) 16.dp else 8.dp)) {
+        if (side) {
+            cover(Modifier.fillMaxWidth().aspectRatio(1f))
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp), content = text)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CatalogPlayButton(state, play, Modifier.weight(1f, fill = false))
+                details()
             }
-            IconButton(open, Modifier.testTag("album-info")) {
-                Icon(Icons.Outlined.Info, info, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                cover(Modifier.size(if (pad) 120.dp else 88.dp))
+                Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp), content = text)
+                details()
             }
         }
         detail.error?.let { ErrorMessage(it) { detail.refresh++ } }

@@ -126,14 +126,13 @@ test('深色与浅色主题同步更新所有 theme-color 标签', async ({ page
   ]);
   await login(page);
   const appearance = await personalSettings(page, 'appearance');
-  const themeSelect = appearance.getByRole('combobox', { name: '外观模式' });
-  await themeSelect.selectOption('light');
+  await appearance.getByRole('radio', { name: '浅色' }).check();
   await expect.poll(colors).toEqual([
     { media: '(prefers-color-scheme: light)', content: '#fafafa' },
     { media: '(prefers-color-scheme: dark)', content: '#fafafa' },
   ]);
   await page.emulateMedia({ colorScheme: 'light' });
-  await themeSelect.selectOption('dark');
+  await appearance.getByRole('radio', { name: '深色' }).check();
   await expect.poll(colors).toEqual([
     { media: '(prefers-color-scheme: light)', content: '#121212' },
     { media: '(prefers-color-scheme: dark)', content: '#121212' },

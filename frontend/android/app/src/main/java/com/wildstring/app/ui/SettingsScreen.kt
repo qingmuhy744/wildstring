@@ -4,6 +4,8 @@ package com.wildstring.app.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
@@ -285,13 +287,12 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                 }
                 SettingsSection.Appearance -> {
-                    SettingsGroup() {
+                    SettingsGroup {
+                        ThemeChoices(preferences.appearance, vm.settings::appearance)
                         state.account?.let { account -> LanguageChoice(vm, account.language) { message = it } }
                         SettingsChoice(stringResource(R.string.settings_song_list_size), stringResource(songListSizeLabel(preferences.songListSize)), Icons.Default.FormatSize,
                             com.wildstring.app.data.SongListSize.entries.map { it to resources.getString(songListSizeLabel(it)) }, preferences.songListSize,
                             change = vm.settings::songListSize, tag = "song-list-size")
-                        SettingsChoice(stringResource(R.string.settings_day_night), stringResource(when (preferences.appearance) { "light" -> R.string.appearance_light; "dark" -> R.string.appearance_dark; else -> R.string.appearance_system }), Icons.Default.BrightnessAuto,
-                            listOf("system" to stringResource(R.string.appearance_system), "light" to stringResource(R.string.appearance_light), "dark" to stringResource(R.string.appearance_dark)), preferences.appearance, change = vm.settings::appearance, tag = "day-night")
                         ListItem(headlineContent = { Text(stringResource(R.string.settings_interface_animations)) }, supportingContent = { Text(stringResource(R.string.settings_interface_animations_hint)) },
                             leadingContent = { Icon(Icons.Default.Animation, null) },
                             trailingContent = { Switch(preferences.interfaceAnimations, null) },
@@ -569,6 +570,51 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
             ) {
                 Text(stringResource(R.string.about_commit_hash), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 Text(sha, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = colors.tertiary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeChoices(value: String, change: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.settings_day_night), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().selectableGroup().testTag("setting-day-night"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for ((mode, label) in listOf("system" to R.string.appearance_system,
+                "light" to R.string.appearance_light, "dark" to R.string.appearance_dark)) {
+                val selected = mode == value
+                val colors = MaterialTheme.colorScheme
+                val shape = MaterialTheme.shapes.medium
+                Column(Modifier.weight(1f).clip(shape)
+                    .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+                    .selectable(selected, role = Role.RadioButton) { change(mode) }
+                    .testTag("setting-theme-$mode").padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth().height(58.dp).clip(MaterialTheme.shapes.extraSmall)
+                        .background(if (mode == "dark") darkColors.surfaceVariant else lightColors.surfaceVariant)) {
+                        if (mode == "system") Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                            .fillMaxWidth(.5f).background(darkColors.surfaceVariant))
+                        Row(Modifier.align(Alignment.Center).widthIn(max = 104.dp).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.weight(1f, fill = false).widthIn(max = 38.dp).aspectRatio(1f)
+                                .background(lightColors.primaryContainer, MaterialTheme.shapes.extraSmall),
+                                contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.MusicNote, null, Modifier.size(18.dp), tint = lightColors.primary)
+                            }
+                            val tint = if (mode == "light") lightColors.onSurface else darkColors.onSurface
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.fillMaxWidth().height(4.dp).background(tint, RoundedCornerShape(2.dp)))
+                                Box(Modifier.fillMaxWidth(.65f).height(3.dp).background(tint.copy(alpha = .5f), RoundedCornerShape(2.dp)))
+                            }
+                        }
+                        if (selected) Icon(Icons.Default.CheckCircle, null, Modifier.align(Alignment.TopEnd)
+                            .padding(2.dp).size(17.dp).background(colors.surface, androidx.compose.foundation.shape.CircleShape), tint = colors.primary)
+                    }
+                    Text(stringResource(label), color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
             }
         }
     }

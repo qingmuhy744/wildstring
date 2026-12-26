@@ -439,3 +439,115 @@
     max-width: 130px;
   }
 }
+
+/* Size the two detail views against the space left by navigation. */
+.library.is-album,
+.library > .podcasts-page {
+  container: media-detail / inline-size;
+}
+.album-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.album-actions .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.album-actions .collection-menu.opens-up > div {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.album-songs {
+  min-width: 0;
+}
+.album-songs .album-tracks .track-row.current {
+  background: var(--accent-tint);
+}
+@container media-detail (min-width: 840px) {
+  .album-layout:not([hidden]),
+  .podcast-detail-view {
+    display: grid;
+    grid-template-columns: clamp(244px, 30%, 320px) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(28px, 4cqi, 56px);
+  }
+  .album-layout {
+    padding-top: 24px;
+  }
+  .album-layout .album-detail,
+  .podcasts-page .podcast-detail-view .podcast-meta-card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0;
+    gap: 16px;
+    border: 0;
+    background: transparent;
+  }
+  .album-layout .collection-heading-main {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .album-layout .collection-heading-main > div:first-child {
+    display: contents;
+  }
+  .album-layout .album-detail .back-button {
+    justify-self: start;
+    margin: 0;
+  }
+  .album-layout .album-detail .album-heading-cover {
+    grid-row: 2;
+  }
+  .album-layout .album-detail .album-heading-cover,
+  .podcast-detail-view .podcast-meta-cover {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 14px;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 7%);
+  }
+  .album-layout .album-detail h1,
+  .podcast-detail-view .podcast-meta-info h1 {
+    font-size: 28px;
+    letter-spacing: -0.025em;
+    line-height: 1.23;
+    overflow-wrap: anywhere;
+  }
+  .album-layout .album-detail .muted {
+    margin: -8px 0 0;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .album-layout .album-description,
+  .podcast-detail-view .podcast-meta-desc {
+    color: var(--muted);
+  }
+  .album-detail .track-artist-link {
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .album-layout .library-toolbar {
+    padding-bottom: 14px;
+  }
+  .album-layout .album-actions .primary {
+    padding-inline: 20px;
+  }
+  .podcast-detail-view .podcast-episodes-section {
+    margin: 0;
+    min-width: 0;
+  }
+  @media (min-height: 860px) {
+    .album-layout .album-detail:not(:has(.album-description [aria-expanded='true'])),
+    .podcast-detail-view .podcast-meta-card:not(:has([aria-expanded='true'])) {
+      position: sticky;
+      top: 24px;
+      z-index: 1;
+    }
+  }
+}

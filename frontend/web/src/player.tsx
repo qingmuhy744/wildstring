@@ -3352,18 +3352,21 @@ export function PlayerBar({
                 {t('playerPage.lyricsShort')}
               </button>
             )}
-            <VolumeControl player={player} cast={cast} />
-            <CastOutputControl cast={cast} />
-            <button
-              className={`icon-button ${queueOpen ? 'active' : ''}`}
-              onClick={onQueue}
-              aria-expanded={queueOpen}
-              aria-label={t(
-                current?.podcast_id ? 'podcastStage.upNextAria' : 'playerPage.queueAria',
-              )}
-            >
-              ☷ <small>{queue.length}</small>
-            </button>
+            <div className="output-controls">
+              {' '}
+              <VolumeControl player={player} cast={cast} />
+              <CastOutputControl cast={cast} />
+              <button
+                className={`icon-button ${queueOpen ? 'active' : ''}`}
+                onClick={onQueue}
+                aria-expanded={queueOpen}
+                aria-label={t(
+                  current?.podcast_id ? 'podcastStage.upNextAria' : 'playerPage.queueAria',
+                )}
+              >
+                <Icon name="queue" /> <small>{queue.length}</small>
+              </button>
+            </div>
           </div>
           <PlaybackError player={player} cast={cast} />
         </>

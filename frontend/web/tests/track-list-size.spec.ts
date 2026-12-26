@@ -143,6 +143,16 @@ test('字号复用于专辑、艺人和歌单歌曲，专辑网格及全屏播�
   await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'large');
   expect((await geometry(page)).height).toBe(80);
   await expect(page.locator('.album-tracks .track-identity > .cover')).toHaveCount(0);
+  await expect(
+    page.locator('.album-detail').getByRole('button', { name: '撒野测试', exact: true }),
+  ).toBeVisible();
+  const songs = page.locator('.album-tracks .track-row');
+  await expect(
+    songs.filter({ hasText: '夜晚测试曲' }).getByRole('button', { name: '撒野测试' }),
+  ).toHaveCount(0);
+  await expect(
+    songs.filter({ hasText: '晴天测试曲' }).getByRole('button', { name: '客席测试' }),
+  ).toBeVisible();
   await page.getByRole('button', { name: '返回专辑', exact: false }).click();
   await tab(page, '艺人');
   await page.getByRole('button', { name: '查看艺人 客席测试', exact: true }).click();

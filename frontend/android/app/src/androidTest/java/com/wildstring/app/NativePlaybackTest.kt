@@ -620,20 +620,14 @@ class NativePlaybackTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(uiString(R.string.settings_title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
             compose.onNodeWithTag("setting-category-appearance").performClick()
-            compose.onNodeWithTag("setting-day-night").performScrollTo().performClick()
-            waitForDialogWindow("dark choice")
-            compose.onNode(hasText(compose.activity.getString(R.string.appearance_dark)) and hasAnyAncestor(isDialog())).performClick()
-            waitForActivityWindow()
-            compose.onNodeWithTag("appearance-dark").assertExists()
-            compose.onNodeWithTag("setting-day-night").performScrollTo().performClick()
-            waitForDialogWindow("light choice")
-            compose.onNode(hasText(compose.activity.getString(R.string.appearance_light)) and hasAnyAncestor(isDialog())).performClick()
-            waitForActivityWindow()
-            compose.onNodeWithTag("appearance-light").assertExists()
-            compose.onNodeWithTag("setting-day-night").performScrollTo().performClick()
-            waitForDialogWindow("system choice")
-            compose.onNode(hasText(compose.activity.getString(R.string.appearance_system)) and hasAnyAncestor(isDialog())).performClick()
-            waitForActivityWindow()
+            for (mode in listOf("dark", "light", "system")) {
+                compose.onNodeWithTag("setting-theme-$mode").performScrollTo().performClick()
+                compose.onNodeWithTag("setting-theme-$mode").assertIsSelected()
+                if (mode != "system") {
+                    compose.onNodeWithTag("appearance-$mode").assertExists()
+                    capture("appearance-$mode.png")
+                }
+            }
             compose.onNodeWithTag("settings-back").performClick()
             compose.onNodeWithTag("setting-category-storage").performClick()
             compose.onNodeWithTag("setting-audio-cache").performScrollTo().performClick()

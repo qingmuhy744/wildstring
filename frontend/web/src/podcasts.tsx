@@ -1769,6 +1769,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         <button
                           type="button"
                           className="episode-play-btn"
+                          aria-current={currentEpisodeId === ep.id ? 'true' : undefined}
                           onClick={() => playEpisode(ep, selectedPodcast)}
                           title={t('podcasts.playEpisodeTitle')}
                           aria-label={t('podcasts.playEpisodeTitle')}

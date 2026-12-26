@@ -712,8 +712,17 @@ test('专辑详情合并曲数，简介按实际溢出折叠', async ({ page, is
   await open();
   const header = page.locator('.album-detail');
   const cover = header.locator('.album-heading-cover');
-  await expect(cover).toHaveCSS('width', isMobile ? '80px' : '120px');
-  await expect(cover).toHaveCSS('height', isMobile ? '80px' : '120px');
+  await expect(cover).toBeVisible();
+  const art = (await cover.boundingBox())!;
+  expect(art.width).toBeCloseTo(art.height);
+  const tracks = (await page.locator('.album-songs').boundingBox())!;
+  if ((await page.locator('.album-layout').boundingBox())!.width >= 840) {
+    expect(art.width).toBeGreaterThanOrEqual(244);
+    expect(art.x + art.width).toBeLessThan(tracks.x);
+  } else {
+    expect(art.width).toBe(isMobile ? 80 : 120);
+    expect(art.y + art.height).toBeLessThan(tracks.y);
+  }
   await expect(header.getByRole('heading')).toHaveCSS('font-size', isMobile ? '24px' : '28px');
   await expect(header.locator('.collection-stat')).toHaveCount(0);
   await expect(header).not.toContainText('不展示的标签');

@@ -214,6 +214,13 @@ test('专辑歌词从页面直接开启，空范围不创建任务', async ({ pa
     .click();
   await page.getByLabel('集合更多操作').click();
   const albumActions = page.locator('.collection-menu > div');
+  const player = (await page.locator('.player').boundingBox())!;
+  await expect
+    .poll(async () => {
+      const bounds = (await albumActions.boundingBox())!;
+      return bounds.y >= 0 && bounds.y + bounds.height <= player.y;
+    })
+    .toBe(true);
   const menu = (await albumActions.boundingBox())!;
   const sidebar = await page.locator('.sidebar').boundingBox();
   expect(menu.x).toBeGreaterThanOrEqual((sidebar?.x ?? 0) + (sidebar?.width ?? 0));

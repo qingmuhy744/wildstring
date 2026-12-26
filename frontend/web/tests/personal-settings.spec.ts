@@ -204,7 +204,7 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
     })
   ).json();
   let settings = await personalSettings(page, 'appearance');
-  await expect(settings.getByLabel('外观模式')).toHaveValue('dark');
+  await expect(settings.getByRole('radio', { name: '深色' })).toBeChecked();
   const sidebar = page.locator('.sidebar-navigation').filter({ visible: true });
   await settings.getByRole('checkbox', { name: '播客', exact: true }).uncheck();
   await settings.getByRole('button', { name: '上移专辑', exact: true }).click();
@@ -228,9 +228,9 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await signIn(page, name, 'personal-test-password');
   settings = await personalSettings(page, 'appearance');
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
-  await expect(settings.getByLabel('外观模式')).toHaveValue('system');
+  await expect(settings.getByRole('radio', { name: '跟随系统' })).toBeChecked();
   await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('medium');
-  await settings.getByLabel('外观模式').selectOption('light');
+  await settings.getByRole('radio', { name: '浅色' }).check();
   await personalCategory(page, 'downloads');
   await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('0');
   await page.getByLabel('默认下载音质', { exact: true }).selectOption('320');
@@ -241,7 +241,7 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).not.toBeChecked();
   await settings.getByRole('button', { name: '恢复默认', exact: true }).click();
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
-  await expect(settings.getByLabel('外观模式')).toHaveValue('dark');
+  await expect(settings.getByRole('radio', { name: '深色' })).toBeChecked();
   await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('large');
   await personalCategory(page, 'downloads');
   await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('192');
