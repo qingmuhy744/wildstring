@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import android.view.ViewTreeObserver
 import androidx.compose.ui.test.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -332,6 +333,23 @@ class NativePlaybackTest {
         assertEquals(artBounds, cover.getBoundsInRoot())
         assertEquals(seekBounds, seek.getBoundsInRoot())
         capture("phone-long-title.png")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val nav = compose.onNodeWithTag("bottom-navigation")
+        val mini = compose.onNodeWithTag("mini-player")
+        compose.waitUntil(10_000) { nav.isDisplayed() && mini.isDisplayed() }
+        nav.assertHeightIsEqualTo(48.dp)
+        mini.assertHeightIsEqualTo(52.dp)
+        val actions = listOf("mini-player-open", "mini-player-toggle", "mini-player-cast", "mini-player-queue")
+        val bounds = actions.map { compose.onNodeWithTag(it).assertIsDisplayed().getBoundsInRoot() }
+        assertTrue(bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
+        assertTrue(bounds.all { it.bottom <= nav.getBoundsInRoot().top })
+        compose.runOnIdle { vm.settings.appearance("light") }
+        capture("phone-mini-light.png", dark = false)
+        compose.runOnIdle { vm.settings.appearance("dark") }
+        capture("phone-mini-dark.png", dark = true)
+        assertEquals(bounds, actions.map { compose.onNodeWithTag(it).getBoundsInRoot() })
+        compose.onNodeWithTag("mini-player-open").performClick()
+        compose.onNodeWithTag("player-phone").assertIsDisplayed()
     }
 
     @Test fun favoriteFailureIsVisibleInThePlayerAndAboveCollapsedPlayback() = withPlayback("favorite-feedback") { session ->

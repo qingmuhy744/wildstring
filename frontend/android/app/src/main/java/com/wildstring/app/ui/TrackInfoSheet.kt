@@ -65,6 +65,7 @@ internal fun TrackInfoSheet(
     track: Track,
     state: MusicState,
     shownTrack: Track?,
+    fromPlayer: Boolean,
     onMore: () -> Unit,
     onEdit: () -> Unit,
     onPlaylist: () -> Unit,
@@ -99,7 +100,7 @@ internal fun TrackInfoSheet(
     val hasDetails = track.format.isNotBlank() || release.isNotEmpty() || track.label.isNotBlank() || track.description.isNotBlank() ||
         track.tags.isNotEmpty() || track.genres.isNotEmpty() || credits.isNotEmpty() || artist != track.artist
 
-    MusicInfoSheet(R.string.track_info, "track-info", onDismiss, headerAction = {
+    MusicInfoSheet(R.string.track_info, "track-info", onDismiss, fromPlayer = fromPlayer, headerAction = {
         if (!track.isPodcast && state.account?.profile in listOf("owner", "librarian", "editor")) {
             IconButton(tactile { follow(onEdit) }, Modifier.testTag("track-info-edit")) {
                 Icon(Icons.Default.Edit, stringResource(R.string.track_edit))

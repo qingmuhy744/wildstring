@@ -1,6 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- English is the default (and the fallback for every non-Chinese locale). Keep keys in sync; scripts/check_i18n_keys.py enforces parity. -->
 <resources>
+    <string name="login_devices">Login devices</string>
+    <string name="login_devices_empty">No devices found. Refresh to check again.</string>
+    <string name="login_current">This device</string>
+    <string name="login_last_seen">Last active  %1$s</string>
+    <string name="login_created">Signed in  %1$s</string>
+    <string name="login_expires">Expires  %1$s</string>
+    <string name="login_revoke_others">Sign out all other devices</string>
+    <string name="login_revoke_title">Sign out %1$s?</string>
+    <string name="login_revoke_all_title">Sign out all other devices?</string>
+    <string name="login_revoke_message">This device will stay signed in. Affected devices will need to sign in again.</string>
+    <string name="login_revoked">Signed out.</string>
+    <string name="qr_login">Sign in with a QR code</string>
+    <string name="qr_code">Code  %1$s</string>
+    <string name="qr_instructions">On your signed-in phone, open Me → Login devices and scan this code. Check that both numbers match.</string>
+    <string name="qr_denied">Sign-in declined. Request a new code to try again.</string>
+    <string name="qr_expired">Code expired. Request a new code to try again.</string>
+    <string name="qr_camera_prompt">Scan the WildString sign-in code</string>
+    <string name="qr_camera_permission">Camera access is off. Allow it in system settings and scan again.</string>
+    <string name="qr_scan">Scan to sign in</string>
+    <string name="qr_invalid">Unrecognized code. Scan a WildString sign-in code.</string>
+    <string name="qr_scan_expired">Request unavailable. Get a new code on the other device and scan again.</string>
+    <string name="qr_confirm_title">Allow this sign-in?</string>
+    <string name="qr_account">Account  %1$s</string>
+    <string name="qr_unencrypted">The other device uses unencrypted HTTP. Only continue on a trusted network.</string>
+    <string name="qr_confirm_hint">Only approve if you requested this sign-in and the numbers match.</string>
+    <string name="qr_approve">Allow sign-in</string>
+    <string name="qr_deny">Decline</string>
+    <string name="qr_approved">Approved. Refresh once the other device signs in.</string>
+    <string name="qr_rejected">Sign-in declined.</string>
     <string name="retry">Retry</string>
     <string name="session_unreachable">Cannot reach the server</string>
     <string name="session_sign_in_again">Sign in again</string>

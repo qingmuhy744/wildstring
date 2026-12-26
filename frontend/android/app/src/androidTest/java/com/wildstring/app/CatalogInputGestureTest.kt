@@ -30,7 +30,6 @@ import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
 import com.wildstring.app.ui.LocalTactileFeedback
 import com.wildstring.app.ui.BottomItems
-import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.TactileKind
 import org.junit.Assert.*
 import org.junit.Rule
@@ -45,13 +44,18 @@ class CatalogInputGestureTest {
         val current = androidx.compose.runtime.mutableStateOf("search")
         compose.setContent {
             CompositionLocalProvider(LocalTactileFeedback provides { effects += it }) {
-                androidx.compose.material3.NavigationBar {
-                    BottomItems(MusicState(tab = current.value)) { events += it; current.value = it }
-                }
+                BottomItems(current.value) { events += it; current.value = it }
             }
         }
+        val destinations = listOf("search", "library", "podcast", "books")
+        fun bounds() = destinations.map { compose.onNodeWithTag("nav-$it").fetchSemanticsNode().boundsInRoot }
+        val initial = bounds()
+        assertTrue(initial.all { kotlin.math.abs((it.width - initial.first().width)) <= 1f })
         val visits = listOf("library", "library", "podcast", "books", "search")
-        visits.forEach { compose.onNodeWithTag("nav-$it").performClick() }
+        visits.forEach {
+            compose.onNodeWithTag("nav-$it").performClick().assertIsSelected()
+            assertEquals(initial, bounds())
+        }
         compose.runOnIdle {
             assertEquals(visits, events)
             assertEquals(List(4) { TactileKind.Select }, effects)

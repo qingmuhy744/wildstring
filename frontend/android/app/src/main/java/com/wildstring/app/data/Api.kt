@@ -45,6 +45,14 @@ interface Api {
     @DELETE("api/v1/lastfm") suspend fun disconnectLastfm(): retrofit2.Response<Unit>
     @GET("api/v1/auth/status") suspend fun status(): AuthStatus
     @POST("api/v1/auth/login") suspend fun login(@Body body: LoginRequest): ResponseBody
+    @POST("api/v1/auth/qr/start") suspend fun startQrLogin(@Body body: JsonObject = JsonObject()): QrLoginRequest
+    @POST("api/v1/auth/qr/poll") suspend fun pollQrLogin(@Body body: QrPoll): QrLoginStatus
+    @POST("api/v1/auth/qr/cancel") suspend fun cancelQrLogin(@Body body: QrPoll)
+    @POST("api/v1/auth/qr/inspect") suspend fun inspectQrLogin(@Body body: QrInspection): QrTarget
+    @POST("api/v1/auth/qr/confirm") suspend fun confirmQrLogin(@Body body: QrDecision)
+    @GET("api/v1/auth/devices") suspend fun loginDevices(): LoginDevices
+    @DELETE("api/v1/auth/devices/{id}") suspend fun revokeLogin(@Path("id") id: String)
+    @DELETE("api/v1/auth/devices") suspend fun revokeOtherLogins()
     @POST("api/v1/auth/logout") suspend fun logout(): retrofit2.Response<Unit>
     @POST("api/v1/auth/password") suspend fun changePassword(@Header("Cookie") cookie: String, @Body body: PasswordChange): retrofit2.Response<Unit>
     @PUT("api/v1/auth/profile") suspend fun updateProfile(@Body body: ProfileUpdate): Account

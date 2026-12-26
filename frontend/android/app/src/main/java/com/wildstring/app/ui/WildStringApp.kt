@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -248,7 +249,8 @@ fun WildStringApp(model: MusicViewModel) {
                 } else key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
                     if (!connected) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
-                        ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
+                        ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError,
+                            connectQr = model::connectQr, cancelQr = model::cancelQr) { servers = true }
                     } else {
                         val indication = ListFeedback(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary)
                         CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication) {
@@ -267,7 +269,7 @@ fun WildStringApp(model: MusicViewModel) {
 }
 
 @Composable
-private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, motionAllowed: Boolean) {
+private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, motionAllowed: Boolean, barHeightPx: Int) {
     AnimatedVisibility(
         visible = state.handoff != null && !state.playing && !state.readingBook,
         enter = if (motionAllowed) {
@@ -296,17 +298,9 @@ private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, moti
         state.handoff?.let { saved ->
             val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
             val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val isTablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-            val bookState by model.bookPlayback.state.collectAsStateWithLifecycle()
-            val bookBarVisible = bookState.book != null &&
-                showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
-                (state.tab != "assistant" || bookState.playing || bookState.buffering)
-            val castState by model.cast.state.collectAsStateWithLifecycle()
-            val miniVisible = bookBarVisible || (castState.remoteTrackId != null) ||
-                (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
-            val dockHeight = (if (miniVisible) 62.dp else 0.dp) + (if (!isTablet && state.tab != "assistant") 80.dp else 0.dp)
+            val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
             val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
-            val bottomPad = navBarBottom + dockHeight + assistantComposer + 12.dp
+            val bottomPad = maxOf(navBarBottom, barHeight) + assistantComposer + 12.dp
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).padding(bottom = bottomPad), contentAlignment = Alignment.BottomCenter) {
                 Surface(
                     Modifier.widthIn(max = 380.dp).fillMaxWidth().testTag("playback-handoff-notice"),
@@ -383,17 +377,21 @@ internal fun ConnectionScreen(
     routes: List<ServerRoute> = emptyList(),
     updater: AppUpdater = AppUpdater.get(LocalContext.current),
     onEdit: () -> Unit = {},
+    connectQr: (String, Boolean) -> Unit = { _, _ -> },
+    cancelQr: () -> Unit = {},
     manageServers: () -> Unit = {},
 ) {
     var server by rememberSaveable(state.serverSelection) { mutableStateOf(state.server) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var localHttp by rememberSaveable { mutableStateOf(state.localHttp) }
-    var insecureHttpWarning by rememberSaveable { mutableStateOf(false) }
+    var warnForQr by remember { mutableStateOf<Boolean?>(null) }
     var updates by rememberSaveable { mutableStateOf(false) }
-    fun submit() {
+    fun submit(qr: Boolean) {
         if (server.trim().startsWith("http://", ignoreCase = true) && !localHttp) {
-            insecureHttpWarning = true
+            warnForQr = qr
+        } else if (qr) {
+            connectQr(server, localHttp)
         } else {
             connect(server, username, password, localHttp)
         }
@@ -435,13 +433,22 @@ internal fun ConnectionScreen(
                 Text(stringResource(R.string.server_allow_http), fontSize = 13.sp)
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = ::submit, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
+            Button(onClick = { submit(false) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
                 if (state.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                 else Text(stringResource(R.string.connect_sign_in))
             }
+            val supportsQr = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+            if (supportsQr) {
+                OutlinedButton({ submit(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    enabled = !state.connecting && server.isNotBlank()) {
+                    Icon(Icons.Default.QrCode, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.qr_login))
+                }
+            }
             val connectionHint = when {
                 state.connecting -> null
-                server.isBlank() || username.isBlank() -> R.string.connection_fields_required
+                !supportsQr && (server.isBlank() || username.isBlank()) -> R.string.connection_fields_required
                 server.trim().startsWith("http://", ignoreCase = true) && !localHttp -> R.string.connection_allow_http_hint
                 else -> R.string.connection_protocol_hint
             }
@@ -452,13 +459,14 @@ internal fun ConnectionScreen(
         if (updates) UpdateSettingsDialog(updater) { updates = false }
         else UpdatePrompt(updater)
     }
-    if (insecureHttpWarning) AlertDialog(
-        onDismissRequest = { insecureHttpWarning = false },
+    state.qrLogin?.let { QrLoginDialog(it, cancelQr) }
+    warnForQr?.let { qr -> AlertDialog(
+        onDismissRequest = { warnForQr = null },
         title = { Text(stringResource(R.string.http_warning_title)) },
         text = { Text(stringResource(R.string.http_warning_message)) },
-        confirmButton = { TextButton({ insecureHttpWarning = false; localHttp = true; connect(server, username, password, true) }) { Text(stringResource(R.string.http_warning_confirm)) } },
-        dismissButton = { TextButton({ insecureHttpWarning = false }) { Text(stringResource(R.string.cancel)) } },
-    )
+        confirmButton = { TextButton({ warnForQr = null; localHttp = true; submit(qr) }) { Text(stringResource(R.string.http_warning_confirm)) } },
+        dismissButton = { TextButton({ warnForQr = null }) { Text(stringResource(R.string.cancel)) } },
+    ) }
 }
 
 private enum class OutputPicker { Player, Book }
@@ -894,16 +902,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                         }
                                     }
-                                    if (showBottomNav) {
-                                        NavigationBar(
-                                            windowInsets = WindowInsets(0, 0, 0, 0),
-                                            containerColor = Color.Transparent,
-                                            tonalElevation = 0.dp,
-                                            modifier = Modifier.testTag("bottom-navigation"),
-                                        ) {
-                                            BottomItems(state, ::selectTab)
-                                        }
-                                    }
+                                    if (showBottomNav) BottomItems(state.tab, ::selectTab)
                                 }
                             }
                         }
@@ -1097,6 +1096,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 ) {
                                                     PersonalHeader(
                                                         vm = vm,
+                                                        openLogins = { feature = "login-devices" },
                                                         state = state,
                                                         compact = false,
                                                         modifier = Modifier.widthIn(max = 280.dp),
@@ -1122,6 +1122,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         } else {
                                             PersonalHeader(
                                                 vm = vm,
+                                                openLogins = { feature = "login-devices" },
                                                 state = state,
                                                 compact = compact,
                                                 modifier = Modifier.fillMaxWidth(),
@@ -1261,7 +1262,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     SettingsTransition(baseIsSettings, motionAllowed, isDetail = { it }, content = baseDestinationContent)
                 }
                 // An offer belongs to the underlying page. Keep it available when the player collapses.
-                PlaybackHandoffNotice(vm, state, motionAllowed)
+                PlaybackHandoffNotice(vm, state, motionAllowed, if (baseIsSettings) settingsBottomPx else catalogBottomPx)
             }
             AnimatedVisibility(
                 visibleState = bookVisibleState,
@@ -1433,7 +1434,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         )
     } else trackInfoTarget?.let { target ->
         val track = target.track
-        TrackInfoSheet(vm, track, state, shownTrack,
+        TrackInfoSheet(vm, track, state, shownTrack, fromPlayer = target.fromPlayer,
             onDismiss = { trackInfoTarget = null },
             onAlbum = {
                 if (!target.fromPlayer && albumId != null && albumId == track.albumId) showAlbumInfo = true
@@ -1624,21 +1625,34 @@ private fun RailItems(state: MusicState, select: (String) -> Unit) {
 }
 
 @Composable
-internal fun RowScope.BottomItems(state: MusicState, select: (String) -> Unit) {
+internal fun BottomItems(current: String, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val feedback = LocalTactileFeedback.current
-    contentDestinations().forEach { (id, label, icon) ->
-        NavigationBarItem(
-            selected = state.tab == id,
-            onClick = {
-                keyboard?.hide()
-                if (state.tab != id) feedback(TactileKind.Select)
-                select(id)
-            },
-            modifier = Modifier.testTag("nav-$id"),
-            icon = { Icon(icon, null) },
-            label = { Text(label, maxLines = 1, softWrap = false) },
-        )
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup().testTag("bottom-navigation")) {
+        contentDestinations().forEach { (id, label) ->
+            val active = current == id
+            Box(
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).testTag("nav-$id")
+                    .selectable(selected = active, role = Role.Tab) {
+                        keyboard?.hide()
+                        if (!active) feedback(TactileKind.Select)
+                        select(id)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label, Modifier.padding(vertical = 8.dp), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleSmall, fontSize = 15.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                )
+                if (active) Spacer(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
+                        .size(18.dp, 3.dp).background(colors.primary, CircleShape),
+                )
+            }
+        }
     }
 }
 

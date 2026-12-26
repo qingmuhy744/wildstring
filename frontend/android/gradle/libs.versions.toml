@@ -23,6 +23,7 @@ test-runner = "1.7.0"
 espresso = "3.7.0"
 
 [libraries]
+zxing = { module = "com.journeyapps:zxing-android-embedded", version = "4.3.0" }
 ink-brush = { module = "androidx.ink:ink-brush", version.ref = "ink" }
 ink-strokes = { module = "androidx.ink:ink-strokes", version.ref = "ink" }
 ink-geometry = { module = "androidx.ink:ink-geometry", version.ref = "ink" }

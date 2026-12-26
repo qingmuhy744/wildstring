@@ -493,6 +493,23 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         }
         return api().catalogGaps(payload)
     }
+    // A failed or cancelled login must neither send nor overwrite the saved session for this address.
+    suspend fun authenticate(base: HttpUrl, signIn: suspend (Api) -> Unit): Pair<AuthStatus, String> {
+        val request = ServerRequestState("login", base)
+        var cookie: String? = null
+        val isolated = client.newBuilder().apply { interceptors().clear() }
+            .addInterceptor(OriginGuard({ base }))
+            .addInterceptor(ScopedSessionInterceptor({ request }, { cookie }, { _, value -> cookie = value }))
+            .build()
+        val api = Retrofit.Builder().baseUrl(base).client(isolated)
+            .addConverterFactory(GsonConverterFactory.create(networkGson())).build().create(Api::class.java)
+        check(api.status().configured) { AppLanguage.string(R.string.vm_init_admin_first) }
+        signIn(api)
+        val status = api.status()
+        check(status.authenticated) { AppLanguage.string(R.string.vm_login_failed) }
+        return status to checkNotNull(cookie) { AppLanguage.string(R.string.srv_route_no_session_returned) }
+    }
+
     suspend fun status(): AuthStatus {
         val owner = session.cacheScope()
         val endpoint = session.endpoint
