@@ -140,12 +140,12 @@ func TestSQLiteUnsupportedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("PRAGMA user_version=89"); err != nil {
+	if _, err = db.Exec("PRAGMA user_version=90"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
 	_, err = importSQLite(context.Background(), nil, sqliteImportOptions{sqlitePath: path, dataDir: dir, dryRun: true})
-	if err == nil || !strings.Contains(err.Error(), "unsupported SQLite schema version 89") {
+	if err == nil || !strings.Contains(err.Error(), "unsupported SQLite schema version 90") {
 		t.Fatalf("schema check: %v", err)
 	}
 }
