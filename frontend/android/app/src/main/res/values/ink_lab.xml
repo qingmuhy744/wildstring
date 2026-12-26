@@ -8,11 +8,10 @@
     <string name="ink_worker_notes">Allow worker nodes to process notes</string>
     <string name="ink_worker_notes_detail">Separate consent. Disabling keeps local ink and keyword search.</string>
     <string name="ink_notes">Notes</string>
-    <string name="ink_book">Notes in this book</string>
     <string name="ink_magnify">Writing window</string>
     <string name="ink_newline">New line</string>
-    <string name="ink_none">Write on a page with your pen to add a note here.</string>
-    <string name="ink_search">Page number or recognized handwriting</string>
+    <string name="ink_none">No notes yet. Return to the page to add a sticky note.</string>
+    <string name="ink_search">Search pages, sticky notes or handwriting</string>
     <string name="ink_no_matches">No matching notes</string>
     <string name="ink_convert">Convert to text</string>
     <string name="ink_drag">Hold to drag the selected ink as an image</string>

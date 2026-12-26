@@ -155,10 +155,10 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 	case "albums":
 		listing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
 			jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
-			'library_id',(array_agg(library_id ORDER BY (metadata->>'has_cover')::boolean DESC NULLS LAST,coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),id))[1],
+			'library_id',(array_agg(library_id ORDER BY (cover_path IS NOT NULL) DESC,coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),id))[1],
 			'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
 			'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
-			'cover_track_id',(array_agg(id ORDER BY (metadata->>'has_cover')::boolean DESC NULLS LAST,id))[1],
+			'cover_track_id',(array_agg(id ORDER BY (cover_path IS NOT NULL) DESC,id))[1],
 			'added_at',max(metadata->>'added_at'),
 			'release_date',min(nullif(metadata->>'release_date','')),
 			'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END) AS document,
@@ -175,7 +175,7 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 		listing = `SELECT a.id,a.sort_key,jsonb_build_object('id',a.id,'name',a.name,
 			'track_count',count(*),'album_count',count(DISTINCT nullif(v.metadata->>'album_id','')),
 			'duration_ms',sum((v.metadata->>'duration_ms')::bigint),
-			'cover_track_id',(array_agg(v.id ORDER BY (v.metadata->>'has_cover')::boolean DESC NULLS LAST,v.id))[1]) AS document
+			'cover_track_id',(array_agg(v.id ORDER BY (v.cover_path IS NOT NULL) DESC,v.id))[1]) AS document
 			FROM artists a JOIN (SELECT DISTINCT track_id,artist_id FROM track_artists WHERE $7='' OR role=$7) ta ON ta.artist_id=a.id
 			JOIN matched v ON v.id=ta.track_id WHERE `
 		if q.Get("exact") == "true" {

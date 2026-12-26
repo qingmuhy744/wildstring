@@ -403,6 +403,7 @@
     <string name="queue_move_down">Move down</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_undo">Undo</string>
+    <string name="queue_removed_count">Removed · %1$d</string>
     <string name="queue_removed">Removed</string>
     <string name="remove_named">Remove %1$s</string>
     <string name="smart_playlist_suffix"> · Smart playlist</string>

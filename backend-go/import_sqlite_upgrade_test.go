@@ -24,7 +24,10 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
 	}
 	defer source.Close()
 	_, err = source.Exec(`
-		INSERT INTO podcast_resource_state(episode_id,protected,zero_since,version) VALUES ('ep-1',0,1793896337.3668807,3);
+		PRAGMA user_version=89;
+        CREATE TABLE book_pdf_stickies(book_id TEXT,user_id TEXT,sha256 TEXT,page INTEGER,id TEXT,x REAL,y REAL,text TEXT,strokes_json TEXT,version INTEGER);
+        INSERT INTO book_pdf_stickies SELECT book_id,'admin',sha256,0,'aa713780-a85c-48dd-8ddc-1ce13e666c33',0.50,0.25,'便签','[]',2 FROM book_ebooks;
+        INSERT INTO podcast_resource_state(episode_id,protected,zero_since,version) VALUES ('ep-1',0,1793896337.3668807,3);
 		INSERT INTO podcast_resource_refs(user_id,episode_id,manual,automatic,created_at) VALUES('admin','ep-1',0,1,0);
 		INSERT INTO compute_jobs(id,episode_id,status,result_json,created_at,updated_at)
 			VALUES ('job','ep-1','completed','{"duration":2}',datetime('now'),datetime('now'));
@@ -71,6 +74,7 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
+		`SELECT text='便签' AND strokes_json='[]'::jsonb AND version=2 FROM book_pdf_stickies WHERE page=0 AND user_id='admin'`,
 		`SELECT extract(epoch from zero_since)::bigint=1793896337 AND NOT protected FROM podcast_resource_state`,
 		`SELECT EXISTS(SELECT FROM podcast_automatic_saves) AND NOT EXISTS(SELECT FROM podcast_saved_episodes)`,
 		`SELECT raw_segments_json->0->>'text'='one' AND polished_segments_json->0->>'text'='two' AND result_json->>'duration'='2' FROM podcast_episode_transcripts t JOIN compute_jobs j ON j.id=t.job_id`,

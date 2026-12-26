@@ -136,6 +136,21 @@ data class PdfInk(
     @SerializedName("strokes") val strokes: List<PdfStroke>,
     @SerializedName("format") val format: String = "google_ink_v1",
 )
+data class PdfPin(
+    @SerializedName("id") val id: String,
+    @SerializedName("page") val page: Int,
+    @SerializedName("x") val x: Float,
+    @SerializedName("y") val y: Float,
+    @SerializedName("text") val text: String = "",
+    @SerializedName("version") val version: Int = 0,
+)
+data class PdfSticky(
+    @SerializedName("x") val x: Float,
+    @SerializedName("y") val y: Float,
+    @SerializedName("text") val text: String,
+    @SerializedName("strokes") val strokes: List<PdfStroke>,
+    @SerializedName("version") val version: Int,
+)
 data class PdfSearchHit(
     @SerializedName("page") val page: Int,
     @SerializedName("excerpt") val excerpt: String,

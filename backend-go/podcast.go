@@ -47,9 +47,9 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/podcasts/resume-mode", s.protected(s.savePodcastResume))
 }
 
-const showDocuments = `SELECT s.metadata || jsonb_build_object('id',s.id,'title',s.title,
+const showDocuments = `SELECT (s.metadata - 'upstream_cover') || jsonb_build_object('id',s.id,'title',s.title,
 	'publisher_version',s.publisher_version,'publisher',(SELECT jsonb_build_object('id',pp.id,'name',pp.name) FROM podcast_publishers pp WHERE pp.id=s.publisher_id),
-	'followed',f.user_id IS NOT NULL,'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END,
+	'followed',f.user_id IS NOT NULL,'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=s.id) THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END,
 	'follower_count',(SELECT count(*) FROM podcast_follows WHERE show_id=s.id),
 	'total_episodes',count(e.id),'downloaded_episodes',count(e.id) FILTER(WHERE e.relative_path<>''),
 	'unplayed_episodes',count(e.id) FILTER(WHERE NOT coalesce(p.completed,false))) AS document
@@ -61,7 +61,7 @@ const episodeDocuments = `SELECT e.metadata || jsonb_build_object(
 	'id',e.id,'podcast_id',e.show_id,'position_seconds',coalesce(p.position_seconds,0),
 	'progress_version',coalesce(p.version,0),'completed',coalesce(p.completed,false),'favorite',f.user_id IS NOT NULL,
 	'favorited',f.user_id IS NOT NULL,'loved',f.user_id IS NOT NULL,'favorited_at',f.created_at,
-	'podcast_title',p_show.title,'author',p_show.metadata->>'author','cover_url',CASE WHEN coalesce(p_show.metadata->>'upstream_cover','')<>'' THEN '/api/v1/podcasts/'||p_show.id||'/cover' ELSE '' END,'last_listened_at',p.updated_at,
+	'podcast_title',p_show.title,'author',p_show.metadata->>'author','cover_url',CASE WHEN coalesce(p_show.metadata->>'upstream_cover','')<>'' OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=p_show.id) THEN '/api/v1/podcasts/'||p_show.id||'/cover' ELSE '' END,'last_listened_at',p.updated_at,
 	'download_status',coalesce(j.status,CASE WHEN e.relative_path<>'' THEN 'downloaded' ELSE 'none' END),
 	'resource_saved',saved.user_id IS NOT NULL,'resource_automatic',automatic.user_id IS NOT NULL,
 	'resource_playback_cached',cached.user_id IS NOT NULL,

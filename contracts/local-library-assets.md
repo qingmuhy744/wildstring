@@ -17,9 +17,11 @@
 
 导入时，服务端按顺序查找封面。
 
-1. 先尝试用 FFmpeg 提取音频中的内嵌图片。
+1. 优先读取音频标签中的内嵌图片，原生解析失败时尝试 FFmpeg。
 2. 再查找同目录下与音频同名的图片。
 3. 最后依次尝试 `cover`、`folder`、`front`。外置图片按 `.jpg`、`.jpeg`、`.png` 的顺序查找，文件名匹配不区分大小写。
+
+SQLite 迁移也从音频和同目录图片恢复封面，分碟目录还会检查专辑根目录。手动指定的封面优先于恢复的图片。
 
 服务端校验 JPEG 和 PNG 的格式与尺寸，单张上限 8 MiB、2000 万像素。缩略图按托管路径、文件大小、修改时间和尺寸分档缓存于 `cache/covers/`，不改音频或源图。封面接口在先完成会话与曲库授权后返回 `Cache-Control: private, no-cache`、强内容 SHA-256 `ETag`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `nosniff`，支持 `If-None-Match` 条件请求返回 `304 Not Modified`；外置图片改动或曲库重扫后可刷新验证。其余音频串流（`/stream`）与歌词接口（`/lyrics`）继续返回 `private, no-store` 并先认证。
 

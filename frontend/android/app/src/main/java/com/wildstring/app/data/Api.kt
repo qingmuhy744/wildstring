@@ -110,6 +110,11 @@ interface Api {
     suspend fun pdfOutline(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<BookChapter>
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/search")
     suspend fun pdfSearch(@Path("id") id: String, @Path("sha") sha: String, @Query("q") query: String, @Tag owner: RequestOwner): BookItems<PdfSearchHit>
+    @GET suspend fun pdfPins(@Url url: String, @Tag owner: RequestOwner): List<PdfPin>
+    @GET suspend fun pdfSticky(@Url url: String, @Tag owner: RequestOwner): PdfSticky
+    @PUT suspend fun savePdfSticky(@Url url: String, @Body sticky: PdfSticky, @Tag owner: RequestOwner): JsonObject
+    @DELETE suspend fun deletePdfSticky(@Url url: String, @Query("version") version: Int, @Tag owner: RequestOwner)
+    @POST suspend fun pdfExcerpt(@Url url: String, @Body area: JsonObject, @Tag owner: RequestOwner): ResponseBody
     @GET suspend fun pdfLines(@Url url: String, @Tag owner: RequestOwner): List<List<Float>>
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/ink-pages")
     suspend fun inkPages(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<InkPageSummary>

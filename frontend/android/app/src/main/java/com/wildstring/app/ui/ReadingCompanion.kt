@@ -36,6 +36,7 @@ private val citation = Regex("""\[(\d+)\]""")
 internal class ReadingQuestion(
     val book: String, val edition: BookManifest, val spine: Int,
     private val anchor: Int, private val offset: Int, val range: BookSelection?,
+    val pdf: PdfExcerpt? = null,
 ) {
     val endBlock: Int get() = range?.endBlock ?: anchor
     val endOffset: Int get() = range?.end ?: offset
@@ -55,7 +56,7 @@ internal class ReadingQuestion(
             "mode" to if (full) "full" else "safe", "subject" to (if (card) name else ""), "card" to card,
             "start" to range?.let { point(it.block, it.start) },
             "end" to point(range?.endBlock ?: anchor, range?.end ?: offset),
-        )
+        ).apply { if (pdf != null) add("pdf", pdf.selection) }
     }
 }
 
@@ -89,11 +90,11 @@ internal fun ProvideAssistantModels(vm: MusicViewModel, content: @Composable () 
 }
 
 @Composable
-internal fun CompanionModel(selected: String, enabled: Boolean, notice: Int, change: (String) -> Unit) {
+internal fun CompanionModel(selected: String, enabled: Boolean, notice: Int?, change: (String) -> Unit) {
     AgentConnectionChoice(LocalAssistantModels.current, selected, enabled, compact = true) {
         if (it != null && it != selected) change(it)
     }
-    Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
+    if (notice != null) Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -132,7 +133,12 @@ internal fun ReadingCompanion(
     var error by remember(question.book) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val recap = stringResource(R.string.book_recall_here)
-    val failed = stringResource(R.string.book_recall_error)
+    val pdf = question.pdf
+    val failed = stringResource(when {
+        pdf == null -> R.string.book_recall_error
+        pdf.bitmap != null -> R.string.pdf_image_failed
+        else -> R.string.pdf_ask_failed
+    })
     val tooLong = stringResource(R.string.book_recall_long)
 
     DisposableEffect(Unit) {
@@ -225,7 +231,7 @@ internal fun ReadingCompanion(
 
     fun ask(text: String, card: Boolean = false) {
         if (busy) return
-        val quote = question.range?.text.orEmpty()
+        val quote = pdf?.text ?: question.range?.text.orEmpty()
         if (quote.codePointCount(0, quote.length) + text.codePointCount(0, text.length) > 8000) {
             error = tooLong
             return
@@ -239,8 +245,10 @@ internal fun ReadingCompanion(
                 if (ephemeral) {
                     val turnsArray = JsonArray().apply {
                         ephemeralReplies.takeLast(3).forEach { turn ->
-                            add(jsonBody("role" to "user", "content" to turn.prompt.take(1200), "end" to turn.scope?.objectOrNull("end")))
-                            add(jsonBody("role" to "assistant", "content" to turn.message.text("content").take(1200), "end" to turn.scope?.objectOrNull("end")))
+                            add(jsonBody("role" to "user", "content" to turn.prompt.take(1200), "end" to turn.scope?.objectOrNull("end"),
+                                "pdf" to turn.scope?.objectOrNull("pdf")))
+                            add(jsonBody("role" to "assistant", "content" to turn.message.text("content").take(1200), "end" to turn.scope?.objectOrNull("end"),
+                                "pdf" to turn.scope?.objectOrNull("pdf")))
                         }
                     }
                     val result = vm.agent.request(
@@ -295,7 +303,8 @@ internal fun ReadingCompanion(
         return
     }
     val scroll = rememberScrollState()
-    val chapter = question.edition.chapters.getOrNull(question.spine)?.title.orEmpty()
+    val chapter = if (pdf != null) stringResource(R.string.pdf_page_number_label, question.spine + 1)
+        else question.edition.chapters.getOrNull(question.spine)?.title.orEmpty()
     val currentEnd = question.endBlock
     val currentOffset = question.endOffset
     val activeTurns = (if (ephemeral) ephemeralReplies else replies).filter { turn ->
@@ -431,7 +440,7 @@ internal fun ReadingCompanion(
             }
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompanionModel(model, !busy, R.string.book_model_notice) {
+            CompanionModel(model, !busy, R.string.book_model_notice.takeIf { pdf == null }) {
                 model = it
                 if (ephemeral) ephemeralReplies.clear()
                 else {
@@ -443,6 +452,7 @@ internal fun ReadingCompanion(
                 Text(if (full) stringResource(R.string.book_full) else stringResource(R.string.book_scope, chapter))
                 Icon(Icons.Default.ArrowDropDown, null)
             }
+            if (pdf != null) PdfExcerptPreview(pdf, !busy, restart)
             question.range?.let {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text(it.text, Modifier.padding(10.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -457,7 +467,15 @@ internal fun ReadingCompanion(
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
             }
-            if (activeTurns.isEmpty()) {
+            if (pdf != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (label in listOfNotNull(R.string.pdf_appreciate, R.string.pdf_plain_language,
+                        R.string.pdf_describe.takeIf { pdf.bitmap != null })) {
+                        val title = stringResource(label)
+                        SuggestionChip({ ask(title) }, { Text(title) }, enabled = !busy)
+                    }
+                }
+            } else if (activeTurns.isEmpty()) {
                 FlowRow {
                     TextButton({ ask(recap) }, enabled = !busy, modifier = Modifier.testTag("reading-recap")) {
                         Text(recap)
@@ -471,14 +489,18 @@ internal fun ReadingCompanion(
                 }
             }
             activeTurns.forEach { turn ->
-                val prompt = turn.prompt
+                val sourcePage = turn.scope?.objectOrNull("end")?.number("spine_index")?.toInt()
+                val prompt = if (pdf != null && sourcePage != null) {
+                    stringResource(R.string.pdf_page_number_label, sourcePage + 1) + " · " + turn.prompt
+                } else turn.prompt
                 val message = turn.message
                 val anchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
                 Surface(Modifier.align(Alignment.End).bringIntoViewRequester(anchor),
                     color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
                     Text(prompt, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                 }
-                LaunchedEffect(Unit) {
+                val sameSelection = sourcePage == question.spine && turn.scope.objectOrNull("pdf") == pdf?.selection
+                if (pdf == null || sameSelection) LaunchedEffect(Unit) {
                     withFrameNanos { }
                     scroll.scrollTo(scroll.maxValue)
                     anchor.bringIntoView()

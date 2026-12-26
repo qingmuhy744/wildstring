@@ -80,6 +80,8 @@ func buildSQLiteFixture(t *testing.T) migrationFixture {
 		t.Fatal(err)
 	}
 	write(filepath.Join("avatars", tokenHash("listener1")+".jpg"), avatar.Bytes())
+	write("library/COVER.JPG", avatar.Bytes())
+	write("podcasts/podcast-show-1/cover.jpg", avatar.Bytes())
 	write("books/bl-1/bk-1/sample.pdf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"))
 	write("agent-secrets/"+fx.ConnSecret, []byte("sk-test-key-value"))
 	write("agent-secrets/"+fx.TgSecret, []byte("123456:ABCDEF"))
@@ -330,6 +332,21 @@ func TestImportSQLiteEndToEnd(t *testing.T) {
 		resp.Body.Close()
 		if err != nil || resp.StatusCode != want || want == 200 && !bytes.Equal(body, picture) {
 			t.Fatalf("avatar: got %d, want %d with original account image: %v", resp.StatusCode, want, err)
+		}
+	}
+
+	// No live upstream or per-track cache is required after migrating artwork.
+	for _, path := range []string{"/podcasts/show-1/cover", "/tracks/" + fx.TrackIDs[0] + "/cover?size=320"} {
+		req, _ := http.NewRequest("GET", srv.URL+"/api/v1"+path, nil)
+		req.AddCookie(adminCookie)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = jpeg.DecodeConfig(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("%s: %d, %v", path, res.StatusCode, err)
 		}
 	}
 

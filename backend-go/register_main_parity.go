@@ -82,6 +82,11 @@ func (s *server) registerMainParity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/books/notes/search", s.protected(s.searchBookNotes))
 
 	// Bookshelf PDF rendering, text & ink annotations
+	mux.HandleFunc("POST /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/excerpt", s.protected(s.bookPDFExcerpt))
+	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/stickies", s.protected(s.bookPDFStickies))
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/v1/books/{book}/ebook/pdf/{sha256}/{page}/stickies/{sticky}", s.protected(s.bookPDFSticky))
+	}
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/outline", s.protected(s.bookPDFOutline))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/search", s.protected(s.bookPDFSearch))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/pdf/{sha256}/ink-pages", s.protected(s.bookPDFInkPages))

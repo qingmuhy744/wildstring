@@ -132,4 +132,26 @@
     <string name="pdf_reset_scope">重置翻页、缩放、手写笔、荧光笔吸附和笔栏位置。保留笔迹、自建笔具和缓存设置。</string>
     <string name="pdf_centre_tap">点按示意</string>
     <string name="pdf_hand_signals">设备检测</string>
+    <string name="pdf_box_text">框选文字</string>
+    <string name="pdf_box_image">框选图片</string>
+    <string name="pdf_ask_page">问本页</string>
+    <string name="pdf_reselect">重新框选</string>
+    <string name="pdf_share_text">发送时会分享这段文字。</string>
+    <string name="pdf_share_image">发送图片需选择支持看图的模型。</string>
+    <string name="pdf_appreciate">赏析</string>
+    <string name="pdf_plain_language">译成白话</string>
+    <string name="pdf_describe">解读图片</string>
+    <string name="pdf_image_failed">图片问答失败，请确认模型支持看图后重试。</string>
+    <string name="pdf_ask_failed">未能完成提问，请重试。</string>
+    <string name="pdf_sticky">便签</string>
+    <string name="pdf_sticky_add">添加便签</string>
+    <string name="pdf_sticky_place">点按页面放置便签</string>
+    <string name="pdf_sticky_text">文字</string>
+    <string name="pdf_sticky_ink">手写</string>
+    <string name="pdf_sticky_handwritten">手写便签</string>
+    <string name="pdf_sticky_hint">写点什么…</string>
+    <string name="pdf_sticky_delete">删除这张便签？</string>
+    <string name="pdf_sticky_conflict">其他设备已修改或删除这张便签，请关闭后重新打开。</string>
+    <string name="pdf_contents_notes">目录与批注</string>
+    <string name="pdf_sticky_full">手写便签已满，请撤销部分笔画后重试。</string>
 </resources>

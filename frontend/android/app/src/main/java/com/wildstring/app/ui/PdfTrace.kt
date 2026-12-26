@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
@@ -113,17 +114,18 @@ private data class TrialPoint(val x: Float, val y: Float, val pressure: Float, v
 
 @Composable
 internal fun PenSample(brush: PdfBrush) {
-    val samples = remember { mutableStateListOf<TrialPoint>() }
+    val strokes = remember { mutableStateListOf<List<TrialPoint>>() }
     Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium)
         .background(lightColors.background), contentAlignment = Alignment.CenterStart) {
         if (brush.nib == Nib.Marker) {
             Text(stringResource(R.string.pdf_sample), Modifier.padding(start = 24.dp), color = lightColors.onBackground)
         }
-        Canvas(Modifier.fillMaxSize().padding(end = 44.dp).pointerInput(Unit) {
+        Canvas(Modifier.fillMaxSize().padding(end = 48.dp).testTag("pen-sample").pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
-                samples.clear()
+                val samples = mutableStateListOf<TrialPoint>()
+                strokes.add(samples)
                 samples.add(TrialPoint(down.position.x, down.position.y, down.pressure, down.uptimeMillis))
                 while (true) {
                     val point = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
@@ -135,20 +137,27 @@ internal fun PenSample(brush: PdfBrush) {
         }) {
             val w = size.width
             val aspect = size.height / w
+            val path = Path()
             val trace = PdfTrace(aspect)
-            if (samples.isEmpty()) {
+            fun outline() {
+                val sizes = if (brush.variable) trace.widths else List(trace.points.size) { brush.width }
+                val weights = sizes.map { it * 800f / w * density }
+                trace.points.indices.forEach { path.outlineSample(aspect, trace.points, weights, it) }
+            }
+            if (strokes.isEmpty()) {
                 for (i in 0..90) {
                     val t = i / 90f
                     trace.add(brush, .1f + .82f * t, if (brush.tool == "marker") .5f else .5f + .24f * sin(13f * t),
                         .5f + .45f * sin(9f * t), i == 90, w)
                 }
-            } else samples.forEachIndexed { i, (x,y,force,time) ->
-                trace.add(brush, x / w, y / size.height, force, i == samples.lastIndex, w, time)
+                outline()
+            } else strokes.forEach { samples ->
+                trace.clear()
+                samples.forEachIndexed { i, (x, y, force, time) ->
+                    trace.add(brush, x / w, y / size.height, force, i == samples.lastIndex, w, time)
+                }
+                outline()
             }
-            val path = Path()
-            val sizes = if (brush.variable) trace.widths else List(trace.points.size) { brush.width }
-            val weights = sizes.map { it * 800f / w * density }
-            trace.points.indices.forEach { path.outlineSample(aspect, trace.points, weights, it) }
             val canvas = drawContext.canvas.nativeCanvas
             canvas.save()
             canvas.scale(w, w)
@@ -157,10 +166,10 @@ internal fun PenSample(brush: PdfBrush) {
             })
             canvas.restore()
         }
-        if (samples.isEmpty()) Text(stringResource(R.string.pdf_try),
+        if (strokes.isEmpty()) Text(stringResource(R.string.pdf_try),
             Modifier.align(Alignment.BottomEnd).padding(6.dp), style = MaterialTheme.typography.labelSmall,
             color = lightColors.onSurfaceVariant)
-        if (samples.isNotEmpty()) IconButton({ samples.clear() }, Modifier.align(Alignment.CenterEnd)) {
+        if (strokes.isNotEmpty()) IconButton({ strokes.clear() }, Modifier.align(Alignment.CenterEnd)) {
             Icon(Icons.Default.Refresh, stringResource(R.string.pdf_sample_clear), tint = lightColors.onBackground)
         }
     }

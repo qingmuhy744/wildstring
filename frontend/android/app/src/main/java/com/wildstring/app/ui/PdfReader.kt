@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -125,10 +128,14 @@ internal fun PdfReader(
             page = target
         }
     }
-    var notes by remember { mutableStateOf(false) }
+    val stickies = remember(edition) {
+        edition?.let { PdfStickies("api/v1/books/${book.id}/ebook/pdf/${it.sha256}", repository.api(), owner) }
+    }
+    stickies?.SyncAndEdit()
+    val placing = stickies?.placing == true
+    var notebook by remember { mutableStateOf<PdfTab?>(null) }
     var magnify by remember { mutableStateOf(false) }
     var aspect by remember(page) { mutableFloatStateOf(1f) }
-    var outline by remember { mutableStateOf(false) }
     var jump by remember { mutableStateOf(false) }
     var resetZoom by remember { mutableIntStateOf(0) }
     // Fold orientation into the reset token so rotating the device (with configChanges)
@@ -146,6 +153,15 @@ internal fun PdfReader(
     var fullscreen by remember { mutableStateOf(false) }
     var gestures by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    val hasAI = LocalAssistantModels.current.isNotEmpty()
+    var asking by remember(path, hasAI) { mutableStateOf<PdfAsk?>(null) }
+    val ask = asking
+    val area = ask?.area
+    if (placing) LaunchedEffect(Unit) {
+        magnify = false
+        asking = null
+        searchOpen = false
+    }
     var closing by remember { mutableStateOf(false) }
     fun requestClose() {
         closing = true
@@ -168,7 +184,7 @@ internal fun PdfReader(
             if (result == SnackbarResult.ActionPerformed) {
                 when (event) {
                     is RecognitionCompletionEvent.SelectionDone -> convertStrokes = ink?.strokes.orEmpty()
-                    is RecognitionCompletionEvent.BookDone -> notes = true
+                    is RecognitionCompletionEvent.BookDone -> notebook = PdfTab.Notes
                 }
             }
         }
@@ -198,6 +214,8 @@ internal fun PdfReader(
     }
     BackHandler {
         when {
+            placing -> stickies.placing = false
+            ask != null -> asking = null
             searchOpen -> searchOpen = false
             fullscreen -> {
                 fullscreen = false
@@ -246,12 +264,18 @@ internal fun PdfReader(
                                 pad, pens, ink, zoomResetToken, scale, { updateScale(it) }, fullscreen, pages, direction,
                                 magnify = magnify && pad, dismissLens = { magnify = false }, onAspect = { aspect = it },
                                 enterAtBottom = atBottom,
-                                highlights = if (highlightPage == page) highlightRects else emptyList(),
+                                stickies = checkNotNull(stickies), showPins = ask == null,
+                                selectExcerpt = if (ask != null && area == null) ({ ask.area = it }) else null,
+                                highlights = when {
+                                    area != null -> listOf(listOf(area.left, area.top, area.right, area.bottom))
+                                    ask == null && highlightPage == page -> highlightRects
+                                    else -> emptyList()
+                                },
                                 previousScreen = { if (page > 0) move(page - 1, true) },
                                 discard = { drafts.discard(book.id, document.sha256, page) },
                                 chromeTopInset = if (chromeVisible) 52.dp else 0.dp,
                                 closing = closing,
-                                keysEnabled = !searchOpen && !outline && !notes && !jump && !gestures &&
+                                keysEnabled = !searchOpen && notebook == null && ask == null && !placing && stickies?.editor == null && !jump && !gestures &&
                                     !magnify && !closing && convertStrokes == null && !pens.settings,
                             ) { delta ->
                                 if (delta == 0) chromeVisible = !chromeVisible
@@ -259,20 +283,31 @@ internal fun PdfReader(
                             }
                         }
                     }
-                    if (pad) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) 52.dp else 0.dp) { picked -> convertStrokes = picked }
+                    if (pad && ask == null && !placing) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) 52.dp else 0.dp) { picked -> convertStrokes = picked }
                 }
 
                 // Overlay top bar preserves exact PDF coordinates and ink positions during chrome toggle.
                 val barContent: @Composable () -> Unit = {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
                         modifier = Modifier.fillMaxWidth().testTag("pdf-top-bar"),
                     ) {
                         Column {
                             Row(
                                 Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            ) tools@{
+                                if (placing) {
+                                    IconButton({ stickies.placing = false }) {
+                                        Icon(Icons.Default.Close, stringResource(R.string.cancel))
+                                    }
+                                    Text(stringResource(R.string.pdf_sticky_place), style = MaterialTheme.typography.titleMedium)
+                                    return@tools
+                                }
+                                if (ask != null && area == null) {
+                                    PdfAskTools(ask) { asking = null }
+                                    return@tools
+                                }
                                 IconButton(::requestClose) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                                 }
@@ -284,27 +319,37 @@ internal fun PdfReader(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 if (count > 0) {
-                                    IconButton({ searchOpen = !searchOpen }, Modifier.testTag("pdf-search")) {
+                                    if (hasAI) {
+                                        val startAsk = {
+                                            searchOpen = false
+                                            magnify = false
+                                            asking = if (ask == null) PdfAsk() else null
+                                        }
+                                        if (wide) TextButton(startAsk, Modifier.testTag("pdf-ask")) {
+                                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(20.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(stringResource(R.string.book_ask_ai))
+                                        } else IconButton(startAsk, Modifier.testTag("pdf-ask")) {
+                                            Icon(Icons.Default.AutoAwesome, stringResource(R.string.book_ask_ai))
+                                        }
+                                    }
+                                    IconButton({ asking = null; searchOpen = !searchOpen }, Modifier.testTag("pdf-search")) {
                                         Icon(Icons.Default.Search, stringResource(R.string.books_search))
                                     }
-                                    IconButton({ outline = true }, Modifier.testTag("pdf-reader-contents")) {
-                                        Icon(Icons.Default.List, stringResource(R.string.books_contents))
-                                    }
-                                    if (pad) {
-                                        TextButton({ notes = true }, Modifier.testTag("pdf-notes")) {
-                                            Box {
-                                                Icon(Icons.Default.EditNote, null)
-                                                if (recognitionBusy) {
-                                                    Box(
-                                                        Modifier.align(Alignment.TopEnd).size(8.dp)
-                                                            .background(MaterialTheme.colorScheme.primary, CircleShape)
-                                                            .testTag("pdf-notes-busy-badge"),
-                                                    )
-                                                }
-                                            }
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(stringResource(R.string.ink_notes))
+                                    IconButton({
+                                        asking = null
+                                        notebook = PdfTab.Contents
+                                        stickies?.let { it.refresh++ }
+                                    }, Modifier.testTag("pdf-reader-contents")) {
+                                        Box {
+                                            Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.pdf_contents_notes))
+                                            if (recognitionBusy) Box(Modifier.align(Alignment.TopEnd).size(8.dp)
+                                                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                                .testTag("pdf-notes-busy-badge"))
                                         }
+                                    }
+                                    if (pad) IconButton({ stickies?.placing = true }, Modifier.testTag("pdf-add-sticky")) {
+                                        Icon(Icons.AutoMirrored.Filled.NoteAdd, stringResource(R.string.pdf_sticky_add))
                                     }
                                     val number = stringResource(R.string.pdf_page, page + 1, count)
                                     TextButton(
@@ -339,12 +384,17 @@ internal fun PdfReader(
                                         MagnifyPenIcon(stringResource(R.string.ink_magnify))
                                     }
                                 }
-                                PdfZoom(scale) { updateScale(it, reset = true) }
+                                val toggleFullscreen = {
+                                    fullscreen = !fullscreen
+                                    if (fullscreen) chromeVisible = false
+                                }
+                                PdfZoom(scale, compact = !pad || searchOpen, fullscreen, toggleFullscreen,
+                                    settings = { gestures = true },
+                                    addSticky = if (!pad) ({ stickies?.placing = true }) else null,
+                                ) { updateScale(it, reset = true) }
+                                if (!pad || searchOpen) return@tools
                                 IconButton(
-                                    onClick = {
-                                        fullscreen = !fullscreen
-                                        if (fullscreen) chromeVisible = false
-                                    },
+                                    onClick = toggleFullscreen,
                                     modifier = Modifier.testTag("pdf-fullscreen"),
                                 ) {
                                     Icon(
@@ -372,6 +422,12 @@ internal fun PdfReader(
                 }
 
                 SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
+                if (ask != null && area != null && document != null && path != null) {
+                    val title = stringResource(R.string.book_ask_ai) + " · " + stringResource(R.string.pdf_page_number_label, page + 1)
+                    BookReaderPanel(true, wide, animate = false, title, close = { asking = null }, companion = true) {
+                        PdfAskPanel(vm, book.id, document, page, path, owner, ask, area)
+                    }
+                }
             }
 
             // Docked right-hand search pane on tablet landscape keeps PDF visible & highlighted.
@@ -468,8 +524,12 @@ internal fun PdfReader(
             )
         }
     }
-    if (notes && doc != null && pages != null && ink != null) {
-        PdfNotes(
+    val tab = notebook
+    if (tab != null && doc != null && pages != null && ink != null && stickies != null) {
+        PdfNotebook(
+            directory = directory,
+            initialTab = tab,
+            stickies = stickies,
             vm = vm,
             bookId = book.id,
             bookTitle = book.title,
@@ -480,13 +540,12 @@ internal fun PdfReader(
             pending = pending,
             aspect = aspect,
             openModels = openHandwritingModels,
-            close = { notes = false },
+            close = { notebook = null },
         ) {
-            notes = false
+            notebook = null
             move(it)
         }
     }
-    if (outline) PdfContentsSheet(repository, directory, page, close = { outline = false }, select = ::move)
     if (gestures) PdfGestureSettings(
         vm = vm,
         pens = pens,
@@ -671,7 +730,10 @@ internal fun PdfSyncIndicator(
 }
 
 @Composable
-private fun PdfZoom(scale: Float, choose: (Float) -> Unit) {
+private fun PdfZoom(
+    scale: Float, compact: Boolean, fullscreen: Boolean, toggleFullscreen: () -> Unit,
+    settings: () -> Unit, addSticky: (() -> Unit)?, choose: (Float) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
     val percent = stringResource(R.string.pdf_percent, (scale * 100).toInt())
@@ -682,11 +744,22 @@ private fun PdfZoom(scale: Float, choose: (Float) -> Unit) {
         else -> percent
     }
     Box {
-        TextButton({ menu = true }, Modifier.testTag("pdf-zoom"), contentPadding = PaddingValues(horizontal = 6.dp)) {
+        if (compact) IconButton({ menu = true }, Modifier.testTag("pdf-more")) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+        } else TextButton({ menu = true }, Modifier.testTag("pdf-zoom"), contentPadding = PaddingValues(horizontal = 6.dp)) {
             Text(title, style = MaterialTheme.typography.labelMedium)
             Icon(Icons.Default.ArrowDropDown, stringResource(R.string.pdf_zoom), Modifier.size(18.dp))
         }
         DropdownMenu(menu, { menu = false }) {
+            if (compact) {
+                if (addSticky != null) DropdownMenuItem(text = { Text(stringResource(R.string.pdf_sticky_add)) },
+                    modifier = Modifier.testTag("pdf-add-sticky"), onClick = { menu = false; addSticky() })
+                DropdownMenuItem(text = { Text(stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)) },
+                    modifier = Modifier.testTag("pdf-fullscreen"), onClick = { menu = false; toggleFullscreen() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.pdf_gestures)) },
+                    modifier = Modifier.testTag("pdf-gestures"), onClick = { menu = false; settings() })
+                HorizontalDivider()
+            }
             for ((factor, label) in listOf(0f to R.string.pdf_fit_width, 1f to R.string.pdf_whole_page, -1f to R.string.pdf_actual)) {
                 DropdownMenuItem(text = { Text(stringResource(label)) },
                     modifier = Modifier.testTag(if (factor == 0f) "pdf-fit-width" else "pdf-scale-$factor"),
@@ -714,6 +787,8 @@ private fun ColumnScope.PdfPage(
     last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
     scale: Float, fit: (Float) -> Unit, fullscreen: Boolean, pages: PdfPages, direction: Int,
     magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
+    stickies: PdfStickies, showPins: Boolean,
+    selectExcerpt: ((Rect) -> Unit)?,
     enterAtBottom: Boolean, highlights: List<List<Float>>, previousScreen: () -> Unit,
     discard: suspend () -> Unit, chromeTopInset: Dp = 0.dp, closing: Boolean = false,
     keysEnabled: Boolean, navigate: (Int) -> Unit,
@@ -810,6 +885,8 @@ private fun ColumnScope.PdfPage(
             val toggle = stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)
             val animate = LocalWaveformMotion.current && playbackMotionAllowed()
             val currentFit by rememberUpdatedState(fit)
+            var paper by remember { mutableStateOf(Rect.Zero) }
+            val placing = stickies.placing
             AndroidView(
                 factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, previousScreen, { next -> currentFit(next) }, ink, enterAtBottom) },
                 modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
@@ -823,11 +900,19 @@ private fun ColumnScope.PdfPage(
                     view.pageKeysEnabled = keysEnabled
                     if (closing) view.prepareDetach()
                     view.lens(lens)
+                    view.onPaper = { paper = it }
+                    view.placeSticky = if (placing) ({ x, y -> stickies.place(page, x, y) }) else null
+                    view.selectExcerpt = selectExcerpt
                     view.highlights(highlights)
                     view.animate = animate
                     view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail)
                 },
             )
+            if (showPins && !placing && lens == null) Box(Modifier.matchParentSize()) {
+                for (pin in stickies.pins) if (pin.page == page) key(pin.id) {
+                    StickyMarker(pin, { paper }) { stickies.editor = pin }
+                }
+            }
             if (refineError) FilledTonalButton({ refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
                 Text(stringResource(R.string.pdf_detail_failed))
             }

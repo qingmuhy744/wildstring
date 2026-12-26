@@ -248,8 +248,8 @@ internal fun PdfUnifiedSearchPane(
                     },
                     singleLine = true,
                 )
-                IconButton(onClick = onClose, modifier = Modifier.testTag("pdf-search-close")) {
-                    Icon(Icons.Default.Close, stringResource(R.string.close))
+                TextButton(onClick = onClose, modifier = Modifier.testTag("pdf-search-close")) {
+                    Text(stringResource(R.string.close))
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

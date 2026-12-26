@@ -8,11 +8,10 @@
     <string name="ink_worker_notes">允许算力节点处理个人笔记</string>
     <string name="ink_worker_notes_detail">需单独授权，关闭后保留本机笔迹与关键词搜索。</string>
     <string name="ink_notes">批注</string>
-    <string name="ink_book">本书批注</string>
     <string name="ink_magnify">放大书写</string>
     <string name="ink_newline">换行</string>
-    <string name="ink_none">还没有批注。用笔在页面上书写后，就能在这里找到。</string>
-    <string name="ink_search">搜索页码或已识别的手写文字</string>
+    <string name="ink_none">还没有批注。返回页面添加便签。</string>
+    <string name="ink_search">搜索页码、便签或手写文字</string>
     <string name="ink_no_matches">没有匹配的批注</string>
     <string name="ink_convert">转成文字</string>
     <string name="ink_drag">长按拖出选区图片</string>

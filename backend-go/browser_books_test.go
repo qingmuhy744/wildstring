@@ -38,7 +38,7 @@ func (browserModel) RoundTrip(r *http.Request) (*http.Response, error) {
 	defer r.Body.Close()
 	var body struct {
 		Model    string
-		Messages []struct{ Content string }
+		Messages []struct{ Content any }
 		Tools    []json.RawMessage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -47,8 +47,15 @@ func (browserModel) RoundTrip(r *http.Request) (*http.Response, error) {
 	if len(body.Messages) == 0 {
 		return nil, fmt.Errorf("missing messages")
 	}
-	prompt := body.Messages[0].Content
-	last := body.Messages[len(body.Messages)-1].Content
+	prompt, _ := body.Messages[0].Content.(string)
+	payload := body.Messages[len(body.Messages)-1].Content
+	last, _ := payload.(string)
+	if parts, ok := payload.([]any); ok && len(parts) == 2 && body.Model == "reading-fixture" {
+		raw, _ := json.Marshal(parts)
+		if strings.Contains(string(raw), "data:image/jpeg;base64,/9j/") {
+			last = `{"selection":"PDF image received"}`
+		}
+	}
 	var input struct {
 		Question     string
 		Selection    *string

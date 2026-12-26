@@ -244,7 +244,7 @@ func directoryResult(listing itunesListing) (podcastDirectoryHit, bool) {
 	}
 	return podcastDirectoryHit{iTunes: itunes, feedKey: podcastFeedIdentity(feed), artwork: art, public: object{
 		"itunes_id": publicID, "title": title, "author": trimText(listing.ArtistName, 256), "feed_url": feed.String(),
-		"artwork_url": art, "genres": genres, "episode_count": max(0, listing.TrackCount), "explicit": explicit,
+		"artwork_url": "", "genres": genres, "episode_count": max(0, listing.TrackCount), "explicit": explicit,
 		"latest_release_at": trimText(listing.Release, 128), "page_url": publicDirectoryURL(listing.Page),
 	}}, true
 }
@@ -320,6 +320,7 @@ func (s *server) composeDirectory(ctx context.Context, u user, hits []*podcastDi
 				return nil, 0, err
 			}
 			hit.public["artwork_key"] = key
+			hit.public["artwork_url"] = "/api/v1/podcasts/directory-cover/" + key
 		}
 		results = append(results, hit.public)
 	}

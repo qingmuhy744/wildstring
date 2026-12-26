@@ -85,6 +85,14 @@ CREATE TABLE IF NOT EXISTS podcast_directory_cache (
 CREATE TABLE IF NOT EXISTS podcast_artwork_sources (
     key text PRIMARY KEY, url text NOT NULL, image bytea, expires_at timestamptz NOT NULL
 );
+CREATE TABLE IF NOT EXISTS podcast_show_artwork (
+    show_id text PRIMARY KEY REFERENCES podcast_shows ON DELETE CASCADE,
+    source_url text NOT NULL, image bytea NOT NULL, fetched_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO podcast_show_artwork(show_id,source_url,image)
+    SELECT s.id,a.url,a.image FROM podcast_shows s
+    JOIN podcast_artwork_sources a ON a.url=s.metadata->>'upstream_cover'
+    WHERE a.image IS NOT NULL ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS podcast_feed_keys (
     key text PRIMARY KEY, show_id text NOT NULL REFERENCES podcast_shows ON DELETE CASCADE
 );

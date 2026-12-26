@@ -155,6 +155,9 @@ func TestPodcastIdentityDirectoryAndCleanupPostgres(t *testing.T) {
 	}
 	item := remoteObject(hits[0])
 	if candidate, _ := item["artwork_key"].(string); candidate != "" {
+		if item["artwork_url"] != "/api/v1/podcasts/directory-cover/"+candidate {
+			t.Fatal("external artwork exposed", item["artwork_url"])
+		}
 		resp, err := actor.http.Get(app.URL + "/api/v1/podcasts/directory-cover/" + candidate)
 		if err != nil {
 			t.Fatal(err)

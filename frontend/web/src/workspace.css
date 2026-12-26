@@ -826,6 +826,47 @@
 .assistant-page .workspace-two-column {
   gap: 12px;
 }
+
+.assistant-page .assistant-workspace {
+  gap: 0;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: clip;
+}
+.assistant-workspace > aside.workspace-card {
+  background: var(--bg);
+  border-inline-end: 1px solid var(--border);
+  padding-inline: 12px;
+}
+.assistant-workspace .assistant-history-head {
+  padding-inline: 8px;
+}
+.assistant-workspace :is(.assistant-history-head, .workspace-card-head) {
+  min-height: 53px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.assistant-workspace .workspace-session-entry:has([aria-pressed='true']) {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.assistant-workspace .assistant-history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 8px;
+  border-color: transparent;
+}
+.assistant-workspace .assistant-history-toggle .ui-icon {
+  width: 20px;
+  height: 20px;
+}
+.assistant-workspace .assistant-composer,
+.assistant-workspace .assistant-messages > .workspace-empty-guide {
+  width: min(100%, 860px);
+  margin-inline: auto;
+}
 .assistant-delete {
   margin-inline-start: auto;
   white-space: nowrap;
@@ -920,10 +961,19 @@
 }
 @media (min-width: 801px) {
   .assistant-page .workspace-two-column:not(.no-sessions) {
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: clamp(224px, 20vw, 280px) minmax(0, 1fr);
   }
 }
 @media (max-width: 800px) {
+  .assistant-workspace > aside.workspace-card {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .assistant-workspace .assistant-history-head {
+    border: 0;
+    padding: 0;
+    margin-bottom: 0;
+  }
   .assistant-page .workspace-two-column:not(.no-sessions) {
     grid-template-rows: auto minmax(0, 1fr);
   }
