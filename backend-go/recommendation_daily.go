@@ -69,6 +69,10 @@ func recError(err error) string {
 	if errors.As(err, &problem) {
 		return problem.code
 	}
+	var remote providerRemoteError
+	if errors.As(err, &remote) && remote.Code == "lastfm_error_33" {
+		return remote.Code
+	}
 	return "source_unavailable"
 }
 func recReason(u user, source string) string {

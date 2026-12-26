@@ -343,11 +343,17 @@ func (s *server) requestProvider(ctx context.Context, settings providerSettings,
 	}
 	defer response.Body.Close()
 	status = response.StatusCode
-	if status != 200 {
+	var result object
+	if status == http.StatusOK || (endpoint == lastfmAPI && status == http.StatusForbidden) {
+		err = json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result)
+		if err == nil && endpoint == lastfmAPI && result["error"] == float64(33) {
+			return nil, providerRemoteError{"lastfm_error_33", status, false}
+		}
+	}
+	if status != http.StatusOK {
 		return nil, providerRemoteError{"provider_http_error", status, status == 429 || status >= 500}
 	}
-	var result object
-	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result); err != nil || result == nil {
+	if err != nil || result == nil {
 		return nil, providerRemoteError{"provider_invalid_response", status, false}
 	}
 	switch u.Hostname() {

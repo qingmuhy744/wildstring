@@ -248,3 +248,24 @@ func TestLastfmMethodSignature(t *testing.T) {
 		t.Fatal("Last.fm signature must match the documented sorted parameter encoding")
 	}
 }
+
+func TestLastFMKeyRestriction(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint        string
+		status          int
+		body, want, rec string
+	}{
+		{lastfmAPI, 403, `{"error":33}`, "lastfm_error_33", "lastfm_error_33"},
+		{lastfmAPI, 200, `{"error":33}`, "lastfm_error_33", "lastfm_error_33"},
+		{lastfmAPI, 403, "Forbidden", "provider_http_error", "source_unavailable"},
+		{musicBrainzAPI, 403, `{"error":33}`, "provider_http_error", "source_unavailable"},
+	} {
+		s := &server{providerTransport: contractTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		})}
+		_, err := s.requestProvider(t.Context(), providerSettings{}, providerCredentials{}, tc.endpoint, url.Values{}, false)
+		if remote := providerRequestError(err); remote.Code != tc.want || remote.Status != tc.status || remote.Retry || recError(err) != tc.rec {
+			t.Errorf("%s %d %q: got %#v, recommendation %s", tc.endpoint, tc.status, tc.body, remote, recError(err))
+		}
+	}
+}
