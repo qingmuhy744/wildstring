@@ -171,12 +171,12 @@ internal data class TrackSelection(
                 if (albumGrid) {
                     val album = state.window.albumAt(index)
                     if (album == null) CatalogPlaceholder(vm, state, index, grid = true)
-                    else Column(Modifier.testTag("catalog-item-$index").combinedClickable(
+                    else Column(Modifier.testTag("catalog-item-$index").catalogInput({ albumActions(album) }, Modifier.combinedClickable(
                         onClick = { vm.openAlbum(album) },
                         hapticFeedbackEnabled = false,
                         onLongClickLabel = stringResource(R.string.album_actions),
                         onLongClick = { playlistFeedback(TactileKind.DragStart); albumActions(album) },
-                    )) {
+                    ))) {
                         Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxWidth().aspectRatio(1f).testTag("album-cover-$index"))
                         Text(album.title, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(album.artists.joinToString(" / "), color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -195,11 +195,11 @@ internal data class TrackSelection(
                             ListItem(headlineContent = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text(stringResource(R.string.track_count, playlist.trackCount) + if (playlist.kind == "smart") stringResource(R.string.smart_playlist_suffix) else "") },
                                 leadingContent = { Cover(vm, playlist.coverTrackId, playlist.name, Modifier.size(44.dp)) },
-                                modifier = Modifier.testTag("catalog-item-$index").combinedClickable(
+                                modifier = Modifier.testTag("catalog-item-$index").catalogInput({ playlistActions(playlist) }, Modifier.combinedClickable(
                                     onClick = { vm.openPlaylist(playlist) },
                                     hapticFeedbackEnabled = false,
                                     onLongClickLabel = stringResource(R.string.playlist_actions),
-                                    onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) }))
+                                    onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) })))
                         } ?: CatalogPlaceholder(vm, state, index)
                         else -> state.window.trackAt(index)?.let { track ->
                             val display = tracksById[track.id] ?: track

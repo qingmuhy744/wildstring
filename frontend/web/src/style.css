@@ -473,13 +473,13 @@ a {
   cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
-  .nav-button:where(:not(:disabled)):hover {
-    background: var(--bg-hover);
+  .sidebar .nav-button:where(:not(:disabled, .nav-current)):hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
     color: var(--text);
   }
 }
-.sidebar .nav-button:active {
-  background: var(--nav-active);
+.sidebar .nav-button:not(.nav-current):active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 .sidebar .nav-button:focus-visible {
   outline-offset: -2px;
@@ -497,9 +497,9 @@ a {
 .sidebar-account .account-entry {
   min-width: 0;
 }
-.nav-button.nav-current {
-  background: var(--nav-active);
-  color: var(--text);
+.sidebar .nav-button.nav-current {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
   font-weight: 600;
 }
 .nav-button.nav-current .nav-icon {
@@ -5084,6 +5084,9 @@ textarea {
   padding-top: clamp(8px, calc(6vh - 39px), 24px);
 }
 .sidebar-navigation .sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nav-row-gap);
   flex: none;
   min-width: 0;
 }
@@ -5091,7 +5094,7 @@ textarea {
   margin-top: auto;
 }
 .sidebar-group-label {
-  margin: 0 10px 4px;
+  margin: 0 10px 1px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -5176,6 +5179,7 @@ textarea {
   margin-top: 12px;
 }
 .app-shell > .sidebar {
+  --nav-row-gap: 3px;
   overflow: hidden;
   padding: 18px 12px 14px;
 }
@@ -5200,6 +5204,9 @@ textarea {
 .sidebar > .nav-button,
 .sidebar-bottom {
   flex-shrink: 0;
+}
+.sidebar-bottom .manage-entry + .sidebar-account {
+  margin-top: var(--nav-row-gap);
 }
 .sidebar-bottom {
   border-top: 1px solid var(--border);

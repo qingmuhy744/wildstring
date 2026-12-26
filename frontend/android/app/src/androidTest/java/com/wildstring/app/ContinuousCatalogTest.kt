@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -117,6 +118,65 @@ class ContinuousCatalogTest {
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
             ?: checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
         directory.mkdirs(); File(directory, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
+    }
+
+    @Test fun externalMouseAndKeyboardUseTheTargetedMenuWithoutPlaying() {
+        MockWebServer().use { server ->
+            fixture(server)
+            val vm = connect(server)
+            val input = InstrumentationRegistry.getInstrumentation()
+            fun key(code: Int, modifiers: Int = 0) {
+                val now = android.os.SystemClock.uptimeMillis()
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    input.sendKeySync(KeyEvent(now, android.os.SystemClock.uptimeMillis(), action, code, 0, modifiers))
+                }
+                compose.waitForIdle()
+            }
+            try {
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                ready(vm)
+                val row = compose.onNodeWithTag("catalog-item-0")
+                val title = compose.onNodeWithTag("track-title-0", useUnmergedTree = true)
+                val info = compose.onNodeWithText(uiString(R.string.track_info))
+                fun closeSheet() {
+                    key(KeyEvent.KEYCODE_ESCAPE)
+                    compose.waitUntil(3_000) { compose.onAllNodesWithTag("song-actions-sheet").fetchSemanticsNodes().isEmpty() }
+                }
+                val artist = compose.onNodeWithTag("track-artist-0", useUnmergedTree = true)
+                if (artist.isDisplayed()) {
+                    artist.performMouseInput { click(button = MouseButton.Secondary) }
+                    compose.onNodeWithTag("track-artist-0-copy").assertIsDisplayed()
+                    info.assertDoesNotExist()
+                    capture("right-click-artist.png")
+                    key(KeyEvent.KEYCODE_ESCAPE)
+                    compose.onNodeWithTag("track-artist-0-copy").assertDoesNotExist()
+                }
+                title.performMouseInput { click(button = MouseButton.Secondary) }
+                info.assertExists()
+                capture("right-click-track.png")
+                closeSheet()
+                info.assertDoesNotExist()
+                row.requestFocus()
+                key(KeyEvent.KEYCODE_F10, KeyEvent.META_SHIFT_ON)
+                info.assertExists()
+                closeSheet()
+                info.assertDoesNotExist()
+                compose.onNodeWithTag("catalog-exit-selection").assertDoesNotExist()
+                assertNull(vm.state.value.current)
+                val before = row.fetchSemanticsNode().boundsInRoot.top
+                row.performMouseInput { moveTo(center); scroll(1f) }
+                compose.waitUntil(5_000) { !row.isDisplayed() || row.fetchSemanticsNode().boundsInRoot.top < before }
+                key(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
+                compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("catalog-search") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+                key(KeyEvent.KEYCODE_A)
+                key(KeyEvent.KEYCODE_SPACE)
+                key(KeyEvent.KEYCODE_B)
+                compose.onNodeWithTag("catalog-search").assertTextContains("a b")
+                capture("physical-search.png")
+            } finally {
+                compose.runOnIdle { vm.repository.session.invalidate() }
+            }
+        }
     }
 
     @Test fun rapidPlayDoesNotBlockMainOnOfflineIndexAndKeepsLatestSelection() {

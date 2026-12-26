@@ -139,7 +139,26 @@ test('点击侧边栏撒野品牌进入发现页且不触发整页刷新', async
     await section(page, '专辑');
     const mainNav = page.getByRole('navigation', { name: '主导航' });
     const albumsButton = mainNav.getByRole('button', { name: /^专辑(?: |$)/ });
-    await expect(albumsButton).toHaveClass(/nav-current/);
+    await expect(albumsButton).toHaveAttribute('aria-current', 'page');
+    const songs = mainNav.getByRole('button', { name: '全部歌曲', exact: true });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
+      await songs.hover();
+      const row = await songs.boundingBox();
+      expect((await albumsButton.boundingBox())!.y).toBeGreaterThan(row!.y + row!.height);
+      const selected = await albumsButton.evaluate(
+        (node) => getComputedStyle(node).backgroundColor,
+      );
+      await expect(songs).not.toHaveCSS('background-color', selected);
+      await expect(mainNav.locator('[aria-current="page"]')).toHaveCount(1);
+      await page.screenshot({ path: info.outputPath('sidebar-hover-' + colorScheme + '.png') });
+    }
+    await albumsButton.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(songs).toBeFocused();
+    await expect(songs).toHaveCSS('outline-style', 'solid');
+    await expect(albumsButton).toHaveAttribute('aria-current', 'page');
 
     await page.evaluate(() => {
       (window as unknown as { __spa_retained: boolean }).__spa_retained = true;
