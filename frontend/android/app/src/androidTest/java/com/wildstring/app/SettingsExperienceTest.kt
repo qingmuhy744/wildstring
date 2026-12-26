@@ -101,6 +101,96 @@ class SettingsExperienceTest {
         screenshot.recycle()
     }
 
+    @Test fun backRevealsStationaryNavigationAndKeepsTheSettingsBarInPlace() {
+        Fixture().use { fixture ->
+            val clock = compose.mainClock
+            fun x(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().singleOrNull()?.positionInRoot?.x
+            val scale = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+            val original = android.provider.Settings.Global.getFloat(compose.activity.contentResolver, scale, 1f)
+            fun systemMotion(value: Float) {
+                val command = "settings put global $scale $value"
+                ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+                compose.waitUntil(5_000) { android.animation.ValueAnimator.areAnimatorsEnabled() == (value > 0f) }
+            }
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+            try {
+                systemMotion(0f)
+                connect(fixture)
+                systemMotion(1f)
+                compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+                val nav = if (x("navigation-rail") != null) "rail-settings" else "nav-library"
+                val home = checkNotNull(x(nav))
+                settings()
+                val split = x("settings-two-pane") != null
+                category("playback")
+                capture("settings-playback.png")
+                val problems = mutableListOf<String>()
+                if (!split) {
+                    clock.autoAdvance = false
+                    compose.onNodeWithTag("settings-back").performClick()
+                    val back = mutableListOf<Float>()
+                    val detail = mutableListOf<Float>()
+                    repeat(22) {
+                        clock.advanceTimeByFrame()
+                        back += checkNotNull(x("settings-back"))
+                        x("setting-quality")?.let { detail += it }
+                    }
+                    problems += MotionAssertions.staysPut("settings back button", back)
+                    if (detail.size < 4 || detail.last() - detail.first() < MotionAssertions.MIN_TRAVEL_PX) {
+                        problems += "Detail disappeared without transitioning: $detail"
+                    }
+                    problems += MotionAssertions.continuousCurve("return to categories", detail)
+                    clock.autoAdvance = true
+                    compose.onNodeWithTag("setting-category-playback").assertIsDisplayed()
+                }
+                clock.autoAdvance = false
+                compose.onNodeWithTag("settings-back").performClick()
+                val page = mutableListOf<Float>()
+                val button = mutableListOf<Float>()
+                val navigation = mutableListOf<Float>()
+                repeat(22) {
+                    clock.advanceTimeByFrame()
+                    x("settings-page")?.let { page += it }
+                    x("settings-back")?.let { button += it }
+                    x(nav)?.let { navigation += it }
+                }
+                val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+                if (output != null) File(output, "settings-frames.txt").writeText(
+                    "Page $page\nBack $button\nNavigation $navigation\n",
+                )
+                if (page.size < 4 || page.last() - page.first() < MotionAssertions.MIN_TRAVEL_PX) {
+                    problems += "Settings disappeared without transitioning: $page"
+                }
+                problems += MotionAssertions.continuousCurve("settings exit", page)
+                problems += MotionAssertions.movesTogether("settings and its back button", page, button)
+                assertEquals("Navigation should be available throughout Back", 22, navigation.size)
+                problems += MotionAssertions.staysPut("catalog navigation", listOf(home) + navigation)
+                assertTrue("Page $page, button $button, navigation $navigation: $problems", problems.isEmpty())
+                compose.onNodeWithTag("settings-page").assertDoesNotExist()
+                assertEquals(home, checkNotNull(x(nav)), 1f)
+                clock.autoAdvance = true
+                capture("catalog-return.png")
+
+                for (system in listOf(false, true)) {
+                    systemMotion(if (system) 0f else 1f)
+                    compose.runOnIdle { vm.settings.interfaceAnimations(system) }
+                    settings()
+                    clock.autoAdvance = false
+                    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                    clock.advanceTimeByFrame()
+                    compose.onNodeWithTag("settings-page").assertDoesNotExist()
+                    assertEquals(home, checkNotNull(x(nav)), 1f)
+                    clock.autoAdvance = true
+                }
+            } finally {
+                clock.autoAdvance = true
+                systemMotion(original)
+                compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+                runBlocking { vm.logout().join() }
+            }
+        }
+    }
+
     @Test fun handoffChoiceRevealsManualQueueAndKeepsBothActionsReachable() {
         Fixture().use { fixture ->
             val vm = connect(fixture)

@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.wildstring.app.data.CacheLimits
 import com.wildstring.app.data.FontDownloadState
 import com.wildstring.app.data.ReaderFont
@@ -70,6 +69,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     vm: MusicViewModel,
     wide: Boolean = false,
     initialSection: SettingsSection? = null,
+    foreground: Boolean = true,
     highlightLanguage: String? = null,
     bottomBar: @Composable () -> Unit = {},
     back: () -> Unit,
@@ -83,7 +83,6 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     val readerFontsState by vm.readerFonts.state.collectAsStateWithLifecycle()
     var deletingFont by remember(settingsOwner) { mutableStateOf<ReaderFont?>(null) }
     val sidebarScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
-    val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -139,12 +138,13 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         scope.launch { snackbar.showSnackbar(copiedMessage) }
     }
     CompositionLocalProvider(LocalSettingsFeedback provides tactile {}) {
-        pages.SaveableStateProvider("$settingsOwner:${activeSection?.name ?: "home"}") {
+        key(settingsOwner) {
             SettingsPage(back = { if (wide || section == null) back() else { section = null; message = null } }, bottomBar = bottomBar,
+                backEnabled = foreground, section = activeSection,
+                motion = preferences.interfaceAnimations && playbackMotionAllowed(),
                 snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
-                sidebarScrollState = sidebarScroll, sidebar = sidebar,
-                title = stringResource(if (wide) R.string.settings_title else activeSection?.title ?: R.string.settings_title)) {
-            when (activeSection) {
+                sidebarScrollState = sidebarScroll, sidebar = sidebar) { displayed ->
+            when (displayed) {
                 null -> Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                     Column {
                         SettingsSection.entries.forEach { item ->

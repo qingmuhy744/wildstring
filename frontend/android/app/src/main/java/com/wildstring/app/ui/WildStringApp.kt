@@ -781,8 +781,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         } else settlePlayerDrag()
     }
     val baseIsSettings = settings || (destination == "player" && playerFromSettings)
-    val baseSurfaceColor = if (baseIsSettings) MaterialTheme.colorScheme.surfaceContainerLow else Background
-    Box(Modifier.fillMaxSize().background(baseSurfaceColor))
+    Box(Modifier.fillMaxSize().background(Background))
     BoxWithConstraints(Modifier.fillMaxSize().focusRequester(playerFocus).focusTarget()) {
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val safeWidth = (maxWidth - insets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) - insets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)).coerceAtLeast(0.dp)
@@ -824,15 +823,17 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 else -> vm.navigate("search")
             }
         }
-        val baseDestinationContent by rememberUpdatedState<@Composable (String) -> Unit> { target ->
-            val readingBook = target != "settings" && state.tab == "books" && state.readingBook
+        val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
+        val baseDestinationContent: @Composable (Boolean) -> Unit = { inSettings ->
+            val readingBook = !inSettings && state.tab == "books" && state.readingBook
             Box(
-                Modifier.fillMaxSize().then(
+                Modifier.fillMaxSize().background(if (inSettings) MaterialTheme.colorScheme.surfaceContainerLow else Background).then(
                     if (readingBook) Modifier
                     else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                 ),
             ) {
-            if (target == "settings") savedPages.SaveableStateProvider("settings") { SettingsScreen(vm, wide = rail && safeWidth >= 840.dp, bottomBar = {
+            if (inSettings) savedPages.SaveableStateProvider("settings") { SettingsScreen(vm,
+                wide = rail && safeWidth >= 840.dp, foreground = settings, bottomBar = {
                 val showBookInSettings = bookState.book != null &&
                     showBookMiniPlayer(state, bookState.playing || bookState.buffering)
                 Box(Modifier.onSizeChanged { settingsBottomPx = it.height }) {
@@ -840,13 +841,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         BookMiniPlayer(
                             vm = vm,
                             bookState = bookState,
-                            includeBottomInset = true,
+                            underRail = rail, includeBottomInset = true,
                             onCast = { outputPicker = OutputPicker.Book },
                             onChapters = { settings = false; bookExpanded = true; bookChaptersOpen = true },
                             expand = { settings = false; bookExpanded = true; bookChaptersOpen = false },
                         )
                     } else {
-                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
+                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, underRail = rail, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
                     }
                 }
             }) { settings = false } }
@@ -1218,29 +1219,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             }
             }
         }
-        // Catalog and settings stay in one composition slot. Through 0.8.13 they were
-        // moved with movableContentOf into the player backdrop and back again on
-        // swipe-dismiss, in the same frame as the player's exit animation. That move
-        // races Compose 1.12 lazy item reuse / pausable prefetch and crashes with
-        // "onReuse is only expected on attached node". The player is now an overlay;
-        // a downward swipe only translates and then removes it. movableContentOf is
-        // still used for the settings <-> catalog transition, where the saveable
-        // registry must not be recreated mid-flight.
-        val settingsContent = remember { movableContentOf { baseDestinationContent("settings") } }
-        val catalogContent = remember { movableContentOf { baseDestinationContent("catalog") } }
-        @Composable fun BaseDestination(target: String) {
-            // Keep the catalog mounted for Back, but stop its waveform behind either player.
-            val baseVisible = destination != "player" && destination != "book-player"
-            CompositionLocalProvider(LocalWaveformMotion provides (baseVisible && preferences.interfaceAnimations)) {
-                if (target == "settings") settingsContent() else catalogContent()
-            }
-        }
+        // Never move a lazy catalog between slots when the player opens or closes.
+        // Both player overlays share the same underlying destination.
         val showPlayer = destination == "player"
         playerVisibleState.targetState = showPlayer
         val bookVisibleState = remember { MutableTransitionState(false) }
         bookVisibleState.targetState = destination == "book-player"
-        val baseDestination = if (settings || (showPlayer && playerFromSettings)) "settings" else "catalog"
-        val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
         PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, sharedElements = playerState.current?.isPodcast == false) { base ->
             Box(
                 base.fillMaxSize()
@@ -1256,16 +1240,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         }
                     },
             ) {
-                if (!motionAllowed) {
-                    BaseDestination(baseDestination)
-                } else {
-                    AnimatedContent(baseDestination, transitionSpec = {
-                        if (targetState == "settings" || initialState == "settings") {
-                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (targetState == "settings") it / 6 else -it / 12 }) togetherWith fadeOut(tween(120, easing = FastOutSlowInEasing))
-                        } else fadeIn(tween(140, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120, easing = FastOutSlowInEasing))
-                    }, label = "app-destination") { currentDestination ->
-                        BaseDestination(currentDestination)
-                    }
+                val baseVisible = !showPlayer && destination != "book-player"
+                CompositionLocalProvider(LocalWaveformMotion provides (baseVisible && preferences.interfaceAnimations)) {
+                    SettingsTransition(baseIsSettings, motionAllowed, isDetail = { it }, content = baseDestinationContent)
                 }
             }
             AnimatedVisibility(

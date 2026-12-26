@@ -29,7 +29,10 @@ import com.wildstring.app.data.Track
             enabled = ValueAnimator.areAnimatorsEnabled()
         }
         val settings = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { enabled = ValueAnimator.areAnimatorsEnabled() }
+            override fun onChange(selfChange: Boolean) {
+                // The settings notification can arrive before ValueAnimator updates its cached scale.
+                enabled = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+            }
         }
         lifecycle.addObserver(observer)
         context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)

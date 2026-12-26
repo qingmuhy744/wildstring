@@ -421,7 +421,9 @@ class NativeNavigationTest {
                 val cacheRowTop = compose.onNodeWithTag("setting-audio-cache").fetchSemanticsNode().boundsInRoot.top
                 compose.onNodeWithTag("mini-player-open").performClick()
                 compose.onNodeWithTag("player-phone").assertIsDisplayed()
-                compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+                // The covered settings page must not handle the player's Back.
+                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.onNodeWithTag("player-phone").assertDoesNotExist()
                 compose.onNodeWithTag("settings-page").assertIsDisplayed()
                 compose.onNodeWithTag("setting-audio-cache").assertIsDisplayed()
                 assertEquals("Returning from the player must preserve the settings scroll position", cacheRowTop,
