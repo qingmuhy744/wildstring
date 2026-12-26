@@ -140,7 +140,10 @@ class ContinuousCatalogTest {
                 val info = compose.onNodeWithText(uiString(R.string.track_info))
                 fun closeSheet() {
                     key(KeyEvent.KEYCODE_ESCAPE)
-                    compose.waitUntil(3_000) { compose.onAllNodesWithTag("song-actions-sheet").fetchSemanticsNodes().isEmpty() }
+                    compose.waitUntil(5_000) {
+                        compose.runOnIdle { compose.activity.hasWindowFocus() } &&
+                            compose.onAllNodesWithTag("song-actions-sheet").fetchSemanticsNodes().isEmpty()
+                    }
                 }
                 val artist = compose.onNodeWithTag("track-artist-0", useUnmergedTree = true)
                 if (artist.isDisplayed()) {
@@ -156,11 +159,16 @@ class ContinuousCatalogTest {
                 capture("right-click-track.png")
                 closeSheet()
                 info.assertDoesNotExist()
+                // Tab puts Android into keyboard mode after the mouse gestures.
+                key(KeyEvent.KEYCODE_TAB)
                 row.requestFocus()
-                key(KeyEvent.KEYCODE_F10, KeyEvent.META_SHIFT_ON)
-                info.assertExists()
-                closeSheet()
-                info.assertDoesNotExist()
+                for ((code, modifiers) in listOf(KeyEvent.KEYCODE_F10 to KeyEvent.META_SHIFT_ON, KeyEvent.KEYCODE_MENU to 0)) {
+                    row.assertIsFocused()
+                    key(code, modifiers)
+                    compose.waitUntil(5_000) { compose.onAllNodesWithTag("song-actions-sheet").fetchSemanticsNodes().isNotEmpty() }
+                    info.assertExists()
+                    closeSheet()
+                }
                 compose.onNodeWithTag("catalog-exit-selection").assertDoesNotExist()
                 assertNull(vm.state.value.current)
                 val before = row.fetchSemanticsNode().boundsInRoot.top
