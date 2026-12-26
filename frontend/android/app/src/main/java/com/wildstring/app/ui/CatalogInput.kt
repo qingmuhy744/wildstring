@@ -17,8 +17,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
 
 /** Key handlers precede the focus target. Mouse presses reach the innermost link first. */
-internal fun Modifier.catalogInput(menu: () -> Unit, primary: Modifier): Modifier =
-    onKeyEvent { event ->
+internal fun Modifier.catalogInput(menu: () -> Unit, primary: Modifier, enabled: Boolean = true): Modifier {
+    if (!enabled) return then(primary)
+    return onKeyEvent { event ->
         val key = event.nativeKeyEvent
         val shortcut = when (key.keyCode) {
             KeyEvent.KEYCODE_MENU -> key.hasNoModifiers()
@@ -40,6 +41,7 @@ internal fun Modifier.catalogInput(menu: () -> Unit, primary: Modifier): Modifie
             }
         }
     }
+}
 
 // ModalBottomSheet is a separate window, so MainActivity cannot handle its Escape key.
 @Composable
