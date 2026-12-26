@@ -59,7 +59,6 @@ import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -1214,14 +1214,23 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
         val showPlayer = destination == "player"
         playerVisibleState.targetState = showPlayer
+        val bookVisibleState = remember { MutableTransitionState(false) }
+        bookVisibleState.targetState = destination == "book-player"
         val baseDestination = if (settings || (showPlayer && playerFromSettings)) "settings" else "catalog"
         val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
         PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, sharedElements = playerState.current?.isPodcast == false) { base ->
             Box(
                 base.fillMaxSize()
                     .then(if (showPlayer || destination == "book-player") Modifier.clearAndSetSemantics {} else Modifier)
-                    .drawWithContent {
-                        if (!showPlayer || !playerVisibleState.isIdle || playerDismissY.floatValue > 0.5f) drawContent()
+                    .layout { measurable, constraints ->
+                        val page = measurable.measure(constraints)
+                        layout(page.width, page.height) {
+                            // Keep scroll state and transition targets, but exclude the covered
+                            // page from keyboard traversal as well as drawing once the player lands.
+                            val covered = (showPlayer && playerVisibleState.isIdle) ||
+                                (bookVisibleState.targetState && bookVisibleState.isIdle)
+                            if (!covered || playerDismissY.floatValue > 0.5f) page.place(0, 0)
+                        }
                     },
             ) {
                 if (!motionAllowed) {
@@ -1237,7 +1246,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 }
             }
             AnimatedVisibility(
-                visible = destination == "book-player" && bookState.book != null,
+                visibleState = bookVisibleState,
                 modifier = Modifier.fillMaxSize(),
                 enter = if (motionAllowed) fadeIn(tween(220)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 12 } else EnterTransition.None,
                 exit = if (motionAllowed) fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it } else ExitTransition.None,
