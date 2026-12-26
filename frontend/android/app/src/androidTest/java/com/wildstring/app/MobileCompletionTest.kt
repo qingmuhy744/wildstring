@@ -1091,6 +1091,32 @@ class MobileCompletionTest {
             } finally { vm.sharing.mode("off"); cleanup(vm) }
         }
     }
+    @Test fun peerPauseWaitsBehindTheExpandedPlayer() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                val track = gson.fromJson(fixture.track(0), Track::class.java)
+                compose.runOnIdle {
+                    vm.observeProgress(false)
+                    vm.syncMode("ask")
+                    vm.play(listOf(track), 0, autoplay = false)
+                }
+                compose.waitUntil(10_000) { vm.state.value.current?.id == track.id }
+                compose.onNodeWithTag("mini-player-open").performClick()
+                compose.onNodeWithTag("player-artists").assertIsDisplayed()
+                fixture.snapshot = remotePause(120, ids = listOf("completion-1"))
+                runBlocking { vm.checkSharedPlayback() }
+                compose.runOnIdle { assertEquals(120, vm.state.value.handoff?.version) }
+                compose.onNodeWithTag("playback-handoff-notice").assertDoesNotExist()
+                capture("handoff-behind-player.png")
+                compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+                awaitHandoffNotice(vm, 120)
+                capture("handoff-after-collapse.png")
+                assertEquals(track.id, vm.state.value.current?.id)
+            } finally { vm.sharing.mode("off"); cleanup(vm) }
+        }
+    }
+
     @Test fun resumeOfferDisappearsWhenPeerPlaysAndEachPauseIsOnlyOfferedOnce() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {

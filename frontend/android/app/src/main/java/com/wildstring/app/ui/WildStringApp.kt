@@ -259,93 +259,96 @@ fun WildStringApp(model: MusicViewModel) {
                 LaunchedEffect(state.playing, state.handoff?.pauseEvent()) {
                     if (state.playing && state.current != null && state.handoff != null) model.dismissHandoff()
                 }
-                val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
-                AnimatedVisibility(
-                    visible = state.handoff != null && !state.playing && !state.readingBook,
-                    enter = if (motionAllowed) {
-                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            scaleIn(
-                                initialScale = 0.95f,
-                                transformOrigin = TransformOrigin(0.5f, 1f),
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            ) +
-                            slideInVertically(
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            ) { it / 2 }
-                    } else EnterTransition.None,
-                    exit = if (motionAllowed) {
-                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                            scaleOut(
-                                targetScale = 0.95f,
-                                transformOrigin = TransformOrigin(0.5f, 1f),
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                            ) +
-                            slideOutVertically(
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                            ) { it / 2 }
-                    } else ExitTransition.None,
+                if (servers) ServersScreen(model) { servers = false }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, motionAllowed: Boolean) {
+    AnimatedVisibility(
+        visible = state.handoff != null && !state.playing && !state.readingBook,
+        enter = if (motionAllowed) {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                    initialScale = 0.95f,
+                    transformOrigin = TransformOrigin(0.5f, 1f),
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                ) +
+                slideInVertically(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                ) { it / 2 }
+        } else EnterTransition.None,
+        exit = if (motionAllowed) {
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                scaleOut(
+                    targetScale = 0.95f,
+                    transformOrigin = TransformOrigin(0.5f, 1f),
+                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                ) +
+                slideOutVertically(
+                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                ) { it / 2 }
+        } else ExitTransition.None,
+    ) {
+        state.handoff?.let { saved ->
+            val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val isTablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+            val bookState by model.bookPlayback.state.collectAsStateWithLifecycle()
+            val bookBarVisible = bookState.book != null &&
+                showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
+                (state.tab != "assistant" || bookState.playing || bookState.buffering)
+            val castState by model.cast.state.collectAsStateWithLifecycle()
+            val miniVisible = bookBarVisible || (castState.remoteTrackId != null) ||
+                (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
+            val dockHeight = (if (miniVisible) 62.dp else 0.dp) + (if (!isTablet && state.tab != "assistant") 80.dp else 0.dp)
+            val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
+            val bottomPad = navBarBottom + dockHeight + assistantComposer + 12.dp
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).padding(bottom = bottomPad), contentAlignment = Alignment.BottomCenter) {
+                Surface(
+                    Modifier.widthIn(max = 380.dp).fillMaxWidth().testTag("playback-handoff-notice"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    state.handoff?.let { saved ->
-                        val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
-                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val isTablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-                        val bookState by model.bookPlayback.state.collectAsStateWithLifecycle()
-                        val bookBarVisible = bookState.book != null &&
-                            showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
-                            (state.tab != "assistant" || bookState.playing || bookState.buffering)
-                        val castState by model.cast.state.collectAsStateWithLifecycle()
-                        val miniVisible = bookBarVisible || (castState.remoteTrackId != null) ||
-                            (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
-                        val dockHeight = (if (miniVisible) 62.dp else 0.dp) + (if (!isTablet && state.tab != "assistant") 80.dp else 0.dp)
-                        val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
-                        val bottomPad = navBarBottom + dockHeight + assistantComposer + 12.dp
-                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).padding(bottom = bottomPad), contentAlignment = Alignment.BottomCenter) {
-                            Surface(
-                                Modifier.widthIn(max = 380.dp).fillMaxWidth().testTag("playback-handoff-notice"),
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                Row(
-                                    Modifier.padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(Icons.Default.Devices, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Column(Modifier.weight(1f)) {
-                                        val longForm = saved.longForm
-                                        Text(longForm?.title ?: stringResource(R.string.handoff_available),
-                                            style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        if (longForm != null) {
-                                            Text(longForm.subtitle, style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Text(
-                                            if (longForm != null) stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
-                                            else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        ActionStatus(action)
-                                    }
-                                    Button(
-                                        onClick = { scope.launch { action.run { model.acceptHandoff() } } },
-                                        enabled = !action.busy,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(32.dp),
-                                    ) {
-                                        Text(stringResource(R.string.load), style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    IconButton(onClick = model::dismissHandoff, enabled = !action.busy) {
-                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close),
-                                            modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Default.Devices, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            val longForm = saved.longForm
+                            Text(longForm?.title ?: stringResource(R.string.handoff_available),
+                                style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (longForm != null) {
+                                Text(longForm.subtitle, style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
+                            Text(
+                                if (longForm != null) stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
+                                else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            ActionStatus(action)
+                        }
+                        Button(
+                            onClick = { scope.launch { action.run { model.acceptHandoff() } } },
+                            enabled = !action.busy,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Text(stringResource(R.string.load), style = MaterialTheme.typography.labelMedium)
+                        }
+                        IconButton(onClick = model::dismissHandoff, enabled = !action.busy) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close),
+                                modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                if (servers) ServersScreen(model) { servers = false }
             }
         }
     }
@@ -1244,6 +1247,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 CompositionLocalProvider(LocalWaveformMotion provides (baseVisible && preferences.interfaceAnimations)) {
                     SettingsTransition(baseIsSettings, motionAllowed, isDetail = { it }, content = baseDestinationContent)
                 }
+                // An offer belongs to the underlying page. Keep it available when the player collapses.
+                PlaybackHandoffNotice(vm, state, motionAllowed)
             }
             AnimatedVisibility(
                 visibleState = bookVisibleState,
