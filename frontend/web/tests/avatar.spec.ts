@@ -1,15 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { login, section, leaveSettings } from './helpers';
 
-const photo = execFileSync(
-  'scripts/.venv/bin/python',
-  [
-    '-c',
-    'import io,sys; from PIL import Image; b=io.BytesIO(); Image.new("RGB",(120,80),"#458c91").save(b,format="PNG"); sys.stdout.buffer.write(b.getvalue())',
-  ],
-  { cwd: '../..' },
-);
+const photo = readFileSync(new URL('./fixtures/avatar.png', import.meta.url));
 
 test('头像预览、上传、重新打开与恢复默认使用真实账号接口', async ({ page }, info) => {
   await login(page);

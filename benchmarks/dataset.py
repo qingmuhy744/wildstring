@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import io
 import json
 import random
 import shutil
@@ -17,7 +16,7 @@ FORMATS = {
 }
 SIZES = {"small": 600, "large": 5000}
 SEED = 7042
-VERSION = 2
+VERSION = 3
 
 
 def layout(tracks):
@@ -63,7 +62,6 @@ def generate(root, tracks):
     from mutagen.flac import Picture
     from mutagen.id3 import APIC
     from mutagen.mp4 import MP4Cover
-    from PIL import Image, ImageDraw
 
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
@@ -89,17 +87,32 @@ def generate(root, tracks):
                 ],
                 check=True,
             )
+        # Frame n encodes the track index so the cover cache sees distinct images.
+        filters = ["color=c=0x723527:s=480x480"]
+        for bit in range(32):
+            x, y = 40 + (bit % 8) * 50, 80 + (bit // 8) * 65
+            box = f"drawbox=x={x}:y={y}:w=37:h=37:t=fill"
+            filters.extend([f"{box}:c=black", f"{box}:c=white:enable='bitand(n,{1 << bit})'"])
+        subprocess.run(  # nosec B603: fixed ffmpeg arguments and synthetic paths
+            [
+                ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                ",".join(filters),
+                "-frames:v",
+                str(tracks),
+                "-start_number",
+                "0",
+                str(scratch / "%d.jpg"),
+            ],
+            check=True,
+        )
         for index, row in enumerate(layout(tracks)):
-            art = Image.new("RGB", (480, 480), (114, 53, 39))
-            draw = ImageDraw.Draw(art)
-            for bit in range(32):
-                x, y = 40 + (bit % 8) * 50, 80 + (bit // 8) * 65
-                draw.rectangle(
-                    (x, y, x + 36, y + 36), fill="white" if index & (1 << bit) else "black"
-                )
-            output = io.BytesIO()
-            art.save(output, format="JPEG")
-            image = output.getvalue()
+            image = (scratch / f"{index}.jpg").read_bytes()
             suffix = row["format"]
             target = root / track_path(row)
             target.parent.mkdir(exist_ok=True)
