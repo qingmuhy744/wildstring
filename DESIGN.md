@@ -81,6 +81,7 @@
 - 全局播放器与导航独立。打开专辑、艺人、歌词和通知时保留正在播放的队列与位置。
 
 - **桌面导航** 常规窗口与 900×720px 窄窗均需可操作。高度不超过 1080px 时导航按钮按可用高度在 28–40px 调整。高度不超过 820px 可隐藏分组小标题，保留所有入口和键盘可达性。
+- Web 侧栏同组相邻入口间留 3px，紧凑窗口留 2px。当前页用浅暖色底、同色系图标和加粗文字，悬停只给未选项目轻量中性反馈。键盘焦点用独立的内侧焦点环，移开鼠标后仍能辨认当前位置。
 - **Left Sidebar (`228px–240px` fixed)**:
   - Top brand header (`撒野`) + global search trigger (`搜索音乐`, `⌘ K` / `Ctrl + K`).
   - Grouped navigation:
@@ -283,6 +284,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - 音乐显示静态方形封面、标题、艺人、进度和播放控件。播客和有声书根据内容换用节目说明、逐字稿或章节。图片损坏时保留相同的几何尺寸和可识别的缺省图标。
 - 窄窗口优先展示当前内容，展开队列或正文后仍能直接暂停。大窗口采用[主内容与辅助窗格](https://developer.android.com/develop/adaptive-apps/guides/canonical-layouts)并排布局，播放器与歌词、章节、队列各自可操作。通知和简单表单使用限宽浮层。
 - 外接键盘可用 Tab 和 Shift+Tab 顺序移动焦点，用方向键在相关控件内导航。Enter 激活，Esc 逐层关闭并归还焦点。Android 的 Ctrl+F 进入搜索，Ctrl+P 控制播放。无控件消费空格时允许暂停或继续。翻页键只作用于阅读内容。输入、选区编辑、对话框优先消费自己的按键。参考 [Compose 焦点顺序](https://developer.android.com/develop/ui/compose/touch-input/focus/focus-traversal)。
+- Android 外接键鼠与软键盘分别验收。曲库歌曲、专辑、歌单和可打开的艺人或专辑名支持鼠标右键、菜单键与 Shift+F10。按命中目标复用已有菜单，不能触发播放、跳页或多选。左键与 Enter 保持主操作，滚轮滚动列表。输入框和已打开的菜单优先处理自己的事件。
 - 进度条支持拖动、取消与方向键调整，预览时间与实际播放时钟分开。读屏报告可读的时长，拖动结束只提交一次。交互参考 [React Aria Slider](https://react-aria.adobe.com/Slider) 和 [Vidstack Time Slider](https://vidstack.io/docs/player/components/sliders/time-slider/)。
 - PWA 独立窗口保留系统安全区、返回和离线入口。应用壳只缓存静态文件。下载的媒体按账号隔离。更新通过用户主动操作应用，播放中禁止自动刷新。参考 [web.dev 的更新指南](https://web.dev/learn/pwa/update)。
 
