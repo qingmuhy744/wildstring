@@ -94,7 +94,7 @@ internal class PdfPageView(
     }
 
     var onPaper: ((Rect) -> Unit)? = null
-    var placeSticky: ((Float, Float) -> Unit)? = null
+    var placeSticky: ((Float, Float, Boolean) -> Unit)? = null
     var selectExcerpt: ((Rect) -> Unit)? = null
     private val excerptBox = RectF()
     private var draggingExcerpt = false
@@ -659,7 +659,8 @@ internal class PdfPageView(
                 cancelTap()
             }
             if (action == MotionEvent.ACTION_UP && paper.contains(event.x, event.y)) {
-                place((event.x - paper.left) / paper.width(), (event.y - paper.top) / paper.height())
+                place((event.x - paper.left) / paper.width(), (event.y - paper.top) / paper.height(),
+                    event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS)
             }
             return true
         }

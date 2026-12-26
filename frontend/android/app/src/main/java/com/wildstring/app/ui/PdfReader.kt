@@ -922,7 +922,7 @@ private fun ColumnScope.PdfPage(
                     if (closing) view.prepareDetach()
                     view.lens(lens)
                     view.onPaper = { paper = it }
-                    view.placeSticky = if (placing) ({ x, y -> stickies.place(page, x, y) }) else null
+                    view.placeSticky = if (placing) ({ x, y, stylus -> stickies.place(page, x, y, stylus) }) else null
                     view.selectExcerpt = selectExcerpt
                     view.highlights(highlights)
                     view.animate = animate

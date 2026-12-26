@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -21,12 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -57,6 +58,8 @@ private data class StickyDraft(
 internal class PdfStickies(val root: String, val api: Api, val owner: RequestOwner, val local: SharedPreferences) {
     val gson = Gson()
     var docked by mutableStateOf(false)
+    var startWithInk = false
+        private set
     var pins by mutableStateOf(emptyList<PdfPin>())
     var placing by mutableStateOf(false)
     private var editing by mutableStateOf<PdfPin?>(null)
@@ -64,14 +67,16 @@ internal class PdfStickies(val root: String, val api: Api, val owner: RequestOwn
         get() = editing
         set(value) {
             editing = value
+            startWithInk = false
             docked = false
         }
     var refresh by mutableIntStateOf(0)
     var failure by mutableStateOf<String?>(null)
 
-    fun place(page: Int, x: Float, y: Float) {
+    fun place(page: Int, x: Float, y: Float, stylus: Boolean) {
         placing = false
         editor = PdfPin(UUID.randomUUID().toString(), page, x, y)
+        startWithInk = stylus
     }
 }
 
@@ -162,7 +167,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
             original = value
             text = restored?.note?.text ?: value.text
             strokes = restored?.note?.strokes ?: value.strokes
-            handwriting = strokes.isNotEmpty() || value.strokes.isNotEmpty()
+            handwriting = startWithInk || strokes.isNotEmpty() || value.strokes.isNotEmpty()
             transcript = restored?.keywords ?: local.getString("index:${pin.id}:${value.version}", null).orEmpty()
             if (handwriting) {
                 undo.addAll(strokes.indices.map { strokes.subList(0, it) })
@@ -249,56 +254,82 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
             onDispose { ViewCompat.removeOnUnhandledKeyEventListener(view, listener) }
         }
         val small = !fullScreen && !split
-        Column(Modifier.fillMaxWidth().padding(if (small) 12.dp else 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (handwriting) IconButton(::close, enabled = !saving, modifier = Modifier.testTag("sticky-close")) {
-                    Icon(Icons.Default.Close, stringResource(R.string.close))
-                } else TextButton(::close, enabled = !saving) { Text(stringResource(R.string.cancel)) }
-                Text(stringResource(R.string.pdf_sticky), Modifier.weight(1f).padding(horizontal = 8.dp),
-                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = if (handwriting) TextAlign.Start else TextAlign.Center)
-                if (handwriting) {
-                    if (canSplit) IconToggleButton(split && !fullScreen, {
-                        docked = !split || fullScreen
-                        expanded = false
-                    }, Modifier.testTag("sticky-split")) {
-                        Icon(Icons.Default.VerticalSplit, stringResource(if (split && !fullScreen) R.string.sticky_window else R.string.sticky_split))
+        val tools: @Composable () -> Unit = {
+            StickyTools(pen, eraser, pens, !saving, { pen = it; eraser = false }, { eraser = !eraser },
+                undo.isNotEmpty(), redo.isNotEmpty(), { shift(undo, redo) }, { shift(redo, undo) },
+                viewport, strokes.isNotEmpty(), transcript.isNotBlank(), { recognizing = true })
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = if (small) 12.dp else 8.dp, vertical = 8.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val inline = handwriting && maxWidth >= 760.dp
+                val showPage = maxWidth >= 420.dp
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(::close, enabled = !saving, modifier = Modifier.testTag("sticky-close")) {
+                            Icon(Icons.Default.Close, stringResource(R.string.close))
+                        }
+                        Box(Modifier.weight(1f)) {
+                            if (small && initial != null && pin.version == 0 && strokes.isEmpty() && text.isEmpty()) {
+                                StickyMode(handwriting, enabled = !saving) { handwriting = it }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(stringResource(R.string.pdf_sticky), style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (showPage) {
+                                        Text(stringResource(R.string.pdf_page_number_label, pin.page + 1),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                                    }
+                                }
+                            }
+                        }
+                        if (inline) {
+                            tools()
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (handwriting) {
+                            if (canSplit) IconToggleButton(split && !fullScreen, {
+                                docked = !split || fullScreen
+                                expanded = false
+                            }, Modifier.testTag("sticky-split")) {
+                                Icon(Icons.Default.VerticalSplit, stringResource(if (split && !fullScreen) R.string.sticky_window else R.string.sticky_split))
+                            }
+                            IconButton({ if (fullScreen) back() else expanded = true }, Modifier.testTag("sticky-fullscreen")) {
+                                Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                    stringResource(if (fullScreen) R.string.pdf_exit_fullscreen else R.string.sticky_expand))
+                            }
+                        }
+                        if (pin.version > 0) Box {
+                            var menu by remember { mutableStateOf(false) }
+                            IconButton({ menu = true }, Modifier.testTag("sticky-more"), enabled = !saving) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+                            }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null) },
+                                    onClick = { menu = false; confirmDelete = true })
+                            }
+                        }
+                        Button({ commit(false) }, enabled = canSave, shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.testTag("sticky-save")) {
+                            if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text(stringResource(R.string.save), maxLines = 1)
+                        }
                     }
-                    IconButton({ if (fullScreen) back() else expanded = true }, Modifier.testTag("sticky-fullscreen")) {
-                        Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            stringResource(if (fullScreen) R.string.pdf_exit_fullscreen else R.string.sticky_expand))
+                    if (handwriting && !inline) {
+                        // A separate row keeps pen controls within reach on narrow screens.
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { tools() }
                     }
                 }
-                if (pin.version > 0) Box {
-                    var menu by remember { mutableStateOf(false) }
-                    IconButton({ menu = true }, Modifier.testTag("sticky-more"), enabled = !saving) {
-                        Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
-                    }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null) },
-                            onClick = { menu = false; confirmDelete = true })
-                    }
-                }
-                Button({ commit(false) }, enabled = canSave, contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.testTag("sticky-save")) { Text(stringResource(R.string.save)) }
             }
+            Spacer(Modifier.height(8.dp))
             if (initial == null) {
                 if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
             } else {
-                if (small && pin.version == 0) {
-                    Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!handwriting, { handwriting = false }, { Text(stringResource(R.string.pdf_sticky_text)) },
-                            enabled = !saving && strokes.isEmpty())
-                        FilterChip(handwriting, { handwriting = true }, { Text(stringResource(R.string.pdf_sticky_ink)) },
-                            enabled = !saving && text.isEmpty(), modifier = Modifier.testTag("sticky-ink"))
-                    }
-                }
                 if (handwriting) {
-                    StickyTools(pen, eraser, pens, !saving, { pen = it; eraser = false }, { eraser = !eraser },
-                        undo.isNotEmpty(), redo.isNotEmpty(), { shift(undo, redo) }, { shift(redo, undo) },
-                        viewport, strokes.isNotEmpty(), { recognizing = true })
+                    val edgeColor = MaterialTheme.colorScheme.outlineVariant.toArgb()
                     AndroidView(
                         factory = { context -> StickyInkView(context, viewport) { next ->
                             if (next.size > 512 || next.sumOf { InkCodec.pointCount(it) } > 64000) {
@@ -314,21 +345,24 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                         } },
                         modifier = Modifier.weight(1f, fill = !small).fillMaxWidth()
                             .then(if (small) Modifier.aspectRatio(2f) else Modifier)
-                            .clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .testTag("sticky-pad"),
-                        update = { it.show(strokes, pen, eraser); it.isEnabled = !saving },
+                        update = { it.show(strokes, pen, eraser, edgeColor); it.isEnabled = !saving },
                     )
-                    if (transcript.isNotBlank()) Text(transcript, Modifier.padding(8.dp), maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    OutlinedTextField(text, { if (it.length <= 8000) text = it },
-                        Modifier.fillMaxWidth().weight(1f, false).padding(horizontal = 8.dp).testTag("sticky-text"),
-                        minLines = 3, maxLines = 6, enabled = !saving, placeholder = { Text(stringResource(R.string.pdf_sticky_hint)) })
-                    Spacer(Modifier.height(8.dp))
+                    TextField(text, { if (it.length <= 8000) text = it },
+                        Modifier.fillMaxWidth().weight(1f, false).testTag("sticky-text"),
+                        minLines = 4, maxLines = 7, enabled = !saving, shape = MaterialTheme.shapes.small,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                        placeholder = { Text(stringResource(R.string.pdf_sticky_hint)) })
                 }
             }
             error?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
-            if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (small) Spacer(Modifier.height(4.dp))
         }
     }
     if (split && !fullScreen) {
@@ -383,17 +417,42 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
 }
 
 @Composable
+private fun StickyMode(handwriting: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
+    Row(Modifier.selectableGroup().horizontalScroll(rememberScrollState())) {
+        for (ink in listOf(false, true)) {
+            val selected = ink == handwriting
+            val colors = MaterialTheme.colorScheme
+            Box(Modifier.heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                .selectable(selected, enabled, Role.Tab) { choose(ink) }
+                .testTag(if (ink) "sticky-ink" else "sticky-type"), contentAlignment = Alignment.Center) {
+                Text(stringResource(if (ink) R.string.pdf_sticky_ink else R.string.pdf_sticky_text),
+                    Modifier.background(if (selected) colors.primaryContainer else Color.Transparent, MaterialTheme.shapes.small)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
 private fun StickyTools(
     pen: PdfBrush, erasing: Boolean, pens: PdfPens, enabled: Boolean,
     choose: (PdfBrush) -> Unit, erase: () -> Unit, canUndo: Boolean, canRedo: Boolean,
-    undo: () -> Unit, redo: () -> Unit, viewport: StickyViewport, hasInk: Boolean, recognize: () -> Unit,
+    undo: () -> Unit, redo: () -> Unit, viewport: StickyViewport, hasInk: Boolean, indexed: Boolean, recognize: () -> Unit,
 ) {
     var options by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+    val toggleColors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+        containerColor = Color.Transparent,
+        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
+    Row(Modifier.horizontalScroll(rememberScrollState()).testTag("sticky-tools"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Box {
             IconToggleButton(!erasing, { if (erasing) choose(pen) else options = true },
-                Modifier.testTag("sticky-pen"), enabled = enabled) {
+                Modifier.testTag("sticky-pen"), enabled = enabled,
+                colors = toggleColors) {
                 PenIcon(pen, stringResource(R.string.pdf_settings))
             }
             DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
@@ -420,7 +479,8 @@ private fun StickyTools(
                     valueRange = .5f..if (pen.nib == Nib.Marker) 40f else 10f)
             }
         }
-        IconToggleButton(erasing, { erase() }, Modifier.testTag("sticky-eraser"), enabled = enabled) {
+        IconToggleButton(erasing, { erase() }, Modifier.testTag("sticky-eraser"), enabled = enabled,
+            colors = toggleColors) {
             EraserIcon(stringResource(R.string.pdf_eraser))
         }
         VerticalDivider(Modifier.height(22.dp).padding(horizontal = 4.dp))
@@ -431,7 +491,8 @@ private fun StickyTools(
             Icon(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.pdf_redo))
         }
         IconButton(recognize, Modifier.testTag("sticky-recognize"), enabled = enabled && hasInk) {
-            Icon(Icons.Default.TextFields, stringResource(R.string.ink_recognize))
+            Icon(if (indexed) Icons.Default.TextSnippet else Icons.Default.TextFields,
+                stringResource(if (indexed) R.string.sticky_index else R.string.ink_recognize))
         }
         TextButton({ if (viewport.zoom == 1f) viewport.zoom = 2f else viewport.reset() },
             Modifier.testTag("sticky-fit"), contentPadding = PaddingValues(horizontal = 6.dp)) {

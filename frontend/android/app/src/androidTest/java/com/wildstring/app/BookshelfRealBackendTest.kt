@@ -573,6 +573,8 @@ class BookshelfRealBackendTest {
             tool("pdf-add-sticky")
             surface().performTouchInput { click(Offset(width * .42f, height * .35f)) }
             shown("sticky-text")
+            compose.onNodeWithTag("sticky-ink").performClick().assertIsSelected()
+            compose.onNodeWithTag("sticky-type").performClick().assertIsSelected()
             compose.onNodeWithTag("sticky-text").performTextInput("Red chamber")
             snapshot("sticky-text")
             compose.onNodeWithTag("sticky-save").performClick()
@@ -580,15 +582,23 @@ class BookshelfRealBackendTest {
             compose.onNodeWithTag("pdf-sticky-marker").performClick()
             shown("sticky-text")
             compose.onNodeWithTag("sticky-text").assertTextContains("Red chamber")
-            compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+            compose.onNodeWithTag("sticky-close").performClick()
             tool("pdf-add-sticky")
-            surface().performTouchInput { click(Offset(width * .57f, height * .67f)) }
-            shown("sticky-ink")
-            compose.onNodeWithTag("sticky-ink").performClick()
+            val paper = surface().fetchSemanticsNode().boundsInWindow
+            val pinX = (paper.left + paper.width * .57f).toInt()
+            val pinY = (paper.top + paper.height * .67f).toInt()
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input stylus tap $pinX $pinY").use {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()
+            }
+            shown("sticky-pad")
+            compose.onNodeWithTag("sticky-ink").assertIsSelected()
+            val blankBounds = compose.onNodeWithTag("sticky-pad").fetchSemanticsNode().boundsInWindow
+            snapshot("sticky-new")
             compose.onNodeWithTag("sticky-pad").performTouchInput {
                 swipe(Offset(width * .25f, height * .3f), Offset(width * .7f, height * .3f), 180)
                 swipe(Offset(centerX, height * .12f), Offset(centerX, height * .85f), 180)
             }
+            assertEquals(blankBounds, compose.onNodeWithTag("sticky-pad").fetchSemanticsNode().boundsInWindow)
             snapshot("sticky-ink")
             compose.onNodeWithTag("sticky-pad").performTouchInput {
                 down(0, Offset(width * .4f, centerY))
@@ -623,6 +633,14 @@ class BookshelfRealBackendTest {
             shown("sticky-expanded")
             assertTrue(compose.onNodeWithTag("sticky-pad").fetchSemanticsNode().size.width > compactWidth)
             compose.onNodeWithTag("sticky-fit").assertTextEquals("200%").performClick()
+            if (canSplit) {
+                val tools = compose.onNodeWithTag("sticky-tools").fetchSemanticsNode().boundsInRoot
+                val save = compose.onNodeWithTag("sticky-save").fetchSemanticsNode().boundsInRoot
+                assertTrue(tools.right <= save.left && kotlin.math.abs(tools.center.y - save.center.y) < 2f)
+            }
+            snapshot("sticky-full")
+            compose.runOnIdle { vm.settings.appearance("light") }
+            snapshot("sticky-full-light")
             compose.onNodeWithTag("sticky-redo").assertIsNotEnabled()
             shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
             compose.onNodeWithTag("sticky-redo").assertIsEnabled()
@@ -631,10 +649,13 @@ class BookshelfRealBackendTest {
             shown(if (canSplit) "sticky-pane" else "sticky-window")
             compose.onNodeWithTag("sticky-redo").assertIsEnabled().performClick()
             compose.onNodeWithTag("sticky-undo").assertIsEnabled()
+            if (canSplit) snapshot("sticky-split-light")
             if (canSplit) {
                 compose.onNodeWithTag("sticky-split").performClick()
                 shown("sticky-window")
             }
+            snapshot("sticky-ink-light")
+            compose.runOnIdle { vm.settings.appearance("dark") }
             compose.onNodeWithTag("sticky-eraser").performClick()
             compose.onNodeWithTag("sticky-pad").performTouchInput { click(Offset(centerX, height * .7f)) }
             compose.onNodeWithTag("sticky-undo").performClick()

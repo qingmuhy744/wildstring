@@ -50,6 +50,10 @@ internal class StickyInkView(
     private var eraser = false
     private val paper = RectF()
     private val pagePaint = Paint().apply { color = 0xfffaf9f6.toInt() }
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density
+    }
     private val samples = mutableListOf<InkSample>()
     private var strokes = emptyList<PdfStroke>()
     private var removing = false
@@ -63,7 +67,8 @@ internal class StickyInkView(
 
     init { setWillNotDraw(false) }
 
-    fun show(value: List<PdfStroke>, brush: PdfBrush, erase: Boolean) {
+    fun show(value: List<PdfStroke>, brush: PdfBrush, erase: Boolean, edge: Int = edgePaint.color) {
+        edgePaint.color = edge
         pen = brush
         eraser = erase
         if (strokes !== value) {
@@ -87,6 +92,7 @@ internal class StickyInkView(
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(paper, pagePaint)
+        if (paper.height() < height || paper.width() < width) canvas.drawRect(paper, edgePaint)
         val saved = canvas.save()
         canvas.clipRect(paper)
         strokes.forEachIndexed { i, stroke -> if (i !in erased) jet.draw(canvas, paper, stroke) }
