@@ -13,30 +13,104 @@ import {
 
 const headers = { 'X-Wildstring-Client': 'web' };
 
-test('设置目录标题对齐，侧栏随设置分类和返回同步当前页', async ({ page }, info) => {
+test('管理中心首次直达概览，跨窗口宽度保留子页并一次返回', async ({ page }, info) => {
+  await login(page);
+  await section(page, '专辑');
+  const current = page.locator('.sidebar [aria-current="page"]');
+  await section(page, '管理中心');
+  await expect(current).toHaveAccessibleName('管理中心');
+  const center = page.getByRole('region', { name: '管理中心', exact: true });
+  const categories = center.getByRole('navigation', { name: '设置分类' });
+  const picker = center.getByRole('combobox', { name: '设置分类' });
+  const back = center.getByRole('button', { name: '返回', exact: true });
+  await expect(center.getByRole('region', { name: '曲库概览' })).toBeVisible();
+  await expect(categories.getByRole('button', { name: '音乐库与导入' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  const before = await back.boundingBox();
+  await captureThemes(page, center.locator('header').first(), info, '管理概览', { viewport: true });
+  const sources = categories.getByRole('button', { name: '数据源与模型' });
+  await sources.focus();
+  await page.keyboard.press('Enter');
+  await expect(sources).toHaveAttribute('aria-current', 'page');
+  await expect(sources).toBeFocused();
+  await center.getByRole('button', { name: '模型连接', exact: true }).click();
+  const models = center.getByRole('heading', { name: '统一模型连接' });
+  await expect(models).toBeVisible();
+  expect(await back.boundingBox()).toEqual(before);
+  await expect(current).toHaveAccessibleName('管理中心');
+  for (const width of [900, 720]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(models).toBeVisible();
+    await captureThemes(page, center, info, '管理子页-' + width, { viewport: true });
+  }
+  await expect(categories).toBeHidden();
+  await expect(picker).toHaveValue('sources');
+  const anchor = await picker.boundingBox();
+  await picker.focus();
+  await page.keyboard.press('Home');
+  await expect(picker).toHaveValue('library');
+  await expect(picker).toBeFocused();
+  await expect(center.getByRole('region', { name: '曲库概览' })).toBeVisible();
+  expect(await picker.boundingBox()).toEqual(anchor);
+  await picker.selectOption({ label: '数据源与模型' });
+  await center.getByRole('button', { name: '模型连接', exact: true }).click();
+  await back.click();
+  await expect(center).toBeHidden();
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await expect(current).toHaveAccessibleName('专辑');
+  await page.reload();
+  await section(page, '管理中心');
+  await expect(models).toBeVisible();
+  await page.goBack();
+  await expect(current).toHaveAccessibleName('专辑');
+  await page.goForward();
+  await expect(models).toBeVisible();
+});
+
+test('管理权限收回后从已记住的子页回到可用内容', async ({ page }) => {
+  await login(page);
+  await manageTab(page, '模型连接');
+  await expect(page.getByRole('heading', { name: '统一模型连接' })).toBeVisible();
+  let profile = 'editor';
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.user.profile = profile;
+    await route.fulfill({ response, json: status });
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: '曲库概览' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '数据源与模型' })).toHaveCount(0);
+  profile = 'listener';
+  await page.reload();
+  await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '管理中心' })).toHaveCount(0);
+});
+
+test('个人设置目录标题对齐，侧栏随设置分类和返回同步当前页', async ({ page }, info) => {
   await login(page);
   const current = page.locator('.sidebar [aria-current="page"]');
   await expect(current).toHaveAccessibleName('全部歌曲');
-  for (const center of ['管理中心', '个人设置']) {
-    await section(page, center);
-    await expect(current).toHaveAccessibleName(center);
-    const directory = page.locator('.settings-directory');
-    await expect(directory).toBeVisible();
-    for (const width of [1360, 935]) {
-      await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
-      const titles = await directory
-        .locator('strong')
-        .evaluateAll((headings) => headings.map((h) => h.getBoundingClientRect().top));
-      expect(titles.length).toBeGreaterThan(1);
-      for (let n = 1; n < titles.length; n += 2) expect(titles[n]).toBe(titles[n - 1]);
-      await captureThemes(page, directory, info, center + '-' + width, { viewport: true });
-    }
-    await directory.getByRole('button').first().click();
-    await expect(page.locator('.settings-content')).toBeVisible();
-    await expect(current).toHaveAccessibleName(center);
-    await leaveSettings(page);
-    await expect(current).toHaveAccessibleName('全部歌曲');
+  await section(page, '个人设置');
+  await expect(current).toHaveAccessibleName('个人设置');
+  const directory = page.locator('.settings-directory');
+  await expect(directory).toBeVisible();
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    const titles = await directory
+      .locator('strong')
+      .evaluateAll((headings) => headings.map((h) => h.getBoundingClientRect().top));
+    expect(titles.length).toBeGreaterThan(1);
+    for (let n = 1; n < titles.length; n += 2) expect(titles[n]).toBe(titles[n - 1]);
+    await captureThemes(page, directory, info, '个人设置-' + width, { viewport: true });
   }
+  await directory.getByRole('button').first().click();
+  await expect(page.locator('.settings-content')).toBeVisible();
+  await expect(current).toHaveAccessibleName('个人设置');
+  await leaveSettings(page);
+  await expect(current).toHaveAccessibleName('全部歌曲');
 });
 
 test('服务器设置卡片有留白，转码字段在窄屏和明暗主题下保持对齐', async ({ page }, info) => {
@@ -98,6 +172,7 @@ test('通知进入任务后可以切换管理分类，不重复跳回旧任务',
     }),
   );
   await login(page);
+  await manageTab(page, '模型连接');
   await section(page, '通知中心');
   await page.getByRole('button', { name: '查看整理任务', exact: true }).click();
   await expect(page.getByRole('region', { name: '歌曲信息补全', exact: true })).toBeVisible();

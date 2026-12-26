@@ -30,6 +30,9 @@
 .settings-page-heading h1:focus {
   outline: none;
 }
+.settings-category-picker {
+  display: none;
+}
 .settings-directory {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -114,6 +117,37 @@
 }
 .settings-content {
   min-width: 0;
+}
+.management .settings-content {
+  container: management / inline-size;
+}
+.management .management-card h2,
+.management .management-metrics strong {
+  overflow-wrap: anywhere;
+}
+.management .management-metrics strong {
+  font-size: clamp(22px, 4.2cqi, 36px);
+}
+
+@container management (max-width: 680px) {
+  .management .management-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 16px 0;
+  }
+  .management .management-metrics > div {
+    padding: 8px 0;
+    gap: 4px;
+  }
+  .management .folder-metadata-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .management .folder-metadata-toolbar {
+    flex-wrap: wrap;
+  }
+  .management .folder-metadata-toolbar input {
+    flex-basis: 12rem;
+  }
 }
 .settings-content-heading {
   margin-bottom: 22px;
@@ -344,6 +378,21 @@
   }
   .settings-category-nav {
     display: none;
+  }
+  .settings-page-heading:has(.settings-category-picker) {
+    flex-wrap: wrap;
+  }
+  .settings-category-picker {
+    display: block;
+    width: min(100%, 12rem);
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 32px 8px 12px;
+    color: var(--text);
+    background-color: var(--surface-input);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font: inherit;
   }
   .settings-content-heading h2 {
     font-size: 20px;

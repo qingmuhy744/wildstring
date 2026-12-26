@@ -114,6 +114,24 @@ test('字母拖动只预览，松手定位；增量失败保留列表并支持�
   await expect(page.locator('.browse-boundary').last()).toContainText('已到底');
 });
 
+test('从长列表进入管理中心后一次返回原位置和入口焦点', async ({ page }) => {
+  await login(page);
+  await tab(page, '专辑');
+  await expect(page.locator('.album-card').first()).toBeVisible();
+  const previous = await page.evaluate(() => {
+    window.scrollTo(0, 680);
+    return scrollY;
+  });
+  expect(previous).toBeGreaterThan(0);
+  const entry = page.getByRole('button', { name: '管理中心', exact: true });
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: '曲库概览' })).toBeVisible();
+  await page.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(entry).toBeFocused();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(previous);
+});
+
 test('专辑紧凑曲目、管理收进菜单，返回列表保留位置', async ({ page }, info) => {
   await login(page);
   await tab(page, '专辑');

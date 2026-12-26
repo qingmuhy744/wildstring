@@ -231,10 +231,14 @@ type CatalogLocation = {
   scroll: number;
   playerOpen: boolean;
   queueOpen: boolean;
-  managementTab: ManagementTab;
+  managementTab: string;
   settingsLocation: { section: PersonalSection | null; assistantTab?: AssistantSettingsTab };
   intakeLocation?: IntakeLocation;
 };
+
+function lastManagementTab() {
+  return readPreference('wildstring:management-tab') ?? 'overview';
+}
 
 function closeCollectionMenu(button: HTMLButtonElement) {
   const menu = button.closest('details');
@@ -381,12 +385,16 @@ export function Library({
   function openModelConnections() {
     openPersonalSettings('assistant', 'connections');
   }
-  function openManagement(tab: ManagementTab = 'home') {
+  const managementOpener = useRef<HTMLElement | null>(null);
+  function openManagement(tab?: ManagementTab) {
+    if (!manageOpen && document.activeElement instanceof HTMLElement) {
+      managementOpener.current = document.activeElement;
+    }
     navigationRequest.current?.abort();
     captureCatalogScroll();
     setAccountOpen(false);
     setManageOpen(true);
-    setManagementTab(tab);
+    setManagementTab(tab ?? lastManagementTab());
     setQueueOpen(false);
     setNotificationsOpen(false);
     window.scrollTo(0, 0);
@@ -505,8 +513,8 @@ export function Library({
     },
     [],
   );
-  const [managementTab, setManagementTab] = useState<ManagementTab>(() =>
-    hasDriveCallback() ? 'libraries' : 'home',
+  const [managementTab, setManagementTab] = useState(() =>
+    hasDriveCallback() ? 'libraries' : lastManagementTab(),
   );
   const [focusPodcastId, setFocusPodcastId] = useState<string | null>(null);
   const [bookLibraryTarget, setBookLibraryTarget] = useState<{
@@ -517,8 +525,10 @@ export function Library({
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [metadataRefresh, setMetadataRefresh] = useState<RefreshTarget | null>(null);
   const [metadataReviewBatch, setMetadataReviewBatch] = useState<string | null>(null);
-  useEffect(() => {
-    if (manageOpen && scrollToRestore.current === null) window.scrollTo({ top: 0 });
+  useLayoutEffect(() => {
+    if (manageOpen) return;
+    if (scrollToRestore.current !== null) managementOpener.current?.focus({ preventScroll: true });
+    managementOpener.current = null;
   }, [manageOpen]);
   const refreshLibrary = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -875,8 +885,8 @@ export function Library({
     window.addEventListener('scroll', scroll, { passive: true });
     return () => window.removeEventListener('scroll', scroll);
   });
-  useEffect(() => {
-    if (!visible) return;
+  useLayoutEffect(() => {
+    if (manageOpen || accountOpen || (!visible && !specialView)) return;
     if (prependAnchor.current) {
       const anchor = prependAnchor.current;
       const element = Array.from(
@@ -900,7 +910,7 @@ export function Library({
       repositionList(() => window.scrollTo({ top, behavior: 'instant' }));
       scrollToRestore.current = null;
     }
-  }, [visible, lyricsOpen, navigation.length]);
+  }, [visible, lyricsOpen, navigation.length, manageOpen, accountOpen, specialView]);
   useEffect(() => {
     pendingJump.current = false;
     prependAnchor.current = null;
@@ -1047,7 +1057,7 @@ export function Library({
   }
   function restoreLocation(previous: CatalogLocation) {
     setView(previous.view);
-    setManageOpen(previous.manageOpen);
+    setManageOpen(previous.manageOpen && canManage);
     setAccountOpen(previous.accountOpen);
     setManagementTab(previous.managementTab);
     setSettingsLocation(previous.settingsLocation);
@@ -1953,12 +1963,7 @@ export function Library({
           >
             <Management
               onOpenDrafts={openDrafts}
-              key={
-                ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
-                  ? selectedLibrary()
-                  : 'instance-management'
-              }
-              initialTab={managementTab}
+              requestedTab={managementTab}
               onTabChanged={(tab) => {
                 setManagementTab(tab);
                 setManagementAction(null);
