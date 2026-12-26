@@ -76,7 +76,9 @@ def main(argv: list[str] | None = None) -> int:
                 "--threads=4",
             ]
             if language == "go":
-                create.append("--command=go -C backend-go build -o /dev/null ./...")
+                create.extend(
+                    ["--working-dir=backend-go", "--command=go build -a -o /dev/null ./..."]
+                )
             elif mode == "manual":
                 create.append("--command=bash scripts/retry_on_429.sh make android-codeql")
             subprocess.run(create, cwd=ROOT, check=True)  # nosec B603

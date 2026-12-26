@@ -72,7 +72,8 @@ jobs:
           config-file: .github/codeql/config.yml
       - name: Compile the Go server for extraction
         if: matrix.language == 'go'
-        run: go -C backend-go build -o /dev/null ./...
+        working-directory: backend-go
+        run: go build -a -o "$RUNNER_TEMP/wildstring-go" ./...
       - name: Compile Android Kotlin for extraction
         if: matrix.language == 'java-kotlin'
         run: scripts/retry_on_429.sh make android-codeql
