@@ -83,9 +83,9 @@ internal fun TrackInfoSheet(
     }
 
     val artist = track.artistCredit.ifBlank { track.artist }
-    val singleArtist = track.artists.singleOrNull() == artist
+    val separateCredit = track.artists.isNotEmpty() && artist != track.artist
     val credits = listOf(
-        Triple(R.string.artists, "artist", if (singleArtist) emptyList() else track.artists),
+        Triple(R.string.artists, "artist", if (separateCredit) track.artists else emptyList()),
         Triple(R.string.vocalists, "vocalist", track.vocalists),
         Triple(R.string.lyricists, "lyricist", track.lyricists),
         Triple(R.string.composers, "composer", track.composers),
@@ -137,10 +137,16 @@ internal fun TrackInfoSheet(
             CopyMusicButton(track.title, R.string.info_copy_song)
         }
         HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
-        MetadataField(R.string.artists, tag = "credit") { field ->
+        MetadataField(if (separateCredit) R.string.track_info_credit else R.string.artists, tag = "credit") { field ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                MetadataLink(field, artist, Modifier.weight(1f).testTag("header-artist"),
-                    header = true, enabled = singleArtist) { follow { onArtist(artist, "artist") } }
+                if (!separateCredit && track.artists.size > 1) {
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        track.artists.forEach { name -> MetadataLink(field, name) { follow { onArtist(name, "artist") } } }
+                    }
+                } else {
+                    MetadataLink(field, artist, Modifier.weight(1f).testTag("header-artist"),
+                        header = true, enabled = track.artists.singleOrNull() == artist) { follow { onArtist(artist, "artist") } }
+                }
                 CopyMusicButton(artist, R.string.info_copy_artist)
             }
         }

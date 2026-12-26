@@ -1295,6 +1295,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     // Keep the drag offset until the overlay has faded out.
                     DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
                     PlayerScreen(vm, playerState, wide, landscape, rail, lyrics, queue,
+                        detailsOpen = rail && trackInfoTarget?.fromPlayer == true,
                         onUpdateDrag = ::updatePlayerDrag,
                         onBack = ::collapsePlayer,
                         onDismiss = ::collapsePlayer,
@@ -2208,6 +2209,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
 }
 @Composable
 private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, landscape: Boolean, tabletWindow: Boolean, lyrics: Boolean, queue: Boolean,
+    detailsOpen: Boolean,
     onUpdateDrag: (Float, Boolean) -> Unit,
     onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
     onInfo: () -> Unit, onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
@@ -2337,8 +2339,8 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     )
                     Column(
                         Modifier.weight(1.25f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp)
-                            .graphicsLayer { alpha = if (rightLyricsMotion) rightLyricsAlpha else if (queue) 0f else 1f }
-                            .then(if (queue) Modifier.clearAndSetSemantics {} else Modifier),
+                            .graphicsLayer { alpha = if (detailsOpen) 0f else rightLyricsAlpha }
+                            .then(if (queue || detailsOpen) Modifier.clearAndSetSemantics {} else Modifier),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         LyricsPanel(vm, state, Modifier.weight(1f).fillMaxWidth(), onArtwork = showArtwork)

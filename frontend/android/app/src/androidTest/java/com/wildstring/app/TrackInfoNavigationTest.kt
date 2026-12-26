@@ -272,6 +272,8 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
                 val menu = uiString(R.string.track_actions_named, fixture.duet.title)
                 openTrackInfo(menu)
+                compose.onNodeWithText(uiString(R.string.track_info_credit)).assertIsDisplayed()
+                compose.onNodeWithText(fixture.duet.artistCredit).assertIsDisplayed()
                 fixture.duet.artists.forEach { contributor(R.string.artists, it).performScrollTo().assertIsDisplayed() }
                 contributor(R.string.vocalists, "许嵩").assertHasClickAction()
                 contributor(R.string.arrangers, "林川").assertHasClickAction()

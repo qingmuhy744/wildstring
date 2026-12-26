@@ -2045,6 +2045,7 @@
     <string name="cast_initial_seek_timeout">Playback started. Seeking timed out. Use the progress slider to try again.</string>
     <string name="cast_err_invalid_name">Enter a node name between 1 and 64 characters.</string>
     <string name="track_info">Song details</string>
+    <string name="track_info_credit">Credited as</string>
     <string name="track_info_catalog_number">Catalog number</string>
     <string name="track_info_clear_filter">Clear filter</string>
     <string name="track_info_empty">No other track information</string>

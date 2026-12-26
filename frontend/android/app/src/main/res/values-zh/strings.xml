@@ -2045,6 +2045,7 @@
     <string name="cast_initial_seek_timeout">已开始播放，定位超时。可拖动进度条重试。</string>
     <string name="cast_err_invalid_name">请输入 1 到 64 个字符的节点名称。</string>
     <string name="track_info">歌曲详情</string>
+    <string name="track_info_credit">曲目署名</string>
     <string name="track_info_catalog_number">目录编号</string>
     <string name="track_info_clear_filter">清除筛选</string>
     <string name="track_info_empty">暂无更多曲目资料</string>
