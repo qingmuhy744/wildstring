@@ -34,6 +34,7 @@ import org.junit.Test
 class BookReaderSelectionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private val pairedTitle = "河岸来信：从故乡到入海口的四季行旅"
     private val line = "River light crossed the old bridge and fell upon the water."
     private val saved = LinkedBlockingQueue<JsonObject>()
     private val firstChapterReads = java.util.concurrent.atomic.AtomicInteger()
@@ -187,9 +188,15 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$appearance").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("nav-books").performClick()
                 val book = compose.onNodeWithTag("book-card-river")
-                compose.waitUntil(10_000) { compose.onNodeWithTag("book-card-paired").isDisplayed() }
-                compose.onNodeWithText(uiString(R.string.books_read_to, "第一章 旧桥"), useUnmergedTree = true).assertIsDisplayed()
-                compose.onNodeWithText(uiString(R.string.books_listened_to, "第二章 · 12:36"), useUnmergedTree = true).assertIsDisplayed()
+                val paired = compose.onNodeWithTag("book-card-paired")
+                compose.waitUntil(10_000) { paired.isDisplayed() }
+                for (label in listOf(
+                    uiString(R.string.books_read_to, "第一章 旧桥"),
+                    uiString(R.string.books_listened_to, "第二章 · 12:36"),
+                )) {
+                    val progress = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                    assertTrue("Clipped progress: $label", !progress.layout().didOverflowHeight)
+                }
                 val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
                 val listen = compose.onNodeWithTag("book-card-resume-paired")
                 val read = compose.onNodeWithTag("book-card-resume-paired-secondary")
@@ -200,16 +207,22 @@ class BookReaderSelectionTest {
                     assertTrue("Resume target $touch", touch.width >= minimumTouch && touch.height >= minimumTouch)
                     touch
                 }
-                if (phone) {
-                    read.assertContentDescriptionEquals(uiString(R.string.books_continue_reading, "河岸来信"))
-                    listen.assertContentDescriptionEquals(uiString(R.string.books_continue_listening, "河岸来信"))
-                    val title = compose.onNodeWithText("河岸来信", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-                    assertTrue("Title $title, read $left, listen $right", title.right <= left.left && left.right <= right.left)
-                    assertTrue(title.top < left.bottom && title.bottom > left.top)
-                    assertEquals(left.center.y, right.center.y, 1f)
-                } else {
-                    listen.assertTextEquals(uiString(R.string.books_continue_listening_action))
-                    read.assertTextEquals(uiString(R.string.books_continue_reading_action))
+                read.assertContentDescriptionEquals(uiString(R.string.books_continue_reading, pairedTitle))
+                listen.assertContentDescriptionEquals(uiString(R.string.books_continue_listening, pairedTitle))
+                val title = compose.onNodeWithText(pairedTitle, useUnmergedTree = true)
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Title $title, read $left, listen $right", title.right <= left.left && left.right <= right.left)
+                assertTrue(title.top < left.bottom && title.bottom > left.top)
+                assertEquals(left.center.y, right.center.y, 1f)
+                val first = paired.fetchSemanticsNode()
+                val pairedHeight = first.size.height
+                if (!phone) {
+                    val cards = compose.onAllNodes(
+                        hasTestTag("book-card-river") or hasText("河边随笔", substring = true),
+                    ).fetchSemanticsNodes()
+                    assertTrue("Expected a second shelf row", cards.any { it.boundsInRoot.top >= first.boundsInRoot.bottom })
+                    // A row at the viewport edge can be partially clipped.
+                    cards.forEach { assertEquals("Shelf card ${it.boundsInRoot}", pairedHeight, it.size.height) }
                 }
                 auditShot("bookshelf")
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("series-card-resume-河畔故事"))
@@ -228,6 +241,8 @@ class BookReaderSelectionTest {
                     auditShot("bookshelf-more")
                     androidx.test.espresso.Espresso.pressBack()
                 } else {
+                    val series = compose.onNodeWithTag("series-card-河畔故事").assertIsDisplayed()
+                    assertEquals(pairedHeight, series.fetchSemanticsNode().size.height)
                     upload.assertIsDisplayed()
                     compose.onNodeWithTag("books-more").assertDoesNotExist()
                 }
@@ -525,7 +540,7 @@ class BookReaderSelectionTest {
     private fun fixture(withProgress: Boolean = false) = object : Dispatcher() {
         val firstContents = java.util.concurrent.atomic.AtomicBoolean(!withProgress)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
-        val paired = """{"id":"paired","title":"河岸来信","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
+        val paired = """{"id":"paired","title":"$pairedTitle","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
             "progress_status":"in_progress","resume_kind":"listening",
             "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
             "listening_progress":{"chapter_index":4,"chapter_title":"第二章","chapter_position_ms":756000,"overall_ratio":0.56,"updated_at":200}}"""

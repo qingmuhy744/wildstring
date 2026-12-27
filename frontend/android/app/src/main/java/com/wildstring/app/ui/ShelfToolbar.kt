@@ -129,6 +129,7 @@ internal fun PadShelfSearch(search: TextFieldState, onUpload: (() -> Unit)?, upl
         OutlinedTextField(
             state = search,
             modifier = Modifier.weight(1f).height(56.dp).testTag("books-search"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             placeholder = { Text(stringResource(R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             lineLimits = TextFieldLineLimits.SingleLine,
             shape = RoundedCornerShape(10.dp),

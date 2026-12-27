@@ -702,6 +702,15 @@ internal fun BookshelfScreen(
                     }
                 }
 
+                // Android scales large fonts nonlinearly. Convert each font size before reserving lines.
+                val typography = MaterialTheme.typography
+                val density = LocalDensity.current
+                val titleSize = with(density) { typography.titleMedium.fontSize.toDp() }
+                val cardMinWidth = if (phone) 260.dp else 184.dp + titleSize * 6
+                val cardHeight = if (phone) 98.dp else with(density) {
+                    // Two title/byline lines and two progress lines at 1.5 em each.
+                    28.dp + maxOf(48.dp, titleSize * 3) + typography.bodySmall.fontSize.toDp() * 3
+                }
                 if (searchNotesMode) {
                     if (noteSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
                     noteSearchError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -797,14 +806,14 @@ internal fun BookshelfScreen(
                     }
                 } else if (visible == null && !error) {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(260.dp),
+                        columns = GridCells.Adaptive(cardMinWidth),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(6) {
                             Surface(
-                                Modifier.fillMaxWidth().height(98.dp),
+                                Modifier.fillMaxWidth().height(cardHeight),
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -832,7 +841,7 @@ internal fun BookshelfScreen(
                     }
                 } else if (entries != null) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val columns = ((maxWidth + 12.dp) / 272.dp).toInt().coerceAtLeast(1)
+                        val columns = ((maxWidth + 12.dp) / (cardMinWidth + 12.dp)).toInt().coerceAtLeast(1)
                         val rows = remember(entries, columns) { entries.chunked(columns) }
                         LazyColumn(
                             state = if (q.isEmpty()) gridState else resultsState,
@@ -846,8 +855,12 @@ internal fun BookshelfScreen(
                                     is ShelfGridEntry.Book -> first.book.id
                                 }
                             }) { row ->
-                                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().then(
+                                        if (phone) Modifier.height(IntrinsicSize.Min) else Modifier.height(cardHeight)
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                     row.forEach { entry ->
                                         when (entry) {
                                             is ShelfGridEntry.Series -> {
@@ -1006,6 +1019,10 @@ private fun RowScope.BookshelfGridCard(
     val listening = resumeBook?.listeningProgress
     val dual = reading != null && listening != null && (showListeningResume || showReadingResume)
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val hasProgress = reading != null || listening != null
+    val showStatus = status != null && (!highlighted || !hasProgress)
+    val statusInByline = !phone && showStatus && reading != null && listening != null
+    val byline = if (statusInByline) listOfNotNull(status, subtitle.takeIf { it.isNotBlank() }).joinToString(" · ") else subtitle
     Surface(
         onClick = onClick,
         modifier = Modifier.weight(1f).fillMaxHeight().testTag(cardTag),
@@ -1019,7 +1036,7 @@ private fun RowScope.BookshelfGridCard(
         Row(
             Modifier.padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = if (phone) Alignment.Top else Alignment.CenterVertically,
         ) {
             BookCoverThumb(
                 vm = vm,
@@ -1029,7 +1046,10 @@ private fun RowScope.BookshelfGridCard(
                 monogramSize = 20.sp,
                 cacheRevision = coverRevision,
             )
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(if (phone) 4.dp else 0.dp),
+            ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1040,12 +1060,12 @@ private fun RowScope.BookshelfGridCard(
                             title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 2,
+                            maxLines = if (phone || byline.isEmpty()) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (subtitle.isNotEmpty()) {
+                        if (byline.isNotEmpty()) {
                             Text(
-                                subtitle,
+                                byline,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1053,7 +1073,7 @@ private fun RowScope.BookshelfGridCard(
                             )
                         }
                     }
-                    if (resumeBook != null && (showListeningResume || showReadingResume) && (!dual || phone)) {
+                    if (resumeBook != null && (showListeningResume || showReadingResume)) {
                         Row {
                             val modes = if (dual) listOf(false, true) else listOf(showListeningResume)
                             for (listen in modes) {
@@ -1074,19 +1094,18 @@ private fun RowScope.BookshelfGridCard(
                                     },
                                     modifier = Modifier.size(48.dp).testTag(tag),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = if (phone) Color.Transparent else background,
+                                        containerColor = Color.Transparent,
                                         contentColor = if (playing) colors.onPrimaryContainer else colors.onSecondaryContainer,
                                     ),
                                 ) {
                                     Icon(
                                         when {
-                                            playing -> if (phone) Icons.Default.Pause else Icons.Default.GraphicEq
+                                            playing -> Icons.Default.Pause
                                             listen -> Icons.Default.Headphones
                                             else -> Icons.AutoMirrored.Filled.MenuBook
                                         },
                                         description,
-                                        if (phone) Modifier.size(36.dp).background(background, CircleShape).padding(8.dp)
-                                        else Modifier.size(20.dp),
+                                        Modifier.size(36.dp).background(background, CircleShape).padding(8.dp),
                                     )
                                 }
                             }
@@ -1100,39 +1119,19 @@ private fun RowScope.BookshelfGridCard(
                         )
                     }
                 }
-                if (reading == null && listening == null && meta.isNotEmpty()) {
+                if (!phone) Spacer(Modifier.weight(1f))
+                if (!hasProgress && meta.isNotEmpty()) {
                     Text(
                         meta,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = if (!phone && showStatus) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.weight(1f))
+                if (phone) Spacer(Modifier.weight(1f))
                 if (resumeBook != null) BookProgressLines(resumeBook)
-                if (dual && !phone) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(showListeningResume, !showListeningResume).forEachIndexed { index, listen ->
-                            Button(
-                                onClick = tactile { if (listen) onResumeListen(resumeBook) else onResumeRead(resumeBook) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                                    .testTag(if (index == 0) resumeTag else "$resumeTag-secondary"),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                colors = if (index == 0) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                            ) {
-                                Text(stringResource(when {
-                                    listen && isActiveAudio -> R.string.pause
-                                    listen && listening.completed -> R.string.books_listen_again
-                                    listen -> R.string.books_continue_listening_action
-                                    reading.completed -> R.string.books_read_again
-                                    else -> R.string.books_continue_reading_action
-                                }))
-                            }
-                        }
-                    }
-                }
-                if (status != null && (!highlighted || (reading == null && listening == null))) {
+                if (showStatus && !statusInByline) {
                     Text(
                         status,
                         style = MaterialTheme.typography.labelMedium,
