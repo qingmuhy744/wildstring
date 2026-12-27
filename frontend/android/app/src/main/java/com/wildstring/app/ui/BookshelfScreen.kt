@@ -37,6 +37,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
@@ -156,6 +158,8 @@ private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 @Composable
 internal fun BookshelfScreen(
     shelfTopBar: @Composable () -> Unit,
+    phoneMenu: @Composable (onUpload: (() -> Unit)?, uploadEnabled: Boolean) -> Unit,
+    foreground: Boolean,
     onAsk: ((AssistantTopic) -> Unit)? = null,
     vm: MusicViewModel,
     suppressSystemBars: Boolean = false,
@@ -195,7 +199,12 @@ internal fun BookshelfScreen(
         actionError?.let(vm::notify)
         actionError = null
     }
-    var filter by rememberSaveable(owner) { mutableStateOf("") }
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val search = key(owner) { rememberTextFieldState() }
+    val filter = search.text.toString()
+    var searchOpen by remember(owner, phone) { mutableStateOf(filter.isNotEmpty()) }
+    // A shorter result set must not clamp the browsing position.
+    val resultsState = key(owner, filter) { rememberLazyListState() }
     var searchNotesMode by rememberSaveable(owner) { mutableStateOf(false) }
     var noteHits by remember(owner) { mutableStateOf<List<BookNoteSearchHit>>(emptyList()) }
     var localNoteHits by remember(owner) { mutableStateOf<List<LocalNoteHit>>(emptyList()) }
@@ -489,13 +498,47 @@ internal fun BookshelfScreen(
     BackHandler(selectedId == null && !isActivelyReading && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
 
     val book = selected
+    val uploadEnabled = !uploading && librariesLoaded && uploadTarget != EbookUploadTarget.Unavailable
+    val onUpload: (() -> Unit)? = if (!canUpload) null else ({
+        actionError = null
+        uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
+        selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
+    })
+    val searchVisible = phone && searchOpen
+    fun closeSearch() {
+        search.clearText()
+        searchOpen = false
+    }
+    BackHandler(foreground && book == null && searchVisible) { closeSearch() }
+
+    val filterBar: @Composable () -> Unit = {
+        key(owner) {
+            ShelfFilterBar(
+                notes = searchNotesMode,
+                onMode = { searchNotesMode = it },
+                books = books.orEmpty(),
+                libraries = bookLibraries,
+                series = seriesOptions,
+                filters = filters,
+                onChange = { filters = it },
+                onSearch = { searchOpen = true },
+                more = { phoneMenu(onUpload, uploadEnabled) },
+            )
+        }
+    }
     val directoryOwner = RequestOwner(repository.session.cacheScope())
     val directory = remember(directoryOwner, book?.id, book?.ebookSummary, coverRev) {
         book?.let { vm.bookDirectories.select(directoryOwner, it.id) }
     }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-    if (book == null) shelfTopBar()
+    if (book == null) {
+        when {
+            !phone -> shelfTopBar()
+            searchVisible -> PhoneShelfSearch(search, searchNotesMode, ::closeSearch)
+            else -> filterBar()
+        }
+    }
     Box(
         Modifier.fillMaxSize().padding(horizontal = 16.dp)
             .then(if (isActivelyReading) Modifier.clearAndSetSemantics {} else Modifier)
@@ -548,56 +591,9 @@ internal fun BookshelfScreen(
                     )
                 }
             } else if (book == null) {
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = filter,
-                        onValueChange = { filter = it },
-                        modifier = Modifier.weight(1f).height(56.dp).testTag("books-search"),
-                        placeholder = { Text(stringResource(R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                        trailingIcon = {
-                            if (filter.isNotEmpty()) {
-                                IconButton({ filter = "" }) {
-                                    Icon(Icons.Default.Close, stringResource(R.string.clear_search))
-                                }
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    )
-                    if (canUpload) {
-                        val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
-                        val label = stringResource(R.string.books_upload)
-                        FilledTonalButton(
-                            enabled = !uploading && librariesLoaded && uploadTarget != EbookUploadTarget.Unavailable,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = (if (phone) Modifier.size(56.dp) else Modifier.height(56.dp))
-                                .testTag("books-upload-button"),
-                            contentPadding = PaddingValues(horizontal = if (phone) 0.dp else 14.dp),
-                            onClick = {
-                                actionError = null
-                                uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
-                                selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
-                            },
-                        ) {
-                            Icon(Icons.Default.UploadFile, label.takeIf { phone }, Modifier.size(if (phone) 24.dp else 18.dp))
-                            if (!phone) {
-                                Spacer(Modifier.width(6.dp))
-                                Text(label, maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
+                if (!phone) {
+                    Spacer(Modifier.height(2.dp))
+                    PadShelfSearch(search, onUpload, uploadEnabled)
                 }
 
                 if (canUpload && !librariesLoaded && librariesFailed) {
@@ -672,18 +668,7 @@ internal fun BookshelfScreen(
                     visible?.let { buildBookshelfEntries(it, filters.grouped, activeSeries?.key) }
                 }
 
-                key(owner) {
-                    ShelfFilterBar(
-                        notes = searchNotesMode,
-                        onMode = { searchNotesMode = it },
-                        books = books.orEmpty(),
-                        libraries = bookLibraries,
-                        series = seriesOptions,
-                        filters = filters,
-                        showClear = !entries.isNullOrEmpty(),
-                        onChange = { filters = it },
-                    )
-                }
+                if (!phone) filterBar()
 
                 if (!searchNotesMode && activeSeries != null) {
                     val seriesCount = entries?.size ?: activeSeries.books.size
@@ -838,7 +823,7 @@ internal fun BookshelfScreen(
                         } else {
                             Text(stringResource(R.string.books_no_matches), style = MaterialTheme.typography.titleMedium)
                             TextButton(
-                                onClick = { filter = ""; filters = ShelfFilters(grouped = filters.grouped) },
+                                onClick = { closeSearch(); filters = ShelfFilters(grouped = filters.grouped) },
                                 modifier = Modifier.testTag("books-clear-filters"),
                             ) {
                                 Text(stringResource(R.string.books_show_all, total))
@@ -850,7 +835,7 @@ internal fun BookshelfScreen(
                         val columns = ((maxWidth + 12.dp) / 272.dp).toInt().coerceAtLeast(1)
                         val rows = remember(entries, columns) { entries.chunked(columns) }
                         LazyColumn(
-                            state = gridState,
+                            state = if (q.isEmpty()) gridState else resultsState,
                             modifier = Modifier.fillMaxSize().testTag("books-grid"),
                             contentPadding = PaddingValues(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),

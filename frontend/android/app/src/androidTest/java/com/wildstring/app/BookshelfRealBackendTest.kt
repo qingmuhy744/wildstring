@@ -106,30 +106,58 @@ class BookshelfRealBackendTest {
             vm.connect(endpoint!!, "admin", "disposable-browser-test-password", true)
         }
         compose.waitUntil(20_000) { connecting.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+        compose.runOnIdle { vm.settings.appearance("light") }
+        compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-light").isDisplayed() }
         openBookshelf()
-        if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
+        val phone = compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()
+        if (phone) {
             val navOrder = listOf("nav-search", "nav-library", "nav-podcast", "nav-books")
                 .map { compose.onNode(hasTestTag(it) and hasAnyAncestor(hasTestTag("bottom-navigation"))).fetchSemanticsNode().boundsInRoot.left }
             assertTrue("Content destinations must retain their order: $navOrder", navOrder.zipWithNext().all { (a, b) -> a < b })
             compose.onNode(hasTestTag("nav-mine") and hasAnyAncestor(hasTestTag("bottom-navigation"))).assertDoesNotExist()
-            compose.onNodeWithTag("nav-mine").assertIsDisplayed()
+            compose.onNodeWithTag("nav-mine").assertDoesNotExist()
         }
         val book = hasText("Portable Pages", substring = true) and hasClickAction()
         compose.waitUntil(20_000) { compose.onAllNodes(book).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-resume-cta").assertDoesNotExist()
         val search = compose.onNodeWithTag("books-search")
         val upload = compose.onNodeWithTag("books-upload-button")
-        val searchBounds = search.getBoundsInRoot()
-        val uploadBounds = upload.getBoundsInRoot()
-        assertTrue(searchBounds.top == uploadBounds.top && searchBounds.bottom == uploadBounds.bottom)
-        if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
-            assertTrue(uploadBounds.right - uploadBounds.left == uploadBounds.bottom - uploadBounds.top)
-            upload.assertContentDescriptionEquals(uiString(R.string.books_upload))
+        if (phone) {
+            search.assertDoesNotExist()
+            upload.assertDoesNotExist()
+            compose.onNodeWithTag("books-more").performClick()
+            upload.assertIsDisplayed().assertIsEnabled().assertTextEquals(uiString(R.string.books_upload))
+            compose.onNodeWithTag("nav-mine").assertIsDisplayed()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.onNodeWithTag("books-open-search").assertIsDisplayed()
+        } else {
+            val searchBounds = search.getBoundsInRoot()
+            val uploadBounds = upload.getBoundsInRoot()
+            assertTrue(searchBounds.top == uploadBounds.top && searchBounds.bottom == uploadBounds.bottom)
         }
         capture("bookshelf-light.png")
         compose.runOnIdle { vm.settings.appearance("dark") }
         compose.waitForIdle()
         capture("bookshelf-dark.png")
+        if (phone) {
+            val grid = compose.onNodeWithTag("books-grid")
+            val header = compose.onNodeWithTag("books-filters").getBoundsInRoot()
+            val tracks = runBlocking { vm.repository.tracks(limit = 1).items }
+            compose.waitUntil(10_000) { vm.controller != null }
+            compose.runOnIdle { vm.play(tracks, autoplay = false) }
+            val mini = compose.onNodeWithTag("mini-player")
+            compose.waitUntil(10_000) { mini.isDisplayed() }
+            assertEquals(header.bottom, grid.getBoundsInRoot().top)
+            assertTrue(grid.getBoundsInRoot().bottom <= mini.getBoundsInRoot().top)
+            val miniBounds = mini.getBoundsInRoot()
+            compose.onNodeWithTag("books-open-search").performClick()
+            compose.onNodeWithTag("books-close-search").performClick()
+            compose.waitUntil(5_000) { mini.getBoundsInRoot() == miniBounds }
+            assertEquals(header, compose.onNodeWithTag("books-filters").getBoundsInRoot())
+            compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-dark").isDisplayed() }
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 3_000)
+            capture("bookshelf-mini-dark.png")
+        }
         compose.runOnIdle { vm.settings.appearance("light") }
         compose.waitForIdle()
         val bookId = runBlocking {

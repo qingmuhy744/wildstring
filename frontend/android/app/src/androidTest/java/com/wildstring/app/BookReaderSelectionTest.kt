@@ -100,6 +100,13 @@ class BookReaderSelectionTest {
                 val more = compose.onNodeWithTag("book-progress-actions")
                 val search = compose.onNodeWithTag("books-search")
                 compose.waitUntil(10_000) { resume.isDisplayed() }
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
+                    compose.onNodeWithTag("books-more").performClick()
+                    compose.onNodeWithTag("open-notifications").assertIsDisplayed()
+                    compose.onNodeWithTag("books-upload-button").assertDoesNotExist()
+                    androidx.test.espresso.Espresso.pressBack()
+                    compose.onNodeWithTag("books-open-search").performClick()
+                }
                 search.performTextReplacement("林川")
                 resume.performTouchInput { click() }
                 compose.waitUntil(10_000) { body.isDisplayed() }
@@ -206,7 +213,24 @@ class BookReaderSelectionTest {
                 }
                 auditShot("bookshelf")
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("series-card-resume-河畔故事"))
-                compose.onNodeWithTag("books-upload-button").assertIsDisplayed()
+                val upload = compose.onNodeWithTag("books-upload-button")
+                if (phone) {
+                    upload.assertDoesNotExist()
+                    val more = compose.onNodeWithTag("books-more")
+                    compose.waitUntil(5_000) { vm.agent.inbox.value.unread == 3 }
+                    more.assert(hasStateDescription(uiString(R.string.settings_unread, 3))).performClick()
+                    upload.assertIsDisplayed().assertIsEnabled().assertTextEquals(uiString(R.string.books_upload))
+                    compose.onNodeWithTag("open-notifications").assertTextContains("3")
+                    for (tag in listOf("nav-assistant", "nav-mine", "books-settings")) {
+                        compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction()
+                    }
+                    compose.waitForIdle()
+                    auditShot("bookshelf-more")
+                    androidx.test.espresso.Espresso.pressBack()
+                } else {
+                    upload.assertIsDisplayed()
+                    compose.onNodeWithTag("books-more").assertDoesNotExist()
+                }
                 compose.onNodeWithTag("series-card-resume-河畔故事").assertIsDisplayed()
                     .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
                 val status = mutableListOf<TextLayoutResult>()
@@ -215,7 +239,7 @@ class BookReaderSelectionTest {
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
                 val controls = if (phone) {
-                    listOf("books-search-mode-books", "books-search-mode-notes", "books-open-filters")
+                    listOf("books-search-mode-books", "books-search-mode-notes", "books-open-search", "books-open-filters", "books-more")
                 } else {
                     listOf("books-status-filter", "books-series-filter", "books-group-series-toggle")
                 }
@@ -225,13 +249,35 @@ class BookReaderSelectionTest {
                     val node = chip.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
                     val touch = node.touchBoundsInRoot
                     assertTrue("$tag touch $touch", touch.width >= minimumTouch && touch.height >= minimumTouch)
-                    node.boundsInRoot
+                    if (phone) touch else node.boundsInRoot
                 }
                 chips.drop(1).forEach {
                     assertEquals(chips.first().top, it.top, 1f)
                     assertEquals(chips.first().bottom, it.bottom, 1f)
                 }
                 if (phone) {
+                    assertTrue("Overlapping shelf controls: $chips", chips.zipWithNext().all { (a, b) -> a.right <= b.left + 1f })
+                    val bar = compose.onNodeWithTag("books-filters").assertHeightIsEqualTo(64.dp)
+                    val grid = compose.onNodeWithTag("books-grid")
+                    val listTop = grid.getBoundsInRoot().top
+                    assertEquals(bar.getBoundsInRoot().bottom, listTop)
+                    val open = compose.onNodeWithTag("books-open-search")
+                    val input = compose.onNodeWithTag("books-search")
+                    input.assertDoesNotExist()
+                    grid.performScrollToNode(hasTestTag("book-card-extra-6"))
+                    val anchor = compose.onNodeWithTag("book-card-extra-6")
+                    val origin = anchor.getBoundsInRoot().top
+                    open.performClick()
+                    input.assertIsFocused().performTextReplacement("沿河")
+                    assertEquals(listTop, grid.getBoundsInRoot().top)
+                    book.assertIsDisplayed()
+                    anchor.assertDoesNotExist()
+                    auditShot("bookshelf-search")
+                    compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
+                    input.assertTextContains("")
+                    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                    input.assertDoesNotExist()
+                    assertEquals(origin, anchor.getBoundsInRoot().top)
                     val filters = compose.onNodeWithTag("books-open-filters")
                     filters.assertIsDisplayed().performClick()
                     compose.onNodeWithTag("books-apply-filters").assertIsDisplayed()
@@ -252,7 +298,15 @@ class BookReaderSelectionTest {
                     auditShot("books-filter-empty")
                     compose.onNodeWithTag("books-search-mode-notes").performClick()
                     filters.assertDoesNotExist()
+                    open.performClick()
+                    input.assertIsFocused().performTextReplacement("旧桥")
+                    compose.waitUntil(5_000) { compose.onNodeWithTag("books-note-hit-river-hit").isDisplayed() }
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
+                    auditShot("bookshelf-notes")
+                    compose.onNodeWithTag("books-close-search").performClick()
+                    compose.onNodeWithTag("books-search-mode-notes").assertIsSelected()
                     compose.onNodeWithTag("books-search-mode-books").performClick()
+                    filters.assertContentDescriptionEquals(uiString(R.string.books_filters) + " · " + uiString(R.string.books_status_finished))
                     reset.performClick()
                     compose.onNodeWithTag("books-grid").assertIsDisplayed()
                 } else {
@@ -480,6 +534,9 @@ class BookReaderSelectionTest {
             else """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true}"""
         val series = """{"id":"dawn","title":"河畔故事 · 清晨","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_ebook":true,"progress_status":"in_progress","resume_kind":"reading"}"""
         val audio = """{"id":"night","title":"河畔故事 · 夜","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_audiobook":true}"""
+        val extraBooks = (1..8).joinToString(",") { i ->
+            """{"id":"extra-$i","title":"河边随笔 $i","library_id":"fiction","authors":["江月"],"has_ebook":true}"""
+        }
         override fun dispatch(request: RecordedRequest): MockResponse {
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             val path = request.requestUrl!!.encodedPath
@@ -488,7 +545,11 @@ class BookReaderSelectionTest {
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "listener" else "owner"}"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
-                path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio],"total":4}""")
+                path.endsWith("/notifications") -> json("""{"items":[],"total":0,"unread_count":3}""")
+                path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
+                path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "旧桥" ->
+                    json("""{"items":[{"id":"river-hit","book_id":"river","book_title":"沿河而行","kind":"annotation_note",
+                        "chapter_title":"第一章","spine_index":3,"excerpt":"旧桥的另一边"}],"total":1}""")
                 path.endsWith("/books/river") -> json(book)
                 // A generic success response from a server without chapter history must leave the reader usable.
                 path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")

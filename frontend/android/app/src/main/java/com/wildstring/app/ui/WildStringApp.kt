@@ -1082,6 +1082,18 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
                                         shelfTopBar = catalogHeader,
+                                        foreground = destination == "catalog" && !queue && !assistantOpen && feature == null,
+                                        phoneMenu = { onUpload, uploadEnabled ->
+                                            PhoneShelfMenu(
+                                                onUpload = onUpload,
+                                                uploadEnabled = uploadEnabled,
+                                                onAssistant = if (hasAI) ({ selectTab("assistant") }) else null,
+                                                unread = unread,
+                                                onNotifications = { feature = "notifications" },
+                                                onPersonal = { selectTab("mine") },
+                                                onSettings = { settings = true },
+                                            )
+                                        },
                                         onAsk = if (hasAI) ::askAssistant else null,
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,

@@ -1,9 +1,13 @@
 package com.wildstring.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -13,11 +17,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.data.BookLibrary
@@ -41,8 +49,9 @@ internal fun ShelfFilterBar(
     libraries: List<BookLibrary>,
     series: List<BookSeriesGroup>,
     filters: ShelfFilters,
-    showClear: Boolean,
     onChange: (ShelfFilters) -> Unit,
+    onSearch: () -> Unit,
+    more: @Composable () -> Unit,
 ) {
     val compact = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     var draft by rememberSaveable { mutableStateOf<ShelfFilters?>(null) }
@@ -97,49 +106,37 @@ internal fun ShelfFilterBar(
         }
     }
 
-    Row(
-        Modifier.fillMaxWidth().testTag("books-filters")
-            .then(if (compact) Modifier else Modifier.horizontalScroll(rememberScrollState())),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ShelfChip(
-            stringResource(R.string.search_mode_books), !notes, { onMode(false) },
-            Modifier.testTag("books-search-mode-books"), mode = true,
-        )
-        ShelfChip(
-            stringResource(R.string.search_mode_notes), notes, { onMode(true) },
-            Modifier.testTag("books-search-mode-notes"), mode = true,
-        )
-        if (!compact) {
-            options(filters, series, panel = false, onChange)
-        } else if (notes) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                options(filters, series, panel = false, onChange)
-            }
-        } else {
-            val active = listOfNotNull(
-                libraries.find { it.id == filters.library }?.name,
-                formats.firstOrNull { it.first != "all" && it.first == filters.format }?.second,
-                statuses.firstOrNull { it.first != "all" && it.first == filters.status }?.second,
-                series.find { it.key == filters.series }?.seriesName,
+    if (!compact) {
+        Row(
+            Modifier.fillMaxWidth().testTag("books-filters").horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ShelfChip(
+                stringResource(R.string.search_mode_books), !notes, { onMode(false) },
+                Modifier.testTag("books-search-mode-books"), mode = true,
             )
-            val title = stringResource(R.string.books_filters)
-            val summary = active.joinToString(" · ")
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                ShelfChip(
-                    summary.ifEmpty { title }, active.isNotEmpty(), { draft = filters },
-                    Modifier.weight(1f, fill = false).testTag("books-open-filters")
-                        .semantics { if (active.isNotEmpty()) contentDescription = "$title · $summary" },
-                    leading = Icons.Default.FilterList,
-                )
-                if (showClear && active.isNotEmpty()) {
-                    IconButton({ onChange(ShelfFilters(grouped = filters.grouped)) }) {
-                        Icon(Icons.Default.Close, stringResource(R.string.books_clear_filters), Modifier.size(18.dp))
-                    }
-                }
+            ShelfChip(
+                stringResource(R.string.search_mode_notes), notes, { onMode(true) },
+                Modifier.testTag("books-search-mode-notes"), mode = true,
+            )
+            options(filters, series, panel = false, onChange)
+        }
+    } else {
+        val active = buildList {
+            libraries.find { it.id == filters.library }?.let { add(it.name) }
+            if (!notes) {
+                formats.find { it.first != "all" && it.first == filters.format }?.let { add(it.second) }
+                statuses.find { it.first != "all" && it.first == filters.status }?.let { add(it.second) }
+                series.find { it.key == filters.series }?.let { add(it.seriesName) }
             }
         }
+        PhoneShelfBar(
+            notes, onMode, onSearch, showFilters = !notes || libraries.size > 1 || active.isNotEmpty(),
+            active = active, onFilters = { draft = filters },
+            clear = { onChange(if (notes) filters.copy(library = null) else ShelfFilters(grouped = filters.grouped)) },
+            more = more,
+        )
     }
 
     draft?.let { pending ->
@@ -159,6 +156,86 @@ internal fun ShelfFilterBar(
             },
             dismissButton = { TextButton(onClick = { draft = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun PhoneShelfBar(
+    notes: Boolean,
+    onMode: (Boolean) -> Unit,
+    onSearch: () -> Unit,
+    showFilters: Boolean,
+    active: List<String>,
+    onFilters: () -> Unit,
+    clear: () -> Unit,
+    more: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val filtered = active.isNotEmpty()
+    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).testTag("books-filters").padding(start = 10.dp, end = 6.dp)) {
+        // Reserve both tabs and all icon targets before allowing a long library or series name to grow.
+        val showClear = filtered && maxWidth >= 300.dp
+        val filterRoom = (maxWidth - 112.dp - if (showClear) 144.dp else 96.dp).coerceIn(48.dp, 108.dp)
+        val iconOnly = filterRoom < 72.dp * LocalDensity.current.fontScale
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (isNotes in listOf(false, true)) {
+                    val selected = notes == isNotes
+                    Box(
+                        Modifier.weight(1f, fill = false).widthIn(min = 48.dp).height(48.dp)
+                            .testTag(if (isNotes) "books-search-mode-notes" else "books-search-mode-books")
+                            .selectable(selected, role = Role.Tab) { onMode(isNotes) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource(if (isNotes) R.string.search_mode_notes else R.string.search_mode_books),
+                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 18.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (selected) Box(Modifier.align(Alignment.BottomCenter).size(24.dp, 3.dp).background(colors.primary, CircleShape))
+                    }
+                }
+            }
+            IconButton(onSearch, Modifier.testTag("books-open-search")) {
+                Icon(Icons.Default.Search, stringResource(R.string.books_search))
+            }
+            if (showFilters) {
+                val title = stringResource(R.string.books_filters)
+                val summary = active.joinToString(" · ")
+                Box(
+                    Modifier.widthIn(min = 48.dp, max = filterRoom).height(48.dp).testTag("books-open-filters")
+                        .clip(CircleShape).clickable(role = Role.Button, onClick = onFilters)
+                        .semantics { contentDescription = if (filtered) "$title · $summary" else title },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        Modifier.heightIn(min = 36.dp)
+                            .then(if (filtered) Modifier.background(colors.primaryContainer, CircleShape) else Modifier)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val tint = if (filtered) colors.onPrimaryContainer else colors.onSurfaceVariant
+                        BadgedBox(badge = { if (iconOnly && filtered) Badge { Text(active.size.toString()) } }) {
+                            Icon(Icons.Default.FilterList, null, Modifier.size(20.dp), tint = tint)
+                        }
+                        if (!iconOnly) Text(
+                            summary.ifEmpty { title }, color = tint, style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (showClear) IconButton(clear, Modifier.testTag("books-clear-active-filters")) {
+                    Icon(Icons.Default.Close, stringResource(R.string.books_clear_filters), Modifier.size(18.dp))
+                }
+            }
+            more()
+        }
     }
 }
 
@@ -213,7 +290,6 @@ private fun ShelfChip(
     click: () -> Unit,
     modifier: Modifier,
     mode: Boolean = false,
-    leading: ImageVector? = null,
     trailing: ImageVector? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -221,7 +297,7 @@ private fun ShelfChip(
         onClick = click,
         modifier = modifier.widthIn(min = 48.dp, max = 200.dp).semantics {
             if (mode) role = Role.Tab
-            if (leading == null) selected = active
+            selected = active
         },
         shape = CircleShape,
         color = if (!active) colors.surfaceContainerLow else if (mode) colors.onSurface else colors.primaryContainer,
@@ -233,7 +309,6 @@ private fun ShelfChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         ) {
-            if (leading != null) Icon(leading, null, Modifier.size(16.dp))
             Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (trailing != null) Icon(trailing, null, Modifier.size(16.dp))
