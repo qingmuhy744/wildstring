@@ -952,13 +952,15 @@ private fun ColumnScope.PdfPage(
             var blocked by remember(page) { mutableIntStateOf(-1) }
             AndroidView(
                 factory = { PdfPageStrip(it) },
-                modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
-                    customActions = buildList {
-                        add(CustomAccessibilityAction(toggle) { navigate(0); true })
-                        if (page > 0) add(CustomAccessibilityAction(previous) { navigate(-1); true })
-                        if (!last) add(CustomAccessibilityAction(next) { navigate(1); true })
-                    }
-                },
+                modifier = Modifier.fillMaxSize()
+                    .then(if (pad) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest) else Modifier)
+                    .testTag("pdf-surface").semantics {
+                        customActions = buildList {
+                            add(CustomAccessibilityAction(toggle) { navigate(0); true })
+                            if (page > 0) add(CustomAccessibilityAction(previous) { navigate(-1); true })
+                            if (!last) add(CustomAccessibilityAction(next) { navigate(1); true })
+                        }
+                    },
                 update = { strip ->
                     strip.enabledScroll = pad && lens == null && !closing
                     strip.onPage = onScrollPage

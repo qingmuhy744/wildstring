@@ -3674,16 +3674,19 @@ private fun BookReading(
                         },
                         bottomBar = if (book.hasAudiobook) {
                             {
-                                BookCompanionAudioBar(
-                                    vm = vm,
-                                    book = book,
-                                    bookPlaybackState = bookPlaybackState,
-                                    isThisBookAudio = isThisBookAudio,
-                                    palette = if (paper.custom) readerColors.surface else palette,
-                                    ink = readerColors.onSurface,
-                                    onExpandPlayer = onExpandAudioPlayer,
-                                    onHide = { showAudioBar = false },
-                                )
+                                // Mask scrolled lines on both sides of the capsule without moving the reading anchor.
+                                Box(Modifier.fillMaxWidth().background(palette), contentAlignment = Alignment.BottomCenter) {
+                                    BookCompanionAudioBar(
+                                        vm = vm,
+                                        book = book,
+                                        bookPlaybackState = bookPlaybackState,
+                                        isThisBookAudio = isThisBookAudio,
+                                        palette = if (paper.custom) readerColors.surface else palette,
+                                        ink = readerColors.onSurface,
+                                        onExpandPlayer = onExpandAudioPlayer,
+                                        onHide = { showAudioBar = false },
+                                    )
+                                }
                             }
                         } else null,
                     )
