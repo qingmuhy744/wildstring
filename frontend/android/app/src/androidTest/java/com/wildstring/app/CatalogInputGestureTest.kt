@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
@@ -29,6 +31,7 @@ import com.wildstring.app.ui.ALPHABET_RAIL_FADE_MS
 import com.wildstring.app.ui.ALPHABET_RAIL_IDLE_DELAY_MS
 import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
+import com.wildstring.app.ui.ListFeedback
 import com.wildstring.app.ui.LocalTactileFeedback
 import com.wildstring.app.ui.BottomItems
 import com.wildstring.app.ui.TactileKind
@@ -44,7 +47,11 @@ class CatalogInputGestureTest {
         val events = mutableListOf<String>()
         val current = androidx.compose.runtime.mutableStateOf("search")
         compose.setContent {
-            CompositionLocalProvider(LocalTactileFeedback provides { effects += it }) {
+            val colors = MaterialTheme.colorScheme
+            CompositionLocalProvider(
+                LocalTactileFeedback provides { effects += it },
+                LocalIndication provides ListFeedback(colors.onSurface, colors.primary),
+            ) {
                 BottomItems(current.value) { events += it; current.value = it }
             }
         }
@@ -58,7 +65,15 @@ class CatalogInputGestureTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
                 .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
-        compose.onNodeWithTag("nav-podcast").performTouchInput { longClick() }
+        val radio = compose.onNodeWithTag("nav-podcast")
+        val idle = radio.captureToImage().asAndroidBitmap()
+        radio.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(120)
+        val pressed = radio.captureToImage().asAndroidBitmap()
+        radio.performTouchInput { cancel() }
+        assertTrue("Pressing a tab must not flash a background", idle.sameAs(pressed))
+
+        radio.performTouchInput { longClick() }
         compose.onNodeWithText(uiString(R.string.nav_radio)).assertIsDisplayed()
         compose.onNodeWithTag("nav-search").assertIsSelected()
         assertEquals(initial, bounds())

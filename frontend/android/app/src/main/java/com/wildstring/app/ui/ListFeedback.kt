@@ -13,11 +13,15 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import kotlinx.coroutines.launch
 
-/** The pressed target lights up locally, independent of playback and selection. */
-internal data class ListFeedback(val foreground: Color, val focus: Color) : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource) = FeedbackNode(interactionSource, foreground, focus)
+/** Touch feedback is optional. Keyboard focus and pointer hover stay visible independently. */
+internal data class ListFeedback(
+    val foreground: Color,
+    val focus: Color,
+    val showPress: Boolean = true,
+) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource) = FeedbackNode(interactionSource, this)
 
-    internal class FeedbackNode(private val source: InteractionSource, private val color: Color, private val focus: Color) :
+    internal class FeedbackNode(private val source: InteractionSource, private val feedback: ListFeedback) :
         Modifier.Node(), DrawModifierNode {
         private var pressed = false
         private var hovered = false
@@ -27,7 +31,7 @@ internal data class ListFeedback(val foreground: Color, val focus: Color) : Indi
             coroutineScope.launch {
                 source.interactions.collect {
                     when (it) {
-                        is PressInteraction.Press -> pressed = true
+                        is PressInteraction.Press -> pressed = feedback.showPress
                         is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
                         is FocusInteraction.Focus -> focused = true
                         is FocusInteraction.Unfocus -> focused = false
@@ -47,11 +51,11 @@ internal data class ListFeedback(val foreground: Color, val focus: Color) : Indi
 
         override fun ContentDrawScope.draw() {
             drawContent()
-            if (pressed || hovered) drawRect(color.copy(alpha = if (pressed) .10f else .05f))
+            if (pressed || hovered) drawRect(feedback.foreground.copy(alpha = if (pressed) .10f else .05f))
             if (focused) {
                 val inset = 1.dp.toPx()
                 drawRoundRect(
-                    focus, androidx.compose.ui.geometry.Offset(inset, inset),
+                    feedback.focus, androidx.compose.ui.geometry.Offset(inset, inset),
                     Size(size.width - 2 * inset, size.height - 2 * inset),
                     CornerRadius(8.dp.toPx()), style = Stroke(2 * inset),
                 )

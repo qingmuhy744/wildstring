@@ -1682,6 +1682,7 @@ internal fun BottomItems(current: String, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val feedback = LocalTactileFeedback.current
     val colors = MaterialTheme.colorScheme
+    val tabFeedback = ListFeedback(colors.onSurface, colors.primary, showPress = false)
     Row(Modifier.fillMaxWidth().height(48.dp).selectableGroup().testTag("bottom-navigation")) {
         contentDestinations.forEach { destination ->
             val active = current == destination.id
@@ -1697,7 +1698,10 @@ internal fun BottomItems(current: String, select: (String) -> Unit) {
                         painterResource(if (active) destination.filled else destination.outline),
                         contentDescription = label,
                         modifier = Modifier.fillMaxSize().testTag("nav-${destination.id}")
-                            .selectable(selected = active, role = Role.Tab) {
+                            .selectable(
+                                selected = active, role = Role.Tab,
+                                interactionSource = null, indication = tabFeedback,
+                            ) {
                                 keyboard?.hide()
                                 if (!active) feedback(TactileKind.Select)
                                 select(destination.id)
