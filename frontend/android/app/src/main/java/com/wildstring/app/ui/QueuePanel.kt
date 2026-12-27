@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -255,11 +256,13 @@ internal fun PodcastQueueRows(
     modifier: Modifier = Modifier,
     horizontalContentPadding: androidx.compose.ui.unit.Dp = 16.dp,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    list: LazyListState = rememberLazyListState(),
+    phoneSheet: Boolean = false,
+    followingQueue: Boolean = false,
     empty: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
 ) {
     val feedback = LocalTactileFeedback.current
-    val list = rememberLazyListState()
     val drag = remember(list) { QueueDragState(list) { row: PodcastQueueRow -> row.episodeId } }
     val handles = remember { mutableMapOf<String, Rect>() }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -310,7 +313,7 @@ internal fun PodcastQueueRows(
     }
     Box(modifier) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize()
+            modifier = (if (phoneSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
                 .onGloballyPositioned { coordinates = it }
                 .testTag("podcast-queue-list")
                 .pointerInput(drag) {
@@ -395,8 +398,13 @@ internal fun PodcastQueueRows(
                     QueueChromeRow(
                         index = index,
                         title = row.title,
-                        subtitle = row.showTitle,
-                        current = current,
+                        subtitle = if (phoneSheet && row.durationSeconds > 0)
+                            listOf(row.showTitle, formatDuration(row.durationSeconds)).filter(String::isNotBlank).joinToString(" · ")
+                        else row.showTitle,
+                        current = current && (!phoneSheet || followingQueue),
+                        phoneSheet = phoneSheet,
+                        flat = phoneSheet,
+                        showDivider = phoneSheet && index < ordered.lastIndex,
                         highlighted = active,
                         playing = playing,
                         buffering = buffering,
@@ -769,6 +777,7 @@ private fun QueueChromeRow(
     showRemoveButton: Boolean,
     onRemoveButton: () -> Unit,
     titleMaxLines: Int = 1,
+    phoneSheet: Boolean = false,
     flat: Boolean = false,
     panelColor: Color = MaterialTheme.colorScheme.surface,
     cover: (@Composable () -> Unit)? = null,
@@ -795,7 +804,20 @@ private fun QueueChromeRow(
             .testTag(rowTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(start = 12.dp).width(28.dp), contentAlignment = Alignment.Center) {
+        if (phoneSheet) {
+            val pause = current && playing
+            IconButton(onPlay, enabled = playEnabled, modifier = Modifier.size(48.dp)) {
+                val colors = MaterialTheme.colorScheme
+                val fill = if (current) colors.primary else colors.secondaryContainer
+                if (current && buffering) PlaybackIndicator(playing, true)
+                else Icon(
+                    if (pause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    stringResource(if (pause) R.string.pause else R.string.play),
+                    Modifier.size(36.dp).background(fill, CircleShape).padding(8.dp),
+                    tint = if (current) colors.onPrimary else colors.onSecondaryContainer,
+                )
+            }
+        } else Box(Modifier.padding(start = 12.dp).width(28.dp), contentAlignment = Alignment.Center) {
             if (current) PlaybackIndicator(playing, buffering)
             else Text(
                 (index + 1).toString(),
@@ -823,7 +845,20 @@ private fun QueueChromeRow(
             )
             if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.size(48.dp).testTag(handleTag)
+        if (phoneSheet && onMoveUp == null && onMoveDown == null) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (onRemove != null) {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.pod_scr_more_options)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pod_scr_remove_from_queue)) },
+                            onClick = { menu = false; onRemove() },
+                        )
+                    }
+                }
+            }
+        } else Box(Modifier.size(48.dp).testTag(handleTag)
             .onGloballyPositioned(onHandlePositioned)
             .semantics {
                 contentDescription = dragLabel

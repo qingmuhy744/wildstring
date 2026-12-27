@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
@@ -134,7 +135,8 @@ fun PodcastChannelPage(
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
     var canAddPodcast by key(owner) { rememberSaveable { mutableStateOf(false) } }
     val canEditPublisher = state.account?.profile in listOf("owner", "librarian", "editor")
-    val pendingCount = cloud.queue.size
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val currentPending = currentEpisode?.takeIf { it in queuedEpisodes && vm.followsPodcastQueue }
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
     LaunchedEffect(owner, browser.listLoading) {
         try {
@@ -185,9 +187,12 @@ fun PodcastChannelPage(
                                 queueHeader = {
                                     PodcastUnifiedQueueBanner(
                                         cloud = cloud,
-                                        pendingCount = pendingCount,
+                                        currentPending = currentPending,
+                                        playing = playing,
                                         onOpenQueue = { showQueueSheet = true },
-                                        onPlayAll = { vm.playPodcastPendingQueue() },
+                                        onPlayAll = {
+                                            if (phone && currentPending != null) vm.toggle() else vm.playPodcastPendingQueue()
+                                        },
                                         onRetry = vm::retryPodcastQueueSync,
                                     )
                                 },
@@ -318,7 +323,7 @@ fun PodcastChannelPage(
                 onDismiss = { showQueueSheet = false },
                 onPlayAll = {
                     vm.playPodcastPendingQueue()
-                    showQueueSheet = false
+                    if (!phone) showQueueSheet = false
                 },
                 onUpdateShowDelivery = { podcastId, action -> vm.updatePodcastShowPreference(podcastId, action, 3) },
                 onBrowse = { showQueueSheet = false; exploring = true },
@@ -360,27 +365,70 @@ fun PodcastChannelPage(
 @Composable
 private fun PodcastUnifiedQueueBanner(
     cloud: PodcastCloudState,
-    pendingCount: Int,
+    currentPending: String?,
+    playing: Boolean,
     onOpenQueue: () -> Unit,
     onPlayAll: () -> Unit,
     onRetry: () -> Unit,
 ) {
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+    val pendingCount = cloud.queue.size
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = if (phone) 0.dp else 6.dp)) {
         if (cloud.queueFull) PodcastQueueFullNote()
         cloud.syncError?.let { message ->
             PodcastStatusCard(message, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
         }
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (phone) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(onClickLabel = stringResource(R.string.pod_scr_open_queue), onClick = onOpenQueue)
                 .testTag("podcast-queue-banner"),
         ) {
-            Row(
+            if (phone) {
+                val preview = cloud.queueRows.firstOrNull { it.episodeId == currentPending } ?: cloud.queueRows.firstOrNull()
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                stringResource(R.string.podcast_queue_unified_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (pendingCount > 0) Text(
+                                pendingCount.toString(), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (preview != null) Text(
+                            preview.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (pendingCount > 0) {
+                        val pause = playing && currentPending != null
+                        IconButton(tactile(onPlayAll), Modifier.size(48.dp).testTag("podcast-banner-play-all")) {
+                            Icon(
+                                if (pause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                stringResource(if (pause) R.string.pause else R.string.play),
+                                Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(8.dp),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    } else {
+                        Text(stringResource(R.string.pod_queue_pick_action), Modifier.padding(horizontal = 6.dp),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -415,7 +463,7 @@ private fun PodcastUnifiedQueueBanner(
                             }
                         }
                     }
-                    if (!phone && pendingCount == 0) {
+                    if (pendingCount == 0) {
                         Text(
                             stringResource(R.string.pod_scr_pending_empty_prompt),
                             style = MaterialTheme.typography.bodySmall,
@@ -443,11 +491,50 @@ private fun PodcastUnifiedQueueBanner(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(stringResource(if (phone) R.string.pod_queue_pick_action else R.string.pod_scr_manage_btn), fontSize = 12.sp)
+                        Text(stringResource(R.string.pod_scr_manage_btn), fontSize = 12.sp)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PodcastQueueWindow(
+    phone: Boolean,
+    showRules: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (close: () -> Unit) -> Unit,
+) {
+    if (phone) {
+        val dark = LocalDarkAppearance.current
+        val motion = LocalWaveformMotion.current && playbackMotionAllowed()
+        val sheet = rememberBottomSheetState(
+            initialValue = if (motion) SheetValue.Hidden else SheetValue.Expanded,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        val scope = rememberCoroutineScope()
+        // Recreate the dialog window on a theme switch, keeping the open position and list.
+        key(dark) {
+            ModalBottomSheet(
+                onDismissRequest = onDismiss,
+                sheetState = sheet,
+                containerColor = MaterialTheme.colorScheme.surface,
+                dragHandle = null,
+                properties = ModalBottomSheetProperties(
+                    isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark,
+                    shouldDismissOnBackPress = !showRules,
+                ),
+            ) {
+                content {
+                    if (motion) scope.launch { sheet.hide(); onDismiss() } else onDismiss()
+                }
+            }
+        }
+        return
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        content(onDismiss)
     }
 }
 
@@ -479,12 +566,15 @@ private fun PodcastUnifiedQueueSheet(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val episodesList = rememberLazyListState()
+    PodcastQueueWindow(phone, showRules, onDismiss) { close ->
+        // The sheet owns its own window. Keep system icons readable if the theme changes while open.
         val view = androidx.compose.ui.platform.LocalView.current
         val darkBars = LocalDarkAppearance.current
         LaunchedEffect(view, darkBars) {
             (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
+                if (!phone) androidx.core.view.WindowCompat.enableEdgeToEdge(window)
                 if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
                 androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
                     isAppearanceLightStatusBars = !darkBars
@@ -515,24 +605,33 @@ private fun PodcastUnifiedQueueSheet(
                     IconButton(onClick = { showRules = false }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.pod_scr_back))
                     }
-                } else {
-                    IconButton(onClick = onDismiss) {
+                } else if (!phone) {
+                    IconButton(onClick = close) {
                         Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pod_scr_close))
                     }
                 }
                 Text(
                     text = stringResource(if (rulesPage) R.string.podcast_rules_tab else R.string.podcast_queue_unified_title),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = FontFamily.Default,
-                    ),
+                    style = if (phone) MaterialTheme.typography.titleMedium else
+                        MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Default),
                     fontWeight = if (widePad) FontWeight.Medium else FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
                 if (widePad && pendingRows.isNotEmpty()) playAllButton()
+                if (phone && !showRules && pendingRows.size > 1) {
+                    val label = stringResource(R.string.podcast_play_all)
+                    IconButton(onPlayAll, Modifier.testTag("podcast-play-all-pending")) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistPlay, label, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 if (!widePad && !showRules) {
                     TextButton(onClick = { showRules = true }, modifier = Modifier.testTag("podcast-queue-rules")) {
-                        Text(stringResource(R.string.podcast_rules_tab))
+                        Text(stringResource(R.string.podcast_rules_tab),
+                            color = if (phone) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current)
                     }
+                }
+                if (phone) IconButton(onClick = close) {
+                    Icon(Icons.Default.Close, stringResource(R.string.pod_scr_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -540,11 +639,15 @@ private fun PodcastUnifiedQueueSheet(
             PodcastQueueRows(
                 rows = pendingRows,
                 currentEpisodeId = playingEpisodeId,
+                list = episodesList,
+                phoneSheet = phone,
+                followingQueue = vm.followsPodcastQueue,
                 playing = playing,
                 buffering = buffering,
                 onPlay = { row ->
-                    vm.playPodcastPendingQueue(row.episodeId)
-                    onDismiss()
+                    if (phone && row.episodeId == playingEpisodeId && vm.followsPodcastQueue) vm.toggle()
+                    else vm.playPodcastPendingQueue(row.episodeId)
+                    if (!phone) close()
                 },
                 onRemove = { vm.removePodcastQueueEpisode(it.episodeId) },
                 onRestore = vm::restorePodcastQueueRow,
@@ -704,9 +807,27 @@ private fun PodcastUnifiedQueueSheet(
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val widePad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 840.dp
-            if (widePad) {
+        BoxWithConstraints(if (phone) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
+            val widePad = !phone && maxWidth >= 840.dp
+            if (phone) {
+                CatalogSheetEscape { if (showRules) showRules = false else close() }
+                BackHandler(showRules) { showRules = false }
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight * .88f)
+                        .testTag("podcast-unified-queue-dialog").padding(horizontal = 16.dp),
+                ) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 6.dp)
+                        .size(36.dp, 4.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                    headerRow(false)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+                    cloud.syncError?.let {
+                        PodcastStatusCard(it, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
+                    }
+                    if (cloud.queueFull) PodcastQueueFullNote()
+                    val body = Modifier.fillMaxWidth().weight(1f, fill = false).padding(vertical = 8.dp)
+                    if (showRules) rulesPane(body) else episodesPane(body, true)
+                }
+            } else if (widePad) {
                 Box(
                     Modifier.fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.28f))
@@ -1009,11 +1130,12 @@ private fun PodcastListView(
     queueHeader: @Composable () -> Unit = {},
     selectedId: String? = null,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val followsHeader: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = if (phone) 4.dp else 16.dp, vertical = if (phone) 0.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1034,6 +1156,9 @@ private fun PodcastListView(
                 )
             }
         }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (!phone) followsHeader()
         PodcastRefreshBox(loading, onRefreshAll, "podcast-list-refresh", stringResource(R.string.pod_scr_refresh_subscriptions)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().testTag("podcast-list"),
@@ -1042,6 +1167,7 @@ private fun PodcastListView(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item { queueHeader() }
+                if (phone) item { followsHeader() }
                 if (podcasts.isEmpty() && loading) items(4) {
                     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1942,7 +2068,7 @@ internal fun formatShortPubDate(raw: String): String {
     return java.time.format.DateTimeFormatter.ofLocalizedDate(style).withLocale(java.util.Locale.getDefault()).format(date)
 }
 
-private fun formatDuration(seconds: Int): String {
+internal fun formatDuration(seconds: Int): String {
     if (seconds <= 0) return ""
     val h = seconds / 3600
     val m = (seconds % 3600) / 60
