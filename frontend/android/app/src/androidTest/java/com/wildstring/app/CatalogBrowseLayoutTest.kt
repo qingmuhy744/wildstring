@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -275,7 +276,23 @@ class CatalogBrowseLayoutTest {
                     assertEquals(toolbar.bottom, trackToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("track-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
                     assertTrue(action.right <= compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot.left + 1f)
+                    compose.onNodeWithTag("catalog-count").assertTextEquals(uiString(R.string.track_count, fixture.tracks.size))
+                    val play = compose.onNodeWithTag("catalog-play-all")
+                    if (profile == "phone") play.assertDoesNotExist()
+                    else play.assertIsDisplayed().assertTextEquals(uiString(R.string.play_all))
                     capture("catalog-$profile-tracks-$mode")
+                    if (profile == "phone") {
+                        val previousQueue = vm.state.value.queue
+                        compose.onNodeWithTag("catalog-sort").performTouchInput { click() }
+                        val item = play.assertTextEquals(uiString(R.string.play_from_start)).assertIsDisplayed()
+                            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).getBoundsInRoot()
+                        assertTrue(item.top >= compose.onNodeWithTag("catalog-sort-order-desc").getBoundsInRoot().bottom)
+                        capture("catalog-phone-tracks-menu-$mode")
+                        androidx.test.espresso.Espresso.pressBack()
+                        play.assertDoesNotExist()
+                        assertEquals(previousQueue, vm.state.value.queue)
+                        assertEquals(trackToolbar, compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot)
+                    }
                     compose.onNodeWithTag("track-action-0").performClick()
                     compose.onNodeWithTag("song-actions-sheet").assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.queue_add)).performScrollTo().performClick()
@@ -285,6 +302,40 @@ class CatalogBrowseLayoutTest {
             }
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.interfaceAnimations(true) }
+        } }
+    }
+
+    @Test fun phoneSongMenuRebuildsQueueInDisplayedOrder() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            if (InstrumentationRegistry.getArguments().getString("nativePhone") != "true") window(390, 844)
+            connect(vm, fixture)
+            compose.onNodeWithTag("catalog-tracks").performClick()
+            loaded(vm, "tracks")
+            assertEquals(fixture.tracks.first().id, vm.state.value.tracks.first().id)
+            compose.waitUntil(15_000) { vm.controller != null }
+            compose.runOnIdle { vm.play(fixture.tracks.take(2), index = 1, autoplay = false) }
+            compose.waitUntil(10_000) { vm.state.value.current?.id == "track-1" }
+            val sort = compose.onNodeWithTag("catalog-sort")
+            sort.performClick()
+            compose.onNodeWithTag("catalog-sort-order-desc").performScrollTo().performClick()
+            loaded(vm, "tracks")
+            val expected = fixture.tracks.reversed().map { it.id }
+            assertEquals(expected, vm.state.value.tracks.map { it.id })
+            sort.performClick()
+            compose.onNodeWithTag("catalog-play-all").performScrollTo().assertIsEnabled().performTouchInput { click() }
+            compose.waitUntil(15_000) { vm.state.value.current?.id == expected.first() && vm.state.value.playing }
+            assertEquals(expected, vm.state.value.queue.map { it.trackId })
+            compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+            compose.onNodeWithTag("catalog-play-all").assertDoesNotExist()
+            assertEquals("desc", vm.state.value.order)
+        } finally {
+            compose.runOnIdle {
+                vm.controller?.stop()
+                vm.controller?.clearMediaItems()
+                vm.repository.session.invalidate()
+                vm.settings.interfaceAnimations(true)
+            }
         } }
     }
 
@@ -564,7 +615,7 @@ class CatalogBrowseLayoutTest {
                         path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"catalog-v1\"")
                         path.endsWith("/lyrics") -> json(Lyrics())
                         path.matches(Regex("/api/v1/tracks/track-[0-9]+")) -> json(tracks.first { path.endsWith("/" + it.id) })
-                        path.endsWith("/tracks") -> page(tracks)
+                        path.endsWith("/tracks") -> page(if (url.queryParameter("order") == "desc") tracks.asReversed() else tracks)
                         path.endsWith("/albums/album-0") -> { detailReads.incrementAndGet(); json(detail) }
                         path.endsWith("/albums") -> page(albums)
                         path.endsWith("/artists") -> page(if (url.queryParameter("role") == "arranger") emptyList() else artists)

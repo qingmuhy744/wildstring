@@ -49,6 +49,10 @@
     <string name="settings_quality">Playback quality</string>
     <string name="quality_original">Original</string>
     <string name="quality_aac">AAC · %1$d kbps</string>
+    <string name="quality_source_original">%1$s · Plays in original quality</string>
+    <string name="quality_lossless_aac">Convert lossless audio to AAC</string>
+    <string name="quality_selected_original">Original quality selected</string>
+    <string name="quality_selected_aac">Lossless audio will play as AAC at %1$d kbps</string>
     <string name="settings_quality_hint">Original by default. With AAC, lossless sources are transcoded and lossy sources play directly. Switching keeps the position and pause state.</string>
     <string name="settings_lyric_follow">Resume lyric follow</string>
     <string name="seconds_value">%1$d s</string>
@@ -373,6 +377,11 @@
     <string name="lyrics">Lyrics</string>
     <string name="unknown_artist">Unknown artist</string>
     <string name="unknown_album">Unknown album</string>
+    <string name="play_mode_choose">Choose play mode</string>
+    <string name="play_mode_sequential">In order</string>
+    <string name="play_mode_repeat_all">Repeat all</string>
+    <string name="play_mode_repeat_one">Repeat one</string>
+    <string name="play_mode_shuffle">Shuffle</string>
     <string name="play_mode_change">Change play mode</string>
     <string name="previous_track">Previous song</string>
     <string name="next_track">Next song</string>

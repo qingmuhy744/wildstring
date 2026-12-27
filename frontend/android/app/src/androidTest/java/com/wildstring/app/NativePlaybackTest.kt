@@ -339,6 +339,93 @@ class NativePlaybackTest {
         assertTrue(session.requests.filter { it.path?.contains("/auth/login") == true }.all { it.getHeader("X-Wildstring-Client") == "android" })
     }
 
+    @Test fun playModePreviewsWithoutChangingThePausedQueueUntilRelease() = withPlayback("play-mode") { session ->
+        val vm = session.vm
+        val button = compose.onNodeWithContentDescription(uiString(R.string.play_mode_change))
+        val picker = compose.onNodeWithTag("mode-options")
+        val preview = compose.onNodeWithTag("mode-preview")
+        val bounds = button.getBoundsInRoot()
+        val start = compose.runOnIdle { session.player.currentPosition }
+        fun expect(repeat: Int, shuffle: Boolean = false) {
+            compose.waitUntil(5_000) { compose.runOnIdle {
+                session.player.repeatMode == repeat && session.player.shuffleModeEnabled == shuffle &&
+                    vm.state.value.repeatMode == repeat && vm.state.value.shuffle == shuffle
+            } }
+            assertEquals(bounds, button.getBoundsInRoot())
+            compose.runOnIdle {
+                assertFalse(session.player.playWhenReady)
+                assertEquals(start, session.player.currentPosition)
+            }
+        }
+        fun hold() {
+            button.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(android.view.ViewConfiguration.getLongPressTimeout() + 100L)
+            preview.assertIsDisplayed()
+        }
+        button.performTouchInput { click() }
+        expect(Player.REPEAT_MODE_ALL)
+        hold()
+        button.performTouchInput { moveBy(Offset(52.dp.toPx(), 0f)) }
+        compose.onNodeWithText(uiString(R.string.play_mode_shuffle)).assertIsDisplayed()
+        expect(Player.REPEAT_MODE_ALL)
+        capture("phone-mode-light.png")
+        button.performTouchInput { up() }
+        preview.assertDoesNotExist()
+        expect(Player.REPEAT_MODE_ALL, true)
+        hold()
+        button.performTouchInput { moveBy(Offset(65.dp.toPx(), 0f)); moveTo(center); up() }
+        picker.assertDoesNotExist()
+        expect(Player.REPEAT_MODE_ALL, true)
+        hold()
+        button.performTouchInput { moveBy(Offset(28.dp.toPx(), 0f)); cancel() }
+        preview.assertDoesNotExist()
+        expect(Player.REPEAT_MODE_ALL, true)
+        compose.runOnIdle { vm.settings.appearance("dark") }
+        hold()
+        capture("phone-mode-dark.png")
+        button.performTouchInput { up() }
+        picker.assertIsDisplayed()
+        capture("phone-mode-options.png")
+        compose.onNodeWithContentDescription(uiString(R.string.play_mode_repeat_one)).performTouchInput { click() }
+        expect(Player.REPEAT_MODE_ONE)
+        picker.assertDoesNotExist()
+        button.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithContentDescription(uiString(R.string.play_mode_sequential)).performClick()
+        expect(Player.REPEAT_MODE_OFF)
+    }
+
+    @Test fun phoneQualitySeparatesTheActualSourceFromSavedBitrate() = withPlayback("quality") { session ->
+        val vm = session.vm
+        val badge = compose.onNodeWithTag("playback-quality-button")
+        val sheet = compose.onNodeWithTag("playback-quality-sheet")
+        val progress = compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label))
+        val position = progress.getBoundsInRoot()
+        val original = compose.onNodeWithText(uiString(R.string.quality_original))
+        val rates = listOf(128, 192, 256, 320).map { compose.onNodeWithContentDescription(uiString(R.string.quality_aac, it)) }
+        badge.performClick()
+        sheet.assertIsDisplayed()
+        original.assertIsSelected()
+        compose.onNodeWithText(uiString(R.string.quality_source_original, "MP3")).assertIsDisplayed()
+        val bounds = rates.map { it.assertIsDisplayed().getBoundsInRoot() }
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.top == b.top && a.right <= b.left })
+        capture("phone-quality-light.png")
+        rates[2].performClick()
+        sheet.assertDoesNotExist()
+        compose.waitUntil(10_000) { vm.settings.state.value.aacBitrate == 256 &&
+            vm.state.value.playbackQuality == uiString(R.string.abs_player_quality_original) + " · MP3" }
+        assertEquals(position, progress.getBoundsInRoot())
+        compose.runOnIdle { assertFalse(session.player.playWhenReady); vm.settings.appearance("dark") }
+        badge.performClick()
+        rates[2].assertIsSelected()
+        assertEquals(bounds, rates.map { it.getBoundsInRoot() })
+        compose.waitUntil(8_000) { compose.onAllNodesWithText(uiString(R.string.quality_selected_aac, 256)).fetchSemanticsNodes().isEmpty() }
+        capture("phone-quality-dark.png")
+        original.performClick()
+        sheet.assertDoesNotExist()
+        compose.waitUntil(5_000) { vm.settings.state.value.aacBitrate == 0 }
+        assertEquals(position, progress.getBoundsInRoot())
+    }
+
     @Test fun switchingToALongTitleKeepsTheCoverAndTransportInPlace() = withPlayback("title") { session ->
         val vm = session.vm
         val original = vm.state.value.current!!
@@ -401,6 +488,10 @@ class NativePlaybackTest {
             waitForConfigurationTag("player-tablet")
             compose.onNodeWithTag("player-visual-stage-tablet").assertIsDisplayed()
             checkPlayerActions(tablet = true)
+            compose.onNodeWithTag("playback-quality-button").performClick()
+            compose.onNodeWithText("AAC · 192 kbps").assertIsDisplayed()
+            compose.onNodeWithTag("playback-quality-sheet").assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.close)).performClick()
             capture("tablet-player.png", resized = true)
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("playback-visual-cover").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("来自测试接口的歌词").fetchSemanticsNodes().isNotEmpty() }
@@ -860,6 +951,7 @@ class NativePlaybackTest {
                 if (path.endsWith("/auth/login")) return json("""{"username":"admin"}""").setHeader("Set-Cookie", "wildstring_session=instrumentation; Path=/; Max-Age=3600; HttpOnly")
                 if (!authenticated) return json("""{"detail":"authentication_required"}""").setResponseCode(401)
                 if (path.endsWith("/auth/logout")) return MockResponse().setResponseCode(204).setHeader("Set-Cookie", "wildstring_session=; Max-Age=0; Path=/")
+                if (path.endsWith("/fixture-track/playback")) return json("""{"mode":"original","reason":"lossy_passthrough","output":{"codec":"mp3"},"duration_ms":12000,"start_ms":0,"stream_url":"/api/v1/tracks/fixture-track/stream"}""")
                 if (path.endsWith("/stream")) {
                     return audioStreamFixture(request, audio, "audio/mpeg", "\"fixture-v1\"")
                 }

@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +20,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.data.*
 
-@Composable internal fun CatalogSortControls(state: MusicState, sort: (String) -> Unit, reverse: () -> Unit, modifier: Modifier = Modifier, leading: Boolean = state.kind == "albums") {
+@Composable
+internal fun CatalogSortControls(
+    state: MusicState, sort: (String) -> Unit, reverse: () -> Unit,
+    modifier: Modifier = Modifier, leading: Boolean = state.kind == "albums",
+    playFromStart: (() -> Unit)? = null,
+) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val context = catalogSortContext(state.kind, state.collection, state.albumFilter) ?: return
     val choices = catalogSortChoices(context)
@@ -30,7 +36,7 @@ import com.wildstring.app.data.*
         }, colors = ButtonDefaults.textButtonColors(contentColor = if (leading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
             contentPadding = if (leading) PaddingValues(0.dp) else PaddingValues(horizontal = 6.dp)) {
             if (leading) {
-                Icon(Icons.Default.SwapVert, null, Modifier.size(18.dp))
+                CollectionActionIcon(Icons.Default.SwapVert, playFromStart != null && state.collectionRequest == CollectionRequest.PlayAll)
                 Spacer(Modifier.width(4.dp))
             }
             Text(stringResource(catalogSortLabel(state.sort, context)), modifier = Modifier.weight(1f, fill = false),
@@ -46,6 +52,16 @@ import com.wildstring.app.data.*
                     leadingIcon = { Icon(if (key == "asc") Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null) },
                     trailingIcon = { if (state.order == key) Icon(Icons.Default.Check, null) },
                     onClick = { expanded = false; if (state.order != key) reverse() })
+            }
+            if (playFromStart != null) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.play_from_start)) },
+                    leadingIcon = { Icon(Icons.Default.PlayArrow, null) },
+                    modifier = Modifier.testTag("catalog-play-all"),
+                    enabled = state.total > 0 && !state.collecting,
+                    onClick = { expanded = false; playFromStart() },
+                )
             }
         }
     }

@@ -43,6 +43,24 @@ sealed interface CollectionRequest {
     data object Download : CollectionRequest
 }
 
+internal enum class MusicPlayMode(val repeatMode: Int, val label: Int) {
+    Sequential(Player.REPEAT_MODE_OFF, R.string.play_mode_sequential),
+    RepeatAll(Player.REPEAT_MODE_ALL, R.string.play_mode_repeat_all),
+    RepeatOne(Player.REPEAT_MODE_ONE, R.string.play_mode_repeat_one),
+    Shuffle(Player.REPEAT_MODE_ALL, R.string.play_mode_shuffle);
+
+    fun advance(steps: Int) = entries[(ordinal + steps) % entries.size]
+
+    companion object {
+        fun from(repeatMode: Int, shuffle: Boolean) = when {
+            shuffle -> Shuffle
+            repeatMode == Player.REPEAT_MODE_ONE -> RepeatOne
+            repeatMode == Player.REPEAT_MODE_ALL -> RepeatAll
+            else -> Sequential
+        }
+    }
+}
+
 data class MusicState(
     val account: Account? = null, val playbackQuality: String = "", val connected: Boolean = false, val connecting: Boolean = false, val loading: Boolean = false,
     val restore: SessionRestore = SessionRestore.Idle,
@@ -1790,12 +1808,18 @@ class MusicViewModel @Inject constructor(
         bumpLocalPlaybackEpoch()
         c.seekToPreviousMediaItem()
     }
-    fun cycleMode() { bumpLocalPlaybackEpoch(); controller?.let { c ->
-        when { c.shuffleModeEnabled -> { c.shuffleModeEnabled = false; c.repeatMode = Player.REPEAT_MODE_OFF }
-            c.repeatMode == Player.REPEAT_MODE_OFF -> c.repeatMode = Player.REPEAT_MODE_ALL
-            c.repeatMode == Player.REPEAT_MODE_ALL -> c.repeatMode = Player.REPEAT_MODE_ONE
-            else -> { c.repeatMode = Player.REPEAT_MODE_ALL; c.shuffleModeEnabled = true } }
-    } }
+    fun cycleMode() {
+        val player = controller ?: return
+        setPlaybackMode(MusicPlayMode.from(player.repeatMode, player.shuffleModeEnabled).advance(1))
+    }
+
+    internal fun setPlaybackMode(mode: MusicPlayMode) {
+        val player = controller ?: return
+        bumpLocalPlaybackEpoch()
+        player.repeatMode = mode.repeatMode
+        player.shuffleModeEnabled = mode == MusicPlayMode.Shuffle
+    }
+
     private suspend fun prepareAlbumItems(tracks: List<Track>, heart: HeartBatch?): List<MediaItem> {
         val source = catalogSource()
         val epoch = localPlaybackEpoch

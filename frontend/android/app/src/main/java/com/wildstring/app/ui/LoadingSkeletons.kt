@@ -192,7 +192,8 @@ private fun MusicToolbarSkeleton(modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
         SkeletonLine(Modifier.width(100.dp))
         Spacer(Modifier.weight(1f))
-        SkeletonBlock(Modifier.width(96.dp).height(40.dp), MaterialTheme.shapes.small)
+        if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone) SkeletonLine(Modifier.width(48.dp))
+        else SkeletonBlock(Modifier.width(96.dp).height(40.dp), MaterialTheme.shapes.small)
     }
 }
 

@@ -49,6 +49,10 @@
     <string name="settings_quality">播放音质</string>
     <string name="quality_original">原音</string>
     <string name="quality_aac">AAC · %1$d kbps</string>
+    <string name="quality_source_original">当前 %1$s · 保留原音</string>
+    <string name="quality_lossless_aac">无损音源转 AAC</string>
+    <string name="quality_selected_original">已选择原音</string>
+    <string name="quality_selected_aac">无损音源将转为 AAC %1$d kbps</string>
     <string name="settings_quality_hint">默认原音。选择 AAC 后，无损音源转码，有损音源直放。切换保留播放位置和暂停状态。</string>
     <string name="settings_lyric_follow">歌词恢复跟随</string>
     <string name="seconds_value">%1$d 秒</string>
@@ -373,6 +377,11 @@
     <string name="lyrics">歌词</string>
     <string name="unknown_artist">未知艺人</string>
     <string name="unknown_album">未知专辑</string>
+    <string name="play_mode_choose">选择播放模式</string>
+    <string name="play_mode_sequential">顺序播放</string>
+    <string name="play_mode_repeat_all">列表循环</string>
+    <string name="play_mode_repeat_one">单曲循环</string>
+    <string name="play_mode_shuffle">随机播放</string>
     <string name="play_mode_change">切换播放模式</string>
     <string name="previous_track">上一首</string>
     <string name="next_track">下一首</string>

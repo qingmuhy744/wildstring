@@ -99,7 +99,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.media3.common.Player
 import com.google.gson.JsonObject
 import coil.compose.AsyncImage
 import com.wildstring.app.BuildConfig
@@ -2156,7 +2155,7 @@ private fun ArtistRoleFilter(
 }
 
 @Composable
-private fun CollectionActionIcon(icon: ImageVector, preparing: Boolean) {
+internal fun CollectionActionIcon(icon: ImageVector, preparing: Boolean) {
     val size = Modifier.size(18.dp)
     if (!delayed(preparing, 320)) {
         Icon(icon, null, size)
@@ -2198,6 +2197,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         else -> null
     }
     val leadingSort = state.isMusicRoot && state.kind == "tracks"
+    val playInSort = leadingSort && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     var more by remember { mutableStateOf(false) }
     val album = state.collection == "albums" || state.albumFilter != null
     val showMore = state.collection != null && !album
@@ -2209,15 +2209,21 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         fun textWidth(text: String, style: androidx.compose.ui.text.TextStyle) = with(density) {
             measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1).size.width.toDp()
         }
-        val playLabel = stringResource(playLabel(state))
+        val playWidth = if (playInSort) 0.dp else maxOf(64.dp,
+            textWidth(stringResource(playLabel(state)), MaterialTheme.typography.labelLarge) + 56.dp)
         val countInHeader = album
         val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val countStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
         val sortChrome = if (leadingSort) 46.dp else 36.dp
-        val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 56.dp) +
-            textWidth(countLabel, countStyle) + (if (album) textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp else if (showMore) 64.dp else 16.dp) +
+        val trailingWidth = when {
+            playInSort -> 8.dp
+            album -> textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp
+            showMore -> 64.dp
+            else -> 16.dp
+        }
+        val requiredWidth = playWidth + textWidth(countLabel, countStyle) + trailingWidth +
             (if (ask != null) 48.dp else 0.dp) +
             (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + sortChrome) else 0.dp)
         val stacked = maxWidth < requiredWidth
@@ -2225,14 +2231,15 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
             if (splitAlbum) Text(stringResource(R.string.tracks), style = MaterialTheme.typography.titleMedium)
             else if (!leadingSort) CatalogPlayButton(state, play)
             if (countInHeader) Spacer(Modifier.weight(1f))
-            else Text(countLabel, Modifier.weight(1f).padding(start = 8.dp, end = if (leadingSort) 8.dp else 0.dp)
+            else Text(countLabel, Modifier.weight(1f).padding(start = 8.dp, end = if (leadingSort && !playInSort) 8.dp else 0.dp)
                 .testTag("catalog-count"), style = countStyle, color = Muted, maxLines = 1, softWrap = false,
                 overflow = TextOverflow.Ellipsis, textAlign = if (leadingSort) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
-            if (leadingSort) CatalogPlayButton(state, play)
+            if (leadingSort && !playInSort) CatalogPlayButton(state, play)
         }
         val actions: @Composable RowScope.() -> Unit = {
             if (state.collection != "playlists") CatalogSortControls(state, sort, reverse,
-                if (stacked) Modifier.weight(1f) else Modifier, leading = leadingSort)
+                if (stacked) Modifier.weight(1f) else Modifier, leading = leadingSort,
+                playFromStart = if (playInSort) play else null)
             ask?.let { open ->
                 IconButton(open, Modifier.testTag("catalog-ask-assistant")) {
                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
@@ -2371,7 +2378,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     }
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
-                        PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, compact = true, queueOpen = queue, onInfo = onInfo)
+                        PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, compact = true, queueOpen = queue, onInfo = onInfo, phone = !tabletWindow)
                 }
             } else if (wide) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row(
@@ -2445,7 +2452,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         else PlaybackVisual(vm, track, Modifier.size(visualSize), showArtwork, onLyrics)
                     }
                 }
-                PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue, onInfo = onInfo,
+                PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue, onInfo = onInfo, phone = !tabletWindow,
                     modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (tabletWindow) 400.dp else 370.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
             }
         }
@@ -2499,30 +2506,22 @@ internal fun CastHeaderButton(vm: MusicViewModel, onCast: () -> Unit) {
 }
 
 @Composable
-private fun PlaybackModeButton(vm: MusicViewModel, state: MusicState) {
-    val modeIcon = if (state.shuffle) Icons.Default.Shuffle else if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
-    IconButton(tactile(vm::cycleMode), Modifier.semantics { selected = state.shuffle || state.repeatMode != Player.REPEAT_MODE_OFF }) {
-        Icon(modeIcon, stringResource(R.string.play_mode_change), tint = if (state.shuffle || state.repeatMode != Player.REPEAT_MODE_OFF) Accent else Muted)
-    }
-}
-
-@Composable
 private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit,
-    onArtist: (String) -> Unit = {}, compact: Boolean = false, queueOpen: Boolean = false, onInfo: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+    onArtist: (String) -> Unit = {}, compact: Boolean = false, queueOpen: Boolean = false, onInfo: (() -> Unit)? = null, phone: Boolean = false, modifier: Modifier = Modifier) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
     val castingMusic = castState.isCasting && state.current?.isPodcast != true
     val effectiveDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration
     val remotePosition = if (castingMusic) castState.activeState?.positionMs else null
     Column(modifier.fillMaxWidth()) {
-        PlaybackHeader(vm, state, onAlbum, onArtist, compact, onInfo, castState, onCast)
+        PlaybackHeader(vm, state, onAlbum, onArtist, compact, onInfo, castState, onCast, phone)
         PlaybackSeekSection(vm, effectiveDuration, remotePositionMs = remotePosition)
-        PlaybackTransport(vm, state, onQueue, compact, queueOpen, castState = castState)
+        PlaybackTransport(vm, state, onQueue, compact, queueOpen, castState, phone)
     }
 }
 
 /** Title, favorite, artists, album and quality badge. */
 @Composable
-private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, onInfo: (() -> Unit)?, castState: com.wildstring.app.cast.CastUiState, onCast: () -> Unit) {
+private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, onInfo: (() -> Unit)?, castState: com.wildstring.app.cast.CastUiState, onCast: () -> Unit, phone: Boolean) {
     val track = state.current
     if (track == null) {
         Text(stringResource(R.string.cast_remote_playback), style = MaterialTheme.typography.titleLarge)
@@ -2607,49 +2606,60 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
             }
             if (state.playbackQuality.isNotBlank()) {
                 var qualityDialog by remember { mutableStateOf(false) }
-                val feedback = tactile {}
                 Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f),
-                    modifier = Modifier.clickable { feedback(); qualityDialog = true }
+                Box(
+                    Modifier.testTag("playback-quality-button")
+                        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.settings_quality),
+                            onClick = tactile { qualityDialog = true })
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(state.playbackQuality, color = Muted, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("playback-quality"))
+                        modifier = Modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = .08f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp).testTag("playback-quality"))
                 }
                 if (qualityDialog) {
                     val preferences by vm.settings.state.collectAsStateWithLifecycle()
-                    val choices = listOf(0 to stringResource(R.string.quality_original), 128 to "AAC · 128 kbps", 192 to "AAC · 192 kbps", 256 to "AAC · 256 kbps", 320 to "AAC · 320 kbps")
-                    val format = track.format.uppercase().ifBlank { "MP3" }
-                    AlertDialog(
-                        onDismissRequest = { qualityDialog = false },
+                    val bitrate = preferences.aacBitrate
+                    val context = LocalContext.current
+                    val close = { qualityDialog = false }
+                    val select: (Int) -> Unit = { rate ->
+                        vm.settings.quality(rate)
+                        close()
+                        if (phone && rate != bitrate) {
+                            vm.notify(if (rate == 0) context.getString(R.string.quality_selected_original)
+                                else context.getString(R.string.quality_selected_aac, rate))
+                        }
+                    }
+                    val format = track.format.uppercase()
+                    if (phone) {
+                        PlaybackQualitySheet(format, bitrate, select, close)
+                    } else AlertDialog(
+                        onDismissRequest = close,
                         title = { Text(stringResource(R.string.settings_quality)) },
                         text = {
                             Column {
                                 Text(
-                                    stringResource(R.string.current_source, format),
+                                    stringResource(R.string.current_source, format.ifBlank { "MP3" }),
                                     Modifier.padding(bottom = 12.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Muted
                                 )
-                                choices.forEach { (rate, label) ->
+                                PlaybackRequest.bitrates.forEach { rate ->
                                     Row(
                                         Modifier.fillMaxWidth()
-                                            .selectable(preferences.aacBitrate == rate, role = Role.RadioButton, onClick = {
-                                                feedback()
-                                                vm.settings.quality(rate)
-                                                qualityDialog = false
-                                            })
+                                            .selectable(bitrate == rate, role = Role.RadioButton, onClick = tactile { select(rate) })
                                             .padding(vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        RadioButton(selected = preferences.aacBitrate == rate, onClick = null)
-                                        Text(label, Modifier.padding(start = 16.dp))
+                                        RadioButton(selected = bitrate == rate, onClick = null)
+                                        Text(if (rate == 0) stringResource(R.string.quality_original) else stringResource(R.string.quality_aac, rate),
+                                            Modifier.padding(start = 16.dp))
                                     }
                                 }
                             }
                         },
-                        confirmButton = { TextButton({ qualityDialog = false }) { Text(stringResource(R.string.close)) } }
+                        confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } }
                     )
                 }
             }
@@ -2695,13 +2705,13 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
 
 /** Mode, previous, play/pause, next and queue; also shows the playback error. */
 @Composable
-private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean = false, castState: com.wildstring.app.cast.CastUiState? = null) {
+private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean, castState: com.wildstring.app.cast.CastUiState?, phone: Boolean) {
     val casting = castState?.isCasting == true && state.current?.isPodcast != true
     val effectivePlaying = if (casting) castState.activeState?.state in setOf("playing", "buffering") else state.playing
     val effectiveBuffering = if (casting) castState.activeState?.state == "buffering" || castState.busy else state.buffering
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            PlaybackModeButton(vm, state)
+            PlaybackModeButton(vm, state, phone)
             IconButton(tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(30.dp)) }
             FilledIconButton(
                 tactile(vm::toggle),
