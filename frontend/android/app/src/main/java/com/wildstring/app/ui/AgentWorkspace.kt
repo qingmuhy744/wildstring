@@ -22,6 +22,8 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -29,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
@@ -132,16 +136,40 @@ internal fun SimpleNotificationsSheet(
     val visible = if (!valid) emptyList() else state.items.filter { notice ->
         when (filter) { "unread" -> notice.text("read_at").isBlank(); "read" -> notice.text("read_at").isNotBlank(); else -> true }
     }
-    val initialLoading = state.loading && !action.busy &&
-        (!valid || (state.supported == null && state.items.isEmpty()))
-    LaunchedEffect(owner) { vm.agent.refreshInbox() }
-    Box(Modifier.fillMaxWidth()) {
-    LazyColumn(Modifier.fillMaxWidth().testTag("agent-notifications"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val pull = rememberPullToRefreshState()
+    var refreshing by remember(owner) { mutableStateOf(false) }
+    val refreshLabel = stringResource(R.string.agent_ws_refresh_notifications)
+    val initialLoading = state.loading && !action.busy && (!valid || (state.supported == null && state.items.isEmpty()))
+    val showSkeleton = if (phone) delayed(initialLoading && !refreshing, 320) else initialLoading
+    val canAct = !action.busy && !refreshing && (!state.loading || (phone && state.supported == true))
+
+    LaunchedEffect(owner) {
+        if (!valid || !state.loading) vm.agent.refreshInbox()
+    }
+    fun refresh(): Boolean {
+        if (refreshing || state.loading || action.busy) return false
+        refreshing = true
+        scope.launch {
+            try { vm.agent.refreshInbox(force = true) }
+            finally { refreshing = false }
+        }
+        return true
+    }
+
+    val list = if (phone) Modifier.fillMaxSize()
+        .pullToRefresh(
+            isRefreshing = refreshing, state = pull, enabled = !action.busy && !state.loading,
+            onRefresh = { refresh() },
+        )
+        .semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel, ::refresh)) }
+    else Modifier.fillMaxWidth()
+    LazyColumn(list.testTag("agent-notifications"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (valid && state.unread > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.agent_ws_unread_count, state.unread), Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                    TextButton({ scope.launch { action.run { vm.agent.readSnapshot() } } }, enabled = !action.busy && !state.loading) { Text(stringResource(R.string.agent_ws_mark_all_read)) }
+                    TextButton({ scope.launch { action.run { vm.agent.readSnapshot() } } }, enabled = canAct) { Text(stringResource(R.string.agent_ws_mark_all_read)) }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,9 +178,16 @@ internal fun SimpleNotificationsSheet(
                         FilterChip(filter == key, { filter = key }, { Text(label) }, modifier = Modifier.testTag("notice-filter-$key"))
                     }
                 }
-                IconButton({ scope.launch { vm.agent.refreshInbox(force = true) } }, enabled = !state.loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_notifications)) }
+                if (phone) {
+                    // Keep feedback beside the filters without covering a chip or changing the row height.
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        WildRefreshIndicator(refreshing, pull, Modifier.size(36.dp), topPadding = 0.dp)
+                    }
+                } else {
+                    IconButton({ refresh() }, enabled = canAct) { Icon(Icons.Default.Refresh, refreshLabel) }
+                }
             }
-            if (!initialLoading && (action.busy || state.loading)) {
+            if (action.busy || (!phone && state.loading && !initialLoading)) {
                 Row(
                     Modifier.testTag("notice-progress").semantics(mergeDescendants = true) {
                         progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
@@ -169,6 +204,7 @@ internal fun SimpleNotificationsSheet(
             state.diagnostic?.let { DiagnosticCopy(it) }
             if (!action.busy && action.message != stringResource(R.string.completed)) ActionStatus(action)
         }
+        if (showSkeleton) item { AgentSkeleton() }
         items(visible, key = { it.text("id") }) { notice ->
             val draftStatus = notice.text("draft_status").takeIf { notice.text("draft_id").isNotBlank() && it.isNotBlank() }
             AgentCard {
@@ -215,16 +251,16 @@ internal fun SimpleNotificationsSheet(
                     if (isRevertibleAppliedNotice(notice)) {
                         TextButton(
                             { action.message = null; confirmRevert = notice },
-                            enabled = !action.busy && !state.loading,
+                            enabled = canAct,
                             modifier = Modifier.testTag("notice-revert-${notice.text("id")}"),
                         ) { Text(stringResource(R.string.agent_ws_revert)) }
                     }
-                    if (notice.text("read_at").isBlank()) TextButton({ scope.launch { action.run { vm.agent.readNotification(notice.text("id")) } } }, enabled = !action.busy && !state.loading,
+                    if (notice.text("read_at").isBlank()) TextButton({ scope.launch { action.run { vm.agent.readNotification(notice.text("id")) } } }, enabled = canAct,
                         modifier = Modifier.testTag("notice-read-${notice.text("id")}")) { Text(stringResource(R.string.agent_ws_mark_read)) }
                 }
             }
         }
-        if (valid && visible.isEmpty() && !state.loading && state.error == null) item { AgentEmpty(when (filter) { "unread" -> stringResource(R.string.agent_ws_empty_notifications_unread); "read" -> stringResource(R.string.agent_ws_empty_notifications_read); else -> stringResource(R.string.agent_ws_empty_notifications_all) }) }
+        if (valid && state.supported == true && visible.isEmpty() && state.error == null) item { AgentEmpty(when (filter) { "unread" -> stringResource(R.string.agent_ws_empty_notifications_unread); "read" -> stringResource(R.string.agent_ws_empty_notifications_read); else -> stringResource(R.string.agent_ws_empty_notifications_all) }) }
         item { Spacer(Modifier.height(16.dp)) }
     }
     confirmRevert?.let { target ->
@@ -243,8 +279,6 @@ internal fun SimpleNotificationsSheet(
                 }
             },
         )
-    }
-    if (initialLoading) AgentSkeleton()
     }
 }
 

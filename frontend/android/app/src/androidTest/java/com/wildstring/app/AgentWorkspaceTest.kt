@@ -315,6 +315,82 @@ class AgentWorkspaceTest {
             assertFalse(fixture.requests.any { it.first.endsWith("/agent/tasks") || it.first.endsWith("/agent/schedules") })
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
+    @Test fun coldInboxShowsOnlyOnePlaceholderAndAllowsAccessibleRefresh() {
+        val config = compose.activity.resources.configuration
+        if (minOf(config.screenWidthDp, config.screenHeightDp) >= 600) return
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.read = true
+            connect(vm, fixture)
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            vm.agent.reset()
+            val first = CountDownLatch(1)
+            fixture.inboxRefreshGate = first
+            compose.onNodeWithTag("open-notifications").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("agent-skeleton").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("notice-progress").assertDoesNotExist()
+            val empty = compose.onNodeWithText(uiString(R.string.agent_ws_empty_notifications_unread))
+            empty.assertDoesNotExist()
+            capture("phone-notifications-cold.png")
+            first.countDown()
+            compose.waitUntil(10_000) { vm.agent.inbox.value.supported == true && !vm.agent.inbox.value.loading }
+            empty.assertIsDisplayed()
+            val retry = CountDownLatch(1)
+            fixture.inboxRefreshGate = retry
+            val label = uiString(R.string.agent_ws_refresh_notifications)
+            val actions = compose.onNodeWithTag("agent-notifications").fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+            compose.runOnIdle { assertTrue(actions.single { it.label == label }.action()) }
+            compose.waitUntil(10_000) { vm.agent.inbox.value.loading }
+            compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
+            empty.assertIsDisplayed()
+            retry.countDown()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("wildstring-refresh").fetchSemanticsNodes().isEmpty() }
+            assertEquals(0, fixture.writes.get())
+        } finally {
+            fixture.inboxRefreshGate?.countDown()
+            compose.runOnIdle { vm.repository.session.invalidate() }
+        } }
+    }
+
+    @Test fun openingPhoneNotificationsKeepsTheEmptyFilterDuringSyncAndSupportsPull() {
+        val config = compose.activity.resources.configuration
+        if (minOf(config.screenWidthDp, config.screenHeightDp) >= 600) return
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.read = true
+            connect(vm, fixture)
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            val empty = compose.onNodeWithText(uiString(R.string.agent_ws_empty_notifications_unread))
+            val opening = CountDownLatch(1)
+            fixture.inboxRefreshGate = opening
+            compose.onNodeWithTag("open-notifications").performClick()
+            compose.waitUntil(10_000) { vm.agent.inbox.value.loading }
+            compose.onNodeWithTag("notice-progress").assertDoesNotExist()
+            compose.onNodeWithTag("agent-skeleton").assertDoesNotExist()
+            compose.onNodeWithTag("wildstring-refresh").assertDoesNotExist()
+            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_refresh_notifications)).assertDoesNotExist()
+            val list = compose.onNodeWithTag("agent-notifications")
+            val original = empty.assertIsDisplayed().getBoundsInRoot()
+            opening.countDown()
+            compose.waitUntil(10_000) { !vm.agent.inbox.value.loading }
+            assertEquals(original, empty.getBoundsInRoot())
+
+            val pull = CountDownLatch(1)
+            fixture.inboxRefreshGate = pull
+            list.performTouchInput { swipeDown() }
+            compose.waitUntil(10_000) { vm.agent.inbox.value.loading }
+            compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
+            assertEquals(original, empty.getBoundsInRoot())
+            pull.countDown()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("wildstring-refresh").fetchSemanticsNodes().isEmpty() }
+            assertEquals(0, fixture.writes.get())
+        } finally {
+            fixture.inboxRefreshGate?.countDown()
+            compose.runOnIdle { vm.repository.session.invalidate() }
+        } }
+    }
+
     @Test fun markAllReadShowsOneProgressUntilRefreshAndKeepsRowsOnFailure() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -366,14 +442,32 @@ class AgentWorkspaceTest {
 
             val manualRefreshGate = CountDownLatch(1)
             fixture.inboxRefreshGate = manualRefreshGate
-            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_refresh_notifications)).performClick()
+            val phone = minOf(config.screenWidthDp, config.screenHeightDp) < 600
+            val title = compose.onNodeWithText("新草案待确认")
+            val original = title.getBoundsInRoot()
+            if (phone) {
+                compose.onNodeWithTag("agent-notifications").performTouchInput { swipeDown() }
+            } else {
+                compose.onNodeWithContentDescription(uiString(R.string.agent_ws_refresh_notifications)).performClick()
+            }
             compose.waitUntil(15_000) { vm.agent.inbox.value.loading }
-            compose.onAllNodes(progress).assertCountEquals(1)
-            compose.onAllNodesWithTag("notice-progress").assertCountEquals(1)
-            compose.onNodeWithText(uiString(R.string.refreshing)).assertExists()
-            compose.onNodeWithText("新草案待确认").assertExists()
+            if (phone) {
+                val indicator = compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed().getBoundsInRoot()
+                assertTrue(indicator.left >= compose.onNodeWithTag("notice-filter-all").getBoundsInRoot().right)
+                compose.onNodeWithTag("notice-progress").assertDoesNotExist()
+                assertEquals(original, title.getBoundsInRoot())
+                capture("notifications-pull.png")
+            } else {
+                compose.onAllNodes(progress).assertCountEquals(1)
+                compose.onAllNodesWithTag("notice-progress").assertCountEquals(1)
+                compose.onNodeWithText(uiString(R.string.refreshing)).assertExists()
+            }
+            title.assertIsDisplayed()
             manualRefreshGate.countDown()
-            compose.waitUntil(15_000) { compose.onAllNodesWithTag("notice-progress").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasTestTag("notice-progress") or hasTestTag("wildstring-refresh")).fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(original, title.getBoundsInRoot())
         } finally {
             fixture.readAllGate?.countDown(); fixture.inboxRefreshGate?.countDown()
             compose.runOnIdle { vm.repository.session.invalidate() }
