@@ -132,7 +132,7 @@ fun PodcastChannelPage(
     var exploring by remember(owner) { mutableStateOf(false) }
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
-    var canAddPodcast by remember(owner) { mutableStateOf(false) }
+    var canAddPodcast by key(owner) { rememberSaveable { mutableStateOf(false) } }
     val canEditPublisher = state.account?.profile in listOf("owner", "librarian", "editor")
     val pendingCount = cloud.queue.size
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
