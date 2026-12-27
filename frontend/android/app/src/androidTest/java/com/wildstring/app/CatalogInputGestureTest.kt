@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
@@ -51,9 +52,20 @@ class CatalogInputGestureTest {
         fun bounds() = destinations.map { compose.onNodeWithTag("nav-$it").fetchSemanticsNode().boundsInRoot }
         val initial = bounds()
         assertTrue(initial.all { kotlin.math.abs((it.width - initial.first().width)) <= 1f })
+        val labels = listOf(R.string.nav_discover, R.string.nav_music, R.string.nav_radio, R.string.nav_books)
+        destinations.zip(labels).forEach { (id, label) ->
+            compose.onNodeWithTag("nav-$id").assertContentDescriptionEquals(uiString(label))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+                .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+        compose.onNodeWithTag("nav-podcast").performTouchInput { longClick() }
+        compose.onNodeWithText(uiString(R.string.nav_radio)).assertIsDisplayed()
+        compose.onNodeWithTag("nav-search").assertIsSelected()
+        assertEquals(initial, bounds())
+
         val visits = listOf("library", "library", "podcast", "books", "search")
         visits.forEach {
-            compose.onNodeWithTag("nav-$it").performClick().assertIsSelected()
+            compose.onNodeWithTag("nav-$it").performTouchInput { click() }.assertIsSelected()
             assertEquals(initial, bounds())
         }
         compose.runOnIdle {

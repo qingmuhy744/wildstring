@@ -2,6 +2,8 @@
 
 package com.wildstring.app.ui
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -1635,13 +1637,24 @@ private fun MobileAssistantPage(vm: MusicViewModel, topic: AssistantTopic?, cons
     draft?.let { FeatureDialog(vm, "drafts", initialBatchId = it) { draft = null } }
 }
 
-/** Keep the four content destinations in the same order across window sizes. */
-@Composable
-private fun contentDestinations(): List<Triple<String, String, ImageVector>> = listOf(
-    Triple("search", androidx.compose.ui.res.stringResource(R.string.nav_discover), Icons.Default.Explore),
-    Triple("library", androidx.compose.ui.res.stringResource(R.string.nav_music), Icons.Default.LibraryMusic),
-    Triple("podcast", androidx.compose.ui.res.stringResource(R.string.nav_radio), Icons.Default.Podcasts),
-    Triple("books", androidx.compose.ui.res.stringResource(R.string.nav_books), Icons.AutoMirrored.Filled.MenuBook),
+private class ContentDestination(
+    val id: String,
+    @StringRes val label: Int,
+    val railIcon: ImageVector,
+    @DrawableRes val outline: Int,
+    @DrawableRes val filled: Int,
+)
+
+/** Phone and rail share the same destinations, order and localized names. */
+private val contentDestinations = listOf(
+    ContentDestination("search", R.string.nav_discover, Icons.Default.Explore,
+        R.drawable.ic_nav_discover, R.drawable.ic_nav_discover_selected),
+    ContentDestination("library", R.string.nav_music, Icons.Default.LibraryMusic,
+        R.drawable.ic_nav_music, R.drawable.ic_nav_music_selected),
+    ContentDestination("podcast", R.string.nav_radio, Icons.Default.Podcasts,
+        R.drawable.ic_nav_radio, R.drawable.ic_nav_radio_selected),
+    ContentDestination("books", R.string.nav_books, Icons.AutoMirrored.Filled.MenuBook,
+        R.drawable.ic_nav_books, R.drawable.ic_nav_books_selected),
 )
 
 @Composable
@@ -1656,7 +1669,7 @@ private fun RailItems(tab: String, select: (String) -> Unit) {
             label = { Text(label, maxLines = 1) },
         )
     }
-    contentDestinations().forEach { (id, label, icon) -> item(id, label, icon) }
+    contentDestinations.forEach { item(it.id, stringResource(it.label), it.railIcon) }
     HorizontalDivider(Modifier.width(40.dp).padding(vertical = 12.dp))
     item("mine", stringResource(R.string.nav_mine), Icons.Default.Person)
     if (LocalAssistantModels.current.isNotEmpty()) {
@@ -1669,28 +1682,30 @@ internal fun BottomItems(current: String, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val feedback = LocalTactileFeedback.current
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup().testTag("bottom-navigation")) {
-        contentDestinations().forEach { (id, label) ->
-            val active = current == id
-            Box(
-                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).testTag("nav-$id")
-                    .selectable(selected = active, role = Role.Tab) {
-                        keyboard?.hide()
-                        if (!active) feedback(TactileKind.Select)
-                        select(id)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label, Modifier.padding(vertical = 8.dp), textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.titleSmall, fontSize = 15.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) colors.onSurface else colors.onSurfaceVariant,
-                )
-                if (active) Spacer(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
-                        .size(18.dp, 3.dp).background(colors.primary, CircleShape),
-                )
+    Row(Modifier.fillMaxWidth().height(48.dp).selectableGroup().testTag("bottom-navigation")) {
+        contentDestinations.forEach { destination ->
+            val active = current == destination.id
+            val label = stringResource(destination.label)
+            Box(Modifier.weight(1f)) {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(label) } },
+                    state = rememberTooltipState(),
+                    focusable = false,
+                ) {
+                    Icon(
+                        painterResource(if (active) destination.filled else destination.outline),
+                        contentDescription = label,
+                        modifier = Modifier.fillMaxSize().testTag("nav-${destination.id}")
+                            .selectable(selected = active, role = Role.Tab) {
+                                keyboard?.hide()
+                                if (!active) feedback(TactileKind.Select)
+                                select(destination.id)
+                            }
+                            .wrapContentSize(),
+                        tint = if (active) colors.primary else colors.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
