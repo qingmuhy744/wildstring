@@ -239,9 +239,11 @@ class BookReaderSelectionTest {
                 val models = compose.onNodeWithTag("books-note-models")
                 val noMatch = compose.onNodeWithText(uiString(R.string.search_notes_no_matches))
                 compose.waitUntil(5_000) { noMatch.isDisplayed() }
+                val installed = compose.onNodeWithText(uiString(R.string.shelf_ink_check))
+                compose.waitUntil(10_000) { models.isDisplayed() || installed.isDisplayed() }
                 capture("shelf-note-empty")
                 if (vm.handwritingModels.state("zh-Hans") == ModelPackState.Downloaded) {
-                    compose.onNodeWithText(uiString(R.string.shelf_ink_check)).assertIsDisplayed()
+                    installed.assertIsDisplayed()
                     models.assertDoesNotExist()
                 } else {
                     models.assertIsDisplayed().performClick()

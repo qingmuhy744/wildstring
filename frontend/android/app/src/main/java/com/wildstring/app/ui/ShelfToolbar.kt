@@ -186,7 +186,7 @@ internal fun HandwritingSearchHint(query: String, models: HandwritingModelManage
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )
-    if (state != ModelPackState.Downloaded && state != ModelPackState.Downloading) {
+    if (state == ModelPackState.NotDownloaded || state is ModelPackState.Failed) {
         val focus = LocalFocusManager.current
         TextButton(
             onClick = { focus.clearFocus(); openModels(language) },
