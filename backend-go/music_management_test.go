@@ -836,7 +836,7 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		upload("family.mp3", data, "missing", 403)
 		upload("family.lrc", data, lib.ID, 403)
 		upload("family.mp3", data, lib.ID, 200)
-		upload("family.mp3", original, lib.ID, 409)
+		upload("Family.mp3", append(bytes.Clone(data), 0), lib.ID, 409)
 		upload("renamed.mp3", data, lib.ID, 409)
 		change("owner", false, 200)
 		upload("another.mp3", data, lib.ID, 403)

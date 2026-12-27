@@ -78,6 +78,10 @@ class RecommendationExperienceTest {
                     }
                     if (path.endsWith("/podcasts/directory-cover/directory-fixture")) return@synchronized MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(directoryCover))
                     if (path.endsWith("/podcasts/preview")) return@synchronized json("""{"title":"探索测试节目","author":"合成工作室","description":"<p>公开节目简介</p>","episode_count":1,"latest_episodes":[{"title":"探索后的第一集","pub_date":"2026-11-01"}],"catalog_podcast_id":null,"followed":false}""")
+                    if (path.endsWith("/podcasts/explore-show/download-settings")) {
+                        return@synchronized json("""{"version":2,"active":true,"download_policy":"none","retention_policy":"keep","slow_download":true}""")
+                    }
+                    if (path.endsWith("/podcasts/explore-show/settings")) return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""")
                     if (path.endsWith("/podcasts/explore-show")) return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""")
                     if (path.endsWith("/podcasts")) {
                         if (request.method == "POST") { podcastAdded = true; return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""") }
@@ -600,6 +604,35 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("podcast-list").assertIsDisplayed()
                 compose.onNodeWithTag("podcast-episode-explore-episode").assertDoesNotExist()
             } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun podcastDownloadSettingsUseFreshServerValueAndOnlyPatchTheChangedField() {
+        Fixture().use { fixture ->
+            fixture.podcastAdded = true
+            val vm = connect(fixture)
+            try {
+                compose.onNodeWithTag("nav-podcast").performClick()
+                val more = hasContentDescription(uiString(R.string.pod_scr_more_options)) and
+                    hasAnyAncestor(hasTestTag("podcast-list"))
+                compose.waitUntil(10_000) { compose.onNode(more).isDisplayed() }
+                compose.onNode(more).performClick()
+                compose.onNodeWithText(uiString(R.string.pod_scr_menu_auto_download)).performClick()
+                val toggle = compose.onNodeWithTag("podcast-slow-download-switch")
+                compose.waitUntil(5_000) { toggle.isDisplayed() }
+                // The list still says off. The settings endpoint says on.
+                toggle.assertIsOn().performClick()
+                compose.onNodeWithText(uiString(R.string.pod_dl_save)).performClick()
+                val endpoint = "PUT /api/v1/podcasts/explore-show/"
+                compose.waitUntil(5_000) { !toggle.isDisplayed() }
+                val writes = fixture.requests.filter { it.first.startsWith(endpoint) }
+                val personal = writes.single { it.first.startsWith(endpoint + "download-settings") }
+                assertFalse(JsonParser.parseString(personal.second).asJsonObject.has("slow_download"))
+                val shared = writes.single { it.first.startsWith(endpoint + "settings") }
+                assertEquals(JsonParser.parseString("""{"slow_download":false}"""), JsonParser.parseString(shared.second))
+            } finally {
+                cleanup(vm)
+            }
         }
     }
 

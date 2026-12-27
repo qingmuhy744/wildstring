@@ -47,7 +47,6 @@ class AgentWorkspaceTest {
         @Volatile var rejectMessage = false
         @Volatile var memoryContent = ""
         var memoryVersion = 1; var searchEnabled = false
-        var applicationMode = "manual"; var applicationVersion = 1; var applicationKinds = setOf("playlist", "cover")
         var replacementDraft: JsonObject? = null
         var noticeEventType = "draft.pending"; var noticeTitle = "新草案待确认"; var noticeSummary = "已生成 1 份草案，尚未应用。"
         var noticeDraftStatus: String? = null; var noticeDraftRevertible = false
@@ -74,10 +73,6 @@ class AgentWorkspaceTest {
                 if (path == "/api/v1/ai/catalog-gaps") {
                     if (requests.count { it.first.endsWith("/catalog-gaps") } == 1) return@synchronized json("{}").setResponseCode(503)
                     return@synchronized json("""{"artist":"许嵩","total_target":0,"matched":[],"missing":[]}""")
-                }
-                if (path == "/api/v1/agent/application-policy") {
-                    if (request.method == "PUT") { assertEquals(applicationVersion.toLong(), body.number("version")); applicationMode = body.text("mode"); applicationKinds = body.getAsJsonArray("kinds").map { it.asString }.toSet(); applicationVersion++ }
-                    return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover", "book_curation"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
                 if (path == "/api/v1/agent/search-settings") {
                     if (request.method == "PUT") searchEnabled = body.flag("enabled")
@@ -183,11 +178,10 @@ class AgentWorkspaceTest {
             openPreferences()
             compose.onNodeWithTag("setting-models").performScrollTo().assertHasClickAction()
             compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
-            compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
             compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
             compose.onNodeWithTag("agent-tab-connections").assertDoesNotExist()
             compose.onNodeWithText("整理方式", substring = false).assertDoesNotExist()
-            assertFalse(fixture.requests.any { it.first.contains("/application-settings") })
+            assertFalse(fixture.requests.any { it.first.contains("/application-policy") })
             compose.onNodeWithTag("setting-models").performClick()
             compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }

@@ -46,7 +46,6 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     data: { username: name, password: 'personal-test-password', library_ids: [] },
   });
   expect(created.status()).toBe(201);
-  const user = await created.json();
   const original = await (await page.request.get('/api/v1/podcasts/catalog-settings')).json();
   await page.request.put('/api/v1/podcasts/catalog-settings', {
     headers,
@@ -183,7 +182,6 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
         allow_user_subscriptions: original.allow_user_subscriptions,
       },
     });
-    await page.request.delete(`/api/v1/manage/users/${user.id}`, { headers });
     await otherContext.close();
   }
 });
@@ -198,12 +196,11 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   });
   await login(page);
   const name = `prefs-${Date.now()}`;
-  const created = await (
-    await page.request.post('/api/v1/manage/users', {
-      headers,
-      data: { username: name, password: 'personal-test-password', profile: 'librarian' },
-    })
-  ).json();
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username: name, password: 'personal-test-password', profile: 'librarian' },
+  });
+  expect(created.status()).toBe(201);
   let settings = await personalSettings(page, 'appearance');
   await expect(settings.getByRole('radio', { name: '深色' })).toBeChecked();
   const sidebar = page.locator('.sidebar-navigation').filter({ visible: true });
@@ -253,5 +250,4 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('large');
   await personalCategory(page, 'downloads');
   await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('192');
-  await page.request.delete(`/api/v1/manage/users/${created.id}`, { headers });
 });

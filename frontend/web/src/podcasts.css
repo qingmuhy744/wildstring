@@ -1191,92 +1191,6 @@
   background: var(--podcast-panel-hover);
 }
 
-/* Download Queue Bar & Modal */
-.queue-pill-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 0.7rem;
-  font-weight: 700;
-  height: 18px;
-  min-width: 18px;
-  padding: 0 4px;
-  border-radius: 8px;
-  margin-left: 0.35rem;
-}
-
-.queue-pill-count.failed {
-  background: var(--danger);
-  color: var(--on-accent);
-}
-
-.podcasts-action-btn.highlight-pulse {
-  position: relative;
-  border-color: rgb(var(--accent-rgb) / 0.7);
-}
-
-.podcasts-action-btn.highlight-pulse::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border-radius: inherit;
-  border: 2px solid var(--accent);
-  pointer-events: none;
-  opacity: 0.2;
-  animation: pulseQueue 2s var(--ease-in-out) infinite;
-}
-
-@keyframes pulseQueue {
-  0%,
-  100% {
-    opacity: 0.2;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .podcasts-action-btn.highlight-pulse::after {
-    animation: none;
-    opacity: 0.55;
-  }
-}
-
-.queue-modal-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.75rem 1.25rem;
-  background: var(--surface-subtle);
-  border-bottom: 1px solid var(--border);
-}
-
-.queue-badge {
-  font-size: 0.75rem;
-  padding: 0.2rem 0.6rem;
-  border-radius: 8px;
-  background: var(--tag-bg);
-  color: var(--text);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.queue-badge.active {
-  background: var(--accent-container);
-  color: var(--on-accent-container);
-  font-weight: 600;
-}
-
-.queue-badge.failed {
-  background: var(--danger-container);
-  color: var(--on-danger-container);
-  font-weight: 600;
-}
-
 .queue-list-container {
   padding: 1rem 1.25rem 1.5rem;
   max-height: 480px;
@@ -1524,7 +1438,6 @@
 :is(
   .podcasts-page,
   .podcast-download-content,
-  .podcast-download-modal,
   .podcast-cleanup-dialog,
   .podcast-context-menu,
   .podcast-programmes-admin
@@ -1543,7 +1456,6 @@
   :is(
     .podcasts-page,
     .podcast-download-content,
-    .podcast-download-modal,
     .podcast-cleanup-dialog,
     .podcast-context-menu,
     .podcast-programmes-admin
@@ -1562,7 +1474,6 @@
   :is(
     .podcasts-page,
     .podcast-download-content,
-    .podcast-download-modal,
     .podcast-cleanup-dialog,
     .podcast-context-menu,
     .podcast-programmes-admin
@@ -1722,24 +1633,6 @@
 }
 
 /* The download manager shares the library palette in both themes. */
-.podcasts-page .podcast-download-modal {
-  width: min(720px, calc(100vw - 32px));
-  max-width: none;
-  max-height: min(760px, calc(100dvh - 48px));
-  padding: 0;
-  overflow: hidden;
-  background: var(--podcast-panel-raised);
-}
-
-.podcast-download-modal[open] {
-  display: flex;
-}
-
-.podcast-download-modal::backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
-}
-
 .podcast-download-content {
   display: flex;
   flex-direction: column;
@@ -1747,33 +1640,6 @@
   min-height: 0;
   max-height: inherit;
   padding: 24px;
-}
-
-.podcast-download-modal .podcasts-modal-header {
-  flex-shrink: 0;
-  gap: 16px;
-  margin: 0 0 18px;
-  padding: 0;
-  border: 0;
-}
-
-.podcast-download-modal .podcasts-modal-header h3 {
-  font-size: 1.3rem;
-  line-height: 1.4;
-}
-
-.podcast-download-modal .podcasts-modal-header p {
-  margin: 5px 0 0;
-  color: var(--podcast-subtle);
-  font-size: 0.8rem;
-}
-
-.podcasts-page .podcast-download-modal .modal-close-btn {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
 }
 
 .download-views {
@@ -1818,7 +1684,7 @@
   color: var(--podcast-subtle);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-list-container {
+.podcast-download-content .queue-list-container {
   min-height: 0;
   max-height: none;
   padding: 0 4px 0 0;
@@ -1827,7 +1693,7 @@
   overscroll-behavior: contain;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-block h4 {
+.podcast-download-content .queue-block h4 {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1840,7 +1706,7 @@
   text-transform: none;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-card {
+.podcast-download-content .queue-task-card {
   min-height: 72px;
   padding: 12px 14px;
   border: 1px solid var(--podcast-line);
@@ -1848,15 +1714,15 @@
   background: var(--podcast-panel-raised);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-card:hover {
+.podcast-download-content .queue-task-card:hover {
   background: var(--podcast-panel-hover);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-card.downloading {
+.podcast-download-content .queue-task-card.downloading {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--podcast-line));
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-title {
+.podcast-download-content .queue-task-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1866,25 +1732,24 @@
   overflow-wrap: anywhere;
 }
 
-:is(.podcast-download-modal, .podcast-download-content)
-  :is(.queue-task-sub, .queue-task-metrics, .queue-empty-state) {
+.podcast-download-content :is(.queue-task-sub, .queue-task-metrics, .queue-empty-state) {
   color: var(--podcast-subtle);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-metrics {
+.podcast-download-content .queue-task-metrics {
   flex-wrap: wrap;
   gap: 4px 10px;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-progress-bar-bg {
+.podcast-download-content .queue-progress-bar-bg {
   background: var(--podcast-line);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-progress-bar-fill {
+.podcast-download-content .queue-progress-bar-fill {
   background: var(--accent);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-status {
+.podcast-download-content .queue-task-status {
   flex-shrink: 0;
   padding: 4px 8px;
   color: var(--podcast-subtle);
@@ -1892,19 +1757,19 @@
   border-radius: 6px;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-status.downloading {
+.podcast-download-content .queue-task-status.downloading {
   color: var(--on-accent-container);
   background: var(--accent-container);
   border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-task-status.downloaded {
+.podcast-download-content .queue-task-status.downloaded {
   color: var(--success);
   background: color-mix(in srgb, var(--success) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--success) 22%, transparent);
 }
 
-:is(.podcast-download-modal, .podcast-download-content) :is(.queue-task-error, .download-error) {
+.podcast-download-content :is(.queue-task-error, .download-error) {
   color: var(--danger);
   font-size: 0.8rem;
   line-height: 1.5;
@@ -1922,8 +1787,7 @@
   border-radius: 10px;
 }
 
-:is(.podcast-download-modal, .podcast-download-content)
-  :is(.queue-clear-btn, .queue-retry-single-btn, .download-error button) {
+.podcast-download-content :is(.queue-clear-btn, .queue-retry-single-btn, .download-error button) {
   flex-shrink: 0;
   min-height: 32px;
   padding: 4px 12px;
@@ -1950,24 +1814,24 @@
   margin: -6px 0 18px;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-empty-state {
+.podcast-download-content .queue-empty-state {
   min-height: 220px;
   justify-content: center;
   padding: 32px 16px;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-empty-state > .ui-icon {
+.podcast-download-content .queue-empty-state > .ui-icon {
   width: 28px;
   height: 28px;
   margin-bottom: 8px;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-empty-state strong {
+.podcast-download-content .queue-empty-state strong {
   color: var(--podcast-ink);
   font-weight: 500;
 }
 
-:is(.podcast-download-modal, .podcast-download-content) .queue-empty-state p {
+.podcast-download-content .queue-empty-state p {
   margin: 0;
   font-size: 0.8rem;
   line-height: 1.6;
@@ -1977,11 +1841,11 @@
   .podcast-download-content {
     padding: 18px 14px;
   }
-  :is(.podcast-download-modal, .podcast-download-content) .queue-task-card {
+  .podcast-download-content .queue-task-card {
     gap: 8px;
     padding: 12px 10px;
   }
-  :is(.podcast-download-modal, .podcast-download-content) .queue-task-status {
+  .podcast-download-content .queue-task-status {
     padding: 4px;
   }
   .podcast-episode-row {

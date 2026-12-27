@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"testing"
-	"time"
 )
 
 func TestAlignmentKeepsOnlySungRows(t *testing.T) {
@@ -17,13 +16,7 @@ func TestAlignmentKeepsOnlySungRows(t *testing.T) {
 	}
 }
 
-func TestEditHistorySummaryAndRoutes(t *testing.T) {
-	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	summary := buildTrackHistorySummary("h1", "t1", "l1", "admin", "edit", "fix title",
-		json.RawMessage(`{"title":"old"}`), json.RawMessage(`{"title":"new"}`), now)
-	if summary["id"] != "h1" || summary["track_id"] != "t1" || summary["created_at"] != "2026-12-19T12:00:00Z" {
-		t.Fatalf("unexpected summary: %+v", summary)
-	}
+func TestHistoryIDAndRouteRegistration(t *testing.T) {
 	if id := newHistoryEntryID("track", "t1"); len(id) != 32 {
 		t.Fatalf("expected 32-char hex history id, got %q", id)
 	}

@@ -345,7 +345,7 @@ class MobileCompletionTest {
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 // A manually inserted duplicate and a removed entry must survive the next selection.
                 val addition = compose.runOnIdle {
-                    vm.removeQueue(6)
+                    checkNotNull(vm.removeQueueEntry(vm.controller!!.getMediaItemAt(6).mediaId))
                     vm.addToQueue(vm.state.value.tracks[3], next = true)
                 }
                 compose.waitUntil(10_000) { addition.isCompleted }

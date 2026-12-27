@@ -642,7 +642,6 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("catalog-global-more").assertDoesNotExist()
                 compose.onNodeWithTag("album-info").performClick()
                 compose.onNodeWithTag("catalog-ask-assistant").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText(uiString(R.string.album_refresh)).assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.lyrics_scan)).assertDoesNotExist()
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 compose.onNodeWithTag("album-info-sheet").assertDoesNotExist()

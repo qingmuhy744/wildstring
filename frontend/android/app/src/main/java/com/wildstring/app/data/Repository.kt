@@ -126,7 +126,6 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         return null
     }
 
-    fun isPodcastEpisodeFavorite(episodeId: String): Boolean = podcastFavoriteIds.value.contains(episodeId)
     @Synchronized private fun rememberTrack(track: Track, snapshot: Long? = null): Track {
         val previous = knownTracks[track.id]
         val merged = if (previous != null && (snapshot == null || (favoriteVersions[track.id] ?: 0L) > snapshot))
@@ -353,9 +352,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         val owner = expectedOwner; requireProfile(owner)
         return api().updatePodcastDownloadSettings(id, PodcastDownloadSettingsUpdate(settings.version, settings.downloadPolicy, settings.retentionPolicy), RequestOwner(owner)).also { requireProfile(owner) }
     }
-    suspend fun updatePodcastServerSettings(id: String, slowDownload: Boolean, maxRetries: Int, retryBackoffBase: Int, expectedOwner: String? = session.cacheScope()): PodcastDetail {
+    suspend fun updatePodcastServerSettings(id: String, slowDownload: Boolean, expectedOwner: String? = session.cacheScope()): PodcastDetail {
         val owner = expectedOwner; requireProfile(owner)
-        return api().updatePodcastServerSettings(id, PodcastServerSettingsUpdate(slowDownload, maxRetries, retryBackoffBase), RequestOwner(owner)).also { detail ->
+        return api().updatePodcastServerSettings(id, PodcastServerSettingsUpdate(slowDownload), RequestOwner(owner)).also { detail ->
             requireProfile(owner); save("podcast:$id", detail, owner)
         }
     }

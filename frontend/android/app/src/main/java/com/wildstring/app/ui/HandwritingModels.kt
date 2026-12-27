@@ -34,8 +34,6 @@ internal class HandwritingModelManager(private val scope: CoroutineScope) {
 
     fun state(language: String): ModelPackState = mutableStates.value[language] ?: ModelPackState.Unknown
 
-    fun isDownloadingAny(): Boolean = mutableStates.value.values.any { it is ModelPackState.Downloading }
-
     private fun managerOrNull(): RemoteModelManager? = runCatching { RemoteModelManager.getInstance() }.getOrNull()
 
     fun refresh(language: String? = null) {

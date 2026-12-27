@@ -61,13 +61,4 @@ class PodcastPresentationTest {
         assertEquals(new, podcastPublishedMillis("2026-10-22T00:00:00Z"))
         assertEquals(0L, podcastPublishedMillis("not a date"))
     }
-
-    @Test fun checkpointDoesNotTreatSameDeviceVersionAdvanceAsCrossDeviceConflict() {
-        val remote = EpisodeProgress(episodeId = "episode-1", positionSeconds = 2640, version = 2, sessionId = "session-1", deviceId = "device-a")
-        val update = PodcastProgressUpdate(sessionId = "session-2", deviceId = "device-a", baseVersion = 1, sequence = 1, positionSeconds = 2625, durationSeconds = 7200, event = "seek")
-        val checkpoint = EpisodeCheckpoint(remote = remote, update = update, dirty = true, conflict = false)
-        assertFalse(checkpoint.conflictsWith(remote))
-        val otherDeviceRemote = remote.copy(deviceId = "device-b")
-        assertTrue(checkpoint.conflictsWith(otherDeviceRemote))
-    }
 }

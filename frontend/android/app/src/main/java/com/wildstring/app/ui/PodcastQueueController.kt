@@ -683,11 +683,7 @@ class PodcastQueueController(
         val detail = repository.cachedPodcastDetail(episode.podcastId) ?: runCatching { repository.podcastDetail(episode.podcastId) }.getOrNull() ?: return
         work.check()
         requireOwner(owner)
-        val plan = podcastEndPlan(false, episode, detail, positions(), preferenceFor(episode.podcastId))
-        if (plan.action != PodcastEndAction.CONTINUE) return
-        val next = plan.episode ?: return
-        check(podcastQueueAutoContinue(next.id) == listOf(next.id))
-        requireOwner(owner)
+        val next = nextEpisode(episode, detail, positions(), preferenceFor(episode.podcastId)) ?: return
         beforeAutomatic(next.id)
         playShowNow(next, detail.podcast, null)
     }

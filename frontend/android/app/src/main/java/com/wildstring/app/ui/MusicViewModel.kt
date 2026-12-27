@@ -141,8 +141,7 @@ class MusicViewModel @Inject constructor(
             pausePlayback()
         },
     ).also { castSession.coordinator.value = it }
-    internal lateinit var bookPlayback: BookPlaybackController
-        private set
+    internal val bookPlayback: BookPlaybackController
     internal val localTranscript = MutableStateFlow<LocalTranscript?>(null)
     private var agentJob: Job? = null
     private var agentNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
@@ -291,7 +290,7 @@ class MusicViewModel @Inject constructor(
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
     internal val handwritingModels = HandwritingModelManager(viewModelScope)
     internal val readerFonts = ReaderFontManager(viewModelScope, context, repository)
-    internal val inkRecognition = InkRecognitionCoordinator(viewModelScope, context, repository, handwritingModels)
+    internal val inkRecognition = InkRecognitionCoordinator(viewModelScope, context, repository, handwritingModels, ::notify)
 
     fun clearCache() = viewModelScope.launch {
         val owner = repository.session.cacheScope()
@@ -806,11 +805,6 @@ class MusicViewModel @Inject constructor(
             collection = null, collectionId = null, albumFilter = null, artistLibraryId = null, query = "", offset = 0,
             tagFilter = null, genreFilter = null, labelFilter = null) }
         load()
-    }
-    fun browseAlbums() {
-        if (mutable.value.tab != "library") tabs[mutable.value.tab] = query()
-        history.remove("library")
-        show(CatalogQuery(tab = "library", kind = "albums", title = AppLanguage.string(R.string.vm_title_library)))
     }
     private fun show(target: CatalogQuery, delayMs: Long = 0) {
         val context = catalogSortContext(target.kind, target.collection, target.albumFilter)
@@ -1932,11 +1926,6 @@ class MusicViewModel @Inject constructor(
             if (cast.selectQueueItem(tracks, index, castStartPosition(tracks.getOrNull(index)), snapshot.map { it.entryId }, entryStillPresent = entryStillPresent)) return
         }
         controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() }
-    }
-    fun removeQueue(index: Int) {
-        controller?.removeMediaItem(index)
-        rebuildQueue()
-        bumpQueueEditEpoch()
     }
     fun removeQueueEntry(entryId: String): Pair<Int, MediaItem>? {
         val c = controller ?: return null

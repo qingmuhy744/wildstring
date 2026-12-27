@@ -1274,7 +1274,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             play = { tracks, index -> vm.play(tracks, index); playerReturnDepth = -1; expanded = true; lyrics = false; queue = false }, recent = vm::recent, header = header,
                                             albumActions = { albumActions = it }, trackActions = { actions = SongActionTarget(it, fromPlayer = false) })
                                         else Row(Modifier.fillMaxSize()) {
-                                            if (splitAlbum && albumDetail != null) {
+                                            if (splitAlbum) {
                                                 Surface(Modifier.width(((safeWidth - CatalogRailWidth) * .3f).coerceIn(240.dp, 300.dp))
                                                     .fillMaxHeight().testTag("album-side"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                                     Column(Modifier.verticalScroll(rememberScrollState())) {

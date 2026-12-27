@@ -23,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -37,7 +36,6 @@ import com.wildstring.app.data.InkPageSummary
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.data.friendlyError
-import com.wildstring.app.data.jsonBody
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -147,7 +145,6 @@ private fun PdfNotes(
     current: Int, ink: PdfInkState, pending: List<Pair<Int, PdfInkState>>, aspect: Float,
     stickies: PdfStickies, openModels: (String) -> Unit, close: () -> Unit, select: (Int) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val owner = remember { RequestOwner(vm.repository.session.cacheScope()) }
     var retry by remember { mutableIntStateOf(0) }
     var notes by remember { mutableStateOf<List<NotePage>?>(null) }
@@ -178,21 +175,7 @@ private fun PdfNotes(
         storedNotes.clear()
         storedNotes.putAll(local)
         runCatching { vm.repository.api().pdfInkNotes(bookId, sha256, owner).items }
-            .onSuccess { remoteList ->
-                remoteList.forEach { rn ->
-                    val existing = storedNotes[rn.page]
-                    if (existing == null || rn.inkVersion >= existing.inkVersion) {
-                        storedNotes[rn.page] = StoredPageNote(
-                            page = rn.page,
-                            language = rn.language,
-                            inkVersion = rn.inkVersion,
-                            recognizedText = rn.recognizedText,
-                            manualText = rn.manualText,
-                            bboxes = rn.bboxes,
-                        )
-                    }
-                }
-            }
+            .onSuccess { storedNotes.mergeRemoteNotes(it) }
     }
 
     val modelState = modelStates[language] ?: ModelPackState.Unknown
@@ -349,19 +332,9 @@ private fun PdfNotes(
                     val trimmed = text.trim()
                     val ver = note.version
                     editingNote = null
-                    scope.launch {
-                        if (ver != null) {
-                            val dir = pages.textIndex
-                            if (dir != null) NoteIndex.writeBookMeta(dir, bookId, bookTitle, sha256)
-                            val saved = index.putManual(note.page, ver, language, trimmed)
-                            if (saved != null) storedNotes[note.page] = saved
-                            runCatching {
-                                vm.repository.api().savePdfInkNote(
-                                    bookId, sha256, note.page,
-                                    jsonBody("ink_version" to ver, "language" to language, "mode" to "manual", "text" to trimmed),
-                                    owner,
-                                )
-                            }
+                    if (ver != null) {
+                        vm.inkRecognition.saveCorrection(bookId, bookTitle, sha256, note.page, ver, language, trimmed) {
+                            storedNotes[note.page] = it
                         }
                     }
                 }) { Text(stringResource(R.string.ink_save_correction)) }
@@ -448,8 +421,6 @@ internal fun RecognizeInk(
     openModels: (String) -> Unit,
     dismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val modelStates by vm.handwritingModels.states.collectAsStateWithLifecycle()
     val task by vm.inkRecognition.selectionTask.collectAsStateWithLifecycle()
     var chosenLanguage by remember { mutableStateOf(task.language) }
@@ -573,21 +544,9 @@ internal fun RecognizeInk(
                     onClick = {
                         val textToSave = editedText.trim()
                         if (textToSave.isNotEmpty() && textToSave != task.text && inkVersion > 0) {
-                            scope.launch {
-                                val dir = NoteIndex.directoryFor(context, vm.repository.session.storageScope(), bookId, sha256)
-                                if (dir != null) {
-                                    NoteIndex.writeBookMeta(dir, bookId, bookTitle, sha256)
-                                    NoteIndex(dir).putManual(page, inkVersion, chosenLanguage, textToSave, task.bboxes)
-                                }
-                                runCatching {
-                                    val owner = RequestOwner(vm.repository.session.cacheScope())
-                                    vm.repository.api().savePdfInkNote(
-                                        bookId, sha256, page,
-                                        jsonBody("ink_version" to inkVersion, "language" to chosenLanguage, "mode" to "manual", "text" to textToSave),
-                                        owner,
-                                    )
-                                }
-                            }
+                            vm.inkRecognition.saveCorrection(
+                                bookId, bookTitle, sha256, page, inkVersion, chosenLanguage, textToSave, task.bboxes,
+                            )
                         }
                         vm.inkRecognition.resetSelection()
                         dismiss()

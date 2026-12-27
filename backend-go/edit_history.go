@@ -64,17 +64,3 @@ func insertAlbumHistory(ctx context.Context, db queryable, albumID, libraryID, a
 		id, albumID, libraryID, actorID, action, beforeJSON, afterJSON, coverData, coverMediaType, note).Scan(&id)
 	return id, err
 }
-
-func buildTrackHistorySummary(id, trackID, libraryID, actorID, action string, note string, beforeRaw, afterRaw json.RawMessage, createdAt time.Time) object {
-	return object{
-		"id":           id,
-		"track_id":     trackID,
-		"library_id":   libraryID,
-		"actor_id":     actorID,
-		"action":       action,
-		"note":         note,
-		"before_state": beforeRaw,
-		"after_state":  afterRaw,
-		"created_at":   createdAt.UTC().Format(time.RFC3339),
-	}
-}

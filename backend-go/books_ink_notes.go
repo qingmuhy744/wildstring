@@ -47,21 +47,6 @@ func inkZigzagDecode(v uint64) int64 {
 	return int64((v >> 1) ^ uint64(-int64(v&1)))
 }
 
-func inkZigzagEncode(v int64) uint64 {
-	if v < 0 {
-		return uint64((v << 1) ^ (v >> 63))
-	}
-	return uint64(v << 1)
-}
-
-func inkAppendVarint(dst []byte, v uint64) []byte {
-	for v > 0x7f {
-		dst = append(dst, byte((v&0x7f)|0x80))
-		v >>= 7
-	}
-	return append(dst, byte(v))
-}
-
 func inkSkipField(data []byte, pos int, wireType uint64) (int, error) {
 	switch wireType {
 	case 0:
@@ -287,43 +272,6 @@ func decodeInkInputBatch(inputsB64 string) ([][3]float64, error) {
 		pts[i] = [3]float64{roundTo(x, 1000), roundTo(y, 1000), roundTo(p, 10000)}
 	}
 	return pts, nil
-}
-
-// encodeInkInputBatch encodes (x, y, pressure) tuples into base64 Google Ink CodedStrokeInputBatch (for tests).
-func encodeInkInputBatch(points [][3]float64) string {
-	encodeRun := func(fieldNum uint64, vals []float64, scale float32) []byte {
-		var packed []byte
-		var prev int64
-		for _, v := range vals {
-			cur := int64(math.Round(v / float64(scale)))
-			packed = inkAppendVarint(packed, inkZigzagEncode(cur-prev))
-			prev = cur
-		}
-		var run []byte
-		run = inkAppendVarint(run, (1<<3)|2)
-		run = inkAppendVarint(run, uint64(len(packed)))
-		run = append(run, packed...)
-		var sbuf [4]byte
-		binary.LittleEndian.PutUint32(sbuf[:], math.Float32bits(scale))
-		run = inkAppendVarint(run, (2<<3)|5)
-		run = append(run, sbuf[:]...)
-		var out []byte
-		out = inkAppendVarint(out, (fieldNum<<3)|2)
-		out = inkAppendVarint(out, uint64(len(run)))
-		out = append(out, run...)
-		return out
-	}
-	xs := make([]float64, len(points))
-	ys := make([]float64, len(points))
-	ps := make([]float64, len(points))
-	for i, pt := range points {
-		xs[i], ys[i], ps[i] = pt[0], pt[1], pt[2]
-	}
-	var payload []byte
-	payload = append(payload, encodeRun(1, xs, 0.01)...)
-	payload = append(payload, encodeRun(2, ys, 0.01)...)
-	payload = append(payload, encodeRun(4, ps, 0.001)...)
-	return base64.StdEncoding.EncodeToString(payload)
 }
 
 func serializeInkNote(page, inkVersion int, language, recognized string, manual *string, bboxesRaw []byte, updatedAt float64) object {

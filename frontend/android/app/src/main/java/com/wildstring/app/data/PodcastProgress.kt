@@ -76,9 +76,6 @@ data class EpisodeCheckpoint(
     // Only an acknowledged request from this exact predecessor can advance a new, unsent claim.
     val supersededSessionId: String? = null,
 ) {
-    fun conflictsWith(value: EpisodeProgress) = dirty && (conflict ||
-        (update.sessionId != value.sessionId && update.baseVersion != value.version &&
-            (value.deviceId.isBlank() || value.deviceId != update.deviceId)))
     fun checkpoint(position: Long, duration: Long, event: String): EpisodeCheckpoint {
         val seconds = (position / 1000).coerceAtLeast(0)
         val kind = if (update.event == "ended" && seconds == update.positionSeconds && event in listOf("stop", "pause", "progress")) "ended" else event

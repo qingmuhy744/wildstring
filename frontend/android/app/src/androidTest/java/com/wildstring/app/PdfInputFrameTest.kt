@@ -14,6 +14,7 @@ import android.view.PixelCopy
 import android.widget.FrameLayout
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.lifecycleScope
+import com.wildstring.app.data.PdfInkNote
 import com.wildstring.app.ui.*
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -54,6 +55,12 @@ class PdfInputFrameTest {
             assertEquals("新识别文本", saved.recognizedText)
             assertEquals("赵阳在水一方", saved.manualText)
             assertEquals("赵阳在水一方", saved.effectiveText)
+            val notes = mutableMapOf(1 to saved)
+            val remote = PdfInkNote(1, "zh-Hans", 3, "旧识别", manualText = "云端校正", effectiveText = "云端校正")
+            notes.mergeRemoteNotes(listOf(remote))
+            assertEquals(saved, notes[1])
+            notes.mergeRemoteNotes(listOf(remote.copy(inkVersion = 4)))
+            assertEquals("云端校正", notes[1]?.effectiveText)
             // Stale version update is ignored.
             index.putRecognized(1, 2, "zh-Hans", "旧版本", null)
             assertEquals(4, checkNotNull(index.readPageSync(1)).inkVersion)

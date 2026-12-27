@@ -395,8 +395,28 @@ func TestBookAudiobookFixture(t *testing.T) {
 	if again["added_books"] != float64(0) || again["errors"] != float64(0) {
 		t.Fatal(again)
 	}
+	// A completed transcript belongs to this audio edition, even when the ebook keeps its ID.
+	audioFiles, err := s.bookAudioFiles(httptest.NewRequest("GET", prefix, nil), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := bookAudioChapters(audioFiles)[0]
+	if _, err = db.Exec(ctx, `INSERT INTO compute_jobs(id,book_id,chapter_index,status,extra_options_json,result_json)
+        VALUES ('paired-transcript',$1,0,'completed',$2,'{"raw":[{"text":"Island chapter"}]}')`, id, snapshotChapter(ch, audioFiles[ch.FileIndex], "speech")); err != nil {
+		t.Fatal(err)
+	}
+	checkTranscript := func(bookID string) {
+		t.Helper()
+		transcript := decode(request("GET", "/api/v1/books/"+bookID+"/audiobook/transcripts/0", "reader", "", nil), 200)
+		segments, _ := transcript["segments"].([]any)
+		if len(segments) != 1 || segments[0].(map[string]any)["text"] != "Island chapter" {
+			t.Fatalf("missing audio transcript for %s: %v", bookID, transcript)
+		}
+	}
+	checkTranscript(id)
 	split := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"audiobook"}`), 201)
 	audioID := split["id"].(string)
+	checkTranscript(audioID)
 	checkPDF(prefix)
 	decode(request("GET", prefix+"/audiobook", "owner", "", nil), 404)
 	decode(request("GET", "/api/v1/books/"+audioID+"/audiobook", "owner", "", nil), 200)
@@ -405,11 +425,13 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(audioMarks)
 	}
 	decode(jsonreq("POST", prefix+"/pair", "owner", fmt.Sprintf(`{"other_book_id":%q}`, audioID)), 200)
+	checkTranscript(id)
 	afterPair := decode(jsonreq("POST", "/api/v1/book-libraries/"+library+"/scan", "owner", `{}`), 200)
 	if afterPair["added_books"] != float64(0) || afterPair["errors"] != float64(0) {
 		t.Fatal(afterPair)
 	}
 	splitEbook := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"ebook"}`), 201)
+	checkTranscript(id)
 	checkPDF("/api/v1/books/" + splitEbook["id"].(string))
 	var attach bytes.Buffer
 	attachForm := multipart.NewWriter(&attach)

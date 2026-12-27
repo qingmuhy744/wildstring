@@ -13,12 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Review kinds matching Python origin/main agent_lyrics_review.py,
-// agent_podcast_review.py, and agent_book_transcript.py.
 const (
-	reviewKindLyricsRevision       = "lyrics_revision"
-	reviewKindPodcastTranscript    = "podcast_transcript_review"
-	reviewKindBookTranscriptReview = "book_transcript_review"
+	reviewKindLyricsRevision    = "lyrics_revision"
+	reviewKindPodcastTranscript = "podcast_transcript_review"
 )
 
 // lyricReviewLine represents one bounded line entry returned to review clients.
@@ -54,16 +51,6 @@ func truncateReviewText(text string, maxRunes int) (string, bool) {
 		return text, false
 	}
 	return string(runes[:maxRunes]), true
-}
-
-// isSupportedReviewKind checks whether a draft review kind is supported by main parity.
-func isSupportedReviewKind(kind string) bool {
-	switch kind {
-	case reviewKindLyricsRevision, reviewKindPodcastTranscript, reviewKindBookTranscriptReview:
-		return true
-	default:
-		return false
-	}
 }
 
 func init() {

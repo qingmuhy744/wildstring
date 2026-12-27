@@ -10,7 +10,6 @@
     <string name="book_relations">Relationships</string>
     <string name="book_identity">Identity</string>
     <string name="book_who">Who is this?</string>
-    <string name="book_sources">Show passages</string>
     <string name="book_whole">Book</string>
     <string name="book_current">Chapter</string>
     <string name="book_until">Through chapter %1$d · %2$s</string>

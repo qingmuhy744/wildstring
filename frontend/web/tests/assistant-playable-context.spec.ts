@@ -1,7 +1,12 @@
-import { mockAssistantModel, readingModel } from './helpers';
 import { expect, type Page } from '@playwright/test';
-import { test, login, section } from './helpers';
-import { evidence } from './alpha20-evidence';
+import {
+  test,
+  login,
+  section,
+  mockAssistantModel,
+  readingModel,
+  captureExperience,
+} from './helpers';
 
 async function chat(page: Page, ids: string[]) {
   const sent: string[] = [];
@@ -85,7 +90,7 @@ for (const patch of [false, true])
         await expect(card.locator('.reply-track')).toHaveCount(6);
         await button('收起').click();
       }
-      await evidence(page, patch ? 'playlist-patch' : 'playlist-full');
+      await captureExperience(page, patch ? 'playlist-patch' : 'playlist-full');
       await button(patch ? '试听新增' : '播放全部').click();
       await button('接到队尾').click();
       await expect(page.getByText('已接到队尾', { exact: true }).first()).toBeVisible();
@@ -119,7 +124,7 @@ test('歌曲上下文只填空输入，移除后纯文本不产生播放动作',
     .click();
   await page.getByRole('button', { name: '问 AI 助手' }).click();
   await expect(page.getByRole('button', { name: '移除上下文' })).toBeVisible();
-  await evidence(page, 'music-context');
+  await captureExperience(page, 'music-context');
   await page.getByText('推荐相似曲目', { exact: true }).click();
   await expect(input(page)).toHaveValue('推荐相似曲目');
   await expect(page.getByText('介绍这首歌的风格', { exact: true })).toBeDisabled();
@@ -248,7 +253,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
     await expect(
       page.getByRole('button', { name: '移除上下文' }).filter({ hasText: '海边来信' }),
     ).toContainText('已选 2 条批注');
-    await evidence(page, 'book-context');
+    await captureExperience(page, 'book-context');
     await input(page).fill('问'.repeat(8000));
     await input(page).press('Control+Enter');
     await expect(page.getByRole('alert').filter({ hasText: '超过' })).toBeVisible();

@@ -346,8 +346,9 @@ class BookReaderSelectionTest {
 
                 // The PDF is excluded by the book tag. A new local note should still appear without typing again.
                 indexDir = checkNotNull(NoteIndex.directoryFor(compose.activity, vm.repository.session.storageScope(), "photos", "edition"))
-                NoteIndex.writeBookMeta(indexDir, "photos", "山川影集", "edition")
-                runBlocking { NoteIndex(indexDir).putRecognized(2, 1, "zh-Hans", "山间的风非常轻柔", null) }
+                compose.runOnIdle {
+                    vm.inkRecognition.saveCorrection("photos", "山川影集", "edition", 2, 1, "zh-Hans", "山间的风非常轻柔")
+                }
                 val hit = compose.onNodeWithTag("books-local-note-hit-photos-2")
                 compose.waitUntil(5_000) { hit.isDisplayed() }
                 hit.assertTextContains("山间的风非常轻柔").assertHasClickAction()
@@ -773,6 +774,7 @@ class BookReaderSelectionTest {
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             val path = request.requestUrl!!.encodedPath
             return when {
+                path.endsWith("/ink-note") && request.method == "PUT" -> json("{}")
                 path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "listener" else "owner"}"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")

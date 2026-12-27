@@ -121,7 +121,6 @@ export function LibrarySwitcher({
             </option>
           ))}
         </select>
-        {libraries.length === 0 && <small>{t('musicLibraries.noAssignedLibraries')}</small>}
       </label>
       {add}
     </>

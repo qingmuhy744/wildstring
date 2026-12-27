@@ -145,8 +145,7 @@ interface Api {
     suspend fun pdfInkNotes(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): BookItems<PdfInkNote>
     @PUT("api/v1/books/{id}/ebook/pdf/{sha}/{page}/ink-note")
     suspend fun savePdfInkNote(@Path("id") id: String, @Path("sha") sha: String, @Path("page") page: Int, @Body body: JsonObject, @Tag owner: RequestOwner): PdfInkNote
-    @DELETE("api/v1/books/{id}/ebook/pdf/{sha}/{page}/ink-note")
-    suspend fun deletePdfInkNote(@Path("id") id: String, @Path("sha") sha: String, @Path("page") page: Int, @Tag owner: RequestOwner): retrofit2.Response<Unit>
+
     @GET("api/v1/reader-fonts")
     suspend fun readerFonts(@Tag owner: RequestOwner): ReaderFontsResponse
     @Multipart

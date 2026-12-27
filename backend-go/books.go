@@ -636,10 +636,6 @@ func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string
 	}
 	return strings.TrimSpace(p.Metadata.Title), authors, chapters, assets, nil
 }
-func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
-	title, authors, chapters, _, err := parseBookEPUBFull(data)
-	return title, authors, chapters, err
-}
 func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) error {
 	attachID := r.PathValue("book")
 	manager := u.Profile == "owner" || u.Profile == "librarian"
@@ -653,7 +649,7 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
-	lib := strings.TrimSpace(r.PostFormValue("library_id"))
+	lib := strings.TrimSpace(r.FormValue("library_id"))
 	if !manager {
 		var allowed bool
 		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM book_libraries l WHERE l.id=$2 AND `+memberCanAddBook+`)`, u.ID, lib).Scan(&allowed); err != nil {

@@ -330,7 +330,6 @@ class SettingsExperienceTest {
                 compose.onNodeWithTag("setting-inbox").assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.settings_research)).assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.settings_notifications)).assertIsDisplayed()
-                compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
                 compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
                 compose.onNodeWithTag("agent-tab-drafts").assertDoesNotExist()
                 for (theme in listOf("light", "dark")) {

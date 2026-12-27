@@ -21,7 +21,6 @@
     <string name="ink_re_recognize">Recognize again</string>
     <string name="ink_copy_text">Copy text</string>
     <string name="ink_no_text">No text found. Try another selection or language.</string>
-    <string name="ink_preparing">Preparing recognition…</string>
     <string name="ink_progress">Recognizing page %1$d of %2$d</string>
     <string name="ink_progress_selection">Recognizing selected ink…</string>
     <string name="ink_model_missing">Download the %1$s handwriting pack first</string>
@@ -62,7 +61,6 @@
     <string name="search_notes_partial_failed">%1$d pages failed</string>
     <string name="search_mode_books">Books</string>
     <string name="search_mode_notes">Notes</string>
-    <string name="search_notes_placeholder">Search notes and highlights across books</string>
     <string name="search_notes_empty">Enter a keyword to search your notes</string>
     <string name="shelf_ink_hint">PDF handwriting is searchable once recognized as text.</string>
     <string name="shelf_ink_get_model">Get the %1$s handwriting pack</string>

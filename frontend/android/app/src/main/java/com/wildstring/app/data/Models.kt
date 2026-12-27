@@ -22,7 +22,6 @@ data class Account(val id: String, val username: String,
         "editor" -> R.string.model_profile_editor
         else -> R.string.model_profile_listener
     }
-    val profileLabel: String get() = AppLanguage.string(profileLabelRes)
 }
 data class ProfileUpdate(
     val version: Int,
@@ -504,8 +503,6 @@ data class PodcastQueueConflictDetail(
 
 data class PodcastServerSettingsUpdate(
     @SerializedName("slow_download") val slowDownload: Boolean,
-    @SerializedName("max_retries") val maxRetries: Int = 3,
-    @SerializedName("retry_backoff_base") val retryBackoffBase: Int = 5,
 )
 
 data class PodcastDownloadTaskItem(

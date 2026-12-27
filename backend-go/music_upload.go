@@ -347,10 +347,6 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	id := importID(library, "web-upload", name)
 	var before string
-	err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
 	if addOnly {
 		var duplicate bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tracks WHERE library_id=$1 AND (id=$2 OR source_sha256=$3 OR lower(metadata->>'relative_path')=lower($4)))`, library, id, hex.EncodeToString(hash.Sum(nil)), name).Scan(&duplicate); err != nil {
@@ -358,6 +354,11 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		}
 		if duplicate {
 			return failure(409, "track_upload_conflict")
+		}
+	} else {
+		err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
 	}
 	tags := importOverrides{addOnly: addOnly, artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}

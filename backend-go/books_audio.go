@@ -347,6 +347,20 @@ func (s *server) saveListeningProgress(w http.ResponseWriter, r *http.Request, u
 	return nil
 }
 
+func moveBookAudioState(ctx context.Context, tx pgx.Tx, from, to string) error {
+	for _, query := range []string{
+		`UPDATE book_audio_files SET book_id=$2 WHERE book_id=$1`,
+		`UPDATE book_audio_groups SET book_id=$2 WHERE book_id=$1`,
+		`UPDATE book_listening_progress SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1`,
+		`UPDATE compute_jobs SET book_id=$2 WHERE book_id=$1`,
+	} {
+		if _, err := tx.Exec(ctx, query, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func moveBookReadingState(ctx context.Context, tx pgx.Tx, from, to, filename string) error {
 	_, err := tx.Exec(ctx, `UPDATE book_reading_progress SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1`, from, to)
 	if err != nil || bookPathFormat(filename) != "pdf" {
@@ -415,13 +429,7 @@ func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error
 	} else {
 		_, err = tx.Exec(r.Context(), `UPDATE books t SET audio_order_custom=o.audio_order_custom FROM books o WHERE t.id=$1 AND o.id=$2`, target, other)
 		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_audio_files SET book_id=$1 WHERE book_id=$2`, target, other)
-		}
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_audio_groups SET book_id=$1 WHERE book_id=$2`, target, other)
-		}
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_listening_progress SET book_id=$1,state=jsonb_set(state,'{book_id}',to_jsonb($1::text)) WHERE book_id=$2`, target, other)
+			err = moveBookAudioState(r.Context(), tx, other, target)
 		}
 	}
 	if err != nil {
@@ -517,18 +525,12 @@ func (s *server) splitBook(w http.ResponseWriter, r *http.Request, u user) error
 			_, err = tx.Exec(r.Context(), `UPDATE book_personal_items SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1 AND (kind='annotations' OR (kind='bookmarks' AND state->>'kind'='ebook'))`, id, newID)
 		}
 	} else {
-		_, err = tx.Exec(r.Context(), `UPDATE book_audio_files SET book_id=$2 WHERE book_id=$1`, id, newID)
+		err = moveBookAudioState(r.Context(), tx, id, newID)
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE drive_book_items SET book_id=$2 WHERE book_id=$1 AND kind='audio'`, id, newID)
 		}
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE drive_book_groups SET book_id=$2 WHERE book_id=$1`, id, newID)
-		}
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_audio_groups SET book_id=$2 WHERE book_id=$1`, id, newID)
-		}
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_listening_progress SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1`, id, newID)
 		}
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE book_personal_items SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1 AND kind='bookmarks' AND state->>'kind'='audio'`, id, newID)

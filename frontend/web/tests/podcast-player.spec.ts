@@ -1628,7 +1628,7 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
     { episode_id: 'radio-6', origin: 'manual', added_at: '2026-10-01T00:00:00Z' },
     { episode_id: 'radio-4', origin: 'manual', added_at: '2026-10-01T00:01:00Z' },
   ];
-  const queueWrites: { version: number; episodeIds: string[]; status: number }[] = [];
+  const queueWrites: number[] = [];
   await page.route('**/api/v1/podcasts/queue', (route) => {
     const method = route.request().method();
     if (method === 'GET') {
@@ -1643,16 +1643,9 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
       });
     }
     if (method === 'PUT') {
-      const body = route.request().postDataJSON() as {
-        version: number;
-        items: { episode_id: string; origin: string; added_at?: string }[];
-      };
+      const body = route.request().postDataJSON();
+      queueWrites.push(body.version);
       if (body.version !== serverVersion) {
-        queueWrites.push({
-          version: body.version,
-          episodeIds: body.items.map((item) => item.episode_id),
-          status: 409,
-        });
         return route.fulfill({
           status: 409,
           json: {
@@ -1663,18 +1656,7 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
           },
         });
       }
-      serverVersion += 1;
-      serverItems = body.items.map((item, idx) => ({
-        episode_id: item.episode_id,
-        origin: item.origin,
-        added_at: item.added_at ?? `2026-10-01T00:02:0${idx}Z`,
-      }));
-      queueWrites.push({
-        version: body.version,
-        episodeIds: serverItems.map((item) => item.episode_id),
-        status: 200,
-      });
-      return route.fulfill({ json: { version: serverVersion, items: serverItems, notice: '' } });
+      return route.fulfill({ status: 422, json: { detail: 'episode_unavailable' } });
     }
     return route.continue();
   });
@@ -1747,7 +1729,7 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
   await expect(dialog.getByRole('alert')).toContainText('已保留本机待播顺序');
   await pendingRegion.getByRole('button', { name: /上移.*第 6 集/ }).click();
   await expect(conflictBanner).toBeVisible();
-  expect(queueWrites.every((entry) => entry.status === 409)).toBe(true);
+  expect(queueWrites).toEqual([1, 1]);
   expect(serverItems.map((item) => item.episode_id)).toEqual(['radio-6', 'radio-4', 'radio-5']);
 
   // Accept server list -> refreshes to full 3 items.
@@ -1759,10 +1741,19 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
     '第 5 集：给午后的一封声音来信',
   ]);
 
+  // A rejected reorder must restore the list without retrying with stripped timestamps.
+  await pendingRegion.getByRole('button', { name: /上移.*第 4 集/ }).click();
+  await expect(dialog.getByRole('alert')).toContainText('顺序保存失败');
+  expect(queueWrites).toEqual([1, 1, 2]);
+  await expect(pendingRegion.locator('.podcast-inbox-item strong').first()).toContainText(
+    '第 6 集',
+  );
+
   // Rules tab shows retryable error when preferences failed to load, and preserves custom limit on save after retry.
   await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
   const rulesError = dialog.locator('.podcast-inbox-rules-error');
   await expect(rulesError).toBeVisible();
+  await expect(dialog).not.toContainText('顺序保存失败');
   await captureThemes(page, dialog, info, 'audit-inbox-rules-error');
 
   failPrefsLoad = false;

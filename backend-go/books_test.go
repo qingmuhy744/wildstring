@@ -51,7 +51,7 @@ func syntheticEPUB(t *testing.T, extra map[string]string) []byte {
 	return buf.Bytes()
 }
 func TestBookEPUBTextAndSanitization(t *testing.T) {
-	title, authors, chapters, err := parseBookEPUB(syntheticEPUB(t, nil))
+	title, authors, chapters, _, err := parseBookEPUBFull(syntheticEPUB(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBookEPUBTextAndSanitization(t *testing.T) {
 }
 func TestBookEPUBRejectsAudioAndMalformed(t *testing.T) {
 	for _, fixture := range [][]byte{syntheticEPUB(t, map[string]string{"OEBPS/track.mp3": "fake"}), []byte("not a zip")} {
-		_, _, _, err := parseBookEPUB(fixture)
+		_, _, _, _, err := parseBookEPUBFull(fixture)
 		var problem apiError
 		if !errors.As(err, &problem) || problem.status != 422 {
 			t.Fatalf("expected 422, got %v", err)
@@ -150,13 +150,11 @@ func TestBookHTTPFixture(t *testing.T) {
 	if _, err = richFile.Write(rich); err != nil {
 		t.Fatal(err)
 	}
-	if err = richForm.WriteField("library_id", lib); err != nil {
-		t.Fatal(err)
-	}
 	if err = richForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	richID := decode(request("POST", "/api/v1/books/upload", "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
+	decode(request("POST", "/api/v1/books/upload?library_id=missing", "owner", richForm.FormDataContentType(), bytes.NewReader(richBody.Bytes())), 404)
+	richID := decode(request("POST", "/api/v1/books/upload?library_id="+lib, "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
 	assetPath := "/api/v1/books/" + richID + "/ebook/assets/0.jpg"
 	asset := request("GET", assetPath, "owner", "", nil)
 	if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/jpeg" {
