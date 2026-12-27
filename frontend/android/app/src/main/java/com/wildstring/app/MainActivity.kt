@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
 
     // Focused controls receive keys first, including Space to activate a Compose button.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) DiagnosticLog.record("navigation", "back_key_down")
         if (currentFocus?.onCheckIsTextEditor() == true) return super.onKeyDown(keyCode, event)
         val action = when {
             event.hasModifiers(KeyEvent.META_CTRL_ON) -> when (keyCode) {
@@ -93,13 +94,6 @@ class MainActivity : ComponentActivity() {
             WildStringApp(model)
         }
     }
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_BACK) {
-            DiagnosticLog.record("navigation", "back_key")
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
     override fun onStart() {
         super.onStart()
         DiagnosticLog.record("app", "foreground")

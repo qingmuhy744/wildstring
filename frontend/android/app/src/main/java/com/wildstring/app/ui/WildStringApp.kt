@@ -2685,14 +2685,14 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                 if (qualityDialog) {
                     val preferences by vm.settings.state.collectAsStateWithLifecycle()
                     val bitrate = preferences.aacBitrate
-                    val context = LocalContext.current
+                    val resources = androidx.compose.ui.platform.LocalResources.current
                     val close = { qualityDialog = false }
                     val select: (Int) -> Unit = { rate ->
                         vm.settings.quality(rate)
                         close()
                         if (phone && rate != bitrate) {
-                            vm.notify(if (rate == 0) context.getString(R.string.quality_selected_original)
-                                else context.getString(R.string.quality_selected_aac, rate))
+                            vm.notify(if (rate == 0) resources.getString(R.string.quality_selected_original)
+                                else resources.getString(R.string.quality_selected_aac, rate))
                         }
                     }
                     val format = track.format.uppercase()
