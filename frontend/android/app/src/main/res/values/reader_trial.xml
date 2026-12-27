@@ -1,0 +1,11 @@
+<resources>
+    <string name="reader_paper_white">White</string>
+    <string name="reader_paper_warm">Warm</string>
+    <string name="reader_paper_sage">Sage</string>
+    <string name="reader_paper_night">Ink</string>
+    <string name="reader_paper_custom">Custom</string>
+    <string name="reader_paper_red">Red</string>
+    <string name="reader_paper_green">Green</string>
+    <string name="reader_paper_blue">Blue</string>
+    <string name="reader_open_player">Open audiobook player</string>
+</resources>

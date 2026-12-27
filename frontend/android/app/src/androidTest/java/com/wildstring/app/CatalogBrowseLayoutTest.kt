@@ -271,25 +271,24 @@ class CatalogBrowseLayoutTest {
                     assertEquals(action.right, nextAction.right, 1f)
                     assertTrue(action.width >= with(compose.density) { 48f * density } - 1f)
                     val trackToolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
-                    assertAligned("catalog-sort")
+                    assertAligned(if (profile == "phone") "catalog-play-all" else "catalog-sort")
                     assertEquals(toolbar.top, trackToolbar.top, 1f)
                     assertEquals(toolbar.bottom, trackToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("track-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
                     assertTrue(action.right <= compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot.left + 1f)
-                    compose.onNodeWithTag("catalog-count").assertTextEquals(uiString(R.string.track_count, fixture.tracks.size))
+                    compose.onNodeWithTag("catalog-count", true).assertTextEquals(uiString(if (profile == "phone") R.string.song_total_grouped else R.string.track_count, fixture.tracks.size))
                     val play = compose.onNodeWithTag("catalog-play-all")
-                    if (profile == "phone") play.assertDoesNotExist()
+                    if (profile == "phone") play.assertIsDisplayed().assertTextContains(uiString(R.string.play_from_start))
                     else play.assertIsDisplayed().assertTextEquals(uiString(R.string.play_all))
                     capture("catalog-$profile-tracks-$mode")
                     if (profile == "phone") {
                         val previousQueue = vm.state.value.queue
                         compose.onNodeWithTag("catalog-sort").performTouchInput { click() }
-                        val item = play.assertTextEquals(uiString(R.string.play_from_start)).assertIsDisplayed()
-                            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).getBoundsInRoot()
-                        assertTrue(item.top >= compose.onNodeWithTag("catalog-sort-order-desc").getBoundsInRoot().bottom)
+                        compose.onNodeWithTag("catalog-sort-order-desc").assertIsDisplayed()
+                        compose.onAllNodesWithTag("catalog-play-all").assertCountEquals(1)
                         capture("catalog-phone-tracks-menu-$mode")
                         androidx.test.espresso.Espresso.pressBack()
-                        play.assertDoesNotExist()
+                        play.assertIsDisplayed()
                         assertEquals(previousQueue, vm.state.value.queue)
                         assertEquals(trackToolbar, compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot)
                     }
@@ -305,7 +304,7 @@ class CatalogBrowseLayoutTest {
         } }
     }
 
-    @Test fun phoneSongMenuRebuildsQueueInDisplayedOrder() {
+    @Test fun phoneSongButtonRebuildsQueueInDisplayedOrder() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
         Fixture().use { fixture -> try {
             if (InstrumentationRegistry.getArguments().getString("nativePhone") != "true") window(390, 844)
@@ -322,12 +321,11 @@ class CatalogBrowseLayoutTest {
             loaded(vm, "tracks")
             val expected = fixture.tracks.reversed().map { it.id }
             assertEquals(expected, vm.state.value.tracks.map { it.id })
-            sort.performClick()
-            compose.onNodeWithTag("catalog-play-all").performScrollTo().assertIsEnabled().performTouchInput { click() }
+            compose.onNodeWithTag("catalog-play-all").assertIsEnabled().performTouchInput { click() }
             compose.waitUntil(15_000) { vm.state.value.current?.id == expected.first() && vm.state.value.playing }
             assertEquals(expected, vm.state.value.queue.map { it.trackId })
             compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
-            compose.onNodeWithTag("catalog-play-all").assertDoesNotExist()
+            compose.onNodeWithTag("catalog-play-all").assertIsDisplayed()
             assertEquals("desc", vm.state.value.order)
         } finally {
             compose.runOnIdle {

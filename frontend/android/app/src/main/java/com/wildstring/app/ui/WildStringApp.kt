@@ -2,6 +2,8 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
@@ -221,6 +223,18 @@ fun WildStringApp(model: MusicViewModel) {
     val state by model.state.collectAsStateWithLifecycle()
     var servers by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.state.collectAsStateWithLifecycle()
+    val recording by DiagnosticLog.enabled.collectAsStateWithLifecycle()
+    if (recording) {
+        LaunchedEffect(state.connected, state.tab, state.readingBook) {
+            val page = when {
+                !state.connected -> "connection"
+                state.readingBook -> "reader"
+                state.tab in setOf("search", "library", "podcast", "books", "assistant", "mine") -> state.tab
+                else -> "other"
+            }
+            DiagnosticLog.record("page", page)
+        }
+    }
     val systemDark = isSystemInDarkTheme()
     val dark = when (preferences.appearance) { "light" -> false; "dark" -> true; else -> systemDark }
     val window = LocalActivity.current?.window
@@ -387,6 +401,8 @@ internal fun ConnectionScreen(
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var localHttp by rememberSaveable { mutableStateOf(state.localHttp) }
+    val serverFocus = remember { FocusRequester() }
+    var missingAddress by remember(state.serverSelection) { mutableStateOf(false) }
     var warnForQr by remember { mutableStateOf<Boolean?>(null) }
     var updates by rememberSaveable { mutableStateOf(false) }
     fun submit(qr: Boolean) {
@@ -424,9 +440,12 @@ internal fun ConnectionScreen(
             }
             if (routes.size > 1) {
                 Text(stringResource(R.string.ws_app_choose_saved_route), style = MaterialTheme.typography.bodySmall)
-                routes.forEach { route -> TextButton({ server = route.url; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
+                routes.forEach { route -> TextButton({ server = route.url; missingAddress = false; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
             }
-            OutlinedTextField(server, { server = it; localHttp = false; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
+            OutlinedTextField(server, { server = it; missingAddress = false; localHttp = false; onEdit() },
+                Modifier.fillMaxWidth().focusRequester(serverFocus), isError = missingAddress,
+                supportingText = if (missingAddress) { { Text(stringResource(R.string.qr_server_required)) } } else null,
+                label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
             OutlinedTextField(username, { username = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.account)) }, singleLine = true, enabled = !state.connecting)
             OutlinedTextField(password, { password = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
             Row(Modifier.fillMaxWidth().clickable(enabled = !state.connecting) { localHttp = !localHttp }, verticalAlignment = Alignment.CenterVertically) {
@@ -441,8 +460,12 @@ internal fun ConnectionScreen(
             }
             val supportsQr = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
             if (supportsQr) {
-                OutlinedButton({ submit(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    enabled = !state.connecting && server.isNotBlank()) {
+                OutlinedButton({
+                    if (server.isBlank()) {
+                        missingAddress = true
+                        serverFocus.requestFocus()
+                    } else submit(true)
+                }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting) {
                     Icon(Icons.Default.QrCode, null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.qr_login))
@@ -533,6 +556,16 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var bookDetailReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var bookExpanded by rememberSaveable { mutableStateOf(false) }
     var bookChaptersOpen by rememberSaveable { mutableStateOf(false) }
+    val recording by DiagnosticLog.enabled.collectAsStateWithLifecycle()
+    if (recording) LaunchedEffect(settings, expanded, bookExpanded, queue) {
+        DiagnosticLog.record("overlay", when {
+            settings -> "settings"
+            queue -> "queue"
+            bookExpanded -> "audiobook"
+            expanded -> "player"
+            else -> "none"
+        })
+    }
     LaunchedEffect(bookState.book?.id) {
         if (bookState.book == null) {
             bookExpanded = false
@@ -838,6 +871,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             onDispose { vm.cancelCollectionPlayback() }
         }
         BackHandler(enabled = !settings && (bookExpanded || expanded || queue || selectedTracks != null || state.canGoBack || state.tab != "search")) {
+            DiagnosticLog.record("navigation.back", "app")
             vm.cancelCollectionPlayback()
             when {
                 bookExpanded -> {
@@ -2197,7 +2231,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         else -> null
     }
     val leadingSort = state.isMusicRoot && state.kind == "tracks"
-    val playInSort = leadingSort && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val phoneSongs = leadingSort && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     var more by remember { mutableStateOf(false) }
     val album = state.collection == "albums" || state.albumFilter != null
     val showMore = state.collection != null && !album
@@ -2209,16 +2243,19 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         fun textWidth(text: String, style: androidx.compose.ui.text.TextStyle) = with(density) {
             measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1).size.width.toDp()
         }
-        val playWidth = if (playInSort) 0.dp else maxOf(64.dp,
+        val playWidth = maxOf(64.dp,
             textWidth(stringResource(playLabel(state)), MaterialTheme.typography.labelLarge) + 56.dp)
         val countInHeader = album
-        val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
+        val countLabel = when {
+            countInHeader -> ""
+            phoneSongs -> stringResource(R.string.song_total_grouped, state.total)
+            else -> stringResource(R.string.track_count, state.total)
+        }
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val countStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
         val sortChrome = if (leadingSort) 46.dp else 36.dp
         val trailingWidth = when {
-            playInSort -> 8.dp
             album -> textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp
             showMore -> 64.dp
             else -> 16.dp
@@ -2226,20 +2263,23 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         val requiredWidth = playWidth + textWidth(countLabel, countStyle) + trailingWidth +
             (if (ask != null) 48.dp else 0.dp) +
             (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + sortChrome) else 0.dp)
-        val stacked = maxWidth < requiredWidth
+        val phoneTitle = stringResource(R.string.play_from_start)
+        val stacked = if (phoneSongs) {
+            val labels = maxOf(textWidth(phoneTitle, MaterialTheme.typography.titleSmall), textWidth(countLabel, countStyle))
+            labels + 60.dp + textWidth(sortLabel.orEmpty(), MaterialTheme.typography.labelLarge) + sortChrome > maxWidth
+        } else maxWidth < requiredWidth
         val playback: @Composable RowScope.() -> Unit = {
             if (splitAlbum) Text(stringResource(R.string.tracks), style = MaterialTheme.typography.titleMedium)
             else if (!leadingSort) CatalogPlayButton(state, play)
             if (countInHeader) Spacer(Modifier.weight(1f))
-            else Text(countLabel, Modifier.weight(1f).padding(start = 8.dp, end = if (leadingSort && !playInSort) 8.dp else 0.dp)
+            else Text(countLabel, Modifier.weight(1f).padding(start = 8.dp, end = if (leadingSort) 8.dp else 0.dp)
                 .testTag("catalog-count"), style = countStyle, color = Muted, maxLines = 1, softWrap = false,
                 overflow = TextOverflow.Ellipsis, textAlign = if (leadingSort) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
-            if (leadingSort && !playInSort) CatalogPlayButton(state, play)
+            if (leadingSort) CatalogPlayButton(state, play)
         }
         val actions: @Composable RowScope.() -> Unit = {
             if (state.collection != "playlists") CatalogSortControls(state, sort, reverse,
-                if (stacked) Modifier.weight(1f) else Modifier, leading = leadingSort,
-                playFromStart = if (playInSort) play else null)
+                if (stacked) Modifier.weight(1f) else Modifier, leading = leadingSort)
             ask?.let { open ->
                 IconButton(open, Modifier.testTag("catalog-ask-assistant")) {
                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
@@ -2280,7 +2320,31 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                     modifier = Modifier.heightIn(min = 48.dp).testTag("catalog-metadata-filter"),
                 )
             }
-            // In Music the first control stays aligned with Albums and Artists even when the group wraps.
+            if (phoneSongs) {
+                val enabled = state.total > 0 && !state.collecting
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("catalog-play-all")
+                        .clickable(enabled = enabled, role = Role.Button, onClick = play),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(shape = CircleShape, color = if (state.total == 0) MaterialTheme.colorScheme.surfaceVariant
+                            else MaterialTheme.colorScheme.primary) {
+                            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                CollectionActionIcon(Icons.Default.PlayArrow, state.collectionRequest == CollectionRequest.PlayAll)
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(phoneTitle, style = MaterialTheme.typography.titleSmall)
+                            Text(countLabel, Modifier.fillMaxWidth().testTag("catalog-count"), color = Muted, style = countStyle,
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (!stacked) CatalogSortControls(state, sort, reverse, leading = true)
+                }
+                if (stacked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    CatalogSortControls(state, sort, reverse, leading = true)
+                }
+                return@Column
+            }
             val first = if (leadingSort) actions else playback
             val second = if (leadingSort) playback else actions
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

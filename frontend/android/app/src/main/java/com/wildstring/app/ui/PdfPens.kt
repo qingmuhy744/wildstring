@@ -41,7 +41,7 @@ internal data class PdfGestures(
     fun screenTop(direction: Int, top: Float, page: Float, viewport: Float): Float? {
         if (!screens || page <= viewport + 1f) return null
         return (top - direction * viewport * .85f).coerceIn(viewport - page, 0f)
-            .takeIf { abs(it - top) > 1f }
+            .takeIf { (top - it) * direction > 1f }
     }
 
     fun swipe(dx: Float, dy: Float, canPan: Boolean): Int? {

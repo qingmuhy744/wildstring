@@ -4543,11 +4543,9 @@
   "podcastPublishers": {
     "cancel": "Cancel",
     "closeDialog": "Close publisher affiliation",
-    "confirmAffiliation": "Confirm publisher",
     "confirmAndSave": "Confirm and save",
     "currentAffiliation": "Current affiliation: {{name}}",
     "dialogTitle": "Publisher Affiliation",
-    "editAffiliation": "Edit publisher affiliation",
     "inputPublisherName": "Enter publisher name",
     "label": "Publisher: ",
     "loadDetailsFailed": "Failed to load details",
@@ -4559,6 +4557,7 @@
     "saveFailed": "Failed to save, please try again.",
     "saving": "Saving…",
     "selectPublisher": "Select publisher",
+    "setPublisher": "Set publisher",
     "sourceAuthorNotice": "Source author: {{author}}. Author attribution is for reference only; once confirmed it will be aggregated under the same publisher.",
     "unconfirmed": "Unconfirmed",
     "unlinkPublisher": "Remove publisher affiliation"
@@ -5031,7 +5030,6 @@
     "unfavorite": "Remove favorite",
     "unfollow": "Unfollow",
     "unfollowed": "Unfollowed. Listening progress is kept.",
-    "unknownAuthor": "Unknown author",
     "unknownCreator": "Unknown creator",
     "unplayedCount": "{{count}} unplayed",
     "unsave": "Remove personal save",

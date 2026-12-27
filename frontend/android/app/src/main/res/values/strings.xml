@@ -620,7 +620,7 @@
     <string name="settings_crash_reports">Crash reports &amp; diagnostics</string>
     <string name="settings_crash_reports_summary">View, copy or export uncaught crash logs</string>
     <string name="crash_reports_empty_title">No crash reports</string>
-    <string name="crash_reports_empty_desc">WildString is running smoothly. Uncaught exceptions will be captured here for troubleshooting.</string>
+    <string name="crash_reports_empty_desc">Exception types and stack traces are saved on this device after a crash.</string>
     <string name="crash_detected_message">WildString exited unexpectedly last time</string>
     <string name="crash_view_action">View log</string>
     <string name="crash_reports_count">%1$d crash reports</string>

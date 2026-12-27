@@ -1028,7 +1028,7 @@ internal fun catalogGapArtist(content: String): String? {
             item {
                 if (action.busy || (!action.message.isNullOrBlank() && action.message != AppLanguage.string(R.string.completed) && action.message != "\u5df2\u5b8c\u6210")) ActionStatus(action)
             }
-            if (conversations.isEmpty() && !action.busy) item { AgentEmpty(stringResource(R.string.agent_ws_empty_history)) }
+            if (conversations.isEmpty() && !action.busy) item { Box(Modifier.padding(horizontal = 16.dp)) { AgentEmpty(stringResource(R.string.agent_ws_empty_history)) } }
             items(conversations, key = { it.text("id") }) { item ->
                 ListItem(headlineContent = { Text(item.text("title"), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = ListItemDefaults.colors(containerColor = if (conversation?.text("id") == item.text("id")) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),

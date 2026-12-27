@@ -1,5 +1,7 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -87,11 +89,27 @@ class MainActivity : ComponentActivity() {
             // Signed in: the account language wins. Signed out: follow the system language.
             val language = music.account?.language ?: if (music.connecting) null else "auto"
             LaunchedEffect(language) { if (language != null) AppLanguage.apply(this@MainActivity, language) }
+            com.wildstring.app.diagnostics.FrameDiagnostics(window)
             WildStringApp(model)
         }
     }
-    override fun onStart() { super.onStart(); model.observeProgress(true) }
-    override fun onStop() { model.observeProgress(false); super.onStop() }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            DiagnosticLog.record("navigation", "back_key")
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        DiagnosticLog.record("app", "foreground")
+        model.observeProgress(true)
+    }
+    override fun onStop() {
+        DiagnosticLog.record("app", "background")
+        model.observeProgress(false)
+        super.onStop()
+    }
 
     companion object {
         fun resumeIntent(context: Context): Intent =

@@ -36,15 +36,32 @@ async function open(page: Page, id: string, title: string) {
   await expect(page.locator('.podcasts-loading')).toHaveCount(0);
 }
 
+function publisherMenu(page: Page) {
+  return page.locator('.podcasts-header').getByRole('button', { name: '更多操作', exact: true });
+}
+
+async function editPublisher(page: Page) {
+  await publisherMenu(page).click();
+  await page.getByRole('menuitem', { name: '设置出品方', exact: true }).click();
+}
+
 test('手动确认、聚合本服节目、修正与解除归属，保留来源作者', async ({ page }, info) => {
   await reset(page);
   await open(page, 'radio-test', '午后广播测试');
-  await page.getByRole('button', { name: '确认出品方', exact: true }).click();
+  const byline = page.locator('.podcast-meta-subline');
+  await expect(byline).toHaveText('撒野测试');
+  await expect(byline.getByRole('button')).toHaveCount(0);
+  await captureThemes(page, byline, info, 'unlinked-publisher', { viewport: true });
+  await publisherMenu(page).press('Enter');
+  await captureThemes(page, page.getByRole('menu'), info, 'publisher-menu', { viewport: true });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.getByRole('menuitem', { name: '设置出品方', exact: true }).press('Enter');
   const dialog = page.getByRole('dialog', { name: '出品方归属', exact: true });
   await expect(dialog).toContainText('来源作者：撒野测试');
   const name = `聚合测试-${info.project.name}`;
   await dialog.getByLabel('出品方名称', { exact: true }).fill(name);
   await page.screenshot({
+    animations: 'disabled',
     path: `../../artifacts/publisher-editor-light-${info.project.name}.png`,
   });
   const saved = page.waitForResponse(
@@ -63,7 +80,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await expect(page).toHaveURL('/?view=podcasts');
   await expect(page.locator('.podcast-meta-card')).toHaveCount(0);
   await open(page, 'publisher-second', '同出品方节目测试');
-  await page.getByRole('button', { name: '确认出品方', exact: true }).click();
+  await editPublisher(page);
   await dialog.getByLabel('选择出品方', { exact: true }).selectOption(publisher.id);
   await dialog.getByRole('button', { name: '确认并保存', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -123,29 +140,36 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await open(page, 'publisher-second', '同出品方节目测试');
   await assertHeader('podcast-detail');
   await page.setViewportSize({ width: 1360, height: 900 });
-  await page.getByRole('button', { name: '修改出品方归属', exact: true }).click();
-  await page.screenshot({ path: `../../artifacts/publisher-editor-dark-${info.project.name}.png` });
+  await editPublisher(page);
+  await expect(dialog).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: `../../artifacts/publisher-editor-dark-${info.project.name}.png`,
+  });
   await dialog.getByLabel('选择出品方', { exact: true }).selectOption('new');
-  await dialog.getByLabel('出品方名称', { exact: true }).fill(`修正-${name}`);
+  const correction = `修正-${name}-${'LongStudioName'.repeat(5)}`;
+  await dialog.getByLabel('出品方名称', { exact: true }).fill(correction);
   await dialog.getByRole('button', { name: '确认并保存', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('button', { name: `修正-${name}`, exact: true })).toBeVisible();
+  await expect(byline.getByRole('button', { name: correction, exact: true })).toBeVisible();
+  await captureThemes(page, byline, info, 'publisher-long');
   const oldGroup = await (
     await page.request.get(`/api/v1/podcasts/publishers/${publisher.id}`)
   ).json();
   expect(oldGroup.podcasts.map((item: { id: string }) => item.id)).toEqual(['radio-test']);
-  await page.getByRole('button', { name: '修改出品方归属', exact: true }).click();
+  await editPublisher(page);
   await dialog.getByLabel('选择出品方', { exact: true }).selectOption('none');
   await dialog.getByRole('button', { name: '确认并保存', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('.podcast-publisher-affiliation')).toContainText('未确认');
-  await expect(page.locator('.podcast-meta-author')).toHaveText('另一种作者署名');
+  await expect(byline).toHaveText('另一种作者署名');
+  await expect(byline.getByRole('button')).toHaveCount(0);
 });
 
 test('并发修改要求重新读取当前归属', async ({ page }, info) => {
   await reset(page);
   await open(page, 'radio-test', '午后广播测试');
-  await page.getByRole('button', { name: '确认出品方', exact: true }).click();
+  await publisherMenu(page).press('Enter');
+  await page.getByRole('menuitem', { name: '设置出品方', exact: true }).press('Enter');
   const dialog = page.getByRole('dialog', { name: '出品方归属', exact: true });
   const current = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   expect(
@@ -164,6 +188,7 @@ test('并发修改要求重新读取当前归属', async ({ page }, info) => {
   await expect(dialog).toContainText(`当前归属：其他编辑-${info.project.name}`);
   await expect(dialog.getByRole('button', { name: '确认并保存', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(publisherMenu(page)).toBeFocused();
 });
 
 test('听众可以查看聚合但没有修改入口', async ({ page }, info) => {
@@ -173,7 +198,7 @@ test('听众可以查看聚合但没有修改入口', async ({ page }, info) => 
     (
       await page.request.put('/api/v1/podcasts/radio-test/publisher', {
         headers,
-        data: { version: current.podcast.publisher_version, name: '共享出品方' },
+        data: { version: current.podcast.publisher_version, name: current.podcast.author },
       })
     ).status(),
   ).toBe(200);
@@ -207,7 +232,13 @@ test('听众可以查看聚合但没有修改入口', async ({ page }, info) => 
   await page.reload();
   await section(page, '播客');
   await open(page, 'radio-test', '午后广播测试');
-  await expect(page.getByRole('button', { name: '修改出品方归属', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '共享出品方', exact: true }).click();
+  const byline = page.locator('.podcast-meta-subline');
+  await expect(byline).toHaveText(current.podcast.author);
+  await captureThemes(page, byline, info, 'same-name-publisher', { viewport: true });
+  await publisherMenu(page).click();
+  await expect(page.getByRole('menuitem', { name: '播放缓存' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '设置出品方' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await byline.getByRole('button', { name: current.podcast.author, exact: true }).press('Enter');
   await expect(page.locator('.podcast-card')).toHaveCount(1);
 });

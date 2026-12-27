@@ -11,7 +11,9 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.wildstring.app.data.PodcastDetail
 import com.wildstring.app.data.PodcastEpisode
+import com.wildstring.app.data.PodcastPublisher
 import com.wildstring.app.data.PodcastSummary
 import com.wildstring.app.ui.MusicViewModel
 import java.io.ByteArrayOutputStream
@@ -27,11 +29,7 @@ import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 
-/**
- * The phone show-detail header after an episode joins the pending queue.
- * The queue entry point, the follow rule and the overflow action share one row;
- * adding an episode must not push any of them outside the visible width.
- */
+/** Show bylines and queue actions in phone and wide tablet layouts. */
 class PodcastQueueDetailLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
@@ -91,15 +89,16 @@ class PodcastQueueDetailLayoutTest {
         bitmap.recycle()
     }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(val profile: String = "listener", linked: Boolean = false) : AutoCloseable {
         val server = MockWebServer()
         val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
         private val gson = Gson()
         @Volatile private var queue = """{"version":1,"device_id":"qa","items":[]}"""
-        private val show = PodcastSummary(
+        val show = PodcastSummary(
             "show-0", "合成电台", author = "合成主播", feedUrl = "https://example.invalid/feed",
             coverUrl = "", description = "用于待播布局验证的节目简介。", followed = true,
             totalEpisodes = 3, unplayedEpisodes = 3,
+            publisher = if (linked) PodcastPublisher("studio", "合成主播") else null,
         )
         // episode-1 is half listened: its progress bar must not squeeze the title.
         val episodes = (0..2).map {
@@ -122,9 +121,13 @@ class PodcastQueueDetailLayoutTest {
                     fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
                     return when {
                         path.endsWith("/auth/status") -> json(
-                            """{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"qa-user","username":"qa","profile":"listener"}}"""
+                            """{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"qa-user","username":"qa","profile":"$profile"}}"""
                         )
                         path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=qa; Path=/; Max-Age=3600")
+                        path == "/api/v1/podcasts/publishers" -> json(gson.toJson(listOfNotNull(show.publisher)))
+                        path == "/api/v1/podcasts/publishers/studio" -> json(
+                            gson.toJson(mapOf("publisher" to show.publisher, "podcasts" to listOf(show, show.copy(id = "show-1", title = "同出品方新节目"))))
+                        )
                         path == "/api/v1/podcasts" -> json(gson.toJson(listOf(show)))
                         path == "/api/v1/podcasts/show-0" -> json("""{"podcast":${gson.toJson(show)},"episodes":${gson.toJson(episodes)}}""")
                         path.startsWith("/api/v1/podcasts/episodes/") -> {
@@ -180,6 +183,11 @@ class PodcastQueueDetailLayoutTest {
             compose.onNodeWithTag("podcast-show-show-0").performClick()
             compose.waitUntil(30_000) { compose.onAllNodesWithTag("podcast-episodes").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(30_000) { vm.podcastBrowser.state.value.details["show-0"]?.episodes?.size == 3 }
+            compose.onNodeWithText(fixture.show.author).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.pod_pub_unconfirmed)).assertDoesNotExist()
+            compose.onNodeWithTag("podcast-more-actions").performClick()
+            compose.onNodeWithText(uiString(R.string.pod_pub_set)).assertDoesNotExist()
+            androidx.test.espresso.Espresso.pressBack()
             val partial = fixture.episodes[1]
             // The card sits at the lower edge of the viewport; bring it fully in so clipped bounds don't hide its footer.
             compose.onNodeWithTag("podcast-episodes").performScrollToNode(hasTestTag("podcast-episode-${partial.id}"))
@@ -221,7 +229,7 @@ class PodcastQueueDetailLayoutTest {
 
     @Test fun showActionsStayAnchoredToOverflowAcrossWindowSizesAndThemes() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
-        Fixture().use { fixture -> try {
+        Fixture(profile = "editor", linked = true).use { fixture -> try {
             compose.runOnIdle { vm.settings.appearance("light"); vm.settings.orientation("auto") }
             window(390, 844)
             val address = fixture.server.url("/").toString()
@@ -233,6 +241,10 @@ class PodcastQueueDetailLayoutTest {
             compose.waitUntil(30_000) { vm.podcastBrowser.state.value.details["show-0"]?.episodes?.size == 3 }
             compose.onAllNodesWithText(uiString(R.string.podcast_queue_add)).onFirst().performClick()
             compose.waitUntil(30_000) { vm.podcastCloud.value.queue.size == 1 }
+
+            compose.onNodeWithText(fixture.show.author).assertHasClickAction().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("同出品方新节目").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(uiString(R.string.pod_pub_back_to_list)).performClick()
 
             for ((width, height) in listOf(390 to 844, 1100 to 900)) {
                 window(width, height)
@@ -247,6 +259,9 @@ class PodcastQueueDetailLayoutTest {
                     val overflowBounds = compose.onNodeWithTag("podcast-more-actions").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                     assertTrue("overflow action sits in the top bar above the episode list: overflow=$overflowBounds episodesTop=$episodesTop",
                         overflowBounds.bottom <= episodesTop + 1f)
+                    compose.onNode(hasText(fixture.show.author) and hasAnyAncestor(hasTestTag("podcast-episodes")))
+                        .assertIsDisplayed().assertHasClickAction()
+                    compose.onNodeWithText(uiString(R.string.pod_pub_set)).assertDoesNotExist()
                     capture("show-header-$width-$mode")
                     val anchor = compose.onNodeWithTag("podcast-more-actions")
                     anchor.performClick()
@@ -262,11 +277,60 @@ class PodcastQueueDetailLayoutTest {
                         menuTop >= button.positionOnScreen.y - 1 && menuTop <= button.positionOnScreen.y + button.boundsInRoot.height + 12)
                     compose.onNodeWithText(uiString(R.string.pod_scr_share_show)).assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.pod_scr_unfollow_show)).assertIsDisplayed()
+                    compose.onNodeWithText(uiString(R.string.pod_pub_set)).assertIsDisplayed()
                     capture("show-actions-$width-$mode")
-                    androidx.test.espresso.Espresso.pressBack()
+                    compose.onNodeWithText(uiString(R.string.pod_pub_set)).performClick()
+                    compose.onNodeWithText(uiString(R.string.pod_pub_dialog_title)).assertIsDisplayed()
+                    compose.onNodeWithText(uiString(R.string.pod_pub_cancel)).performClick()
                     compose.onNodeWithTag("podcast-show-actions-menu").assertDoesNotExist()
                 }
             }
+        } finally {
+            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }
+        } }
+    }
+
+    @Test fun emptyPhoneQueuePicksRecentEpisodesWithoutStartingPlayback() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            compose.runOnIdle { vm.settings.appearance("light"); vm.settings.orientation("auto") }
+            window(390, 844)
+            val address = fixture.server.url("/").toString()
+            val login = compose.runOnIdle { vm.connect(address, "qa", "synthetic-password", true) }
+            compose.waitUntil(60_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+            compose.onNodeWithTag("nav-podcast").performClick()
+            compose.waitUntil(30_000) { compose.onAllNodesWithTag("podcast-show-show-0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("podcast-queue-banner").performClick()
+            val latest = fixture.episodes.last()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(latest.title).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(fixture.episodes[1].title).assertIsDisplayed()
+            compose.onNodeWithText(fixture.episodes.first().title).assertDoesNotExist()
+            compose.onAllNodesWithText(uiString(R.string.podcast_queue_add)).assertCountEquals(2)
+            compose.onNodeWithText(uiString(R.string.podcast_unified_queue_empty)).assertDoesNotExist()
+            capture("podcast-queue-empty-light")
+            appearance(vm, "dark")
+            capture("podcast-queue-empty-dark")
+            compose.onNodeWithTag("podcast-queue-rules").performClick()
+            compose.onNodeWithText(uiString(R.string.podcast_rules_tab)).assertIsDisplayed()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.onNodeWithText(latest.title).assertIsDisplayed()
+
+            val other = fixture.show.copy(id = "other", title = "另一档节目")
+            compose.runOnIdle { vm.podcastBrowser.remember(PodcastDetail(other)) }
+            compose.onNodeWithText(uiString(R.string.podcast_select_show)).performClick()
+            compose.onNode(hasText(fixture.show.title) and hasAnyAncestor(isPopup())).performClick()
+            compose.onAllNodesWithText(uiString(R.string.podcast_queue_add)).onFirst().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-queue-row-${latest.id}").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(vm.podcastCloud.value.queue.single().episodeId == latest.id)
+            assertTrue(!vm.state.value.playing)
+            compose.runOnIdle {
+                vm.podcastBrowser.followed(fixture.show.id, false)
+                vm.podcastBrowser.followed(other.id, false)
+                vm.removePodcastQueueEpisode(latest.id)
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.pod_exp_title)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.pod_exp_title)).performClick()
+            compose.onNodeWithTag("podcast-explore").assertIsDisplayed()
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }
         } }
@@ -313,8 +377,8 @@ class PodcastQueueDetailLayoutTest {
             appearance(vm, "light")
 
             window(390, 844)
-            compose.onNodeWithTag("podcast-queue-tab-episodes").assertIsDisplayed()
-            compose.onNodeWithTag("podcast-queue-tab-rules").assertIsDisplayed()
+            compose.onNodeWithTag("podcast-play-all-pending").assertIsDisplayed()
+            compose.onNodeWithTag("podcast-queue-rules").assertIsDisplayed()
             compose.onNodeWithTag("podcast-queue-rules-pane").assertDoesNotExist()
             capture("podcast-queue-390-light")
         } finally {

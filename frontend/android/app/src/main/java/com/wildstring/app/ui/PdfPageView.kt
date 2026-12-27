@@ -140,7 +140,8 @@ internal class PdfPageView(
     private var writable = false
     private var brush: PdfBrush? = null
     private var straight: List<InkSample>? = null
-    private var finger = false
+    var finger = false
+        private set
     private var moved = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -181,7 +182,7 @@ internal class PdfPageView(
     private val widthZoom: Float get() = width / (bitmap.width * fit)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val paper = RectF()
+    val paper = RectF()
     private val detailBounds = RectF()
     private val rectScratch = RectF()
     private var zoom = 1f
@@ -304,6 +305,7 @@ internal class PdfPageView(
         scale: Float,
         textLines: List<List<Float>>,
         tile: Pair<PdfRegion, Bitmap>?,
+        active: Boolean = true,
     ) {
         writable = canWrite
         val group = if (pens.selecting) ink.selection else null
@@ -316,8 +318,9 @@ internal class PdfPageView(
             detail = tile
             invalidate()
         }
+        val resized = !active && mode != scale
         mode = scale
-        if (reset != resetId) {
+        if (reset != resetId || resized) {
             resetId = reset
             if (width > 0 && height > 0) resetPage()
         }
@@ -331,16 +334,23 @@ internal class PdfPageView(
         invalidate()
     }
 
-    private fun place(x: Float, y: Float) {
+    fun scrollToTop(top: Float) {
+        place(paper.left, top, scrolling = true)
+    }
+
+    private fun place(x: Float, y: Float, scrolling: Boolean = false) {
         val scale = fit * zoom
         val w = bitmap.width * scale
         val h = bitmap.height * scale
         val left = if (w <= width) (width - w) / 2 else x.coerceIn(width - w, 0f)
-        val top = if (h <= height) (height - h) / 2 else y.coerceIn(height - h, 0f)
+        val top = if (scrolling) y else if (h <= height) (height - h) / 2 else y.coerceIn(height - h, 0f)
+        val wasVisible = paper.bottom > 0 && paper.top < height
         paper.set(left, top, left + w, top + h)
         onPaper?.invoke(Rect(left, top, left + w, top + h))
         removeCallbacks(refine)
-        postDelayed(refine, 160)
+        if (paper.bottom > 0 && paper.top < height) postDelayed(refine, 160)
+        else if (wasVisible) onRegion(null)
+        if (!scrolling) (parent as? PdfPageStrip)?.alignNeighbours(this)
         invalidate()
     }
 
@@ -396,6 +406,7 @@ internal class PdfPageView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (paper.bottom <= 0 || paper.top >= height) return
         canvas.withClip(0, 0, width, height) {
             canvas.clipRect(paper)
             canvas.drawBitmap(bitmap, null, paper, imagePaint)

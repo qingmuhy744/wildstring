@@ -190,10 +190,19 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
 @Composable
 private fun MusicToolbarSkeleton(modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
-        SkeletonLine(Modifier.width(100.dp))
-        Spacer(Modifier.weight(1f))
-        if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone) SkeletonLine(Modifier.width(48.dp))
-        else SkeletonBlock(Modifier.width(96.dp).height(40.dp), MaterialTheme.shapes.small)
+        if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone) {
+            SkeletonBlock(Modifier.size(36.dp), CircleShape)
+            Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SkeletonLine(Modifier.width(68.dp))
+                SkeletonLine(Modifier.width(43.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            SkeletonLine(Modifier.width(88.dp))
+        } else {
+            SkeletonLine(Modifier.width(100.dp))
+            Spacer(Modifier.weight(1f))
+            SkeletonBlock(Modifier.width(96.dp).height(40.dp), MaterialTheme.shapes.small)
+        }
     }
 }
 

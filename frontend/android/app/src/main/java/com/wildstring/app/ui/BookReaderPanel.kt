@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
+import com.wildstring.app.diagnostics.DiagnosticLog
 
 @Composable
 internal fun ReaderJumpNotice(
@@ -112,7 +113,10 @@ internal fun BoxScope.BookReaderPanel(
         if (!visible) return
         if (bottomSheet) {
             ModalBottomSheet(
-                onDismissRequest = close,
+                onDismissRequest = {
+                    DiagnosticLog.record("reader", "sheet_dismiss")
+                    close()
+                },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
                 Column(Modifier.fillMaxWidth().heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .78f).padding(horizontal = 16.dp)
@@ -131,7 +135,10 @@ internal fun BoxScope.BookReaderPanel(
     val progress = readerRevealProgress(visible, animate, "book-reader-panel")
     if (!visible && (pinned || !progress.isRevealed())) return
 
-    BackHandler(visible && !pinned, close)
+    BackHandler(visible && !pinned) {
+        DiagnosticLog.record("reader.back", "system_panel")
+        close()
+    }
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
     var horizontal by rememberSaveable { mutableFloatStateOf(1f) }
     var vertical by rememberSaveable { mutableFloatStateOf(0f) }
@@ -189,7 +196,10 @@ internal fun BoxScope.BookReaderDialog(
     testTag: String? = null,
     content: @Composable () -> Unit,
 ) {
-    BackHandler(true, close)
+    BackHandler {
+        DiagnosticLog.record("reader.back", "system_dialog")
+        close()
+    }
     Box(Modifier.matchParentSize()) {
         Box(
             Modifier.matchParentSize()
@@ -302,6 +312,7 @@ internal fun BoxScope.BookReaderChrome(
                 .fillMaxWidth()
                 .graphicsLayer { alpha = bottomProgress.value; translationY = (1f - alpha) * travel }
                 .testTag("book-reader-bottom-bar"),
+            contentAlignment = Alignment.BottomCenter,
         ) {
             Box(access.then(pointer)) { bottomBar() }
         }

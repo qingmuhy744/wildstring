@@ -62,27 +62,26 @@ class CatalogToolbarLayoutTest {
 
     private fun assertCountIsComplete(alignedWith: String? = "catalog-play-all") {
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithTag("catalog-count").assertIsDisplayed()
+        compose.onNodeWithTag("catalog-count", useUnmergedTree = true).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(1, layouts.single().lineCount)
         assertFalse("Count must not be clipped or ellipsized", layouts.single().hasVisualOverflow)
         assertFalse(layouts.single().isLineEllipsized(0))
         if (alignedWith != null) {
-            val count = compose.onNodeWithTag("catalog-count").fetchSemanticsNode().boundsInRoot
+            val count = compose.onNodeWithTag("catalog-count", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val control = compose.onNodeWithTag(alignedWith).fetchSemanticsNode().boundsInRoot
             assertEquals("Count stays vertically centered next to $alignedWith", control.center.y, count.center.y, 1f)
         }
     }
 
-    private fun assertControlsInsideToolbar(playInMenu: Boolean = false) {
+    private fun assertControlsInsideToolbar() {
         val parent = compose.onNodeWithTag("catalog-toolbar").getUnclippedBoundsInRoot()
-        if (playInMenu) compose.onNodeWithTag("catalog-play-all").assertDoesNotExist()
-        val tags = listOfNotNull("catalog-play-all".takeUnless { playInMenu }, "catalog-sort") +
+        val tags = listOf("catalog-play-all", "catalog-sort") +
             listOfNotNull("catalog-count".takeUnless { state.value.collection == "albums" }) +
             listOfNotNull("album-download".takeIf { state.value.collection == "albums" },
                 "catalog-more".takeIf { state.value.collection != null && state.value.collection != "albums" })
         for (tag in tags) {
-            val node = compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val node = compose.onNodeWithTag(tag, useUnmergedTree = tag == "catalog-count").assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue("$tag left edge", node.left >= parent.left)
             assertTrue("$tag right edge", node.right <= parent.right)
             assertTrue("$tag bottom edge", node.bottom <= parent.bottom)
@@ -125,8 +124,8 @@ class CatalogToolbarLayoutTest {
     @Test fun indexedPhoneUsesOne48dpRowWith16dpLeadingInset() {
         state.value = state.value.copy(tab = "library")
         show(390 - 48)
-        assertCountIsComplete("catalog-sort")
-        assertControlsInsideToolbar(playInMenu = true)
+        assertCountIsComplete(null)
+        assertControlsInsideToolbar()
         val preview = compose.onNodeWithTag("toolbar-preview").fetchSemanticsNode().boundsInRoot
         val toolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
         val unit = preview.width / (390 - 48)
@@ -140,10 +139,10 @@ class CatalogToolbarLayoutTest {
         val start = compose.onNodeWithTag("toolbar-preview").getUnclippedBoundsInRoot()
         fun checkPosition() {
             val sort = compose.onNodeWithTag("catalog-sort").getUnclippedBoundsInRoot()
-            assertEquals(start.left.value + 16, sort.left.value, 1f)
+            assertEquals(start.right.value - 16, sort.right.value, 1f)
             assertEquals(start.top.value, sort.top.value, 1f)
-            assertCountIsComplete("catalog-sort")
-            assertControlsInsideToolbar(playInMenu = true)
+            assertCountIsComplete(null)
+            assertControlsInsideToolbar()
         }
         checkPosition()
         compose.onNodeWithTag("catalog-sort").performClick()
@@ -152,12 +151,11 @@ class CatalogToolbarLayoutTest {
         checkPosition()
         val sort = compose.onNodeWithTag("catalog-sort")
         val play = compose.onNodeWithTag("catalog-play-all")
-        sort.performClick()
-        play.performScrollTo().assertTextEquals(uiString(R.string.play_from_start)).performClick()
+        play.assertTextContains(uiString(R.string.play_from_start)).assertTextContains(uiString(R.string.song_total_grouped, 1672)).performClick()
         assertEquals(1, played)
         checkPosition()
         val indicator = compose.onNodeWithContentDescription(uiString(R.string.preparing), useUnmergedTree = true)
-        val count = compose.onNodeWithTag("catalog-count")
+        val count = compose.onNodeWithTag("catalog-count", useUnmergedTree = true)
         val toolbar = compose.onNodeWithTag("catalog-toolbar")
         fun edges() = listOf(sort, count, toolbar).map { it.fetchSemanticsNode().boundsInRoot }
         val frames = mutableListOf(edges())
@@ -169,7 +167,7 @@ class CatalogToolbarLayoutTest {
                 frames += edges()
                 if (it == 2) indicator.assertDoesNotExist()
             }
-            indicator.assert(hasAnyAncestor(hasTestTag("catalog-sort"))).assertIsDisplayed()
+            indicator.assert(hasAnyAncestor(hasTestTag("catalog-play-all"))).assertIsDisplayed()
         } finally { compose.mainClock.autoAdvance = true }
         val drift = MotionAssertions.staysPut("sort right", frames.map { it[0].right }, 0f) +
             MotionAssertions.staysPut("sort top", frames.map { it[0].top }, 0f) +
@@ -177,23 +175,21 @@ class CatalogToolbarLayoutTest {
             MotionAssertions.staysPut("toolbar bottom", frames.map { it[2].bottom }, 0f)
         assertTrue(drift.toString(), drift.isEmpty())
         checkPosition()
-        sort.performClick()
-        play.performScrollTo().assertIsNotEnabled()
+        play.assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(total = 0, collectionRequest = null) }
-        play.assertTextEquals(uiString(R.string.play_from_start)).assertIsNotEnabled()
+        play.assertTextContains(uiString(R.string.play_from_start)).assertIsNotEnabled()
     }
 
-    @Test fun musicKeepsSortOnTopWithLargeCountsAndFonts() {
+    @Test fun musicKeepsCountWithPlayAtLargeFontScale() {
         state.value = state.value.copy(tab = "library", total = 12_345_678, sort = "last_played_at")
         show(320, 2f)
-        val count = compose.onNodeWithTag("catalog-count").getUnclippedBoundsInRoot()
+        val count = compose.onNodeWithTag("catalog-count", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val sort = compose.onNodeWithTag("catalog-sort").getUnclippedBoundsInRoot()
-        assertTrue("Count follows sort without overlap", count.left >= sort.right || count.top >= sort.bottom)
+        assertTrue("Sort wraps below the count", count.bottom <= sort.top)
         assertCountIsComplete(alignedWith = null)
-        assertControlsInsideToolbar(playInMenu = true)
+        assertControlsInsideToolbar()
         capture("music-toolbar-large-font.png")
-        compose.onNodeWithTag("catalog-sort").performClick()
-        compose.onNodeWithTag("catalog-play-all").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("catalog-play-all").assertIsDisplayed().performTouchInput { click() }
         assertEquals(1, played)
     }
 
@@ -225,7 +221,7 @@ class CatalogToolbarLayoutTest {
     @Test fun standardPhoneAlbumPreservesSingleRowAndSongSpace() {
         state.value = state.value.copy(collection = "albums", sort = "track_number")
         show(411)
-        compose.onNodeWithTag("catalog-count").assertDoesNotExist()
+        compose.onNodeWithTag("catalog-count", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("catalog-more").assertDoesNotExist()
         compose.onNodeWithTag("album-download").performClick()
         assertEquals(1, downloaded)

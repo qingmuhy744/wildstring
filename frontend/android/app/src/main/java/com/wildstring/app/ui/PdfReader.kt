@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.diagnostics.DiagnosticLog
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -107,8 +108,17 @@ internal fun PdfReader(
     }
     var direction by remember { mutableIntStateOf(1) }
     val path = edition?.let { "api/v1/books/${book.id}/ebook/pdf/${it.sha256}/$page" }
-    val ink = remember(path) { edition?.let { drafts.page(book.id, it.sha256, page, owner) } }
     val pages = remember(edition) { edition?.let { PdfPages(context, repository, owner, book.id, it.sha256, it.chapters.size) } }
+    val sheets = mutableMapOf<Int, PdfSheet>()
+    if (pages != null) {
+        val indices = if (pad) listOf(page, page + direction, page - direction) else listOf(page)
+        for (index in indices) if (index in 0 until pages.count) key(pages, index) {
+            sheets[index] = remember {
+                PdfSheet(drafts.page(book.id, checkNotNull(edition).sha256, index, owner), pages.cached(index))
+            }
+        }
+    }
+    val ink = sheets[page]?.ink
     LaunchedEffect(pages, pens.cacheMode, pens.cacheMb) { pages?.prepare(pens) }
     val pending = edition?.let { drafts.status(book.id, it.sha256) }.orEmpty()
     val problem = pending.firstOrNull { it.second.error != 0 }
@@ -121,8 +131,12 @@ internal fun PdfReader(
         onDispose { lifecycle.removeObserver(observer) }
     }
     var atBottom by remember { mutableStateOf(false) }
-    fun move(target: Int, bottom: Boolean = false) {
+    var jumpId by remember { mutableIntStateOf(0) }
+    var scrolling by remember { mutableStateOf(false) }
+    fun move(target: Int, bottom: Boolean = false, scroll: Boolean = false) {
+        scrolling = scroll
         ink?.flush {
+            if (!scroll) jumpId++
             atBottom = bottom
             direction = if (target < page) -1 else 1
             page = target
@@ -219,15 +233,27 @@ internal fun PdfReader(
     }
     BackHandler {
         when {
-            placing -> stickies.placing = false
-            ask != null -> asking = null
-            searchOpen -> searchOpen = false
+            placing -> {
+                DiagnosticLog.record("pdf.back", "system_sticky")
+                stickies.placing = false
+            }
+            ask != null -> {
+                DiagnosticLog.record("pdf.back", "system_ask")
+                asking = null
+            }
+            searchOpen -> {
+                DiagnosticLog.record("pdf.back", "system_search")
+                searchOpen = false
+            }
             fullscreen -> {
+                DiagnosticLog.record("pdf.back", "system_fullscreen")
                 fullscreen = false
                 chromeVisible = true
             }
-            ink == null -> requestClose()
-            else -> requestClose()
+            else -> {
+                DiagnosticLog.record("pdf.back", "system_exit")
+                requestClose()
+            }
         }
     }
     LaunchedEffect(attempt) {
@@ -262,10 +288,11 @@ internal fun PdfReader(
                     }
                 } else {
                     // Page container never resizes when overlay chrome toggles: 0px layout shift.
-                    key(document.sha256, page) {
+                    key(document.sha256, jumpId) {
                         Column(Modifier.fillMaxSize()) {
                             PdfPage(
-                                repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
+                                sync, page, page == document.chapters.lastIndex,
+                                sheets, scrolling, { move(it, scroll = true) }, { scrolling = false },
                                 pad && !split, pens, ink, zoomResetToken, scale, { updateScale(it) }, fullscreen, pages, direction,
                                 magnify = magnify && pad && !split, dismissLens = { magnify = false }, onAspect = { aspect = it },
                                 enterAtBottom = atBottom,
@@ -802,10 +829,62 @@ private fun PdfZoom(
     }
 }
 
+private class PdfSheet(val ink: PdfInkState, cached: Bitmap?) {
+    var image by mutableStateOf(cached)
+    var paper by mutableStateOf(Rect.Zero)
+    var failed by mutableStateOf(false)
+    var inkFailed by mutableStateOf(false)
+    var retry by mutableIntStateOf(0)
+    var region by mutableStateOf<PdfRegion?>(null)
+    var detail by mutableStateOf<Pair<PdfRegion, Bitmap>?>(null)
+    var refineError by mutableStateOf(false)
+    var refineRetry by mutableIntStateOf(0)
+    var lines by mutableStateOf<List<List<Float>>?>(null)
+
+    @Composable
+    fun load(pages: PdfPages, index: Int, useLines: Boolean) {
+        LaunchedEffect(retry) {
+            if (ink.ready) return@LaunchedEffect
+            inkFailed = false
+            try { ink.load(pages.annotation(index)) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { inkFailed = true }
+        }
+        LaunchedEffect(retry) {
+            if (image != null) return@LaunchedEffect
+            failed = false
+            try { image = pages.page(index) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
+        LaunchedEffect(useLines, image) {
+            if (useLines && image != null && lines == null) {
+                // A missing text layer must not block freehand or horizontal highlighting.
+                lines = try { pages.lines(index) }
+                catch (_: IOException) { emptyList() }
+                catch (_: HttpException) { emptyList() }
+            }
+        }
+        LaunchedEffect(region, refineRetry) {
+            refineError = false
+            val request = region
+            if (request == null) {
+                detail = null
+                return@LaunchedEffect
+            }
+            try {
+                detail = request to pages.page(index, request)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { refineError = true }
+        }
+    }
+}
+
 @Composable
 private fun ColumnScope.PdfPage(
-    repository: Repository, owner: RequestOwner, sync: BookSync, path: String, page: Int,
-    last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
+    sync: BookSync, page: Int, last: Boolean,
+    sheets: Map<Int, PdfSheet>, scrolling: Boolean, onScrollPage: (Int) -> Unit, onSettled: () -> Unit,
+    pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
     scale: Float, fit: (Float) -> Unit, fullscreen: Boolean, pages: PdfPages, direction: Int,
     magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
     stickies: PdfStickies, showPins: Boolean,
@@ -815,65 +894,27 @@ private fun ColumnScope.PdfPage(
     keysEnabled: Boolean, navigate: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var image by remember { mutableStateOf(pages.cached(page)) }
-    var inkFailed by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
-    var progressError by remember { mutableStateOf<String?>(null) }
-    var region by remember { mutableStateOf<PdfRegion?>(null) }
-    var detail by remember { mutableStateOf<Pair<PdfRegion, Bitmap>?>(null) }
-    var refineError by remember { mutableStateOf(false) }
-    var refineRetry by remember { mutableIntStateOf(0) }
-    var lines by remember { mutableStateOf(emptyList<List<Float>>()) }
-    LaunchedEffect(retry) {
-        if (ink.ready) return@LaunchedEffect
-        inkFailed = false
-        try { ink.load(repository.api().pdfInk("$path/ink", owner)) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { inkFailed = true }
+    var progressError by remember(page) { mutableStateOf<String?>(null) }
+    val sheet = sheets.getValue(page)
+    val bitmap = sheet.image
+    for ((index, item) in sheets) key(index) {
+        item.load(pages, index, pad && index == page && !scrolling && pens.snapText && pens.mode != MarkerMode.Free)
     }
-    LaunchedEffect(page, pages.local, image != null) {
-        if (pages.local && image != null) pages.prefetch(page, direction)
+    LaunchedEffect(page, pages.local, bitmap) {
+        if (sheets.size == 1 && pages.local && bitmap != null) pages.prefetch(page, direction)
     }
-    LaunchedEffect(retry) {
-        if (image != null && !failed) return@LaunchedEffect
-        failed = false
-        try { image = pages.page(page) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-    }
-    LaunchedEffect(image) {
-        val loaded = image ?: return@LaunchedEffect
+    LaunchedEffect(page, bitmap, scrolling) {
+        val loaded = bitmap ?: return@LaunchedEffect
         onAspect(loaded.height.toFloat() / loaded.width)
+        if (scrolling) return@LaunchedEffect
         try {
             sync.save(jsonBody("spine_index" to page, "block_index" to 0, "char_offset" to 0,
                 "reading_mode" to "paginated", "completed" to last))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { progressError = friendlyError(e) }
     }
-    val useLines = pad && pens.snapText && pens.mode != MarkerMode.Free && image != null
-    LaunchedEffect(useLines) {
-        if (useLines) {
-            // A missing text layer must not block freehand or horizontal highlighting.
-            lines = try { repository.api().pdfLines("$path/lines", owner) }
-            catch (_: IOException) { emptyList() }
-            catch (_: HttpException) { emptyList() }
-        }
-    }
-    LaunchedEffect(region, refineRetry) {
-        refineError = false
-        val request = region
-        if (request == null) {
-            detail = null
-            return@LaunchedEffect
-        }
-        try {
-            detail = request to pages.page(page, request)
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { refineError = true }
-    }
 
-    if (inkFailed) TextButton({ retry++ }) { Text(stringResource(R.string.pdf_ink_failed)) }
+    if (sheet.inkFailed) TextButton({ sheet.retry++ }) { Text(stringResource(R.string.pdf_ink_failed)) }
     progressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (ink.full) Text(stringResource(R.string.pdf_full))
     if (ink.error != 0) {
@@ -884,13 +925,12 @@ private fun ColumnScope.PdfPage(
                 if (ink.error == R.string.pdf_conflict) TextButton({
                     scope.launch {
                         discard()
-                        retry++
+                        sheet.retry++
                     }
                 }) { Text(stringResource(R.string.pdf_discard)) }
             }
         }
     }
-    val bitmap = image
     val lens = if (magnify && bitmap != null) remember { WritingWindow(bitmap.height.toFloat() / bitmap.width) } else null
     Box(
         Modifier.fillMaxWidth().weight(1f)
@@ -898,7 +938,7 @@ private fun ColumnScope.PdfPage(
             .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
-        if (failed) TextButton({ retry++ }) { Text(stringResource(R.string.pdf_failed)) }
+        if (sheet.failed) TextButton({ sheet.retry++ }) { Text(stringResource(R.string.pdf_failed)) }
         else if (bitmap == null) CircularProgressIndicator()
         else {
             val previous = stringResource(R.string.pdf_previous)
@@ -906,10 +946,12 @@ private fun ColumnScope.PdfPage(
             val toggle = stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)
             val animate = LocalWaveformMotion.current && playbackMotionAllowed()
             val currentFit by rememberUpdatedState(fit)
-            var paper by remember { mutableStateOf(Rect.Zero) }
+            val currentNavigate by rememberUpdatedState(navigate)
+            val currentPrevious by rememberUpdatedState(previousScreen)
             val placing = stickies.placing
+            var blocked by remember(page) { mutableIntStateOf(-1) }
             AndroidView(
-                factory = { PdfPageView(it, bitmap, pens, { next -> region = next }, navigate, previousScreen, { next -> currentFit(next) }, ink, enterAtBottom) },
+                factory = { PdfPageStrip(it) },
                 modifier = Modifier.fillMaxSize().testTag("pdf-surface").semantics {
                     customActions = buildList {
                         add(CustomAccessibilityAction(toggle) { navigate(0); true })
@@ -917,29 +959,57 @@ private fun ColumnScope.PdfPage(
                         if (!last) add(CustomAccessibilityAction(next) { navigate(1); true })
                     }
                 },
-                update = { view ->
-                    view.pageKeysEnabled = keysEnabled
-                    if (closing) view.prepareDetach()
-                    view.lens(lens)
-                    view.onPaper = { paper = it }
-                    view.placeSticky = if (placing) ({ x, y, stylus -> stickies.place(page, x, y, stylus) }) else null
-                    view.selectExcerpt = selectExcerpt
-                    view.highlights(highlights)
-                    view.animate = animate
-                    view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail)
+                update = { strip ->
+                    strip.enabledScroll = pad && lens == null && !closing
+                    strip.onPage = onScrollPage
+                    strip.onSettled = onSettled
+                    strip.onBlocked = { blocked = it }
+                    val loaded = sheets.filterValues { it.image != null }
+                    strip.update(page, loaded.keys, create = { index ->
+                        val item = loaded.getValue(index)
+                        PdfPageView(
+                            strip.context, checkNotNull(item.image), pens, { item.region = it },
+                            { currentNavigate(it) }, { currentPrevious() }, { currentFit(it) },
+                            item.ink, index == page && enterAtBottom,
+                        )
+                    }) { index, view ->
+                        val active = index == page
+                        val item = loaded.getValue(index)
+                        view.pageKeysEnabled = active && keysEnabled
+                        if (closing) view.prepareDetach()
+                        view.lens(if (active) lens else null)
+                        view.onPaper = { item.paper = it }
+                        view.placeSticky = if (placing) ({ x, y, stylus -> stickies.place(index, x, y, stylus) }) else null
+                        view.selectExcerpt = if (active) selectExcerpt else null
+                        view.highlights(if (active) highlights else emptyList())
+                        view.animate = animate
+                        view.show(item.ink.strokes, pad && item.ink.ready, resetZoom, scale, item.lines.orEmpty(), item.detail, active)
+                    }
                 },
             )
             if (showPins && !placing && lens == null) Box(Modifier.matchParentSize()) {
-                for (pin in stickies.pins) if (pin.page == page) key(pin.id) {
-                    StickyMarker(pin, { paper }) { stickies.editor = pin }
+                for (pin in stickies.pins) {
+                    val item = sheets[pin.page] ?: continue
+                    if (item.image != null) key(pin.id) {
+                        StickyMarker(pin, { item.paper }) { stickies.editor = pin }
+                    }
                 }
             }
-            if (refineError) FilledTonalButton({ refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
+            val waiting = sheets[blocked]
+            if (waiting != null && waiting.image == null) {
+                val edge = if (blocked < page) Alignment.TopCenter else Alignment.BottomCenter
+                Box(Modifier.align(edge).padding(top = chromeTopInset)) {
+                    if (waiting.failed) {
+                        FilledTonalButton({ waiting.retry++ }) { Text(stringResource(R.string.pdf_failed)) }
+                    } else CircularProgressIndicator()
+                }
+            }
+            if (sheet.refineError) FilledTonalButton({ sheet.refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
                 Text(stringResource(R.string.pdf_detail_failed))
             }
         }
     }
     if (lens != null && bitmap != null) {
-        PdfWritingWindow(lens, bitmap, pens, ink, lines, { pages.page(page, it) }, dismissLens)
+        PdfWritingWindow(lens, bitmap, pens, ink, sheet.lines.orEmpty(), { pages.page(page, it) }, dismissLens)
     }
 }

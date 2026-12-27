@@ -1,5 +1,7 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
@@ -69,7 +71,8 @@ class SettingsExperienceTest {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         runBlocking { vm.connect(fixture.server.url("/").toString(), "settings-test", "public-test-password", true).join() }
         compose.waitUntil(15_000) { vm.state.value.connected && !vm.state.value.loading && vm.state.value.albums.isNotEmpty() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Discover").fetchSemanticsNodes().isNotEmpty() }
+        val discover = if (fixture.language == "zh") "发现" else "Discover"
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(discover).fetchSemanticsNodes().isNotEmpty() }
         return vm
     }
 
@@ -238,6 +241,55 @@ class SettingsExperienceTest {
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
                 compose.waitUntil(10_000) { fixture.queuePolls.get() > stoppedAt }
             } finally { runBlocking { vm.logout().join() } }
+        }
+    }
+
+    @Test fun developerLogRequiresOptInAndDiscardsWhenDisabled() {
+        Fixture().use { fixture ->
+            fixture.language = "zh"
+            val vm = connect(fixture)
+            try {
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
+                settings()
+                capture("settings-landing.png")
+                category("about")
+                val options = compose.onNodeWithTag("setting-developer-options")
+                options.performScrollTo().assertTextContains(uiString(R.string.diagnostics_idle))
+                capture("developer-entry.png")
+                options.performClick()
+                val logging = compose.onNodeWithTag("debug-log")
+                logging.assertIsOff()
+                compose.onNodeWithTag("preview-log").assertDoesNotExist()
+                capture("diagnostics-off.png")
+                logging.performClick()
+                compose.onNodeWithTag("debug-detail").assertIsOff().performClick().assertIsOn()
+                capture("diagnostics-on.png")
+                compose.onNodeWithTag("preview-log").performScrollTo().performClick()
+                val report = compose.onNodeWithTag("diagnostics-report")
+                report.assertTextContains("diagnostics started", substring = true)
+                report.assertTextContains("diagnostics detail_on", substring = true)
+                assertFalse(DiagnosticLog.report().contains("settings-test"))
+                capture("diagnostics-preview.png")
+                compose.onNodeWithTag("copy-log").performClick()
+                compose.onNodeWithText(uiString(R.string.copied)).assertExists()
+                androidx.test.espresso.Espresso.pressBack()
+                logging.assertIsOn()
+                androidx.test.espresso.Espresso.pressBack()
+                options.assertTextContains(uiString(R.string.diagnostics_active)).performClick()
+                logging.performClick().assertIsOff()
+                assertTrue(DiagnosticLog.report().isEmpty())
+                assertEquals(0L, DiagnosticLog.detailUntil.value)
+                logging.performClick()
+                compose.onNodeWithTag("clear-log").performScrollTo().performClick()
+                assertTrue(DiagnosticLog.report().isEmpty())
+                logging.performClick().assertIsOff()
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system") }
+                DiagnosticLog.enable(false)
+                runBlocking { vm.logout().join() }
+            }
         }
     }
 

@@ -4543,11 +4543,9 @@
   "podcastPublishers": {
     "cancel": "取消",
     "closeDialog": "关闭出品方归属",
-    "confirmAffiliation": "确认出品方",
     "confirmAndSave": "确认并保存",
     "currentAffiliation": "当前归属：{{name}}",
     "dialogTitle": "出品方归属",
-    "editAffiliation": "修改出品方归属",
     "inputPublisherName": "输入出品方名称",
     "label": "出品方：",
     "loadDetailsFailed": "资料加载失败",
@@ -4559,6 +4557,7 @@
     "saveFailed": "保存失败，请重试。",
     "saving": "保存中…",
     "selectPublisher": "选择出品方",
+    "setPublisher": "设置出品方",
     "sourceAuthorNotice": "来源作者：{{author}}。作者署名仅作参考，确认后才会加入同出品方聚合。",
     "unconfirmed": "未确认",
     "unlinkPublisher": "解除出品方关联"
@@ -5031,7 +5030,6 @@
     "unfavorite": "取消收藏",
     "unfollow": "取消关注",
     "unfollowed": "已取消关注，收听进度已保留",
-    "unknownAuthor": "未知播客主",
     "unknownCreator": "未知创作者",
     "unplayedCount": "{{count}} 未听",
     "unsave": "取消个人保存",

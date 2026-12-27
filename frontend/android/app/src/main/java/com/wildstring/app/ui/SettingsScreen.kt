@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -94,6 +96,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     var password by remember(settingsOwner) { mutableStateOf(false) }
     var servers by remember(settingsOwner) { mutableStateOf(false) }
     var logout by remember(settingsOwner) { mutableStateOf(false) }
+    var developerOptions by remember(settingsOwner) { mutableStateOf(false) }
     var diagnostics by remember(settingsOwner) { mutableStateOf(false) }
     var crashReports by remember(settingsOwner) { mutableStateOf(false) }
     var downloadTasks by remember(settingsOwner) { mutableStateOf(false) }
@@ -145,7 +148,24 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
                 sidebarScrollState = sidebarScroll, sidebar = sidebar) { displayed ->
             when (displayed) {
-                null -> Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                null -> if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone) {
+                    SettingsGroup {
+                        SettingsAction(stringResource(SettingsSection.Account.title), SettingsSection.Account.icon,
+                            subtitle = state.account?.let {
+                                "${it.displayName?.takeIf(String::isNotBlank) ?: it.username} · ${stringResource(roleLabel(it.profile))}"
+                            }, tag = "category-account") { section = SettingsSection.Account }
+                    }
+                    SettingsGroup(stringResource(R.string.settings_listening_section)) {
+                        for (item in listOf(SettingsSection.Playback, SettingsSection.Podcast, SettingsSection.Storage)) {
+                            SettingsAction(stringResource(item.title), item.icon, tag = "category-${item.name.lowercase()}") { section = item }
+                        }
+                    }
+                    SettingsGroup(stringResource(R.string.settings_app_section)) {
+                        for (item in listOf(SettingsSection.Appearance, SettingsSection.Assistant, SettingsSection.About)) {
+                            SettingsAction(stringResource(item.title), item.icon, tag = "category-${item.name.lowercase()}") { section = item }
+                        }
+                    }
+                } else Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                     Column {
                         SettingsSection.entries.forEach { item ->
                             SettingsAction(stringResource(item.title), item.icon,
@@ -493,6 +513,10 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 SettingsSection.About -> {
                     SettingsGroup() {
                         com.wildstring.app.update.UpdateSettings()
+                        val logging by DiagnosticLog.enabled.collectAsStateWithLifecycle()
+                        SettingsAction(stringResource(R.string.developer_options), Icons.Default.Code,
+                            subtitle = stringResource(if (logging) R.string.diagnostics_active else R.string.diagnostics_idle),
+                            tag = "developer-options") { developerOptions = true }
                         SettingsAction(
                             stringResource(R.string.settings_crash_reports),
                             Icons.Default.BugReport,
@@ -525,6 +549,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         }
     }
     if (servers) ServersScreen(vm) { servers = false }
+    if (developerOptions) DeveloperOptionsDialog { developerOptions = false }
     if (diagnostics) PlaybackDiagnosticsDialog(vm) { diagnostics = false }
     if (crashReports) CrashReportsDialog { crashReports = false }
     if (downloadTasks) PodcastDownloadQueueDialog(vm = vm, onDismiss = { downloadTasks = false })

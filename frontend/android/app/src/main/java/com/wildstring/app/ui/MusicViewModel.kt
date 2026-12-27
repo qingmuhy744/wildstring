@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import android.content.ComponentName
@@ -258,6 +260,8 @@ class MusicViewModel @Inject constructor(
     private var albumNavigationJob: Job? = null
     private var lyricTrack: String? = null
     private var invalidationMessage: String? = null
+    // Invalidation erases the saved account before the login form opens.
+    private var expiredAccountId: String? = null
     private var supersededInvalidationSelection: String? = null
     @Volatile private var authGeneration = 0
     private var loadGeneration = 0L
@@ -417,6 +421,8 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { repository.session.invalidations.collect { selection ->
             yield()
             if (selection == supersededInvalidationSelection || selection != repository.session.requestState()?.selection.orEmpty()) return@collect
+            if (DiagnosticLog.enabled.value) expiredAccountId = mutable.value.account?.id
+            DiagnosticLog.record("session", "invalidated")
             cast.reset()
             authGeneration++; optimisticFavorites.clear(); pendingPodcastFavorites.value = emptySet(); podcastFavoriteOverrides.value = emptyMap()
             loadGeneration++; loadJob?.cancel(); lyricJob?.cancel(); lyricTrack = null; pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); tabs.clear(); history.clear(); repository.knownTracks.clear(); controller?.stop(); controller?.clearMediaItems(); bookPlayback.stopAndClose()
@@ -442,6 +448,7 @@ class MusicViewModel @Inject constructor(
     }
 
     private fun resumeServer() {
+        DiagnosticLog.record("session.restore", "checking")
         mutable.update { it.copy(restore = SessionRestore.Checking, error = null, connecting = true) }
         selectionJob = viewModelScope.launch {
             val generation = authGeneration
@@ -459,9 +466,11 @@ class MusicViewModel @Inject constructor(
                 val status = repository.status()
                 requireSelection()
                 if (status.authenticated) {
+                    DiagnosticLog.record("session.restore", "accepted")
                     val changed = repository.acceptAccount(status.user)
                     if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
                     if (changed) {
+                        DiagnosticLog.enable(false)
                         pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); controller?.stop(); controller?.clearMediaItems()
                         mutable.update { connectionState().copy(account = status.user, connected = true) }
                     }
@@ -469,10 +478,14 @@ class MusicViewModel @Inject constructor(
                         account = status.user, serverVersion = status.version, serverBuild = status.build,
                         supportsRichMetadataFilters = status.supportsRichMetadataFilters) }
                     load()
-                } else repository.session.invalidate()
+                } else {
+                    DiagnosticLog.record("session.restore", "unauthenticated")
+                    repository.session.invalidate()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                DiagnosticLog.record("session.restore", if (e is IOException) "unreachable" else "failed")
                 if (generation == authGeneration) mutable.update {
                     it.copy(error = if (it.connected && e is IOException) null else friendlyError(e),
                         restore = if (it.connected) SessionRestore.Idle else SessionRestore.Unreachable, offline = it.connected)
@@ -544,6 +557,7 @@ class MusicViewModel @Inject constructor(
         selectionJob?.cancel()
         selectionJob = viewModelScope.launch {
             stopForServerChange()
+            DiagnosticLog.enable(false)
             repository.session.selectServer(id)
             repository.downloads.switchScope()
             mutable.value = initialConnection()
@@ -555,7 +569,7 @@ class MusicViewModel @Inject constructor(
         val canonical = ServerAddress.normalize(url, localHttp).toString()
         require(repository.session.servers.value.none { it.url == canonical && it.id != id }) { AppLanguage.string(R.string.vm_server_already_saved) }
         val changedActive = id != null && id == repository.session.activeServerId && old?.url != canonical
-        if (changedActive) { selectionJob?.cancel(); stopForServerChange() }
+        if (changedActive) { selectionJob?.cancel(); stopForServerChange(); DiagnosticLog.enable(false) }
         val saved = repository.session.saveServer(id, url, name, localHttp)
         if (changedActive) { repository.downloads.switchScope(); mutable.value = connectionState() }
         return saved
@@ -568,6 +582,7 @@ class MusicViewModel @Inject constructor(
         selectionJob?.cancel()
         selectionJob = viewModelScope.launch {
             stopForServerChange()
+            DiagnosticLog.enable(false)
             repository.session.removeServer(id)
             bookDirectories.clear()
             repository.clearBookshelfStorage()
@@ -603,6 +618,14 @@ class MusicViewModel @Inject constructor(
                     }
                 }
                 if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
+                if (DiagnosticLog.enabled.value) {
+                    val previous = repository.session.account?.id ?: expiredAccountId
+                    if (previous == null || previous != authenticated.user?.id || repository.session.endpoint != base) {
+                        DiagnosticLog.enable(false)
+                    }
+                }
+                expiredAccountId = null
+                DiagnosticLog.record("session", if (credentials == null) "qr_login" else "signed_in")
                 repository.session.configure(server, localHttp)
                 repository.session.write(null)
                 repository.session.write(cookie)
@@ -618,6 +641,7 @@ class MusicViewModel @Inject constructor(
         }.also { selectionJob = it }
     }
     fun logout(): Job {
+        DiagnosticLog.enable(false)
         selectionJob?.cancel()
         return viewModelScope.launch {
             stopForServerChange()
@@ -640,6 +664,7 @@ class MusicViewModel @Inject constructor(
 
     suspend fun changePassword(current: String, next: String) {
         repository.changePassword(current, next)
+        DiagnosticLog.record("session", "password_changed")
         invalidationMessage = AppLanguage.string(R.string.vm_password_changed_relogin)
         repository.session.invalidate()
     }

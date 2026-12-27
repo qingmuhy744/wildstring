@@ -155,7 +155,14 @@ class LoginDevicesTest {
         }
         fixture { vm, url ->
             capture("login-form")
-            compose.onAllNodes(hasSetTextAction())[0].performTextReplacement(url)
+            val server = compose.onAllNodes(hasSetTextAction())[0]
+            server.performTextClearance()
+            compose.onNode(hasText(uiString(R.string.qr_login)) and hasClickAction()).performScrollTo().performClick()
+            server.assertIsFocused()
+            compose.onNodeWithText(uiString(R.string.qr_server_required), useUnmergedTree = true).assertExists()
+            assertTrue(requests.none { it.path?.endsWith("/qr/start") == true })
+            capture("login-address-hint")
+            server.performTextReplacement(url)
             fun start() {
                 compose.onNode(hasText(uiString(R.string.qr_login)) and hasClickAction()).performScrollTo().performClick()
             }

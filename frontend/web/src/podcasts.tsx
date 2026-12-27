@@ -45,7 +45,8 @@ import { cleanPodcastDescription, renderPodcastDescription } from './podcast-des
 import { podcastEpisodeToTrack } from './podcast-track';
 import { RowMenu } from './row-menu';
 import {
-  PublisherAffiliation,
+  PodcastByline,
+  PublisherEditor,
   type PodcastPublisher,
   type PublisherDetail,
 } from './podcast-publishers';
@@ -317,6 +318,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const loadMoreButton = useRef<HTMLButtonElement>(null);
   const [pageError, setPageError] = useState<PodcastLoadError | null>(null);
   const [appending, setAppending] = useState(false);
+  const moreActions = useRef<HTMLButtonElement>(null);
+  const [editingPublisher, setEditingPublisher] = useState<string>();
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
   const [followBusy, setFollowBusy] = useState<string | null>(null);
   const overviewPodcasts = publisherView?.podcasts ?? podcasts;
@@ -625,6 +628,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     setDetailError(null);
     setDetailTarget(null);
     setSelectedPodcast(null);
+    setEditingPublisher(undefined);
     setSelectedDetail(null);
   }
 
@@ -732,6 +736,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   const publisherSaved = (detail: PodcastDetail) => {
+    setEditingPublisher(undefined);
     setSelectedPodcast(detail.podcast);
     setSelectedDetail((old) => old && { ...old, podcast: detail.podcast });
     setPodcasts((items) =>
@@ -1233,6 +1238,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           </button>
           <Menu.Root modal={false}>
             <Menu.Trigger
+              ref={moreActions}
               className="podcasts-action-btn podcasts-more-trigger"
               aria-label={t('podcasts.moreActions')}
               title={t('podcasts.moreMenuTitle')}
@@ -1258,6 +1264,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   >
                     {t('podcasts.playbackCache')}
                   </Menu.Item>
+                  {selectedPodcast && canEditPublishers && (
+                    <Menu.Item
+                      nativeButton
+                      render={<button type="button" />}
+                      onClick={() => {
+                        moreActions.current?.focus({ preventScroll: true });
+                        setEditingPublisher(selectedPodcast.id);
+                      }}
+                    >
+                      {t('podcastPublishers.setPublisher')}
+                    </Menu.Item>
+                  )}
                   {!showingDetail && (
                     <Menu.Item
                       render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
@@ -1337,17 +1355,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             </div>
             <div className="podcast-meta-info">
               <h1>{selectedPodcast.title}</h1>
-              <div className="podcast-meta-subline">
-                <p className="podcast-meta-author">
-                  {selectedPodcast.author || t('podcasts.unknownAuthor')}
-                </p>
-                <PublisherAffiliation
-                  podcast={selectedPodcast}
-                  canEdit={canEditPublishers}
-                  onOpen={(publisher) => void openPublisher(publisher)}
-                  onSaved={publisherSaved}
-                />
-              </div>
+              <PodcastByline podcast={selectedPodcast} onOpen={openPublisher} />
               <div className="podcast-meta-stats">
                 {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
                 {selectedPodcast.unplayed_episodes > 0 && (
@@ -1441,6 +1449,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 </button>
               )}
             </RowMenu>
+            {canEditPublishers && editingPublisher === selectedPodcast.id && (
+              <PublisherEditor
+                podcast={selectedPodcast}
+                onClose={() => setEditingPublisher(undefined)}
+                onSaved={publisherSaved}
+              />
+            )}
             {canManageSources && peopleShow === selectedPodcast.id && (
               <ShowPeople
                 podcastId={peopleShow}

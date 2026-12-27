@@ -1,5 +1,7 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
@@ -56,7 +58,10 @@ class WildStringApplication : Application() {
 object ApplicationModule {
     @Provides @Singleton fun client(session: SessionStore, cache: ClientCache): OkHttpClient = OkHttpClient.Builder()
         .cookieJar(okhttp3.CookieJar.NO_COOKIES)
-        .addInterceptor(OriginGuard({ session.endpoint }, profile = session::cacheScope, unauthorized = session::invalidate))
+        .addInterceptor(OriginGuard({ session.endpoint }, profile = session::cacheScope, unauthorized = {
+            DiagnosticLog.record("session", "http_401")
+            session.invalidate()
+        }))
         .addInterceptor(ScopedSessionInterceptor(session::requestState, session::cookieFor, session::cookieFrom))
         .addInterceptor(CoverCacheInterceptor(cache, session))
         .addInterceptor(AgentTimeoutInterceptor())

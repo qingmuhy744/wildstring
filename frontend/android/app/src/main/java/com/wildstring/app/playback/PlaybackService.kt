@@ -1,5 +1,7 @@
 package com.wildstring.app.playback
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
@@ -573,12 +575,14 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (DiagnosticLog.enabled.value) DiagnosticLog.record("playback.error", error.errorCode.toString())
                 if (error.errorCode in listOf(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
                     val address = repository.session.activeRouteUrl
                     scope.launch { repository.connectionRoutes.playbackConnectionFailed(address) }
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (DiagnosticLog.enabled.value) DiagnosticLog.record("playback.transition", reason.toString())
                 heart.cancel()
                 engine.setPauseAtEndOfMediaItems(podcastEpisodeId(mediaItem?.mediaMetadata?.extras?.getString("track_id")) != null)
                 gainProcessor.factor = 1f; refreshGain()

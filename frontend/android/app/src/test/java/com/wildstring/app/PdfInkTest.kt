@@ -85,6 +85,9 @@ class PdfInkTest {
         assertNull(prefs.screenTop(1, -1100f, 2100f, 1000f))
         assertEquals(-250f, prefs.screenTop(-1, -1100f, 2100f, 1000f))
         assertNull(prefs.screenTop(-1, 0f, 2100f, 1000f))
+        // A neighbouring sheet is already visible. Never step back against the requested direction.
+        assertNull(prefs.screenTop(1, -1250f, 2100f, 1000f))
+        assertNull(prefs.screenTop(-1, 150f, 2100f, 1000f))
         assertNull(prefs.copy(screens = false).screenTop(1, 0f, 2100f, 1000f))
     }
 

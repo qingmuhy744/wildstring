@@ -620,7 +620,7 @@
     <string name="settings_crash_reports">崩溃日志与排查</string>
     <string name="settings_crash_reports_summary">查看、复制或导出应用闪退堆栈</string>
     <string name="crash_reports_empty_title">暂无崩溃记录</string>
-    <string name="crash_reports_empty_desc">应用运行正常。如后续遇到闪退，异常堆栈与设备信息将自动保存在这里，方便复制排查。</string>
+    <string name="crash_reports_empty_desc">发生闪退时，异常类型和调用栈会保存在本机。</string>
     <string name="crash_detected_message">检测到应用上次异常退出</string>
     <string name="crash_view_action">查看日志</string>
     <string name="crash_reports_count">共 %1$d 条崩溃记录</string>

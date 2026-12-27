@@ -541,7 +541,10 @@ class BookshelfRealBackendTest {
             surface()
             compose.runOnIdle { vm.settings.appearance("light") }
             shown("pdf-ask")
-            snapshot("toolbar")
+            val firstPage = surface().fetchSemanticsNode().boundsInWindow
+            capture("pdf-toolbar.png") { frame ->
+                frame.getPixel(firstPage.center.x.toInt(), (firstPage.top + firstPage.height * .38f).toInt()) == android.graphics.Color.WHITE
+            }
             compose.onNodeWithTag("pdf-ask").performClick()
             snapshot("ask-tools")
             surface().performTouchInput { swipe(Offset(width * .17f, height * .43f), Offset(width * .81f, height * .54f), 300) }
@@ -980,14 +983,38 @@ class BookshelfRealBackendTest {
                 }
                 capture("pdf-width.png")
                 if (bounds.width > bounds.height) {
-                    surface().performTouchInput { swipeUp() }
-                    compose.waitForIdle()
+                    // Stop with the bottom of page one and the heading of page two both visible.
+                    val beforeScroll = runBlocking { api.pdfInk(path, owner).strokes }
+                    val travel = bounds.width * 560f / 420f - bounds.height * .30f
+                    val drags = kotlin.math.ceil(travel / (bounds.height * .60f)).toInt()
+                    fun scrollToPage(index: Int) {
+                        repeat(drags) {
+                            surface().performTouchInput {
+                                down(Offset(width * .76f, height * if (index == 1) .83f else .17f))
+                                moveBy(Offset(0f, travel / drags * if (index == 1) -1f else 1f), delayMillis = 120)
+                                move(delayMillis = 180)
+                                up()
+                            }
+                        }
+                        compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == index } }
+                        compose.onNodeWithTag("pdf-page-number").assertContentDescriptionEquals(uiString(R.string.pdf_page, index + 1, 2))
+                    }
+                    scrollToPage(1)
                     val header = compose.onNodeWithTag("pdf-page-number").fetchSemanticsNode().boundsInRoot
                     val frame = instrument.uiAutomation.takeScreenshot()
                     val top = frame.getPixel(frame.width / 2, header.center.y.toInt())
                     frame.recycle()
                     assertTrue("Overlay top bar covers scrolled PDF", top != android.graphics.Color.WHITE)
-                    capture("pdf-pan.png")
+                    capture("pdf-pan.png") { image ->
+                        val x = (bounds.left + bounds.width * .82f).toInt()
+                        val above = (bounds.top + .22f * bounds.height).toInt()
+                        val below = (bounds.top + .40f * bounds.height).toInt()
+                        image.getPixel(x, above) == android.graphics.Color.WHITE &&
+                            image.getPixel(x, below) == android.graphics.Color.WHITE &&
+                            (above..below).any { image.getPixel(x, it) != android.graphics.Color.WHITE }
+                    }
+                    scrollToPage(0)
+                    assertEquals(beforeScroll, runBlocking { api.pdfInk(path, owner).strokes })
                 }
                 // Center tap toggles overlay chrome without shifting PDF viewport.
                 val beforeBounds = surface().fetchSemanticsNode().boundsInRoot
@@ -1385,9 +1412,34 @@ class BookshelfRealBackendTest {
                         compose.runOnIdle { activeController.isPlaying }
                 }
                 assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
-                compose.onNodeWithContentDescription(uiString(R.string.pod_player_rewind_15)).assertHasClickAction()
-                compose.onNodeWithContentDescription(uiString(R.string.pod_player_forward_30)).assertHasClickAction()
+                val rewind = compose.onNodeWithContentDescription(uiString(R.string.pod_player_rewind_15))
+                val forward = compose.onNodeWithContentDescription(uiString(R.string.pod_player_forward_30))
+                val tablet = compose.activity.resources.configuration.run { minOf(screenWidthDp, screenHeightDp) >= 600 }
                 capture("reader-companion-audio-light.png")
+                if (tablet) {
+                    rewind.assertDoesNotExist()
+                    forward.assertDoesNotExist()
+                    val capsule = compose.onNodeWithTag("book-reader-audio-bar").fetchSemanticsNode().boundsInRoot
+                    val bottomBar = compose.onNodeWithTag("book-reader-bottom-bar").fetchSemanticsNode().boundsInRoot
+                    assertTrue(capsule.width < bottomBar.width)
+                    assertEquals(bottomBar.center.x, capsule.center.x, 1f)
+                    val play = compose.onNodeWithTag("book-reader-audio-play")
+                    play.performClick()
+                    compose.waitUntil(5_000) { compose.runOnIdle { !activeController.isPlaying } }
+                    compose.onNodeWithTag("book-reader-audio-open").performClick()
+                    compose.waitUntil(5_000) { compose.onNodeWithTag("book-audio-player").isDisplayed() }
+                    rewind.assertHasClickAction()
+                    forward.assertHasClickAction()
+                    compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label)).assertIsEnabled()
+                    compose.onNodeWithTag("book-audio-collapse").performClick()
+                    compose.waitUntil(5_000) { !compose.onNodeWithTag("book-audio-player").isDisplayed() }
+                    assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
+                    play.performClick()
+                    compose.waitUntil(10_000) { compose.runOnIdle { activeController.isPlaying } }
+                } else {
+                    rewind.assertHasClickAction()
+                    forward.assertHasClickAction()
+                }
                 if (compose.onAllNodesWithTag("book-reader-pager").fetchSemanticsNodes().isEmpty()) {
                     compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                     compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()

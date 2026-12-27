@@ -1,0 +1,11 @@
+<resources>
+    <string name="reader_paper_white">白纸</string>
+    <string name="reader_paper_warm">暖纸</string>
+    <string name="reader_paper_sage">青灰</string>
+    <string name="reader_paper_night">夜墨</string>
+    <string name="reader_paper_custom">自选</string>
+    <string name="reader_paper_red">红</string>
+    <string name="reader_paper_green">绿</string>
+    <string name="reader_paper_blue">蓝</string>
+    <string name="reader_open_player">打开有声书播放器</string>
+</resources>

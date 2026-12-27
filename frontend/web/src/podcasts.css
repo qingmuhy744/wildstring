@@ -389,13 +389,9 @@
   margin: 0;
 }
 
-.podcast-meta-info :is(.podcast-publisher-affiliation, .publisher-unconfirmed) {
-  font-size: inherit;
-}
-
-.podcast-meta-info :is(.podcast-publisher-link, .podcast-refresh-btn) {
+.podcast-meta-info .podcast-publisher-link {
+  min-width: 28px;
   min-height: 28px;
-  font-size: 12px;
 }
 
 .podcast-available {
@@ -2444,11 +2440,10 @@
 
 .podcast-publisher-affiliation {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  font-size: 0.9rem;
+  white-space: nowrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
 }
 
 .podcast-publisher-link {
@@ -2466,8 +2461,7 @@
   cursor: pointer;
 }
 
-.publisher-help,
-.publisher-unconfirmed {
+.publisher-help {
   color: var(--muted);
   font-size: 0.85rem;
 }

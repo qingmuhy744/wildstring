@@ -1,10 +1,13 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.content.ClipboardManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -272,13 +275,34 @@ class BookReaderSelectionTest {
                 checkFullscreen("scroll", animate = true)
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
-                compose.onNodeWithText(uiString(R.string.books_indent_value, 2)).assertIsDisplayed()
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("book-reader-tools").fetchSemanticsNodes().isEmpty() }
                 auditShot("reader-settings")
+                val custom = compose.onNodeWithText(uiString(R.string.reader_paper_custom))
+                custom.performClick().assertIsSelected()
+                for (channel in listOf(R.string.reader_paper_red, R.string.reader_paper_green, R.string.reader_paper_blue)) {
+                    compose.onNodeWithContentDescription(uiString(channel))
+                        .performSemanticsAction(SemanticsActions.SetProgress) { it(64f) }
+                }
+                auditShot("reader-custom-paper")
+                assertTrue(body.layout().layoutInput.style.color.luminance() > .8f)
+                val warm = compose.onNodeWithText(uiString(R.string.reader_paper_warm))
+                warm.performClick().assertIsSelected()
+                assertTrue(body.layout().layoutInput.style.color.luminance() < .1f)
+                compose.onNodeWithText(uiString(R.string.books_indent_value, 2)).performScrollTo().assertIsDisplayed()
                 val decreaseIndent = uiString(R.string.books_decrease, uiString(R.string.books_indent))
                 compose.onNodeWithContentDescription(decreaseIndent).performClick()
                 compose.onNodeWithText(uiString(R.string.books_indent_value, 1)).assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.books_type_reset)).performScrollTo().performClick()
+                warm.performScrollTo().assertIsSelected()
+                androidx.test.espresso.Espresso.pressBack()
+                assertEquals(72f, inset(), 1f)
+                auditShot("reader-warm-paper")
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                val darkMode = compose.onNodeWithText(uiString(R.string.books_dark))
+                darkMode.assertIsNotSelected().performClick().assertIsSelected()
+                compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
+                custom.assertIsSelected()
+                compose.onNodeWithText(uiString(if (appearance == "dark") R.string.reader_paper_night else R.string.reader_paper_white)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_close)).performClick()
                 compose.waitForIdle()
                 val footer = compose.onNodeWithTag("book-reader-chapter-footer")
@@ -381,7 +405,19 @@ class BookReaderSelectionTest {
                     swipeLeft()
                 }
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("After the river").fetchSemanticsNodes().isNotEmpty() }
+                DiagnosticLog.enable(true)
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithTag("book-reader-tools").assertDoesNotExist()
+                stage.assertIsDisplayed()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5_000) { !stage.isDisplayed() && compose.onNodeWithTag("book-progress-actions").isDisplayed() }
+                val log = DiagnosticLog.report()
+                assertEquals(listOf("reader.back system_tools", "reader.back system_exit", "reader exit"),
+                    log.lineSequence().map { it.substringAfter("  ") }.filter { it.startsWith("reader") }.toList())
+                assertTrue(!log.contains("After the river"))
             } finally {
+                DiagnosticLog.enable(false)
                 compose.runOnIdle {
                     vm.settings.appearance("system")
                     vm.repository.session.invalidate()
