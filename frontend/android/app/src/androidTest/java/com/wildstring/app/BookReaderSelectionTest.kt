@@ -19,9 +19,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.ui.ModelPackState
 import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.ui.NoteIndex
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -182,6 +185,111 @@ class BookReaderSelectionTest {
                 compose.onNodeWithText(uiString(R.string.ask_outline)).assertIsDisplayed()
             } finally {
                 DiagnosticLog.enable(false)
+                compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
+    @Test fun shelfTagsAndHandwritingSearch() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val appearance = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        fun capture(name: String) {
+            if (InstrumentationRegistry.getArguments().getString("auditTheme") == null) return
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 3_000)
+            auditShot(name)
+        }
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(shelf = """{"items":[
+                {"id":"essays","title":"沿河而行","authors":["林川"],"library_id":"fiction","has_ebook":true,"tags":["散文","旅行"]},
+                {"id":"photos","title":"山川影集","authors":["江月"],"library_id":"fiction","has_ebook":true,"tags":["旅行摄影"],
+                    "ebook_summary":{"format":"pdf","chapter_count":12,"total_chars":0}}
+            ],"total":2}""")
+            server.start()
+            var indexDir: java.io.File? = null
+            try {
+                val login = compose.runOnIdle {
+                    vm.repository.session.invalidate()
+                    vm.connect(server.url("/").toString(), "reader", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.settings.appearance(appearance) }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$appearance").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("nav-books").performClick()
+                val photos = compose.onNodeWithTag("book-card-photos")
+                val essays = compose.onNodeWithTag("book-card-essays")
+                compose.waitUntil(10_000) { photos.isDisplayed() }
+                val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
+                if (phone) compose.onNodeWithTag("books-open-filters").performClick()
+                compose.onNodeWithTag("books-tag-filter").performScrollTo().performClick()
+                compose.onNodeWithText("散文").assertIsDisplayed()
+                compose.onNodeWithText("旅行摄影").assertIsDisplayed()
+                capture("shelf-tag-menu")
+                compose.onNodeWithText("旅行").performClick()
+                if (phone) compose.onNodeWithTag("books-apply-filters").performClick()
+                essays.assertIsDisplayed()
+                photos.assertDoesNotExist()
+                capture("shelf-tag-results")
+
+                compose.onNodeWithTag("books-search-mode-notes").performClick()
+                if (phone) compose.onNodeWithTag("books-open-search").performClick()
+                compose.onNodeWithText(uiString(R.string.shelf_find_notes), useUnmergedTree = true).assertIsDisplayed()
+                capture("shelf-note-search")
+                val search = compose.onNodeWithTag("books-search")
+                search.performTextReplacement("非常轻柔")
+                val models = compose.onNodeWithTag("books-note-models")
+                val noMatch = compose.onNodeWithText(uiString(R.string.search_notes_no_matches))
+                compose.waitUntil(5_000) { noMatch.isDisplayed() }
+                capture("shelf-note-empty")
+                if (vm.handwritingModels.state("zh-Hans") == ModelPackState.Downloaded) {
+                    compose.onNodeWithText(uiString(R.string.shelf_ink_check)).assertIsDisplayed()
+                    models.assertDoesNotExist()
+                } else {
+                    models.assertIsDisplayed().performClick()
+                    val language = compose.onNodeWithTag("ink-model-row-zh-Hans")
+                    compose.waitUntil(5_000) { language.isDisplayed() }
+                    capture("shelf-note-model")
+                    compose.onNodeWithTag("settings-back").performClick()
+                    compose.onNodeWithTag("settings-page").assertDoesNotExist()
+                }
+
+                // The PDF is excluded by the book tag. A new local note should still appear without typing again.
+                indexDir = checkNotNull(NoteIndex.directoryFor(compose.activity, vm.repository.session.storageScope(), "photos", "edition"))
+                NoteIndex.writeBookMeta(indexDir, "photos", "山川影集", "edition")
+                runBlocking { NoteIndex(indexDir).putRecognized(2, 1, "zh-Hans", "山间的风非常轻柔", null) }
+                val hit = compose.onNodeWithTag("books-local-note-hit-photos-2")
+                compose.waitUntil(5_000) { hit.isDisplayed() }
+                hit.assertTextContains("山间的风非常轻柔").assertHasClickAction()
+                search.assertTextContains("非常轻柔")
+                noMatch.assertDoesNotExist()
+                capture("shelf-note-hit")
+
+                // A failed server request must leave the local result usable. A retry merges the same page.
+                search.performTextReplacement("山间")
+                val retry = compose.onNodeWithText(uiString(R.string.books_retry))
+                compose.waitUntil(5_000) { retry.isDisplayed() && hit.isDisplayed() }
+                noMatch.assertDoesNotExist()
+                retry.performClick()
+                val synced = compose.onNodeWithTag("books-note-hit-synced")
+                compose.waitUntil(5_000) { synced.isDisplayed() }
+                hit.assertDoesNotExist()
+
+                if (phone) compose.onNodeWithTag("books-close-search").performClick() else search.performTextClearance()
+                compose.onNodeWithTag("books-search-mode-books").performClick()
+                essays.assertIsDisplayed()
+                photos.assertDoesNotExist()
+                if (phone) {
+                    compose.onNodeWithTag("books-clear-active-filters").performClick()
+                    compose.onNodeWithTag("books-open-search").performClick()
+                } else {
+                    compose.onNodeWithTag("books-tag-filter").performClick()
+                    compose.onNodeWithText(uiString(R.string.books_all_tags)).performClick()
+                }
+                photos.assertIsDisplayed()
+                search.performTextReplacement("摄影")
+                photos.assertIsDisplayed()
+                essays.assertDoesNotExist()
+            } finally {
+                indexDir?.deleteRecursively()
                 compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
             }
         }
@@ -553,9 +661,10 @@ class BookReaderSelectionTest {
         }
     }
 
-    private fun fixture(withProgress: Boolean = false) = object : Dispatcher() {
+    private fun fixture(withProgress: Boolean = false, shelf: String? = null) = object : Dispatcher() {
         val firstContents = java.util.concurrent.atomic.AtomicBoolean(!withProgress)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
+        val firstInkSearch = java.util.concurrent.atomic.AtomicBoolean(true)
         val paired = """{"id":"paired","title":"$pairedTitle","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
             "progress_status":"in_progress","resume_kind":"listening",
             "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
@@ -577,10 +686,14 @@ class BookReaderSelectionTest {
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
                 path.endsWith("/notifications") -> json("""{"items":[],"total":0,"unread_count":3}""")
-                path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
+                path.endsWith("/books") -> json(shelf ?: """{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
                 path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "旧桥" ->
                     json("""{"items":[{"id":"river-hit","book_id":"river","book_title":"沿河而行","kind":"annotation_note",
                         "chapter_title":"第一章","spine_index":3,"excerpt":"旧桥的另一边"}],"total":1}""")
+                path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "山间" ->
+                    if (firstInkSearch.getAndSet(false)) json("{}").setResponseCode(503)
+                    else json("""{"items":[{"id":"synced","book_id":"photos","book_title":"山川影集","kind":"pdf_ink",
+                        "page":2,"sha256":"edition","excerpt":"山间的风非常轻柔"}],"total":1}""")
                 path.endsWith("/books/river") -> json(book)
                 // A generic success response from a server without chapter history must leave the reader usable.
                 path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")

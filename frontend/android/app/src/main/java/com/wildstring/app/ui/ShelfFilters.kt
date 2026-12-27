@@ -37,9 +37,22 @@ internal data class ShelfFilters(
     val library: String? = null,
     val format: String = "all",
     val status: String = "all",
+    val tag: String? = null,
     val series: String? = null,
     val grouped: Boolean = true,
-) : java.io.Serializable
+) : java.io.Serializable {
+    fun withLibrary(library: String?): ShelfFilters =
+        if (library == this.library) this else copy(library = library, tag = null, series = null)
+}
+
+internal fun extractTagOptions(books: List<BookSummary>, libraryFilter: String?): List<String> =
+    books.asSequence()
+        .filter { libraryFilter == null || it.libraryId == libraryFilter }
+        .flatMap { it.tags.orEmpty() }
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .toSortedSet(String.CASE_INSENSITIVE_ORDER)
+        .toList()
 
 @Composable
 internal fun ShelfFilterBar(
@@ -47,6 +60,7 @@ internal fun ShelfFilterBar(
     onMode: (Boolean) -> Unit,
     books: List<BookSummary>,
     libraries: List<BookLibrary>,
+    tags: List<String>,
     series: List<BookSeriesGroup>,
     filters: ShelfFilters,
     onChange: (ShelfFilters) -> Unit,
@@ -73,7 +87,7 @@ internal fun ShelfFilterBar(
             ShelfMenu(
                 R.string.books_filter_library, "books-library-filter", panel, value.library,
                 listOf(null to stringResource(R.string.books_all_libraries)) + libraries.map { it.id to it.name },
-            ) { update(value.copy(library = it, series = if (value.library == it) value.series else null)) }
+            ) { update(value.withLibrary(it)) }
         }
         if (notes) return
         ShelfMenu(R.string.books_filter_format, "books-format-filter", panel, value.format, formats) {
@@ -81,6 +95,15 @@ internal fun ShelfFilterBar(
         }
         ShelfMenu(R.string.books_filter_status, "books-status-filter", panel, value.status, statuses) {
             update(value.copy(status = it))
+        }
+        val availableTags = if (value.library == filters.library) tags else {
+            remember(books, value.library) { extractTagOptions(books, value.library) }
+        }
+        if (availableTags.isNotEmpty()) {
+            ShelfMenu(
+                R.string.books_field_tags, "books-tag-filter", panel, value.tag,
+                listOf(null to stringResource(R.string.books_all_tags)) + availableTags.map { it to it },
+            ) { update(value.copy(tag = it)) }
         }
         if (groups.isNotEmpty()) {
             ShelfMenu(
@@ -128,13 +151,14 @@ internal fun ShelfFilterBar(
             if (!notes) {
                 formats.find { it.first != "all" && it.first == filters.format }?.let { add(it.second) }
                 statuses.find { it.first != "all" && it.first == filters.status }?.let { add(it.second) }
+                filters.tag?.let { add(it) }
                 series.find { it.key == filters.series }?.let { add(it.seriesName) }
             }
         }
         PhoneShelfBar(
             notes, onMode, onSearch, showFilters = !notes || libraries.size > 1 || active.isNotEmpty(),
             active = active, onFilters = { draft = filters },
-            clear = { onChange(if (notes) filters.copy(library = null) else ShelfFilters(grouped = filters.grouped)) },
+            clear = { onChange(if (notes) filters.withLibrary(null) else ShelfFilters(grouped = filters.grouped)) },
             more = more,
         )
     }

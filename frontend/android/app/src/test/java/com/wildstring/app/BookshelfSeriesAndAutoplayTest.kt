@@ -10,7 +10,9 @@ import com.google.gson.JsonParser
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.BookMediaTransport
 import com.wildstring.app.ui.BookPlaybackController
+import com.wildstring.app.ui.ShelfFilters
 import com.wildstring.app.ui.draftKindLabel
+import com.wildstring.app.ui.extractTagOptions
 import com.wildstring.app.ui.localizeNoticeTitle
 import com.wildstring.app.ui.summarizeBookOrRuleDraft
 import java.net.InetAddress
@@ -71,6 +73,23 @@ class BookshelfSeriesAndAutoplayTest {
         val allOptions = extractSeriesOptions(listOf(noProgress, vol1, vol2, otherAlpha), libraryFilter = "lib-1")
         assertEquals(listOf("雨夜系列", "Beta Series"), allOptions.map { it.seriesName })
         assertEquals(500.0, allOptions.first().latestProgressAt, 0.001)
+    }
+
+    @Test fun tagOptionsAndSelectionsFollowTheCurrentLibrary() {
+        val books = listOf(
+            testBook("a", "雨夜").copy(tags = listOf("小说", " Sci-Fi ", " ")),
+            testBook("b", "星河").copy(tags = listOf("sci-fi")),
+            testBook("c", "自传", libraryId = "lib-2").copy(tags = listOf("传记")),
+            testBook("d", "日记", libraryId = "lib-3"),
+        )
+        assertEquals(listOf("Sci-Fi", "传记", "小说"), extractTagOptions(books, null))
+        assertEquals(listOf("Sci-Fi", "小说"), extractTagOptions(books, "lib-1"))
+        assertTrue(extractTagOptions(books, "lib-3").isEmpty())
+
+        val filters = ShelfFilters(library = "lib-1", format = "ebook", tag = "Sci-Fi", series = "星河")
+        assertEquals(filters, filters.withLibrary("lib-1"))
+        assertEquals(ShelfFilters(library = "lib-2", format = "ebook"), filters.withLibrary("lib-2"))
+        assertEquals(ShelfFilters(format = "ebook"), filters.withLibrary(null))
     }
 
     @Test fun buildBookshelfEntriesCollapsesFlattensAndDrillsIntoSeries() {

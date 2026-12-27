@@ -64,6 +64,10 @@
     <string name="search_mode_notes">笔记</string>
     <string name="search_notes_placeholder">搜索所有书的笔记与划线</string>
     <string name="search_notes_empty">输入关键词以检索个人笔记</string>
+    <string name="shelf_ink_hint">PDF 手写笔迹识别成文字后才能搜到。</string>
+    <string name="shelf_ink_get_model">去下载%1$s手写识别包</string>
+    <string name="shelf_ink_downloading">正在下载%1$s识别包，完成后可在本书「批注」里识别笔迹。</string>
+    <string name="shelf_ink_check">打开 PDF 的「批注」，识别手写笔迹或校正文字。</string>
     <string name="search_notes_no_matches">没有匹配的笔记</string>
     <string name="search_kind_ink">手写</string>
     <string name="search_kind_note">笔记</string>

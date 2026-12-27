@@ -23,8 +23,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 
 @Composable
@@ -120,7 +122,7 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
 }
 
 @Composable
-internal fun PadShelfSearch(search: TextFieldState, onUpload: (() -> Unit)?, uploadEnabled: Boolean) {
+internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: (() -> Unit)?, uploadEnabled: Boolean) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -130,7 +132,7 @@ internal fun PadShelfSearch(search: TextFieldState, onUpload: (() -> Unit)?, upl
             state = search,
             modifier = Modifier.weight(1f).height(56.dp).testTag("books-search"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text(stringResource(R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text(stringResource(if (notes) R.string.shelf_find_notes else R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             lineLimits = TextFieldLineLimits.SingleLine,
             shape = RoundedCornerShape(10.dp),
             leadingIcon = { Icon(Icons.Default.Search, null) },
@@ -160,6 +162,37 @@ internal fun PadShelfSearch(search: TextFieldState, onUpload: (() -> Unit)?, upl
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.books_upload), maxLines = 1, softWrap = false)
             }
+        }
+    }
+}
+
+@Composable
+internal fun HandwritingSearchHint(query: String, models: HandwritingModelManager, openModels: (String) -> Unit) {
+    val language = if (query.any { Character.isIdeographic(it.code) } || query.none { it.isLetter() }) "zh-Hans" else "en-US"
+    val name = stringResource(if (language == "zh-Hans") R.string.ink_language_cn else R.string.ink_language_en)
+    val packs by models.states.collectAsStateWithLifecycle()
+    val state = packs[language]
+    LaunchedEffect(language) {
+        if (models.state(language) == ModelPackState.Unknown) models.refresh(language)
+    }
+    Text(
+        when (state) {
+            ModelPackState.Downloaded -> stringResource(R.string.shelf_ink_check)
+            ModelPackState.Downloading -> stringResource(R.string.shelf_ink_downloading, name)
+            else -> stringResource(R.string.shelf_ink_hint)
+        },
+        modifier = Modifier.widthIn(max = 360.dp).padding(horizontal = 16.dp),
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    if (state != ModelPackState.Downloaded && state != ModelPackState.Downloading) {
+        val focus = LocalFocusManager.current
+        TextButton(
+            onClick = { focus.clearFocus(); openModels(language) },
+            modifier = Modifier.testTag("books-note-models"),
+        ) {
+            Text(stringResource(R.string.shelf_ink_get_model, name), color = MaterialTheme.colorScheme.primary)
         }
     }
 }

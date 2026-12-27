@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
@@ -142,7 +144,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     }
     CompositionLocalProvider(LocalSettingsFeedback provides tactile {}) {
         key(settingsOwner) {
-            SettingsPage(back = { if (wide || section == null) back() else { section = null; message = null } }, bottomBar = bottomBar,
+            SettingsPage(back = { if (wide || section == null || section == initialSection) back() else { section = null; message = null } }, bottomBar = bottomBar,
                 backEnabled = foreground, section = activeSection,
                 motion = preferences.interfaceAnimations && playbackMotionAllowed(),
                 snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
@@ -351,10 +353,15 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                 is ModelPackState.Failed -> stringResource(R.string.ink_model_status_failed)
                             }
                             val highlighted = highlightLanguage == lang
+                            val target = if (highlighted) remember { BringIntoViewRequester() } else null
+                            if (target != null) LaunchedEffect(target) { target.bringIntoView() }
                             ListItem(
                                 modifier = Modifier.testTag("ink-model-row-$lang").then(
-                                    if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
-                                    else Modifier
+                                    if (target != null) Modifier.bringIntoViewRequester(target) else Modifier
+                                ),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = if (highlighted) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.surface,
                                 ),
                                 headlineContent = { Text(langName) },
                                 supportingContent = {

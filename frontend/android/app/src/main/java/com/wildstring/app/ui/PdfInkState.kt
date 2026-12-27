@@ -39,8 +39,7 @@ internal class PdfInkState(
         private set
     var version = 0
         private set
-    var lastEditAtMs by mutableLongStateOf(0L)
-        private set
+    var onSaved: ((PdfInk) -> Unit)? = null
     private var timer: Job? = null
     private var sending = false
     private var afterSave: (() -> Unit)? = null
@@ -136,7 +135,6 @@ internal class PdfInkState(
         strokes = value
         full = false
         dirty = true
-        lastEditAtMs = System.currentTimeMillis()
         persist()
         if (error == 0 && timer == null && !sending) timer = scope.launch {
             delay(1000)
@@ -182,10 +180,10 @@ internal class PdfInkState(
         timer = null
         sending = true
         scope.launch {
-            val snapshot = strokes
+            val snapshot = PdfInk(version, strokes)
             try {
-                version = save(PdfInk(version, snapshot, "google_ink_v1"))
-                dirty = strokes !== snapshot
+                version = save(snapshot)
+                dirty = strokes !== snapshot.strokes
                 durable = null
                 urgent = dirty
             } catch (e: CancellationException) {
@@ -195,7 +193,10 @@ internal class PdfInkState(
             } finally {
                 sending = false
             }
-            if (error == 0) persist()
+            if (error == 0) {
+                persist()
+                if (!dirty) onSaved?.invoke(snapshot.copy(version = version))
+            }
         }
     }
 

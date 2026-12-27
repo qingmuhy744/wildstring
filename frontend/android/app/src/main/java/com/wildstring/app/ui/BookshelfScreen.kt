@@ -139,6 +139,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -206,15 +207,20 @@ internal fun BookshelfScreen(
     // A shorter result set must not clamp the browsing position.
     val resultsState = key(owner, filter) { rememberLazyListState() }
     var searchNotesMode by rememberSaveable(owner) { mutableStateOf(false) }
-    var noteHits by remember(owner) { mutableStateOf<List<BookNoteSearchHit>>(emptyList()) }
-    var localNoteHits by remember(owner) { mutableStateOf<List<LocalNoteHit>>(emptyList()) }
-    var noteSearching by remember(owner) { mutableStateOf(false) }
-    var noteSearchError by remember(owner) { mutableStateOf<String?>(null) }
     var filters by rememberSaveable(owner) { mutableStateOf(ShelfFilters()) }
     val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }
     val uploadTarget = resolveEbookUploadTarget(bookLibraries, filters.library, profileName == "owner")
     val seriesOptions = remember(books, filters.library) {
         books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
+    }
+    val tagOptions = remember(books, filters.library) {
+        extractTagOptions(books.orEmpty(), filters.library)
+    }
+    LaunchedEffect(books, tagOptions, filters.tag) {
+        if (books != null && filters.tag != null) {
+            val tag = tagOptions.firstOrNull { it.equals(filters.tag, ignoreCase = true) }
+            if (tag != filters.tag) filters = filters.copy(tag = tag)
+        }
     }
     LaunchedEffect(books, seriesOptions, filters.series) {
         if (books != null && filters.series != null && seriesOptions.none { it.key == filters.series }) {
@@ -368,7 +374,7 @@ internal fun BookshelfScreen(
                         part,
                         reqOwner,
                     )
-                    if (filters.library != library?.id) filters = filters.copy(library = null, series = null)
+                    if (filters.library != library?.id) filters = filters.withLibrary(null)
                 }
                 reload++
             } catch (cause: CancellationException) {
@@ -432,7 +438,7 @@ internal fun BookshelfScreen(
             bookLibraries = repository.api().bookLibraries().items
             librariesLoaded = true
             if (filters.library != null && bookLibraries.none { it.id == filters.library }) {
-                filters = filters.copy(library = null, series = null)
+                filters = filters.withLibrary(null)
             }
         } catch (cause: CancellationException) {
             throw cause
@@ -519,6 +525,7 @@ internal fun BookshelfScreen(
                 books = books.orEmpty(),
                 libraries = bookLibraries,
                 series = seriesOptions,
+                tags = tagOptions,
                 filters = filters,
                 onChange = { filters = it },
                 onSearch = { searchOpen = true },
@@ -593,7 +600,7 @@ internal fun BookshelfScreen(
             } else if (book == null) {
                 if (!phone) {
                     Spacer(Modifier.height(2.dp))
-                    PadShelfSearch(search, onUpload, uploadEnabled)
+                    PadShelfSearch(search, searchNotesMode, onUpload, uploadEnabled)
                 }
 
                 if (canUpload && !librariesLoaded && librariesFailed) {
@@ -612,29 +619,6 @@ internal fun BookshelfScreen(
                     )
                 }
 
-                LaunchedEffect(searchNotesMode, filter, filters.library, owner) {
-                    if (!searchNotesMode) return@LaunchedEffect
-                    val term = filter.trim()
-                    if (term.isEmpty()) {
-                        noteHits = emptyList()
-                        localNoteHits = emptyList()
-                        noteSearchError = null
-                        noteSearching = false
-                        return@LaunchedEffect
-                    }
-                    noteSearching = true
-                    noteSearchError = null
-                    val reqOwner = RequestOwner(repository.session.cacheScope())
-                    val remote = runCatching {
-                        repository.api().searchBookNotes(term, libraryId = filters.library, owner = reqOwner).items
-                    }.onFailure { noteSearchError = friendlyError(it) }.getOrDefault(emptyList())
-                    val local = NoteIndex.searchLocalAllBooks(context, owner, term)
-                    val remoteKeys = remote.filter { it.kind == "pdf_ink" }.map { "${it.bookId}:${it.sha256}:${it.page}" }.toSet()
-                    noteHits = remote
-                    localNoteHits = local.filter { "${it.bookId}:${it.sha256}:${it.page}" !in remoteKeys }
-                    noteSearching = false
-                }
-
                 val activeSeries = filters.series?.let { key ->
                     seriesOptions.firstOrNull { it.key == key }
                 }
@@ -647,20 +631,23 @@ internal fun BookshelfScreen(
                 }
 
                 val q = filter.trim()
-                val visible = remember(books, filters.library, filters.format, filters.status, q) {
+                val visible = remember(books, filters.library, filters.format, filters.status, filters.tag, q) {
                     books?.filter { item ->
                         val matchesLib = filters.library == null || item.libraryId == filters.library
                         val matchesFmt = filters.format == "all" ||
                             (filters.format == "ebook" && item.hasEbook) ||
                             (filters.format == "audiobook" && item.hasAudiobook)
                         val matchesStatus = filters.status == "all" || item.progressStatus == filters.status
+                        val matchesTag = filters.tag == null ||
+                            item.tags.orEmpty().any { it.trim().equals(filters.tag, ignoreCase = true) }
                         val matchesQuery = q.isEmpty() ||
                             item.title.contains(q, ignoreCase = true) ||
                             item.subtitle?.contains(q, ignoreCase = true) == true ||
                             item.authors.any { a -> a.contains(q, ignoreCase = true) } ||
                             item.narrators.orEmpty().any { it.contains(q, ignoreCase = true) } ||
-                            item.seriesName?.contains(q, ignoreCase = true) == true
-                        matchesLib && matchesFmt && matchesStatus && matchesQuery
+                            item.seriesName?.contains(q, ignoreCase = true) == true ||
+                            item.tags.orEmpty().any { it.contains(q, ignoreCase = true) }
+                        matchesLib && matchesFmt && matchesStatus && matchesTag && matchesQuery
                     }
                 }
 
@@ -712,16 +699,60 @@ internal fun BookshelfScreen(
                     28.dp + maxOf(48.dp, titleSize * 3) + typography.bodySmall.fontSize.toDp() * 3
                 }
                 if (searchNotesMode) {
-                    if (noteSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    noteSearchError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    val emptyTerm = filter.trim().isEmpty()
-                    if (emptyTerm) {
+                    val library = filters.library
+                    val pdfBooks = remember(books, library) {
+                        books.orEmpty().filter { it.ebookSummary?.format == "pdf" && (library == null || it.libraryId == library) }
+                            .associateBy { it.id }
+                    }
+                    var remote by remember(owner, q, library) { mutableStateOf<List<BookNoteSearchHit>?>(null) }
+                    var local by remember(owner, q) { mutableStateOf<List<LocalNoteHit>?>(null) }
+                    var failure by remember(owner, q, library) { mutableStateOf<String?>(null) }
+                    var attempt by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(owner, q, library, attempt) {
+                        if (q.isEmpty()) return@LaunchedEffect
+                        val reqOwner = RequestOwner(repository.session.cacheScope())
+                        try {
+                            remote = repository.api().searchBookNotes(q, libraryId = library, owner = reqOwner).items
+                        } catch (cause: CancellationException) {
+                            throw cause
+                        } catch (cause: Exception) {
+                            failure = friendlyError(cause)
+                        }
+                    }
+                    LaunchedEffect(owner, q) {
+                        if (q.isEmpty()) return@LaunchedEffect
+                        NoteIndex.changes.collectLatest {
+                            local = NoteIndex.searchLocalAllBooks(context, owner, q)
+                        }
+                    }
+                    val noteHits = remote.orEmpty()
+                    val localNoteHits = remember(local, noteHits, pdfBooks) {
+                        val synced = noteHits.filter { it.kind == "pdf_ink" }
+                            .map { Triple(it.bookId, it.sha256, it.page) }.toSet()
+                        local.orEmpty().filter {
+                            it.bookId in pdfBooks && Triple(it.bookId, it.sha256, it.page) !in synced
+                        }
+                    }
+                    val searching = q.isNotEmpty() && (local == null || (remote == null && failure == null) || (books == null && !error))
+                    if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    failure?.let { message ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = typography.bodySmall)
+                            TextButton(onClick = { failure = null; attempt++ }) { Text(stringResource(R.string.books_retry)) }
+                        }
+                    }
+                    if (q.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
                             Text(stringResource(R.string.search_notes_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    } else if (!noteSearching && noteHits.isEmpty() && localNoteHits.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
-                            Text(stringResource(R.string.search_notes_no_matches), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (!searching && failure == null && !error && noteHits.isEmpty() && localNoteHits.isEmpty()) {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(stringResource(R.string.search_notes_no_matches), style = typography.titleMedium)
+                            if (pdfBooks.isNotEmpty()) HandwritingSearchHint(q, vm.handwritingModels, openHandwritingModels)
                         }
                     } else {
                         LazyColumn(
@@ -732,7 +763,7 @@ internal fun BookshelfScreen(
                         ) {
                             items(localNoteHits, key = { "local-${it.bookId}-${it.sha256}-${it.page}" }) { hit ->
                                 Surface(
-                                    Modifier.fillMaxWidth().clickable {
+                                    Modifier.fillMaxWidth().testTag("books-local-note-hit-${hit.bookId}-${hit.page}").clickable {
                                         openReader(hit.bookId, hit.page)
                                     },
                                     shape = RoundedCornerShape(12.dp),
@@ -741,7 +772,7 @@ internal fun BookshelfScreen(
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(hit.bookTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(pdfBooks[hit.bookId]?.title ?: hit.bookTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(stringResource(R.string.pdf_page_number_label, hit.page + 1), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 Text(stringResource(R.string.search_local_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                                             }
@@ -2447,6 +2478,7 @@ private fun BookMetadataEditor(
             value = draft.getOrDefault(key, original.getValue(key)),
             onValueChange = { onChange(key, it.take(4096)) },
             label = { Text(stringResource(bookMetadataFields.getValue(key))) },
+            placeholder = if (key == "tags") { { Text(stringResource(R.string.shelf_tags_example)) } } else null,
             singleLine = key != "description",
             minLines = if (key == "description") 2 else 1,
             maxLines = if (key == "description") 4 else 1,

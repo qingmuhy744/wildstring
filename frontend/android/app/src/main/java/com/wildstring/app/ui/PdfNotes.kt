@@ -198,7 +198,6 @@ private fun PdfNotes(
     val modelState = modelStates[language] ?: ModelPackState.Unknown
     val langLabel = stringResource(if (language == "zh-Hans") R.string.ink_language_cn else R.string.ink_language_en)
 
-    val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     Column(Modifier.fillMaxSize()) {
         stickies.failure?.let {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -262,7 +261,7 @@ private fun PdfNotes(
                         )
                     }
                 }
-                if (all.isEmpty() || !pad || WindowInsets.ime.getBottom(LocalDensity.current) > 0) return@Column
+                if (all.isEmpty() || WindowInsets.ime.getBottom(LocalDensity.current) > 0) return@Column
                 HorizontalDivider()
                 if (thisBookRunning) {
                     Spacer(Modifier.height(8.dp))
@@ -283,10 +282,10 @@ private fun PdfNotes(
                         }
                     }
                 } else {
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth().padding(top = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en).forEach { (id, label) ->
                             FilterChip(language == id, { language = id }, { Text(stringResource(label)) })

@@ -20,9 +20,12 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
+import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.playback.BookPlaybackService
+import com.wildstring.app.ui.InkCodec
+import com.wildstring.app.ui.InkSample
 import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.PdfPages
 import com.wildstring.app.ui.PdfPens
@@ -239,9 +242,15 @@ class BookshelfRealBackendTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-field-title").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-field-title").assertTextContains("Portable Pages")
         compose.onNodeWithTag("books-field-description").performScrollTo().performTextReplacement("A short field guide")
+        compose.onNodeWithText(uiString(R.string.books_more_fields)).performScrollTo().performClick()
+        compose.onNodeWithTag("books-field-tags").performScrollTo().performTextReplacement("旅行、散文")
+        capture("book-shared-tags.png")
         compose.onNodeWithTag("books-edit-save").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-edit-panel").fetchSemanticsNodes().isEmpty() }
-        assertTrue(runBlocking { vm.repository.api().book(bookId).description == "A short field guide" })
+        val updated = runBlocking { vm.repository.api().book(bookId) }
+        assertEquals("A short field guide", updated.description)
+        assertEquals(listOf("旅行", "散文"), updated.tags)
+        assertEquals(updated.tags, runBlocking { vm.repository.api().books().items.first { it.id == bookId }.tags })
         if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
             compose.onNodeWithTag("book-progress-actions").performClick()
@@ -979,6 +988,20 @@ class BookshelfRealBackendTest {
             } else {
                 compose.onNodeWithTag("pdf-marker").assertDoesNotExist()
                 assertTrue(runBlocking { api.pdfInk(path, owner).strokes.isEmpty() })
+            }
+            if (!pad) {
+                // A phone can index ink written on a tablet without enabling stylus input.
+                val stroke = InkCodec.strokeFromSamples(
+                    "pen", "pressure_pen", 0x2455AB, 3f, 1f,
+                    listOf(InkSample(.2f, .2f, 0L), InkSample(.3f, .3f, 16L)), 560f / 420f,
+                )
+                runBlocking { api.savePdfInk(path, PdfInk(0, listOf(stroke)), owner) }
+                compose.onNodeWithTag("pdf-reader-contents").performClick()
+                compose.onNodeWithTag("pdf-notes").performClick()
+                compose.waitUntil(8000) { compose.onNodeWithTag("pdf-note-0").isDisplayed() }
+                compose.onNode(hasTestTag("pdf-notes-go-settings") or hasTestTag("pdf-recognize")).assertIsDisplayed()
+                snapshot("notes")
+                compose.onNodeWithTag("pdf-contents-close").performClick()
             }
             if (pad) compose.onNodeWithTag("pdf-marker").performClick()
             surface().performTouchInput { click(Offset(width * .92f, centerY)) }

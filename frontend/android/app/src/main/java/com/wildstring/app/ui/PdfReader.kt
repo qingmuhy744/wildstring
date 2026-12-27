@@ -111,10 +111,21 @@ internal fun PdfReader(
     val pages = remember(edition) { edition?.let { PdfPages(context, repository, owner, book.id, it.sha256, it.chapters.size) } }
     val sheets = mutableMapOf<Int, PdfSheet>()
     if (pages != null) {
+        val sha = checkNotNull(edition).sha256
+        val recognition = vm.inkRecognition
+        val autoRecognize = pad && pens.gestures.autoRecognize
         val indices = if (pad) listOf(page, page + direction, page - direction) else listOf(page)
         for (index in indices) if (index in 0 until pages.count) key(pages, index) {
-            sheets[index] = remember {
-                PdfSheet(drafts.page(book.id, checkNotNull(edition).sha256, index, owner), pages.cached(index))
+            val sheet = remember {
+                PdfSheet(drafts.page(book.id, sha, index, owner), pages.cached(index))
+            }
+            sheets[index] = sheet
+            // A neighbouring sheet can also receive strokes. Its save can finish after the reader closes.
+            val ratio = sheet.image?.let { it.height.toFloat() / it.width }
+            if (ratio != null) SideEffect {
+                sheet.ink.onSaved = { saved ->
+                    recognition.scheduleIdlePageRecognition(book.id, book.title, sha, index, saved, ratio, autoRecognize, owner)
+                }
             }
         }
     }
@@ -207,16 +218,6 @@ internal fun PdfReader(
                 }
             }
         }
-    }
-
-    // Idle incremental recognition only when language pack is already downloaded.
-    LaunchedEffect(ink?.lastEditAtMs, ink?.dirty, ink?.version, pens.gestures.autoRecognize, edition?.sha256) {
-        val doc = edition ?: return@LaunchedEffect
-        val activeInk = ink ?: return@LaunchedEffect
-        if (!pad || !pens.gestures.autoRecognize || activeInk.lastEditAtMs == 0L || activeInk.dirty) return@LaunchedEffect
-        vm.inkRecognition.scheduleIdlePageRecognition(
-            book.id, book.title, doc.sha256, page, activeInk, aspect, "zh-Hans", owner,
-        )
     }
 
     val window = LocalActivity.current?.window

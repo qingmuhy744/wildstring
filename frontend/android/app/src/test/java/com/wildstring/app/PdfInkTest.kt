@@ -7,8 +7,10 @@ import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.ui.*
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.*
@@ -121,12 +123,14 @@ class PdfInkTest {
         val disk = CompletableDeferred<Unit>()
         val network = CompletableDeferred<Unit>()
         val calls = mutableListOf<PdfInk>()
+        val saved = mutableListOf<PdfInk>()
         var pending: PdfInk? = null
         val state = PdfInkState(this, { disk.await(); pending = it }) {
             calls += it
             network.await()
             it.version + 1
         }
+        state.onSaved = { saved += it }
         state.edit(listOf(stroke))
         state.edit(listOf(stroke, stroke))
         var turned = false
@@ -136,19 +140,41 @@ class PdfInkTest {
         disk.complete(Unit)
         repeat(4) { yield() }
         assertTrue(turned)
+        assertTrue(saved.isEmpty())
         assertEquals(PdfInk(0, listOf(stroke, stroke)), pending)
         assertEquals(listOf(pending), calls)
         state.undo()
         network.complete(Unit)
         repeat(8) { yield() }
         assertEquals(listOf(PdfInk(0, listOf(stroke, stroke)), PdfInk(1, listOf(stroke))), calls)
+        assertEquals(listOf(PdfInk(2, listOf(stroke))), saved)
         assertFalse(state.dirty)
         assertNull(pending)
+    }
+
+    @Test fun idleRecognitionKeepsOtherPagesAndReplacesOnlyTheSamePage() = runBlocking {
+        val recognized = mutableListOf<String>()
+        coroutineScope {
+            val idle = IdleInkPages(this, idleMillis = 0)
+            fun save(book: String, page: Int, version: Int, enabled: Boolean = true) {
+                val ink = PdfInk(version, listOf(stroke))
+                idle.schedule(File(book), page, ink, enabled) { recognized += "$book/$page/$version" }
+            }
+            save("previous-account", 0, 1)
+            idle.cancelAll()
+            save("book-a", 1, 1)
+            save("book-a", 2, 1)
+            save("book-b", 1, 1)
+            save("book-a", 1, 2)
+            save("book-a", 3, 1, enabled = false)
+        }
+        assertEquals(listOf("book-a/1/2", "book-a/2/1", "book-b/1/1"), recognized.sorted())
     }
 
     @Test fun restoreUnsyncedPageAfterFailure() = runBlocking {
         var draft: PdfInk? = null
         val state = PdfInkState(this, { draft = it }) { throw IOException() }
+        state.onSaved = { fail("An unsynced draft has no server version to recognize") }
         state.edit(listOf(stroke))
         state.flush()
         repeat(4) { yield() }
