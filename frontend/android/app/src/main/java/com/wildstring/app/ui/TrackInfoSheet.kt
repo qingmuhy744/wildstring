@@ -43,18 +43,23 @@ internal fun MusicSheetHeader(
     title: String,
     closeLabel: String,
     onClose: () -> Unit,
+    favorite: (@Composable () -> Unit)? = null,
     subtitle: @Composable ColumnScope.() -> Unit,
 ) {
     val shortWindow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() < 480.dp }
-    Row(Modifier.fillMaxWidth().testTag("music-sheet-header").padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
-        Cover(vm, coverId, title, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
+    val compact = favorite != null
+    Row(Modifier.fillMaxWidth().testTag("music-sheet-header").padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 8.dp),
+        verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top) {
+        Cover(vm, coverId, title, Modifier.size(if (compact) 48.dp else 64.dp).clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
             .testTag("music-sheet-cover").clearAndSetSemantics {})
-        Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f).padding(start = if (compact) 12.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, Modifier.testTag("music-sheet-title").semantics { heading() },
-                fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 30.sp,
-                color = MaterialTheme.colorScheme.onSurface, maxLines = if (shortWindow) 1 else 2, overflow = TextOverflow.Ellipsis)
+                fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
+                fontSize = if (compact) 18.sp else 24.sp, lineHeight = if (compact) 24.sp else 30.sp,
+                color = MaterialTheme.colorScheme.onSurface, maxLines = if (compact || shortWindow) 1 else 2, overflow = TextOverflow.Ellipsis)
             subtitle()
         }
+        favorite?.invoke()
         IconButton(tactile(onClose)) { Icon(Icons.Default.Close, closeLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

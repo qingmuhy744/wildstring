@@ -2079,6 +2079,8 @@
     <string name="offline_empty_title">No offline songs yet</string>
     <string name="song_like">Like</string>
     <string name="song_unlike">Unlike</string>
+    <string name="song_playback_tools">Playback tools</string>
+    <string name="song_manage">Manage song</string>
     <string name="song_gain">Playback gain</string>
     <string name="song_saved">Saved offline</string>
     <string name="song_downloading">Downloading</string>

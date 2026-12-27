@@ -300,24 +300,58 @@ class TrackInfoNavigationTest {
                     compose.onNode(hasText(name) and hasAnyAncestor(isPopup())).assertIsDisplayed().assertHasClickAction()
                 }
                 androidx.test.espresso.Espresso.pressBack()
+                val phone = !compose.onNodeWithTag("music-sleep-timer").isDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).performClick()
-                header()
                 action(R.string.track_select_multiple).assertDoesNotExist()
                 action(R.string.playlist_remove_track).assertDoesNotExist()
-                action(R.string.lyrics_refresh).assertIsDisplayed()
+                if (phone) {
+                    action(R.string.lyrics_refresh).assertDoesNotExist()
+                    action(R.string.play_next).assertDoesNotExist()
+                    val shortcuts = listOf(R.string.playlist_add, R.string.ws_app_offline_save, R.string.lyrics_view, R.string.sleep_timer)
+                        .map { action(it).assertIsDisplayed().getBoundsInRoot() }
+                    val first = shortcuts.first()
+                    shortcuts.forEach {
+                        assertEquals(first.top, it.top)
+                        assertEquals((first.right - first.left).value, (it.right - it.left).value, 1f)
+                        assertTrue((it.right - it.left).value >= 48 && (it.bottom - it.top).value >= 48)
+                    }
+                    val favorite = action(R.string.song_like).assertIsNotSelected().getBoundsInRoot()
+                    assertTrue(favorite.left >= compose.onNodeWithTag("music-sheet-title").getBoundsInRoot().right)
+                    assertTrue(favorite.right <= compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).getBoundsInRoot().left)
+                } else {
+                    header()
+                    action(R.string.lyrics_refresh).assertIsDisplayed()
+                }
                 action(R.string.song_like).performClick()
                 compose.waitUntil(10_000) { vm.state.value.current?.loved == true && vm.state.value.pendingFavorites.isEmpty() }
                 action(R.string.song_unlike).assertIsSelected()
                 captureBothThemes(vm, "song-player")
                 val top = compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen
-                action(R.string.open_artist).performClick()
+                if (phone) {
+                    action(R.string.song_playback_tools).performScrollTo().performClick()
+                    for (label in listOf(R.string.play_next, R.string.queue_add, R.string.player_landscape_enter, R.string.song_gain)) {
+                        action(label).performScrollTo().assertIsDisplayed()
+                    }
+                    assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
+                    captureBothThemes(vm, "song-playback-tools")
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
+                    action(R.string.song_manage).performScrollTo().performClick()
+                    for (label in listOf(R.string.lyrics_refresh, R.string.track_edit, R.string.lyrics_edit_timing)) {
+                        action(label).performScrollTo().assertIsDisplayed()
+                    }
+                    assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
+                    captureBothThemes(vm, "song-manage")
+                    androidx.test.espresso.Espresso.pressBack()
+                    action(R.string.song_manage).assertIsDisplayed()
+                }
+                action(R.string.open_artist).performScrollTo().performClick()
                 compose.onNodeWithTag("artist-back").assertIsDisplayed()
                 assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
                 fixture.duet.artists.forEach { compose.onNode(hasText(it) and hasClickAction() and hasAnyAncestor(hasTestTag("artist-picker"))).assertIsDisplayed() }
                 captureBothThemes(vm, "song-artists")
                 androidx.test.espresso.Espresso.pressBack()
                 compose.onNodeWithTag("artist-picker").assertDoesNotExist()
-                action(R.string.lyrics_refresh).assertIsDisplayed()
+                action(R.string.open_artist).assertIsDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 openTrackInfo(menu)

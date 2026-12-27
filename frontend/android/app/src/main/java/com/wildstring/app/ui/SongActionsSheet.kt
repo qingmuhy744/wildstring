@@ -10,8 +10,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -29,7 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
@@ -40,6 +39,12 @@ import com.wildstring.app.data.Track
 import kotlinx.coroutines.launch
 
 internal data class SongActionTarget(val track: Track, val fromPlayer: Boolean, val phoneLyrics: Boolean? = null)
+
+internal enum class SongSubmenu(val title: Int, val tag: String) {
+    Artists(R.string.song_choose_artist, "artist"),
+    Tools(R.string.song_playback_tools, "playback-tools"),
+    Manage(R.string.song_manage, "song-manage"),
+}
 
 internal data class SongDownloadStatus(val label: Int, val icon: ImageVector, val enabled: Boolean = false)
 
@@ -76,8 +81,26 @@ internal fun SongActionsSheet(
     val motion = preferences.interfaceAnimations && playbackMotionAllowed()
     val current = track.id == shownTrack?.id
     val artists = track.artists.filter(String::isNotBlank)
-    var picking by remember { mutableStateOf(false) }
+    val phoneLyrics = target.phoneLyrics?.takeIf { current && !track.isPodcast }
+    val canEdit = state.account?.profile in listOf("owner", "librarian", "editor")
+    val loved = (if (current) shownTrack else state.tracks.firstOrNull { it.id == track.id })?.loved ?: track.loved
+    val likeLabel = stringResource(if (loved) R.string.song_unlike else R.string.song_like)
+    val likeIcon = if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder
+    var submenu by remember(phoneLyrics) { mutableStateOf<SongSubmenu?>(null) }
     var removal by remember { mutableStateOf<Playlist?>(null) }
+
+    fun queue(next: Boolean) {
+        vm.addToQueue(track, next) { added ->
+            if (added) vm.notify(com.wildstring.app.AppLanguage.string(if (next) R.string.queued_next else R.string.queued_added))
+        }
+        onDismiss()
+    }
+    fun artist() {
+        if (artists.size == 1) onArtist(artists.single()) else submenu = SongSubmenu.Artists
+    }
+    fun info() {
+        scope.launch { sheet.hide(); onInfo() }
+    }
 
     val title = stringResource(R.string.track_actions)
     ModalBottomSheet(
@@ -87,39 +110,81 @@ internal fun SongActionsSheet(
         // Only the list consumes vertical flings. Its velocity must never transfer to the sheet.
         sheetGesturesEnabled = false,
         dragHandle = null,
-        containerColor = colors.surfaceContainerHigh,
+        containerColor = if (phoneLyrics != null) colors.surface else colors.surfaceContainerHigh,
         properties = ModalBottomSheetProperties(
             isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark,
-            shouldDismissOnBackPress = !picking,
+            shouldDismissOnBackPress = submenu == null,
         ),
     ) {
-        CatalogSheetEscape { if (picking) picking = false else onDismiss() }
-        BackHandler(picking) { picking = false }
-        MusicSheetHeader(vm, track.coverId, track.title, stringResource(R.string.track_actions_close), onDismiss) {
-            Text(track.artistCredit.ifBlank { track.artist }, style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        SongActionPages(picking, motion, artists, { picking = false }, onArtist) {
-            val downloads by vm.repository.downloads.entries.collectAsStateWithLifecycle()
-            val offline = downloads.firstOrNull { it.track.id == track.id }?.state
-            val loved = (if (current) shownTrack else state.tracks.firstOrNull { it.id == track.id })?.loved ?: track.loved
-            SongGridRow {
-                QuickAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, motion) {
-                    vm.addToQueue(track, next = true) { if (it) vm.notify(com.wildstring.app.AppLanguage.string(R.string.queued_next)) }
-                    onDismiss()
+        CatalogSheetEscape { if (submenu != null) submenu = null else onDismiss() }
+        BackHandler(submenu != null) { submenu = null }
+        MusicSheetHeader(vm, track.coverId, track.title, stringResource(R.string.track_actions_close), onDismiss,
+            favorite = if (phoneLyrics == null) null else {
+                {
+                    IconButton(tactile { vm.favorite(track) },
+                        Modifier.testTag("song-action-$likeLabel").semantics { selected = loved },
+                        enabled = track.id !in state.pendingFavorites) {
+                        Icon(likeIcon, likeLabel, tint = if (loved) colors.primary else colors.onSurface)
+                    }
                 }
-                QuickAction(stringResource(if (loved) R.string.song_unlike else R.string.song_like),
-                    if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, motion,
-                    selected = loved, enabled = track.id !in state.pendingFavorites) { vm.favorite(track) }
+            },
+        ) {
+            Text(track.artistCredit.ifBlank { track.artist }, style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant, maxLines = if (phoneLyrics != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+        }
+        SongActionPages(submenu, motion, back = { submenu = null }, detail = { page ->
+            when (page) {
+                SongSubmenu.Artists -> artists.forEach { artist ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = tactile { onArtist(artist) })
+                        .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(artist, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+                    }
+                }
+                SongSubmenu.Tools -> {
+                    val landscape by vm.playerLandscape.collectAsStateWithLifecycle()
+                    SongActionRow(R.string.play_next, Icons.AutoMirrored.Filled.PlaylistPlay) { queue(true) }
+                    SongActionRow(R.string.queue_add, Icons.AutoMirrored.Filled.QueueMusic) { queue(false) }
+                    SongActionRow(if (landscape) R.string.player_landscape_exit else R.string.player_landscape_enter,
+                        Icons.Default.ScreenRotation) { vm.playerLandscape.value = !landscape; onDismiss() }
+                    SongActionRow(R.string.song_gain, Icons.AutoMirrored.Filled.VolumeUp) { onFeature("gain") }
+                }
+                SongSubmenu.Manage -> {
+                    SongActionRow(R.string.lyrics_refresh, Icons.Default.Refresh) { vm.refreshLyrics(); onDismiss() }
+                    if (canEdit) {
+                        SongActionRow(R.string.track_edit, Icons.Default.Edit) { onFeature("metadata") }
+                        SongActionRow(R.string.lyrics_edit_timing, Icons.Default.Lyrics) { onFeature("lyrics") }
+                    }
+                }
+            }
+        }) {
+            val downloads by vm.repository.downloads.entries.collectAsStateWithLifecycle()
+            val download = songDownloadStatus(downloads.firstOrNull { it.track.id == track.id }?.state)
+            val save = stringResource(R.string.ws_app_offline_save)
+            if (phoneLyrics != null) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    SongShortcut(R.string.playlist_add, Icons.AutoMirrored.Filled.PlaylistAdd, onClick = onPlaylist)
+                    SongShortcut(download.label, download.icon, tag = save, enabled = download.enabled) { vm.download(listOf(track)) }
+                    SongShortcut(if (phoneLyrics) R.string.player_return_cover else R.string.lyrics_view,
+                        if (phoneLyrics) Icons.Default.Album else Icons.Default.Lyrics, onClick = onToggleLyrics)
+                    SongShortcut(R.string.sleep_timer, Icons.Default.Bedtime, onClick = onSleep)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
+                SongActionRow(R.string.open_album, Icons.Default.Album, navigate = true, onClick = onAlbum)
+                if (artists.isNotEmpty()) SongActionRow(R.string.open_artist, Icons.Default.Person, navigate = true, onClick = ::artist)
+                SongActionRow(R.string.track_info, Icons.Outlined.Info, navigate = true, onClick = ::info)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
+                SongActionRow(R.string.song_playback_tools, Icons.Default.Tune, navigate = true) { submenu = SongSubmenu.Tools }
+                SongActionRow(R.string.song_manage, Icons.Default.Edit, navigate = true) { submenu = SongSubmenu.Manage }
+                return@SongActionPages
+            }
+            SongGridRow {
+                QuickAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, motion) { queue(true) }
+                QuickAction(likeLabel, likeIcon, motion, selected = loved, enabled = track.id !in state.pendingFavorites) { vm.favorite(track) }
             }
             Spacer(Modifier.height(8.dp))
             SongGridRow {
-                QuickAction(stringResource(R.string.queue_add), Icons.AutoMirrored.Filled.QueueMusic, motion) {
-                    vm.addToQueue(track) { if (it) vm.notify(com.wildstring.app.AppLanguage.string(R.string.queued_added)) }
-                    onDismiss()
-                }
-                val save = stringResource(R.string.ws_app_offline_save)
-                val download = songDownloadStatus(offline)
+                QuickAction(stringResource(R.string.queue_add), Icons.AutoMirrored.Filled.QueueMusic, motion) { queue(false) }
                 QuickAction(stringResource(download.label), download.icon, motion, tag = save, enabled = download.enabled) { vm.download(listOf(track)) }
             }
             Spacer(Modifier.height(8.dp))
@@ -128,31 +193,19 @@ internal fun SongActionsSheet(
                 if (artists.isNotEmpty()) {
                     val artistLabel = stringResource(R.string.open_artist)
                     ActionCell(if (artists.size == 1) artistLabel else stringResource(R.string.song_artists, artists.size),
-                        Icons.Default.Person, navigate = true, tag = artistLabel) {
-                        if (artists.size == 1) onArtist(artists.single()) else picking = true
-                    }
+                        Icons.Default.Person, navigate = true, tag = artistLabel, onClick = ::artist)
                 }
             }
             SongGridRow {
-                if (!track.isPodcast) ActionCell(stringResource(R.string.track_info), Icons.Outlined.Info, navigate = true) {
-                    scope.launch { sheet.hide(); onInfo() }
-                }
+                if (!track.isPodcast) ActionCell(stringResource(R.string.track_info), Icons.Outlined.Info, navigate = true, onClick = ::info)
                 ActionCell(stringResource(R.string.playlist_add), Icons.AutoMirrored.Filled.PlaylistAdd, navigate = true, onClick = onPlaylist)
             }
             if (fromPlayer && current && !track.isPodcast) {
                 val landscape by vm.playerLandscape.collectAsStateWithLifecycle()
-                val compact = target.phoneLyrics != null
                 SongGridRow {
-                    target.phoneLyrics?.let { lyrics ->
-                        ActionCell(
-                            stringResource(if (lyrics) R.string.player_return_cover else R.string.lyrics_view),
-                            if (lyrics) Icons.Default.Album else Icons.Default.Lyrics,
-                            compact = true, onClick = onToggleLyrics,
-                        )
-                    }
                     ActionCell(stringResource(if (landscape) R.string.player_landscape_exit else R.string.player_landscape_enter),
-                        Icons.Default.ScreenRotation, compact = compact) { vm.playerLandscape.value = !landscape; onDismiss() }
-                    ActionCell(stringResource(R.string.sleep_timer), Icons.Default.Bedtime, compact = compact, onClick = onSleep)
+                        Icons.Default.ScreenRotation) { vm.playerLandscape.value = !landscape; onDismiss() }
+                    ActionCell(stringResource(R.string.sleep_timer), Icons.Default.Bedtime, onClick = onSleep)
                 }
                 SongGridRow {
                     ActionCell(stringResource(R.string.song_gain), Icons.AutoMirrored.Filled.VolumeUp) { onFeature("gain") }
@@ -169,7 +222,7 @@ internal fun SongActionsSheet(
                     }
                 }
             }
-            if (state.account?.profile in listOf("owner", "librarian", "editor")) {
+            if (canEdit) {
                 Spacer(Modifier.height(8.dp))
                 SongGridRow(Modifier.background(colors.surfaceContainerHighest, RoundedCornerShape(16.dp))) {
                     ActionCell(stringResource(R.string.track_edit), Icons.Default.Edit) { onFeature("metadata") }
@@ -194,6 +247,25 @@ internal fun SongActionsSheet(
             confirmButton = { TextButton(tactile { removal = null; onRemove(playlist) }, destructive = true) { Text(stringResource(R.string.queue_remove)) } },
             dismissButton = { TextButton({ removal = null }) { Text(stringResource(R.string.cancel)) } })
     }
+}
+
+@Composable
+private fun RowScope.SongShortcut(
+    label: Int, icon: ImageVector, tag: String = stringResource(label), enabled: Boolean = true, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)).testTag("song-action-$tag")
+        .clickable(enabled = enabled, role = Role.Button, onClick = tactile(onClick)).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val tint = if (enabled) colors.onSurface else colors.onSurfaceVariant
+        Icon(icon, null, Modifier.size(44.dp).background(colors.surfaceContainerHighest, CircleShape).padding(11.dp), tint = tint)
+        Text(stringResource(label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, color = tint)
+    }
+}
+
+@Composable
+private fun SongActionRow(label: Int, icon: ImageVector, navigate: Boolean = false, onClick: () -> Unit) {
+    SongGridRow { ActionCell(stringResource(label), icon, navigate, onClick = onClick) }
 }
 
 @Composable
@@ -249,29 +321,24 @@ private fun RowScope.ActionCell(
 
 @Composable
 internal fun SongActionPages(
-    picking: Boolean, motion: Boolean, artists: List<String>, back: () -> Unit, onArtist: (String) -> Unit,
+    submenu: SongSubmenu?, motion: Boolean, back: () -> Unit, detail: @Composable (SongSubmenu) -> Unit,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
-    // Keep the measured menu viewport and scroll state while the artist page replaces its content.
+    // Keep the measured menu viewport and scroll state while a submenu replaces its content.
     val scroll = rememberScrollState()
     var menuHeight by remember { mutableIntStateOf(0) }
-    val page: @Composable (Boolean) -> Unit = { choose ->
-        if (choose) {
+    val page: @Composable (SongSubmenu?) -> Unit = { child ->
+        if (child != null) {
             Column(Modifier.fillMaxWidth().height(with(LocalDensity.current) { menuHeight.toDp() })
-                .testTag("artist-picker").padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("artist-back")
-                    .clickable(onClick = tactile(back)), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null)
-                    Text(stringResource(R.string.song_choose_artist), style = MaterialTheme.typography.titleMedium)
+                .testTag("${child.tag}-picker").padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("${child.tag}-back")
+                    .clickable(role = Role.Button, onClick = tactile(back)), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.back))
+                    Text(stringResource(child.title), style = MaterialTheme.typography.titleMedium)
                 }
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    artists.forEach { artist ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = tactile { onArtist(artist) })
-                            .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(artist, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                    if (child != SongSubmenu.Artists) HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    detail(child)
                 }
             }
         } else {
@@ -281,10 +348,10 @@ internal fun SongActionPages(
         }
     }
     if (motion) {
-        AnimatedContent(picking, transitionSpec = {
-            val direction = if (targetState) 1 else -1
+        AnimatedContent(submenu, transitionSpec = {
+            val direction = if (targetState != null) 1 else -1
             ((slideInHorizontally(tween(200)) { direction * it / 6 } + fadeIn(tween(200))) togetherWith
                 (slideOutHorizontally(tween(200)) { -direction * it / 6 } + fadeOut(tween(200)))).using(null)
-        }, label = "artist-page") { page(it) }
-    } else page(picking)
+        }, label = "song-submenu") { page(it) }
+    } else page(submenu)
 }

@@ -2079,6 +2079,8 @@
     <string name="offline_empty_title">还没有离线歌曲</string>
     <string name="song_like">喜欢</string>
     <string name="song_unlike">取消喜欢</string>
+    <string name="song_playback_tools">播放工具</string>
+    <string name="song_manage">歌曲管理</string>
     <string name="song_gain">播放增益</string>
     <string name="song_saved">已离线保存</string>
     <string name="song_downloading">下载中</string>

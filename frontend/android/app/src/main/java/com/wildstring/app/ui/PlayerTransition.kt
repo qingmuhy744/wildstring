@@ -69,6 +69,7 @@ internal fun rememberPlayerDismissScroll(
 }
 
 private const val OverlayExitMs = 160
+private val LocalPhonePlayerDrag = compositionLocalOf<State<Float>?> { null }
 private val LocalMiniActionsAlpha = compositionLocalOf<State<Float>?> { null }
 
 internal data class PlayerTransition(
@@ -83,7 +84,7 @@ internal fun PlayerTransitionLayout(
     expanded: Boolean,
     motion: Boolean,
     drag: State<Float>,
-    sharedElements: Boolean = true,
+    music: Boolean = true,
     content: @Composable (baseModifier: Modifier) -> Unit,
 ) {
     // Move the player and the shared overlay together. Keep the catalog and the mini
@@ -91,15 +92,20 @@ internal fun PlayerTransitionLayout(
     SharedTransitionLayout(Modifier.fillMaxSize().drawWithContent {
         translate(top = drag.value.roundToInt().toFloat()) { this@drawWithContent.drawContent() }
     }) {
-        val transition = if (motion && sharedElements) PlayerTransition(this, expanded) else null
-        // The two action rows can occupy exactly the same pixels after a pull.
-        // Keep the mini controls measured but hidden until the overlay has faded.
-        val actionsAlpha = if (motion) animateFloatAsState(
+        val slide = music && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+        val transition = if (motion && music && !slide) PlayerTransition(this, expanded) else null
+        // Fading overlays can expose both action rows at once. The opaque phone page
+        // covers the mini controls until they should be visible, even mid-drag.
+        val actionsAlpha = if (motion && !slide) animateFloatAsState(
             if (expanded) 0f else 1f,
             if (expanded) androidx.compose.animation.core.snap() else tween(80, delayMillis = OverlayExitMs),
             label = "mini-actions",
         ) else null
-        CompositionLocalProvider(LocalPlayerTransition provides transition, LocalMiniActionsAlpha provides actionsAlpha) {
+        CompositionLocalProvider(
+            LocalPlayerTransition provides transition,
+            LocalMiniActionsAlpha provides actionsAlpha,
+            LocalPhonePlayerDrag provides if (slide) drag else null,
+        ) {
             Box(Modifier.fillMaxSize()) {
                 content(Modifier.offset { IntOffset(0, -drag.value.roundToInt()) })
             }
@@ -132,11 +138,21 @@ internal fun Modifier.playerElement(key: String): Modifier {
 
 @Composable
 internal fun PlayerOverlay(visible: MutableTransitionState<Boolean>, motion: Boolean, content: @Composable () -> Unit) {
+    val drag = LocalPhonePlayerDrag.current
     AnimatedVisibility(
         visibleState = visible,
         modifier = Modifier.fillMaxSize(),
-        enter = if (motion) fadeIn(tween(200)) else EnterTransition.None,
-        exit = if (motion) fadeOut(tween(OverlayExitMs)) else ExitTransition.None,
+        enter = when {
+            !motion -> EnterTransition.None
+            drag != null -> slideInVertically(tween(240)) { it }
+            else -> fadeIn(tween(200))
+        },
+        exit = when {
+            !motion -> ExitTransition.None
+            // PlayerTransitionLayout still draws the user's pull until disposal.
+            drag != null -> slideOutVertically(tween(200)) { (it - drag.value.roundToInt()).coerceAtLeast(0) }
+            else -> fadeOut(tween(OverlayExitMs))
+        },
         label = "player-overlay",
     ) {
         // Even ExitTransition.None retains outgoing content for one disposal frame.

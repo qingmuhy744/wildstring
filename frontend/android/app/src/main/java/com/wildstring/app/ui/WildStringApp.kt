@@ -1265,7 +1265,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         playerVisibleState.targetState = showPlayer
         val bookVisibleState = remember { MutableTransitionState(false) }
         bookVisibleState.targetState = destination == "book-player"
-        PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, sharedElements = playerState.current?.isPodcast == false) { base ->
+        PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, music = playerState.current?.isPodcast == false) { base ->
             Box(
                 base.fillMaxSize()
                     .then(if (showPlayer || destination == "book-player") Modifier.clearAndSetSemantics {} else Modifier)
@@ -1328,7 +1328,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             }
             PlayerOverlay(playerVisibleState, motionAllowed) {
                 Box(Modifier.fillMaxSize()) {
-                    // Keep the drag offset until the overlay has faded out.
+                    // Keep the drag offset through the last frame of the exit.
                     DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
                     PlayerScreen(vm, playerState, wide, landscape, rail, lyrics, queue,
                         detailsOpen = rail && trackInfoTarget?.fromPlayer == true,

@@ -195,8 +195,14 @@ class AccountPlaybackTest {
             val positionBeforeRefresh = compose.runOnIdle { vm.controller!!.currentPosition }
             val streamsBeforeRefresh = requests.count { it.contains("/stream") }
             lyric.set("网页修改后的人工歌词")
+            val phone = !compose.onNodeWithTag("music-sleep-timer").isDisplayed()
             compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).performClick()
-            compose.onNodeWithText(uiString(R.string.lyrics_refresh)).performClick()
+            if (phone) {
+                compose.onNodeWithText(uiString(R.string.song_manage)).performScrollTo().performClick()
+                compose.onNodeWithText(uiString(R.string.track_edit)).assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.lyrics_edit_timing)).assertDoesNotExist()
+            }
+            compose.onNodeWithText(uiString(R.string.lyrics_refresh)).performScrollTo().performClick()
             try {
                 compose.waitUntil(10_000) { vm.state.value.lyrics.lines.first().text == "网页修改后的人工歌词" }
             } catch (failure: Throwable) {
