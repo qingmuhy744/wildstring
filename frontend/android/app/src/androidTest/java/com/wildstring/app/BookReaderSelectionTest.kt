@@ -13,6 +13,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
@@ -94,11 +96,36 @@ class BookReaderSelectionTest {
                 val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
                 compose.onNodeWithTag("nav-books").performClick()
+                val resume = compose.onNodeWithTag("book-card-resume-paired-secondary")
+                val more = compose.onNodeWithTag("book-progress-actions")
+                val search = compose.onNodeWithTag("books-search")
+                compose.waitUntil(10_000) { resume.isDisplayed() }
+                search.performTextReplacement("林川")
+                resume.performTouchInput { click() }
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                compose.onNodeWithTag("book-reader-audio-toggle").assertIsDisplayed()
+                // The search IME can still own system back while its exit animation finishes.
+                compose.waitUntil(5_000) {
+                    compose.runOnIdle {
+                        ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+                    }
+                }
+                InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5_000) { !body.isDisplayed() && resume.isDisplayed() }
+                search.assertTextContains("林川")
+                more.assertDoesNotExist()
+
                 val card = compose.onNodeWithTag("book-card-river")
                 compose.waitUntil(10_000) { card.isDisplayed() }
                 card.performClick()
-                val more = compose.onNodeWithTag("book-progress-actions")
-                compose.waitUntil(10_000) { more.isDisplayed() }
+                val read = compose.onNodeWithText(uiString(R.string.books_continue_reading_action))
+                compose.waitUntil(10_000) { read.isDisplayed() }
+                read.performClick()
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(10_000) { !body.isDisplayed() && more.isDisplayed() }
+                compose.onNodeWithTag("books-grid").assertDoesNotExist()
                 if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
                     compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
                     val title = compose.onNodeWithText(uiString(R.string.books_detail_title)).assertIsDisplayed()
@@ -111,7 +138,7 @@ class BookReaderSelectionTest {
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }
                     compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(uiString(R.string.books_continue_reading_action)).assertIsDisplayed()
+                    read.assertIsDisplayed()
                     compose.onAllNodesWithText(uiString(R.string.chapter_unread)).assertCountEquals(0)
                     compose.waitForIdle()
                     InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
@@ -156,10 +183,27 @@ class BookReaderSelectionTest {
                 compose.waitUntil(10_000) { compose.onNodeWithTag("book-card-paired").isDisplayed() }
                 compose.onNodeWithText(uiString(R.string.books_read_to, "第一章 旧桥"), useUnmergedTree = true).assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.books_listened_to, "第二章 · 12:36"), useUnmergedTree = true).assertIsDisplayed()
-                compose.onNodeWithTag("book-card-resume-paired").assertTextEquals(uiString(R.string.books_continue_listening_action))
-                    .assertHeightIsAtLeast(48.dp)
-                compose.onNodeWithTag("book-card-resume-paired-secondary").assertTextEquals(uiString(R.string.books_continue_reading_action))
-                    .assertHeightIsAtLeast(48.dp)
+                val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
+                val listen = compose.onNodeWithTag("book-card-resume-paired")
+                val read = compose.onNodeWithTag("book-card-resume-paired-secondary")
+                val minimumTouch = with(compose.density) { 48.dp.toPx() } - 1f
+                val (left, right) = listOf(read, listen).map { action ->
+                    val touch = action.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+                        .fetchSemanticsNode().touchBoundsInRoot
+                    assertTrue("Resume target $touch", touch.width >= minimumTouch && touch.height >= minimumTouch)
+                    touch
+                }
+                if (phone) {
+                    read.assertContentDescriptionEquals(uiString(R.string.books_continue_reading, "河岸来信"))
+                    listen.assertContentDescriptionEquals(uiString(R.string.books_continue_listening, "河岸来信"))
+                    val title = compose.onNodeWithText("河岸来信", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                    assertTrue("Title $title, read $left, listen $right", title.right <= left.left && left.right <= right.left)
+                    assertTrue(title.top < left.bottom && title.bottom > left.top)
+                    assertEquals(left.center.y, right.center.y, 1f)
+                } else {
+                    listen.assertTextEquals(uiString(R.string.books_continue_listening_action))
+                    read.assertTextEquals(uiString(R.string.books_continue_reading_action))
+                }
                 auditShot("bookshelf")
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("series-card-resume-河畔故事"))
                 compose.onNodeWithTag("books-upload-button").assertIsDisplayed()
@@ -170,13 +214,11 @@ class BookReaderSelectionTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(status) }
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
-                val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
                 val controls = if (phone) {
                     listOf("books-search-mode-books", "books-search-mode-notes", "books-open-filters")
                 } else {
                     listOf("books-status-filter", "books-series-filter", "books-group-series-toggle")
                 }
-                val minimumTouch = with(compose.density) { 48.dp.toPx() } - 1f
                 val chips = controls.map { tag ->
                     val chip = compose.onNodeWithTag(tag)
                     if (!phone) chip.performScrollTo()
@@ -478,7 +520,8 @@ class BookReaderSelectionTest {
                 }
                 path.endsWith("/chapters/0") -> json("""{"title":"序言","blocks":[{"block_index":0,"tag":"p","text":"Before the river"}]}""")
                 path.endsWith("/chapters/4") -> json("""{"title":"第二卷","blocks":[{"block_index":0,"tag":"p","text":"After the river"}]}""")
-                path.endsWith("/reading-progress") -> json("""{"version":0}""")
+                path.endsWith("/reading-progress") -> if (withProgress) json("""{"version":1,"spine_index":3}""")
+                    else json("""{"version":0}""")
                 else -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
             }
         }

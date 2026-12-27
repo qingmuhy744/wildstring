@@ -187,7 +187,7 @@ internal fun BookshelfScreen(
     var librariesLoaded by remember(owner) { mutableStateOf(false) }
     var librariesFailed by remember(owner) { mutableStateOf(false) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
-    var reading by rememberSaveable(owner) { mutableStateOf(false) }
+    var readerId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var initialSpine by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
     var error by remember(owner) { mutableStateOf(false) }
     var actionError by remember(owner) { mutableStateOf<String?>(null) }
@@ -202,6 +202,7 @@ internal fun BookshelfScreen(
     var noteSearching by remember(owner) { mutableStateOf(false) }
     var noteSearchError by remember(owner) { mutableStateOf<String?>(null) }
     var filters by rememberSaveable(owner) { mutableStateOf(ShelfFilters()) }
+    val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }
     val uploadTarget = resolveEbookUploadTarget(bookLibraries, filters.library, profileName == "owner")
     val seriesOptions = remember(books, filters.library) {
         books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
@@ -262,7 +263,9 @@ internal fun BookshelfScreen(
         }
     }
 
-    val catalogSelection = remember(books, selectedId) { selectedId?.let { id -> books?.find { it.id == id } } }
+    // A shortcut opens the reader without selecting a detail page underneath it.
+    val activeId = readerId ?: selectedId
+    val catalogSelection = remember(books, activeId) { activeId?.let { id -> books?.find { it.id == id } } }
     var detail by remember(owner, selectedId) { mutableStateOf<BookSummary?>(null) }
     val selected = catalogSelection?.let { summary ->
         detail?.takeIf { it.id == summary.id }?.let {
@@ -286,31 +289,30 @@ internal fun BookshelfScreen(
 
     fun openReader(bookId: String, spine: Int?) {
         actionError = null
-        selectedId = bookId
+        readerId = bookId
         initialSpine = spine
-        reading = true
         vm.setReadingBook(true)
         DiagnosticLog.record("reader", "enter")
     }
 
-    fun exitReader(refresh: Boolean = true) {
-        reading = false
+    fun exitReader() {
+        readerId = null
         initialSpine = null
         vm.setReadingBook(false)
         DiagnosticLog.record("reader", "exit")
-        if (refresh) reload++
+        reload++
     }
 
     LaunchedEffect(vmState.focusedBookId) {
         val target = vmState.focusedBookId ?: return@LaunchedEffect
         selectedId = target
-        reading = false
+        readerId = null
         initialSpine = null
         vm.setReadingBook(false)
         vm.consumeFocusedBook()
     }
 
-    val isActivelyReading = selected != null && reading
+    val isActivelyReading = selected != null && readerId != null
     LaunchedEffect(isActivelyReading) { vm.setReadingBook(isActivelyReading) }
     DisposableEffect(Unit) { onDispose { vm.setReadingBook(false) } }
 
@@ -483,8 +485,8 @@ internal fun BookshelfScreen(
         vm.setReadingBook(false)
         onCloseDetail()
     }
-    BackHandler(selectedId != null && !reading) { closeDetail() }
-    BackHandler(selectedId == null && !reading && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
+    BackHandler(selectedId != null && !isActivelyReading) { closeDetail() }
+    BackHandler(selectedId == null && !isActivelyReading && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
 
     val book = selected
     val directoryOwner = RequestOwner(repository.session.cacheScope())
@@ -504,7 +506,7 @@ internal fun BookshelfScreen(
             Modifier.widthIn(max = 1180.dp).fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (book != null) {
+            if (book != null && selectedId != null) {
                 key(book.id) {
                     BookDetailScreen(
                         directory = checkNotNull(directory),
@@ -545,7 +547,7 @@ internal fun BookshelfScreen(
                         onReportError = { actionError = it },
                     )
                 }
-            } else {
+            } else if (book == null) {
                 Spacer(Modifier.height(2.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -730,6 +732,7 @@ internal fun BookshelfScreen(
                     } else {
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth().testTag("books-notes-results"),
+                            state = noteListState,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 16.dp),
                         ) {
@@ -939,7 +942,6 @@ internal fun BookshelfScreen(
                                                     onClick = {
                                                         selectedId = item.id
                                                         initialSpine = null
-                                                        reading = false
                                                         actionError = null
                                                     },
                                                     resumeBook = item,
@@ -969,7 +971,7 @@ internal fun BookshelfScreen(
         }
     }
     }
-    if (book != null && reading) {
+    if (book != null && readerId != null) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             if (book.ebookSummary?.format == "pdf") {
                 androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
@@ -1018,6 +1020,7 @@ private fun RowScope.BookshelfGridCard(
     val reading = resumeBook?.readingProgress
     val listening = resumeBook?.listeningProgress
     val dual = reading != null && listening != null && (showListeningResume || showReadingResume)
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     Surface(
         onClick = onClick,
         modifier = Modifier.weight(1f).fillMaxHeight().testTag(cardTag),
@@ -1065,37 +1068,43 @@ private fun RowScope.BookshelfGridCard(
                             )
                         }
                     }
-                    if (!dual && resumeBook != null && (showListeningResume || showReadingResume)) {
-                        val containerColor = if (isActiveAudio) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.secondaryContainer
-                        val iconColor = if (isActiveAudio) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSecondaryContainer
-                        val resumeDescription = stringResource(
-                            if (showListeningResume) R.string.books_continue_listening else R.string.books_continue_reading,
-                            resumeBook.title,
-                        )
-                        FilledTonalIconButton(
-                            onClick = tactile {
-                                if (showListeningResume) onResumeListen(resumeBook) else onResumeRead(resumeBook)
-                            },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = containerColor,
-                                contentColor = iconColor,
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .focusProperties { canFocus = false }
-                                .testTag(resumeTag),
-                        ) {
-                            Icon(
-                                when {
-                                    isActiveAudio -> Icons.Default.GraphicEq
-                                    showListeningResume -> Icons.Default.Headphones
-                                    else -> Icons.AutoMirrored.Filled.MenuBook
-                                },
-                                resumeDescription,
-                                Modifier.size(20.dp),
-                            )
+                    if (resumeBook != null && (showListeningResume || showReadingResume) && (!dual || phone)) {
+                        Row {
+                            val modes = if (dual) listOf(false, true) else listOf(showListeningResume)
+                            for (listen in modes) {
+                                val playing = listen && isActiveAudio
+                                val description = when {
+                                    playing -> stringResource(R.string.pause)
+                                    listen && listening?.completed == true -> stringResource(R.string.books_listen_again)
+                                    !listen && reading?.completed == true -> stringResource(R.string.books_read_again)
+                                    listen -> stringResource(R.string.books_continue_listening, resumeBook.title)
+                                    else -> stringResource(R.string.books_continue_reading, resumeBook.title)
+                                }
+                                val tag = if (listen == showListeningResume) resumeTag else "$resumeTag-secondary"
+                                val colors = MaterialTheme.colorScheme
+                                val background = if (playing) colors.primaryContainer else colors.secondaryContainer
+                                FilledTonalIconButton(
+                                    onClick = tactile {
+                                        if (listen) onResumeListen(resumeBook) else onResumeRead(resumeBook)
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag(tag),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = if (phone) Color.Transparent else background,
+                                        contentColor = if (playing) colors.onPrimaryContainer else colors.onSecondaryContainer,
+                                    ),
+                                ) {
+                                    Icon(
+                                        when {
+                                            playing -> if (phone) Icons.Default.Pause else Icons.Default.GraphicEq
+                                            listen -> Icons.Default.Headphones
+                                            else -> Icons.AutoMirrored.Filled.MenuBook
+                                        },
+                                        description,
+                                        if (phone) Modifier.size(36.dp).background(background, CircleShape).padding(8.dp)
+                                        else Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
                     } else if (showDrillChevron) {
                         Icon(
@@ -1117,7 +1126,7 @@ private fun RowScope.BookshelfGridCard(
                 }
                 Spacer(Modifier.weight(1f))
                 if (resumeBook != null) BookProgressLines(resumeBook)
-                if (dual) {
+                if (dual && !phone) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(showListeningResume, !showListeningResume).forEachIndexed { index, listen ->
                             Button(
