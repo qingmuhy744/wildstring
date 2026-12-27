@@ -14,6 +14,10 @@ Web 书库配置编辑固定开窗版本。遇版本冲突或响应丢失时重�
 
 `GET /api/v1/book-libraries/{library_id}/access` 由所有者查看书库的默认策略与当前明确授权账号列表；`PUT /api/v1/book-libraries/{library_id}/access/{user_id}` 由所有者用 `{granted: true|false}` 保存或收回单个账号的明确授权。操作幂等。建库和授权写请求沿用客户端标头检查。撤销明确授权后，公开库的访问仍由库策略提供。
 
+所有者可在本地副本书库的同一成员接口单独提交 `{can_add: true|false}`。目标必须已有明确成员记录，不能同时提交 `granted`。普通读者与资料编辑员默认没有添加权。取消成员授权同时取消添加权，重新授权默认只读。授权列表的 `members` 只返回本库可调整的成员 ID、用户名和添加状态。书库列表的 `can_manage_adders` 表示可维护该库添加权限，`can_add_ebook` 表示本人的单独授权。Web 从书库管理详情操作，Android 选定书库后从手机「⋯」或平板的成员按钮操作。只有一个书库时直接使用该库。
+
+成员上传必须明确指定已获准的书库。多库时只选当前范围内唯一可添加的目标，选文件前展示名称和共享范围。只新增书目，不能凭此给已有书目挂载文件、替换封面、配对、编辑或删除。上传到书库的书籍对该库成员可见。阅读进度、便签、手写和识别结果各归本人。合并或拆出 PDF 时，同一事务按书目移动各人的书写数据，保留账号、页码、文件版本与便签 ID。单独拆出音频时这些数据随 PDF 保留。
+
 `GET /api/v1/books` 支持按 `library_id`、`q`（书名、副标题、作者、演播者、系列）、`series_name`（系列名）、`format`（`ebook` / `audiobook` / `audio`）、`progress_status`（`unread` / `in_progress` / `finished`）过滤，并按 `limit`、`offset` 分页，返回 `items`、`total` 与 `has_more`。默认先显示近期继续阅读或收听的书籍，按系列筛选时先显示无卷号条目，再按 `series_index` 升序排列。系列可以同时包含全本电子书和分卷有声书。
 
 列表和 `GET /api/v1/books/{book_id}` 均返回独立的 `metadata_version`、书目标题、副标题、`authors`、`narrators`、`series_name`、`series_index`、`description`、`tags`、封面及载体状态。只读 `ebook_summary` 提供 `format`、`chapter_count`、`spine_count`、`total_chars`，`audiobook_summary` 提供 `total_duration_ms`、`chapter_count`、`codec_summary`。无对应载体或简介时相应值为 `null`。详情另含出版社、年份、语言、ISBN、`overrides` 和 `locked_fields`。书库筛选或单本请求中，无权访问与不存在均返回 404。响应不暴露服务器物理路径，音乐库选择标头不影响书库访问。
@@ -117,7 +121,7 @@ Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标
 
 同一本书可含电子书、有声书或两者。扫描同库识别配对，同文件夹已有外部上传书籍或候选歧义时保持独立，多文件有声书目录追加文件增量保留书目与进度；有管理权限的账号可显式配对（迁移并清理被并入目录的托管副本与侧车）或拆分。章节和媒体请求按书籍真实所属库授权，未授权时返回 404。有声书独立播放和记录进度，音乐和播客继续使用各自的队列、接续和统计。
 
-电子书上传入口只收 EPUB、TXT 和 PDF。书籍封面单独上传，限制体积与像素解码边界。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
+电子书上传入口只收 EPUB、TXT 和 PDF。书籍封面单独上传，限制体积与像素解码边界。所有者和曲库管理员调用 `POST /api/v1/books/upload` 时 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 
@@ -215,7 +219,10 @@ Web 和 Android 从详情或阅读器的「目录」入口按需读取 GET /api/
 - Android 在当前会话的内存中复用最近打开的电子书目录。详情页和阅读器共享同一文件版本的目录，空目录也可复用，读取失败可以重试。重新选书会核对文件版本，打开阅读器仍要检查授权和版本。
 - Android 在书库授权通过后按服务器登录身份、书和文件摘要隔离原件缓存。自动缓存可以改为仅 Wi-Fi 或不缓存，也可调整容量、清理当前账号的原件。完整下载并验证摘要后本地渲染和预取相邻页，超过容量或原件不可用时继续通过服务端页面接口阅读。缓存不能代替打开书籍时的授权和版本检查。页面图片和笔迹分开加载，笔迹就绪前禁写，预取不更新阅读进度。
 - Android 平板 PDF 可单指竖向跨页滚动，松手后按住可停止。以视口中线所在页更新页码，滚动结束才更新阅读进度。笔迹按实际落笔页保存。
-- Android 默认支持单指横滑或轻点左右边缘翻页。点中间切换沉浸阅读，隐藏顶栏和页码，保留可收起的平板笔栏。普通模式点页码跳页。可横向平移时滑动优先浏览当前页。手写笔和双指操作不翻页。
+- Android 默认支持单指横滑或轻点左右边缘翻页。点中间切换沉浸阅读，隐藏顶栏和页码，保留可收起的平板笔栏。普通模式点页码跳页。可横向平移时滑动优先浏览当前页。手写笔和触屏双指操作不翻页。触摸板双指竖滑和鼠标滚轮按系统增量平移，平板连续模式可跨页。手机、便签分栏等单页模式先滚动当前页，到边缘再累计滚轮刻度翻页。主键可点击和拖动，悬停、次键和滚轮不落笔。
+
+- Android 键盘在书架按 Ctrl+F 聚焦当前书目或笔记搜索，在 EPUB、TXT 和 PDF 正文聚焦本书搜索。编辑器、弹窗与选区优先。书架及章节搜索等候输入法提交后再更新结果。键盘的搜索动作收回输入焦点，保留关键词。
+- 便签和听书提问保留一次性输入的长句，超限时提示并允许修改。便签可以先保留本地草稿。明确点击保存会保存当前可见内容，不要求先关闭输入法。
 - 双指操作结束后，默认在整页或适宽目标的相对误差不超过 5% 时吸附。双击在适宽与整页间切换，适宽与整页基本重合时改用两倍放大。点边缘默认先沿页高逐屏移动，到边界后再点才换页。向前翻入上一页时衔接页底，其他翻页从新页顶部开始。双击和逐屏阅读可分别关闭。阅读手势设置可调整翻页方式、单侧边缘范围、最短滑动距离和缩放吸附范围（设为零关闭），可重置。
 
 ## 个人状态与同步

@@ -346,6 +346,21 @@ func (s *server) saveListeningProgress(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, 200, state)
 	return nil
 }
+
+func moveBookReadingState(ctx context.Context, tx pgx.Tx, from, to, filename string) error {
+	_, err := tx.Exec(ctx, `UPDATE book_reading_progress SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1`, from, to)
+	if err != nil || bookPathFormat(filename) != "pdf" {
+		return err
+	}
+	_, err = tx.Exec(ctx, `WITH ink AS (
+		UPDATE book_pdf_ink SET book_id=$2 WHERE book_id=$1
+	), notes AS (
+		UPDATE book_pdf_ink_notes SET book_id=$2 WHERE book_id=$1
+	)
+	UPDATE book_pdf_stickies SET book_id=$2 WHERE book_id=$1`, from, to)
+	return err
+}
+
 func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error {
 	if u.Profile != "owner" && u.Profile != "librarian" {
 		return failure(403, "permission_denied")
@@ -395,7 +410,7 @@ func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error
 	if targetPath == "" {
 		_, err = tx.Exec(r.Context(), `UPDATE books t SET path=o.path,sha256=o.sha256,reader_revision=o.reader_revision,chapters=o.chapters,total_chars=o.total_chars FROM books o WHERE t.id=$1 AND o.id=$2`, target, other)
 		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_reading_progress SET book_id=$1,state=jsonb_set(state,'{book_id}',to_jsonb($1::text)) WHERE book_id=$2`, target, other)
+			err = moveBookReadingState(r.Context(), tx, other, target, otherPath)
 		}
 	} else {
 		_, err = tx.Exec(r.Context(), `UPDATE books t SET audio_order_custom=o.audio_order_custom FROM books o WHERE t.id=$1 AND o.id=$2`, target, other)
@@ -487,7 +502,7 @@ func (s *server) splitBook(w http.ResponseWriter, r *http.Request, u user) error
 			err = moveReaderConversations(r.Context(), tx, id, newID)
 		}
 		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE book_reading_progress SET book_id=$2,state=jsonb_set(state,'{book_id}',to_jsonb($2::text)) WHERE book_id=$1`, id, newID)
+			err = moveBookReadingState(r.Context(), tx, id, newID, filename)
 		}
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE book_ebook_assets SET book_id=$2 WHERE book_id=$1`, id, newID)

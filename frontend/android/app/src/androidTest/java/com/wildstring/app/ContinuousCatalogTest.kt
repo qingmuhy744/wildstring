@@ -41,7 +41,7 @@ class ContinuousCatalogTest {
     private val failAlbum = AtomicBoolean(false)
     private val multiDisc = AtomicBoolean(false)
 
-    private fun fixture(server: MockWebServer, selectionAdds: MutableList<String>? = null, albumTitle: String = "V", role: String = "owner") {
+    private fun fixture(server: MockWebServer, selectionAdds: MutableList<String>? = null, albumTitle: String = "V", role: String = "owner", canAdd: AtomicBoolean? = null) {
         val login = AtomicBoolean(false)
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
         server.dispatcher = object : Dispatcher() {
@@ -62,6 +62,8 @@ class ContinuousCatalogTest {
                         json(emptyMap<String, String>())
                     }
                     path.endsWith("/agent/connections") -> page(listOf(mapOf("id" to "test", "name" to "测试", "model" to "test", "enabled" to true)))
+                    path == "/api/v1/libraries" && canAdd != null ->
+                        json(listOf(MusicLibrary("home", "家庭音乐", canAddTrack = canAdd.get())))
                     path == "/api/v1/auth/status" -> json(mapOf("configured" to true, "authenticated" to login.get(), "user" to if (login.get()) Account("browse-user", "listener", role) else null))
                     path == "/api/v1/auth/login" -> { login.set(true); json(emptyMap<String, String>()).setHeader("Set-Cookie", "wildstring_session=browse-test; Path=/; HttpOnly") }
                     path == "/api/v1/browse-index" -> {
@@ -118,6 +120,32 @@ class ContinuousCatalogTest {
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
             ?: checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
         directory.mkdirs(); File(directory, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
+    }
+
+    @Test fun contributorSeesTheTargetBeforeChoosingMusicAndLosesTheActionOnRevocation() {
+        MockWebServer().use { server ->
+            val grant = AtomicBoolean(true)
+            fixture(server, role = "listener", canAdd = grant)
+            val vm = connect(server)
+            try {
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme); vm.navigate("library"); vm.kind("tracks") }
+                val add = compose.onNodeWithTag("music-contribute")
+                compose.waitUntil(10_000) { add.isDisplayed() }
+                add.performClick()
+                compose.onNodeWithText(uiString(R.string.share_library_target, "家庭音乐")).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.music_share_visibility)).assertIsDisplayed()
+                capture("music-add-$theme.png")
+                compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                grant.set(false)
+                compose.runOnIdle { vm.refreshLibraries() }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("music-contribute").fetchSemanticsNodes().isEmpty() }
+                assertTrue(requests.none { it.contains("/library/upload") })
+                assertNull(vm.state.value.current)
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+            }
+        }
     }
 
     @Test fun externalMouseAndKeyboardUseTheTargetedMenuWithoutPlaying() {

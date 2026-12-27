@@ -158,6 +158,7 @@ export function BookLibraryManager({
   const scanConfigured = !scanAi || !connectionId || scanLimit !== null;
   const [jobs, setJobs] = useState<MigrationJob[]>([]);
   const [members, setMembers] = useState<MemberUser[]>([]);
+  const [addIds, setAddIds] = useState<Set<string>>(new Set());
   const [grantedIds, setGrantedIds] = useState<Set<string>>(new Set());
   const [exported, setExported] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
@@ -206,6 +207,7 @@ export function BookLibraryManager({
       setJobs([]);
       setMembers([]);
       setGrantedIds(new Set());
+      setAddIds(new Set());
       setMigrateMode(library?.storage_mode ?? 'copy');
       setMigrateRoot('');
       setExported(null);
@@ -275,14 +277,18 @@ export function BookLibraryManager({
         });
     void Promise.all([
       api<{ items: MemberUser[] }>('/manage/users', { signal: controller.signal }),
-      api<{ user_ids: string[] }>(`/book-libraries/${detailId}/access`, {
-        signal: controller.signal,
-      }),
+      api<{ user_ids: string[]; members: { id: string; can_add: boolean }[] }>(
+        `/book-libraries/${detailId}/access`,
+        {
+          signal: controller.signal,
+        },
+      ),
     ])
       .then(([userList, grants]) => {
         if (controller.signal.aborted) return;
         setMembers(userList.items.filter((member) => member.profile !== 'owner'));
         setGrantedIds(new Set(grants.user_ids));
+        setAddIds(new Set(grants.members.filter((user) => user.can_add).map((user) => user.id)));
       })
       .catch((cause: Error) => {
         if (!controller.signal.aborted) setError(cause.message);
@@ -509,28 +515,28 @@ export function BookLibraryManager({
     }
   }
 
-  async function toggleGrant(member: MemberUser, granted: boolean) {
+  async function toggleGrant(member: MemberUser, granted: boolean, addOnly = false) {
     if (!selected) return;
     setBusy(true);
-    setGrantedIds((prev) => {
-      const next = new Set(prev);
-      if (granted) next.add(member.id);
-      else next.delete(member.id);
-      return next;
-    });
     setError('');
+    const next = new Set(addOnly ? addIds : grantedIds);
+    if (granted) next.add(member.id);
+    else next.delete(member.id);
+    if (addOnly) setAddIds(next);
+    else setGrantedIds(next);
     try {
       await api(`/book-libraries/${selected.id}/access/${member.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ granted }),
+        body: JSON.stringify(addOnly ? { can_add: granted } : { granted }),
       });
+      if (!addOnly && !granted) {
+        const remaining = new Set(addIds);
+        remaining.delete(member.id);
+        setAddIds(remaining);
+      }
     } catch (cause) {
-      setGrantedIds((prev) => {
-        const rollback = new Set(prev);
-        if (granted) rollback.delete(member.id);
-        else rollback.add(member.id);
-        return rollback;
-      });
+      if (addOnly) setAddIds(addIds);
+      else setGrantedIds(grantedIds);
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
       setBusy(false);
@@ -1155,6 +1161,24 @@ export function BookLibraryManager({
                           />
                           <span>{member.username}</span>
                         </label>
+                        {selected.storage_mode === 'copy' &&
+                          selected.storage_backend !== 'gdrive' &&
+                          member.profile !== 'librarian' && (
+                            <label className="music-library-grant-option">
+                              <input
+                                type="checkbox"
+                                aria-label={t('bookshelf.addMemberEbook', {
+                                  name: member.username,
+                                })}
+                                checked={addIds.has(member.id)}
+                                disabled={busy || !grantedIds.has(member.id)}
+                                onChange={(event) =>
+                                  void toggleGrant(member, event.currentTarget.checked, true)
+                                }
+                              />
+                              <span>{t('bookshelf.canAddEbook')}</span>
+                            </label>
+                          )}
                       </li>
                     ))}
                   </ul>

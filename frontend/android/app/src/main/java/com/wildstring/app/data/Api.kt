@@ -6,6 +6,15 @@ import retrofit2.http.*
 
 interface Api {
     @GET("api/v1/libraries") suspend fun libraries(@Query("include_disabled") includeDisabled: Boolean = false): List<MusicLibrary>
+    @GET("api/v1/library-contributors/{library}") suspend fun musicAccess(
+        @Path("library") library: String, @Tag owner: RequestOwner,
+    ): LibraryMembers
+    @PUT("api/v1/library-contributors/{library}/{user}") suspend fun changeMusicAddGrant(
+        @Path("library") library: String, @Path("user") user: String, @Body change: AddGrant, @Tag owner: RequestOwner,
+    ): AddGrant
+    @Multipart @POST("api/v1/manage/library/upload") suspend fun addMusicTrack(
+        @Query("library_id") library: String, @Part file: okhttp3.MultipartBody.Part, @Tag owner: RequestOwner,
+    ): JsonObject
     @GET("api/v1/manage/users") suspend fun users(): AccountList
     @PUT("api/v1/podcasts/{id}/follow") suspend fun followPodcast(@Path("id") id: String, @Body body: PodcastFollow, @Tag owner: RequestOwner): PodcastFollow
     @POST suspend fun uploadAvatar(@Url url: String, @Body body: okhttp3.RequestBody, @Tag owner: RequestOwner): retrofit2.Response<JsonObject>
@@ -78,6 +87,12 @@ interface Api {
     @POST("api/v1/listening") suspend fun listening(@Body body: ListeningRequest, @Tag owner: RequestOwner? = null): ResponseBody
     @GET("api/v1/books") suspend fun books(@Query("library_id") libraryId: String? = null, @Query("limit") limit: Int = 100, @Query("offset") offset: Int = 0, @Query("series_name") seriesName: String? = null, @Query("q") query: String? = null): BookItems<BookSummary>
     @GET("api/v1/book-libraries") suspend fun bookLibraries(): BookItems<BookLibrary>
+    @GET("api/v1/book-libraries/{library}/access") suspend fun bookAccess(
+        @Path("library") library: String, @Tag owner: RequestOwner,
+    ): LibraryMembers
+    @PUT("api/v1/book-libraries/{library}/access/{user}") suspend fun changeBookAddGrant(
+        @Path("library") library: String, @Path("user") user: String, @Body change: AddGrant, @Tag owner: RequestOwner,
+    ): AddGrant
     @GET("api/v1/books/{id}") suspend fun book(@Path("id") id: String): BookSummary
     @GET("api/v1/books/metadata/sources") suspend fun bookMetadataSources(): BookItems<BookMetadataSource>
     @GET("api/v1/books/{id}/metadata/search") suspend fun searchBookMetadata(

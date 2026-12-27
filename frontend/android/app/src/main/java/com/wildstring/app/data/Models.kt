@@ -271,9 +271,14 @@ data class PodcastSummary(
 )
 
 data class MusicLibrarySource(val id: String, val root: String)
+data class LibraryMember(val id: String, val username: String, @SerializedName("can_add") val canAdd: Boolean)
+data class LibraryMembers(val members: List<LibraryMember>)
+data class AddGrant(@SerializedName("can_add") val canAdd: Boolean)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
     val version: Int = 1,
-    val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null)
+    val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null,
+    @SerializedName("can_add_track") val canAddTrack: Boolean = false,
+    @SerializedName("can_manage_adders") val canManageAdders: Boolean = false)
 data class AccountList(val items: List<Account>)
 data class PodcastFollow(val followed: Boolean)
 data class PodcastDownloadSettings(val version: Int = 1,
@@ -283,8 +288,7 @@ data class PodcastDownloadSettings(val version: Int = 1,
     @SerializedName("slow_download") val slowDownload: Boolean = false)
 data class PodcastDownloadSettingsUpdate(val version: Int,
     @SerializedName("download_policy") val downloadPolicy: String,
-    @SerializedName("retention_policy") val retentionPolicy: String,
-    @SerializedName("slow_download") val slowDownload: Boolean? = null)
+    @SerializedName("retention_policy") val retentionPolicy: String)
 
 data class PodcastPublisher(val id: String, val name: String,
     @SerializedName("podcast_count") val podcastCount: Int = 0)

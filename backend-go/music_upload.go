@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -13,6 +15,8 @@ import (
 )
 
 func (s *server) registerMusicUpload(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/library-contributors/{library}", s.protected(s.musicContributors))
+	mux.HandleFunc("PUT /api/v1/library-contributors/{library}/{user}", s.protected(s.changeMusicContributor))
 	mux.HandleFunc("POST /api/v1/manage/library/upload", s.protected(s.uploadMusic))
 	mux.HandleFunc("PUT /api/v1/libraries/{library}", s.protected(s.updateLocalLibrary))
 }
@@ -166,18 +170,75 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 
+const canAddTrack = `(l.enabled AND d.library_id IS NULL AND coalesce(st.mode,'copy')='copy'
+    AND EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=$1 AND a.library_id=l.id AND a.can_add))`
+
+func (s *server) musicContributors(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',u.id,'username',u.username,'can_add',a.can_add)
+        FROM user_library_access a JOIN users u ON u.id=a.user_id JOIN libraries l ON l.id=a.library_id
+        LEFT JOIN music_library_storage st ON st.library_id=l.id LEFT JOIN drive_music_libraries d ON d.library_id=l.id
+        WHERE l.id=$1 AND l.enabled AND d.library_id IS NULL AND coalesce(st.mode,'copy')='copy'
+        AND u.profile IN ('listener','editor') ORDER BY lower(u.username),u.id`, r.PathValue("library"))
+	if err != nil {
+		return err
+	}
+	members, err := collectJSON(rows)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"members": members})
+	return nil
+}
+
+func (s *server) changeMusicContributor(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	var body struct {
+		Add *bool `json:"can_add"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.Add == nil {
+		return failure(422, "invalid_library_access")
+	}
+	changed, err := s.db.Exec(r.Context(), `UPDATE user_library_access a SET can_add=$3 FROM libraries l
+        LEFT JOIN drive_music_libraries d ON d.library_id=l.id LEFT JOIN music_library_storage st ON st.library_id=l.id
+        WHERE l.id=$1 AND l.id=a.library_id AND a.user_id=$2 AND l.enabled
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id=$2 AND u.profile IN ('listener','editor'))
+        AND (NOT $3 OR (d.library_id IS NULL AND coalesce(st.mode,'copy')='copy'))`, r.PathValue("library"), r.PathValue("user"), *body.Add)
+	if err != nil {
+		return err
+	}
+	if changed.RowsAffected() == 0 {
+		return failure(403, "library_access_required")
+	}
+	writeJSON(w, 200, body)
+	return nil
+}
+
 func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
+	addOnly := u.Profile != "owner" && u.Profile != "librarian"
+	if addOnly && selectedLibrary(r) == "" {
 		return failure(403, "library_access_required")
 	}
 	ctx := r.Context()
 	var library string
 	var remoteAccount, remoteFolder *string
 	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id,d.root_folder_id FROM libraries l
-		LEFT JOIN drive_music_libraries d ON d.library_id=l.id WHERE `+allowedLibrary+`
+		LEFT JOIN music_library_storage st ON st.library_id=l.id
+        LEFT JOIN drive_music_libraries d ON d.library_id=l.id WHERE `+allowedLibrary+`
+        AND ($2 IN ('owner','librarian') OR `+canAddTrack+`)
 		AND (($3='' AND d.library_id IS NULL) OR l.id=$3)
 		ORDER BY l.name,l.id LIMIT 1`, catalogArgs(r, u)...).Scan(&library, &remoteAccount, &remoteFolder)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if addOnly {
+			return failure(403, "library_access_required")
+		}
 		return failure(404, "library_not_found")
 	}
 	if err != nil {
@@ -208,6 +269,9 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	ext := strings.ToLower(path.Ext(name))
 	kind := strings.TrimPrefix(ext, ".")
 	lyrics := ext == ".lrc" || ext == ".txt"
+	if addOnly && (lyrics || path.Base(name) != name || r.FormValue("override_artist") != "" || r.FormValue("override_album") != "") {
+		return failure(403, "permission_denied")
+	}
 	if ext == ".wav" {
 		return failure(400, "unsupported_audio_format: .wav")
 	}
@@ -237,7 +301,12 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, file)
+	var destination io.Writer = out
+	hash := sha256.New()
+	if addOnly {
+		destination = io.MultiWriter(out, hash)
+	}
+	_, copyErr := io.Copy(destination, file)
 	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
 	}
@@ -282,8 +351,20 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	tags := importOverrides{artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
+	if addOnly {
+		var duplicate bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tracks WHERE library_id=$1 AND (id=$2 OR source_sha256=$3 OR lower(metadata->>'relative_path')=lower($4)))`, library, id, hex.EncodeToString(hash.Sum(nil)), name).Scan(&duplicate); err != nil {
+			return err
+		}
+		if duplicate {
+			return failure(409, "track_upload_conflict")
+		}
+	}
+	tags := importOverrides{addOnly: addOnly, artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
 	if err := importTrack(ctx, s.db, source, storage.Name(), filepath.Join(storage.Name(), dir), library, "web-upload", name, kind, tags); err != nil {
+		if errors.Is(err, errTrackUploadConflict) {
+			return failure(409, "track_upload_conflict")
+		}
 		return failure(422, "metadata_invalid")
 	}
 	var imported string

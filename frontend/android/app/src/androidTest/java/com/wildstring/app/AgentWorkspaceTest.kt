@@ -1,11 +1,16 @@
 package com.wildstring.app
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
@@ -39,6 +44,7 @@ class AgentWorkspaceTest {
         @Volatile var draftActionResponseDelayMs = 0L
         @Volatile var history = "[]"
         @Volatile var rejectHistoryDelete = false
+        @Volatile var rejectMessage = false
         @Volatile var memoryContent = ""
         var memoryVersion = 1; var searchEnabled = false
         var applicationMode = "manual"; var applicationVersion = 1; var applicationKinds = setOf("playlist", "cover")
@@ -111,7 +117,10 @@ class AgentWorkspaceTest {
                     return@synchronized json(item.toString())
                 }
                 if (path == "/api/v1/agent/conversations" && request.method == "POST") return@synchronized json("""{"id":"conversation-one","title":"新对话","messages":[],"runs":[]}""")
-                if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":"${body.text("content")}"},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
+                if (rejectMessage && (path.endsWith("/conversation-one/messages") || path.endsWith("/conversation-one"))) {
+                    return@synchronized json("{}").setResponseCode(503)
+                }
+                if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":${body.get("content")}},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
                 if (path == "/api/v1/agent/drafts") return@synchronized json("""{"items":[${draft()}],"total":1,"limit":100,"offset":0}""")
                 if (path.endsWith("/draft-one/approve") || path.endsWith("/draft-one/apply")) {
                     status = if (path.endsWith("/approve")) "approved" else "applied"
@@ -523,6 +532,65 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("assistant-context").assertDoesNotExist()
             assertFalse(fixture.requests.any { it.first.endsWith("/messages") })
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun composingRewritingAndNewlinesWaitForExplicitSendAndFailureKeepsDraft() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            compose.runOnIdle { vm.settings.appearance(theme) }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            val ready = hasTestTag("agent-chat-input") and isEnabled()
+            compose.waitUntil(15_000) { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+            val input = compose.onNodeWithTag("agent-chat-input")
+            val send = compose.onNodeWithTag("agent-chat-send")
+            input.performClick().assertIsFocused()
+            // Let the system IME finish attaching before taking over its connection.
+            val view = compose.runOnIdle { requireNotNull(compose.activity.currentFocus) }
+            val ime = WindowInsetsCompat.Type.ime()
+            compose.runOnIdle { ViewCompat.getWindowInsetsController(view)?.hide(ime) }
+            compose.waitUntil(10_000) {
+                compose.runOnIdle { ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == false }
+            }
+            val connection = compose.runOnIdle { requireNotNull(view.onCreateInputConnection(EditorInfo())) }
+            compose.runOnIdle {
+                connection.commitText("海边的风", 1)
+                connection.setComposingText("hen", 1)
+            }
+            input.assertTextContains("海边的风hen").performImeAction()
+            send.assertIsEnabled()
+            compose.runOnIdle { connection.commitText("很轻", 1) }
+            input.assertTextContains("海边的风很轻")
+            compose.runOnIdle {
+                connection.setSelection(4, 6)
+                connection.setComposingText("非常", 1)
+                connection.setComposingText("非常轻柔", 1)
+                connection.commitText("非常轻柔。", 1)
+            }
+            input.performKeyInput { pressKey(Key.Enter) }
+            input.performTextInput("再推荐一首歌")
+            val finalText = "海边的风非常轻柔。\n再推荐一首歌"
+            input.assertTextContains(finalText)
+            auditShot("assistant-rewritten-draft")
+            fun messages() = fixture.requests.filter { it.first.endsWith("/messages") }.map { it.second.text("content") }
+            assertTrue(messages().isEmpty())
+
+            input.performTextReplacement("海".repeat(8001))
+            send.assertIsNotEnabled()
+            input.performImeAction()
+            assertTrue(messages().isEmpty())
+            input.performTextReplacement(finalText)
+            fixture.rejectMessage = true
+            input.performImeAction()
+            compose.waitUntil(15_000) { messages().isNotEmpty() && compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf(finalText), messages())
+            input.assertTextContains(finalText)
+            fixture.rejectMessage = false
+            send.assertIsEnabled().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf(finalText, finalText), messages())
+            input.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
     }
     @Test fun gapLookupUsesOnlyNamedArtistsAndOffersRetry() {
         val vm = vm()

@@ -53,6 +53,7 @@ import {
 } from './edit-recovery';
 
 export interface BookLibrary {
+  can_add_ebook?: boolean;
   id: string;
   name: string;
   default_access?: 'restricted' | 'all';
@@ -689,8 +690,14 @@ export function Bookshelf({
 
   const selection = libraries.find((library) => library.id === libraryId);
   const selectedLibrary = libraries.find((library) => library.id === selected?.library_id);
-  const uploadTarget =
-    selection && isLibraryUploadWritable(selection)
+  const contributionTargets = libraries.filter(
+    (item) => item.can_add_ebook && (!libraryId || item.id === libraryId),
+  );
+  const uploadTarget = !canUpload
+    ? contributionTargets.length === 1
+      ? contributionTargets[0]
+      : undefined
+    : selection && isLibraryUploadWritable(selection)
       ? selection
       : libraries.find(
           (library) => library.storage_backend !== 'gdrive' && isLibraryUploadWritable(library),
@@ -1880,7 +1887,7 @@ export function Bookshelf({
                 {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
               </button>
             )}
-            {!selecting && canUpload && !cloudReadOnly && (
+            {!selecting && (canUpload || uploadTarget) && !cloudReadOnly && (
               <>
                 {canUploadAudio && (
                   <>
@@ -1930,7 +1937,15 @@ export function Bookshelf({
                   className="bookshelf-upload-btn"
                   disabled={pending || !canUploadToAnyTarget}
                   aria-describedby={!canUploadToAnyTarget ? 'book-upload-unavailable' : undefined}
-                  onClick={() => uploadInputRef.current?.click()}
+                  onClick={() => {
+                    if (
+                      canUpload ||
+                      (uploadTarget &&
+                        window.confirm(t('bookshelf.confirmAddEbook', { name: uploadTarget.name })))
+                    ) {
+                      uploadInputRef.current?.click();
+                    }
+                  }}
                 >
                   <ActionLabel
                     active={uploading === 'ebook'}
@@ -2881,7 +2896,8 @@ export function Bookshelf({
                 </button>
               </div>
             </div>
-          ) : libraries.length > 0 && (canUpload || showIntake) ? (
+          ) : libraries.length > 0 &&
+            (canUpload || showIntake || libraries.some((item) => item.can_add_ebook)) ? (
             <div className="bookshelf-controls bookshelf-filter-bar">{libraryPicker()}</div>
           ) : null}
           {seriesOptionsError && (

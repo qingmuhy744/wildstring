@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS user_library_access (
     library_id text REFERENCES libraries ON DELETE CASCADE,
     PRIMARY KEY (user_id, library_id)
 );
+ALTER TABLE user_library_access ADD COLUMN IF NOT EXISTS can_add boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS tracks (
     id text PRIMARY KEY, library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE,
     relative_path text NOT NULL, size_bytes bigint NOT NULL, mtime_ns bigint NOT NULL,

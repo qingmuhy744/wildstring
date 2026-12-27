@@ -38,7 +38,9 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +65,8 @@ internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
         before.text("album_id").ifBlank { payload.text("album_id") }).filter { it.isNotBlank() }.joinToString(" · ")
 
 /** Same authenticated business API as Web and MCP; approval always previews a concrete version. */
+private const val CHAT_LIMIT = 8_000
+
 @Composable internal fun AgentWorkspace(vm: MusicViewModel, initialTab: String = "chat", onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }) {
     val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
     key(owner) {
@@ -958,7 +962,9 @@ internal fun catalogGapArtist(content: String): String? {
     if (connections.isEmpty()) return
     var selectedModel by rememberSaveable { mutableStateOf<String?>(null) }
     val connection = (connections.firstOrNull { it.text("id") == selectedModel } ?: connections.first()).text("id")
-    var input by rememberSaveable { mutableStateOf("") }; var history by remember { mutableStateOf(false) }
+    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    fun fillPrompt(prompt: String) { input = TextFieldValue(prompt, TextRange(prompt.length)) }
+    var history by remember { mutableStateOf(false) }
     var selectedConversationId by rememberSaveable { mutableStateOf<String?>(null) }
     var topic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
     LaunchedEffect(incoming) {
@@ -1089,7 +1095,7 @@ internal fun catalogGapArtist(content: String): String? {
                             ::openHistory,
                             enabled = !action.busy,
                         ) { Icon(Icons.Default.History, stringResource(R.string.agent_ws_history)) }
-                        IconButton({ topic = null; selectConversation(null); input = "" }, enabled = !action.busy) {
+                        IconButton({ topic = null; selectConversation(null); input = TextFieldValue() }, enabled = !action.busy) {
                             Icon(Icons.Default.Add, stringResource(R.string.agent_ws_new_chat))
                         }
                         onPlayer?.let { open ->
@@ -1191,9 +1197,15 @@ internal fun catalogGapArtist(content: String): String? {
                         }
                     }
 
-                    fun sendMessage(text: String) {
-                        if (text.isBlank() || action.busy || running) return
-                        val content = topic?.let { it.prefix(AppLanguage.string(it.kind.label)) + "\n\n" }.orEmpty() + text.trim()
+                    val prefix = topic?.let { it.prefix(AppLanguage.string(it.kind.label)) + "\n\n" }.orEmpty()
+                    val limit = (CHAT_LIMIT - prefix.codePointCount(0, prefix.length)).coerceAtLeast(0)
+                    val draft = input.text.trim()
+                    val tooLong = draft.codePointCount(0, draft.length) > limit
+                    fun canSend() = !action.busy && !running && !tooLong && draft.isNotEmpty()
+                    fun sendMessage() {
+                        if (!canSend()) return
+                        val text = input.text
+                        val content = prefix + draft
                         gapArtist = null
                         activeGapData = null
                         gapError = null
@@ -1206,7 +1218,7 @@ internal fun catalogGapArtist(content: String): String? {
                                 current = vm.agent.request("conversations/$id/messages", "POST", jsonBody("content" to content, "connection_id" to connection))
                                 selectConversation(current)
                                 conversations = listOf(current) + conversations.filterNot { it.text("id") == id }
-                                input = ""
+                                input = TextFieldValue()
                                 topic = null
                                 action.message = null
                                 vm.agent.refreshInbox()
@@ -1242,8 +1254,8 @@ internal fun catalogGapArtist(content: String): String? {
                                     stringResource(R.string.agent_ws_prompt_example_3),
                                 ).forEach { prompt ->
                                     Surface(
-                                        onClick = { input = prompt },
-                                        enabled = !running && !action.busy && input.isBlank(),
+                                        onClick = { fillPrompt(prompt) },
+                                        enabled = !running && !action.busy && input.text.isBlank(),
                                         shape = MaterialTheme.shapes.medium,
                                         color = MaterialTheme.colorScheme.surface,
                                     ) {
@@ -1327,7 +1339,7 @@ internal fun catalogGapArtist(content: String): String? {
                                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 suggestions.forEach { (label, prompt) ->
                                                     SuggestionChip(
-                                                        onClick = { input = prompt }, enabled = !action.busy && input.isEmpty(),
+                                                        onClick = { fillPrompt(prompt) }, enabled = !action.busy && input.text.isEmpty(),
                                                         label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                                                         shape = RoundedCornerShape(12.dp),
                                                         colors = SuggestionChipDefaults.suggestionChipColors(
@@ -1375,7 +1387,7 @@ internal fun catalogGapArtist(content: String): String? {
                         Text(when (run.text("stage")) { "search" -> stringResource(R.string.agent_ws_stage_search); "tools" -> stringResource(R.string.agent_ws_stage_tools); "writing" -> stringResource(R.string.agent_ws_stage_writing); else -> stringResource(R.string.agent_ws_stage_analyzing) }, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     CompanionPrompts(topic, playback.current?.takeIf { playback.playing }, !action.busy && !running,
-                        input.isEmpty(), { topic = it }, { input = it })
+                        input.text.isEmpty(), { topic = it }, ::fillPrompt)
                     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
                         TextField(
                             input,
@@ -1387,11 +1399,14 @@ internal fun catalogGapArtist(content: String): String? {
                             enabled = !action.busy && !running,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { sendMessage(input) }),
+                            isError = tooLong,
+                            supportingText = if (tooLong) { { DraftLengthError(limit) } } else null,
+                            // Candidate confirmation can arrive as an IME action. A button tap is explicit.
+                            keyboardActions = KeyboardActions(onSend = { if (input.composition == null) sendMessage() }),
                             trailingIcon = {
                                 IconButton(
-                                    onClick = { sendMessage(input) },
-                                    enabled = !action.busy && !running && input.isNotBlank(),
+                                    onClick = ::sendMessage,
+                                    enabled = canSend(),
                                     modifier = Modifier.testTag("agent-chat-send"),
                                 ) {
                                     if (action.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

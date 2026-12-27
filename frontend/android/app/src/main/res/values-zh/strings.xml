@@ -250,6 +250,15 @@
     <string name="discovery_added_empty">新添加的歌曲会出现在这里。</string>
     <string name="discovery_recent_offline">当前离线，本机暂无最近收听记录。</string>
     <string name="discovery_recent_empty">听过的歌曲会出现在这里。</string>
+    <string name="music_add_permissions">歌曲添加权限</string>
+    <string name="music_no_shared_members">请先在网页管理中心为这个音乐库指定成员。</string>
+    <string name="music_added_to">已添加到「%1$s」</string>
+    <string name="music_add_conflict">这个库里已有同名或相同的文件，请联系管理员核对。</string>
+    <string name="music_add_invalid">无法添加这首歌，请检查文件格式和大小。</string>
+    <string name="music_adding">正在添加</string>
+    <string name="music_add_track">添加歌曲</string>
+    <string name="music_share_visibility">音乐库成员都能收听你选择的歌曲。</string>
+    <string name="music_pick_track">选择歌曲</string>
     <string name="library_no_access">暂无可播放的音乐，可联系管理员分配访问权限。</string>
     <string name="play_named">播放%1$s</string>
     <string name="lastfm_load_failed">暂时无法读取 Last.fm，请检查服务器版本与连接。</string>
@@ -1837,6 +1846,11 @@
     <string name="books_stone">灰石</string>
     <string name="books_sleep">睡眠定时</string>
     <string name="books_minutes">%1$d 分钟</string>
+    <string name="books_add_permissions">电子书添加权限</string>
+    <string name="books_no_shared_members">请先在网页管理中心为这座书库指定成员。</string>
+    <string name="share_library_target">添加到「%1$s」</string>
+    <string name="books_share_ebook_visibility">书库成员都能阅读你选择的电子书。</string>
+    <string name="books_pick_shared_ebook">选择电子书</string>
     <string name="books_upload">上传电子书</string>
     <string name="books_prev_chapter">上一章</string>
     <string name="books_next_chapter">下一章</string>

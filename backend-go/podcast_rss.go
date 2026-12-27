@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -307,7 +308,7 @@ func (s *server) canSubscribeRSS(ctx context.Context, u user, body feedInput) er
 		return nil
 	}
 	var allowed bool
-	if err := s.db.QueryRow(ctx, "SELECT allow_user_subscriptions FROM podcast_catalog_settings").Scan(&allowed); err != nil {
+	if err := s.db.QueryRow(ctx, "SELECT allow_user_subscriptions AND NOT ($1=ANY(blocked_user_ids)) FROM podcast_catalog_settings", u.ID).Scan(&allowed); err != nil {
 		return err
 	}
 	if !allowed {
@@ -622,10 +623,15 @@ func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u use
 func (s *server) catalogSettings(w http.ResponseWriter, r *http.Request, u user) error {
 	var allowed bool
 	var version int
-	if err := s.db.QueryRow(r.Context(), "SELECT allow_user_subscriptions,version FROM podcast_catalog_settings").Scan(&allowed, &version); err != nil {
+	var blocked []string
+	if err := s.db.QueryRow(r.Context(), "SELECT allow_user_subscriptions,version,blocked_user_ids FROM podcast_catalog_settings").Scan(&allowed, &version, &blocked); err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"version": version, "allow_user_subscriptions": allowed, "can_add": allowed || managesPodcasts(u)})
+	policy := object{"version": version, "allow_user_subscriptions": allowed, "can_add": managesPodcasts(u) || (allowed && !slices.Contains(blocked, u.ID))}
+	if u.Profile == "owner" {
+		policy["blocked_user_ids"] = blocked
+	}
+	writeJSON(w, 200, policy)
 	return nil
 }
 
@@ -634,8 +640,9 @@ func (s *server) saveCatalogSettings(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	var body struct {
-		Version int   `json:"version"`
-		Allowed *bool `json:"allow_user_subscriptions"`
+		Version int      `json:"version"`
+		Allowed *bool    `json:"allow_user_subscriptions"`
+		Blocked []string `json:"blocked_user_ids"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -643,8 +650,17 @@ func (s *server) saveCatalogSettings(w http.ResponseWriter, r *http.Request, u u
 	if body.Version < 1 || body.Allowed == nil {
 		return failure(422, "invalid_podcast_settings")
 	}
+	if body.Blocked != nil {
+		var valid bool
+		if err := s.db.QueryRow(r.Context(), "SELECT count(*)=cardinality($1::text[]) FROM users WHERE id=ANY($1)", body.Blocked).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return failure(422, "invalid_podcast_settings")
+		}
+	}
 	result, err := s.db.Exec(r.Context(), `UPDATE podcast_catalog_settings SET allow_user_subscriptions=$1,
-		version=version+1 WHERE version=$2`, *body.Allowed, body.Version)
+		blocked_user_ids=COALESCE($3,blocked_user_ids),version=version+1 WHERE version=$2`, *body.Allowed, body.Version, body.Blocked)
 	if err != nil {
 		return err
 	}

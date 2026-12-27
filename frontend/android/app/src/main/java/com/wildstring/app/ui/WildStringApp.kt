@@ -416,12 +416,6 @@ internal fun ConnectionScreen(
         }
     }
     val scroll = rememberScrollState()
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var keyboardWasVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(imeVisible) {
-        if (!imeVisible && keyboardWasVisible) scroll.scrollTo(0)
-        keyboardWasVisible = imeVisible
-    }
     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().imePadding().verticalScroll(scroll).padding(horizontal = 28.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.size(48.dp), tint = Color.Unspecified)
@@ -1088,9 +1082,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     BookshelfScreen(
                                         shelfTopBar = catalogHeader,
                                         foreground = destination == "catalog" && !queue && !assistantOpen && feature == null,
-                                        phoneMenu = { onUpload, uploadEnabled ->
+                                        phoneMenu = { onUpload, uploadEnabled, onMembers ->
                                             PhoneShelfMenu(
                                                 onUpload = onUpload,
+                                                onMembers = onMembers,
                                                 uploadEnabled = uploadEnabled,
                                                 onAssistant = if (hasAI) ({ selectTab("assistant") }) else null,
                                                 unread = unread,

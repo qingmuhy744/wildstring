@@ -576,7 +576,10 @@ class RecommendationExperienceTest {
                 assertFalse(fixture.podcastAdded)
                 assertTrue(fixture.requests.none { it.first.startsWith("POST /api/v1/podcasts?") })
                 capture("podcast-explore-preview-phone.png")
-                compose.onNodeWithContentDescription("返回探索列表").performClick()
+                // The tablet keeps the results beside the preview.
+                if (compose.onNodeWithTag("podcast-explore-12345").isDisplayed()) {
+                    compose.onNodeWithContentDescription("返回探索列表").assertDoesNotExist()
+                } else compose.onNodeWithContentDescription("返回探索列表").performClick()
                 compose.onNodeWithTag("podcast-explore-search").performTextInput("声音")
                 compose.waitUntil(10_000) { fixture.requests.any { it.first.startsWith("GET /api/v1/podcasts/search?q=") } }
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }

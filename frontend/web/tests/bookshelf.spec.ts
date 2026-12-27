@@ -1701,7 +1701,9 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   } finally {
     showMembers!();
   }
-  await expect(panel.getByRole('checkbox', { name: '存储测试成员 15' })).toBeAttached();
+  await expect(
+    panel.getByRole('checkbox', { name: '存储测试成员 15', exact: true }),
+  ).toBeAttached();
   await expect(error).toBeFocused();
   await expect(error).toBeInViewport();
   await error.evaluate((element) => element.scrollIntoView({ block: 'center' }));
@@ -1968,7 +1970,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await manageTab(page, '书库与存储');
     const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
     await panel.getByRole('button', { name: title, exact: true }).click();
-    const memberCheck = panel.getByLabel(visitorCreds.username);
+    const memberCheck = panel.getByLabel(visitorCreds.username, { exact: true });
     await memberCheck.scrollIntoViewIfNeeded();
     await Promise.all([
       page.waitForResponse(
@@ -1979,6 +1981,19 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
       ),
       memberCheck.check(),
     ]);
+    const add = panel.getByLabel(`允许 ${visitorCreds.username} 添加电子书`, { exact: true });
+    await expect(add).not.toBeChecked();
+    await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().includes(`/book-libraries/${lib.id}/access/`) &&
+          res.request().method() === 'PUT' &&
+          res.status() === 200,
+      ),
+      add.check(),
+    ]);
+    await expect(add).toBeChecked();
+    await captureThemes(page, panel.locator('.book-admin-access-list'), info, 'book-add-grant');
 
     await page.request.post('/api/v1/auth/logout', { headers });
     expect(
@@ -1988,6 +2003,14 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
     await expect(page.getByRole('button', { name: title, exact: false })).toBeVisible();
+    await page.getByLabel('书库', { exact: true }).selectOption(lib.id);
+    const upload = page.getByRole('button', { name: '上传电子书', exact: true });
+    const dialogText = page.waitForEvent('dialog').then(async (dialog) => {
+      await dialog.dismiss();
+      return dialog.message();
+    });
+    await upload.click();
+    expect(await dialogText).toContain(title);
     await page.getByRole('button', { name: audioBook.title, exact: false }).click();
     await expect(page.locator('.book-detail-chapter-list button').first()).toBeVisible();
     await expect(page.getByRole('button', { name: '管理章节', exact: true })).toHaveCount(0);

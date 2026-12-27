@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -265,7 +266,7 @@ class BookPlayerActionsTest {
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
-                            val search = remember { mutableStateOf<String?>(null) }
+                            val search = remember { mutableStateOf<TextFieldState?>(null) }
                             Column {
                                 ChapterSearchButton(chapters.size, search)
                                 BookPlayerChapterList(

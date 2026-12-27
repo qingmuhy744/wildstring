@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS book_library_grants (
  library_id text REFERENCES book_libraries ON DELETE CASCADE, user_id text REFERENCES users ON DELETE CASCADE,
  PRIMARY KEY(library_id,user_id)
 );
+ALTER TABLE book_library_grants ADD COLUMN IF NOT EXISTS can_add boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS books (
  id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
  title text NOT NULL, authors jsonb NOT NULL, path text NOT NULL, sha256 text NOT NULL,

@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+
+private const val STICKY_TEXT_LIMIT = 8_000
 
 private data class StickyDraft(
     @SerializedName("pin") val pin: PdfPin,
@@ -134,7 +138,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
     val scope = rememberCoroutineScope()
     val path = "$root/${pin.page}/stickies/${pin.id}"
     var original by remember { mutableStateOf<PdfSticky?>(null) }
-    var text by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(TextFieldValue()) }
     var strokes by remember { mutableStateOf(emptyList<PdfStroke>()) }
     var handwriting by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -165,7 +169,8 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                     ?.takeIf { it.note.version == value.version }
             }
             original = value
-            text = restored?.note?.text ?: value.text
+            val text = restored?.note?.text ?: value.text
+            input = TextFieldValue(text, TextRange(text.length))
             strokes = restored?.note?.strokes ?: value.strokes
             handwriting = startWithInk || strokes.isNotEmpty() || value.strokes.isNotEmpty()
             transcript = restored?.keywords ?: local.getString("index:${pin.id}:${value.version}", null).orEmpty()
@@ -176,9 +181,13 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
         catch (e: Exception) { error = friendlyError(e) }
     }
     val initial = original
+    val text = input.text
+    val content = text.trim()
+    val tooLong = content.codePointCount(0, content.length) > STICKY_TEXT_LIMIT
     val dirty = initial != null && (initial.text != text || initial.strokes != strokes)
-    val valid = (text.isNotBlank() || strokes.isNotEmpty())
-    val canSave = dirty && !saving && valid
+    val hasContent = content.isNotEmpty() || strokes.isNotEmpty()
+    // IMEs can leave the last visible word under autocorrection until focus moves.
+    val canSave = dirty && !saving && hasContent && !tooLong
     suspend fun checkpoint(value: PdfSticky) {
         val draft = StickyDraft(pin, value, transcript)
         val encoded = withContext(Dispatchers.Default) { gson.toJson(draft) }
@@ -220,7 +229,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                 val saved = local.edit().remove(draftKey).remove("index:${pin.id}:${initial.version}")
                 if (delete) api.deletePdfSticky(path, initial.version, owner)
                 else {
-                    val result = api.savePdfSticky(path, initial.copy(text = text.trim(), strokes = strokes), owner)
+                    val result = api.savePdfSticky(path, initial.copy(text = content, strokes = strokes), owner)
                     if (transcript.isNotBlank()) saved.putString("index:${pin.id}:${result.get("version").asInt}", transcript)
                 }
                 saved.apply()
@@ -239,7 +248,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
         val action by rememberUpdatedState<(KeyEvent) -> Boolean> { key ->
             val pressed = key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0
             when {
-                key.keyCode == KeyEvent.KEYCODE_ESCAPE && key.hasNoModifiers() -> if (pressed) back()
+                key.keyCode == KeyEvent.KEYCODE_ESCAPE && key.hasNoModifiers() -> if (pressed && input.composition == null) back()
                 key.isCtrlPressed && key.keyCode == KeyEvent.KEYCODE_S -> if (pressed && canSave) commit(false)
                 handwriting && key.isCtrlPressed && key.keyCode == KeyEvent.KEYCODE_Z -> if (pressed) {
                     if (key.isShiftPressed) shift(redo, undo) else shift(undo, redo)
@@ -350,9 +359,11 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                         update = { it.show(strokes, pen, eraser, edgeColor); it.isEnabled = !saving },
                     )
                 } else {
-                    TextField(text, { if (it.length <= 8000) text = it },
+                    TextField(input, { input = it },
                         Modifier.fillMaxWidth().weight(1f, false).testTag("sticky-text"),
                         minLines = 4, maxLines = 7, enabled = !saving, shape = MaterialTheme.shapes.small,
+                        isError = tooLong,
+                        supportingText = if (tooLong) { { DraftLengthError(STICKY_TEXT_LIMIT) } } else null,
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -394,7 +405,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
             title = { Text(stringResource(if (discard) R.string.books_discard_edits else R.string.pdf_sticky_delete)) },
             dismissButton = {
                 TextButton(cancel) { Text(stringResource(R.string.cancel)) }
-                if (discard && valid && initial != null) TextButton({
+                if (discard && hasContent && initial != null) TextButton({
                     scope.launch {
                         saving = true
                         checkpoint(initial.copy(text = text, strokes = strokes))

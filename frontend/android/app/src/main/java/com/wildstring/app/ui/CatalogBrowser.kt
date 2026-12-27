@@ -98,7 +98,7 @@ internal data class TrackSelection(
     val playlistsById = remember(state.playlists) { state.playlists.associateBy { it.id } }
     val groups = state.browseIndex?.groups.orEmpty()
     // The keyboard leaves too little height for 28 readable letter targets.
-    val indexed = state.total > 5 && groups.isNotEmpty() && !WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    val indexed = state.total > 5 && groups.isNotEmpty() && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val albumGrid = state.kind == "albums"
     var jumpJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(tabReselections, state.tab) {

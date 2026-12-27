@@ -131,16 +131,18 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                         }
                     }
                 }
-                if (current != null || canManageServer) {
+                if (canManageServer) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(stringResource(R.string.pod_dl_slow_download), style = MaterialTheme.typography.bodyLarge)
                         Switch(
                             checked = slowDownload,
                             onCheckedChange = { slowDownload = it },
-                            enabled = !busy && (current?.active == true || canManageServer),
+                            enabled = !busy,
                             modifier = Modifier.testTag("podcast-slow-download-switch"),
                         )
                     }
+                }
+                if (current != null || canManageServer) {
                     TextButton(
                         onClick = { showQueueDialog = true },
                         contentPadding = PaddingValues(0.dp),
@@ -158,7 +160,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                 try {
                     val current = value
                     if (current != null && current.active) {
-                        vm.repository.updatePodcastDownloadSettings(podcast.id, current.copy(slowDownload = slowDownload), owner)
+                        value = vm.repository.updatePodcastDownloadSettings(podcast.id, current, owner)
                     }
                     if (canManageServer && slowDownload != podcast.slowDownload) {
                         val updated = vm.repository.updatePodcastServerSettings(podcast.id, slowDownload, podcast.maxRetries, podcast.retryBackoffBase, owner)

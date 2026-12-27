@@ -174,6 +174,7 @@ export function PodcastProgrammesAdmin({
   }
 
   async function deleteProgramme(podcast: PodcastSummary) {
+    if (!canCleanResources) return;
     if (!confirm(t('podcastProgrammesAdmin.confirmDeleteProgramme', { title: podcast.title }))) {
       return;
     }
@@ -356,14 +357,16 @@ export function PodcastProgrammesAdmin({
                       {t('podcastProgrammesAdmin.cleanZeroRefCache')}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={isBusy}
-                    onClick={() => void deleteProgramme(podcast)}
-                  >
-                    {t('podcastProgrammesAdmin.deleteFromServer')}
-                  </button>
+                  {canCleanResources && (
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={isBusy}
+                      onClick={() => void deleteProgramme(podcast)}
+                    >
+                      {t('podcastProgrammesAdmin.deleteFromServer')}
+                    </button>
+                  )}
                 </div>
               </article>
             );

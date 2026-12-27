@@ -29,6 +29,7 @@ import com.wildstring.app.ui.androidLayoutMode
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val model: MusicViewModel by viewModels()
+    internal var onBookFind: (() -> Unit)? = null
     internal var onFind: (() -> Unit)? = null
     internal var onTogglePlayback: (() -> Unit)? = null
 
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
         if (currentFocus?.onCheckIsTextEditor() == true) return super.onKeyDown(keyCode, event)
         val action = when {
             event.hasModifiers(KeyEvent.META_CTRL_ON) -> when (keyCode) {
-                KeyEvent.KEYCODE_F -> onFind
+                KeyEvent.KEYCODE_F -> onBookFind ?: onFind
                 KeyEvent.KEYCODE_P -> onTogglePlayback
                 else -> null
             }

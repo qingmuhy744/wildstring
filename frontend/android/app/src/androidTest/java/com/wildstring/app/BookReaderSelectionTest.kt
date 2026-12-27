@@ -91,6 +91,95 @@ class BookReaderSelectionTest {
         compose.waitUntil(5_000) { toolbar.isDisplayed() }
     }
 
+    private fun findInBooks(tag: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            instrumentation.sendKeySync(KeyEvent(now, now, action, KeyEvent.KEYCODE_F, 0, KeyEvent.META_CTRL_ON))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun bookOwnerGrantsOnlyAdditionInTheCurrentLibraryAndCanRetry() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        MockWebServer().use { server ->
+            val requests = LinkedBlockingQueue<JsonObject>()
+            val base = fixture()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                    return when {
+                        request.path == "/api/v1/book-libraries" -> json("""{"items":[{"id":"fiction","name":"文集","can_manage_adders":true}]}""")
+                        request.path == "/api/v1/book-libraries/fiction/access" -> json("""{"members":[{"id":"guest","username":"reader01","can_add":false}]}""")
+                        request.path == "/api/v1/book-libraries/fiction/access/guest" && request.method == "PUT" -> {
+                            val change = com.google.gson.JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                            requests.add(change)
+                            if (requests.size == 1) json("{}").setResponseCode(403) else json(change.toString())
+                        }
+                        else -> base.dispatch(request)
+                    }
+                }
+            }
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "admin", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.onNodeWithTag("nav-books").performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithTag("book-card-paired").isDisplayed() }
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) compose.onNodeWithTag("books-more").performClick()
+                val action = compose.onNodeWithTag("books-members")
+                compose.waitUntil(5_000) { action.isDisplayed() }
+                action.performClick()
+                val member = compose.onNodeWithTag("library-add-guest")
+                compose.waitUntil(5_000) { member.isDisplayed() }
+                member.assertIsOff().performClick()
+                compose.waitUntil(5_000) { requests.size == 1 && compose.onAllNodes(hasTestTag("library-add-guest") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                member.assertIsOff()
+                auditShot("book-permission-error")
+                member.performClick()
+                compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("library-add-guest") and isOn()).fetchSemanticsNodes().isNotEmpty() }
+                auditShot("book-permission-granted")
+                member.performClick()
+                compose.waitUntil(5_000) { requests.size == 3 && compose.onAllNodes(hasTestTag("library-add-guest") and isOff()).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(listOf(true, true, false), requests.map { it["can_add"].asBoolean })
+                assertTrue(requests.all { it.size() == 1 })
+            } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } }
+        }
+    }
+
+    @Test fun sharedEbookNamesItsDestinationAndCtrlFindStaysInsideTheBook() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(withProgress = true, canAdd = true)
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.onNodeWithTag("nav-books").performClick()
+                val resume = compose.onNodeWithTag("book-card-resume-paired-secondary")
+                compose.waitUntil(10_000) { resume.isDisplayed() }
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) compose.onNodeWithTag("books-more").performClick()
+                val upload = compose.onNodeWithTag("books-upload-button")
+                compose.waitUntil(5_000) { upload.isDisplayed() }
+                upload.performClick()
+                compose.onNodeWithText(uiString(R.string.share_library_target, "文集")).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.books_share_ebook_visibility)).assertIsDisplayed()
+                auditShot("books-contribute")
+                compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                resume.performClick()
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                findInBooks("ebook-search-input")
+                compose.onNodeWithTag("ebook-search-input").performTextInput("river")
+                compose.onNodeWithTag("catalog-search").assertDoesNotExist()
+                auditShot("ebook-ctrl-find")
+            } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } }
+        }
+    }
+
     @Test fun bookQuestionsUseTheDetailMenuAndKeepTheBookContext() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         MockWebServer().use { server ->
@@ -231,11 +320,12 @@ class BookReaderSelectionTest {
                 capture("shelf-tag-results")
 
                 compose.onNodeWithTag("books-search-mode-notes").performClick()
-                if (phone) compose.onNodeWithTag("books-open-search").performClick()
+                findInBooks("books-search")
                 compose.onNodeWithText(uiString(R.string.shelf_find_notes), useUnmergedTree = true).assertIsDisplayed()
                 capture("shelf-note-search")
                 val search = compose.onNodeWithTag("books-search")
                 search.performTextReplacement("非常轻柔")
+                search.performImeAction()
                 val models = compose.onNodeWithTag("books-note-models")
                 val noMatch = compose.onNodeWithText(uiString(R.string.search_notes_no_matches))
                 compose.waitUntil(5_000) { noMatch.isDisplayed() }
@@ -663,7 +753,7 @@ class BookReaderSelectionTest {
         }
     }
 
-    private fun fixture(withProgress: Boolean = false, shelf: String? = null) = object : Dispatcher() {
+    private fun fixture(withProgress: Boolean = false, shelf: String? = null, canAdd: Boolean = false) = object : Dispatcher() {
         val firstContents = java.util.concurrent.atomic.AtomicBoolean(!withProgress)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
         val firstInkSearch = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -700,7 +790,7 @@ class BookReaderSelectionTest {
                 // A generic success response from a server without chapter history must leave the reader usable.
                 path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")
                     else json("""{"reading":{},"listening":{},"incomplete":[]}""")
-                path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy"}]}""")
+                path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy","can_add_ebook":$canAdd}]}""")
                 path.endsWith("/ebook/manifest") && firstContents.getAndSet(false) -> json("{}").setResponseCode(503)
                 path.endsWith("/annotations") && request.method == "POST" -> {
                     val mark = JsonParser.parseString(request.body.readUtf8()).asJsonObject

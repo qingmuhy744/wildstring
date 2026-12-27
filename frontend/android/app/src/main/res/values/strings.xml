@@ -250,6 +250,15 @@
     <string name="discovery_added_empty">Newly added songs will appear here.</string>
     <string name="discovery_recent_offline">You are offline and no listening history is cached here.</string>
     <string name="discovery_recent_empty">Songs you listen to will appear here.</string>
+    <string name="music_add_permissions">Who can add songs</string>
+    <string name="music_no_shared_members">Assign members to this music library in the web management center first.</string>
+    <string name="music_added_to">Added to “%1$s”</string>
+    <string name="music_add_conflict">A file with this name or content already exists. Ask the library manager to check it.</string>
+    <string name="music_add_invalid">Could not add this song. Check the file format and size.</string>
+    <string name="music_adding">Adding</string>
+    <string name="music_add_track">Add song</string>
+    <string name="music_share_visibility">Everyone in this library can listen to the song you select.</string>
+    <string name="music_pick_track">Choose song</string>
     <string name="library_no_access">No music is available. Ask your administrator for library access.</string>
     <string name="play_named">Play %1$s</string>
     <string name="lastfm_load_failed">Cannot load Last.fm right now. Check the server version and connection.</string>
@@ -1837,6 +1846,11 @@
     <string name="books_stone">Stone</string>
     <string name="books_sleep">Sleep timer</string>
     <string name="books_minutes">%1$d min</string>
+    <string name="books_add_permissions">Who can add ebooks</string>
+    <string name="books_no_shared_members">Assign members to this library in the web management center first.</string>
+    <string name="share_library_target">Add to “%1$s”</string>
+    <string name="books_share_ebook_visibility">Everyone in this library can read the ebook you select.</string>
+    <string name="books_pick_shared_ebook">Choose ebook</string>
     <string name="books_upload">Upload ebook</string>
     <string name="books_prev_chapter">Previous chapter</string>
     <string name="books_next_chapter">Next chapter</string>

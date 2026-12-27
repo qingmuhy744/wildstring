@@ -1,5 +1,6 @@
 import { visibleInterval } from './visible-interval';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { api, NetworkError } from './api';
 import { selectLibrary, selectedLibrary } from './library-context';
@@ -21,6 +22,8 @@ import { FieldComparison, needsRecovery, RecoveryPanel, sameValue } from './edit
 import { sourceStates, useLibraryEditRecovery } from './library-edit-recovery';
 
 export interface MusicLibrary {
+  can_add_track?: boolean;
+  can_manage_adders?: boolean;
   id: string;
   name: string;
   enabled: boolean;
@@ -82,7 +85,14 @@ export function LibrarySwitcher({
       window.removeEventListener('wildstring:libraries-updated', load);
     };
   }, [onChanged, management, visible]);
-  if (!supported || !visible || (!management && libraries.length === 1)) return null;
+  if (!supported || !visible) return null;
+  const current =
+    libraries.length === 1 ? libraries[0] : libraries.find((item) => item.id === selected);
+  const add =
+    !management && current?.can_add_track ? (
+      <MemberTrackUpload key={current.id} library={current} onChanged={onChanged} />
+    ) : null;
+  if (!management && libraries.length === 1) return add;
   if (management && libraries.length === 0) return null;
   if (!management && libraries.length === 0)
     return <small className="music-access-empty">{t('musicLibraries.noPlayableMusic')}</small>;
@@ -94,24 +104,149 @@ export function LibrarySwitcher({
       </div>
     );
   return (
-    <label
-      className={`music-library-switcher ${management ? 'music-library-switcher-management' : 'music-library-switcher-browse'}`}
-    >
-      {management ? t('musicLibraries.currentLibrary') : t('musicLibraries.browseScope')}
-      <select
-        aria-label={t('musicLibraries.selectLibraryAria')}
-        value={selected}
-        onChange={(event) => selectLibrary(event.target.value)}
+    <>
+      <label
+        className={`music-library-switcher ${management ? 'music-library-switcher-management' : 'music-library-switcher-browse'}`}
       >
-        {!management && <option value="all">{t('musicLibraries.allMusic')}</option>}
-        {libraries.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name}
-          </option>
-        ))}
-      </select>
-      {libraries.length === 0 && <small>{t('musicLibraries.noAssignedLibraries')}</small>}
-    </label>
+        {management ? t('musicLibraries.currentLibrary') : t('musicLibraries.browseScope')}
+        <select
+          aria-label={t('musicLibraries.selectLibraryAria')}
+          value={selected}
+          onChange={(event) => selectLibrary(event.target.value)}
+        >
+          {!management && <option value="all">{t('musicLibraries.allMusic')}</option>}
+          {libraries.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+        {libraries.length === 0 && <small>{t('musicLibraries.noAssignedLibraries')}</small>}
+      </label>
+      {add}
+    </>
+  );
+}
+
+function MemberTrackUpload({
+  library,
+  onChanged,
+}: {
+  library: MusicLibrary;
+  onChanged: () => void;
+}) {
+  const { t } = useTranslation();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  async function upload(file: File) {
+    setBusy(true);
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      await api(`/manage/library/upload?library_id=${encodeURIComponent(library.id)}`, {
+        method: 'POST',
+        body,
+      });
+      onChanged();
+      toast(<span role="status">{t('musicLibraries.trackAdded', { name: library.name })}</span>);
+    } catch (reason) {
+      toast(
+        <span role="alert">
+          {reason instanceof Error ? reason.message : t('musicUploader.uploadFailed')}
+        </span>,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        accept="audio/*"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void upload(file);
+        }}
+      />
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (window.confirm(t('musicLibraries.confirmAdd', { name: library.name })))
+            input.current?.click();
+        }}
+      >
+        {t(busy ? 'musicLibraries.addingTrack' : 'musicLibraries.addTrack')}
+      </button>
+    </>
+  );
+}
+
+type Contributor = { id: string; username: string; can_add: boolean };
+
+function MusicContributors({ library }: { library: MusicLibrary }) {
+  const { t } = useTranslation();
+  const [members, setMembers] = useState<Contributor[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const endpoint = `/library-contributors/${encodeURIComponent(library.id)}`;
+  async function read() {
+    setBusy(true);
+    setError('');
+    try {
+      setMembers((await api<{ members: Contributor[] }>(endpoint)).members);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function save(member: Contributor, allow: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ can_add: boolean }>(
+        `${endpoint}/${encodeURIComponent(member.id)}`,
+        { method: 'PUT', body: JSON.stringify({ can_add: allow }) },
+      );
+      setMembers(
+        (rows) =>
+          rows &&
+          rows.map((row) => (row.id === member.id ? { ...row, can_add: result.can_add } : row)),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details
+      className="book-library-section"
+      onToggle={(event) => {
+        if (event.currentTarget.open && !busy) void read();
+      }}
+    >
+      <summary>{t('musicLibraries.addPermissions')}</summary>
+      {error && <p role="alert">{error}</p>}
+      {busy && !members && <p role="status">{t('userLibraryAccess.loading')}</p>}
+      {members?.length === 0 && <p className="muted">{t('musicLibraries.assignFirst')}</p>}
+      {members?.map((member) => (
+        <label key={member.id} className="music-library-grant-option">
+          <input
+            type="checkbox"
+            checked={member.can_add}
+            disabled={busy}
+            onChange={(event) => void save(member, event.currentTarget.checked)}
+          />
+          <span>{member.username}</span>
+        </label>
+      ))}
+    </details>
   );
 }
 
@@ -741,6 +876,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               </>
             )}
           </dl>
+          {selected.can_manage_adders && <MusicContributors key={selected.id} library={selected} />}
           {selected.remote ? (
             <DriveLibraryControls key={selected.id} binding={selected.remote} refresh={load} />
           ) : (

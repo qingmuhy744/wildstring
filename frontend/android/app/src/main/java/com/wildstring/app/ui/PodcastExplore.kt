@@ -2,6 +2,11 @@ package com.wildstring.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -35,7 +40,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable internal fun PodcastExploreDialog(vm: MusicViewModel, canAdd: Boolean, onDismiss: () -> Unit, onFollowed: (String) -> Unit) {
-    var query by remember { mutableStateOf("") }
+    val input = rememberTextFieldState()
+    val query = input.committedQuery()
     var region by remember { mutableStateOf("") }
     var regionMenu by remember { mutableStateOf(false) }
     val initialCached = remember(region) { vm.repository.cachedPodcastDirectory(region) }
@@ -133,15 +139,15 @@ import kotlinx.coroutines.launch
                         }
                     }
                     OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it.take(512) },
+                        state = input,
+                        inputTransformation = InputTransformation.maxLength(512),
                         label = { Text(if (canAdd) stringResource(R.string.pod_exp_search_label_rss) else stringResource(R.string.pod_exp_search_label)) },
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         shape = RoundedCornerShape(10.dp),
                         colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent),
                         trailingIcon = {
-                            if (query.isNotEmpty() && !busy) {
-                                IconButton({ query = ""; selected = null }) {
+                            if (input.text.isNotEmpty() && !busy) {
+                                IconButton({ input.clearText(); selected = null }) {
                                     Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pod_exp_clear_search))
                                 }
                             }

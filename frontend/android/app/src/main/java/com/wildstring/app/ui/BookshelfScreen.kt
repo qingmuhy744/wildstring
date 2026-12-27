@@ -5,8 +5,6 @@ package com.wildstring.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.drawable.BitmapDrawable
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +54,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.window.Dialog
@@ -148,10 +147,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
-import okio.source
 import retrofit2.HttpException
 
 private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
@@ -159,7 +155,7 @@ private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 @Composable
 internal fun BookshelfScreen(
     shelfTopBar: @Composable () -> Unit,
-    phoneMenu: @Composable (onUpload: (() -> Unit)?, uploadEnabled: Boolean) -> Unit,
+    phoneMenu: @Composable (onUpload: (() -> Unit)?, uploadEnabled: Boolean, onMembers: (() -> Unit)?) -> Unit,
     foreground: Boolean,
     onAsk: ((AssistantTopic) -> Unit)? = null,
     vm: MusicViewModel,
@@ -174,7 +170,6 @@ internal fun BookshelfScreen(
     val owner = repository.session.storageScope()
     val profileName = vmState.account?.profile
     val canManage = canManageBooks(profileName)
-    val canUpload = canManage
     val canEdit = profileName in setOf("owner", "librarian", "editor")
     val gson = remember { Gson() }
     val context = LocalContext.current
@@ -202,14 +197,20 @@ internal fun BookshelfScreen(
     }
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val search = key(owner) { rememberTextFieldState() }
-    val filter = search.text.toString()
-    var searchOpen by remember(owner, phone) { mutableStateOf(filter.isNotEmpty()) }
+    val filter = search.committedQuery()
+    var searchOpen by remember(owner, phone) { mutableStateOf(search.text.isNotEmpty()) }
     // A shorter result set must not clamp the browsing position.
     val resultsState = key(owner, filter) { rememberLazyListState() }
     var searchNotesMode by rememberSaveable(owner) { mutableStateOf(false) }
     var filters by rememberSaveable(owner) { mutableStateOf(ShelfFilters()) }
     val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }
-    val uploadTarget = resolveEbookUploadTarget(bookLibraries, filters.library, profileName == "owner")
+    // A contributor must never fall through to a different library or the attach flow.
+    val contribution = if (canManage) null else bookLibraries.singleOrNull {
+        it.canAddEbook && (filters.library == null || it.id == filters.library)
+    }
+    val uploadTarget = if (canManage) resolveEbookUploadTarget(bookLibraries, filters.library, profileName == "owner")
+        else contribution?.let { EbookUploadTarget.Library(it) } ?: EbookUploadTarget.Unavailable
+    val canUpload = canManage || contribution != null
     val seriesOptions = remember(books, filters.library) {
         books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
     }
@@ -331,22 +332,6 @@ internal fun BookshelfScreen(
     LaunchedEffect(isActivelyReading) { vm.setReadingBook(isActivelyReading) }
     DisposableEffect(Unit) { onDispose { vm.setReadingBook(false) } }
 
-    fun buildMultipartFromUri(uri: Uri, fieldName: String, fallbackExt: String, allowedMime: (String) -> String): Pair<String, RequestBody> {
-        val resolver = context.contentResolver
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        } ?: "upload.$fallbackExt"
-        val mime = allowedMime(name).toMediaType()
-        val body = object : RequestBody() {
-            override fun contentType() = mime
-            override fun writeTo(sink: BufferedSink) {
-                val stream = resolver.openInputStream(uri) ?: throw IOException("Cannot open file")
-                stream.source().use { source -> sink.writeAll(source) }
-            }
-        }
-        return name to body
-    }
-
     val selectEbook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val library = uploadLibrary
         val attachId = attachTargetBookId
@@ -355,7 +340,7 @@ internal fun BookshelfScreen(
             actionError = null
             try {
                 val (name, body) = withContext(Dispatchers.IO) {
-                    buildMultipartFromUri(uri, "file", "epub") { fileName ->
+                    context.buildMultipartFromUri(uri, "epub") { fileName ->
                         when (fileName.substringAfterLast('.').lowercase()) {
                             "pdf" -> "application/pdf"
                             "epub" -> "application/epub+zip"
@@ -406,7 +391,7 @@ internal fun BookshelfScreen(
             actionError = null
             try {
                 val (name, body) = withContext(Dispatchers.IO) {
-                    buildMultipartFromUri(uri, "file", "jpg") { fileName ->
+                    context.buildMultipartFromUri(uri, "jpg") { fileName ->
                         when (fileName.substringAfterLast('.').lowercase()) {
                             "png" -> "image/png"
                             "webp" -> "image/webp"
@@ -505,11 +490,37 @@ internal fun BookshelfScreen(
 
     val book = selected
     val uploadEnabled = !uploading && librariesLoaded && uploadTarget != EbookUploadTarget.Unavailable
-    val onUpload: (() -> Unit)? = if (!canUpload) null else ({
+    var confirmShare by remember(owner, contribution?.id) { mutableStateOf(false) }
+    fun pickEbook() {
         actionError = null
         uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
         selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
+    }
+    val onUpload: (() -> Unit)? = if (!canUpload) null else ({
+        if (contribution == null) pickEbook() else confirmShare = true
     })
+    if (contribution != null && confirmShare) {
+        AlertDialog(
+            onDismissRequest = { confirmShare = false },
+            title = { Text(stringResource(R.string.share_library_target, contribution.name)) },
+            text = { Text(stringResource(R.string.books_share_ebook_visibility)) },
+            confirmButton = {
+                TextButton(onClick = { confirmShare = false; pickEbook() }) {
+                    Text(stringResource(R.string.books_pick_shared_ebook))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmShare = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+    val currentLibrary = if (filters.library == null) bookLibraries.singleOrNull() else bookLibraries.find { it.id == filters.library }
+    var membersOpen by remember(owner, currentLibrary?.id) { mutableStateOf(false) }
+    val onMembers: (() -> Unit)? = if (currentLibrary?.canManageAdders == true) ({ membersOpen = true }) else null
+    if (membersOpen && currentLibrary?.canManageAdders == true) {
+        LibraryAddPermissions(repository, currentLibrary.id, currentLibrary.name, music = false) { membersOpen = false }
+    }
+    val find = rememberBookFind(foreground && book == null) { searchOpen = true }
     val searchVisible = phone && searchOpen
     fun closeSearch() {
         search.clearText()
@@ -529,7 +540,7 @@ internal fun BookshelfScreen(
                 filters = filters,
                 onChange = { filters = it },
                 onSearch = { searchOpen = true },
-                more = { phoneMenu(onUpload, uploadEnabled) },
+                more = { phoneMenu(onUpload, uploadEnabled, onMembers) },
             )
         }
     }
@@ -542,7 +553,7 @@ internal fun BookshelfScreen(
     if (book == null) {
         when {
             !phone -> shelfTopBar()
-            searchVisible -> PhoneShelfSearch(search, searchNotesMode, ::closeSearch)
+            searchVisible -> PhoneShelfSearch(search, searchNotesMode, ::closeSearch, find)
             else -> filterBar()
         }
     }
@@ -570,7 +581,7 @@ internal fun BookshelfScreen(
                         canRescan = bookLibraries.find { it.id == book.libraryId }?.storageBackend != "gdrive",
                         managing = managingBook,
                         onAction = { actOnBook(book, it) },
-                        canUpload = canUpload,
+                        canUpload = canManage,
                         canAttachEbook = bookLibraries.find { it.id == book.libraryId }?.canAttachEbook() != false,
                         uploading = uploading,
                         coverRevision = coverRev,
@@ -600,7 +611,7 @@ internal fun BookshelfScreen(
             } else if (book == null) {
                 if (!phone) {
                     Spacer(Modifier.height(2.dp))
-                    PadShelfSearch(search, searchNotesMode, onUpload, uploadEnabled)
+                    PadShelfSearch(search, searchNotesMode, onUpload, uploadEnabled, find, onMembers)
                 }
 
                 if (canUpload && !librariesLoaded && librariesFailed) {
@@ -1004,12 +1015,13 @@ internal fun BookshelfScreen(
         Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             if (book.ebookSummary?.format == "pdf") {
                 androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
-                    PdfReader(vm, book, checkNotNull(directory), initialSpine, openHandwritingModels = openHandwritingModels) {
+                    PdfReader(vm, book, checkNotNull(directory), initialSpine, foreground, openHandwritingModels = openHandwritingModels) {
                         exitReader()
                     }
                 }
             } else {
                 BookReading(
+                    foreground = foreground,
                     vm = vm,
                     directory = checkNotNull(directory),
                     book = book,
@@ -1553,7 +1565,7 @@ private fun BookDetailScreen(
             if (book.hasAudiobook || textContents) {
                 val showAudio = book.hasAudiobook && (!textContents || chapterTab == "audio")
                 val audioList = displayedAudioChapters
-                val chapterSearch = remember(book.id, showAudio) { mutableStateOf<String?>(null) }
+                val chapterSearch = remember(book.id, showAudio) { mutableStateOf<TextFieldState?>(null) }
                 val visits = if (managing) null else rememberChapterVisits(vm, book.id, showAudio)
                 val savedAudio = book.listeningProgress
                 val activeAudio = bookPlaybackState.book?.id == book.id
@@ -2659,6 +2671,7 @@ private enum class PanelMode { CONTENTS, NOTES, MARKS, ANNOTATIONS, SEARCH, RECA
 
 @Composable
 private fun BookReading(
+    foreground: Boolean,
     directory: BookDirectory,
     vm: MusicViewModel,
     book: BookSummary,
@@ -3039,6 +3052,14 @@ private fun BookReading(
     val previousSpine = remember(order, spine) { order.lastOrNull { it < spine } }
     val nextSpine = remember(order, spine) { order.firstOrNull { it > spine } }
     val lastReadable = spine == manifest?.completionSpine
+    fun openSearch() {
+        clearSelection()
+        showTools = false
+        panelMode = PanelMode.SEARCH
+        showPanel = true
+    }
+    val find = rememberBookFind(foreground && !showPanel && !showTypography && !hasSelection &&
+        annotation == null && editingAnnotation == null && !syncConflict && !error, ::openSearch)
     val activeChapterTitle = chapterTitle(spine)
     val listening = book.listeningProgress
     val alignment = remember(offerAlignment, manifest, book) {
@@ -3629,12 +3650,7 @@ private fun BookReading(
                                         modifier = Modifier.weight(1f).padding(end = 4.dp),
                                     )
                                     IconButton(
-                                        onClick = {
-                                            clearSelection()
-                                            showTools = false
-                                            panelMode = PanelMode.SEARCH
-                                            showPanel = true
-                                        },
+                                        onClick = ::openSearch,
                                         modifier = Modifier.size(48.dp).focusProperties { canFocus = false }.testTag("ebook-search"),
                                     ) {
                                         Icon(Icons.Default.Search, stringResource(R.string.books_search), tint = ink)
@@ -3874,6 +3890,7 @@ private fun BookReading(
                             }
                             PanelMode.SEARCH -> {
                                 EbookUnifiedSearchContent(
+                                    find = find,
                                     repository = repository,
                                     bookId = book.id,
                                     chapters = manifest?.chapters.orEmpty(),

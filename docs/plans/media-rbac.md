@@ -10,7 +10,7 @@
 
 ## 不碰的边界
 
-本次只整理设计和核对现有契约。没有更改账号、授权、节目可见性或客户端。共享目录中的任何职务都不授予访问他人收藏、歌单、关注记录、待播、进度、笔记或 AI 对话的权限。个人空间指应用内的可见范围，不承诺对主机运维人员加密。
+分批实施，先交付家庭模式，协作模式沿用同一份服务端授权检查。现有实例不自动扩大权限。共享目录中的任何职务都不授予访问他人收藏、歌单、关注记录、待播、进度、笔记或 AI 对话的权限。个人空间指应用内的可见范围，不承诺对主机运维人员加密。
 
 ## 方案
 
@@ -66,7 +66,7 @@
 
 #### 操作与接续建议
 
-Android 的[实体键鼠、悬浮输入法和语音输入](android-input.md)另有适配草案。实施投稿与审核时复用其中的输入验收场景，重点检查填写退回原因、确认中文候选和听写结束都不会误触通过或退回。
+Android 的[实体键鼠、悬浮输入法和语音输入](android-input.md)见专项计划及[联测清单](android-input-trial.md)。实施投稿与审核时复用其中的输入验收场景，重点检查填写退回原因、确认中文候选和听写结束都不会误触通过或退回。
 
 - **家庭授权**。从具体库打开成员列表，选中已有成员后显示「允许向此库添加」。在「全部」范围先选目标库。保存成功后更新本行，返回保持列表位置。失败保留原值并可重试。只授予添加权，不连带编辑、审核或删除权。
 - **单条审核**。预览要能核对目标库、提交者、本版改动和原始内容。歌曲可试听、书籍可翻阅共享原文、播客可核对节目来源和样集。完整预览不要求听完整首或读完整本。预览加载失败、版本变更或冲突未解决时，不能据摘要批准。需要他人处理的冲突仍由对应库管理员裁决。
@@ -142,21 +142,23 @@ Android 的[实体键鼠、悬浮输入法和语音输入](android-input.md)另�
 
 ## 实现核对与差距
 
+家庭模式第一批落地在现有全局角色上。三端都支持所有者给当前本地副本库的明确成员开关单曲或电子书添加权，也提供目标确认。新增订阅可由所有者在 Web 按账号限制。尚无独立的库管理员任命、个人书架与共享副本、成员撤回、共享播客目录、协作审核和模式切换。测试版书库上传会直接共享，使用合成资料试用。
+
 | 范围 | 代码核对结果 | 后续变更 |
 | --- | --- | --- |
-| 角色 | [账号角色](../../backend-go/accounts.go)是全局属性，[音乐库](../../backend-go/catalog.go)只检查启用状态和访问资格。[播客](../../backend-go/podcast_rss.go)由所有者和曲库管理员管理 | 将音乐库、书库和播客职责拆开 |
-| 上传 | [音乐上传](../../backend-go/music_upload.go)只允许所有者和曲库管理员，目标缺省时可能选择第一个可访问本地库。[编辑员](../../backend-go/music_file.go)可整理本地托管单曲 | 单独授权添加，明确目标，分流冲突，拆开文件整理与资料编辑 |
-| 播客 | [可见节目与关注](../../backend-go/podcast.go)分开保存。新增订阅为全服开关。[批量导入](../../backend-go/podcast_opml.go)整批检查该开关 | 增加共享目录与账号级策略，分别判断新增订阅、再次关注和共享发布 |
+| 角色 | [账号角色](../../backend-go/accounts.go)仍是全局属性，成员新增权限按具体库独立检查 | 将管理职责按库委派，区分资料编辑和审核 |
+| 上传 | [音乐](../../backend-go/music_upload.go)和[书架](../../backend-go/books.go)均支持向指定本地副本库添加。音乐重名或同文件会被拒绝 | 补待处理冲突、审核流程、个人上传和主动分享 |
+| 播客 | [新增订阅](../../backend-go/podcast_rss.go)与 [OPML 导入](../../backend-go/podcast_opml.go)检查全服和账号限制，已有节目仍可关注 | 增加主动共享的家庭目录 |
 | 审核 | [导入待整理](../../contracts/automatic-import.md)负责解决入库问题。[AI 草案](../../backend-go/agent_drafts.go)按创建者隔离 | 单独记录共享投稿、版本和审核决定。保留个人草案的隐私边界 |
-| 删除 | [Web 管理列表](../../frontend/web/src/podcast-programmes-admin.tsx)给曲库管理员展示删除操作，[服务端](../../backend-go/podcast_admin.go)只允许所有者永久删除 | 按操作能力显示，分开个人取关、目录下架、缓存清理和永久删除 |
-| 平缓下载 | [Web](../../frontend/web/src/podcast-download-settings.tsx) 和 [Android](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastDownloadSettings.kt) 的个人设置可显示该开关。[服务端](../../backend-go/podcast_auto_download.go)忽略普通成员对此字段的修改 | 个人设置仅提交本人偏好。共享字段只由有权管理者修改，调度效果需独立核验 |
+| 删除 | [Web 管理列表](../../frontend/web/src/podcast-programmes-admin.tsx)按所有者权限显示永久删除 | 补共享目录独立下架流程 |
+| 平缓下载 | 个人下载偏好不提交共享设置。仅所有者与曲库管理员能修改平缓下载 | 后续按具体目录授权 |
 
 ### 现有终端与目标的差距
 
 - [Android 音乐编辑](../../frontend/android/app/src/main/java/com/wildstring/app/ui/LibraryManagementTools.kt)支持歌曲和专辑资料，改专辑可能影响多首曲目。[音乐直传](../../frontend/web/src/music-uploader.tsx)目前主要由 Web 管理页承接。新增轻量上传时要明确目标库。
 - [Android 书架](../../frontend/android/app/src/main/java/com/wildstring/app/ui/BookshelfScreen.kt)已有电子书上传、配对和拆分，也能直接调用删书接口。[服务端删书](../../backend-go/books_manage.go)会影响共享书目和关联记录。永久删除集中到 Web 前，须区分下架、回收站与永久删除，原生端的下架操作须保留可恢复的数据。
 - [Android 分享节目](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastScreen.kt)调用系统分享，[Web 分享节目](../../frontend/web/src/podcasts.tsx)复制链接。两者都不等于向共享目录投稿。现有个人草案和导入待整理也不能作为跨账号审核的完成依据。
-- [用户库权限](../../frontend/web/src/user-library-access.tsx)与[书库成员](../../frontend/web/src/book-libraries-admin.tsx)目前在 Web 分开维护。现有访问授权无法单独授予「可添加」，三端开关依赖服务端支持。
+- [音乐库成员](../../frontend/web/src/user-library-access.tsx)与[书库成员](../../frontend/web/src/book-libraries-admin.tsx)由所有者在 Web 管理。手机和平板只调整当前库既有成员的添加能力，不负责增加成员。
 
 ## 验收
 

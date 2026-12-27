@@ -708,7 +708,10 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	return res
 }
 
+var errTrackUploadConflict = errors.New("track already exists")
+
 type importOverrides struct {
+	addOnly        bool
 	inPlace        bool
 	assetsCopied   *int
 	artist, album  string
@@ -739,6 +742,9 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 	var hasPortable bool
 	err := db.QueryRow(ctx, "SELECT t.relative_path,t.source_sha256,(p.track_id IS NOT NULL) FROM tracks t LEFT JOIN music_portable_imports p ON p.track_id=t.id WHERE t.id=$1", id).Scan(&existingPath, &sourceHash, &hasPortable)
 	if err == nil {
+		if overrides.addOnly {
+			return errTrackUploadConflict
+		}
 		existing = &existingTrackRef{relativePath: existingPath, sourceHash: sourceHash, hasPortable: hasPortable}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -769,13 +775,22 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		return err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
+	query := `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+	if overrides.addOnly {
+		query += ` ON CONFLICT DO NOTHING`
+	} else {
+		query += ` ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
 		size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
-		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`,
+		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`
+	}
+	result, err := tx.Exec(ctx, query,
 		p.id, p.library, p.relative, p.sizeBytes, p.mtimeNs, p.sortKey, p.searchText, p.metadata, p.lyrics, p.coverPath, p.sourceDigest)
 	if err != nil {
 		return err
+	}
+	if result.RowsAffected() == 0 {
+		return errTrackUploadConflict
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM track_artists WHERE track_id=$1", p.id); err != nil {
 		return err

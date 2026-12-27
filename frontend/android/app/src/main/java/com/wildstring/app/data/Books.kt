@@ -59,6 +59,8 @@ data class BookLibrary(
     @SerializedName("storage_mode") val storageMode: String = "copy",
     @SerializedName("storage_backend") val storageBackend: String? = null,
     @SerializedName("ebook_upload_enabled") val ebookUploadEnabled: Boolean? = null,
+    @SerializedName("can_add_ebook") val canAddEbook: Boolean = false,
+    @SerializedName("can_manage_adders") val canManageAdders: Boolean = false,
 )
 
 internal fun BookLibrary.isUploadWritable(): Boolean =

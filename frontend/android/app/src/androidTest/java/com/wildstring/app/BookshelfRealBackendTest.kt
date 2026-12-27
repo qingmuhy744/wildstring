@@ -744,8 +744,11 @@ class BookshelfRealBackendTest {
             compose.onNodeWithTag("sticky-undo").assertIsEnabled()
             snapshot("sticky-restored")
             compose.onNodeWithTag("sticky-close").performClick()
-            compose.onNodeWithTag("pdf-search").performClick()
+            // Key events go to the dialog until Android returns window focus to the reader.
+            compose.waitUntil(5_000) { compose.runOnIdle { compose.activity.hasWindowFocus() && compose.activity.onBookFind != null } }
+            shortcut(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
             shown("pdf-search-input")
+            compose.onNodeWithTag("pdf-search-input").assertIsFocused()
             compose.onNodeWithTag("pdf-search-input").performTextInput("Ink index")
             compose.onNodeWithTag("pdf-search-submit").performClick()
             shown("pdf-search-hit-sticky-$writtenId")

@@ -269,10 +269,10 @@ func replaceGrants(r *http.Request, tx pgx.Tx, id string, libraries []string) er
 		return failure(404, "library_not_found")
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM user_library_access a USING libraries l
-		WHERE a.user_id=$1 AND l.id=a.library_id AND l.enabled`, id); err != nil {
+		WHERE a.user_id=$1 AND l.id=a.library_id AND l.enabled AND NOT (l.id=ANY($2::text[]))`, id, libraries); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_library_access SELECT $1,l.id FROM libraries l WHERE l.id=ANY($2) AND l.enabled`, id, libraries)
+	_, err = tx.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id) SELECT $1,l.id FROM libraries l WHERE l.id=ANY($2) AND l.enabled ON CONFLICT DO NOTHING`, id, libraries)
 	return err
 }
 

@@ -57,6 +57,8 @@ func catalogLikePattern(query string) string {
 
 func (s *server) libraries(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',l.id,'name',l.name,'enabled',l.enabled,'version',l.version,
+        'can_add_track', $2 NOT IN ('owner','librarian') AND `+canAddTrack+`,
+        'can_manage_adders', $2='owner' AND l.enabled AND d.library_id IS NULL AND coalesce(st.mode,'copy')='copy',
 		'storage_backend',CASE WHEN d.library_id IS NULL THEN 'local' ELSE 'gdrive' END) ||
 		CASE WHEN $2='owner' THEN jsonb_build_object('default_access',l.default_access,'sources',coalesce((SELECT jsonb_agg(jsonb_build_object('id',ms.id,'root',ms.root,'watch_enabled',CASE WHEN ms.watch_enabled THEN 1 ELSE 0 END) ORDER BY ms.root) FROM music_sources ms WHERE ms.library_id=l.id),'[]'::jsonb),
 			'storage_mode',coalesce(st.mode,'copy'),'managed_root',coalesce(nullif(st.managed_root,''),$4::text),'remote',CASE WHEN d.library_id IS NOT NULL THEN

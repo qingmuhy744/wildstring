@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS podcast_catalog_settings (
     allow_user_subscriptions boolean NOT NULL DEFAULT true,
     version integer NOT NULL DEFAULT 1
 );
-INSERT INTO podcast_catalog_settings VALUES(true,true,1) ON CONFLICT DO NOTHING;
+ALTER TABLE podcast_catalog_settings ADD COLUMN IF NOT EXISTS blocked_user_ids text[] NOT NULL DEFAULT '{}';
+INSERT INTO podcast_catalog_settings(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS podcast_saved_episodes (
     user_id text REFERENCES users ON DELETE CASCADE,
     episode_id text REFERENCES podcast_episodes ON DELETE CASCADE,

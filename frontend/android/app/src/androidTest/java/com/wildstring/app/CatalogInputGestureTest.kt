@@ -3,6 +3,7 @@ package com.wildstring.app
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,8 @@ import com.wildstring.app.ui.ALPHABET_RAIL_FADE_MS
 import com.wildstring.app.ui.ALPHABET_RAIL_IDLE_DELAY_MS
 import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
+import com.wildstring.app.ui.PadShelfSearch
+import com.wildstring.app.ui.committedQuery
 import com.wildstring.app.ui.ListFeedback
 import com.wildstring.app.ui.LocalTactileFeedback
 import com.wildstring.app.ui.BottomItems
@@ -119,6 +122,38 @@ class CatalogInputGestureTest {
         compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
         compose.onNodeWithTag("catalog-search").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))).assertIsFocused()
         compose.runOnIdle { assertEquals("", query) }
+    }
+
+    @Test fun shelfFiltersOnlyAfterCompositionAndClearingDoesNotRestoreTheLastWord() {
+        lateinit var view: View
+        var keyboard: SoftwareKeyboardController? = null
+        val queries = mutableListOf<String>()
+        compose.setContent { MaterialTheme {
+            view = LocalView.current
+            keyboard = LocalSoftwareKeyboardController.current
+            val field = rememberTextFieldState()
+            val query = field.committedQuery()
+            LaunchedEffect(query) { queries += query }
+            PadShelfSearch(field, notes = true, onUpload = null, uploadEnabled = false, find = remember { mutableStateOf(false) })
+        } }
+        val search = compose.onNodeWithTag("books-search")
+        search.performClick()
+        awaitKeyboard(view, visible = true)
+        compose.runOnIdle { keyboard?.hide() }
+        awaitKeyboard(view, visible = false)
+        val connection = compose.runOnIdle { requireNotNull(view.onCreateInputConnection(EditorInfo())) }
+        compose.runOnIdle { connection.setComposingText("hai", 1) }
+        search.assertTextContains("hai").assertIsFocused()
+        compose.runOnIdle { connection.commitText("海边", 1) }
+        compose.runOnIdle { connection.setSelection(1, 1); connection.setComposingText("an", 1) }
+        search.assertTextContains("海an边")
+        compose.runOnIdle {
+            assertEquals(listOf("", "海边"), queries)
+            connection.commitText("岸", 1)
+        }
+        search.assertTextContains("海岸边")
+        compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
+        compose.runOnIdle { assertEquals(listOf("", "海边", "海岸边", ""), queries) }
     }
 
     private fun awaitKeyboard(view: View, visible: Boolean) {

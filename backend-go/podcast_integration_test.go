@@ -195,6 +195,34 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	if batch["results"].([]any)[0].(map[string]any)["status"] != "already_followed" {
 		t.Fatalf("unexpected OPML import: %v", batch)
 	}
+	const policy = "/podcasts/catalog-settings"
+	browser := newRSSFixtureClient(t, app.URL)
+	browser.request("POST", "/auth/login", object{"username": "browser", "password": password}, 200)
+	change := object{"version": 1, "allow_user_subscriptions": true, "blocked_user_ids": []string{"reader"}}
+	reader.request("PUT", policy, change, 403)
+	owner.request("PUT", policy, object{"version": 1, "allow_user_subscriptions": true, "blocked_user_ids": []string{"missing"}}, 422)
+	owner.request("PUT", policy, change, 200)
+	owner.request("PUT", policy, change, 409)
+	if v := reader.request("GET", policy, nil, 200); v["can_add"] != false || v["blocked_user_ids"] != nil {
+		t.Fatalf("policy leaked identities or did not block: %v", v)
+	}
+	if browser.request("GET", policy, nil, 200)["can_add"] != true {
+		t.Fatal("unrelated member restricted")
+	}
+	reader.request("POST", "/podcasts", feed, 403)
+	reader.request("POST", "/podcasts/opml/import", object{"feeds": []object{feed}}, 403)
+	reader.request("PUT", "/podcasts/"+show+"/follow", object{"followed": false}, 200)
+	reader.request("PUT", "/podcasts/"+show+"/follow", object{"followed": true}, 200)
+	owner.request("PUT", policy, object{"version": 2, "allow_user_subscriptions": false}, 200)
+	if browser.request("GET", policy, nil, 200)["can_add"] != false {
+		t.Fatal("server policy not applied")
+	}
+	owner.request("PUT", policy, object{"version": 3, "allow_user_subscriptions": true}, 200)
+	reader.request("POST", "/podcasts", feed, 403)
+	owner.request("PUT", policy, object{"version": 4, "allow_user_subscriptions": true, "blocked_user_ids": []string{}}, 200)
+	if reader.request("GET", policy, nil, 200)["can_add"] != true {
+		t.Fatal("could not lift member restriction")
+	}
 	prefs := "/podcasts/" + show + "/download-settings"
 	reader.request("PUT", prefs, object{"version": 1, "download_policy": "unplayed", "retention_policy": "delete_after_played"}, 200)
 	if entry := reader.request("GET", "/podcasts/episodes/"+episode, nil, 200); entry["resource_automatic"] != true {

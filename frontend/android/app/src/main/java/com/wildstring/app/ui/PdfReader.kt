@@ -71,6 +71,7 @@ internal fun PdfReader(
     book: BookSummary,
     directory: BookDirectory,
     initialPage: Int?,
+    foreground: Boolean,
     openHandwritingModels: (String) -> Unit = {},
     close: () -> Unit,
 ) {
@@ -203,6 +204,10 @@ internal fun PdfReader(
     var highlightRects by remember { mutableStateOf<List<List<Float>>>(emptyList()) }
     var convertStrokes by remember { mutableStateOf<List<PdfStroke>?>(null) }
 
+    val keysEnabled = !searchOpen && notebook == null && ask == null && !placing && stickies?.editor == null &&
+        !jump && !gestures && !magnify && !closing && convertStrokes == null && !pens.settings
+    val find = rememberBookFind(foreground && keysEnabled && !split && edition != null) { searchOpen = true }
+
     val selectionTask by vm.inkRecognition.selectionTask.collectAsStateWithLifecycle()
     val bookTask by vm.inkRecognition.bookTask.collectAsStateWithLifecycle()
     val recognitionBusy = (selectionTask.phase == RecognitionPhase.Running) ||
@@ -308,8 +313,7 @@ internal fun PdfReader(
                                 discard = { drafts.discard(book.id, document.sha256, page) },
                                 chromeTopInset = if (chromeVisible) 52.dp else 0.dp,
                                 closing = closing,
-                                keysEnabled = !searchOpen && notebook == null && ask == null && !placing && stickies?.editor == null && !jump && !gestures &&
-                                    !magnify && !closing && convertStrokes == null && !pens.settings,
+                                keysEnabled = keysEnabled,
                             ) { delta ->
                                 if (delta == 0) chromeVisible = !chromeVisible
                                 else if (page + delta in 0 until count) move(page + delta)
@@ -481,6 +485,7 @@ internal fun PdfReader(
             if (searchOpen && wide && !split && doc != null && pages != null && ink != null) {
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 PdfUnifiedSearchPane(
+                    find = find,
                     stickies = checkNotNull(stickies),
                     vm = vm,
                     bookId = book.id,
@@ -524,6 +529,7 @@ internal fun PdfReader(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             PdfUnifiedSearchPane(
+                find = find,
                 stickies = checkNotNull(stickies),
                 vm = vm,
                 bookId = book.id,

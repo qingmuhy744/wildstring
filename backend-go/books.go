@@ -119,8 +119,15 @@ func bookLibraryJSON(id, name, access string, auto bool, version int, owner bool
 	}
 	return o
 }
+
+// Only a named local copy library can accept a member's new ebook.
+// Read access, attachments and metadata editing are separate capabilities.
+const memberCanAddBook = `(l.storage_mode='copy'
+    AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id)
+    AND EXISTS(SELECT 1 FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1 AND g.can_add))`
+
 func (s *server) bookLibraries(w http.ResponseWriter, r *http.Request, u user) error {
-	rows, err := s.db.Query(r.Context(), `SELECT l.id,l.name,l.default_access,l.auto_pair,l.version FROM book_libraries l WHERE `+visibleBookLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
+	rows, err := s.db.Query(r.Context(), `SELECT l.id,l.name,l.default_access,l.auto_pair,l.version,`+memberCanAddBook+` FROM book_libraries l WHERE `+visibleBookLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
 	if err != nil {
 		return err
 	}
@@ -128,12 +135,13 @@ func (s *server) bookLibraries(w http.ResponseWriter, r *http.Request, u user) e
 	items := []object{}
 	for rows.Next() {
 		var id, name, access string
-		var auto bool
+		var auto, canAdd bool
 		var version int
-		if err = rows.Scan(&id, &name, &access, &auto, &version); err != nil {
+		if err = rows.Scan(&id, &name, &access, &auto, &version, &canAdd); err != nil {
 			return err
 		}
 		item := bookLibraryJSON(id, name, access, auto, version, u.Profile == "owner", s.media.Name())
+		item["can_add_ebook"] = canAdd
 		if u.Profile == "librarian" {
 			item["book_rules"] = object{}
 			item["source_count"] = 0
@@ -164,6 +172,7 @@ func (s *server) bookLibraries(w http.ResponseWriter, r *http.Request, u user) e
 		if err := s.enrichDriveBookLibrary(r, u, item); err != nil {
 			return err
 		}
+		item["can_manage_adders"] = u.Profile == "owner" && mode == "copy" && item["storage_backend"] != "gdrive"
 	}
 	if u.Profile == "owner" || u.Profile == "librarian" {
 		for _, item := range items {
@@ -632,7 +641,9 @@ func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
 	return title, authors, chapters, err
 }
 func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
+	attachID := r.PathValue("book")
+	manager := u.Profile == "owner" || u.Profile == "librarian"
+	if !manager && (attachID != "" || !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
 		return failure(403, "permission_denied")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<20)
@@ -641,6 +652,16 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	}
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
+	}
+	lib := strings.TrimSpace(r.PostFormValue("library_id"))
+	if !manager {
+		var allowed bool
+		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM book_libraries l WHERE l.id=$2 AND `+memberCanAddBook+`)`, u.ID, lib).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return failure(403, "permission_denied")
+		}
 	}
 	f, header, err := r.FormFile("file")
 	if err != nil {
@@ -685,8 +706,6 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if title == "" {
 		return failure(422, "invalid_epub")
 	}
-	lib := strings.TrimSpace(r.FormValue("library_id"))
-	attachID := r.PathValue("book")
 	if attachID != "" {
 		id, _, _, existing, _, _, err := s.bookRecord(r, u)
 		if err != nil {
@@ -1201,23 +1220,28 @@ func (s *server) bookGrants(w http.ResponseWriter, r *http.Request, u user) erro
 	if err := s.db.QueryRow(r.Context(), `SELECT default_access FROM book_libraries WHERE id=$1`, library).Scan(&access); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT user_id FROM book_library_grants WHERE library_id=$1 ORDER BY user_id`, library)
+	rows, err := s.db.Query(r.Context(), `SELECT g.user_id, u.username, u.profile, g.can_add FROM book_library_grants g
+        JOIN users u ON u.id=g.user_id WHERE g.library_id=$1 ORDER BY g.user_id`, library)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	ids := []string{}
+	ids, members := []string{}, []object{}
 	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
+		var id, username, profile string
+		var add bool
+		if err = rows.Scan(&id, &username, &profile, &add); err != nil {
 			return err
 		}
 		ids = append(ids, id)
+		if profile != "owner" && profile != "librarian" {
+			members = append(members, object{"id": id, "username": username, "can_add": add})
+		}
 	}
 	if rows.Err() != nil {
 		return rows.Err()
 	}
-	writeJSON(w, 200, object{"library_id": library, "default_access": access, "user_ids": ids})
+	writeJSON(w, 200, object{"library_id": library, "default_access": access, "user_ids": ids, "members": members})
 	return nil
 }
 func (s *server) setBookGrant(w http.ResponseWriter, r *http.Request, u user) error {
@@ -1230,12 +1254,27 @@ func (s *server) setBookGrant(w http.ResponseWriter, r *http.Request, u user) er
 	}
 	var body struct {
 		Granted *bool `json:"granted"`
+		Add     *bool `json:"can_add"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if body.Granted == nil {
+	if (body.Granted == nil) == (body.Add == nil) {
 		return failure(422, "invalid_request")
+	}
+	if body.Add != nil {
+		result, err := s.db.Exec(r.Context(), `UPDATE book_library_grants g SET can_add=$3 FROM book_libraries l
+            WHERE g.library_id=$1 AND g.user_id=$2 AND l.id=g.library_id
+            AND EXISTS(SELECT 1 FROM users u WHERE u.id=$2 AND u.profile IN ('listener','editor'))
+            AND (NOT $3 OR (l.storage_mode='copy' AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id)))`, library, r.PathValue("user"), *body.Add)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() != 1 {
+			return failure(403, "permission_denied")
+		}
+		writeJSON(w, 200, object{"can_add": *body.Add})
+		return nil
 	}
 	var exists bool
 	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)`, r.PathValue("user")).Scan(&exists); err != nil {

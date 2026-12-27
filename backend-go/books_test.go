@@ -432,6 +432,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err = txtForm.Close(); err != nil {
 		t.Fatal(err)
 	}
+	memberFile := bytes.Clone(txtBody.Bytes())
 	txtID := decode(request("POST", "/api/v1/books/upload", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
 	txtPrefix := "/api/v1/books/" + txtID
 	txtDetail := decode(request("GET", txtPrefix, "owner", "", nil), 200)
@@ -511,7 +512,22 @@ func TestBookHTTPFixture(t *testing.T) {
 	}
 
 	decode(request("GET", prefix, "reader", "", nil), 404)
-	decode(jsonreq("PUT", "/api/v1/book-libraries/"+lib+"/access/reader", "owner", `{"granted":true}`), 200)
+	grant := "/api/v1/book-libraries/" + lib + "/access/reader"
+	add := func(status int) object {
+		t.Helper()
+		return decode(request("POST", "/api/v1/books/upload", "reader", txtForm.FormDataContentType(), bytes.NewReader(memberFile)), status)
+	}
+	decode(jsonreq("PUT", grant, "owner", `{"can_add":true}`), 403)
+	decode(jsonreq("PUT", grant, "owner", `{"granted":true}`), 200)
+	add(403)
+	decode(jsonreq("PUT", grant, "reader", `{"can_add":true}`), 403)
+	decode(jsonreq("PUT", grant, "owner", `{"can_add":true}`), 200)
+	if add(201)["id"] == txtID {
+		t.Fatal("member replaced an existing book")
+	}
+	decode(request("POST", prefix+"/ebook", "reader", txtForm.FormDataContentType(), bytes.NewReader(memberFile)), 403)
+	decode(jsonreq("PUT", grant, "owner", `{"can_add":false}`), 200)
+	add(403)
 	detail := decode(request("GET", prefix, "reader", "", nil), 200)
 	if detail["title"] != "Revised title" {
 		t.Fatal(detail)

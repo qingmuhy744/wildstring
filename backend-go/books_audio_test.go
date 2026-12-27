@@ -33,7 +33,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+serverSettingsSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
+	if _, err = db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
@@ -78,6 +78,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	s := &server{db: db, media: root}
 	mux := http.NewServeMux()
 	s.registerBooks(mux)
+	s.registerMainParity(mux)
 	request := func(method, path, who, content string, body io.Reader) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, body)
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: who + "-token"})
@@ -320,11 +321,12 @@ func TestBookAudiobookFixture(t *testing.T) {
 
 	var upload bytes.Buffer
 	form := multipart.NewWriter(&upload)
-	part, err := form.CreateFormFile("file", "reader.epub")
+	part, err := form.CreateFormFile("file", "reader.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = part.Write(syntheticEPUB(t, nil)); err != nil {
+	pdf := makeMinimalPDF("Paired book")
+	if _, err = part.Write(pdf); err != nil {
 		t.Fatal(err)
 	}
 	if err = form.WriteField("library_id", library); err != nil {
@@ -334,7 +336,39 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	ebook := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &upload), 201)["id"].(string)
+	pdfPath := fmt.Sprintf("/ebook/pdf/%x", sha256.Sum256(pdf))
+	const stickyPath = "/0/stickies/80a31fe1-f9fa-4dc9-a994-9bceeb166025"
+	// Both readers use the same page and sticky ID, with different private content.
+	readers := []string{"owner", "reader"}
+	inputs := encodeInkInputBatch([][3]float64{{10, 20, 0.4}, {20, 30, 0.8}})
+	for i, who := range readers {
+		base := "/api/v1/books/" + ebook + pdfPath
+		ink := fmt.Sprintf(`{"version":0,"format":"google_ink_v1","strokes":[{"tool":"pen","family":"pressure_pen","color":%d,"size":2.5,"inputs":%q}]}`, i+1, inputs)
+		decode(jsonreq("PUT", base+"/0/ink", who, ink), 200)
+		decode(jsonreq("PUT", base+"/0/ink-note", who, fmt.Sprintf(`{"ink_version":1,"mode":"manual","text":%q}`, who)), 200)
+		decode(jsonreq("PUT", base+stickyPath, who, fmt.Sprintf(`{"version":0,"x":0.25,"y":0.75,"text":%q}`, who)), 200)
+	}
+	checkPDF := func(bookPrefix string) {
+		t.Helper()
+		base := bookPrefix + pdfPath
+		for i, who := range readers {
+			ink := decode(request("GET", base+"/0/ink", who, "", nil), 200)
+			strokes := ink["strokes"].([]any)
+			if ink["version"] != float64(1) || len(strokes) != 1 || strokes[0].(map[string]any)["color"] != float64(i+1) {
+				t.Fatalf("%s ink on %s: %v", who, bookPrefix, ink)
+			}
+			notes := decode(request("GET", base+"/ink-notes", who, "", nil), 200)["items"].([]any)
+			if len(notes) != 1 || notes[0].(map[string]any)["manual_text"] != who {
+				t.Fatalf("%s ink notes on %s: %v", who, bookPrefix, notes)
+			}
+			sticky := decode(request("GET", base+stickyPath, who, "", nil), 200)
+			if sticky["text"] != who || sticky["version"] != float64(1) {
+				t.Fatalf("%s sticky on %s: %v", who, bookPrefix, sticky)
+			}
+		}
+	}
 	decode(jsonreq("POST", prefix+"/pair", "owner", fmt.Sprintf(`{"other_book_id":%q}`, ebook)), 200)
+	checkPDF(prefix)
 	paired := decode(request("GET", prefix, "reader", "", nil), 200)
 	if paired["has_ebook"] != true || paired["has_audiobook"] != true || paired["listening_progress"] == nil {
 		t.Fatal(paired)
@@ -363,6 +397,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	}
 	split := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"audiobook"}`), 201)
 	audioID := split["id"].(string)
+	checkPDF(prefix)
 	decode(request("GET", prefix+"/audiobook", "owner", "", nil), 404)
 	decode(request("GET", "/api/v1/books/"+audioID+"/audiobook", "owner", "", nil), 200)
 	audioMarks := decode(request("GET", "/api/v1/books/"+audioID+"/bookmarks", "reader", "", nil), 200)
@@ -375,9 +410,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(afterPair)
 	}
 	splitEbook := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"ebook"}`), 201)
-	if splitEbook["id"] == nil {
-		t.Fatal(splitEbook)
-	}
+	checkPDF("/api/v1/books/" + splitEbook["id"].(string))
 	var attach bytes.Buffer
 	attachForm := multipart.NewWriter(&attach)
 	attachPart, err := attachForm.CreateFormFile("file", "new.epub")

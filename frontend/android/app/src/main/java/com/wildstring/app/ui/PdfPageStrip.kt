@@ -2,6 +2,7 @@ package com.wildstring.app.ui
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
@@ -10,6 +11,10 @@ import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+internal val MotionEvent.pdfMouse: Boolean
+    get() = isFromSource(InputDevice.SOURCE_MOUSE) || isFromSource(InputDevice.SOURCE_TOUCHPAD) ||
+        getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
 
 /**
  * Each sheet keeps its original viewport, Ink renderer and normalized coordinates.
@@ -30,6 +35,8 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
     private var lastY = 0f
     private var dragging = false
     private var stopped = false
+    private var wheelScrolling = false
+    private val settleWheel = Runnable { finish() }
     var enabledScroll = false
     var onPage: (Int) -> Unit = {}
     var onSettled: () -> Unit = {}
@@ -48,7 +55,8 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
             bind(index, child)
         }
         views[page]?.let {
-            if (!scroller.isFinished && (!enabledScroll || !it.animate)) finish()
+            val flinging = !scroller.isFinished
+            if ((flinging && !it.animate) || (!enabledScroll && (flinging || wheelScrolling))) finish()
             alignNeighbours(it)
         }
     }
@@ -102,6 +110,8 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
     }
 
     private fun finish() {
+        removeCallbacks(settleWheel)
+        wheelScrolling = false
         scroller.forceFinished(true)
         dragging = false
         onSettled()
@@ -120,15 +130,37 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
         views.values.firstOrNull { it.paper.contains(event.x, event.y) }?.onHoverEvent(event)
             ?: super.dispatchHoverEvent(event)
 
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.pdfMouse) {
+            return super.dispatchGenericMotionEvent(event)
+        }
+        val page = views[current] ?: return false
+        val delta = event.getAxisValue(MotionEvent.AXIS_VSCROLL) * config.scaledVerticalScrollFactor
+        if (delta == 0f || dragging || target != null || !page.canScrollByWheel) return false
+        page.cancelPageMotion()
+        if (!enabledScroll) {
+            page.scrollSinglePage(delta, event.eventTime)
+            return true
+        }
+        // Touchpads deliver fractional deltas including their own momentum. Stop any
+        // finger fling and apply each delta once, keeping the same strip until idle.
+        scroller.forceFinished(true)
+        shift(delta)
+        wheelScrolling = true
+        removeCallbacks(settleWheel)
+        postDelayed(settleWheel, PDF_SCROLL_IDLE_MS)
+        return true
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!enabledScroll && views.size == 1) return super.dispatchTouchEvent(event)
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
+            if (event.pdfMouse && event.buttonState != MotionEvent.BUTTON_PRIMARY) return false
             val active = views[current] ?: return false
             stopped = !scroller.isFinished
-            if (stopped) finish()
-            val finger = event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
-            val hit = if (active.selectExcerpt == null && (!finger || active.placeSticky != null)) {
+            if (stopped || wheelScrolling) finish()
+            val browsing = event.pdfMouse || event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+            val hit = if (active.selectExcerpt == null && (!browsing || active.placeSticky != null)) {
                 views.entries.firstOrNull { it.value.paper.contains(event.x, event.y) }
             } else null
             target = hit?.value ?: active
@@ -140,7 +172,7 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
             downX = event.x
             downY = event.y
             lastY = downY
-            if (finger && enabledScroll && active.placeSticky == null && active.selectExcerpt == null) {
+            if (browsing && enabledScroll && active.placeSticky == null && active.selectExcerpt == null) {
                 velocity = VelocityTracker.obtain()
             }
         }
@@ -156,7 +188,7 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
         tracker?.addMovement(event)
         if (tracker != null && action == MotionEvent.ACTION_MOVE && event.pointerCount == 1) {
             val dy = event.y - downY
-            if (!dragging && target?.finger == true && abs(dy) > config.scaledTouchSlop && abs(dy) > abs(event.x - downX)) {
+            if (!dragging && target?.browsing == true && abs(dy) > config.scaledTouchSlop && abs(dy) > abs(event.x - downX)) {
                 dragging = true
                 cancelTarget(event)
             }
@@ -195,6 +227,8 @@ internal class PdfPageStrip(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(settleWheel)
+        wheelScrolling = false
         velocity?.recycle()
         velocity = null
         scroller.forceFinished(true)

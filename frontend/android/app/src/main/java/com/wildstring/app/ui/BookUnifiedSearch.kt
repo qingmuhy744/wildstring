@@ -65,6 +65,7 @@ private data class PdfSearchResult(
 
 @Composable
 internal fun PdfUnifiedSearchPane(
+    find: MutableState<Boolean>,
     stickies: PdfStickies,
     vm: MusicViewModel,
     bookId: String,
@@ -246,7 +247,7 @@ internal fun PdfUnifiedSearchPane(
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChange,
-                    modifier = Modifier.weight(1f).testTag("pdf-search-input"),
+                    modifier = Modifier.weight(1f).testTag("pdf-search-input").focusOnFind(find),
                     placeholder = { Text(stringResource(R.string.books_search)) },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
                     trailingIcon = {
@@ -433,6 +434,7 @@ internal fun PdfUnifiedSearchPane(
 
 @Composable
 internal fun EbookUnifiedSearchContent(
+    find: MutableState<Boolean>,
     repository: Repository,
     bookId: String,
     chapters: List<BookChapter>,
@@ -457,7 +459,7 @@ internal fun EbookUnifiedSearchContent(
                 onValueChange = onQueryChange,
                 singleLine = true,
                 label = { Text(stringResource(R.string.books_search_hint)) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("ebook-search-input").focusOnFind(find),
             )
             TextButton(
                 enabled = !searching && query.isNotBlank(),

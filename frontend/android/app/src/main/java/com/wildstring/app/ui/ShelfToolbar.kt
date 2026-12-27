@@ -32,6 +32,7 @@ import com.wildstring.app.R
 @Composable
 internal fun PhoneShelfMenu(
     onUpload: (() -> Unit)?,
+    onMembers: (() -> Unit)?,
     uploadEnabled: Boolean,
     onAssistant: (() -> Unit)?,
     unread: Int,
@@ -65,8 +66,9 @@ internal fun PhoneShelfMenu(
             }
             if (onUpload != null) {
                 item("books-upload-button", R.string.books_upload, Icons.Default.UploadFile, onUpload, uploadEnabled)
-                HorizontalDivider()
             }
+            if (onMembers != null) item("books-members", R.string.books_add_permissions, Icons.Default.ManageAccounts, onMembers)
+            if (onUpload != null || onMembers != null) HorizontalDivider()
             if (onAssistant != null) item("nav-assistant", R.string.nav_assistant, Icons.Default.AutoAwesome, onAssistant)
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.notifications)) },
@@ -84,13 +86,13 @@ internal fun PhoneShelfMenu(
 }
 
 @Composable
-internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: () -> Unit) {
+internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: () -> Unit, find: MutableState<Boolean>) {
     val requester = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     val hint = stringResource(if (notes) R.string.shelf_find_notes else R.string.books_find)
     // Keep the keyboard closed when returning from a search result.
-    LaunchedEffect(Unit) { if (search.text.isEmpty()) requester.requestFocus() }
+    LaunchedEffect(Unit) { if (!find.value && search.text.isEmpty()) requester.requestFocus() }
     Row(
         Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp).testTag("books-search-bar"),
         verticalAlignment = Alignment.CenterVertically,
@@ -101,7 +103,7 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
         }
         OutlinedTextField(
             state = search,
-            modifier = Modifier.weight(1f).height(48.dp).testTag("books-search").focusRequester(requester),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("books-search").focusRequester(requester).focusOnFind(find),
             placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             lineLimits = TextFieldLineLimits.SingleLine,
             shape = RoundedCornerShape(12.dp),
@@ -122,7 +124,8 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
 }
 
 @Composable
-internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: (() -> Unit)?, uploadEnabled: Boolean) {
+internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: (() -> Unit)?, uploadEnabled: Boolean, find: MutableState<Boolean>, onMembers: (() -> Unit)? = null) {
+    val focus = LocalFocusManager.current
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -130,10 +133,12 @@ internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: ((
     ) {
         OutlinedTextField(
             state = search,
-            modifier = Modifier.weight(1f).height(56.dp).testTag("books-search"),
+            modifier = Modifier.weight(1f).height(56.dp).testTag("books-search").focusOnFind(find),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             placeholder = { Text(stringResource(if (notes) R.string.shelf_find_notes else R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            onKeyboardAction = { focus.clearFocus() },
             shape = RoundedCornerShape(10.dp),
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
@@ -150,6 +155,11 @@ internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: ((
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
             ),
         )
+        if (onMembers != null) {
+            IconButton(onMembers, Modifier.testTag("books-members")) {
+                Icon(Icons.Default.ManageAccounts, stringResource(R.string.books_add_permissions))
+            }
+        }
         if (onUpload != null) {
             FilledTonalButton(
                 enabled = uploadEnabled,

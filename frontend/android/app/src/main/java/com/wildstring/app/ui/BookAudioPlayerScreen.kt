@@ -17,13 +17,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,7 +153,7 @@ internal fun BookAudioPlayerScreen(
     var selectedTab by rememberSaveable(book.id) { mutableIntStateOf(0) }
     val tab = selectedTab.coerceAtMost(lastTab)
     val reading = !wide && tab != 0
-    val chapterSearch = remember(book.id, chaptersSheetOpen, tab) { mutableStateOf<String?>(null) }
+    val chapterSearch = remember(book.id, chaptersSheetOpen, tab) { mutableStateOf<TextFieldState?>(null) }
     val switchTab: (Int) -> Unit = { selectedTab = it; feedback(TactileKind.Tap) }
     val canDismiss = !chaptersSheetOpen || wide
     val thresholdTick = { feedback(TactileKind.Tap) }
@@ -240,7 +242,7 @@ internal fun BookAudioPlayerScreen(
                             if (reading) {
                                 BookReadingPane(vm, bookState, tab, Modifier.weight(1f).fillMaxWidth()) { selectedTab = 1 }
                             } else BookPlayerCover(vm, book, bookState, coverHeight, onOpenBook)
-                            if (!reading || !WindowInsets.isImeVisible) {
+                            if (!reading || WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
                                 BookPlayerTransport(
                                     vm, bookState, onCast,
                                     onOpenChapters = if (wide) null else ({ onChaptersSheetChange(true) }),
@@ -793,17 +795,17 @@ private fun BookReadingPane(
 private const val CHAPTER_SEARCH_MIN = 20
 
 @Composable
-internal fun ChapterSearchButton(count: Int, search: MutableState<String?>) {
+internal fun ChapterSearchButton(count: Int, search: MutableState<TextFieldState?>) {
     if (count < CHAPTER_SEARCH_MIN) return
     val open = search.value != null
-    IconButton(onClick = { search.value = if (open) null else "" }) {
+    IconButton(onClick = { search.value = if (open) null else TextFieldState() }) {
         Icon(if (open) Icons.Default.Close else Icons.Default.Search,
             stringResource(if (open) R.string.books_close_search else R.string.books_search_chapters))
     }
 }
 
 @Composable
-private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState, search: MutableState<String?>,
+private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState, search: MutableState<TextFieldState?>,
     modifier: Modifier, onSelected: () -> Unit) {
     val book = bookState.book ?: return
     val visits = rememberChapterVisits(vm, book.id, audio = true)
@@ -828,7 +830,7 @@ private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState,
 @Composable
 internal fun BookPlayerChapterList(
     chapters: List<BookAudioChapter>,
-    search: MutableState<String?>,
+    search: MutableState<TextFieldState?>,
     activeIndex: Int,
     playing: Boolean,
     modifier: Modifier = Modifier,
@@ -841,7 +843,8 @@ internal fun BookPlayerChapterList(
     val focus = LocalFocusManager.current
     var section by remember { mutableStateOf<String?>(null) }
     // Null means collapsed. Opening an empty search must not reset the scroll position.
-    val query = search.value.orEmpty()
+    val field = search.value
+    val query = field?.committedQuery().orEmpty()
     var showHidden by remember { mutableStateOf(false) }
     var locate by remember { mutableIntStateOf(0) }
     val groups = remember(chapters) { chapters.audioSections() }
@@ -853,27 +856,23 @@ internal fun BookPlayerChapterList(
     val numberWidth = chapterNumberWidth((chapters.lastOrNull()?.index ?: 0) + 1, numberStyle)
     LaunchedEffect(query, section, showHidden, locate) {
         if (visible.isNotEmpty()) {
-            val row = if (locate > 0) visible.indexOfFirst { it.index == activeIndex } else 0
+            val row = if (locate > 0 && field == null) visible.indexOfFirst { it.index == activeIndex } else 0
             listState.scrollToItem(row.coerceAtLeast(0))
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (search.value != null) {
+        if (field != null) {
             val requester = remember { FocusRequester() }
             BackHandler { search.value = null }
             LaunchedEffect(Unit) { requester.requestFocus() }
             OutlinedTextField(
-                value = query,
-                onValueChange = {
-                    search.value = it
-                    locate = 0
-                },
-                singleLine = true,
+                state = field,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 placeholder = { Text(stringResource(R.string.books_search_chapters)) },
                 leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
-                trailingIcon = if (query.isNotEmpty()) {
+                trailingIcon = if (field.text.isNotEmpty()) {
                     {
-                        IconButton(onClick = { search.value = ""; locate = 0 }) {
+                        IconButton(onClick = { field.clearText(); locate = 0 }) {
                             Icon(Icons.Default.Close, stringResource(R.string.clear_search), Modifier.size(18.dp))
                         }
                     }
@@ -886,7 +885,7 @@ internal fun BookPlayerChapterList(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                onKeyboardAction = { focus.clearFocus() },
                 modifier = Modifier.fillMaxWidth().focusRequester(requester),
             )
         }

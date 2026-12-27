@@ -6,7 +6,7 @@
 
 - 目录来源仅 Apple Podcasts（iTunes Search API），无需密钥；不接入 Podcast Index。
 - 默认并行搜索 `us`、`tw`、`cn` 三个区域，按规范化 RSS 地址与 `collectionId` 合并去重，结果标注来源区域。区域默认值来自 `WILDSTRING_PODCAST_SEARCH_REGIONS`，最多 5 个，非法区域在启动 / 请求时报 `podcast_search_region_invalid`。
-- 所有已登录账号都能搜索与预览；能否新增节目沿用 `catalog_policy.require_add`（所有者、曲库管理员，或管理员开启「允许普通用户添加 RSS 并关注」）。
+- 所有已登录账号均可搜索和预览。新订阅须通过[全服设置和账号限制](multiple-libraries.md#播客)，客户端读取 `can_add`。已获准访问的节目可直接关注。
 - 少儿不宜节目依据 `collectionExplicitness == "explicit"` 只打标记（`explicit: true`），默认不过滤。
 - 预览不写入数据库；只有确认「添加并关注」才调用既有 `POST /api/v1/podcasts`。
 - 同一节目只按 `itunes_id` 或规范化 RSS 地址（含重定向后的地址）匹配，绝不按标题匹配。

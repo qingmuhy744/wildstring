@@ -196,6 +196,13 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                     SettingsGroup("Last.fm") { LastfmSettings(vm) }
                     if (state.account?.isOwner == true) SettingsGroup(stringResource(R.string.settings_group_server_admin)) {
+                        val library = state.libraries.singleOrNull() ?: state.libraries.find { it.id == state.selectedLibraryId }
+                        if (library?.canManageAdders == true) {
+                            var members by remember(library.id) { mutableStateOf(false) }
+                            SettingsAction(stringResource(R.string.music_add_permissions), Icons.Default.ManageAccounts,
+                                subtitle = library.name, tag = "music-members") { members = true }
+                            if (members) LibraryAddPermissions(vm.repository, library.id, library.name, music = true) { members = false }
+                        }
                         WebManagement(vm, compact = true)
                     }
                 }

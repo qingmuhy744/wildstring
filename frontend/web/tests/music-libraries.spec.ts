@@ -606,19 +606,40 @@ test('目录选择器新建文件夹、拒绝重名并直接选用新目录', as
 
 test('管理员可切换普通用户添加 RSS，普通用户只添加并关注', async ({ page }, info) => {
   await owner(page);
-  await manage(page);
-  await manageTab(page, '节目准入');
-  const policy = page.getByRole('region', { name: '播客添加权限', exact: true });
-  await policy.getByRole('checkbox', { name: '允许普通用户添加 RSS 并关注', exact: true }).check();
-  await policy.getByRole('button', { name: '保存播客添加权限', exact: true }).click();
-  await expect(policy.getByRole('status')).toContainText('播客添加权限已保存');
-  const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   const username = `rss-ui-${info.project.name}`;
   const created = await page.request.post('/api/v1/manage/users', {
     headers,
     data: { username, password: 'rss-ui-test-password', library_ids: [] },
   });
   expect(created.status()).toBe(201);
+  await manage(page);
+  await manageTab(page, '节目准入');
+  const policy = page.getByRole('region', { name: '播客添加权限', exact: true });
+  await policy.getByRole('checkbox', { name: '允许普通用户添加 RSS 并关注', exact: true }).check();
+  await policy.getByText('允许添加新节目的账号', { exact: true }).click();
+  const member = policy.getByRole('checkbox', { name: username, exact: true });
+  const save = policy.getByRole('button', { name: '保存播客添加权限', exact: true });
+  await member.uncheck();
+  await save.click();
+  await expect(policy.getByRole('status')).toContainText('播客添加权限已保存');
+  const id = (await created.json()).id;
+  expect(
+    (await (await page.request.get('/api/v1/podcasts/catalog-settings')).json()).blocked_user_ids,
+  ).toContain(id);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => {
+      localStorage.setItem('wildstring-theme', value);
+      window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
+    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await policy.screenshot({
+      path: `../../artifacts/podcast-permissions-${theme}-${info.project.name}.png`,
+    });
+  }
+  await member.check();
+  await policy.getByRole('button', { name: '保存播客添加权限', exact: true }).click();
+  await expect(policy.getByRole('status')).toContainText('播客添加权限已保存');
+  const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   await page.request.post('/api/v1/auth/logout', { headers });
   await page.request.post('/api/v1/auth/login', {
     headers,
@@ -642,4 +663,62 @@ test('管理员可切换普通用户添加 RSS，普通用户只添加并关注'
   await expect(page.getByRole('button', { name: '共享音频管理', exact: true })).toHaveCount(0);
   await expect(page.getByRole('search')).toHaveCount(0);
   await page.screenshot({ path: `../../artifacts/catalog-podcast-${info.project.name}.png` });
+});
+
+test('成员只向明确授权的音乐库添加单曲，重复文件不覆盖', async ({ page }, info) => {
+  await owner(page);
+  const name = '家庭音乐 ' + info.project.name;
+  const response = await page.request.post('/api/v1/libraries', {
+    headers,
+    data: { name, source_roots: [], storage_mode: 'copy' },
+  });
+  expect(response.status()).toBe(201);
+  const lib = await response.json();
+  const user = { username: 'adder-' + info.project.name, password: 'test-only-upload-pass' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...user, library_ids: [lib.id] },
+  });
+  expect(created.status()).toBe(201);
+  const panel = await manage(page);
+  await panel.getByRole('button', { name, exact: true }).click();
+  await panel.getByText('歌曲添加权限', { exact: true }).click();
+  const toggle = panel.getByRole('checkbox', { name: user.username, exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => {
+      localStorage.setItem('wildstring-theme', value);
+      window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
+    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await panel
+      .locator('details')
+      .filter({ hasText: user.username })
+      .screenshot({ path: `../../artifacts/music-contribution-${theme}.png` });
+  }
+  await page.request.post('/api/v1/auth/logout', { headers });
+  expect((await page.request.post('/api/v1/auth/login', { headers, data: user })).status()).toBe(
+    200,
+  );
+  await page.reload();
+  const add = page.getByRole('button', { name: '添加歌曲', exact: true });
+  for (const status of [200, 409]) {
+    const dialog = page.waitForEvent('dialog').then(async (entry) => {
+      expect(entry.message()).toContain(name);
+      await entry.accept();
+    });
+    const chooser = page.waitForEvent('filechooser');
+    await add.click();
+    await dialog;
+    const saved = page.waitForResponse((res) =>
+      res.url().includes('/manage/library/upload?library_id=' + lib.id),
+    );
+    await (await chooser).setFiles('../../tests/fixtures/audio/playback.mp3');
+    expect((await saved).status()).toBe(status);
+    await expect(add).toBeEnabled();
+  }
+  await expect(page.getByText(/这个库里已有同名/)).toBeVisible();
+  await page.screenshot({ path: '../../artifacts/member-music-conflict.png' });
 });
