@@ -4,9 +4,9 @@
 
 ![撒野 · 个人声音档案 / WildString · Personal Sound Archive](assets/banner.svg)
 
-**AI-native 的自托管音乐与播客播放器。** 在自己的服务器上管理音乐与播客，用 Web 或 Android 收听，也可以让助手从曲库里找歌、生成歌单。
+**把音乐、播客和书放在自己的服务器上。** 在电脑上整理专辑和歌单，出门用 Android 续听，回到平板接着读。每个账号各自保存收藏、关注和进度。可选的 AI 助手能从曲库中找歌、生成歌单和整理资料。
 
-[快速开始](#快速开始) · [客户端](#客户端) · [界面预览](#界面预览) · [下载与发布说明](https://github.com/qingmuhy744/wildstring/releases/latest)
+[快速开始](#快速开始) · [界面预览](#界面预览) · [使用指南](https://github.com/qingmuhy744/wildstring/wiki) · [从旧版迁移](https://github.com/qingmuhy744/wildstring/wiki/Migration) · [下载与发布说明](https://github.com/qingmuhy744/wildstring/releases/latest)
 
 ## 主要功能
 
@@ -18,9 +18,13 @@
 
 ## 快速开始
 
-**从 Python 和 SQLite 迁移**。旧镜像停在 v0.9.2。请备份原部署，按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入独立数据库，再启动 Go API。保留原服务和数据供回退。
+**从 Python 和 SQLite 迁移**
 
-**新安装**推荐使用 Go 和 PostgreSQL。[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.10.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+旧镜像停在 v0.9.2。请备份原部署，按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入独立数据库，再启动 Go API。保留原服务和数据供回退。
+
+**新安装**
+
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.10.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -28,11 +32,13 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 打开 [http://127.0.0.1:18791](http://127.0.0.1:18791)，以 `admin` 登录。Compose 默认只监听宿主机回环地址，PostgreSQL 与托管媒体分别使用独立持久卷。要导入音乐，请[只读挂载源目录](docs/development.md#go-与-postgresql)，再到管理中心创建音乐库，添加容器内的来源路径。
 
+手机、平板连接时请填写设备能访问的服务器地址。默认的回环地址只供服务器本机使用，详见[部署与连接](https://github.com/qingmuhy744/wildstring/wiki/Deployment)。
+
 ## 客户端
 
 | 平台 | 使用方式 |
 | --- | --- |
-| Web | 浏览器打开服务地址，前端随服务器一起提供（桌面端以 Web 为主）。 |
+| Web | 浏览器打开服务地址即可使用。支持安装的浏览器可将 Web 应用固定到桌面。 |
 | Android | 从 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) 下载 APK，或查看[构建说明](frontend/android/README.md)。 |
 
 > 原生 macOS 与 iOS 客户端目前已暂时归档，优先集中精力做好 Web 与 Android 体验：一方面个人维护精力有限，另一方面 Apple Developer Program（ADP）一直未能成功注册，缺少签名、公证与 TestFlight 分发条件。完整历史代码快照保留在 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) 标签，早期构建过的 macOS DMG 仍可在历史 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 中找到。
@@ -43,13 +49,28 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 界面预览
 
-**每日推荐**
+以下为 v0.10.0 的实际界面，使用合成曲库和示例歌词。
 
-![中文 Web 每日推荐，包含推荐曲目与播放入口](assets/readme-discover-zh.webp)
+**Web · 浏览专辑**
 
-**全屏播放**
+![Web 专辑视图，按封面浏览唱片，下方保留播放控制](assets/readme-albums-zh.webp)
 
-![中文 Web 封面播放器与同步歌词](assets/readme-player-zh.webp)
+**Android · 手机发现、手机播放与平板歌词**
+
+<p align="center">
+  <img src="assets/readme-discover-phone-zh.webp" width="20%" alt="手机发现页，显示最近添加的专辑和歌曲" />
+  <img src="assets/readme-player-phone-zh.webp" width="20%" alt="手机全屏播放，显示封面、进度和播放控制" />
+  <img src="assets/readme-player-pad-zh.webp" width="57%" alt="平板横屏播放，左侧控制播放，右侧显示同步歌词" />
+</p>
+
+<details>
+<summary>展开查看 Web 每日推荐和全屏播放</summary>
+
+![Web 每日推荐及播放入口](assets/readme-discover-zh.webp)
+
+![Web 夜间全屏播放与双语歌词](assets/readme-player-zh.webp)
+
+</details>
 
 ## 版本动态
 
