@@ -129,10 +129,25 @@ class BookReaderSelectionTest {
                 card.performClick()
                 val read = compose.onNodeWithText(uiString(R.string.books_continue_reading_action))
                 compose.waitUntil(10_000) { read.isDisplayed() }
+                DiagnosticLog.enable(true)
+                DiagnosticLog.detail(true)
                 read.performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
-                androidx.test.espresso.Espresso.pressBack()
-                compose.waitUntil(10_000) { !body.isDisplayed() && more.isDisplayed() }
+                // A physical Back can reach the focus tree before Activity.onKeyDown. A
+                // predictive system back bypasses this path, so pressBack alone cannot test it.
+                val consumedByView = compose.runOnIdle {
+                    val window = compose.activity.window
+                    val consumed = window.superDispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+                    window.superDispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+                    consumed
+                }
+                assertTrue("The focused reader consumed Back before it reached the activity", !consumedByView)
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
+                compose.waitUntil(5_000) { !body.isDisplayed() && more.isDisplayed() }
+                val log = DiagnosticLog.report()
+                assertTrue(log.contains("navigation text_back_down"))
+                assertTrue(log.contains("navigation text_escape_down"))
+                assertEquals(1, log.lineSequence().count { it.endsWith("reader.back system_exit") })
                 compose.onNodeWithTag("books-grid").assertDoesNotExist()
                 if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
                     compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
@@ -166,6 +181,7 @@ class BookReaderSelectionTest {
                 topic.assertTextContains("沿河而行", substring = true)
                 compose.onNodeWithText(uiString(R.string.ask_outline)).assertIsDisplayed()
             } finally {
+                DiagnosticLog.enable(false)
                 compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
             }
         }
@@ -473,7 +489,7 @@ class BookReaderSelectionTest {
                 body.performTouchInput { longClick(lastLetter) }
                 compose.waitUntil(5_000) { toolbar.isDisplayed() }
                 auditShot("reader-selection-end")
-                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                androidx.test.espresso.Espresso.pressBack()
                 toolbar.assertDoesNotExist()
                 assertEquals(72f, inset(), 1f)
 
