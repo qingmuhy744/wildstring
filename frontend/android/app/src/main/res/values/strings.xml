@@ -366,6 +366,8 @@
     <string name="multi_select_add">Select songs to add</string>
     <string name="reorder_drag">Drag to reorder</string>
     <string name="player_collapse">Collapse player</string>
+    <string name="player_return_cover">Back to cover</string>
+    <string name="sleep_track_badge">Track end</string>
     <string name="sleep_timer">Sleep timer</string>
     <string name="current_track_actions">Current song actions</string>
     <string name="lyrics">Lyrics</string>
@@ -457,6 +459,8 @@
     <string name="download_quality">Default download quality</string>
     <string name="download_wifi_only">Download on Wi-Fi only</string>
     <string name="playlist_choose">Choose playlists</string>
+    <string name="download_quality_hint">Quality applies to new downloads. Lossy tracks keep their original audio.</string>
+    <string name="download_playlist_hint">New songs in selected playlists are saved when you return to the app.</string>
     <string name="offline_auto_hint">Selected playlists sync when you return. Quality applies to new downloads. Lossy tracks keep their original audio.</string>
     <string name="playlist_check_now">Check playlists now</string>
     <string name="playlist_loading">Loading playlists…</string>
@@ -512,6 +516,8 @@
     <string name="handoff_refresh">Refresh shared playback</string>
     <string name="completed">Completed</string>
     <string name="sleep_remaining">About %1$d min remaining</string>
+    <string name="offline_saved_count">%1$d saved</string>
+    <string name="offline_usage">%1$s / %2$d GiB</string>
     <string name="download_summary">Saved %1$d · Used %2$s / %3$d GiB</string>
     <string name="download_capacity">Total storage limit</string>
     <string name="download_original_format">Original · %1$s</string>

@@ -19,9 +19,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -72,6 +75,8 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal class QueuePlayback(val playing: Boolean, val waiting: Boolean, val toggle: () -> Unit)
+
 @Composable
 internal fun QueuePanel(
     vm: MusicViewModel,
@@ -105,16 +110,14 @@ internal fun QueuePanel(
             ({ vm.restoreQueueEntry(removed.first, removed.second) })
         },
         onMove = vm::moveQueue, onHaptic = feedback, playing = state.playing, buffering = state.buffering,
-        playback = if (showPlayback && state.entryId != null) ({
+        playback = if (showPlayback && state.entryId != null) {
             val cast by vm.cast.state.collectAsStateWithLifecycle()
-            MiniPlaybackButton(
+            QueuePlayback(
                 playing = state.playing || (state.buffering && (cast.isCasting || vm.controller?.playWhenReady == true)),
-                buffering = state.buffering,
                 waiting = cast.waitingForDirectStart,
-                onToggle = vm::toggle,
-                modifier = Modifier.testTag("queue-toggle"),
+                toggle = vm::toggle,
             )
-        }) else null,
+        } else null,
         onClear = if (showClear && state.queue.isNotEmpty()) ({ feedback(TactileKind.Tap); vm.clearQueue() }) else null,
         headerModifier = headerModifier,
         onClose = onClose,
@@ -469,7 +472,7 @@ internal fun QueueList(
     onSwipeRemove: ((QueueRow) -> (() -> Unit)?)? = null,
     title: String = stringResource(R.string.queue_title_count, rows.size),
     playing: Boolean = false, buffering: Boolean = false, onClear: (() -> Unit)? = null,
-    playback: (@Composable () -> Unit)? = null,
+    playback: QueuePlayback? = null,
     headerModifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
     flatRows: Boolean = false,
@@ -542,14 +545,18 @@ internal fun QueueList(
             headerModifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (playback != null) {
-                playback()
+            val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+            if (playback != null && !phone) {
+                MiniPlaybackButton(
+                    playing = playback.playing, waiting = playback.waiting, buffering = buffering,
+                    onToggle = playback.toggle, modifier = Modifier.testTag("queue-toggle"),
+                )
                 Spacer(Modifier.width(8.dp))
             }
             Text(
                 title,
                 Modifier.weight(1f),
-                style = (if (playback != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                style = (if (playback != null && !phone) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
                     .copy(fontFeatureSettings = "tnum"),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -562,15 +569,28 @@ internal fun QueueList(
                     Icon(Icons.Default.MyLocation, stringResource(R.string.queue_locate_current), tint = MaterialTheme.colorScheme.primary)
                 }
             }
-            if (onClear != null && rows.isNotEmpty()) {
+            val menuPlayback = playback.takeIf { phone }
+            if ((onClear != null || menuPlayback != null) && rows.isNotEmpty()) {
                 var expanded by remember { mutableStateOf(false) }
                 Box {
-                    IconButton({ expanded = true }) {
+                    IconButton({ expanded = true }, Modifier.testTag("queue-more")) {
                         Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
                     }
                     DropdownMenu(expanded, { expanded = false }) {
-                        DropdownMenuItem(
+                        if (menuPlayback != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (menuPlayback.playing) R.string.pause else R.string.play)) },
+                                leadingIcon = { Icon(if (menuPlayback.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null) },
+                                enabled = !menuPlayback.waiting,
+                                modifier = Modifier.testTag("queue-toggle"),
+                                onClick = tactile { expanded = false; menuPlayback.toggle() },
+                            )
+                        }
+                        if (onClear != null) DropdownMenuItem(
                             text = { Text(stringResource(R.string.clear), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = if (menuPlayback != null) ({
+                                Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error)
+                            }) else null,
                             modifier = Modifier.testTag("queue-clear"),
                             onClick = {
                                 expanded = false

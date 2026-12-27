@@ -39,7 +39,7 @@ import com.wildstring.app.data.Playlist
 import com.wildstring.app.data.Track
 import kotlinx.coroutines.launch
 
-internal data class SongActionTarget(val track: Track, val fromPlayer: Boolean)
+internal data class SongActionTarget(val track: Track, val fromPlayer: Boolean, val phoneLyrics: Boolean? = null)
 
 internal data class SongDownloadStatus(val label: Int, val icon: ImageVector, val enabled: Boolean = false)
 
@@ -61,6 +61,7 @@ internal fun SongActionsSheet(
     onArtist: (String) -> Unit,
     onInfo: () -> Unit,
     onSleep: () -> Unit,
+    onToggleLyrics: () -> Unit,
     onSelect: () -> Unit,
     onFeature: (String) -> Unit,
     onPlaylist: () -> Unit,
@@ -140,10 +141,18 @@ internal fun SongActionsSheet(
             }
             if (fromPlayer && current && !track.isPodcast) {
                 val landscape by vm.playerLandscape.collectAsStateWithLifecycle()
+                val compact = target.phoneLyrics != null
                 SongGridRow {
+                    target.phoneLyrics?.let { lyrics ->
+                        ActionCell(
+                            stringResource(if (lyrics) R.string.player_return_cover else R.string.lyrics_view),
+                            if (lyrics) Icons.Default.Album else Icons.Default.Lyrics,
+                            compact = true, onClick = onToggleLyrics,
+                        )
+                    }
                     ActionCell(stringResource(if (landscape) R.string.player_landscape_exit else R.string.player_landscape_enter),
-                        Icons.Default.ScreenRotation) { vm.playerLandscape.value = !landscape; onDismiss() }
-                    ActionCell(stringResource(R.string.sleep_timer), Icons.Default.Bedtime, onClick = onSleep)
+                        Icons.Default.ScreenRotation, compact = compact) { vm.playerLandscape.value = !landscape; onDismiss() }
+                    ActionCell(stringResource(R.string.sleep_timer), Icons.Default.Bedtime, compact = compact, onClick = onSleep)
                 }
                 SongGridRow {
                     ActionCell(stringResource(R.string.song_gain), Icons.AutoMirrored.Filled.VolumeUp) { onFeature("gain") }

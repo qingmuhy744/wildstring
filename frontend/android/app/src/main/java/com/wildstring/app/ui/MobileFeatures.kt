@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -103,8 +104,10 @@ internal fun secondaryWindow(maxWidth: androidx.compose.ui.unit.Dp = 720.dp): Mo
 @Composable
 internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = null, playlist: Playlist? = null, albumId: String? = null, initialBatchId: String? = null, onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }, dismiss: () -> Unit) {
     val account by vm.state.collectAsStateWithLifecycle()
-    var subpage by remember(route) { mutableStateOf<String?>(null) }
+    val phoneOffline = route == "offline" && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    var subpage by remember(route, phoneOffline) { mutableStateOf<String?>(null) }
     val title = when (subpage ?: route) {
+        "offline-settings" -> stringResource(R.string.download_settings_expand)
         "assistant" -> stringResource(R.string.assistant_name); "notifications" -> stringResource(R.string.notifications)
         "login-devices" -> stringResource(R.string.login_devices)
         "drafts" -> stringResource(R.string.playlist_drafts)
@@ -170,7 +173,17 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
         }
         Surface(secondaryWindow(limit).testTag("feature-$route")) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
+                TopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = { IconButton(leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+                    actions = {
+                        if (phoneOffline && subpage == null) {
+                            IconButton({ subpage = "offline-settings" }, Modifier.testTag("offline-settings")) {
+                                Icon(Icons.Default.Settings, stringResource(R.string.download_settings_expand))
+                            }
+                        }
+                    },
+                )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     CompositionLocalProvider(LocalEditorDirty provides dirty) { when (route) {
                         "assistant" -> AgentWorkspace(vm, "chat", onOpenAction)
@@ -184,7 +197,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "rankings" -> RankingsPanel(vm)
                         "external" -> ExternalMusicPanel(vm)
                         "ai" -> AiPanel(vm)
-                        "offline" -> OfflinePanel(vm) { dismiss(); onOpenAction("library", null) }
+                        "offline" -> OfflinePanel(vm, phoneOffline, subpage == "offline-settings") { dismiss(); onOpenAction("library", null) }
                         "statistics" -> StatisticsPanel(vm)
                         "devices" -> DevicesPanel(vm)
                         "login-devices" -> LoginDevicesPanel(vm.repository.api(), account.server, account.account?.username.orEmpty())
@@ -285,11 +298,19 @@ internal fun offlineSize(bytes: Long): String = when {
 }
 
 @Composable
-private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
+private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, browse: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var notificationsGranted by remember { mutableStateOf(android.os.Build.VERSION.SDK_INT < 33 ||
         androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
     val requestNotifications = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { notificationsGranted = it }
+    val allowNotifications: (() -> Unit)? = if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+        { requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    } else null
+    val list = rememberLazyListState()
+    if (phone && settings) {
+        OfflineSettings(vm, allowNotifications)
+        return
+    }
     val downloads = vm.repository.downloads
     val entries by downloads.entries.collectAsStateWithLifecycle()
     var capacity by remember { mutableIntStateOf(downloads.capacityGb) }
@@ -298,7 +319,7 @@ private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
     val shape = MaterialTheme.shapes.large
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val numbers = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
-    LazyColumn(Modifier.fillMaxSize().testTag("offline-list"), contentPadding = PaddingValues(16.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("offline-list"), state = list, contentPadding = PaddingValues(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "summary") {
             Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(bottom = 12.dp).testTag("offline-summary"), shape = shape, color = panel) {
@@ -314,47 +335,62 @@ private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
                     if (summary.isNotEmpty()) {
                         Text(summary, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                     }
-                    Text(stringResource(R.string.download_summary, entries.count { it.state == "complete" },
-                        offlineSize(entries.sumOf { it.bytes }), capacity), style = numbers, color = muted)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.download_capacity), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        IconButton({ capacity = (capacity / 2).coerceAtLeast(1); downloads.capacityGb = capacity }, enabled = capacity > 1) {
-                            Icon(Icons.Default.Remove, stringResource(R.string.decrease))
+                    val used = entries.sumOf { it.bytes }
+                    val saved = entries.count { it.state == "complete" }
+                    if (phone) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(stringResource(R.string.offline_saved_count, saved), style = numbers, color = muted)
+                            Text(stringResource(R.string.offline_usage, offlineSize(used), capacity), style = numbers, color = muted)
                         }
-                        Text("$capacity GiB", Modifier.testTag("offline-capacity"), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-                        IconButton({ capacity = (capacity * 2).coerceAtMost(64); downloads.capacityGb = capacity }, enabled = capacity < 64) {
-                            Icon(Icons.Default.Add, stringResource(R.string.increase))
+                        LinearProgressIndicator(
+                            progress = { (used / (capacity * 1024f * 1024 * 1024)).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            drawStopIndicator = {},
+                        )
+                    } else {
+                        Text(stringResource(R.string.download_summary, saved, offlineSize(used), capacity), style = numbers, color = muted)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.download_capacity), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            IconButton({ capacity = (capacity / 2).coerceAtLeast(1); downloads.capacityGb = capacity }, enabled = capacity > 1) {
+                                Icon(Icons.Default.Remove, stringResource(R.string.decrease))
+                            }
+                            Text("$capacity GiB", Modifier.testTag("offline-capacity"), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            IconButton({ capacity = (capacity * 2).coerceAtMost(64); downloads.capacityGb = capacity }, enabled = capacity < 64) {
+                                Icon(Icons.Default.Add, stringResource(R.string.increase))
+                            }
                         }
+                        Text(stringResource(R.string.offline_capacity_hint), style = MaterialTheme.typography.bodySmall, color = muted)
                     }
-                    Text(stringResource(R.string.offline_capacity_hint), style = MaterialTheme.typography.bodySmall, color = muted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (active > 0) {
+                    val batchSize = if (phone) 2 else 1
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (active >= batchSize) {
                             TextButton({ vm.changeOfflineQueue { pauseAll(it) } }) { Text(stringResource(R.string.download_pause_all)) }
                         }
-                        if (paused + failed > 0) {
+                        if (paused + failed >= batchSize) {
                             TextButton({ vm.changeOfflineQueue(restart = true) { resumeAll(it) } }) { Text(stringResource(R.string.download_resume_all)) }
                         }
                     }
                 }
             }
         }
-        item(key = "settings") {
+        if (!phone) item(key = "settings") {
             Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(bottom = 12.dp), shape = shape, color = panel) {
-                OfflineSettings(vm) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
-                        TextButton({ requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text(stringResource(R.string.download_allow_notifications)) }
-                    }
-                }
+                OfflineSettings(vm, allowNotifications)
             }
         }
         if (entries.isEmpty()) item(key = "empty") {
-            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("offline-empty"), shape = shape, color = panel) {
-                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("offline-empty"), shape = shape,
+                color = if (phone) androidx.compose.ui.graphics.Color.Transparent else panel) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = if (phone) 48.dp else 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
                     Icon(Icons.Default.Download, null, Modifier.size(32.dp), tint = muted)
                     Text(stringResource(R.string.offline_empty_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.offline_empty_hint), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = muted)
-                    TextButton(onClick = browse) { Text(stringResource(R.string.download_browse)) }
+                    TextButton(onClick = browse) {
+                        Text(stringResource(R.string.download_browse), color = if (phone) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    }
                 }
             }
         }
@@ -368,8 +404,8 @@ private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
                     Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                            Text(if (item.audioFormat == "m4a" && item.bitrate > 0) downloadQualityLabel(item.bitrate)
-                                else stringResource(R.string.download_original_format, item.track.format.uppercase()), style = numbers, color = muted)
+                            val quality = if (item.audioFormat == "m4a" && item.bitrate > 0) downloadQualityLabel(item.bitrate)
+                                else stringResource(R.string.download_original_format, item.track.format.uppercase())
                             val state = when (item.state) {
                                 "complete" -> R.string.completed
                                 "paused" -> R.string.playback_paused
@@ -377,7 +413,13 @@ private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
                                 "downloading" -> R.string.favorite_saving
                                 else -> R.string.download_waiting
                             }
-                            Text("${stringResource(state)} · ${offlineSize(item.bytes)}", style = numbers, color = muted)
+                            if (phone) {
+                                val size = if (item.bytes > 0) offlineSize(item.bytes) else null
+                                Text(listOfNotNull(stringResource(state), quality, size).joinToString(" · "), style = numbers, color = muted)
+                            } else {
+                                Text(quality, style = numbers, color = muted)
+                                Text("${stringResource(state)} · ${offlineSize(item.bytes)}", style = numbers, color = muted)
+                            }
                             item.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                             if (item.state == "downloading" && item.total > 0) LinearProgressIndicator(
                                 progress = { (item.bytes.toFloat() / item.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
@@ -386,7 +428,7 @@ private fun OfflinePanel(vm: MusicViewModel, browse: () -> Unit) {
                             "complete" -> IconButton({ vm.play(listOf(item.track)) }) { Icon(Icons.Default.PlayArrow, stringResource(R.string.play)) }
                             "queued", "downloading" -> IconButton({ vm.changeOfflineQueue { pause(item.track.id, it) } }) { Icon(Icons.Default.Pause, stringResource(R.string.pause)) }
                             else -> IconButton({ vm.changeOfflineQueue(restart = true) { resume(item.track.id, it) } }) {
-                                if (item.state == "paused") Icon(Icons.Default.PlayArrow, stringResource(R.string.download_continue))
+                                if (item.state == "paused") Icon(if (phone) Icons.Default.Downloading else Icons.Default.PlayArrow, stringResource(R.string.download_continue))
                                 else Icon(Icons.Default.Refresh, stringResource(R.string.retry))
                             }
                         }

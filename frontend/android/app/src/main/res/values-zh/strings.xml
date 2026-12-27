@@ -366,6 +366,8 @@
     <string name="multi_select_add">多选加入</string>
     <string name="reorder_drag">拖动排序</string>
     <string name="player_collapse">收起播放器</string>
+    <string name="player_return_cover">返回封面</string>
+    <string name="sleep_track_badge">本曲后</string>
     <string name="sleep_timer">睡眠定时</string>
     <string name="current_track_actions">当前歌曲操作</string>
     <string name="lyrics">歌词</string>
@@ -457,6 +459,8 @@
     <string name="download_quality">默认下载音质</string>
     <string name="download_wifi_only">仅 Wi-Fi 下载</string>
     <string name="playlist_choose">选择歌单</string>
+    <string name="download_quality_hint">音质仅影响新下载，有损音频保留原音。</string>
+    <string name="download_playlist_hint">回到应用时，自动保存所选歌单中的新曲。</string>
     <string name="offline_auto_hint">回到应用时自动保存歌单新曲。音质仅影响新下载，有损音频保留原音。</string>
     <string name="playlist_check_now">立即检查歌单</string>
     <string name="playlist_loading">正在读取歌单…</string>
@@ -512,6 +516,8 @@
     <string name="handoff_refresh">刷新云端记录</string>
     <string name="completed">已完成</string>
     <string name="sleep_remaining">剩余约 %1$d 分钟</string>
+    <string name="offline_saved_count">已保存 %1$d 首</string>
+    <string name="offline_usage">%1$s / %2$d GiB</string>
     <string name="download_summary">已保存 %1$d 首 · 已用 %2$s / %3$d GiB</string>
     <string name="download_capacity">总容量限额</string>
     <string name="download_original_format">原音 · %1$s</string>

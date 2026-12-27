@@ -619,7 +619,7 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
     }
 }
 
-@Composable private fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
@@ -628,7 +628,7 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
     }
 }
 
-@Composable private fun SettingsAction(title: String, icon: ImageVector, enabled: Boolean = true, subtitle: String? = null, tag: String = title, action: () -> Unit) {
+@Composable internal fun SettingsAction(title: String, icon: ImageVector, enabled: Boolean = true, subtitle: String? = null, tag: String = title, action: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
@@ -638,7 +638,7 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
     )
 }
 
-@Composable private fun <T> SettingsChoice(title: String, value: String, icon: ImageVector, choices: List<Pair<T, String>>, selected: T,
+@Composable internal fun <T> SettingsChoice(title: String, value: String, icon: ImageVector, choices: List<Pair<T, String>>, selected: T,
     description: String? = null, change: (T) -> Unit, tag: String = title) {
     var open by rememberSaveable { mutableStateOf(false) }
     val feedback = LocalSettingsFeedback.current

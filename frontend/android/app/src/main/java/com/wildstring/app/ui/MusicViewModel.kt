@@ -37,6 +37,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 data class QueueRow(val entryId: String, val trackId: String, val title: String, val artist: String, val index: Int)
 enum class SessionRestore { Idle, Checking, Unreachable }
 
+sealed interface CollectionRequest {
+    data object PlayAll : CollectionRequest
+    data class PlayTrack(val id: String) : CollectionRequest
+    data object Download : CollectionRequest
+}
+
 data class MusicState(
     val account: Account? = null, val playbackQuality: String = "", val connected: Boolean = false, val connecting: Boolean = false, val loading: Boolean = false,
     val restore: SessionRestore = SessionRestore.Idle,
@@ -53,7 +59,7 @@ data class MusicState(
     val entryId: String? = null, val heartBatch: HeartBatch? = null, val repeatMode: Int = Player.REPEAT_MODE_OFF, val shuffle: Boolean = false,
     val playbackError: String? = null, val lyrics: Lyrics = Lyrics(), val lyricsLoading: Boolean = false,
     val lyricsError: String? = null, val offline: Boolean = false, val hasContent: Boolean = false,
-    val discs: List<DiscSummary> = emptyList(), val order: String = "asc", val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val collecting: Boolean = false, val preparingTrackId: String? = null,
+    val discs: List<DiscSummary> = emptyList(), val order: String = "asc", val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val collectionRequest: CollectionRequest? = null,
     val artistLibraryId: String? = null,
     val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null,
     val contentKey: String = "", val canGoBack: Boolean = false, val navigationDepth: Int = 0,
@@ -68,7 +74,10 @@ data class MusicState(
     val focusedBookId: String? = null,
     val bookBarActive: Boolean = false,
     val libraries: List<MusicLibrary> = emptyList(), val selectedLibraryId: String = "all", val librariesSupported: Boolean = false,
-)
+) {
+    val collecting get() = collectionRequest != null
+    val preparingTrackId get() = (collectionRequest as? CollectionRequest.PlayTrack)?.id
+}
 
 internal fun DailyRecommendations.authorizedFor(state: MusicState): DailyRecommendations {
     if (!state.librariesSupported) return this
@@ -1466,7 +1475,7 @@ class MusicViewModel @Inject constructor(
     fun cancelCollectionPlayback() {
         if (collectionPlaybackJob?.isActive == true) {
             collectionPlaybackJob?.cancel()
-            mutable.update { it.copy(collecting = false, preparingTrackId = null) }
+            mutable.update { it.copy(collectionRequest = null) }
         }
     }
 
@@ -1522,7 +1531,7 @@ class MusicViewModel @Inject constructor(
         if (mutable.value.collecting && collectionPlaybackJob?.isActive != true) return
         cancelCollectionPlayback()
         collectionPlaybackJob = viewModelScope.launch {
-            mutable.update { it.copy(collecting = true, preparingTrackId = startId) }
+            mutable.update { it.copy(collectionRequest = if (startId == null) CollectionRequest.PlayAll else CollectionRequest.PlayTrack(startId)) }
             try {
                 val c = controller ?: return@launch
                 val source = catalogSource()
@@ -1546,7 +1555,7 @@ class MusicViewModel @Inject constructor(
                 }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { notify(friendlyError(error)) }
-            finally { if (isActive) mutable.update { it.copy(collecting = false, preparingTrackId = null) } }
+            finally { if (isActive) mutable.update { it.copy(collectionRequest = null) } }
         }
     }
 
@@ -1652,12 +1661,12 @@ class MusicViewModel @Inject constructor(
     }
     fun downloadCollection() = viewModelScope.launch {
         if (mutable.value.collecting) return@launch
-        mutable.update { it.copy(collecting = true) }
+        mutable.update { it.copy(collectionRequest = CollectionRequest.Download) }
         val owner = repository.session.cacheScope()
         try { if (owner != null) requestOffline(repository.collectionTracks(query()), owner) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { notify(friendlyError(e)) }
-        finally { mutable.update { it.copy(collecting = false) } }
+        finally { mutable.update { it.copy(collectionRequest = null) } }
     }
     fun clearConnectionError() {
         mutable.update { if (it.connected || it.error == null) it else it.copy(error = null) }

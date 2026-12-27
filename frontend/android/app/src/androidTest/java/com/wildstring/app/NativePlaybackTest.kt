@@ -238,12 +238,12 @@ class NativePlaybackTest {
 
     private var activeVm: MusicViewModel? = null
 
-    private fun withPlayback(name: String, body: (Session) -> Unit) {
+    private fun withPlayback(name: String, playAll: Boolean = false, body: (Session) -> Unit) {
         stage("test begin $name")
         val previousNight = shellForTest("cmd uimode night").substringAfter("Night mode: ", "auto").trim().substringBefore('\n').let { if (it in listOf("yes", "no", "auto")) it else "auto" }
         try {
             MockWebServer().use { server ->
-                val session = startPlayback(server)
+                val session = startPlayback(server, playAll)
                 try { body(session) } finally { runCatching { session.release() } }
             }
         } catch (failure: Throwable) {
@@ -261,21 +261,39 @@ class NativePlaybackTest {
         }
     }
 
-    private fun checkPlayerActions() {
+    private fun checkPlayerActions(tablet: Boolean = false) {
         val header = compose.onNodeWithTag("music-player-header").getBoundsInRoot()
         val collapse = compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).getBoundsInRoot()
         val output = compose.onNodeWithTag("player-cast-button").getBoundsInRoot()
-        val sleep = compose.onNodeWithTag("music-sleep-timer").getBoundsInRoot()
-        val more = compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).getBoundsInRoot()
-        assertTrue(collapse.right <= output.left && output.right <= sleep.left && sleep.right <= more.left)
-        assertTrue(collapse.left >= header.left && more.right <= header.right)
-        compose.onNodeWithTag("music-sleep-timer").performClick()
-        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertIsDisplayed()
-        compose.onNodeWithText(uiString(R.string.close)).performClick()
+        val sleep = compose.onNodeWithTag("music-sleep-timer")
+        val more = compose.onNodeWithContentDescription(uiString(R.string.current_track_actions))
+        val anchor = more.getBoundsInRoot()
+        assertTrue(collapse.left >= header.left && collapse.right <= output.left && output.right <= anchor.left && anchor.right <= header.right)
+        if (tablet) {
+            val timer = sleep.getBoundsInRoot()
+            assertTrue(output.right <= timer.left && timer.right <= anchor.left)
+            sleep.performClick()
+            compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.close)).performClick()
+        } else {
+            sleep.assertDoesNotExist()
+            compose.onNodeWithTag("player-lyrics-toggle").assertDoesNotExist()
+            more.performClick()
+            capture("phone-music-actions.png")
+            compose.onNodeWithText(uiString(R.string.sleep_timer)).performScrollTo().performClick()
+            compose.onNodeWithText(uiString(R.string.minutes_value, 15)).performClick()
+            sleep.assertIsDisplayed().assertTextContains(uiString(R.string.minutes_value, 15))
+            assertEquals(anchor, more.getBoundsInRoot())
+            capture("phone-music-sleep.png")
+            sleep.performClick()
+            compose.onNodeWithText(uiString(R.string.sleep_cancel)).performClick()
+            sleep.assertDoesNotExist()
+            assertEquals(anchor, more.getBoundsInRoot())
+        }
     }
 
     /** Signs in, plays the fixture track, then pauses on the phone player (lyrics hidden). */
-    @Test fun loginCookieStreamingAndFullscreenLyrics() = withPlayback("lyrics") { session ->
+    @Test fun loginCookieStreamingAndFullscreenLyrics() = withPlayback("lyrics", playAll = true) { session ->
         val vm = session.vm
         val player = session.player
         checkPlayerActions()
@@ -283,14 +301,17 @@ class NativePlaybackTest {
         progress.seekPlaybackTo(4500L)
         compose.waitUntil(10_000) { compose.runOnIdle { player.currentPosition == 4500L } }
         progress.assertPlaybackProgress(4500L, vm.state.value.duration)
-        val lyricsToggle = compose.onNodeWithTag("player-lyrics-toggle")
+        val more = compose.onNodeWithContentDescription(uiString(R.string.current_track_actions))
         val transport = progress.getBoundsInRoot()
-        lyricsToggle.assertIsOff().performClick()
-        lyricsToggle.assertIsOn()
+        more.performClick()
+        compose.onNodeWithText(uiString(R.string.lyrics_view)).performScrollTo().performClick()
         compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
         assertEquals(transport, progress.getBoundsInRoot())
+        more.performClick()
+        compose.onNodeWithText(uiString(R.string.player_return_cover)).performScrollTo().performClick()
+        compose.onNodeWithTag("playback-visual-cover").performClick()
+        compose.onNodeWithText("来自测试接口的歌词").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
-        lyricsToggle.assertIsOff()
         compose.onNodeWithTag("playback-visual-cover").assertIsDisplayed()
         compose.onNodeWithTag("player-visual-stage").performTouchInput { click(androidx.compose.ui.geometry.Offset(4f, 4f)) }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("来自测试接口的歌词").fetchSemanticsNodes().isNotEmpty() }
@@ -379,7 +400,7 @@ class NativePlaybackTest {
             shellForTest("wm density 160"); shellForTest("wm size 1600x1000")
             waitForConfigurationTag("player-tablet")
             compose.onNodeWithTag("player-visual-stage-tablet").assertIsDisplayed()
-            checkPlayerActions()
+            checkPlayerActions(tablet = true)
             capture("tablet-player.png", resized = true)
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("playback-visual-cover").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("来自测试接口的歌词").fetchSemanticsNodes().isNotEmpty() }
@@ -423,21 +444,21 @@ class NativePlaybackTest {
         compose.waitUntil(10_000) { session.vm.state.value.playing }
         key(KeyEvent.KEYCODE_SPACE)
         compose.waitUntil(10_000) { !session.vm.state.value.playing }
-        val sleep = compose.onNodeWithTag("music-sleep-timer")
+        val more = compose.onNodeWithContentDescription(uiString(R.string.current_track_actions))
         key(KeyEvent.KEYCODE_TAB)
         compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).assertIsFocused()
         key(KeyEvent.KEYCODE_TAB)
         compose.onNodeWithTag("player-cast-button").assertIsFocused()
         key(KeyEvent.KEYCODE_TAB)
-        sleep.assertIsFocused()
+        more.assertIsFocused()
         key(KeyEvent.KEYCODE_TAB)
-        sleep.assertIsNotFocused()
+        more.assertIsNotFocused()
         key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
-        sleep.assertIsFocused()
+        more.assertIsFocused()
         key(KeyEvent.KEYCODE_SPACE)
-        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertIsDisplayed()
+        compose.onNodeWithTag("song-actions-sheet").assertIsDisplayed()
         key(KeyEvent.KEYCODE_ESCAPE)
-        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertDoesNotExist()
+        compose.onNodeWithTag("song-actions-sheet").assertDoesNotExist()
         assertFalse(session.vm.state.value.playing)
         key(KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON)
         compose.waitUntil(10_000) { session.vm.state.value.playing }
@@ -590,6 +611,7 @@ class NativePlaybackTest {
         val queueButtonBounds = compose.onNodeWithContentDescription(uiString(R.string.play_queue)).fetchSemanticsNode().boundsInRoot
         assertFalse("Feedback must leave playback controls reachable", feedbackBounds.overlaps(queueButtonBounds))
         capture("phone-player-before-queue.png")
+        compose.runOnIdle { vm.acknowledgeMessage("播放队列操作反馈") }
         compose.onNodeWithContentDescription(uiString(R.string.play_queue)).performClick()
         try { compose.waitUntil(10_000) { compose.onAllNodesWithTag("playback-queue").fetchSemanticsNodes().isNotEmpty() } }
         catch (failure: Throwable) {
@@ -598,9 +620,16 @@ class NativePlaybackTest {
         }
         waitForActivityWindow()
         val toggle = compose.onNodeWithTag("queue-toggle")
-        toggle.assertIsDisplayed().assertContentDescriptionEquals(uiString(R.string.pause)).performClick()
+        val menu = compose.onNodeWithTag("queue-more")
+        toggle.assertDoesNotExist()
+        menu.performClick()
+        toggle.assertIsDisplayed().assertTextEquals(uiString(R.string.pause)).performClick()
         compose.waitUntil(10_000) { !vm.state.value.playing }
-        toggle.assertContentDescriptionEquals(uiString(R.string.play)).performClick()
+        toggle.assertDoesNotExist()
+        menu.performClick()
+        toggle.assertTextEquals(uiString(R.string.play))
+        capture("phone-queue-actions.png")
+        toggle.performClick()
         compose.waitUntil(10_000) { vm.state.value.playing }
         assertEquals(playingEntry, vm.state.value.entryId)
         val queuePosition = compose.runOnIdle { player.currentPosition }
@@ -788,7 +817,7 @@ class NativePlaybackTest {
     }
 
 
-    private fun startPlayback(server: MockWebServer): Session {
+    private fun startPlayback(server: MockWebServer, playAll: Boolean): Session {
         phoneWindow = phoneBaseline
         expectedWindow = phoneWindow
         resetToPhoneBaseline()
@@ -865,7 +894,8 @@ class NativePlaybackTest {
         compose.runOnIdle { vm.settings.appearance("system"); vm.settings.orientation("sensor") }
         compose.onNodeWithText("接口测试专辑").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("接口测试歌曲").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("接口测试歌曲").performClick()
+        if (playAll) compose.onNodeWithTag("catalog-play-all").performClick()
+        else compose.onNodeWithText("接口测试歌曲").performClick()
         compose.waitUntil(20_000) { requests.any { it.path?.startsWith("/api/v1/tracks/fixture-track/stream") == true } }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val future = compose.runOnIdle { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }

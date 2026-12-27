@@ -1303,7 +1303,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onAlbum = { shownTrack?.let(::openTrackAlbum) },
                         onArtist = { name -> shownTrack?.let { openTrackArtist(it, name) } },
                         onInfo = { shownTrack?.let { trackInfoTarget = SongActionTarget(it, fromPlayer = true) } },
-                        onAdd = { shownTrack?.let { actions = SongActionTarget(it, fromPlayer = true) } }, onSleep = { sleepDialog = true },
+                        onAdd = { shownTrack?.let {
+                            actions = SongActionTarget(it, fromPlayer = true, phoneLyrics = lyrics.takeUnless { wide || rail })
+                        } },
+                        onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
             }
@@ -1461,6 +1464,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             onArtist = { openTrackArtist(track, it) },
             onInfo = { actions = null; trackInfoTarget = target },
             onSleep = { sleepDialog = true; actions = null },
+            onToggleLyrics = { lyrics = !lyrics; actions = null },
             onSelect = { selectTracks(track) },
             onFeature = { featureTrack = track; feature = it; actions = null },
             onPlaylist = { actions = null; addSongToPlaylist(track) },
@@ -2098,21 +2102,36 @@ private fun ArtistRoleFilter(
 }
 
 @Composable
+private fun CollectionActionIcon(icon: ImageVector, preparing: Boolean) {
+    val size = Modifier.size(18.dp)
+    if (!delayed(preparing, 320)) {
+        Icon(icon, null, size)
+    } else {
+        val label = stringResource(R.string.preparing)
+        if (LocalWaveformMotion.current && playbackMotionAllowed()) {
+            CircularProgressIndicator(size.semantics { contentDescription = label }, color = LocalContentColor.current, strokeWidth = 2.dp)
+        } else Icon(Icons.Default.HourglassEmpty, label, size)
+    }
+}
+
+@Composable
 internal fun CatalogPlayButton(state: MusicState, play: () -> Unit, modifier: Modifier = Modifier) {
+    // A short queue request keeps the pressed button in place until the player covers it.
+    val colors = ButtonDefaults.buttonColors()
     Button(play, modifier.minimumInteractiveComponentSize().testTag("catalog-play-all"),
         enabled = state.total > 0 && !state.collecting, shape = MaterialTheme.shapes.small,
+        colors = if (state.total > 0 && state.collecting) colors.copy(
+            disabledContainerColor = colors.containerColor, disabledContentColor = colors.contentColor,
+        ) else colors,
         contentPadding = PaddingValues(horizontal = 16.dp)) {
-        Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+        CollectionActionIcon(Icons.Default.PlayArrow, state.collectionRequest == CollectionRequest.PlayAll)
         Spacer(Modifier.width(6.dp))
         Text(stringResource(playLabel(state)), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-private fun playLabel(state: MusicState) = when {
-    state.collecting && state.preparingTrackId == null -> R.string.preparing
-    state.total > MUSIC_QUEUE_LIMIT -> R.string.play_from_start
-    else -> R.string.play_all
-}
+private fun playLabel(state: MusicState) =
+    if (state.total > MUSIC_QUEUE_LIMIT) R.string.play_from_start else R.string.play_all
 
 @Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
@@ -2167,8 +2186,12 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
             }
             if (album) {
                 TextButton(onClick = download, enabled = state.total > 0 && !state.collecting,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContentColor = if (state.total > 0) MaterialTheme.colorScheme.onSurface else Color.Unspecified,
+                    ),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("album-download")) {
-                    Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                    CollectionActionIcon(Icons.Default.Download, state.collectionRequest == CollectionRequest.Download)
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.info_download), maxLines = 1)
                 }
@@ -2256,16 +2279,20 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         CastHeaderButton(vm, onCast)
                     },
                 ) {
-                    IconButton(tactile(onSleep), Modifier.testTag("music-sleep-timer").semantics { selected = sleepActive }) {
-                        Icon(Icons.Default.Bedtime, stringResource(R.string.sleep_timer), tint = if (sleepActive) Accent else Muted)
-                    }
-                    if (wide) PlayerInfoButton(onInfo)
-                    else IconToggleButton(
-                        checked = lyrics,
-                        onCheckedChange = { onLyrics() },
-                        modifier = Modifier.testTag("player-lyrics-toggle"),
-                    ) {
-                        Icon(Icons.Default.Lyrics, stringResource(R.string.lyrics), tint = if (lyrics) Accent else Muted)
+                    if (wide || tabletWindow) {
+                        IconButton(tactile(onSleep), Modifier.testTag("music-sleep-timer").semantics { selected = sleepActive }) {
+                            Icon(Icons.Default.Bedtime, stringResource(R.string.sleep_timer), tint = if (sleepActive) Accent else Muted)
+                        }
+                        if (wide) PlayerInfoButton(onInfo)
+                        else IconToggleButton(
+                            checked = lyrics,
+                            onCheckedChange = { onLyrics() },
+                            modifier = Modifier.testTag("player-lyrics-toggle"),
+                        ) {
+                            Icon(Icons.Default.Lyrics, stringResource(R.string.lyrics), tint = if (lyrics) Accent else Muted)
+                        }
+                    } else if (sleepActive) {
+                        ActiveSleepTimer(sleep.deadline, onSleep)
                     }
                     PlayerMoreButton(onAdd)
                 }
@@ -2378,6 +2405,31 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
         Icon(Icons.Outlined.Info, stringResource(R.string.current_song_info), tint = Muted)
     }
 }
+@Composable
+private fun RowScope.ActiveSleepTimer(deadline: Long?, onSleep: () -> Unit) {
+    var now by remember(deadline) { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(deadline) {
+        while (deadline != null && deadline > now) {
+            delay((deadline - now - 1L) % 60_000L + 1L)
+            now = android.os.SystemClock.elapsedRealtime()
+        }
+    }
+    TextButton(
+        tactile(onSleep),
+        Modifier.weight(1f, fill = false).testTag("music-sleep-timer"),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) {
+        Icon(Icons.Default.Bedtime, stringResource(R.string.sleep_timer), Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            if (deadline == null) stringResource(R.string.sleep_track_badge)
+            else stringResource(R.string.minutes_value, (deadline - now + 59_999L) / 60_000L),
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable private fun PlayerMoreButton(onAdd: () -> Unit) = IconButton(onAdd) { Icon(Icons.Default.MoreVert, stringResource(R.string.current_track_actions)) }
 
 @Composable

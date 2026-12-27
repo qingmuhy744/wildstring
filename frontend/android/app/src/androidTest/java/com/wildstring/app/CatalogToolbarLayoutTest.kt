@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.CatalogToolbar
+import com.wildstring.app.ui.CollectionRequest
 import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.lightColors
 import java.io.File
@@ -145,7 +146,7 @@ class CatalogToolbarLayoutTest {
         compose.onNodeWithText(uiString(R.string.recently_played)).performClick()
         compose.runOnIdle { state.value = state.value.copy(total = 1672) }
         checkPosition()
-        compose.runOnIdle { state.value = state.value.copy(collecting = true) }
+        compose.runOnIdle { state.value = state.value.copy(collectionRequest = CollectionRequest.PlayAll) }
         checkPosition()
     }
 
@@ -199,6 +200,44 @@ class CatalogToolbarLayoutTest {
         assertTrue(kotlin.math.abs((play.top.value + play.bottom.value - sort.top.value - sort.bottom.value) / 2) <= 1f)
     }
 
+    @Test fun albumPlayKeepsActionsAndFirstTrackAnchoredWhilePreparing() {
+        state.value = state.value.copy(collection = "albums", sort = "track_number")
+        show(360)
+        val play = compose.onNodeWithTag("catalog-play-all")
+        val sort = compose.onNodeWithTag("catalog-sort")
+        val download = compose.onNodeWithTag("album-download")
+        val toolbar = compose.onNodeWithTag("catalog-toolbar")
+        val frames = mutableListOf<List<Float>>()
+        fun sample() {
+            val button = play.fetchSemanticsNode().boundsInRoot
+            val sortBounds = sort.fetchSemanticsNode().boundsInRoot
+            frames += listOf(button.right, button.bottom, sortBounds.left, sortBounds.top,
+                download.fetchSemanticsNode().boundsInRoot.top, toolbar.fetchSemanticsNode().boundsInRoot.bottom)
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            sample()
+            play.performClick()
+            val indicator = hasContentDescription(uiString(R.string.preparing))
+            for (request in listOf(CollectionRequest.PlayAll, null, CollectionRequest.Download, null)) {
+                compose.runOnIdle { state.value = state.value.copy(collectionRequest = request) }
+                repeat(26) {
+                    compose.mainClock.advanceTimeByFrame()
+                    sample()
+                    if (it == 2) compose.onNode(indicator, useUnmergedTree = true).assertDoesNotExist()
+                }
+                if (request != null) {
+                    val target = if (request == CollectionRequest.PlayAll) "catalog-play-all" else "album-download"
+                    compose.onNode(indicator, useUnmergedTree = true)
+                        .assert(hasAnyAncestor(hasTestTag(target))).assertIsDisplayed()
+                }
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+        val problems = listOf("play right", "play bottom", "sort left", "sort top", "download top", "toolbar bottom")
+            .flatMapIndexed { i, label -> MotionAssertions.staysPut(label, frames.map { it[i] }, tolerancePx = 0f) }
+        assertTrue(problems.toString(), problems.isEmpty())
+    }
+
     @Test fun manualPlaylistKeepsCompactOriginalActions() {
         state.value = state.value.copy(collection = "playlists")
         show(320)
@@ -213,8 +252,8 @@ class CatalogToolbarLayoutTest {
         show(320)
         assertCountIsComplete(); assertControlsInsideToolbar()
         compose.onNodeWithTag("catalog-play-all").assertIsNotEnabled()
-        compose.runOnIdle { state.value = state.value.copy(total = 28, collecting = true) }
-        compose.onNodeWithText(uiString(R.string.preparing)).assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(total = 28, collectionRequest = CollectionRequest.PlayAll) }
+        compose.onNodeWithText(uiString(R.string.play_all)).assertIsDisplayed()
         compose.onNodeWithTag("catalog-play-all").assertIsNotEnabled()
         assertCountIsComplete(); assertControlsInsideToolbar()
     }
