@@ -71,12 +71,12 @@ internal fun rememberPlayerDismissScroll(
 private const val OverlayExitMs = 160
 private val LocalMiniActionsAlpha = compositionLocalOf<State<Float>?> { null }
 
-private data class PlayerTransition(
+internal data class PlayerTransition(
     val scope: SharedTransitionScope,
     val expanded: Boolean,
     val overlay: AnimatedVisibilityScope? = null,
 )
-private val LocalPlayerTransition = compositionLocalOf<PlayerTransition?> { null }
+internal val LocalPlayerTransition = compositionLocalOf<PlayerTransition?> { null }
 
 @Composable
 internal fun PlayerTransitionLayout(

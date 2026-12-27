@@ -87,6 +87,96 @@ class CatalogBrowseLayoutTest {
         compose.onNodeWithTag("nav-library").performClick()
     }
 
+    @Test fun phoneAssistantRevealsTheSameScrolledAlbumWithoutReloading() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        val clock = compose.mainClock
+        val scale = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+        val original = android.provider.Settings.Global.getFloat(compose.activity.contentResolver, scale, 1f)
+        Fixture().use { fixture -> try {
+            shell("settings put global $scale 1")
+            compose.waitUntil(5000) { android.animation.ValueAnimator.areAnimatorsEnabled() }
+            connect(vm, fixture)
+            compose.runOnIdle {
+                vm.settings.interfaceAnimations(true)
+                vm.navigate("search")
+                vm.openAlbum(fixture.detail)
+            }
+            loaded(vm, "tracks")
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-meta", true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("catalog-list").performScrollToIndex(4)
+            val song = compose.onNodeWithTag("catalog-item-5", true)
+            val anchor = song.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val reads = fixture.detailReads.get()
+            fun edge(tag: String) = compose.onAllNodesWithTag(tag, true).fetchSemanticsNodes().singleOrNull()?.positionInRoot?.x
+            fun sample(open: Boolean) {
+                val page = mutableListOf<Float>()
+                val button = mutableListOf<Float>()
+                val rows = mutableListOf(anchor.top)
+                repeat(24) {
+                    clock.advanceTimeByFrame()
+                    edge("assistant-toolbar")?.let { page += it }
+                    edge("assistant-back")?.let { button += it }
+                    compose.onAllNodesWithTag("catalog-item-5", true).fetchSemanticsNodes().singleOrNull()?.let { rows += it.positionInRoot.y }
+                }
+                val travel = if (page.isEmpty()) 0f else (page.first() - page.last()) * (if (open) 1 else -1)
+                assertTrue("Assistant switched without a continuous transition: $page", travel > MotionAssertions.MIN_TRAVEL_PX)
+                val problems = MotionAssertions.continuousCurve("assistant", page) +
+                    MotionAssertions.movesTogether("assistant toolbar and back", page, button) +
+                    MotionAssertions.staysPut("album row", rows, 0f)
+                assertTrue("$problems, page=$page, rows=$rows", problems.isEmpty())
+                if (open) assertEquals(0f, page.last(), 0f)
+                else compose.onNodeWithTag("assistant-toolbar").assertDoesNotExist()
+                println("assistant opening=$open edges=$page rowTop=${rows.min()}..${rows.max()}")
+            }
+            val star = compose.onNodeWithTag("nav-assistant")
+            val back = compose.onNodeWithTag("assistant-back")
+            clock.autoAdvance = false
+            star.performClick()
+            sample(true)
+            star.assertDoesNotExist()
+            compose.onNodeWithTag("bottom-navigation").assertDoesNotExist()
+            back.performClick()
+            sample(false)
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            assertEquals(reads, fixture.detailReads.get())
+            val dispatcher = compose.runOnIdle { activity().onBackPressedDispatcher }
+            // Back can arrive before the assistant's own arrow is even in the viewport.
+            star.performClick()
+            repeat(5) { clock.advanceTimeByFrame() }
+            compose.runOnIdle { dispatcher.onBackPressed() }
+            repeat(22) { clock.advanceTimeByFrame() }
+            back.assertDoesNotExist()
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            clock.autoAdvance = true
+            star.performClick()
+            fun event(progress: Float) = androidx.activity.BackEventCompat(0f, 300f, progress, androidx.activity.BackEventCompat.EDGE_LEFT)
+            compose.runOnIdle { dispatcher.dispatchOnBackStarted(event(0f)) }
+            compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.45f)) }
+            compose.waitUntil(5000) { (edge("assistant-toolbar") ?: 0f) > 1f }
+            compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            compose.waitUntil(5000) { edge("assistant-toolbar") == 0f }
+            back.assertIsDisplayed()
+            compose.runOnIdle { dispatcher.onBackPressed() }
+            compose.waitUntil(5000) { edge("assistant-toolbar") == null }
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            compose.runOnIdle { vm.settings.interfaceAnimations(false) }
+            compose.waitForIdle()
+            clock.autoAdvance = false
+            star.performClick()
+            clock.advanceTimeByFrame()
+            assertEquals(0f, checkNotNull(edge("assistant-toolbar")), 0f)
+            back.performClick()
+            clock.advanceTimeByFrame()
+            back.assertDoesNotExist()
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            assertEquals(reads, fixture.detailReads.get())
+        } finally {
+            clock.autoAdvance = true
+            shell("settings put global $scale $original")
+            compose.runOnIdle { vm.settings.interfaceAnimations(true); vm.repository.session.invalidate() }
+        } }
+    }
+
     @Test fun indexedCatalogKeepsGridMenusRolesAndNavigationUsable() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
         Fixture().use { fixture -> try {
@@ -443,6 +533,8 @@ class CatalogBrowseLayoutTest {
         @Volatile var loading = CountDownLatch(1)
         private val gson = Gson()
         private val audio by lazy { InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() } }
+        val detailReads = java.util.concurrent.atomic.AtomicInteger()
+        val detail = Album("album-0", "合成专辑", listOf("合成艺人和很长的名字"), 12, null, releaseDate = "2017")
         val tracks = (0..11).map { Track("track-$it", if (it == 0) "男二号和一段很长很长的合成歌曲标题用于验证截断" else "合成歌曲 $it", listOf("合成艺人和很长的名字"), "合成专辑", 195000, format = "mp3", albumId = "album-0") }
         private val albums = (0..11).map { Album("album-$it", if (it == 0) "十一月的肖邦和一段很长的合成专辑标题用于验证两行截断" else "合成专辑 $it", listOf("合成艺人与很长很长的名字"), 12, null) }
         private val artists = (0..11).map { Artist("artist-$it", "合成艺人 $it", 12, null) }
@@ -473,6 +565,7 @@ class CatalogBrowseLayoutTest {
                         path.endsWith("/lyrics") -> json(Lyrics())
                         path.matches(Regex("/api/v1/tracks/track-[0-9]+")) -> json(tracks.first { path.endsWith("/" + it.id) })
                         path.endsWith("/tracks") -> page(tracks)
+                        path.endsWith("/albums/album-0") -> { detailReads.incrementAndGet(); json(detail) }
                         path.endsWith("/albums") -> page(albums)
                         path.endsWith("/artists") -> page(if (url.queryParameter("role") == "arranger") emptyList() else artists)
                         path.endsWith("/browse-index") && url.queryParameter("kind") == "artists" &&

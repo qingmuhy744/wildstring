@@ -454,7 +454,10 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("assistant-paused-player").assertIsDisplayed().performClick()
                 assertEquals(entry, vm.state.value.entryId)
                 assertFalse(vm.state.value.playing)
-                compose.onNodeWithContentDescription(uiString(R.string.play), useUnmergedTree = true).performClick()
+                // The paused mini bar remains composed beneath the assistant, but only the foreground
+                // transport should expose a Play action to users.
+                compose.onNodeWithTag("mini-player-toggle").assertDoesNotExist()
+                compose.onNodeWithContentDescription(uiString(R.string.play)).performClick()
                 compose.waitUntil(5_000) { vm.state.value.playing }
                 InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("mini-player").fetchSemanticsNodes().isNotEmpty() }

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.LocalActivity
@@ -269,7 +270,7 @@ fun WildStringApp(model: MusicViewModel) {
 }
 
 @Composable
-private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, motionAllowed: Boolean, barHeightPx: Int) {
+private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, motionAllowed: Boolean, barHeightPx: Int, inAssistant: Boolean) {
     AnimatedVisibility(
         visible = state.handoff != null && !state.playing && !state.readingBook,
         enter = if (motionAllowed) {
@@ -299,7 +300,7 @@ private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, moti
             val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
             val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
-            val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
+            val assistantComposer = if (inAssistant) 72.dp else 0.dp
             val bottomPad = maxOf(navBarBottom, barHeight) + assistantComposer + 12.dp
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).padding(bottom = bottomPad), contentAlignment = Alignment.BottomCenter) {
                 Surface(
@@ -510,6 +511,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
     var outputPicker by rememberSaveable { mutableStateOf<OutputPicker?>(null) }
+    var assistantBottomPx by remember { mutableIntStateOf(0) }
     var catalogBottomPx by remember { mutableIntStateOf(0) }
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -698,16 +700,33 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val savedPages = rememberSaveableStateHolder()
     val tabReselections = remember { MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     var focusSearch by remember { mutableStateOf(false) }
+    val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val focusManager = LocalFocusManager.current
+    var assistantOpen by rememberSaveable(state.contentKey) { mutableStateOf(false) }
     var assistantReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.tab) {
         if (state.tab != "assistant") assistantReturnTab = null
     }
     fun exitAssistant() {
+        if (state.tab != "assistant") {
+            assistantOpen = false
+            return
+        }
         val target = assistantReturnTab?.takeIf { it != "assistant" } ?: "search"
         assistantReturnTab = null
         vm.navigate(target)
     }
     fun selectTab(tab: String) {
+        if (tab == "assistant" && (!rail || assistantOpen)) {
+            vm.cancelCollectionPlayback()
+            focusManager.clearFocus()
+            assistantOpen = true
+            return
+        }
+        if (assistantOpen) {
+            assistantOpen = false
+            if (tab == vm.state.value.tab) return
+        }
         bookDetailReturnTab = null
         val currentTab = vm.state.value.tab
         if (tab == "assistant" && currentTab != "assistant") assistantReturnTab = currentTab
@@ -745,7 +764,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     }
     val hasAI = LocalAssistantModels.current.isNotEmpty()
     LaunchedEffect(hasAI, state.tab) {
-        if (!hasAI && state.tab == "assistant") exitAssistant()
+        if (!hasAI && (assistantOpen || state.tab == "assistant")) exitAssistant()
     }
     var assistantTopic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
     fun askAssistant(topic: AssistantTopic) {
@@ -806,7 +825,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val bookHeight = maxHeight - bookInsets.calculateTopPadding() - bookInsets.calculateBottomPadding()
         val landscapeWindow = safeWidth > safeHeight
         val landscape = landscapeWindow && !wide
-        val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
         val compact = safeHeight < 600.dp
         val floatingQueue = expanded && hasPlayback && wide && !compact
         var wasWide by rememberSaveable { mutableStateOf(wide) }
@@ -836,8 +854,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             }
         }
         val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
-        val baseDestinationContent: @Composable (Boolean) -> Unit = { inSettings ->
-            val readingBook = !inSettings && state.tab == "books" && state.readingBook
+        val baseDestinationContent: @Composable (Boolean, Boolean) -> Unit = { inSettings, overlay ->
+            val assistant = overlay || state.kind == "assistant"
+            val readingBook = !inSettings && !assistant && state.tab == "books" && state.readingBook
             Box(
                 Modifier.fillMaxSize().background(if (inSettings) MaterialTheme.colorScheme.surfaceContainerLow else Background).then(
                     if (readingBook) Modifier
@@ -866,16 +885,18 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             else {
                 val showBookMini = bookState.book != null &&
                     showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
-                    (state.tab != "assistant" || bookState.playing || bookState.buffering)
+                    (!assistant || bookState.playing || bookState.buffering)
                 val showMiniPlayer = showBookMini || remoteTrackId != null ||
-                    (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
+                    (state.current != null && (!assistant || state.playing || state.buffering))
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
                         if (!readingBook) {
-                            val showBottomNav = !rail && state.tab != "assistant"
+                            val showBottomNav = !rail && !assistant
                             Surface(
-                                modifier = Modifier.onSizeChanged { catalogBottomPx = it.height },
+                                modifier = Modifier.onSizeChanged {
+                                    if (overlay) assistantBottomPx = it.height else catalogBottomPx = it.height
+                                },
                                 color = if (showBookMini || showMiniPlayer || showBottomNav) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
                                 tonalElevation = 0.dp,
                             ) {
@@ -912,7 +933,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         if (rail && !readingBook) NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
                             Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(top = 20.dp, bottom = 16.dp).size(36.dp), tint = Color.Unspecified)
-                                RailItems(state, ::selectTab)
+                                RailItems(if (assistant) "assistant" else state.tab, ::selectTab)
                                 Spacer(Modifier.height(12.dp))
                                 Spacer(Modifier.weight(1f))
                                 Column(
@@ -932,11 +953,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            val selection = selectedTracks
+                            val selection = selectedTracks.takeUnless { assistant }
                             val replaceTabs = selection != null && rail && !state.canGoBack &&
                                 state.tab == "library" && state.collection == null
                             val catalogHeader: @Composable () -> Unit = {
-                                if (state.tab != "assistant" && !readingBook && (!rail || state.canGoBack) &&
+                                if (!assistant && !readingBook && (!rail || state.canGoBack) &&
                                     (state.tab != "podcast" || state.podcastId == null)
                                 ) {
                                     CatalogTopBar(
@@ -1011,7 +1032,16 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 catalogHeader()
                             }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
-                            if (state.kind == "podcast") {
+                            if (assistant) {
+                                savedPages.SaveableStateProvider("assistant") {
+                                    MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread,
+                                        onNotifications = if (rail) null else ({ feature = "notifications" }),
+                                        onSettings = if (rail) null else ({ settings = true }),
+                                        onBack = if (overlay || (!rail && !state.canGoBack)) ::exitAssistant else null) {
+                                        playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
+                                    }
+                                }
+                            } else if (state.kind == "podcast") {
                                 savedPages.SaveableStateProvider("podcast") { PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize()) }
                             } else if (state.kind == "books") {
                                 savedPages.SaveableStateProvider("books") {
@@ -1027,15 +1057,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         },
                                         onExpandBookPlayer = { bookExpanded = true; bookChaptersOpen = false },
                                     )
-                                }
-                            } else if (state.kind == "assistant" && hasAI) {
-                                savedPages.SaveableStateProvider("assistant") {
-                                MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread,
-                                    onNotifications = if (rail) null else ({ feature = "notifications" }),
-                                    onSettings = if (rail) null else ({ settings = true }),
-                                    onBack = if (!rail) ::exitAssistant else null) {
-                                    playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
-                                }
                                 }
                             } else {
                             Column(Modifier.fillMaxSize()) {
@@ -1259,10 +1280,23 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             ) {
                 val baseVisible = !showPlayer && destination != "book-player"
                 CompositionLocalProvider(LocalWaveformMotion provides (baseVisible && preferences.interfaceAnimations)) {
-                    SettingsTransition(baseIsSettings, motionAllowed, isDetail = { it }, content = baseDestinationContent)
+                    SettingsTransition(baseIsSettings, motionAllowed, isDetail = { it }) { inSettings ->
+                        if (inSettings) baseDestinationContent(true, false)
+                        else AssistantStack(
+                            open = assistantOpen && hasAI,
+                            foreground = destination == "catalog" && !queue && feature == null,
+                            motion = motionAllowed && !rail,
+                            dismiss = ::exitAssistant,
+                        ) { overlay -> baseDestinationContent(false, overlay) }
+                    }
                 }
                 // An offer belongs to the underlying page. Keep it available when the player collapses.
-                PlaybackHandoffNotice(vm, state, motionAllowed, if (baseIsSettings) settingsBottomPx else catalogBottomPx)
+                val barHeight = when {
+                    baseIsSettings -> settingsBottomPx
+                    assistantOpen -> assistantBottomPx
+                    else -> catalogBottomPx
+                }
+                PlaybackHandoffNotice(vm, state, motionAllowed, barHeight, !baseIsSettings && (assistantOpen || state.tab == "assistant"))
             }
             AnimatedVisibility(
                 visibleState = bookVisibleState,
@@ -1342,6 +1376,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val bottomInsetPx = WindowInsets.safeDrawing.getBottom(density)
     val barsPx = when {
         settings -> settingsBottomPx
+        assistantOpen -> assistantBottomPx
         state.tab == "books" && state.readingBook -> 0
         else -> catalogBottomPx
     }
@@ -1610,11 +1645,11 @@ private fun contentDestinations(): List<Triple<String, String, ImageVector>> = l
 )
 
 @Composable
-private fun RailItems(state: MusicState, select: (String) -> Unit) {
+private fun RailItems(tab: String, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     @Composable fun item(id: String, label: String, icon: ImageVector) {
         NavigationRailItem(
-            selected = state.tab == id,
+            selected = tab == id,
             onClick = { keyboard?.hide(); select(id) },
             modifier = Modifier.testTag("nav-$id"),
             icon = { Icon(icon, null) },

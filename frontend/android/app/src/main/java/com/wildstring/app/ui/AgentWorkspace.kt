@@ -1072,7 +1072,7 @@ internal fun catalogGapArtist(content: String): String? {
                     ) {
                         if (showBack) {
                             IconButton(
-                                onClick = { if (playback.canGoBack) vm.back() else onBack?.invoke() },
+                                onClick = onBack ?: vm::back,
                                 modifier = Modifier.testTag("assistant-back"),
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.agent_ws_back))
