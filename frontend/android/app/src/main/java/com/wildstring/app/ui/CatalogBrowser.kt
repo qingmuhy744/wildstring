@@ -190,6 +190,7 @@ internal data class TrackSelection(
                     when (state.kind) {
                         "artists" -> state.window.artistAt(index)?.let { artist ->
                             ListItem(headlineContent = { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                colors = ListItemDefaults.colors(containerColor = if (pad) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background),
                                 supportingContent = { Text(stringResource(R.string.track_count, artist.trackCount)) },
                                 leadingContent = { Cover(vm, artist.coverTrackId, artist.name, Modifier.size(44.dp).testTag("artist-cover-$index")) },
                                 modifier = Modifier.testTag("catalog-item-$index").clickable { vm.openArtist(artist) })
