@@ -224,13 +224,15 @@ func TestMediaRoleMigration(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	_, err := s.db.Exec(ctx, `ALTER TABLE users DROP CONSTRAINT users_profile_check;
  ALTER TABLE users ADD CONSTRAINT users_profile_check CHECK(profile IN ('owner','librarian','editor','listener'));
+ ALTER TABLE libraries ADD COLUMN default_access boolean NOT NULL DEFAULT true;
  ALTER TABLE book_libraries ADD COLUMN default_access text NOT NULL DEFAULT 'restricted';
  INSERT INTO users(id,username,password_hash,profile) VALUES
  ('music','music','x','librarian'),('editor','editor','x','editor'),('reader','reader','x','listener'),('admin','admin','x','owner');
  INSERT INTO libraries(id,name) VALUES('old','Old');
- INSERT INTO user_library_access(library_id,user_id) VALUES('old','music'),('old','reader');
- INSERT INTO book_libraries(id,name,default_access) VALUES('open','Open','all'),('closed','Restricted','restricted');
- INSERT INTO book_library_grants(library_id,user_id) VALUES('closed','editor');`)
+ INSERT INTO user_library_access(library_id,user_id,role) VALUES('old','music','editor'),('old','reader','viewer'),('old','admin','viewer');
+ INSERT INTO podcast_directory_members(library_id,user_id) VALUES('family','admin');
+ INSERT INTO book_libraries(id,name,default_access) VALUES('open','Open','all'),('public','Public','public'),('closed','Restricted','restricted');
+ INSERT INTO book_library_grants(library_id,user_id,role) VALUES('closed','editor','manager'),('closed','admin','viewer');`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,13 +241,18 @@ func TestMediaRoleMigration(t *testing.T) {
 	}
 	var ok bool
 	err = s.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM users WHERE profile='user')=3 AND
- (SELECT count(*) FROM user_library_access WHERE role='viewer')=3 AND
- (SELECT count(*) FROM book_library_grants WHERE role='viewer' AND library_id='open')=4 AND
- (SELECT count(*) FROM book_library_grants WHERE library_id='closed')=2`).Scan(&ok)
+ (SELECT count(*)=3 AND bool_and(role=CASE WHEN user_id='admin' THEN 'manager' ELSE 'viewer' END)
+    FROM user_library_access) AND
+ (SELECT count(*)=10 AND bool_and(role=CASE WHEN user_id='admin' THEN 'manager' ELSE 'viewer' END)
+    FROM book_library_grants WHERE library_id<>'closed' OR user_id IN ('admin','editor')) AND
+ (SELECT count(*) FROM book_library_grants WHERE library_id='closed')=2 AND
+ (SELECT role='manager' FROM podcast_directory_members WHERE library_id='family' AND user_id='admin') AND
+ NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid IN ('libraries'::regclass,'book_libraries'::regclass) AND attname='default_access')`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("migration changed access", err)
 	}
-	if _, err = s.db.Exec(ctx, `UPDATE user_library_access SET role='editor' WHERE user_id='music'`); err != nil {
+	if _, err = s.db.Exec(ctx, `UPDATE user_library_access SET role='editor' WHERE user_id='music';
+ UPDATE podcast_directory_members SET role='viewer' WHERE user_id='admin'`); err != nil {
 		t.Fatal(err)
 	}
 	if err = runMigrations(ctx, s.db); err != nil {
@@ -253,5 +260,29 @@ func TestMediaRoleMigration(t *testing.T) {
 	}
 	if a, e := s.space(ctx, user{ID: "music"}, "music", "old"); e != nil || a.Role != "editor" {
 		t.Fatal("lost manual grant", a, e)
+	}
+	if a, e := s.space(ctx, user{ID: "admin"}, "podcast", "family"); e != nil || a.Role != "viewer" {
+		t.Fatal("owner grant overwritten", a, e)
+	}
+	// No implicit music or public book grants for accounts created after the upgrade.
+	for _, tc := range []struct {
+		username, extra string
+		want            int
+	}{
+		{"unassigned", "", 0},
+		{"invited", `,"library_ids":["old"]`, 1},
+	} {
+		body := `{"username":"` + tc.username + `","password":"test-account-password"` + tc.extra + `}`
+		r := httptest.NewRequest("POST", "/api/v1/manage/users", strings.NewReader(body))
+		if err := s.createUser(httptest.NewRecorder(), r, user{ID: "admin", Profile: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		err := s.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM user_library_access WHERE user_id=u.id AND role='viewer')=$2
+			AND NOT EXISTS(SELECT FROM book_library_grants WHERE user_id=u.id)
+			AND NOT EXISTS(SELECT FROM podcast_directory_members WHERE user_id=u.id)
+			FROM users u WHERE username=$1`, tc.username, tc.want).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatal("unexpected grants for", tc.username, err)
+		}
 	}
 }

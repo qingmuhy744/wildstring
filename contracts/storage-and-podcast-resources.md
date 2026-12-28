@@ -30,7 +30,7 @@
 | --- | --- |
 | `GET /accounts`、`POST /accounts` | 列出或创建账号。创建提交 `{name,client_id,client_secret,scope_mode}`，返回公开账号状态与邮箱。 |
 | `POST /authorize`、`POST /test`、`POST /revoke` | 提交 `{account_id}`，分别发起绑定、测试连接、解除授权。重新授权须连接原先绑定的 Google 账号。 |
-| `POST /libraries` | 提交 `{collection,name,account_id,folder_id?,cache_max_mb?,default_access?,auto_pair?}`，创建 `music` 或 `books` 云端库。 |
+| `POST /libraries` | 提交 `{collection,name,account_id,folder_id?,cache_max_mb?,initial_member_id?,auto_pair?}`，创建 `music` 或 `books` 云端库。 |
 | `POST /sync`、`POST /cache/clear` | 提交 `{collection,library_id}`，触发同步或清理本机热缓存。 |
 | `POST /cache` | 提交 `{collection,library_id,cache_max_mb}`，调整本库的服务器热缓存上限。 |
 | `GET /cache/server`、`PUT /cache/server` | 读取全服原件缓存使用量与上限，或提交 `{cache_max_mb}` 修改上限。响应含 `cache_max_mb` 和 `cache_used_bytes`。 |

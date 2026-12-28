@@ -27,7 +27,7 @@ postman collection run contracts/checks/catalog-access.postman_collection.json -
 
 注意：代理环境变量的大小写均需设置，避免终端已有小写代理覆盖本轮值。代理会转发不匹配的域名；`catalog-access` 集合的音频策略为 `none`，不下载示例 enclosure；个人策略集合使用 `/policies.xml` 及同一模拟域名下的 `/audio/{2..6}.mp3`，验证共享传输字节。模拟不访问真实源站。模拟不热更新，编辑后需重启。不要重新生成 XML handler：生成器会给字符串包一层 XML element，与 RSS 根节点不符。
 
-2026-10-26 本地验证：35 个请求、48 条断言全部通过；覆盖新用户默认授权、显式空授权、所有者目录浏览、普通用户越权拒绝、RSS 开关开启和关闭、真实 XML 解析、新增后个人关注、重复节目复用、畸形 XML 和私网 URL 拒绝。代理记录本轮后端只请求一次 `/feed.xml` 和一次 `/broken.xml`；重复添加没有再次获取 RSS。未发布到 Postman 云、未验证远程 CI 或真实源站。
+2026-10-26 本地验证：35 个请求、48 条断言全部通过；覆盖新用户授权、显式空授权、所有者目录浏览、普通用户越权拒绝、RSS 开关开启和关闭、真实 XML 解析、新增后个人关注、重复节目复用、畸形 XML 和私网 URL 拒绝。代理记录本轮后端只请求一次 `/feed.xml` 和一次 `/broken.xml`；重复添加没有再次获取 RSS。未发布到 Postman 云、未验证远程 CI 或真实源站。
 
 
 2026-10-26 schema 40 补充验证：原目录集合 35 请求/48 断言继续通过。`podcast-personal-settings.postman_collection.json` 在独立 `Storage Resource Fixture` 后端运行，31 请求/45 断言通过；服务端真实获取并解析六集 RSS，两个账号分别配置最新 5/3 集，下载仅发生在 6/5/4/3/2。重复添加不额外获取 RSS，重复刷新两次不下载第 1 集。手动保存复用已有字节，关闭自己的自动策略不影响另一用户引用，已知 ID 与不匹配的账号标头均不能越权。该音频为合成传输字节，编码播放不在此模拟中验收。

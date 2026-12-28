@@ -58,7 +58,6 @@ func TestImportAppliedCoverDrafts(t *testing.T) {
 	check(err)
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
-	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	notifications := client.request("GET", "/agent/notifications", nil, 200)
@@ -230,7 +229,6 @@ func checkCombinedCoverDraft(t *testing.T, previousPG bool) {
 	check(err)
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
-	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	if previousPG {
@@ -332,7 +330,6 @@ func TestImportPendingBatchCovers(t *testing.T) {
 	check(err)
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
-	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	if doc := client.request("GET", "/agent/drafts/stale", nil, 200); doc["preview_digest"] != nil {

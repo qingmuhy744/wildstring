@@ -114,7 +114,6 @@ func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request
 		FolderID        string `json:"folder_id"`
 		CacheMaxMB      *int   `json:"cache_max_mb"`
 		InitialMemberID string `json:"initial_member_id"`
-		DefaultAccess   bool   `json:"default_access"`
 		AutoPair        bool   `json:"auto_pair"`
 	}
 	b.AutoPair = true
@@ -150,7 +149,7 @@ func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request
 	}
 	defer tx.Rollback(r.Context())
 	if b.Collection == "music" {
-		_, err = tx.Exec(r.Context(), `INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,true,$3)`, id, b.Name, b.DefaultAccess)
+		_, err = tx.Exec(r.Context(), `INSERT INTO libraries(id,name,enabled) VALUES($1,$2,true)`, id, b.Name)
 	} else {
 		_, err = tx.Exec(r.Context(), `INSERT INTO book_libraries(id,name,auto_pair) VALUES($1,$2,$3)`, id, b.Name, b.AutoPair)
 	}

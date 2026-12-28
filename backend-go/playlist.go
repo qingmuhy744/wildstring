@@ -337,10 +337,7 @@ func (s *server) deletePlaylist(w http.ResponseWriter, r *http.Request, u user) 
 		if _, err := tx.Exec(r.Context(), "DELETE FROM playlists WHERE id=$1", id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `DELETE FROM user_track_state s
-			WHERE user_id=$1 AND track_id IS NULL AND NOT loved
-			AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.missing_id=s.entry_id)`, u.ID)
-		return err
+		return removeOrphanedSnapshots(r.Context(), tx, u.ID, nil)
 	}, true)
 }
 

@@ -685,7 +685,6 @@ for (const books of [false, true]) {
       source_roots: sources,
       paused_source_roots: paused,
       name: baseline.name,
-      ...(!books ? { default_access: baseline.default_access } : {}),
       ...(books
         ? {
             auto_pair: baseline.auto_pair,
@@ -711,7 +710,6 @@ for (const books of [false, true]) {
               name: '服务端库配置名称',
               version: baseline.version,
               paused_source_roots: [],
-              ...(!books ? { default_access: true } : {}),
               ...(books
                 ? {
                     auto_pair: !baseline.auto_pair,
@@ -730,7 +728,6 @@ for (const books of [false, true]) {
       await expect(conflict).toContainText('服务端库配置名称');
       await expect(conflict).toContainText('扫描来源');
       await expect(conflict).toContainText('不监听');
-      if (!books) await expect(conflict).toContainText('默认访问权限');
       await expect(draft).toHaveValue('我的库配置名称');
       const overwrite = conflict.getByRole('button', { name: '以我的修改覆盖保存' });
       await snapshot(

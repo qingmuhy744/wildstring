@@ -1120,8 +1120,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             }
                                         }
                                     }
-                                    if (state.tab == "mine" && (state.collection == "playlists" || state.kind == "playlists")) {
-                                        MissingTracks(vm, state.activePlaylist?.id)
+                                    if (state.tab == "mine") {
+                                        when {
+                                            state.kind == "playlists" -> MissingTracks(vm, null)
+                                            state.collection == "playlists" -> state.activePlaylist?.let { MissingTracks(vm, it) }
+                                        }
                                     }
                                     if (state.kind == "artists" && state.collection == null) {
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"), verticalAlignment = Alignment.CenterVertically) {

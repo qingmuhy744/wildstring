@@ -33,7 +33,7 @@ func sqliteAssistantPreferences(value, profile string) (sqliteAssistantSettings,
 		if policy.Mode != "manual" && policy.Mode != "automatic" {
 			return p, errors.New("invalid application policy")
 		}
-		// Imported memberships are read-only until the owner grants a role.
+		// Do not enable automatic edits based on legacy server privileges.
 		allowed := agentAllowedApplicationKinds(user{})
 		kinds := []string{}
 		for _, kind := range policy.Kinds {

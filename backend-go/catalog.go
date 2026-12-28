@@ -63,7 +63,7 @@ func (s *server) libraries(w http.ResponseWriter, r *http.Request, u user) error
         'kind','music','role',coalesce(g.role,''),'displayed',coalesce(g.displayed,false),
         'require_confirmation',l.require_confirmation,'storage_mode',coalesce(st.mode,'copy'),
         'storage_backend',CASE WHEN d.library_id IS NULL THEN 'local' ELSE 'gdrive' END) ||
-		CASE WHEN $2='owner' THEN jsonb_build_object('default_access',l.default_access,'sources',coalesce((SELECT jsonb_agg(jsonb_build_object('id',ms.id,'root',ms.root,'watch_enabled',CASE WHEN ms.watch_enabled THEN 1 ELSE 0 END) ORDER BY ms.root) FROM music_sources ms WHERE ms.library_id=l.id),'[]'::jsonb),
+		CASE WHEN $2='owner' THEN jsonb_build_object('sources',coalesce((SELECT jsonb_agg(jsonb_build_object('id',ms.id,'root',ms.root,'watch_enabled',CASE WHEN ms.watch_enabled THEN 1 ELSE 0 END) ORDER BY ms.root) FROM music_sources ms WHERE ms.library_id=l.id),'[]'::jsonb),
 			'managed_root',coalesce(nullif(st.managed_root,''),$4::text),'remote',CASE WHEN d.library_id IS NOT NULL THEN
 			jsonb_build_object('collection','music','library_id',l.id,'account_id',d.account_id,
 				'root_folder_name',d.root_folder_name,'last_synced_at',d.last_synced_at,

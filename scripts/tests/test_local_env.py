@@ -412,7 +412,6 @@ storage_mode = "hardlink"
 name = "真实独立音乐库"
 source_roots = [{json.dumps(str(music_extra_src))}]
 storage_mode = "copy"
-default_access = false
 
 [[book_libraries]]
 name = "真实测试书库"

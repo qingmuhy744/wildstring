@@ -107,7 +107,6 @@ CREATE TABLE IF NOT EXISTS library_access_versions (
     user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
     version integer NOT NULL DEFAULT 1
 );
-ALTER TABLE libraries ADD COLUMN IF NOT EXISTS default_access boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS podcast_queue_prefs (
     user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
     preferences jsonb NOT NULL

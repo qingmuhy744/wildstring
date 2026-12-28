@@ -73,7 +73,6 @@ func TestImportSQLiteAssistantAndInspections(t *testing.T) {
 	}
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
-	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	assistant := client.request("GET", "/agent/assistant-preferences", nil, 200)

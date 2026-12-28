@@ -70,6 +70,11 @@
     <string name="missing_replace">Choose a replacement</string>
     <string name="missing_prompt">Replace “%2$s” with “%1$s” in your favorites, playlists and listening history?</string>
     <string name="replace_track">Replace</string>
+    <string name="missing_remove">Remove</string>
+    <string name="missing_remove_all">Remove “%1$s” from all playlists and favorites? Its listening history will also be deleted. This cannot be undone.</string>
+    <string name="missing_remove_playlist">Remove “%1$s” only from “%2$s”? Other playlists and favorites will stay unchanged.</string>
+    <string name="missing_remove_favorites">Remove “%1$s” only from favorites? Your playlists will stay unchanged.</string>
+    <string name="missing_unavailable">This entry was restored, removed or is no longer accessible. Check the updated list.</string>
     <string name="missing_none">No unavailable songs</string>
     <string name="missing_more">Load more</string>
     <string name="replacement_unavailable">This entry was restored or access changed. Refresh and try again.</string>

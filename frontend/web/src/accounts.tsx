@@ -263,10 +263,7 @@ export function AccountSettings({
 export function UsersPanel() {
   const { t } = useTranslation();
   const [libraries, setLibraries] = useState<MusicLibrary[]>([]);
-  const [libraryIds, setLibraryIds] = useState<string[] | null>(null);
-  const defaultLibraryIds = libraries
-    .filter((library) => Boolean(library.default_access))
-    .map((library) => library.id);
+  const [libraryIds, setLibraryIds] = useState<string[]>([]);
   const [users, setUsers] = useState<User[]>([]),
     [self, setSelf] = useState<User | null>(null);
   const [username, setUsername] = useState(''),
@@ -338,7 +335,7 @@ export function UsersPanel() {
               username,
               password,
               profile,
-              library_ids: libraryIds ?? defaultLibraryIds,
+              library_ids: libraryIds,
             }),
           }),
         t('accountsAdmin.accountCreated'),
@@ -347,7 +344,7 @@ export function UsersPanel() {
       setUsername('');
       setPassword('');
       setConfirmation('');
-      setLibraryIds(null);
+      setLibraryIds([]);
     }
   }
   function update(user: User, values: { profile?: Profile; enabled?: boolean }) {
@@ -548,12 +545,12 @@ export function UsersPanel() {
               <label key={library.id} className="music-library-grant-option">
                 <input
                   type="checkbox"
-                  checked={(libraryIds ?? defaultLibraryIds).includes(library.id)}
+                  checked={libraryIds.includes(library.id)}
                   onChange={(event) =>
                     setLibraryIds((values) =>
                       event.target.checked
-                        ? [...(values ?? defaultLibraryIds), library.id]
-                        : (values ?? defaultLibraryIds).filter((key) => key !== library.id),
+                        ? [...values, library.id]
+                        : values.filter((key) => key !== library.id),
                     )
                   }
                 />

@@ -523,7 +523,7 @@ export function createDriveLibrary(
   draft: typeof defaultDriveDraft,
   name: string,
   collection: DriveBinding['collection'],
-  options: { default_access?: boolean; auto_pair?: boolean; initial_member_id?: string },
+  options: { auto_pair?: boolean; initial_member_id?: string },
 ) {
   if (!draft.account_id) throw new Error(errorCodeMessage('remote_storage_auth_required'));
   return post<{ id: string; storage_backend: 'gdrive'; remote: DriveBinding }>(

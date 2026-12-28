@@ -39,6 +39,9 @@ interface Api {
     @PUT("api/v1/missing-tracks/{id}") suspend fun replaceMissingTrack(
         @Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
     ): retrofit2.Response<Unit>
+    @DELETE("api/v1/missing-tracks/{id}") suspend fun removeMissingTrack(
+        @Path("id") id: String, @Query("playlist_id") playlistId: String?, @Tag owner: RequestOwner,
+    ): retrofit2.Response<Unit>
 
     @GET("api/v1/libraries") suspend fun libraries(@Query("include_disabled") includeDisabled: Boolean = false): List<MusicLibrary>
     @GET("api/v1/manage/users") suspend fun users(): AccountList

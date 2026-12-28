@@ -205,6 +205,14 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 		{"edit_history", imp.migrateEditHistory},
 		{"podcasts", imp.migratePodcasts},
 		{"books", imp.migrateBooks},
+		// Draft restoration checks library access before it rebuilds previews.
+		{"memberships", func(ctx context.Context, tx pgx.Tx) error {
+			if tx == nil {
+				return nil
+			}
+			_, err := tx.Exec(ctx, grantExistingOwners)
+			return err
+		}},
 		{"book_history", imp.migrateBookHistory},
 		{"assistant", imp.migrateAssistant},
 		{"services", imp.migrateServices},
@@ -679,7 +687,7 @@ func (imp *sqliteImporter) migrateUsers(ctx context.Context, tx pgx.Tx) error {
 
 func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) error {
 	src := imp.queryCount(ctx, "libraries")
-	rows, err := imp.sdb.QueryContext(ctx, `SELECT id, root, name, enabled, version, default_access, storage_mode FROM libraries ORDER BY id`)
+	rows, err := imp.sdb.QueryContext(ctx, `SELECT id, root, name, enabled, version, storage_mode FROM libraries ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -688,8 +696,8 @@ func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) erro
 	n := 0
 	for rows.Next() {
 		var id, root, name, storageMode string
-		var enabled, version, defaultAccess int
-		if err := rows.Scan(&id, &root, &name, &enabled, &version, &defaultAccess, &storageMode); err != nil {
+		var enabled, version int
+		if err := rows.Scan(&id, &root, &name, &enabled, &version, &storageMode); err != nil {
 			return err
 		}
 		imp.libRoots[id] = root
@@ -698,11 +706,11 @@ func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) erro
 			storageMode = "copy"
 		}
 		if !imp.opts.dryRun {
-			if _, err := tx.Exec(ctx, `INSERT INTO libraries(id,name,enabled,version,default_access)
-				VALUES($1,$2,$3,$4,$5)
+			if _, err := tx.Exec(ctx, `INSERT INTO libraries(id,name,enabled,version)
+				VALUES($1,$2,$3,$4)
 				ON CONFLICT(id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,
-				version=excluded.version,default_access=excluded.default_access`,
-				id, name, enabled != 0, version, defaultAccess != 0); err != nil {
+				version=excluded.version`,
+				id, name, enabled != 0, version); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO music_library_storage(library_id,managed_root,mode)
@@ -718,13 +726,6 @@ func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) erro
 		return err
 	}
 	imp.record("libraries", "libraries", src, n, 0, "")
-
-	if !imp.opts.dryRun {
-		if _, err := tx.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id)
-		SELECT u.id,l.id FROM users u CROSS JOIN libraries l WHERE u.profile='owner' ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
 
 	if ok, _ := imp.sqliteHasTable(ctx, "user_library_access"); ok {
 		srcA := imp.queryCount(ctx, "user_library_access")
@@ -2019,7 +2020,7 @@ func (imp *sqliteImporter) migrateBooks(ctx context.Context, tx pgx.Tx) error {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id)
-				 SELECT $1,id FROM users WHERE profile='owner' OR $2 IN ('all','public') ON CONFLICT DO NOTHING`, id, defAccess); err != nil {
+				 SELECT $1,id FROM users WHERE profile='user' AND $2 IN ('all','public') ON CONFLICT DO NOTHING`, id, defAccess); err != nil {
 					return err
 				}
 			}
