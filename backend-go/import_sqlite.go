@@ -211,6 +211,7 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 		{"book_transcript_reviews", imp.migrateBookTranscriptReviews},
 		{"settings_and_plugins", imp.migrateSettingsAndPlugins},
 		{"music_extras", imp.migrateMusicExtras},
+		{"cover_drafts", imp.migrateCoverDrafts},
 		{"music_drafts", imp.migrateMusicDrafts},
 	}
 

@@ -63,21 +63,34 @@ func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) er
 	return nil
 }
 
+func matchesMusicArtwork(key, path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
+		return false, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]) == key && validMusicCover(data), nil
+}
+
 func (imp *sqliteImporter) copyMusicArtwork(key string, candidates []string) (string, error) {
 	for _, candidate := range candidates {
-		st, e := os.Stat(candidate)
-		if e != nil || !st.Mode().IsRegular() || st.Size() > 8<<20 {
-			continue
+		ok, err := matchesMusicArtwork(key, candidate)
+		if err != nil {
+			return "", err
 		}
-		data, e := os.ReadFile(candidate)
-		if e != nil {
-			return "", e
+		if ok {
+			return imp.transferMedia(candidate, filepath.Join("provider-covers", key+".jpg"))
 		}
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != key || !validMusicCover(data) {
-			continue
-		}
-		return imp.transferMedia(candidate, filepath.Join("provider-covers", key+".jpg"))
 	}
 	return "", nil
 }

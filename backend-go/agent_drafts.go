@@ -72,14 +72,17 @@ func (s *server) registerAgentDrafts(mux *http.ServeMux) {
 }
 
 const mcpRevertibleKinds = `('playlist','metadata','metadata_batch','album_metadata','lyrics','podcast_transcript_review','book_transcript_review')`
+
+// Only verified cover snapshots are moved to the dedicated cover table.
+const genericDraftRevertible = `(d.kind<>'cover' AND d.status='applied' AND d.revert_values IS NOT NULL)`
 const agentDraftJSON = `jsonb_build_object('id',id,'kind',kind,'title',title,'payload',payload,'evidence',evidence,
- 'before',before_values,'preview_digest',preview_digest,'status',status,'version',version,'approved_version',approved_version,'result',result,'reverted_at',reverted_at,'revertible',(status='applied' AND revert_values IS NOT NULL),
+ 'before',before_values,'preview_digest',preview_digest,'status',status,'version',version,'approved_version',approved_version,'result',result,'reverted_at',reverted_at,'revertible',` + genericDraftRevertible + `,
  'created_at',created_at,'updated_at',updated_at,'trace_id',id)||jsonb_build_object('mcp_revertible',kind IN ` + mcpRevertibleKinds + ` AND status='applied' AND revert_values IS NOT NULL AND updated_at>=now()-interval '7 days')
  ||CASE WHEN kind='podcast_transcript_review' THEN jsonb_build_object('alias_count',coalesce(jsonb_array_length(nullif(payload->'speaker_aliases','null')),0),'patch_count',jsonb_array_length(payload->'patches')) WHEN kind IN ('lyrics_revision','book_transcript_review') THEN jsonb_build_object('patch_count',jsonb_array_length(payload->'patches')) ELSE '{}'::jsonb END`
 
 func (s *server) agentDraft(ctx context.Context, u user, id string) (json.RawMessage, error) {
 	var doc json.RawMessage
-	err := s.db.QueryRow(ctx, `SELECT `+agentDraftJSON+` FROM go_agent_drafts WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&doc)
+	err := s.db.QueryRow(ctx, `SELECT `+agentDraftJSON+` FROM go_agent_drafts d WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&doc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, failure(404, "draft_not_found")
 	}
