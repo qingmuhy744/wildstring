@@ -260,8 +260,17 @@ test('独立窗口保留系统安全区域，并隐藏重复安装入口', async
         await page.setViewportSize({ width, height });
         await expect(sidebar).toHaveCSS('padding-top', top + 'px');
         await expect(player).toHaveCSS('padding-bottom', bottom + 'px');
-        const [nav, bar] = await Promise.all([sidebar.boundingBox(), player.boundingBox()]);
-        expect(Math.abs(nav!.y + nav!.height - bar!.y)).toBeLessThanOrEqual(1);
+        // The viewport changes before ResizeObserver updates the sidebar inset.
+        // Compare both edges in one layout pass, retaining the one-pixel limit.
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const nav = document.querySelector('.sidebar')!.getBoundingClientRect();
+              const bar = document.querySelector('.player')!.getBoundingClientRect();
+              return Math.abs(nav.bottom - bar.top);
+            }),
+          )
+          .toBeLessThanOrEqual(1);
         await page.screenshot({
           path: info.outputPath(`standalone-${width}.png`),
           animations: 'disabled',
