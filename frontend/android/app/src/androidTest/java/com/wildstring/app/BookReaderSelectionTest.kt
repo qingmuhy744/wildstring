@@ -10,6 +10,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
@@ -91,11 +93,45 @@ class BookReaderSelectionTest {
                 val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
                 compose.onNodeWithTag("nav-books").performClick()
+                val resume = compose.onNodeWithTag("book-card-resume-paired-secondary")
+                val more = compose.onNodeWithTag("book-progress-actions")
+                val search = compose.onNodeWithTag("books-search")
+                compose.waitUntil(10_000) { resume.isDisplayed() }
+                search.performTextReplacement("林川")
+                resume.performTouchInput { click() }
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                compose.onNodeWithTag("book-reader-audio-toggle").assertIsDisplayed()
+                // The search IME can still own system back while its exit animation finishes.
+                compose.waitUntil(5_000) {
+                    compose.runOnIdle {
+                        ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+                    }
+                }
+                InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5_000) { !body.isDisplayed() && resume.isDisplayed() }
+                search.assertTextContains("林川")
+                more.assertDoesNotExist()
+
                 val card = compose.onNodeWithTag("book-card-river")
                 compose.waitUntil(10_000) { card.isDisplayed() }
                 card.performClick()
-                val more = compose.onNodeWithTag("book-progress-actions")
-                compose.waitUntil(10_000) { more.isDisplayed() }
+                val read = compose.onNodeWithText(uiString(R.string.books_continue_reading_action))
+                compose.waitUntil(10_000) { read.isDisplayed() }
+                read.performClick()
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                // A physical Back can reach the focus tree before Activity.onKeyDown. A
+                // predictive system back bypasses this path, so pressBack alone cannot test it.
+                val consumedByView = compose.runOnIdle {
+                    val window = compose.activity.window
+                    val consumed = window.superDispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+                    window.superDispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+                    consumed
+                }
+                assertTrue("The focused reader consumed Back before it reached the activity", !consumedByView)
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(10_000) { !body.isDisplayed() && more.isDisplayed() }
+                compose.onNodeWithTag("books-grid").assertDoesNotExist()
                 val ask = compose.onNodeWithText(uiString(R.string.ask_assistant))
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }
@@ -376,7 +412,8 @@ class BookReaderSelectionTest {
                 }
                 path.endsWith("/chapters/0") -> json("""{"title":"序言","blocks":[{"block_index":0,"tag":"p","text":"Before the river"}]}""")
                 path.endsWith("/chapters/4") -> json("""{"title":"第二卷","blocks":[{"block_index":0,"tag":"p","text":"After the river"}]}""")
-                path.endsWith("/reading-progress") -> json("""{"version":0}""")
+                path.endsWith("/reading-progress") -> if (withProgress) json("""{"version":1,"spine_index":3}""")
+                    else json("""{"version":0}""")
                 else -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
             }
         }

@@ -18,9 +18,6 @@ import (
 
 const maxBookBlocksPerChapter = 200_000
 
-func parseBookXHTML(data []byte) (bookChapter, error) {
-	return parseBookXHTMLWithAssets(data, func(string) (*string, error) { return nil, nil })
-}
 func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)) (bookChapter, error) {
 	chapter := bookChapter{Blocks: []bookBlock{}}
 	decoder := xml.NewDecoder(bytes.NewReader(data))

@@ -16,9 +16,16 @@ import (
 
 const agentBookDraftJSON = `jsonb_build_object('id',id,'kind',kind,'title',title,'payload',payload,'before',before_values,'evidence',evidence,'status',status,'version',version,'approved_version',approved_version,'preview_digest',preview_digest,'result',result,'reverted_at',reverted_at,'revertible',(status='applied' AND revert_values IS NOT NULL),'created_at',created_at,'updated_at',updated_at,'trace_id',id)`
 
+// A cross-library draft contains one indivisible preview. Check every target
+// before returning its contents, counting it on a page or changing its state.
+const visibleBookDraft = `user_id=$1 AND NOT EXISTS (
+ SELECT FROM jsonb_array_elements(coalesce(before_values->'items',jsonb_build_array(before_values))) target
+ WHERE NOT EXISTS (SELECT FROM book_libraries l WHERE l.id=target->>'library_id' AND ` + visibleBookLibrary + `)
+)`
+
 func (s *server) agentBookDraft(ctx context.Context, u user, id string) (json.RawMessage, error) {
 	var doc json.RawMessage
-	err := s.db.QueryRow(ctx, `SELECT `+agentBookDraftJSON+` FROM go_agent_book_drafts WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&doc)
+	err := s.db.QueryRow(ctx, `SELECT `+agentBookDraftJSON+` FROM go_agent_book_drafts WHERE id=$3 AND `+visibleBookDraft, u.ID, u.Profile, id).Scan(&doc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, failure(404, "draft_not_found")
 	}
@@ -478,6 +485,31 @@ func (s *server) agentCheckBookCuration(r *http.Request, u user, payload object,
 	}
 	return before, nil
 }
+
+// A saved review may outlive its author's role.
+func checkBookReview(u user, kind string, before object, action string) error {
+	if u.Profile == "owner" || u.Profile == "librarian" {
+		return nil
+	}
+	if u.Profile != "editor" || kind == "book_rule" {
+		return failure(403, "permission_denied")
+	}
+	if action == "reject" {
+		return nil
+	}
+	if before["skipped_files"] != nil {
+		return failure(403, "permission_required")
+	}
+	if items, ok := before["items"].([]any); ok {
+		for _, entry := range items {
+			if entry.(map[string]any)["skipped_files"] != nil {
+				return failure(403, "permission_required")
+			}
+		}
+	}
+	return nil
+}
+
 func (s *server) agentBookApproveDraft(w http.ResponseWriter, r *http.Request, u user) error {
 	return s.agentBookTransition(w, r, u, "approve")
 }
@@ -493,15 +525,21 @@ func (s *server) agentBookTransition(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	id := r.PathValue("draft")
-	if action == "approve" {
-		var kind string
-		var digest *string
-		if err := s.db.QueryRow(r.Context(), `SELECT kind,preview_digest FROM go_agent_book_drafts WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&kind, &digest); err != nil {
-			return err
-		}
-		if (kind == "book_curation_batch" || kind == "book_rule") && (body.PreviewDigest == nil || digest == nil || *body.PreviewDigest != *digest) {
-			return failure(409, "draft_preview_required")
-		}
+	var kind string
+	var digest *string
+	var before object
+	err := s.db.QueryRow(r.Context(), `SELECT kind,preview_digest,before_values FROM go_agent_book_drafts WHERE id=$3 AND `+visibleBookDraft, u.ID, u.Profile, id).Scan(&kind, &digest, &before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "draft_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if err = checkBookReview(u, kind, before, action); err != nil {
+		return err
+	}
+	if action == "approve" && (kind == "book_curation_batch" || kind == "book_rule") && (body.PreviewDigest == nil || digest == nil || *body.PreviewDigest != *digest) {
+		return failure(409, "draft_preview_required")
 	}
 	status := "approved"
 	if action == "reject" {
@@ -548,7 +586,7 @@ func (s *server) agentBookAcceptDraft(w http.ResponseWriter, r *http.Request, u 
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	err = tx.QueryRow(r.Context(), `SELECT kind,status,payload,before_values,version,idempotency_key,preview_digest FROM go_agent_book_drafts WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, u.ID).Scan(&kind, &status, &payload, &before, &version, &key, &previewDigest)
+	err = tx.QueryRow(r.Context(), `SELECT kind,status,payload,before_values,version,idempotency_key,preview_digest FROM go_agent_book_drafts WHERE id=$3 AND `+visibleBookDraft+` FOR UPDATE`, u.ID, u.Profile, id).Scan(&kind, &status, &payload, &before, &version, &key, &previewDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "draft_not_found")
 	}
@@ -576,16 +614,13 @@ func (s *server) agentBookAcceptDraft(w http.ResponseWriter, r *http.Request, u 
 		return failure(409, "draft_preview_required")
 	}
 
+	if err = checkBookReview(u, kind, before, "accept"); err != nil {
+		return err
+	}
 	result := object{"applied": true}
 	if kind == "book_rule" {
 		library := payload["library_id"].(string)
-		if err = s.allowedBookLibrary(r, u, library); err != nil {
-			return err
-		}
 		expected := int(before["version"].(float64))
-		if u.Profile != "owner" && u.Profile != "librarian" {
-			return failure(403, "permission_denied")
-		}
 		apply, _ := payload["apply_to_existing"].(bool)
 		data, _ := json.Marshal(payload["proposed_rules"])
 		var rules bookRules
@@ -889,7 +924,7 @@ func (s *server) agentBookRevertDraft(w http.ResponseWriter, r *http.Request, u 
 	var kind, status string
 	var before, result object
 	var version int
-	err := s.db.QueryRow(r.Context(), `SELECT kind,status,before_values,result,version FROM go_agent_book_drafts WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&kind, &status, &before, &result, &version)
+	err := s.db.QueryRow(r.Context(), `SELECT kind,status,before_values,result,version FROM go_agent_book_drafts WHERE id=$3 AND `+visibleBookDraft, u.ID, u.Profile, id).Scan(&kind, &status, &before, &result, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "draft_not_found")
 	}
@@ -899,6 +934,9 @@ func (s *server) agentBookRevertDraft(w http.ResponseWriter, r *http.Request, u 
 	if status != "applied" || version != body.Version {
 		return failure(409, "draft_version_conflict")
 	}
+	if err = checkBookReview(u, kind, before, "revert"); err != nil {
+		return err
+	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		return err
@@ -907,9 +945,6 @@ func (s *server) agentBookRevertDraft(w http.ResponseWriter, r *http.Request, u 
 	if kind == "book_rule" {
 		expected := int(result["after_version"].(float64))
 		library := before["library_id"].(string)
-		if err = s.allowedBookLibrary(r, u, library); err != nil {
-			return err
-		}
 		res, e := tx.Exec(r.Context(), `UPDATE book_libraries SET book_rules=$2,version=version+1,rules_updated_at=extract(epoch from now()) WHERE id=$1 AND version=$3`, library, before["rules"], expected)
 		if e != nil {
 			return e

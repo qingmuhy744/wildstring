@@ -31,7 +31,7 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 	var version int
 	var payload, before, evidence json.RawMessage
 	var digest *string
-	err = tx.QueryRow(ctx, `SELECT kind,title,status,version,payload,before_values,evidence,preview_digest FROM go_agent_drafts WHERE id=$1 AND user_id=$2 FOR UPDATE`, r.PathValue("draft"), u.ID).Scan(&kind, &title, &status, &version, &payload, &before, &evidence, &digest)
+	err = tx.QueryRow(ctx, `SELECT kind,title,status,version,payload,before_values,evidence,preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND `+visibleMusicDraft+` FOR UPDATE`, r.PathValue("draft"), u.ID).Scan(&kind, &title, &status, &version, &payload, &before, &evidence, &digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "draft_not_found")
 	}
@@ -84,49 +84,16 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 			if err = agentReviewPermission(u); err != nil {
 				return err
 			}
-			items, parseErr := parseAgentMetadataItems(kind, body.Payload)
+			batch, parseErr := parseAgentMetadata(kind, body.Payload)
 			if parseErr != nil {
 				return parseErr
 			}
-			entries := []object{}
-			for _, item := range items {
-				track, findErr := findTrack(ctx, tx, catalogArgs(r, u), item.TrackID)
-				if findErr != nil {
-					return findErr
-				}
-				current, observed, overrides, loadErr := loadMetadataEdit(ctx, tx, item.TrackID)
-				if loadErr != nil {
-					return loadErr
-				}
-				if current != item.MetadataVersion {
-					return failure(409, "metadata_version_conflict")
-				}
-				effective := agentEditableFields(observed)
-				for key, value := range agentEditableFields(overrides) {
-					effective[key] = value
-				}
-				var metadata struct {
-					Title string `json:"title"`
-				}
-				_ = json.Unmarshal(track.Metadata, &metadata)
-				entries = append(entries, object{"track_id": item.TrackID, "title": metadata.Title, "metadata_version": current, "effective": effective, "overrides": agentEditableFields(overrides)})
+			normalized, preview, value, previewErr := s.previewAgentMetadata(r, tx, u, kind, batch)
+			if previewErr != nil {
+				return previewErr
 			}
-			var preview any = object{"count": len(entries), "items": entries}
-			if kind == "metadata" {
-				preview = entries[0]["effective"]
-			}
-			if coverID := metadataCoverID(kind, body.Payload); coverID != "" {
-				cover, coverErr := s.agentCoverDraft(ctx, tx, u, coverID, true)
-				if coverErr != nil {
-					return coverErr
-				}
-				if _, coverErr = s.agentValidateCover(ctx, tx, r, u, cover); coverErr != nil {
-					return coverErr
-				}
-				preview.(object)["cover"] = coverDraftDoc(cover)
-			}
+			body.Payload, _ = json.Marshal(normalized)
 			before, _ = json.Marshal(preview)
-			value := tokenHash(string(before))
 			digest = &value
 		case "lyrics":
 			if err = userOwner(u); err != nil {

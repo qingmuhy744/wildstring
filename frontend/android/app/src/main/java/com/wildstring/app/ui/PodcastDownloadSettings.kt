@@ -45,7 +45,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
     val owner = vm.repository.session.cacheScope()
     val state by vm.state.collectAsStateWithLifecycle()
     val canManageServer = state.account?.profile in listOf("owner", "librarian")
-    var slowDownload by remember(podcast.id, podcast.slowDownload) { mutableStateOf(podcast.slowDownload) }
+    var slowDownload by remember(owner, podcast.id) { mutableStateOf(false) }
     var value by remember(owner, podcast.id) { mutableStateOf<PodcastDownloadSettings?>(null) }
     var error by remember(owner, podcast.id) { mutableStateOf<String?>(null) }
     var busy by remember(owner, podcast.id) { mutableStateOf(false) }
@@ -58,7 +58,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
             val loaded = vm.repository.podcastDownloadSettings(podcast.id)
             if (owner == vm.repository.session.cacheScope()) {
                 value = loaded
-                slowDownload = loaded.slowDownload || podcast.slowDownload
+                slowDownload = loaded.slowDownload
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (owner == vm.repository.session.cacheScope()) error = friendlyError(e) }
@@ -131,16 +131,18 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                         }
                     }
                 }
-                if (current != null || canManageServer) {
+                if (canManageServer && current != null) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(stringResource(R.string.pod_dl_slow_download), style = MaterialTheme.typography.bodyLarge)
                         Switch(
                             checked = slowDownload,
                             onCheckedChange = { slowDownload = it },
-                            enabled = !busy && (current?.active == true || canManageServer),
+                            enabled = !busy,
                             modifier = Modifier.testTag("podcast-slow-download-switch"),
                         )
                     }
+                }
+                if (current != null) {
                     TextButton(
                         onClick = { showQueueDialog = true },
                         contentPadding = PaddingValues(0.dp),
@@ -152,16 +154,16 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { reload++ }, enabled = !busy) { Text(stringResource(R.string.pod_dl_reload_settings)) } }
             }
         },
-        confirmButton = { TextButton(enabled = !busy && (value?.active == true || canManageServer), onClick = {
+        confirmButton = { TextButton(enabled = !busy && value != null && (value?.active == true || canManageServer), onClick = {
+            val current = value ?: return@TextButton
             scope.launch {
                 busy = true; error = null
                 try {
-                    val current = value
-                    if (current != null && current.active) {
-                        vm.repository.updatePodcastDownloadSettings(podcast.id, current.copy(slowDownload = slowDownload), owner)
+                    if (current.active) {
+                        value = vm.repository.updatePodcastDownloadSettings(podcast.id, current, owner)
                     }
-                    if (canManageServer && slowDownload != podcast.slowDownload) {
-                        val updated = vm.repository.updatePodcastServerSettings(podcast.id, slowDownload, podcast.maxRetries, podcast.retryBackoffBase, owner)
+                    if (canManageServer && slowDownload != current.slowDownload) {
+                        val updated = vm.repository.updatePodcastServerSettings(podcast.id, slowDownload, owner)
                         if (owner == vm.repository.session.cacheScope()) vm.podcastBrowser.remember(updated)
                     }
                     if (owner == vm.repository.session.cacheScope()) { onSaved(); onDismiss() }

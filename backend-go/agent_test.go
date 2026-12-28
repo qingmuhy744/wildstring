@@ -456,7 +456,8 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatalf("applied playlist: %d/%d %v", playlistCount, trackCount, err)
 	}
 	forged := agentDraftInput{Kind: "playlist", Title: "Forged", Payload: agentPlaylistPayload{Name: "Forged", TrackIDs: []string{prefix + "visible-track"}}}
-	if _, _, err = s.agentCreateDraft(ctx, user{ID: listener, Profile: "listener"}, forged, map[string]bool{}); err == nil {
+	forgedRaw, _ := json.Marshal(forged)
+	if _, _, err = s.agentCreateModelDraft(httptest.NewRequest("POST", "/", nil), user{ID: listener, Profile: "listener"}, forgedRaw, map[string]bool{}); err == nil {
 		t.Fatal("model used a track not observed in its run")
 	}
 	invalid := fmt.Sprintf(`{"kind":"playlist","title":"Hidden","payload":{"name":"Hidden","track_ids":[%q]}}`, prefix+"hidden-track")

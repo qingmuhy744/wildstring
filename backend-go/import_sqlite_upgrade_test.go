@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,9 +31,12 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
         INSERT INTO podcast_resource_state(episode_id,protected,zero_since,version) VALUES ('ep-1',0,1793896337.3668807,3);
 		INSERT INTO podcast_resource_refs(user_id,episode_id,manual,automatic,created_at) VALUES('admin','ep-1',0,1,0);
 		INSERT INTO compute_jobs(id,episode_id,status,result_json,created_at,updated_at)
-			VALUES ('job','ep-1','completed','{"duration":2}',datetime('now'),datetime('now'));
-		INSERT INTO podcast_episode_transcripts(episode_id,job_id,raw_segments_json,polished_segments_json,updated_at)
-			VALUES ('ep-1','job','[{"text":"one"}]','[{"text":"two"}]',datetime('now'));
+			VALUES ('job','ep-1','completed','{"duration":2}',datetime('now','-1 day'),datetime('now','-1 day'));
+		INSERT INTO podcast_episode_transcripts(episode_id,job_id,status,raw_segments_json,polished_segments_json,speaker_map_json,updated_at)
+			VALUES ('ep-1','job','ready','[{"text":"one","start":0,"end":2,"speaker":"S1","chunk":0}]',
+                '[{"text":"two","start":0,"end":2,"speaker":"S1","chunk":0}]','{"0:S1":"主持人"}',datetime('now'));
+		INSERT INTO compute_jobs(id,episode_id,status,attempt_count,worker_name,lease_expires_at,created_at,updated_at)
+			VALUES ('retry','ep-1','running',1,'retired',datetime('now','-1 hour'),datetime('now'),datetime('now'));
 		INSERT INTO oauth_clients(client_id,name,redirect_uris,token_endpoint_auth_method,registration_source,created_at)
 			VALUES ('c','test','["https://example.org/return"]','none','dynamic',datetime('now'));
 		INSERT INTO oauth_grants(id,client_id,user_id,scopes,created_at)
@@ -77,7 +81,7 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
 		`SELECT text='便签' AND strokes_json='[]'::jsonb AND version=2 FROM book_pdf_stickies WHERE page=0 AND user_id='admin'`,
 		`SELECT extract(epoch from zero_since)::bigint=1793896337 AND NOT protected FROM podcast_resource_state`,
 		`SELECT EXISTS(SELECT FROM podcast_automatic_saves) AND NOT EXISTS(SELECT FROM podcast_saved_episodes)`,
-		`SELECT raw_segments_json->0->>'text'='one' AND polished_segments_json->0->>'text'='two' AND result_json->>'duration'='2' FROM podcast_episode_transcripts t JOIN compute_jobs j ON j.id=t.job_id`,
+		`SELECT raw_segments_json->0->>'text'='one' AND result_json->>'duration'='2' FROM podcast_episode_transcripts t JOIN compute_jobs j ON j.id=t.job_id`,
 		`SELECT g.scope='library:read books:review' AND a.scopes=ARRAY['library:read'] AND a.revoked_at IS NOT NULL FROM go_agent_credentials a JOIN go_oauth_grants g ON g.id=a.oauth_grant_id WHERE a.id='a'`,
 		`SELECT c.scope='book' AND b.reader_revision='v9' AND b.chapters->0->'blocks'->0->>'text'='正文' AND m.sources->0->>'spine_index'='1' FROM go_agent_conversations c JOIN books b ON b.id=c.book_id JOIN go_agent_messages m ON m.conversation_id=c.id WHERE m.id='msg-2'`,
 		`SELECT NOT enabled FROM source_plugins`,
@@ -93,6 +97,25 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
 	}
 	defer root.Close()
 	s := server{db: pool, media: root}
+	// An expired retry must not hide or replace the already reviewed transcript.
+	app := httptest.NewServer(s.handler(t.TempDir()))
+	defer app.Close()
+	client := newRSSFixtureClient(t, app.URL)
+	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
+	state := client.request("GET", "/podcasts/episodes/ep-1/transcript", nil, 200)
+	job := remoteObject(state["job"])
+	if state["status"] != "queued" || job["id"] != "retry" || job["worker_name"] != nil {
+		t.Fatalf("expired transcript job: %v", state)
+	}
+	state = client.request("DELETE", "/podcasts/episodes/ep-1/transcribe", nil, 200)
+	segments, _ := remoteObject(state["transcript"])["segments"].([]any)
+	if state["status"] != "ready" || len(segments) != 1 {
+		t.Fatalf("transcript lost on cancel: %v", state)
+	}
+	segment := remoteObject(segments[0])
+	if segment["text"] != "two" || segment["speaker"] != "主持人" || segment["end"] != float64(2) {
+		t.Fatalf("playback lost reviewed text, speaker or timing: %v", segment)
+	}
 	storage, closeStorage, err := s.bookStorageRoot(ctx, "bl-1")
 	if err != nil {
 		t.Fatal(err)

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { readingModel, section, test } from './helpers';
+import { captureExperience, readingModel, section, test } from './helpers';
 
 test.use({ locale: 'en-US' });
 
@@ -132,6 +132,52 @@ test('recommendation page, preferences and charts are translated', async ({ page
     page
       .getByRole('region', { name: 'Beyond your library', exact: true })
       .getByRole('heading', { name: 'Beyond your library', exact: true }),
+  ).toBeVisible();
+});
+
+test('online recommendation reasons are translated without labeling ListenBrainz as AI', async ({
+  page,
+}) => {
+  await signIn(page);
+  const { items } = await (await page.request.get('/api/v1/tracks')).json();
+  await page.route('**/api/v1/recommendations/daily', (route) =>
+    route.fulfill({
+      json: {
+        engine: 'local+apple_music+listenbrainz',
+        degraded: true,
+        warnings: [{ source: 'apple_music_charts', region: 'tw', code: 'source_rate_limited' }],
+        source_status: [
+          { id: 'apple_music_charts', status: 'ok', matched: 1 },
+          { id: 'listenbrainz_artists', status: 'ok', matched: 1 },
+        ],
+        items: [
+          {
+            track: items[0],
+            source_ids: ['apple_music_charts'],
+            reason: '这首歌登上了 Apple Music 地区榜单',
+          },
+          {
+            track: items[1],
+            source_ids: ['listenbrainz_artists'],
+            reason: 'ListenBrainz 找到了与你常听或收藏的艺人相似的艺人',
+          },
+        ],
+      },
+    }),
+  );
+  await section(page, 'For you');
+  const summary = page.locator('.daily-hero-copy');
+  await expect(summary).toContainText('Apple Music regional charts');
+  await expect(summary).toContainText('ListenBrainz similar artists');
+  await expect(summary).not.toContainText('AI arranged');
+  const provenance = page.locator('.daily-hero .recommendation-provenance');
+  await provenance.locator('summary').click();
+  await expect(provenance).toContainText('Apple Music Taiwan chart');
+  await expect(provenance).toContainText('rate-limited');
+  await captureExperience(page, 'recommendation-sources-en');
+  await expect(page.getByTitle('This song appears on a regional Apple Music chart')).toBeVisible();
+  await expect(
+    page.getByTitle('ListenBrainz linked this artist to one you listen to or love'),
   ).toBeVisible();
 });
 

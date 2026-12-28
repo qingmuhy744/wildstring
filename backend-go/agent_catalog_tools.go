@@ -16,11 +16,6 @@ func init() {
 	page := object{"type": "integer", "minimum": 1, "maximum": 100}
 	offset := object{"type": "integer", "minimum": 0}
 	flag := object{"type": "boolean"}
-	properties := agentTools[0]["input_schema"].(object)["properties"].(object)
-	for _, key := range []string{"album_id", "artist_id"} {
-		properties[key] = text
-	}
-	properties["missing_cover"], properties["missing_release_date"] = flag, flag
 	add := func(name, description string, properties object, required []string) {
 		schema := object{"type": "object", "properties": properties, "additionalProperties": false}
 		if len(required) > 0 {
@@ -177,9 +172,9 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 		}
 		var album json.RawMessage
 		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),matched AS (
- SELECT * FROM visible WHERE metadata->>'status'='available' AND metadata->>'album_id'=$4),
+ SELECT v.*,coalesce(m.version,1) AS metadata_version FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' AND v.metadata->>'album_id'=$4),
  numbered AS (SELECT *,row_number() OVER(ORDER BY coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id) position FROM matched)
- SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(jsonb_build_object('id',id,'library_id',library_id,'title',metadata->>'title','artists',metadata->'artists','album_id',metadata->>'album_id','album',metadata->>'album','duration_ms',metadata->'duration_ms') ORDER BY position),'[]'::jsonb),
+ SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg((`+agentTrackProjection+` || jsonb_build_object('metadata_version',metadata_version)) ORDER BY position),'[]'::jsonb),
  (SELECT jsonb_build_object('id',$4::text,'title',min(metadata->>'album'),'track_count',count(*),
  'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
  'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END,

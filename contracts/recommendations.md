@@ -6,6 +6,10 @@
 
 `GET/PUT /recommendations/preferences`：PUT 使用当前 `version` 乐观锁，只覆盖提交的字段；保存不调用外部来源或模型。
 
+GET 和 PUT 响应都包含只读的 `source_capabilities`。其中 `sources` 和 `external_sources` 分别是服务器当前允许的本库和库外来源 ID 数组。空数组表示该用途没有可用来源。客户端不把能力字段写回偏好。
+
+Web 与 Android 允许取消已保存但已停用的来源，禁止新选不可用项。服务器允许保留已知的停用值，生成时按最新配置检查联网许可。非法 ID 或把 ListenBrainz 选到库外仍返回 422。改来源时保留用户选择的模型或本地规则。
+
 | 字段 | 默认 / 约束 |
 | --- | --- |
 | `connection_id` | `local`；或本人/管理员明确共享的实例连接 ID |
@@ -22,19 +26,25 @@
 
 `POST /ai/discover`：`{prompt,limit?,connection_id?,sources?}`。`GET /recommendations/daily` 使用保存偏好和今日缓存；`POST /recommendations/daily/refresh` 可无 body，或 `{connection_id?,sources?}` 临时覆盖，数量仍来自保存偏好。一次性参数不修改偏好。未显式传 connection_id 时，已保存连接后续被删除、禁用、撤销共享或端点权限取消，返回 local 结果及 `warnings:[{source:"ai",code:"saved_ai_connection_unavailable"}]`、degraded=true；保留偏好原 ID 供用户修复。显式请求无权/失效连接仍返回 403/404，不更换其他付费连接。此警告同样合并到今日缓存与外部关闭/缓存/刷新响应。
 
+找歌的 `limit` 默认为 20，取值范围 1–50。提示写明「两首」「12 首」「3 songs」或「3 tracks」时，实际首数取提示和 `limit` 中较小的值。服务端先合并来源，再按当前账号有权播放的曲目资料识别提示中的艺人、作曲、作词、编曲、歌名、专辑和流派。同一字段的多个名称可任选其一，跨字段须同时满足。支持「排除」「不要」「别放」「不想听」等排除条件。年份和年代按发行日期匹配，缺失时不推断。
+
+「收藏」「喜欢的」使用本人的收藏状态。「没听过」要求没有上次播放时间，即使短暂播放未计次也算听过。「最近没听」包括从未播放和上次播放已超过 30 天的歌曲。筛选后最多向模型提供 80 首，模型仅可返回其中的曲目 ID。模型失败时按同样的条件和首数返回本地结果。找歌的 `warning` 用 `empty_library` 表示没有可播放歌曲，`no_local_matches` 表示没有符合条件的候选，`ai_unavailable_local_fallback` 表示模型调用失败。
+
+每日推荐结合已启用的来源、本人的收藏、收听次数和反馈排序。接受与听完提高优先级，跳过、近三天听过和上一批出现过的曲目降低优先级。同一批次内减少同艺人、同专辑重复，按有效的 MusicBrainz 录音 ID 去重。对歌曲选择「不感兴趣」会排除该曲。「少推荐此艺人」从当前批次隐藏点选的歌曲，并降低该艺人作品在后续推荐中的优先级。
+
 `GET /recommendations/daily/cached` 只读取当前用户、当前曲库最近一次已生成的每日推荐。允许返回前一天或更早的批次，照常过滤已失效与不感兴趣的曲目；从未生成时返回 204。此读取不会生成、刷新、调用模型或联网补充候选。四端的心动模式随机使用该批次。Android 还可读取同账号、同曲库已有的手机缓存。
 
-每日推荐保留 `id,date,engine,items`，发现保留 `title,mode,items`。两者新增 `connection_id,source_status,warnings,degraded`；item 是 `{track,reason,source_ids,signals:[{source,reason}]}`。每日批次有 `generated_at`。`warnings` 是 `{source,code}`，来源/模型失败返回本地结果和真实降级信息。
+每日推荐保留 `id,date,engine,items`，发现保留 `title,mode,items`。两者新增 `connection_id,source_status,warnings,degraded`；item 是 `{track,reason,source_ids,signals:[{source,reason}]}`。每日批次有 `generated_at`。`warnings` 是 `{source,code,region?}`，Apple Music 部分榜单失败时带地区代码 `cn`、`hk` 或 `tw`，来源/模型失败返回本地结果和真实降级信息。
 
 `source_status`：`{id,status,matched,candidate_count?,unmatched?,cached?,error_code?}`。状态是 `ok|disabled|empty|unavailable`。本库来源有本地命中才 ok；库外来源有真实外部候选即 ok，未匹配本库不等于来源失败。`community` 只指本实例用户汇总，不是 Last.fm 全球用户。
 
 ## 可选联网来源
 
-Apple Music 和 ListenBrainz 默认关闭。用户按用途选择，管理员需先启用[联网资料](metadata-providers.md)。两者和 MusicBrainz 均不需要新密钥、Last.fm 配置或个人授权。请求不携带账号、收听记录、文件路径或鉴权信息，沿用实例代理、限流、请求预算和缓存。保存偏好不会触发请求。
+个人推荐默认不选 Apple Music 和 ListenBrainz。用户按用途选择，所有者需先在[联网资料](metadata-providers.md)中允许相应来源。两者和 MusicBrainz 均不需要新密钥、Last.fm 配置或个人授权。请求不携带账号、收听记录、文件路径或鉴权信息，沿用实例代理、限流、请求预算和缓存。保存偏好不会触发请求。
 
 - `apple_music_charts` 在本库推荐和库外建议中分别启用。按名次轮流合并 [Apple Music 公开榜单](https://rss.marketingtools.apple.com/)的中国大陆、香港、台湾歌曲。每区一次请求，同一歌曲 ID 或同名同艺人的记录合并，保留各地名称参与本库匹配及各榜单来源依据。部分地区失败时保留其余结果。
 - `listenbrainz_artists` 仅供本库推荐。取本人收藏或听过的可用歌曲的首位署名艺人，优先使用标签里的 MusicBrainz 艺人 ID。缺失时，若管理员启用了 MusicBrainz，向其[艺人搜索](https://musicbrainz.org/doc/MusicBrainz_API/Search)提交艺人名，仅采用名称或别名归一化后唯一命中的 ID。向 [ListenBrainz Labs](https://labs.api.listenbrainz.org/similar-artists) 只提交 ID 和算法名。按艺人 ID 在本库匹配，无 ID 的本库录音按署名匹配。来源统计只计算本库命中的歌曲，不把艺人关系解释为单曲相似度。
-- 本库命中与原有候选一起执行不感兴趣过滤、找歌约束和排序。每日批次的 `engine` 按命中情况附加 `+apple_music`、`+listenbrainz` 或 `+lastfm`。无种子、无唯一艺人、管理员关闭来源或请求失败时保留本库结果，具体原因见 `warnings`。
+- 本库只使用当前账号有权播放的候选。榜单须唯一匹配本库录音才能作为本库依据。本库和联网来源命中的曲目遵守相同的找歌条件，`matched` 统计筛选后各来源命中的曲目数。每日批次的 `engine` 按命中情况附加 `+apple_music`、`+listenbrainz` 或 `+lastfm`。无种子、无唯一艺人、管理员关闭来源或请求失败时保留本库结果，具体原因见 `warnings`。仅选联网来源且所选来源全部失败时临时使用本地规则。主动清空来源、正常查询但无命中时保持空结果。
 
 ## 排行榜
 
@@ -58,4 +68,6 @@ Last.fm 可选来源包括 chart.getTopTracks（公共热门榜）、tag.getTopT
 
 Last.fm 的[应用密钥规则](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030)适用于实例配置的 API Key。Web 仅对 `lastfm_error_33` 显示密钥所属账号需要 Pro 的提示。超时、未启用和普通 HTTP 403 不推断为订阅限制。
 
-来源网络总预算约 25 秒，单次含 provider 锁/限速等待最多 5 秒，模型最多 30 秒且不能放大连接本身的超时。端点最长约 55 秒加少量本地处理，客户端用长请求策略并禁止自动重试付费 POST。公共来源候选缓存 6/24 小时、失败缓存 5 分钟，配置版本参与 key，修改代理/凭据后不会命中旧失败。表最多 300 条并清理过期；来源失败可保留陈旧批次并显示警告，15 分钟后允许惰性重试。未启用外部功能不会后台预热或收费。
+每批来源请求共约 25 秒，每次最多 5 秒，模型另有最多 30 秒的预算。本库最多发出 6 次请求，库外按 `external_call_limit` 计数。Apple Music 各地区与其他来源共享预算。缓存命中不计次数。
+
+公开榜单缓存 6 小时，其他推荐查询缓存 24 小时，失败缓存 5 分钟。配置版本参与缓存键，写入时清理过期项并把推荐缓存限制在 300 条。库外来源全部失败时保留已有清单及生成时间，标注 `stale` 和本次失败原因。启用自动刷新时 15 分钟后可按需重试。手动模式只由用户发起刷新。

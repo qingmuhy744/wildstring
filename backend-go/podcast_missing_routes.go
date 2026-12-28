@@ -20,7 +20,7 @@ func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u u
 		writeJSON(w, http.StatusOK, []any{})
 		return nil
 	}
-	rows, err := s.db.Query(r.Context(), episodeDocuments+` WHERE e.id=ANY($2)
+	rows, err := s.db.Query(r.Context(), playbackEpisodes+` WHERE e.id=ANY($2)
 		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))`,
 		u.ID, body.EpisodeIDs, managesPodcasts(u))
 	if err != nil {
@@ -241,9 +241,7 @@ func (s *server) podcastEpisodeActions(w http.ResponseWriter, r *http.Request, u
 		case "save":
 			_, err = s.retainEpisode(ctx, tx, u, id)
 		case "release":
-			if _, err = tx.Exec(ctx, "DELETE FROM podcast_saved_episodes WHERE user_id=$1 AND episode_id=$2", u.ID, id); err == nil {
-				err = syncPodcastResourceState(ctx, tx, id, "")
-			}
+			_, err = tx.Exec(ctx, "DELETE FROM podcast_saved_episodes WHERE user_id=$1 AND episode_id=$2", u.ID, id)
 		case "favorite":
 			_, err = tx.Exec(ctx, "INSERT INTO podcast_favorites(user_id,episode_id) VALUES($1,$2) ON CONFLICT DO NOTHING", u.ID, id)
 		case "unfavorite":
@@ -277,6 +275,11 @@ func (s *server) podcastEpisodeActions(w http.ResponseWriter, r *http.Request, u
 		}
 		if err != nil {
 			return err
+		}
+		if body.Action == "release" || body.Action == "favorite" || body.Action == "unfavorite" {
+			if err = syncPodcastResourceState(ctx, tx, id, ""); err != nil {
+				return err
+			}
 		}
 	}
 	if len(progress) != 0 {

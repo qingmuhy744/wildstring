@@ -12,7 +12,9 @@ func init() {
 	page := object{"book_library_id": text, "limit": integer, "offset": integer}
 	registerExtendedAgentTool("list_book_libraries", "library:read", "List visible book libraries.", true, nil, nil, agentListBookLibraries)
 	registerExtendedAgentTool("list_books", "library:read", "Search visible books.", true, object{"book_library_id": text, "limit": integer, "offset": integer, "q": text, "format": object{"type": "string", "enum": []string{"all", "ebook", "audiobook", "both"}}}, nil, agentListBooks)
-	registerExtendedAgentTool("get_book_detail", "library:read", "Read book metadata and chapters.", true, object{"book_id": text, "chapter_offset": integer, "chapter_limit": integer}, []string{"book_id"}, agentGetBookDetail)
+	book := agentMCPSchemas["get_book_detail"]
+	schema := book["inputSchema"].(map[string]any)
+	registerExtendedAgentTool("get_book_detail", "library:read", book["description"].(string), true, object(schema["properties"].(map[string]any)), []string{"book_id"}, agentGetBookDetail)
 	registerExtendedAgentTool("list_book_skipped_files", "library:manage", "List pending book intake decisions.", true, object{"book_library_id": page["book_library_id"], "book_id": text, "status": text, "limit": integer, "offset": integer}, nil, agentListBookSkipped)
 }
 func agentBookManage(s *server, r *http.Request, u user) bool {
@@ -61,18 +63,8 @@ func agentBookPage(limit, offset int) (int, int, error) {
 	return limit, offset, nil
 }
 func agentBookPublic(s *server, r *http.Request, u user, id string) (object, error) {
-	var library, title, path string
-	var authors []string
-	var chapters []bookChapter
-	var total int
-	if err := s.db.QueryRow(r.Context(), `SELECT library_id,title,path,authors,chapters,total_chars FROM books WHERE id=$1`, id).Scan(&library, &title, &path, &authors, &chapters, &total); err != nil {
-		return nil, err
-	}
-	item := bookDocument(id, library, title, path, authors, chapters, total, nil)
-	if err := s.enrichBookMetadata(r, id, item); err != nil {
-		return nil, err
-	}
-	if err := s.enrichAudioBook(r, u, id, item); err != nil {
+	item, err := s.bookSummary(r, u, id)
+	if err != nil {
 		return nil, err
 	}
 	delete(item, "reading_progress")
@@ -158,24 +150,33 @@ func agentListBooks(s *server, r *http.Request, u user, raw json.RawMessage) (an
 }
 func agentGetBookDetail(s *server, r *http.Request, u user, raw json.RawMessage) (any, error) {
 	var args struct {
-		ID     string `json:"book_id"`
-		Limit  int    `json:"chapter_limit"`
-		Offset int    `json:"chapter_offset"`
+		bookTranscriptPage
+		Limit  int `json:"chapter_limit"`
+		Offset int `json:"chapter_offset"`
 	}
 	if err := decodeScopedArgs(raw, &args); err != nil {
 		return nil, err
 	}
+	if args.TranscriptChapter != nil {
+		if err := s.agentRequireScope(r, u, "books:review"); err != nil {
+			return nil, err
+		}
+		return args.bookTranscriptPage.read(s, r, u)
+	}
+	if args.JobID != "" || args.TranscriptOffset != 0 || args.TranscriptVersion != nil || args.ReferenceBookID != "" || args.ReferenceRevision != "" || args.ReferenceSpine != nil || args.ReferenceOffset != 0 {
+		return nil, failure(422, "agent_invalid_input")
+	}
 	if args.Limit == 0 {
 		args.Limit = 100
 	}
-	if args.ID == "" || args.Limit < 1 || args.Limit > 200 || args.Offset < 0 || args.Offset > 1000000 {
+	if args.BookID == "" || args.Limit < 1 || args.Limit > 200 || args.Offset < 0 || args.Offset > 1000000 {
 		return nil, failure(422, "agent_invalid_input")
 	}
-	state, digest, err := s.agentBookState(r, u, args.ID)
+	state, digest, err := s.agentBookState(r, u, args.BookID)
 	if err != nil {
 		return nil, err
 	}
-	book, err := agentBookPublic(s, r, u, args.ID)
+	book, err := agentBookPublic(s, r, u, args.BookID)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +187,7 @@ func agentGetBookDetail(s *server, r *http.Request, u user, raw json.RawMessage)
 	manage := agentBookManage(s, r, u)
 	skipped := []object{}
 	if manage {
-		raw, _ := json.Marshal(object{"book_id": args.ID, "limit": 100})
+		raw, _ := json.Marshal(object{"book_id": args.BookID, "limit": 100})
 		v, e := agentListBookSkipped(s, r, u, raw)
 		if e != nil {
 			return nil, e

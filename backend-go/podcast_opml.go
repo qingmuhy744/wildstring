@@ -28,13 +28,23 @@ func (s *server) registerOPML(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/podcasts/opml/export", s.protected(s.exportOPML))
 }
 
-func readOPML(content string) ([]object, int, int, error) {
+type opmlPreview struct {
+	key       string
+	Title     string  `json:"title"`
+	FeedURL   string  `json:"feed_url"`
+	HTMLURL   string  `json:"html_url"`
+	InCatalog bool    `json:"in_catalog"`
+	CatalogID *string `json:"catalog_podcast_id"`
+	Followed  bool    `json:"followed"`
+}
+
+func readOPML(content string) ([]opmlPreview, int, int, error) {
 	if len(content) > 1_000_000 {
 		return nil, 0, 0, failure(413, "podcast_opml_too_large")
 	}
 	decoder := xml.NewDecoder(strings.NewReader(content))
 	seen := map[string]bool{}
-	result := []object{}
+	result := []opmlPreview{}
 	root := false
 	invalid, duplicate := 0, 0
 	for {
@@ -91,8 +101,7 @@ func readOPML(content string) ([]object, int, int, error) {
 			if title == "" {
 				title = u.String()
 			}
-			result = append(result, object{"title": trimText(title, 500), "feed_url": u.String(), "html_url": trimText(attrs["htmlurl"], 2048),
-				"in_catalog": false, "catalog_podcast_id": nil, "followed": false})
+			result = append(result, opmlPreview{key: key, Title: trimText(title, 500), FeedURL: u.String(), HTMLURL: trimText(attrs["htmlurl"], 2048)})
 		}
 	}
 	if !root {
@@ -115,30 +124,31 @@ func (s *server) parseOPML(w http.ResponseWriter, r *http.Request, u user) error
 	if err != nil {
 		return err
 	}
-	feeds := make([]string, 0, len(items))
-	for _, item := range items {
-		feeds = append(feeds, item["feed_url"].(string))
+	feeds, keys := make([]string, len(items)), make([]string, len(items))
+	for i, item := range items {
+		feeds[i], keys[i] = item.FeedURL, item.key
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT s.feed_url,s.id,EXISTS(
-		SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
-		FROM podcast_shows s WHERE s.feed_url=ANY($2) AND ($3 OR EXISTS(
-		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))`, u.ID, feeds, managesPodcasts(u))
+	rows, err := s.db.Query(r.Context(), `SELECT input.pos,s.id,EXISTS(
+        SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
+        FROM unnest($2::text[],$3::text[]) WITH ORDINALITY AS input(feed,key,pos)
+        LEFT JOIN podcast_feed_keys k ON k.key=input.key
+        LEFT JOIN podcast_shows exact ON exact.feed_url=input.feed
+        JOIN podcast_shows s ON s.id=coalesce(exact.id,k.show_id)
+        WHERE $4 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)`,
+		u.ID, feeds, keys, managesPodcasts(u))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	byURL := map[string]object{}
-	for _, item := range items {
-		byURL[item["feed_url"].(string)] = item
-	}
 	for rows.Next() {
-		var feed, id string
+		var pos int
+		var id string
 		var followed bool
-		if err := rows.Scan(&feed, &id, &followed); err != nil {
+		if err := rows.Scan(&pos, &id, &followed); err != nil {
 			return err
 		}
-		item := byURL[feed]
-		item["in_catalog"], item["catalog_podcast_id"], item["followed"] = true, id, followed
+		item := &items[pos-1]
+		item.InCatalog, item.CatalogID, item.Followed = true, &id, followed
 	}
 	if err := rows.Err(); err != nil {
 		return err

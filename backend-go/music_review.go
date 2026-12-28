@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -207,11 +208,13 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.db.Exec(ctx, `INSERT INTO music_intake_reviews(id,library_id,source_id,source_path,source_size,source_mtime,source_sha256,stage_root,state,metadata,issues) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'review',$9,$10) ON CONFLICT(source_id,source_path) DO UPDATE SET source_size=excluded.source_size,source_mtime=excluded.source_mtime,source_sha256=excluded.source_sha256,stage_root=excluded.stage_root,state='review',version=music_intake_reviews.version+1,metadata=excluded.metadata,overrides='{}'::jsonb,issues=excluded.issues,updated_at=now()`, id, library, sourceID, name, info.Size(), info.ModTime().UnixNano(), digest, stageRelative, metadata, issues)
-	if err != nil {
-		return nil, err
-	}
-	item, err := readMusicReview(s.db.QueryRow(ctx, "SELECT "+musicReviewColumns+" FROM music_intake_reviews WHERE id=$1", id))
+	item, err := readMusicReview(s.db.QueryRow(ctx, `INSERT INTO music_intake_reviews(
+		id,library_id,source_id,source_path,source_size,source_mtime,source_sha256,stage_root,state,metadata,issues)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,'review',$9,$10)
+		ON CONFLICT(source_id,source_path) DO UPDATE SET source_size=excluded.source_size,source_mtime=excluded.source_mtime,
+		source_sha256=excluded.source_sha256,stage_root=excluded.stage_root,state='review',version=music_intake_reviews.version+1,
+		metadata=excluded.metadata,overrides='{}'::jsonb,issues=excluded.issues,updated_at=now() RETURNING `+musicReviewColumns,
+		id, library, sourceID, name, info.Size(), info.ModTime().UnixNano(), digest, stageRelative, metadata, issues))
 	return &item, err
 }
 func (s *server) approveMusicIntake(w http.ResponseWriter, r *http.Request, u user) error {
@@ -279,13 +282,9 @@ func (s *server) approveMusicIntakeTx(ctx context.Context, tx pgx.Tx, r *http.Re
 	if item.Version != version || item.State != "review" {
 		return nil, failure(409, "metadata_version_conflict")
 	}
-	effective := map[string]any{}
-	for k, v := range item.Metadata {
-		effective[k] = v
-	}
-	for k, v := range overrides {
-		effective[k] = v
-	}
+	maps.Copy(item.Overrides, overrides)
+	effective := maps.Clone(item.Metadata)
+	maps.Copy(effective, item.Overrides)
 	title, _ := effective["title"].(string)
 	album, _ := effective["album"].(string)
 	if strings.TrimSpace(title) == "" || strings.TrimSpace(album) == "" || len(stringList(effective["artists"])) == 0 {
@@ -338,7 +337,7 @@ func (s *server) approveMusicIntakeTx(ctx context.Context, tx pgx.Tx, r *http.Re
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE music_intake_reviews SET state='approved',version=version+1,overrides=$2,updated_at=now() WHERE id=$1`, item.ID, overrides)
+	_, err = tx.Exec(ctx, `UPDATE music_intake_reviews SET state='approved',version=version+1,overrides=$2,updated_at=now() WHERE id=$1`, item.ID, item.Overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +347,6 @@ func (s *server) approveMusicIntakeTx(ctx context.Context, tx pgx.Tx, r *http.Re
 	}
 	item.State = "approved"
 	item.Version++
-	item.Overrides = overrides
 	return musicReviewDoc(item), nil
 }
 

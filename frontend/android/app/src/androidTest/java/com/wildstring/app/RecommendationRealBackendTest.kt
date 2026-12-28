@@ -11,7 +11,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** Actual strict Pydantic contracts, only against the explicitly supplied disposable server. */
+/** Only run against the explicitly supplied disposable server. */
 class RecommendationRealBackendTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     @Test fun actualBackendSupportsPrivatePreferencesRankingsLocalAndExternalDiscoveryContracts() {
@@ -24,10 +24,14 @@ class RecommendationRealBackendTest {
         try { runBlocking {
             val api = vm.repository.agentApi()
             original = api.recommendationPreferences()
-            val saved = api.saveRecommendationPreferences(original!!.copy(connectionId = "local", useAi = false, count = 5,
+            // The disposable instance has all online providers switched off.
+            assertEquals(setOf("personal", "community", "discovery", "revisit"), original.sourceCapabilities.sources.toSet())
+            assertTrue(original.sourceCapabilities.externalSources.isEmpty())
+            val saved = api.saveRecommendationPreferences(original.copy(connectionId = "local", count = 5,
                 sources = listOf("personal", "community", "discovery", "revisit"), externalEnabled = false, externalUseAi = false,
-                externalRefreshDays = 7))
+                externalRefreshDays = 7).writeBody())
             assertEquals("local", saved.connectionId); assertEquals(7, saved.externalRefreshDays)
+            assertEquals(original.sourceCapabilities, saved.sourceCapabilities)
             val daily = api.refreshDaily(); assertTrue(daily.items.size <= 5)
             assertEquals("local", daily.connectionId); assertFalse(daily.sourceStatus.isEmpty())
             daily.items.forEach { assertEquals(it.track.id, api.track(vm.repository.url("api", "v1", "tracks", it.track.id)).id) }
@@ -41,14 +45,14 @@ class RecommendationRealBackendTest {
             val disabled = api.externalMusic()
             assertEquals("disabled", disabled.status); assertTrue(disabled.items.isEmpty())
             // No external source is enabled in this contract check: no live account or outbound music API is used.
-            val manual = api.saveRecommendationPreferences(saved.copy(externalEnabled = true, externalSources = emptyList(), externalRefreshDays = 0))
+            val manual = api.saveRecommendationPreferences(saved.copy(externalEnabled = true, externalSources = emptyList(), externalRefreshDays = 0).writeBody())
             assertEquals(0, manual.externalRefreshDays)
             val external = api.refreshExternalMusic()
             assertTrue(external.status in listOf("empty", "manual", "ready", "unavailable"))
             assertEquals("local", external.connectionId); assertTrue(external.items.isEmpty())
             assertTrue(vm.agent.all("connections").all { it.text("id").isNotBlank() })
         } } finally {
-            runBlocking { original?.let { old -> runCatching { val api = vm.repository.api(); val current = api.recommendationPreferences(); api.saveRecommendationPreferences(old.copy(version = current.version)) } } }
+            runBlocking { original?.let { old -> runCatching { val api = vm.repository.api(); val current = api.recommendationPreferences(); api.saveRecommendationPreferences(old.copy(version = current.version).writeBody()) } } }
             compose.runOnIdle { vm.repository.session.invalidate() }
         }
     }

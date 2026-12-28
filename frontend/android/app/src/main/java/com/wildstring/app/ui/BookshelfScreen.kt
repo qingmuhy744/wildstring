@@ -186,7 +186,7 @@ internal fun BookshelfScreen(
     var librariesLoaded by remember(owner) { mutableStateOf(false) }
     var librariesFailed by remember(owner) { mutableStateOf(false) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
-    var reading by rememberSaveable(owner) { mutableStateOf(false) }
+    var readerId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var initialSpine by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
     var error by remember(owner) { mutableStateOf(false) }
     var actionError by remember(owner) { mutableStateOf<String?>(null) }
@@ -201,6 +201,7 @@ internal fun BookshelfScreen(
     var noteSearching by remember(owner) { mutableStateOf(false) }
     var noteSearchError by remember(owner) { mutableStateOf<String?>(null) }
     var libraryFilter by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    val noteListState = key(owner, filter, libraryFilter) { rememberLazyListState() }
     val uploadTarget = resolveEbookUploadTarget(bookLibraries, libraryFilter, profileName == "owner")
     var formatFilter by rememberSaveable(owner) { mutableStateOf("all") }
     var statusFilter by rememberSaveable(owner) { mutableStateOf("all") }
@@ -265,7 +266,9 @@ internal fun BookshelfScreen(
         }
     }
 
-    val catalogSelection = remember(books, selectedId) { selectedId?.let { id -> books?.find { it.id == id } } }
+    // A shortcut opens the reader without selecting a detail page underneath it.
+    val activeId = readerId ?: selectedId
+    val catalogSelection = remember(books, activeId) { activeId?.let { id -> books?.find { it.id == id } } }
     var detail by remember(owner, selectedId) { mutableStateOf<BookSummary?>(null) }
     val selected = catalogSelection?.let { summary ->
         detail?.takeIf { it.id == summary.id }?.let {
@@ -289,29 +292,28 @@ internal fun BookshelfScreen(
 
     fun openReader(bookId: String, spine: Int?) {
         actionError = null
-        selectedId = bookId
+        readerId = bookId
         initialSpine = spine
-        reading = true
         vm.setReadingBook(true)
     }
 
-    fun exitReader(refresh: Boolean = true) {
-        reading = false
+    fun exitReader() {
+        readerId = null
         initialSpine = null
         vm.setReadingBook(false)
-        if (refresh) reload++
+        reload++
     }
 
     LaunchedEffect(vmState.focusedBookId) {
         val target = vmState.focusedBookId ?: return@LaunchedEffect
         selectedId = target
-        reading = false
+        readerId = null
         initialSpine = null
         vm.setReadingBook(false)
         vm.consumeFocusedBook()
     }
 
-    val isActivelyReading = selected != null && reading
+    val isActivelyReading = selected != null && readerId != null
     LaunchedEffect(isActivelyReading) { vm.setReadingBook(isActivelyReading) }
     DisposableEffect(Unit) { onDispose { vm.setReadingBook(false) } }
 
@@ -484,8 +486,8 @@ internal fun BookshelfScreen(
         vm.setReadingBook(false)
         onCloseDetail()
     }
-    BackHandler(selectedId != null && !reading) { closeDetail() }
-    BackHandler(selectedId == null && !reading && seriesFilterKey != null) { seriesFilterKey = null }
+    BackHandler(selectedId != null && !isActivelyReading) { closeDetail() }
+    BackHandler(selectedId == null && !isActivelyReading && !searchNotesMode && seriesFilterKey != null) { seriesFilterKey = null }
 
     val book = selected
     val directoryOwner = RequestOwner(repository.session.cacheScope())
@@ -503,7 +505,7 @@ internal fun BookshelfScreen(
             Modifier.widthIn(max = 1180.dp).fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (book != null) {
+            if (book != null && selectedId != null) {
                 key(book.id) {
                     BookDetailScreen(
                         directory = checkNotNull(directory),
@@ -544,7 +546,7 @@ internal fun BookshelfScreen(
                         onReportError = { actionError = it },
                     )
                 }
-            } else {
+            } else if (book == null) {
                 Spacer(Modifier.height(2.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -829,6 +831,7 @@ internal fun BookshelfScreen(
                     } else {
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth().testTag("books-notes-results"),
+                            state = noteListState,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 16.dp),
                         ) {
@@ -1023,7 +1026,6 @@ internal fun BookshelfScreen(
                                                     onClick = {
                                                         selectedId = item.id
                                                         initialSpine = null
-                                                        reading = false
                                                         actionError = null
                                                     },
                                                     resumeBook = item,
@@ -1052,7 +1054,7 @@ internal fun BookshelfScreen(
             }
         }
     }
-    if (book != null && reading) {
+    if (book != null && readerId != null) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             if (book.ebookSummary?.format == "pdf") {
                 androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {

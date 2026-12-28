@@ -212,7 +212,22 @@ test('共享进度显式载入且暂停，版本冲突不会覆盖', async ({ pa
 });
 
 test('完整离线下载、断网刷新静态壳、Blob播放、删除及退出清理', async ({ page, context }, info) => {
+  await page.route('**/api/v1/auth/login', async (route) => {
+    const response = await route.fetch();
+    const json = {
+      ...(await response.json()),
+      email: 'test@example.invalid',
+      extra: 'online-only',
+    };
+    await route.fulfill({ response, json });
+  });
   await login(page);
+  const cached = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('wildstring:offline-account')!),
+  );
+  expect(cached.user.username).toBe('admin');
+  expect(cached.user).not.toHaveProperty('email');
+  expect(cached.user).not.toHaveProperty('extra');
   await downloadFirst(page);
   expect(await downloads(page)).toBe(1);
   await section(page, '个人设置');

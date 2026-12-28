@@ -82,11 +82,11 @@ class RealBackendCompletionTest {
 
             step = "prefs"
             val prefs = runBlocking { api.recommendationPreferences() }
-            val options = runBlocking { api.saveRecommendationPreferences(prefs.copy(count = 5)) }
+            val options = runBlocking { api.saveRecommendationPreferences(prefs.copy(count = 5).writeBody()) }
             step = "daily"
             val daily = runBlocking { api.refreshDaily() }
             assertTrue(daily.items.size <= 5); assertEquals(daily.id, runBlocking { api.daily() }.id)
-            runBlocking { api.saveRecommendationPreferences(options.copy(count = prefs.count)); api.refreshDaily() }
+            runBlocking { api.saveRecommendationPreferences(options.copy(count = prefs.count).writeBody()); api.refreshDaily() }
             step = "draft"
             val draft = runBlocking { api.discover(DiscoveryRequest("测试曲")) }
             assertEquals("local", draft.mode); assertTrue(draft.items.all { it.track.id.isNotBlank() })

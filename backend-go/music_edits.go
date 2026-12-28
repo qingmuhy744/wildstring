@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -215,6 +216,27 @@ func filterEditableMetadata(m map[string]any) map[string]any {
 	return out
 }
 
+func loadMetadataOrigins(ctx context.Context, db queryable, id string, over map[string]any) (object, error) {
+	origins := object{}
+	if len(over) == 0 {
+		return origins, nil
+	}
+	if err := db.QueryRow(ctx, "SELECT origins FROM music_metadata WHERE track_id=$1", id).Scan(&origins); err != nil {
+		return nil, err
+	}
+	for k := range origins {
+		if _, ok := over[k]; !ok {
+			delete(origins, k)
+		}
+	}
+	for k := range over {
+		if origins[k] == nil {
+			origins[k] = "manual"
+		}
+	}
+	return origins, nil
+}
+
 func metadataDoc(id string, t trackRecord, version int, obs, over map[string]any) object {
 	filteredObs := filterEditableMetadata(obs)
 	effective := map[string]any{}
@@ -258,7 +280,12 @@ func (s *server) musicMetadata(w http.ResponseWriter, r *http.Request, u user) e
 	if err != nil {
 		return err
 	}
+	origins, err := loadMetadataOrigins(r.Context(), s.db, id, over)
+	if err != nil {
+		return err
+	}
 	doc := metadataDoc(id, t, version, obs, over)
+	doc["origins"] = origins
 	var metadata map[string]any
 	_ = json.Unmarshal(t.Metadata, &metadata)
 	doc["album_id"] = metadata["album_id"]
@@ -322,14 +349,32 @@ func saveMetadataWithHistory(ctx context.Context, tx pgx.Tx, id string, expected
 	if err != nil {
 		return nil, err
 	}
+	origins, err := loadMetadataOrigins(ctx, tx, id, before)
+	if err != nil {
+		return nil, err
+	}
 	doc, err := saveMetadataEdit(ctx, tx, id, expected, overrides, t)
 	if err != nil {
 		return nil, err
 	}
 	changed := changedMetadataFields(before, overrides)
 	if len(changed) > 0 {
+		for _, field := range changed {
+			if _, set := overrides[field]; set {
+				origins[field] = source
+			} else {
+				delete(origins, field)
+			}
+		}
+		if _, err = tx.Exec(ctx, "UPDATE music_metadata SET origins=$2 WHERE track_id=$1", id, origins); err != nil {
+			return nil, err
+		}
+		if strings.Contains(source, ":") {
+			source = "provider"
+		}
 		_, err = insertTrackHistory(ctx, tx, id, t.LibraryID, actor, "track_metadata", object{"overrides": before}, object{"overrides": overrides}, historyNote(source, ref, expected, changed))
 	}
+	doc["origins"] = origins
 	return doc, err
 }
 
@@ -359,6 +404,26 @@ func changedMetadataFields(before, after map[string]any) []string {
 	return changed
 }
 
+// Keep references to an imported album when an edit leaves its grouping unchanged.
+func sameMusicAlbum(previous, next map[string]any) bool {
+	if normalize(stringField(previous, "album")) != normalize(stringField(next, "album")) {
+		return false
+	}
+	left, right := stringList(previous["album_artists"]), stringList(next["album_artists"])
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return filepath.Dir(stringField(previous, "relative_path")) == filepath.Dir(stringField(next, "relative_path"))
+	}
+	for i, v := range left {
+		if normalize(v) != normalize(right[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func musicAlbumID(library, title string, artists []string, path string) string {
 	if title == "" {
 		return ""
@@ -382,10 +447,11 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 	if version != expected {
 		return nil, failure(409, "metadata_version_conflict")
 	}
-	var merged map[string]any
-	if err := json.Unmarshal(current, &merged); err != nil {
+	var previous map[string]any
+	if err := json.Unmarshal(current, &previous); err != nil {
 		return nil, err
 	}
+	merged := maps.Clone(previous)
 	for k := range metadataArrays {
 		if v, ok := obs[k]; ok {
 			merged[k] = v
@@ -409,20 +475,11 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 	}
 	title, _ := merged["title"].(string)
 	album, _ := merged["album"].(string)
-	names := func(key string) []string {
-		raw, _ := merged[key].([]any)
-		if vv, ok := merged[key].([]string); ok {
-			return vv
-		}
-		list := []string{}
-		for _, v := range raw {
-			if s, ok := v.(string); ok {
-				list = append(list, s)
-			}
-		}
-		return list
+	names := func(key string) []string { return stringList(merged[key]) }
+	albumID := stringField(previous, "album_id")
+	if albumID == "" || !sameMusicAlbum(previous, merged) {
+		albumID = musicAlbumID(library, album, names("album_artists"), stringField(merged, "relative_path"))
 	}
-	albumID := musicAlbumID(library, album, names("album_artists"), stringField(merged, "relative_path"))
 	merged["album_id"] = albumID
 	merged["album_sort_key"] = browseSortKey(album)
 	merged["title_source"] = obs["title_source"]

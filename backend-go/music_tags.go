@@ -175,14 +175,6 @@ func (tags musicAudioTags) artistLists() (artists, albumArtists []string) {
 	return artists, albumArtists
 }
 
-func musicTagValue(tags map[string]string, names ...string) string {
-	for _, name := range names {
-		if value := strings.TrimSpace(tags[name]); value != "" {
-			return value
-		}
-	}
-	return ""
-}
 func musicTagNumber(value string) any {
 	value, _, _ = strings.Cut(value, "/")
 	n, err := strconv.Atoi(strings.TrimSpace(value))
@@ -207,10 +199,6 @@ func musicTagDate(value string) any {
 	}
 	return value
 }
-func musicDetailedTags(tags map[string]string) map[string]any {
-	return (musicAudioTags{probe: tags}).details()
-}
-
 func (tags musicAudioTags) details() map[string]any {
 	detail := map[string]any{}
 	for field, names := range map[string][]string{"composers": {"composer"}, "lyricists": {"lyricist", "writer"}, "arrangers": {"arranger"}, "vocalists": {"vocalist"}, "genres": {"genre"}, "tags": {"tags"}} {

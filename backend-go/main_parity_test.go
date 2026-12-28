@@ -1,42 +1,9 @@
 package main
 
 import (
-	"context"
-	"net/http"
-	"os"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-func TestRegisterMainParityNoServeMuxConflicts(t *testing.T) {
-	s := &server{}
-	mux := http.NewServeMux()
-	// Register existing podcast and books wildcard routes that share prefixes with ours.
-	s.registerPodcasts(mux)
-	s.registerBooks(mux)
-	// Must not panic with duplicate or ambiguous ServeMux patterns.
-	s.registerMainParity(mux)
-}
-
-func TestMainParitySchemaEmbedded(t *testing.T) {
-	if !strings.Contains(mainParitySchema, "CREATE TABLE IF NOT EXISTS cast_nodes") {
-		t.Fatal("mainParitySchema missing cast_nodes DDL")
-	}
-	if !strings.Contains(mainParitySchema, "CREATE TABLE IF NOT EXISTS compute_jobs") {
-		t.Fatal("mainParitySchema missing compute_jobs DDL")
-	}
-	if !strings.Contains(mainParitySchema, "CREATE TABLE IF NOT EXISTS podcast_episode_transcripts") {
-		t.Fatal("mainParitySchema missing podcast_episode_transcripts DDL")
-	}
-	if !strings.Contains(mainParitySchema, "CREATE TABLE IF NOT EXISTS book_pdf_ink") {
-		t.Fatal("mainParitySchema missing book_pdf_ink DDL")
-	}
-	if strings.Contains(mainParitySchema, "REFERENCES podcasts(") {
-		t.Fatal("mainParitySchema must reference podcast_shows, not podcasts")
-	}
-}
 
 func TestSSEEventFraming(t *testing.T) {
 	frame, err := formatSSEEvent("cast_node_status", object{"node_id": "cn_1", "online": true})
@@ -78,34 +45,10 @@ func TestPDFInkValidation(t *testing.T) {
 	}
 }
 
-func TestReviewHelpers(t *testing.T) {
-	for _, k := range []string{reviewKindLyricsRevision, reviewKindPodcastTranscript, reviewKindBookTranscriptReview} {
-		if !isSupportedReviewKind(k) {
-			t.Fatalf("expected review kind %q supported", k)
-		}
-	}
-	if isSupportedReviewKind("unknown") {
-		t.Fatal("unknown review kind should not be supported")
-	}
+func TestTruncateReviewTextByRune(t *testing.T) {
 	clipped, truncated := truncateReviewText("你好世界", 2)
 	if !truncated || clipped != "你好" {
 		t.Fatalf("unexpected truncation: %q %v", clipped, truncated)
-	}
-}
-
-func TestMainParitySchemaAppliesPostgres(t *testing.T) {
-	dsn := os.Getenv("WILDSTRING_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("WILDSTRING_TEST_POSTGRES_DSN not set")
-	}
-	ctx := context.Background()
-	db, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect postgres: %v", err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(ctx, mainParitySchema); err != nil {
-		t.Fatalf("apply mainParitySchema: %v", err)
 	}
 }
 

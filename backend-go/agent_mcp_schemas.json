@@ -95,6 +95,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "preview_digest": {
+          "description": "需要预览的草案须回传对应版本的摘要。",
+          "type": "string"
+        },
         "summary": {
           "default": true,
           "description": "默认 true，仅返回草案状态、计数摘要与 preview_digest（省略 payload/before/evidence）；传 false 返回完整草案。",

@@ -343,7 +343,8 @@ func (s *server) removePlaylistTrack(w http.ResponseWriter, r *http.Request, u u
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
-		result, err := tx.Exec(r.Context(), "DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2", id, r.PathValue("track"))
+		result, err := tx.Exec(r.Context(), `WITH visible AS (`+visibleTracks+`)
+ DELETE FROM playlist_tracks WHERE playlist_id=$4 AND track_id=$5 AND track_id IN (SELECT id FROM visible)`, u.ID, u.Profile, "", id, r.PathValue("track"))
 		if err == nil && result.RowsAffected() == 0 {
 			return failure(404, "playlist_track_not_found")
 		}
@@ -351,21 +352,21 @@ func (s *server) removePlaylistTrack(w http.ResponseWriter, r *http.Request, u u
 	}, false)
 }
 
-func playlistIDs(r *http.Request, tx pgx.Tx, id string) ([]string, error) {
-	rows, err := tx.Query(r.Context(), "SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 ORDER BY position,track_id", id)
+// Keep inaccessible references in place so restoring a grant restores their order.
+type playlistSlot struct {
+	ID                 string
+	Visible, Available bool
+}
+
+func playlistSlots(r *http.Request, tx pgx.Tx, u user, id string) ([]playlistSlot, error) {
+	rows, err := tx.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
+ SELECT p.track_id,v.id IS NOT NULL,coalesce(v.metadata->>'status'='available',false)
+ FROM playlist_tracks p LEFT JOIN visible v ON v.id=p.track_id
+ WHERE p.playlist_id=$4 ORDER BY p.position,p.track_id`, u.ID, u.Profile, "", id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var track string
-		if err := rows.Scan(&track); err != nil {
-			return nil, err
-		}
-		ids = append(ids, track)
-	}
-	return ids, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[playlistSlot])
 }
 
 func setPlaylistOrder(r *http.Request, tx pgx.Tx, id string, ids []string) error {
@@ -388,67 +389,39 @@ func (s *server) orderPlaylist(w http.ResponseWriter, r *http.Request, u user) e
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
-		ids, err := playlistIDs(r, tx, id)
+		slots, err := playlistSlots(r, tx, u, id)
 		if err != nil {
 			return err
 		}
-		requested := map[string]bool{}
-		for _, track := range body.TrackIDs {
-			if requested[track] {
-				return failure(409, "playlist_order_conflict")
+		visible, available := 0, 0
+		for _, slot := range slots {
+			if slot.Visible {
+				visible++
 			}
-			requested[track] = true
-		}
-		all := map[string]bool{}
-		for _, track := range ids {
-			all[track] = true
-		}
-		matches := func(set map[string]bool) bool {
-			if len(set) != len(requested) {
-				return false
-			}
-			for track := range set {
-				if !requested[track] {
-					return false
-				}
-			}
-			return true
-		}
-		if matches(all) {
-			return setPlaylistOrder(r, tx, id, body.TrackIDs)
-		}
-		rows, err := tx.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT v.id, v.metadata->>'status' FROM visible v JOIN playlist_tracks p ON p.track_id=v.id WHERE p.playlist_id=$4`, u.ID, u.Profile, "", id)
-		if err != nil {
-			return err
-		}
-		visible, available := map[string]bool{}, map[string]bool{}
-		for rows.Next() {
-			var track, status string
-			if err := rows.Scan(&track, &status); err != nil {
-				rows.Close()
-				return err
-			}
-			if status == "available" || status == "missing" || status == "unreadable" {
-				visible[track] = true
-			}
-			if status == "available" {
-				available[track] = true
+			if slot.Available {
+				available++
 			}
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if !matches(available) && !matches(visible) {
+		full := len(body.TrackIDs) == visible
+		if !full && len(body.TrackIDs) != available {
 			return failure(409, "playlist_order_conflict")
 		}
+		ids := make([]string, len(slots))
+		allowed := map[string]bool{}
 		n := 0
-		for i, track := range ids {
-			if requested[track] {
+		for i, slot := range slots {
+			ids[i] = slot.ID
+			if slot.Available || (full && slot.Visible) {
+				allowed[slot.ID] = true
 				ids[i] = body.TrackIDs[n]
 				n++
 			}
+		}
+		for _, track := range body.TrackIDs {
+			if !allowed[track] {
+				return failure(409, "playlist_order_conflict")
+			}
+			delete(allowed, track)
 		}
 		return setPlaylistOrder(r, tx, id, ids)
 	}, false)
@@ -470,23 +443,30 @@ func (s *server) movePlaylistTrack(w http.ResponseWriter, r *http.Request, u use
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
-		ids, err := playlistIDs(r, tx, id)
+		slots, err := playlistSlots(r, tx, u, id)
 		if err != nil {
 			return err
 		}
+		includeMissing := r.URL.Query().Get("include_unavailable") == "true"
 		index := -1
-		for i, track := range ids {
-			if track == body.TrackID {
-				index = i
-				break
+		ids := make([]string, len(slots))
+		var positions []int
+		for i, slot := range slots {
+			ids[i] = slot.ID
+			if slot.Available || (includeMissing && slot.Visible) {
+				if slot.ID == body.TrackID {
+					index = len(positions)
+				}
+				positions = append(positions, i)
 			}
 		}
 		if index < 0 {
 			return failure(404, "playlist_track_not_found")
 		}
 		target := index + body.Direction
-		if target >= 0 && target < len(ids) {
-			ids[index], ids[target] = ids[target], ids[index]
+		if target >= 0 && target < len(positions) {
+			from, to := positions[index], positions[target]
+			ids[from], ids[to] = ids[to], ids[from]
 		}
 		return setPlaylistOrder(r, tx, id, ids)
 	}, false)

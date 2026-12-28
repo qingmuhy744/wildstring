@@ -72,7 +72,7 @@ function explanation(t: TFunction, reason: unknown): string {
   const key = reasonKeys[reason];
   return key ? t(key) : reason;
 }
-/** Server dates are ISO days; anything else (legacy local batches) is shown as given. */
+/** Server dates are ISO days; anything else (local batches) is shown as given. */
 function dailyDate(date: string | undefined, language: string): string {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return date || '';
   return new Intl.DateTimeFormat(language.startsWith('zh') ? 'zh-CN' : 'en', {
@@ -86,7 +86,7 @@ function dailySummary(daily: Daily, t: TFunction): string {
     .filter((source) => source.status === 'ok' && source.matched > 0)
     .slice(0, 2)
     .map((source) => recommendationSourceName(t, source.id));
-  const engine = daily.engine.includes('ai')
+  const engine = daily.engine.split('+').includes('ai')
     ? t('discover.daily.engineAi')
     : sources.length
       ? ''
@@ -506,10 +506,6 @@ function DiscoveryPage({
         if (controller.signal.aborted) return;
         setPreferences(settings);
         setDraftPreferences(settings);
-        if (!Array.isArray(settings.sources) && settings.use_ai) {
-          setDaily({ id: 'legacy-not-generated', date: '', items: [], engine: 'local' });
-          return;
-        }
         const daily = await api<Daily>('/recommendations/daily', { signal: controller.signal });
         if (!controller.signal.aborted) {
           toast.dismiss('daily-generating');
@@ -588,7 +584,7 @@ function DiscoveryPage({
     event.preventDefault();
     void action('discover.ai.busy', async () => {
       let result: Discovery;
-      if (!Array.isArray(preferences?.sources)) {
+      if (!draftPreferences) {
         const page = await api<{ items: Track[] }>(
           `/tracks?q=${encodeURIComponent(prompt.trim())}&limit=30`,
         );
@@ -607,8 +603,8 @@ function DiscoveryPage({
           body: JSON.stringify({
             prompt,
             limit: 30,
-            connection_id: draftPreferences?.connection_id || 'local',
-            sources: draftPreferences?.sources || preferences.sources,
+            connection_id: draftPreferences.connection_id,
+            sources: draftPreferences.sources,
           }),
         });
       setDiscovery({ ...result, query: prompt.trim() });
@@ -714,17 +710,16 @@ function DiscoveryPage({
             {draftPreferences && (
               <ModelConnectionChoice
                 items={connections.items}
-                value={draftPreferences.connection_id || 'local'}
+                value={draftPreferences.connection_id}
                 onChange={(id) =>
                   setDraftPreferences({
                     ...draftPreferences,
                     connection_id: id,
-                    use_ai: id !== 'local',
                     ...(id === 'local' ? { external_use_ai: false } : {}),
                   })
                 }
                 label={t('discover.ai.connection')}
-                disabled={!!busy || connections.loading || !Array.isArray(preferences?.sources)}
+                disabled={!!busy || connections.loading}
                 onManage={onConnections}
               />
             )}
@@ -880,12 +875,10 @@ function DiscoveryPage({
               disabled={!!busy}
               onClick={() =>
                 void action('discover.daily.refreshBusy', async () => {
-                  if (!Array.isArray(preferences?.sources)) {
-                    const page = await api<{ items: Track[] }>(
-                      `/tracks?limit=${draftPreferences?.count || 20}`,
-                    );
+                  if (!draftPreferences) {
+                    const page = await api<{ items: Track[] }>('/tracks?limit=20');
                     setDaily({
-                      id: 'legacy-local',
+                      id: 'local',
                       date: new Date().toLocaleDateString(),
                       engine: 'local',
                       items: page.items.map((track) => ({
@@ -899,8 +892,8 @@ function DiscoveryPage({
                         method: 'POST',
                         timeoutMs: 0,
                         body: JSON.stringify({
-                          connection_id: draftPreferences?.connection_id || 'local',
-                          sources: draftPreferences?.sources || preferences.sources,
+                          connection_id: draftPreferences.connection_id,
+                          sources: draftPreferences.sources,
                         }),
                       }),
                     );
@@ -1034,17 +1027,12 @@ function DiscoveryPage({
           onConnections={onConnections}
           onSave={() =>
             void action('discover.messages.savingPreferences', async () => {
-              const body = Array.isArray(draftPreferences.sources)
-                ? {
-                    ...draftPreferences,
-                    use_ai: (draftPreferences.connection_id || 'local') !== 'local',
-                  }
-                : {
-                    version: draftPreferences.version,
-                    use_ai: false,
-                    use_lastfm: draftPreferences.use_lastfm,
-                    count: draftPreferences.count,
-                  };
+              const {
+                source_capabilities: _capabilities,
+                use_ai: _ai,
+                use_lastfm: _lastfm,
+                ...body
+              } = draftPreferences;
               const settings = await api<Preferences>('/recommendations/preferences', {
                 method: 'PUT',
                 body: JSON.stringify(body),
@@ -1057,7 +1045,7 @@ function DiscoveryPage({
         />
       )}
       {section === 'rankings' && <ListeningRankings player={player} favorites={favorites} />}
-      {section === 'external' && preferences?.external_enabled !== undefined && (
+      {section === 'external' && preferences && (
         <ExternalRecommendations
           preferences={preferences}
           player={player}

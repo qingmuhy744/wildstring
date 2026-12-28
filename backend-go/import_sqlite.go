@@ -57,19 +57,20 @@ type sqliteImporter struct {
 		reused     int
 		missing    int
 	}
-	libRoots map[string]string
-	bookLibs map[string]string
-	trackIDs map[string]bool
-	userIDs  map[string]bool
-	showIDs  map[string]bool
-	epIDs    map[string]bool
-	bookIDs  map[string]bool
-	libIDs   map[string]bool
-	blIDs    map[string]bool
-	plIDs    map[string]bool
-	convIDs  map[string]bool
-	runIDs   map[string]bool
-	pubIDs   map[string]bool
+	libRoots    map[string]string
+	driveTracks map[string]sqliteDriveTrack
+	bookLibs    map[string]string
+	trackDirs   map[string]string
+	userIDs     map[string]bool
+	showIDs     map[string]bool
+	epIDs       map[string]bool
+	bookIDs     map[string]bool
+	libIDs      map[string]bool
+	blIDs       map[string]bool
+	plIDs       map[string]bool
+	convIDs     map[string]bool
+	runIDs      map[string]bool
+	pubIDs      map[string]bool
 }
 
 func parseSQLiteArgs(defaultMediaDir string, args []string) (sqliteImportOptions, error) {
@@ -164,7 +165,7 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 		secretsDir: secretsDir,
 		libRoots:   map[string]string{},
 		bookLibs:   map[string]string{},
-		trackIDs:   map[string]bool{},
+		trackDirs:  map[string]string{},
 		userIDs:    map[string]bool{},
 		showIDs:    map[string]bool{},
 		epIDs:      map[string]bool{},
@@ -197,6 +198,7 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 	}{
 		{"users", imp.migrateUsers},
 		{"libraries", imp.migrateLibraries},
+		{"music_drive", imp.migrateMusicDrive},
 		{"catalog", imp.migrateCatalog},
 		{"user_state", imp.migrateUserState},
 		{"playlists", imp.migratePlaylists},
@@ -206,8 +208,11 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 		{"book_history", imp.migrateBookHistory},
 		{"assistant", imp.migrateAssistant},
 		{"services", imp.migrateServices},
+		{"book_transcript_reviews", imp.migrateBookTranscriptReviews},
 		{"settings_and_plugins", imp.migrateSettingsAndPlugins},
 		{"music_extras", imp.migrateMusicExtras},
+		{"cover_drafts", imp.migrateCoverDrafts},
+		{"music_drafts", imp.migrateMusicDrafts},
 	}
 
 	var tx pgx.Tx
@@ -361,13 +366,18 @@ func (imp *sqliteImporter) resolveMediaCandidate(candidates ...string) string {
 	return ""
 }
 
+func (imp *sqliteImporter) missingMedia(kind, id string) {
+	imp.mediaStats.missing++
+	fmt.Fprintf(imp.opts.out, "Missing required %s: %q\n", kind, id)
+}
+
 func (imp *sqliteImporter) transferMedia(src, dstRel string) (string, error) {
 	dstRel = filepath.ToSlash(filepath.Clean(dstRel))
 	if !filepath.IsLocal(dstRel) {
 		return "", errors.New("invalid target media path")
 	}
 	if src == "" {
-		imp.mediaStats.missing++
+		imp.missingMedia("media", dstRel)
 		return "", nil
 	}
 	if imp.opts.dryRun {
@@ -779,6 +789,10 @@ func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) erro
 // --- Domain 3: Tracks, Albums, Artists, Lyrics, Release Locks ---
 
 func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error {
+	trash, err := imp.importTrashIndex(ctx)
+	if err != nil {
+		return err
+	}
 	srcTracks := imp.queryCount(ctx, "tracks")
 	rows, err := imp.sdb.QueryContext(ctx, `SELECT
 		t.id, t.library_id, t.path, t.title, t.title_source, t.artists, t.album, t.album_artists,
@@ -826,12 +840,26 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			continue
 		}
 		libRoot := imp.libRoots[libID]
-		srcPath := imp.resolveMediaCandidate(
-			relOrAbsPath,
-			filepath.Join(libRoot, relOrAbsPath),
-			filepath.Join(imp.opts.dataDir, "music", relOrAbsPath),
-			filepath.Join(imp.opts.dataDir, "libraries", libID, relOrAbsPath),
-		)
+		remote, isRemote := imp.driveTracks[id]
+		bin := trash[id]
+		var srcPath string
+		switch {
+		case isRemote:
+			if remote.Path != "" {
+				relOrAbsPath = remote.Path
+			}
+			if !remote.Available {
+				status = "missing"
+			}
+		case bin != nil:
+			if !filepath.IsLocal(relOrAbsPath) || bin.library != libID || bin.paths[id] != relOrAbsPath || !validSecretRef(id) {
+				return fmt.Errorf("invalid trash entry for track %s", id)
+			}
+			srcPath = imp.resolveMediaCandidate(filepath.Join(imp.opts.dataDir, "trash", bin.id, relOrAbsPath))
+			status = "available"
+		default:
+			srcPath = imp.resolveMediaCandidate(filepath.Join(libRoot, relOrAbsPath), relOrAbsPath, filepath.Join(imp.opts.dataDir, "music", relOrAbsPath), filepath.Join(imp.opts.dataDir, "libraries", libID, relOrAbsPath))
+		}
 		ext := strings.TrimPrefix(strings.ToLower(format), ".")
 		if ext == "" {
 			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(relOrAbsPath)), ".")
@@ -841,39 +869,50 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			fileName = id + "-" + sha256Str.String + "." + ext
 		}
 		dstRel := filepath.ToSlash(filepath.Join("imported", importID(libID), fileName))
-		remapped, err := imp.transferMedia(srcPath, dstRel)
-		if err != nil {
-			return fmt.Errorf("copy track %s: %w", id, err)
-		}
-		if remapped == "" {
-			remapped = dstRel
-		} else if !imp.opts.dryRun {
-			if dstInfo, stErr := os.Stat(filepath.Join(imp.opts.mediaDir, filepath.FromSlash(remapped))); stErr == nil {
-				sizeBytes = dstInfo.Size()
-				mtimeNS = dstInfo.ModTime().UnixNano()
-			}
-		}
-
-		// The old has_cover flag did not identify a file. Rebuild the base
-		// artwork before migrating any manual choices and their undo state.
+		remapped := dstRel
 		var coverPath *string
 		var coverSource string
-		if srcPath != "" && !imp.opts.dryRun {
-			managed := filepath.Dir(filepath.Join(imp.opts.mediaDir, remapped))
-			cover, origin, err := imp.importTrackCover(ctx, srcPath, managed, ext, sizeBytes)
-			if err != nil {
-				return fmt.Errorf("cover for %s: %w", id, err)
+		var fileLyrics *lyricsValue
+		if isRemote {
+			remapped = "gdrive/" + remote.FileID
+		} else {
+			destination := dstRel
+			if bin != nil {
+				destination = filepath.Join("trash", "music", bin.id, id, fileName)
 			}
-			if cover != "" {
-				coverPath, coverSource = &cover, origin
+			if _, err := imp.transferMedia(srcPath, destination); err != nil {
+				return fmt.Errorf("copy track %s: %w", id, err)
+			}
+			if srcPath != "" && !imp.opts.dryRun {
+				target := filepath.Join(imp.opts.mediaDir, destination)
+				info, err := os.Stat(target)
+				if err != nil {
+					return err
+				}
+				sizeBytes, mtimeNS = info.Size(), info.ModTime().UnixNano()
+				sidecarPath := srcPath
+				if bin != nil {
+					sidecarPath = filepath.Join(libRoot, relOrAbsPath)
+				}
+				assets, err := imp.importTrackAssets(ctx, srcPath, sidecarPath, target, ext, sizeBytes)
+				if err != nil {
+					return fmt.Errorf("track assets for %s: %w", id, err)
+				}
+				if assets.cover != "" {
+					coverPath = &assets.cover
+					coverSource = assets.origin
+				}
+				fileLyrics = assets.lyrics
+				if bin != nil {
+					if err = bin.appendTrack(imp.opts.mediaDir, id, dstRel, destination); err != nil {
+						return err
+					}
+				}
 			}
 		}
 
 		artists := jsonStringSlice(artistsJSON)
 		albumArtists := jsonStringSlice(albumArtistsJSON)
-		if len(albumArtists) == 0 {
-			albumArtists = artists
-		}
 		albumVal := ""
 		if album.Valid {
 			albumVal = album.String
@@ -915,12 +954,12 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			"status":              stringOr(status, "available"),
 			"has_cover":           coverPath != nil,
 			"added_at":            addedTime,
-			"composers":           sliceOrEmpty(extra["composers"]),
-			"lyricists":           sliceOrEmpty(extra["lyricists"]),
-			"arrangers":           sliceOrEmpty(extra["arrangers"]),
-			"vocalists":           sliceOrEmpty(extra["vocalists"]),
-			"genres":              sliceOrEmpty(extra["genres"]),
-			"tags":                sliceOrEmpty(extra["tags"]),
+			"composers":           stringList(extra["composers"]),
+			"lyricists":           stringList(extra["lyricists"]),
+			"arrangers":           stringList(extra["arrangers"]),
+			"vocalists":           stringList(extra["vocalists"]),
+			"genres":              stringList(extra["genres"]),
+			"tags":                stringList(extra["tags"]),
 			"release_date":        extra["release_date"],
 			"original_date":       extra["original_date"],
 			"external_ids":        mapOrEmpty(extra["external_ids"]),
@@ -946,6 +985,12 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			}
 			lyricsCount++
 		}
+		if fileLyrics != nil {
+			originalLyrics = *fileLyrics
+			if lyrics.Text == nil {
+				lyricsDoc = fileLyrics
+			}
+		}
 
 		sortKey := browseSortKey(title)
 		normSearch := normalize(searchText)
@@ -955,21 +1000,31 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			normSearch = normalize(strings.Join(parts, " "))
 		}
 
-		imp.trackIDs[id] = true
+		folder := ""
+		if libRoot != "" && filepath.IsLocal(relOrAbsPath) && !isRemote {
+			folder = filepath.Join(libRoot, musicAlbumFolder(relOrAbsPath))
+		}
+		imp.trackDirs[id] = folder
 		if !imp.opts.dryRun {
 			metaRaw, err := json.Marshal(meta)
 			if err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256,lyrics_version,trashed)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false)
-				ON CONFLICT(id) DO UPDATE SET library_id=excluded.library_id,relative_path=excluded.relative_path,
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+				ON CONFLICT(id) DO UPDATE SET trashed=excluded.trashed,library_id=excluded.library_id,relative_path=excluded.relative_path,
 				size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,
 				search_text=excluded.search_text,metadata=excluded.metadata,lyrics=excluded.lyrics,
 				cover_path=excluded.cover_path,source_sha256=excluded.source_sha256,lyrics_version=excluded.lyrics_version`,
-				id, libID, remapped, sizeBytes, mtimeNS, sortKey, normSearch, metaRaw, lyricsDoc, coverPath, nullStringPtr(sha256Str), lyricsVer)
+				id, libID, remapped, sizeBytes, mtimeNS, sortKey, normSearch, metaRaw, lyricsDoc, coverPath, nullStringPtr(sha256Str), lyricsVer, bin != nil)
 			if err != nil {
 				return err
+			}
+			if isRemote {
+				if _, err := tx.Exec(ctx, `INSERT INTO drive_music_files(track_id,library_id,remote_file_id,remote_version) VALUES($1,$2,$3,$4)
+			ON CONFLICT(track_id) DO UPDATE SET remote_file_id=excluded.remote_file_id,remote_version=excluded.remote_version`, id, libID, remote.FileID, remote.Version); err != nil {
+					return err
+				}
 			}
 			if observed.Valid {
 				ver := 1
@@ -994,16 +1049,11 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			}
 		}
 
-		// Populate artists & track_artists
-		rolePairs := []struct {
-			names []string
-			role  string
-		}{
-			{artists, "artist"},
-			{albumArtists, "album_artist"},
-		}
-		for _, rp := range rolePairs {
-			for _, name := range rp.names {
+		for field, role := range metadataArrays {
+			if role == "" {
+				continue
+			}
+			for _, name := range stringList(meta[field]) {
 				name = strings.TrimSpace(name)
 				if name == "" {
 					continue
@@ -1021,7 +1071,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 				}
 				if !imp.opts.dryRun {
 					if _, err := tx.Exec(ctx, `INSERT INTO track_artists(track_id,artist_id,role) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
-						id, aid, rp.role); err != nil {
+						id, aid, role); err != nil {
 						return err
 					}
 				}
@@ -1031,6 +1081,9 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 		nTracks++
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := imp.finishCatalogImport(ctx, tx, trash); err != nil {
 		return err
 	}
 	imp.record("catalog", "tracks", srcTracks, nTracks, skTracks, "track IDs preserved")
@@ -1053,7 +1106,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 				if err := rc.Scan(&tid, &role, &name); err != nil {
 					return err
 				}
-				if !imp.trackIDs[tid] || strings.TrimSpace(name) == "" {
+				if _, ok := imp.trackDirs[tid]; !ok || strings.TrimSpace(name) == "" {
 					skc++
 					continue
 				}
@@ -1130,7 +1183,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			if err := rll.Scan(&tid, &locked, &ver); err != nil {
 				return err
 			}
-			if !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok {
 				skll++
 				continue
 			}
@@ -1169,7 +1222,7 @@ func (imp *sqliteImporter) migrateUserState(ctx context.Context, tx pgx.Tx) erro
 			if err := rows.Scan(&uid, &tid, &loved, &lovedAt, &playCount, &listenedMS, &lastPlayed); err != nil {
 				return err
 			}
-			if !imp.userIDs[uid] || !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok || !imp.userIDs[uid] {
 				sk++
 				continue
 			}
@@ -1207,7 +1260,7 @@ func (imp *sqliteImporter) migrateUserState(ctx context.Context, tx pgx.Tx) erro
 			if err := rows.Scan(&id, &tid, &uid, &startedAt, &reportedMS, &counted, &pbState, &clientStarted); err != nil {
 				return err
 			}
-			if !imp.userIDs[uid] || !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok || !imp.userIDs[uid] {
 				sk++
 				continue
 			}
@@ -1334,7 +1387,7 @@ func (imp *sqliteImporter) migratePlaylists(ctx context.Context, tx pgx.Tx) erro
 			if err := rt.Scan(&pid, &tid, &pos); err != nil {
 				return err
 			}
-			if !imp.plIDs[pid] || !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok || !imp.plIDs[pid] {
 				skt++
 				continue
 			}
@@ -1419,12 +1472,12 @@ func (imp *sqliteImporter) migrateEditHistory(ctx context.Context, tx pgx.Tx) er
 						}
 						name := filepath.Join("provider-covers", key+".jpg")
 						if !copied[key] {
-							path, err := imp.copyMusicArtwork(key, []string{filepath.Join(imp.opts.dataDir, "artwork", key)})
+							path, err := imp.copyMusicArtwork(key, item.TrackID)
 							if err != nil {
 								return err
 							}
 							if path == "" {
-								imp.mediaStats.missing++
+								imp.missingMedia("history artwork", key)
 							}
 							copied[key] = true
 						}
@@ -1604,7 +1657,7 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 			if localPath.Valid && localPath.String != "" {
 				cand := imp.resolveMediaCandidate(localPath.String, filepath.Join(imp.opts.dataDir, "podcasts", localPath.String))
 				if cand == "" {
-					imp.mediaStats.missing++
+					imp.missingMedia("podcast episode", id)
 				} else {
 					ext := filepath.Ext(cand)
 					if ext == "" {
@@ -1819,7 +1872,7 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 		imp.record("podcasts", "podcast_resume_prefs", src, n, sk, "")
 	}
 
-	// Queue prefs grouped per user
+	// Stage the original keys for normalizeImportedPodcasts below.
 	if ok, _ := imp.sqliteHasTable(ctx, "podcast_queue_prefs"); ok {
 		src := imp.queryCount(ctx, "podcast_queue_prefs")
 		rows, err := imp.sdb.QueryContext(ctx, `SELECT user_id, podcast_id, action, auto_limit, episode_order, skip_completed, auto_continue FROM podcast_queue_prefs`)
@@ -1835,7 +1888,7 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 			if err := rows.Scan(&uid, &pid, &action, &autoLimit, &order, &skipDone, &autoCont); err != nil {
 				return err
 			}
-			if !imp.userIDs[uid] {
+			if !imp.userIDs[uid] || (pid != "" && !imp.showIDs[pid]) {
 				sk++
 				continue
 			}
@@ -1863,6 +1916,30 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 			}
 		}
 		imp.record("podcasts", "podcast_queue_prefs", src, len(grouped), sk, "grouped per user JSONB")
+	}
+
+	if ok, err := imp.sqliteHasTable(ctx, "podcast_search_settings"); err != nil {
+		return err
+	} else if ok {
+		var raw sql.NullString
+		var filter bool
+		var version int
+		err := imp.sdb.QueryRowContext(ctx, "SELECT regions,filter_explicit,version FROM podcast_search_settings WHERE id=1").Scan(&raw, &filter, &version)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			regions, err := normalizeDirectoryRegions(strings.Split(raw.String, ","))
+			if err != nil {
+				return fmt.Errorf("podcast_search_settings: %w", err)
+			}
+			if !imp.opts.dryRun {
+				if _, err := tx.Exec(ctx, "UPDATE podcast_search_settings SET regions=$1,filter_explicit=$2,version=$3", regions, filter, version); err != nil {
+					return err
+				}
+			}
+			imp.record("podcasts", "podcast_search_settings", 1, 1, 0, "")
+		}
 	}
 
 	// Playback settings
@@ -1899,6 +1976,10 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 			return err
 		}
 		imp.record("podcasts", "podcast_playback_settings", src, n, sk, "")
+	}
+	if !imp.opts.dryRun {
+		_, err := tx.Exec(ctx, normalizeImportedPodcasts)
+		return err
 	}
 	return nil
 }
@@ -2791,7 +2872,7 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 	// Drafts
 	if ok, _ := imp.sqliteHasTable(ctx, "agent_drafts"); ok {
 		src := imp.queryCount(ctx, "agent_drafts")
-		rows, err := imp.sdb.QueryContext(ctx, `SELECT id, user_id, kind, title, payload, evidence, before_values, status, version, approved_version, result, idempotency_key, created_at, updated_at, revert_values, reverted_at FROM agent_drafts`)
+		rows, err := imp.sdb.QueryContext(ctx, `SELECT id, user_id, kind, title, payload, evidence, before_values, status, version, approved_version, result, idempotency_key, created_at, updated_at, revert_values, reverted_at, creation_key, creation_fingerprint, library_id FROM agent_drafts`)
 		if err != nil {
 			return err
 		}
@@ -2801,8 +2882,8 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 			var id, uid, kind, title, payload, evidence, beforeVals, status, cat, uat string
 			var version int
 			var appVer sql.NullInt64
-			var result, idemKey, revertVals, revertedAt sql.NullString
-			if err := rows.Scan(&id, &uid, &kind, &title, &payload, &evidence, &beforeVals, &status, &version, &appVer, &result, &idemKey, &cat, &uat, &revertVals, &revertedAt); err != nil {
+			var result, idemKey, revertVals, revertedAt, creationKey, creationFingerprint, library sql.NullString
+			if err := rows.Scan(&id, &uid, &kind, &title, &payload, &evidence, &beforeVals, &status, &version, &appVer, &result, &idemKey, &cat, &uat, &revertVals, &revertedAt, &creationKey, &creationFingerprint, &library); err != nil {
 				return err
 			}
 			if !imp.userIDs[uid] {
@@ -2811,20 +2892,32 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 			}
 			if !imp.opts.dryRun {
 				var resJSON, revJSON any
+				if creationKey.Valid && !creationFingerprint.Valid && version == 1 && json.Valid([]byte(payload)) {
+					scope := library.String
+					if kind == reviewKindBookTranscript {
+						scope = ""
+					}
+					creationFingerprint = sql.NullString{String: agentCreationFingerprint(kind, scope, title, json.RawMessage(payload)), Valid: true}
+				}
+				if status == "approved" && (kind == "metadata_batch" || kind == albumDraftKind || kind == reviewKindBookTranscript) {
+					// The migrated preview is a new document. Reopen it for review.
+					status, appVer = "pending", sql.NullInt64{}
+				}
+
 				if result.Valid && json.Valid([]byte(result.String)) {
 					resJSON = json.RawMessage(result.String)
 				}
 				if revertVals.Valid && json.Valid([]byte(revertVals.String)) {
 					revJSON = json.RawMessage(revertVals.String)
 				}
-				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_drafts(id,user_id,kind,title,payload,evidence,before_values,status,version,approved_version,result,idempotency_key,created_at,updated_at,revert_values,reverted_at)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_drafts(id,user_id,kind,title,payload,evidence,before_values,status,version,approved_version,result,idempotency_key,created_at,updated_at,revert_values,reverted_at,creation_key,creation_fingerprint)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 					ON CONFLICT(id) DO UPDATE SET status=excluded.status,version=excluded.version,result=excluded.result,updated_at=excluded.updated_at`,
 					id, uid, kind, title, jsonRawOr(payload, "{}"), jsonRawOr(evidence, "[]"), jsonRawOr(beforeVals, "{}"),
 					status, version, nullableInt64(appVer), resJSON, nullStringPtr(idemKey),
 					parseSQLiteTime(sql.NullString{String: cat, Valid: true}, time.Now().UTC()),
 					parseSQLiteTime(sql.NullString{String: uat, Valid: true}, time.Now().UTC()),
-					revJSON, parseNullableTime(revertedAt)); err != nil {
+					revJSON, parseNullableTime(revertedAt), nullStringPtr(creationKey), nullStringPtr(creationFingerprint)); err != nil {
 					return err
 				}
 			}
@@ -2876,7 +2969,8 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 	// Tasks
 	if ok, _ := imp.sqliteHasTable(ctx, "agent_tasks"); ok {
 		src := imp.queryCount(ctx, "agent_tasks")
-		rows, err := imp.sdb.QueryContext(ctx, `SELECT id, user_id, library_id, status, stage, parameters, checkpoint, counts, results, error_code, version, created_at, updated_at FROM agent_tasks`)
+		rows, err := imp.sdb.QueryContext(ctx, `SELECT id, user_id, library_id, status, stage, parameters, checkpoint, counts, results, error_code, version, created_at, updated_at,
+			credential_id IS NULL AND schedule_key IS NULL, connection_version, schedule_key FROM agent_tasks`)
 		if err != nil {
 			return err
 		}
@@ -2886,21 +2980,37 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 			var id, uid, status, stage, params, counts, results, cat, uat string
 			var lid, errCode sql.NullString
 			var checkpoint, ver int
-			if err := rows.Scan(&id, &uid, &lid, &status, &stage, &params, &checkpoint, &counts, &results, &errCode, &ver, &cat, &uat); err != nil {
+			var interactive bool
+			var connectionVersion sql.NullInt64
+			var scheduleKey sql.NullString
+			if err := rows.Scan(&id, &uid, &lid, &status, &stage, &params, &checkpoint, &counts, &results, &errCode, &ver, &cat, &uat,
+				&interactive, &connectionVersion, &scheduleKey); err != nil {
 				return err
 			}
 			if !imp.userIDs[uid] {
 				sk++
 				continue
 			}
+			var snapshot struct {
+				IDs      []string `json:"track_ids"`
+				ManualAI bool     `json:"_manual_ai_authorized"`
+			}
+			if json.Unmarshal([]byte(params), &snapshot) != nil || snapshot.IDs == nil || checkpoint < 0 || checkpoint > len(snapshot.IDs) {
+				return fmt.Errorf("agent_tasks %s: invalid track snapshot or checkpoint", id)
+			}
+			if status == "running" || status == "queued" || status == "cancel_requested" || status == "retry_wait" {
+				status = "interrupted"
+			}
+			scheduleID, _, _ := strings.Cut(scheduleKey.String, ":")
 			if !imp.opts.dryRun {
-				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_tasks(id,user_id,library_id,status,stage,parameters,track_ids,checkpoint,counts,results,error_code,version,created_at,updated_at)
-					VALUES($1,$2,$3,$4,$5,$6,'{}'::text[],$7,$8,$9,$10,$11,$12,$13)
-					ON CONFLICT(id) DO UPDATE SET status=excluded.status,stage=excluded.stage,checkpoint=excluded.checkpoint,updated_at=excluded.updated_at`,
-					id, uid, lid.String, status, stage, jsonRawOr(params, "{}"), checkpoint,
-					jsonRawOr(counts, "{}"), jsonRawOr(results, "[]"), nullStringPtr(errCode), ver,
+				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_tasks(id,user_id,library_id,status,stage,parameters,track_ids,checkpoint,counts,results,error_code,version,created_at,updated_at,schedule_id)
+					VALUES($1,$2,$3,$4,$5,$6::jsonb || jsonb_build_object('_manual_ai_authorized',$14::boolean,'_connection_version',$15::integer),
+						'{}'::text[],$7,$8,$9,$10,$11,$12,$13,nullif($16,''))
+					ON CONFLICT(id) DO NOTHING`,
+					id, uid, lid.String, status, stage, params, checkpoint,
+					counts, results, nullStringPtr(errCode), ver,
 					parseSQLiteTime(sql.NullString{String: cat, Valid: true}, time.Now().UTC()),
-					parseSQLiteTime(sql.NullString{String: uat, Valid: true}, time.Now().UTC())); err != nil {
+					parseSQLiteTime(sql.NullString{String: uat, Valid: true}, time.Now().UTC()), interactive && snapshot.ManualAI, connectionVersion, scheduleID); err != nil {
 					return err
 				}
 			}
@@ -2910,6 +3020,11 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 			return err
 		}
 		imp.record("assistant", "go_agent_tasks", src, n, sk, "")
+		if !imp.opts.dryRun {
+			if _, err := tx.Exec(ctx, normalizeImportedInspections); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Schedules
@@ -3023,47 +3138,44 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 	// Assistant preferences
 	if ok, _ := imp.sqliteHasTable(ctx, "agent_preferences"); ok {
 		src := imp.queryCount(ctx, "agent_preferences")
-		rows, err := imp.sdb.QueryContext(ctx, `SELECT user_id, value FROM agent_preferences`)
+		rows, err := imp.sdb.QueryContext(ctx, `SELECT p.user_id,p.value,u.profile FROM agent_preferences p JOIN users u ON u.id=p.user_id`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		n, sk := 0, 0
+		n, sk, policies := 0, 0, 0
 		for rows.Next() {
-			var uid, val string
-			if err := rows.Scan(&uid, &val); err != nil {
+			var uid, val, profile string
+			if err := rows.Scan(&uid, &val, &profile); err != nil {
 				return err
 			}
 			if !imp.userIDs[uid] {
 				sk++
 				continue
 			}
-			var prefs struct {
-				Retention *int  `json:"retention_days"`
-				Summary   *bool `json:"context_summary"`
-				Memory    *bool `json:"long_term_memory"`
-				MaxCalls  *int  `json:"chat_max_calls"`
+			prefs, err := sqliteAssistantPreferences(val, profile)
+			if err != nil {
+				return fmt.Errorf("agent_preferences %s: %w", uid, err)
 			}
-			_ = json.Unmarshal([]byte(val), &prefs)
-			ret, sum, mem, maxC := 30, true, true, 12
-			if prefs.Retention != nil {
-				ret = *prefs.Retention
-			}
-			if prefs.Summary != nil {
-				sum = *prefs.Summary
-			}
-			if prefs.Memory != nil {
-				mem = *prefs.Memory
-			}
-			if prefs.MaxCalls != nil {
-				maxC = *prefs.MaxCalls
+			if prefs.Policy != nil {
+				policies++
 			}
 			if !imp.opts.dryRun {
 				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_assistant_preferences(user_id,retention_days,context_summary,long_term_memory,chat_max_calls)
 					VALUES($1,$2,$3,$4,$5)
 					ON CONFLICT(user_id) DO UPDATE SET retention_days=excluded.retention_days,context_summary=excluded.context_summary,
-					long_term_memory=excluded.long_term_memory,chat_max_calls=excluded.chat_max_calls`, uid, ret, sum, mem, maxC); err != nil {
+					long_term_memory=excluded.long_term_memory,chat_max_calls=excluded.chat_max_calls`, uid, prefs.Retention, prefs.Summary, prefs.Memory, prefs.MaxCalls); err != nil {
 					return err
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_notification_preferences(user_id,settings)
+					VALUES($1,$2) ON CONFLICT DO NOTHING`, uid, prefs.agentNotificationSettings); err != nil {
+					return err
+				}
+				if p := prefs.Policy; p != nil {
+					if _, err := tx.Exec(ctx, `INSERT INTO go_agent_application_policies(user_id,mode,kinds,version)
+						VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, uid, p.Mode, p.Kinds, p.Version); err != nil {
+						return err
+					}
 				}
 			}
 			n++
@@ -3072,6 +3184,8 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 			return err
 		}
 		imp.record("assistant", "go_agent_assistant_preferences", src, n, sk, "")
+		imp.record("assistant", "go_agent_notification_preferences", src, n, sk, "")
+		imp.record("assistant", "go_agent_application_policies", policies, policies, 0, "")
 	}
 	return nil
 }
@@ -3311,22 +3425,6 @@ func stringOr(v any, fallback string) string {
 		return s
 	}
 	return fallback
-}
-
-func sliceOrEmpty(v any) []string {
-	if s, ok := v.([]string); ok {
-		return s
-	}
-	if arr, ok := v.([]any); ok {
-		out := make([]string, 0, len(arr))
-		for _, item := range arr {
-			if str, ok := item.(string); ok {
-				out = append(out, str)
-			}
-		}
-		return out
-	}
-	return []string{}
 }
 
 func mapOrEmpty(v any) object {

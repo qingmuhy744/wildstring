@@ -9,7 +9,7 @@ func observeAgentIDs(value any, observed map[string]bool) {
 	switch value := value.(type) {
 	case map[string]any:
 		for key, item := range value {
-			if key == "id" || key == "track_id" || key == "candidate_id" || key == "item_id" || key == "book_id" {
+			if key == "id" || key == "track_id" || key == "candidate_id" || key == "item_id" || key == "book_id" || key == "job_id" || key == "reference_book_id" {
 				if id, ok := item.(string); ok && id != "" {
 					observed[id] = true
 				}
@@ -31,33 +31,8 @@ func (s *server) agentCreateModelDraft(r *http.Request, u user, raw json.RawMess
 		return nil, "", failure(422, "agent_invalid_input")
 	}
 	switch envelope.Kind {
-	case "playlist":
-		var input agentDraftInput
-		if err := decodeScopedArgs(raw, &input); err != nil {
-			return nil, "", err
-		}
-		doc, id, err := s.agentCreateDraft(r.Context(), u, input, observed)
-		if err != nil {
-			return nil, "", err
-		}
-		result, err := s.agentMaybeAutoApply(r, u, id, envelope.Kind, doc)
-		return result, id, err
-	case "metadata", "metadata_batch":
-		items, err := parseAgentMetadataItems(envelope.Kind, envelope.Payload)
-		if err != nil {
-			return nil, "", err
-		}
-		for _, item := range items {
-			if !observed[item.TrackID] {
-				return nil, "", failure(422, "agent_track_not_observed")
-			}
-		}
-		doc, id, err := s.agentCreateMetadataDraft(r, u, raw)
-		if err != nil {
-			return nil, "", err
-		}
-		result, err := s.agentMaybeAutoApply(r, u, id, envelope.Kind, doc)
-		return result, id, err
+	case "playlist", "metadata", "metadata_batch", reviewKindBookTranscript:
+		return s.createAgentProposal(r, u, raw, true, observed)
 	case "lyrics":
 		var payload agentLyricPayload
 		if err := decodeScopedArgs(envelope.Payload, &payload); err != nil {

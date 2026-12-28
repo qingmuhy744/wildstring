@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,16 +37,18 @@ const (
 )
 
 type providerSettings struct {
-	Version     int      `json:"version"`
-	Enabled     bool     `json:"enabled"`
-	AutoNew     bool     `json:"auto_new"`
-	MusicBrainz bool     `json:"musicbrainz"`
-	LastFM      bool     `json:"lastfm"`
-	CAA         bool     `json:"caa"`
-	AcoustID    bool     `json:"acoustid"`
-	Priority    []string `json:"priority"`
-	PublicURL   string   `json:"public_url"`
-	ProxyMode   string   `json:"proxy_mode"`
+	Version      int      `json:"version"`
+	Enabled      bool     `json:"enabled"`
+	AutoNew      bool     `json:"auto_new"`
+	MusicBrainz  bool     `json:"musicbrainz"`
+	LastFM       bool     `json:"lastfm"`
+	AppleMusic   *bool    `json:"apple_music,omitempty"`
+	ListenBrainz *bool    `json:"listenbrainz,omitempty"`
+	CAA          bool     `json:"caa"`
+	AcoustID     bool     `json:"acoustid"`
+	Priority     []string `json:"priority"`
+	PublicURL    string   `json:"public_url"`
+	ProxyMode    string   `json:"proxy_mode"`
 }
 
 type providerCredentials struct {
@@ -97,6 +100,7 @@ func publicProviderSettings(p providerSettings, c providerCredentials) object {
 	_, fpErr := exec.LookPath("fpcalc")
 	return object{
 		"version": p.Version, "enabled": p.Enabled, "auto_new": p.AutoNew, "musicbrainz": p.MusicBrainz, "lastfm": p.LastFM,
+		"apple_music": p.AppleMusic == nil || *p.AppleMusic, "listenbrainz": p.ListenBrainz == nil || *p.ListenBrainz,
 		"caa": p.CAA, "acoustid": p.AcoustID, "priority": p.Priority, "public_url": p.PublicURL, "proxy_mode": p.ProxyMode,
 		"lastfm_configured": c.APIKey != "" && c.APISecret != "", "acoustid_configured": c.AcoustID != "",
 		"fingerprint_available": fpErr == nil, "proxy_configured": c.ProxyURL != "",
@@ -179,6 +183,12 @@ func (s *server) saveProviderConfig(w http.ResponseWriter, r *http.Request, u us
 	}
 	if current.Version != body.Version {
 		return failure(409, "settings_version_conflict")
+	}
+	if body.AppleMusic == nil {
+		body.AppleMusic = current.AppleMusic
+	}
+	if body.ListenBrainz == nil {
+		body.ListenBrainz = current.ListenBrainz
 	}
 	previous := creds
 	for _, update := range []struct{ dest, value *string }{
@@ -345,7 +355,16 @@ func (s *server) requestProvider(ctx context.Context, settings providerSettings,
 	status = response.StatusCode
 	var result object
 	if status == http.StatusOK || (endpoint == lastfmAPI && status == http.StatusForbidden) {
-		err = json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result)
+		decoder := json.NewDecoder(io.LimitReader(response.Body, 4<<20))
+		if endpoint == listenBrainzSimilar {
+			var artists []any
+			err = decoder.Decode(&artists)
+			if artists != nil {
+				result = object{"artists": artists}
+			}
+		} else {
+			err = decoder.Decode(&result)
+		}
 		if err == nil && endpoint == lastfmAPI && result["error"] == float64(33) {
 			return nil, providerRemoteError{"lastfm_error_33", status, false}
 		}
@@ -357,6 +376,16 @@ func (s *server) requestProvider(ctx context.Context, settings providerSettings,
 		return nil, providerRemoteError{"provider_invalid_response", status, false}
 	}
 	switch u.Hostname() {
+	case "rss.marketingtools.apple.com":
+		if _, ok := recMap(result["feed"])["results"].([]any); !ok {
+			return nil, failure(502, "apple_music_invalid_response")
+		}
+	case "musicbrainz.org":
+		if endpoint == musicBrainzAPI+"artist" {
+			if _, ok := result["artists"].([]any); !ok {
+				return nil, failure(502, "musicbrainz_invalid_response")
+			}
+		}
 	case "ws.audioscrobbler.com":
 		if code, ok := result["error"].(float64); ok {
 			switch code {
@@ -378,10 +407,19 @@ func (s *server) requestProvider(ctx context.Context, settings providerSettings,
 
 func (s *server) cachedProvider(ctx context.Context, cfg providerSettings, creds providerCredentials, endpoint string, values url.Values, force bool, budget *recommendationBudget) (object, error) {
 	key := importID(endpoint, values.Encode())
+	if budget != nil {
+		key = "rec:" + importID(strconv.Itoa(cfg.Version), endpoint, values.Encode())
+	}
 	if !force {
 		var result object
 		err := s.db.QueryRow(ctx, "SELECT result FROM music_provider_cache WHERE cache_key=$1 AND expires_at>now()", key).Scan(&result)
 		if err == nil {
+			if budget != nil {
+				if code := remoteText(result["error"]); code != "" {
+					return nil, failure(502, code)
+				}
+				return object(recMap(result["payload"])), nil
+			}
 			return result, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -396,9 +434,29 @@ func (s *server) cachedProvider(ctx context.Context, cfg providerSettings, creds
 		budget.remaining--
 	}
 	result, err := s.requestProvider(ctx, cfg, creds, endpoint, values, false)
-	if err == nil {
-		_, err = s.db.Exec(ctx, `INSERT INTO music_provider_cache VALUES($1,$2,now()+interval '12 hours')
-		 ON CONFLICT(cache_key) DO UPDATE SET result=excluded.result,expires_at=excluded.expires_at`, key, result)
+	ttl := 12 * time.Hour
+	entry := result
+	if budget != nil {
+		ttl = 24 * time.Hour
+		if strings.HasPrefix(endpoint, appleFeed) || values.Get("method") == "chart.getTopTracks" {
+			ttl = 6 * time.Hour
+		}
+		entry = object{"payload": result}
+		if err != nil {
+			ttl = 5 * time.Minute
+			entry = object{"error": recError(err)}
+		}
+	} else if err != nil {
+		return nil, err
 	}
-	return result, err
+	_, cacheErr := s.db.Exec(ctx, `INSERT INTO music_provider_cache VALUES($1,$2,now()+$3::interval)
+   ON CONFLICT(cache_key) DO UPDATE SET result=excluded.result,expires_at=excluded.expires_at`, key, entry, ttl)
+	if err != nil {
+		return nil, err
+	}
+	if budget != nil && cacheErr == nil {
+		_, _ = s.db.Exec(ctx, `DELETE FROM music_provider_cache WHERE cache_key LIKE 'rec:%' AND
+    (expires_at<=now() OR cache_key IN (SELECT cache_key FROM music_provider_cache WHERE cache_key LIKE 'rec:%' ORDER BY expires_at DESC OFFSET 300))`)
+	}
+	return result, cacheErr
 }

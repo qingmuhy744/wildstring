@@ -609,7 +609,7 @@ func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, 
 
 func (s *server) waitPluginPermit(ctx context.Context, id string, options pluginRateOptions) error {
 	for {
-		res, err := s.reservePluginRequest(ctx, id, options, "permit", 0)
+		res, err := s.reservePluginRequest(ctx, id, options)
 		if err != nil {
 			return err
 		}

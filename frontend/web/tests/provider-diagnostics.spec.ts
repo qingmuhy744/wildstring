@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { login, manageTab, test } from './helpers';
+import { captureExperience, login, manageTab, section, test } from './helpers';
 
 async function management(page: Page) {
   if (await page.getByLabel('浏览方式', { exact: true }).isVisible())
@@ -17,6 +17,91 @@ async function refreshTrack(page: Page) {
   await dialog.getByRole('button', { name: '开始更新', exact: true }).click();
   return dialog;
 }
+
+test('真实后端：管理员允许联网来源，个人分别保存本库和库外选择', async ({ page }) => {
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const providers = '/api/v1/manage/providers';
+  const prefs = '/api/v1/recommendations/preferences';
+  const read = async (path: string) => (await page.request.get(path)).json();
+  const {
+    lastfm_configured,
+    proxy_configured,
+    environment_proxy_configured,
+    acoustid_configured,
+    fingerprint_available,
+    ...original
+  } = await read(providers);
+  // Only settings use the real service. Never generate a batch with the test settings.
+  await page.route('**/api/v1/recommendations/daily', (route) =>
+    route.fulfill({ json: { engine: 'local', items: [] } }),
+  );
+  await settings(page);
+  const apple = page.getByRole('checkbox', { name: /允许.*Apple Music/ });
+  const similar = page.getByRole('checkbox', { name: /允许.*ListenBrainz/ });
+  await expect(apple).toBeDisabled();
+  await expect(similar).toBeDisabled();
+  await page.getByLabel('新导入自动查询').uncheck();
+  await page.getByLabel('启用联网资料', { exact: true }).check();
+  await expect(apple).toBeChecked();
+  await expect(similar).toBeChecked();
+  await similar.uncheck();
+  await apple.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-admin');
+  const save = page.getByRole('button', { name: '保存联网设置' });
+  try {
+    await save.click();
+    await expect(page.getByText('联网设置已保存。')).toBeVisible();
+    expect(await read(providers)).toMatchObject({ apple_music: true, listenbrainz: false });
+    expect((await read(prefs)).source_capabilities.sources).not.toContain('listenbrainz_artists');
+    await similar.check();
+    const updated = page.waitForResponse(
+      (res) => res.url().endsWith(providers) && res.request().method() === 'PUT',
+    );
+    await save.click();
+    expect((await updated).ok()).toBe(true);
+    // Management can switch from all libraries to the first library. Read back in the same scope.
+    const loading = page.waitForResponse('**' + prefs);
+    await section(page, '推荐');
+    const loaded = await loading;
+    const { source_capabilities: _caps, ...before } = await loaded.json();
+    const library = loaded.request().headers()['x-wildstring-library'];
+    const scoped = { ...headers, 'X-Wildstring-Library': library };
+    await page.getByText('推荐偏好', { exact: true }).click();
+    const form = page.locator('#recommendation-preferences');
+    const local = form.getByRole('group', { name: '本库推荐的可选联网来源' });
+    await local.getByLabel('Apple Music 地区榜单').check();
+    await local.getByLabel('ListenBrainz 相似艺人').check();
+    await form.getByLabel('启用库外收歌建议').check();
+    const external = form.getByRole('group', { name: '库外推荐，留给自己慢慢收' });
+    await expect(external.getByLabel('ListenBrainz 相似艺人')).toHaveCount(0);
+    await external.getByLabel('Apple Music 地区榜单').check();
+    await external.getByLabel('收歌建议更新频率').selectOption('0');
+    await external.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await captureExperience(page, 'recommendation-real');
+    await form.getByRole('button', { name: '保存推荐偏好' }).click();
+    await expect(page.getByText(/偏好已保存/)).toBeVisible();
+    const saved = await (await page.request.get(prefs, { headers: scoped })).json();
+    const restored = await page.request.put(prefs, {
+      headers: scoped,
+      data: { ...before, version: saved.version },
+    });
+    expect(restored.ok()).toBe(true);
+    expect(saved.sources).toEqual([
+      ...before.sources,
+      'apple_music_charts',
+      'listenbrainz_artists',
+    ]);
+    expect(saved.external_sources).toEqual([...before.external_sources, 'apple_music_charts']);
+    expect(saved.source_capabilities.external_sources).toEqual(['apple_music_charts']);
+  } finally {
+    const restored = await page.request.put(providers, {
+      headers,
+      data: { ...original, version: (await read(providers)).version },
+    });
+    expect(restored.ok()).toBe(true);
+  }
+});
 
 test('AcoustID 区分无效应用密钥和未测试本机指纹，缺少分项时延不显示 NaN', async ({
   page,

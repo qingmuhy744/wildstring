@@ -35,10 +35,14 @@ func init() {
 	props := paging()
 	props["status"], props["summary"] = text, flag
 	add("list_drafts", "List your drafts.", "drafts:write", true, props, nil)
-	add("create_draft", "Create a playlist draft; its returned status reflects the user application policy and the credential scope.", "drafts:write", false, object{"kind": text, "library_id": text, "title": text, "payload": object{"type": "object"}, "evidence": object{"type": "array", "items": object{"type": "object"}}}, []string{"kind", "title", "payload"})
-	add("reject_draft", "Reject your pending draft.", "drafts:write", false, object{"draft_id": text, "version": integer}, []string{"draft_id", "version"})
-	add("apply_draft", "Apply a previously session-approved draft.", "drafts:apply", false, object{"draft_id": text, "version": integer, "idempotency_key": text, "preview_digest": text}, []string{"draft_id", "version", "idempotency_key"})
-	add("revert_draft", "Revert an eligible recently applied draft.", "drafts:apply", false, object{"draft_id": text, "version": integer}, []string{"draft_id", "version"})
+	for _, name := range []string{"create_draft", "reject_draft", "apply_draft", "revert_draft"} {
+		def := agentMCPSchemas[name]
+		scope := "drafts:write"
+		if name == "apply_draft" || name == "revert_draft" {
+			scope = "drafts:apply"
+		}
+		agentTools = append(agentTools, object{"name": name, "description": def["description"], "scope": scope, "read_only": false, "input_schema": object(def["inputSchema"].(map[string]any))})
+	}
 	add("submit_inspection", "Start a bounded authorized inspection.", "tasks:write", false, object{"scope": text, "track_ids": array, "max_tracks": integer, "max_calls": number, "connection_id": text, "use_ai": flag, "rules": array, "library_id": text}, nil)
 	props = paging()
 	props["summary"] = flag
@@ -210,8 +214,9 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		if err := json.Unmarshal(raw, &discriminator); err != nil {
 			return nil, failure(422, "agent_invalid_input")
 		}
-		if discriminator.Kind == albumDraftKind {
-			return s.createAlbumDraft(r, u, raw, true)
+		if discriminator.Kind == reviewKindBookTranscript || discriminator.Kind == albumDraftKind || discriminator.Kind == "playlist" || discriminator.Kind == "metadata" || discriminator.Kind == "metadata_batch" {
+			doc, _, err := s.createAgentProposal(r, u, raw, true, nil)
+			return doc, err
 		}
 		if discriminator.Kind == "book_curation" || discriminator.Kind == "book_curation_batch" || discriminator.Kind == "book_rule" {
 			doc, _, err := s.agentCreateBookDraft(r, u, raw)
@@ -223,13 +228,6 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 				return nil, err
 			}
 			return s.agentMaybeAutoApply(r, u, id, "intake", doc)
-		}
-		if discriminator.Kind == "metadata" || discriminator.Kind == "metadata_batch" {
-			doc, id, err := s.agentCreateMetadataDraft(r, u, raw)
-			if err != nil {
-				return nil, err
-			}
-			return s.agentMaybeAutoApply(r, u, id, discriminator.Kind, doc)
 		}
 		if discriminator.Kind == "cover" {
 			doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/metadata-review/cover", string(raw), nil, nil)
@@ -262,15 +260,7 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 			}
 			return s.agentMaybeAutoApply(r, u, id, "lyrics", doc)
 		}
-		var body agentDraftInput
-		if err := decodeScopedArgs(raw, &body); err != nil {
-			return nil, err
-		}
-		doc, id, err := s.agentCreateDraft(r.Context(), u, body, nil)
-		if err != nil {
-			return nil, err
-		}
-		return s.agentMaybeAutoApply(r, u, id, "playlist", doc)
+		return nil, failure(422, "agent_invalid_input")
 	case "get_draft":
 		var args struct {
 			DraftID string `json:"draft_id"`
@@ -306,9 +296,7 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		}
 		for _, value := range result["items"].([]any) {
 			item := value.(map[string]any)
-			delete(item, "payload")
-			delete(item, "before")
-			delete(item, "before_values")
+			summarizeAgentDraft(item)
 		}
 		return result, nil
 	case "reject_draft", "apply_draft", "revert_draft":
@@ -317,6 +305,8 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 			Version        int    `json:"version"`
 			IdempotencyKey string `json:"idempotency_key"`
 			PreviewDigest  string `json:"preview_digest"`
+			Summary        *bool  `json:"summary"`
+			LibraryID      string `json:"library_id"`
 		}
 		if err := decodeScopedArgs(raw, &args); err != nil {
 			return nil, err
@@ -324,21 +314,26 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		if args.DraftID == "" || args.Version < 1 {
 			return nil, failure(422, "agent_invalid_input")
 		}
-		var revision, review bool
-		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind='lyrics_revision'),EXISTS(SELECT 1 FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind='podcast_transcript_review')`, args.DraftID, u.ID).Scan(&revision, &review); err != nil {
+		var kind string
+		err := s.db.QueryRow(r.Context(), `SELECT kind FROM go_agent_drafts WHERE id=$1 AND user_id=$2`, args.DraftID, u.ID).Scan(&kind)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
-		if review {
-			if err := s.agentRequireScope(r, u, "library:manage"); err != nil {
+		switch kind {
+		case reviewKindPodcastTranscript:
+			if err = s.agentRequireScope(r, u, "library:manage"); err != nil {
 				return nil, err
 			}
-		}
-		if revision {
+		case reviewKindBookTranscript:
+			if err = s.agentRequireScope(r, u, "books:review"); err != nil {
+				return nil, err
+			}
+		case reviewKindLyricsRevision:
 			return nil, failure(403, "draft_session_required")
 		}
 		if name == "revert_draft" {
 			var recent bool
-			err := s.db.QueryRow(r.Context(), `SELECT updated_at>=now()-interval '7 days' FROM (SELECT updated_at FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind IN ('playlist','metadata','metadata_batch','album_metadata','podcast_transcript_review') UNION ALL SELECT updated_at FROM go_agent_cover_drafts WHERE id=$1 AND user_id=$2) drafts`, args.DraftID, u.ID).Scan(&recent)
+			err := s.db.QueryRow(r.Context(), `SELECT updated_at>=now()-interval '7 days' FROM (SELECT updated_at FROM go_agent_drafts WHERE id=$1 AND user_id=$2 AND kind IN `+mcpRevertibleKinds+` UNION ALL SELECT updated_at FROM go_agent_cover_drafts WHERE id=$1 AND user_id=$2) drafts`, args.DraftID, u.ID).Scan(&recent)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, failure(404, "draft_not_found")
 			}
@@ -362,7 +357,11 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		if name == "apply_draft" {
 			body, _ = json.Marshal(object{"version": args.Version, "idempotency_key": args.IdempotencyKey, "preview_digest": args.PreviewDigest})
 		}
-		return agentCallHandler(r, u, handler, "/api/v1/agent/drafts/"+args.DraftID+"/"+action, string(body), map[string]string{"draft": args.DraftID}, nil)
+		result, err := agentCallHandler(agentToolLibrary(r, args.LibraryID), u, handler, "/api/v1/agent/drafts/"+args.DraftID+"/"+action, string(body), map[string]string{"draft": args.DraftID}, nil)
+		if err != nil {
+			return nil, err
+		}
+		return agentDraftProjection(result, args.Summary)
 	case "submit_inspection":
 		var args struct {
 			agentInspection

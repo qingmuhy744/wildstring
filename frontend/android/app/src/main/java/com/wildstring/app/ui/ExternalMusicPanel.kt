@@ -31,12 +31,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private fun externalSourceLabels(): Map<String, String> = linkedMapOf(
-    "apple_music_charts" to AppLanguage.string(R.string.recommendation_source_apple_music),
-    "lastfm_similar" to AppLanguage.string(R.string.ext_music_src_lastfm_similar),
-    "lastfm_charts" to AppLanguage.string(R.string.ext_music_src_lastfm_charts),
-    "lastfm_tags" to AppLanguage.string(R.string.ext_music_src_lastfm_tags),
-    "lastfm_artists" to AppLanguage.string(R.string.ext_music_src_lastfm_artists)
+private val externalSourceLabels = linkedMapOf(
+    "apple_music_charts" to R.string.recommendation_source_apple_music,
+    "lastfm_similar" to R.string.ext_music_src_lastfm_similar,
+    "lastfm_charts" to R.string.ext_music_src_lastfm_charts,
+    "lastfm_tags" to R.string.ext_music_src_lastfm_tags,
+    "lastfm_artists" to R.string.ext_music_src_lastfm_artists,
 )
 private fun localizeExternalSummary(summary: String): String = when (summary) {
     "Apple Music 中国大陆榜" -> AppLanguage.string(R.string.rec_apple_cn)
@@ -95,8 +95,8 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
                 }
                 musicDate(page.nextRefreshAt)?.let { Text(stringResource(R.string.ext_music_next_update, it), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
                 if (page.stale) Text(stringResource(R.string.ext_music_stale_hint), style = MaterialTheme.typography.bodySmall)
-                page.sourceStatus.filter { it.status != "disabled" }.forEach { source -> Text("${externalSourceLabels()[source.id] ?: recommendationSource(source.id)} · ${if (source.status == "ok") stringResource(R.string.ext_music_source_ok, source.candidateCount, source.matched) else if (source.status == "empty") stringResource(R.string.ext_music_source_empty) else stringResource(R.string.ext_music_source_unavailable)}", style = MaterialTheme.typography.bodySmall) }
-                page.warnings.forEach { warning -> Text("${externalSourceLabels()[warning.source] ?: recommendationSource(warning.source)}：${recommendationIssue(warning.code)}", style = MaterialTheme.typography.bodySmall) }
+                page.sourceStatus.filter { it.status != "disabled" }.forEach { source -> Text("${recommendationSource(source.id, externalSourceLabels)} · ${if (source.status == "ok") stringResource(R.string.ext_music_source_ok, source.candidateCount, source.matched) else if (source.status == "empty") stringResource(R.string.ext_music_source_empty) else stringResource(R.string.ext_music_source_unavailable)}", style = MaterialTheme.typography.bodySmall) }
+                page.warnings.distinct().forEach { Text(it.description(externalSourceLabels), style = MaterialTheme.typography.bodySmall) }
             }
         }
         items(entries, key = { it.externalId }) { item ->
@@ -106,10 +106,10 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
                     Text(item.name, style = MaterialTheme.typography.titleMedium)
                     Text(item.artists.joinToString(" / "), style = MaterialTheme.typography.bodyMedium)
                     item.album?.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.ext_music_album_prefix, it), style = MaterialTheme.typography.bodySmall) }
-                    if (!item.inLibrary) {
+                    if (!item.inLibrary && (item.evidence.isEmpty() || !item.reason.endsWith("；尚未与本库精确匹配"))) {
                         Text(localizeExternalReason(item.reason), style = MaterialTheme.typography.bodySmall)
                     }
-                    item.evidence.forEach { Text("${externalSourceLabels()[it.source] ?: recommendationSource(it.source)} · ${localizeExternalSummary(it.summary)}", style = MaterialTheme.typography.bodySmall) }
+                    item.evidence.forEach { Text(localizeExternalSummary(it.summary), style = MaterialTheme.typography.bodySmall) }
                     Text(when {
                         versions.isNotEmpty() -> stringResource(R.string.ext_music_in_library_versions, versions.size)
                         item.inLibrary -> stringResource(R.string.ext_music_in_library)
@@ -165,8 +165,16 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
         )
     }
     if (settings) preferences?.let { original -> ExternalMusicSettings(original, connections, connectionsError, action.busy, action.message, { settings = false }) { updated -> scope.launch { action.run {
-        preferences = vm.repository.api().saveRecommendationPreferences(updated); settings = false
-        result = vm.repository.agentApi().externalMusic(); action.message = AppLanguage.string(R.string.ext_music_settings_saved)
+        val saved = vm.repository.api().saveRecommendationPreferences(updated.writeBody())
+        preferences = saved
+        settings = false
+        // Loading /external here could generate a new batch just by saving the settings.
+        if (!saved.externalEnabled || !original.externalEnabled) {
+            result = ExternalMusicResult(status = if (saved.externalEnabled) "manual" else "disabled")
+        } else if (saved.externalRefreshDays != original.externalRefreshDays) {
+            result = result?.copy(nextRefreshAt = null)
+        }
+        action.message = AppLanguage.string(R.string.ext_music_settings_saved)
     } } } }
 }
 
@@ -181,22 +189,20 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
             Text(stringResource(R.string.ext_music_refresh_interval_title), style = MaterialTheme.typography.titleSmall)
             Text(stringResource(R.string.ext_music_refresh_interval_hint), style = MaterialTheme.typography.bodySmall)
             SimpleRecommendationChoice(listOf("0" to stringResource(R.string.ext_music_interval_manual), "1" to stringResource(R.string.ext_music_interval_daily), "3" to stringResource(R.string.ext_music_interval_3d), "7" to stringResource(R.string.ext_music_interval_7d), "14" to stringResource(R.string.ext_music_interval_14d), "30" to stringResource(R.string.ext_music_interval_30d)), value.externalRefreshDays.toString()) { value = value.copy(externalRefreshDays = it.toInt()) }
-            Text(stringResource(R.string.rec_apple_hint), style = MaterialTheme.typography.bodySmall)
-            externalSourceLabels().forEach { (id, name) ->
-                val checked = id in value.externalSources
-                val toggle = { next: Boolean -> value = value.copy(externalSources = if (next) (value.externalSources + id).distinct() else value.externalSources - id) }
-                Row(Modifier.fillMaxWidth().clickable { toggle(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, toggle, Modifier.testTag("external-source-$id"))
-                    Text(name, Modifier.weight(1f))
-                }
+            val available = value.sourceCapabilities.externalSources
+            RecommendationSources(externalSourceLabels, available, value.externalSources, "external-source") {
+                value = value.copy(externalSources = it)
             }
-            if ("lastfm_tags" in value.externalSources) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.ext_music_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
+            if ("lastfm_tags" in value.externalSources && "lastfm_tags" in available) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.ext_music_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(value.externalUseAi, { value = value.copy(externalUseAi = it) }); Text(stringResource(R.string.ext_music_ai_curate_label)) }
             if (value.externalUseAi) {
-                AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }) { value = value.copy(connectionId = it ?: "local") }
+                AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, allowLocal = true) { value = value.copy(connectionId = it ?: "local") }
                 Text(stringResource(R.string.ext_music_ai_shared_budget_hint), style = MaterialTheme.typography.bodySmall)
                 connectionError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
-    }, confirmButton = { TextButton({ save(value.copy(lastfmTags = tags.split(',', '，').map(String::trim).filter(String::isNotBlank).distinct().take(3))) }, enabled = !busy && (!value.externalEnabled || value.externalSources.isNotEmpty())) { Text(stringResource(R.string.ext_music_save_settings)) } }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.ext_music_cancel)) } })
+    }, confirmButton = {
+        val draft = value.withLastfmTags(tags)
+        TextButton({ save(draft) }, enabled = !busy && draft != original) { Text(stringResource(R.string.ext_music_save_settings)) }
+    }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.ext_music_cancel)) } })
 }

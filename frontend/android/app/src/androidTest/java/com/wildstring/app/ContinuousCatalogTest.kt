@@ -37,6 +37,7 @@ class ContinuousCatalogTest {
     private val albumSongs = (1..12).map { Track("album-song-$it", "专辑曲目 $it", listOf("演唱者"), "V", 12000,
         albumId = "album-v", trackNumber = it) }
     private val requests = CopyOnWriteArrayList<String>()
+    private val failDiscovery = AtomicBoolean(false)
     private val failRange = AtomicBoolean(false)
     private val failAlbum = AtomicBoolean(false)
     private val multiDisc = AtomicBoolean(false)
@@ -81,6 +82,13 @@ class ContinuousCatalogTest {
                         val items = if (order == "desc") sorted.reversed() else sorted
                         val numbers = if (order == "desc") listOf(2, 1) else listOf(1, 2)
                         json(Page(items.drop(offset).take(limit), 12, limit, offset, if (multiDisc.get()) numbers.mapIndexed { index, number -> DiscSummary(number, 6, 72000, index * 6) } else listOf(DiscSummary(1, 12, 144000, 0))))
+                    }
+                    path == "/api/v1/tracks" && url.queryParameter("played_only") == "true" -> {
+                        if (failDiscovery.get()) MockResponse().setResponseCode(503)
+                        else {
+                            val recent = networkGson().toJson(Page(songs.take(6), songs.size, 6, 0))
+                            MockResponse().setHeader("Content-Type", "application/json").setBody(recent)
+                        }
                     }
                     path == "/api/v1/tracks" || path.matches(Regex("/api/v1/artists/[^/]+/tracks")) -> {
                         if (failRange.get() && url.queryParameter("offset") == "150") MockResponse().setResponseCode(503) else page(if (url.queryParameter("sort") == "added_at") songs.reversed() else songs)
@@ -345,6 +353,26 @@ class ContinuousCatalogTest {
             } finally {
                 release.countDown(); holder.join(5000)
                 compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
+    @Test fun discoveryRestoresClearedReleaseFieldsWhileRefreshFails() {
+        MockWebServer().use { server ->
+            fixture(server)
+            val vm = connect(server)
+            try {
+                assertEquals("song-0", vm.state.value.tracks.first().id)
+                compose.onNodeWithTag("nav-library").performClick()
+                compose.waitUntil(10_000) { vm.state.value.tab == "library" && !vm.state.value.loading }
+                failDiscovery.set(true)
+                compose.onNodeWithTag("nav-search").performClick()
+                compose.waitUntil(10_000) { vm.state.value.kind == "discover" && !vm.state.value.loading && vm.state.value.error != null }
+                assertEquals("song-0", vm.state.value.tracks.first().id)
+                compose.onNodeWithTag("discovery-page").assertIsDisplayed()
+                capture("discovery-cached-while-offline.png")
+            } finally {
+                compose.runOnIdle { vm.repository.session.invalidate() }
             }
         }
     }

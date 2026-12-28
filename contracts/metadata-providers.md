@@ -7,7 +7,7 @@
 | 方法与路径（相对 `/api/v1`） | 用途 |
 | --- | --- |
 | GET /manage/providers | 读取公开设置、版本、代理、Last.fm／AcoustID 是否配置及指纹工具是否可用；不返回密钥或代理 URL |
-| PUT /manage/providers | 乐观版本检查保存设置；enabled、auto_new、musicbrainz、lastfm、caa、acoustid、priority、public_url、proxy_mode；可选 api_key/api_secret/acoustid_api_key/proxy_url 更新私密配置 |
+| PUT /manage/providers | 乐观版本检查保存设置；enabled、auto_new、musicbrainz、lastfm、apple_music、listenbrainz、caa、acoustid、priority、public_url、proxy_mode；可选 api_key/api_secret/acoustid_api_key/proxy_url 更新私密配置 |
 | POST /manage/providers/query | `{track_ids: [...]}`，每次 1–100 首；持久排队，活跃任务不重复创建 |
 | POST /manage/providers/refresh | `{scope: track/album/library, id?, mode: missing/all, force: boolean}`；默认 missing、不强制联网；library 不带 id，其余必须带 id；返回 queued、already_active、total |
 | GET /manage/providers/jobs | 当前曲库等待／运行数量与最近 20 个逐曲任务，用于后台进度和打开建议 |
@@ -19,6 +19,8 @@
 | GET /lastfm/callback | 公共授权回调；一次性随机 state 绑定用户，校验有效期与账号启用状态 |
 | PUT /lastfm | `{version, scrobble, now_playing}`，当前用户同步偏好，默认关闭 |
 | DELETE /lastfm | 断开当前账号、删除本地会话凭据、取消待发；不会撤销 Last.fm 上已有记录 |
+
+所有者通过 `apple_music` 和 `listenbrainz` 分别允许两个推荐来源。首次配置时两项跟随联网总开关，旧配置未记录单项开关时也沿用总开关。PUT 省略单项时保留其原值。关闭总开关会阻止所有推荐来源的外发请求。两项不参与自动补资料或曲目标签优先级。用户在[推荐偏好](recommendations.md)里另行选择，选中本库榜单不会打开库外建议。
 
 已结束的查询任务、候选及审阅记录遵循[历史保留规则](history-retention.md#保留规则)。当前版本仍可处理的待决候选与未决草案引用的候选继续保留。
 

@@ -381,7 +381,18 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 		if err != nil {
 			return err
 		}
-		for _, query := range []string{`DELETE FROM go_agent_conversations WHERE scope='book' AND book_id=$1`, `DELETE FROM book_ebook_assets WHERE book_id=$1`, `DELETE FROM book_ebook_sources WHERE book_id=$1`, `DELETE FROM book_reading_progress WHERE book_id=$1`, `DELETE FROM book_personal_items WHERE book_id=$1 AND (kind='annotations' OR (kind='bookmarks' AND state->>'kind'='ebook'))`, `DELETE FROM drive_book_items WHERE book_id=$1 AND kind='ebook'`, `UPDATE books SET path='',sha256='',chapters='[]',total_chars=0,metadata_version=metadata_version+1 WHERE id=$1`} {
+		for _, query := range []string{
+			`DELETE FROM go_agent_conversations WHERE scope='book' AND book_id=$1`,
+			`DELETE FROM book_ebook_assets WHERE book_id=$1`,
+			`DELETE FROM book_ebook_sources WHERE book_id=$1`,
+			`DELETE FROM book_reading_progress WHERE book_id=$1`,
+			`DELETE FROM book_pdf_ink_notes WHERE book_id=$1`,
+			`DELETE FROM book_pdf_ink WHERE book_id=$1`,
+			`DELETE FROM book_pdf_stickies WHERE book_id=$1`,
+			`DELETE FROM book_personal_items WHERE book_id=$1 AND (kind='annotations' OR (kind='bookmarks' AND state->>'kind'='ebook'))`,
+			`DELETE FROM drive_book_items WHERE book_id=$1 AND kind='ebook'`,
+			`UPDATE books SET path='',sha256='',chapters='[]',total_chars=0,metadata_version=metadata_version+1 WHERE id=$1`,
+		} {
 			if _, err = tx.Exec(r.Context(), query, id); err != nil {
 				return err
 			}

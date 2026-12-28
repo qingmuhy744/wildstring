@@ -12,6 +12,8 @@ type Config = {
   auto_new: boolean;
   musicbrainz: boolean;
   lastfm: boolean;
+  apple_music: boolean;
+  listenbrainz: boolean;
   caa: boolean;
   acoustid: boolean;
   priority: string[];
@@ -90,13 +92,18 @@ export function ProviderSettings() {
                 ['auto_new', t('providersPage.autoQueryNew')],
                 ['musicbrainz', t('providersPage.musicbrainz')],
                 ['lastfm', t('providersPage.lastfmData')],
+                ['apple_music', t('providersPage.appleMusicRecommendations')],
+                ['listenbrainz', t('providersPage.listenbrainzRecommendations')],
                 ['caa', t('providersPage.caaWhenMissingCover')],
               ] as const
             ).map(([field, label]) => (
               <label className="check-label" key={field}>
                 <input
                   type="checkbox"
-                  checked={Boolean(config[field])}
+                  checked={config[field]}
+                  disabled={
+                    (field === 'apple_music' || field === 'listenbrainz') && !config.enabled
+                  }
                   onChange={(e) =>
                     setConfig({
                       ...config,

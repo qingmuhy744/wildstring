@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -13,6 +14,7 @@ type schemaMigration struct {
 	version int
 	name    string
 	sql     string
+	apply   func(context.Context, pgx.Tx) error
 }
 
 var schemaMigrations = []schemaMigration{
@@ -88,6 +90,22 @@ CREATE INDEX IF NOT EXISTS music_jobs_library_status_idx ON music_jobs(library_i
 		sql: `ALTER TABLE music_sources DROP CONSTRAINT IF EXISTS music_sources_root_key;
 CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(library_id, root);`,
 	},
+	{
+		version: 5, name: "podcast_follow_and_import_preferences",
+		sql: normalizeImportedPodcasts + backfillSerialPreferences,
+	},
+	{
+		version: 6, name: "restore_imported_inspection_snapshots",
+		sql: normalizeImportedInspections,
+	},
+	{
+		version: 7, name: "restore_imported_cover_drafts",
+		apply: restoreImportedCoverDrafts,
+	},
+	{
+		version: 8, name: "restore_imported_batch_covers",
+		apply: restoreImportedBatchCovers,
+	},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {
@@ -126,7 +144,12 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		if err != nil {
 			return fmt.Errorf("begin migration %d: %w", m.version, err)
 		}
-		if _, err := tx.Exec(ctx, m.sql); err != nil {
+		if m.apply != nil {
+			err = m.apply(ctx, tx)
+		} else {
+			_, err = tx.Exec(ctx, m.sql)
+		}
+		if err != nil {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)
 		}
