@@ -153,8 +153,8 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err = richForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	decode(request("POST", "/api/v1/books/upload?library_id=missing", "owner", richForm.FormDataContentType(), bytes.NewReader(richBody.Bytes())), 404)
-	richID := decode(request("POST", "/api/v1/books/upload?library_id="+lib, "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
+	decode(request("POST", "/api/v1/books?library_id=missing", "owner", richForm.FormDataContentType(), bytes.NewReader(richBody.Bytes())), 404)
+	richID := decode(request("POST", "/api/v1/books?library_id="+lib, "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
 	assetPath := "/api/v1/books/" + richID + "/ebook/assets/0.jpg"
 	asset := request("GET", assetPath, "owner", "", nil)
 	if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/jpeg" {
@@ -177,7 +177,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err = form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	id := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &body), 201)["id"].(string)
+	id := decode(request("POST", "/api/v1/books", "owner", form.FormDataContentType(), &body), 201)["id"].(string)
 	prefix := "/api/v1/books/" + id
 	s.providerTransport = contractTransport(func(req *http.Request) (*http.Response, error) {
 		payload := `{}`
@@ -450,7 +450,7 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	memberFile := bytes.Clone(txtBody.Bytes())
-	txtID := decode(request("POST", "/api/v1/books/upload", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
+	txtID := decode(request("POST", "/api/v1/books", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
 	txtPrefix := "/api/v1/books/" + txtID
 	txtDetail := decode(request("GET", txtPrefix, "owner", "", nil), 200)
 	if summary := txtDetail["ebook_summary"].(map[string]any); summary["format"] != "txt" || summary["spine_count"] != float64(2) || summary["chapter_count"] != float64(1) {
@@ -532,7 +532,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	grant := "/api/v1/book-libraries/" + lib + "/access/reader"
 	add := func(status int) object {
 		t.Helper()
-		return decode(request("POST", "/api/v1/books/upload", "reader", txtForm.FormDataContentType(), bytes.NewReader(memberFile)), status)
+		return decode(request("POST", "/api/v1/books", "reader", txtForm.FormDataContentType(), bytes.NewReader(memberFile)), status)
 	}
 	decode(jsonreq("PUT", grant, "owner", `{"can_add":true}`), 403)
 	decode(jsonreq("PUT", grant, "owner", `{"granted":true}`), 200)

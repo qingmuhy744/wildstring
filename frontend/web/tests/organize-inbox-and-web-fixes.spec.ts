@@ -231,13 +231,10 @@ for (const profile of ['librarian', 'listener']) {
     await page.reload();
     await section(page, '书架');
     await expect(page.getByRole('button', { name: '去处理' })).toHaveCount(0);
-    if (profile === 'librarian') {
-      await expect(page.locator('.bookshelf-upload-btn')).toBeDisabled();
-      await expect(page.getByText(/请联系所有者创建或授权本地副本书库/)).toBeVisible();
-      await evidence(page, info, 'books-upload-disabled');
-    } else {
-      await expect(page.locator('.bookshelf-upload-btn')).toHaveCount(0);
-    }
+    await expect(page.locator('.bookshelf-upload-btn')).toBeEnabled();
+    await expect(page.getByLabel('上传目标')).toHaveValue('');
+    await expect(page.getByLabel('上传目标').getByRole('option')).toHaveCount(1);
+    await evidence(page, info, 'books-upload-personal');
     await section(page, '推荐');
     await expect(page.getByText(/请联系所有者创建或授权音乐库/)).toBeVisible();
     await expect(page.getByRole('button', { name: '前往管理音乐库' })).toHaveCount(0);

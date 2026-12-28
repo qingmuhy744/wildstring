@@ -24,9 +24,6 @@ type agentIntakeInput struct {
 }
 
 func (s *server) agentCreateIntakeDraft(r *http.Request, u user, raw json.RawMessage) (json.RawMessage, string, error) {
-	if err := musicDeletePermission(u); err != nil {
-		return nil, "", err
-	}
 	var input agentIntakeInput
 	if err := decodeScopedArgs(raw, &input); err != nil {
 		return nil, "", err
@@ -58,7 +55,7 @@ func (s *server) agentCreateIntakeDraft(r *http.Request, u user, raw json.RawMes
 		library = input.LibraryID
 	}
 	var item musicReview
-	row := tx.QueryRow(ctx, `SELECT `+musicReviewColumns+` FROM music_intake_reviews WHERE id=$4 AND library_id IN (SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3))`, u.ID, u.Profile, library, input.Payload.ItemID)
+	row := tx.QueryRow(ctx, `SELECT `+musicReviewColumns+` FROM music_intake_reviews WHERE id=$4 AND library_id IN (SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3))`, u.ID, u.Profile, library, input.Payload.ItemID)
 	item, err = readMusicReview(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", failure(404, "intake_not_found")

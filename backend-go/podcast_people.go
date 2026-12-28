@@ -180,7 +180,7 @@ func (s *server) getPodcastPerson(w http.ResponseWriter, r *http.Request, u user
  SELECT DISTINCT e.id AS episode_id,e.metadata->>'title' AS episode_title,e.show_id AS podcast_id,p.title AS podcast_title,e.published_at
  FROM podcast_episode_people a JOIN podcast_episodes e ON a.episode_id=e.id JOIN podcast_shows p ON p.id=e.show_id
  JOIN podcast_episode_transcripts t ON t.episode_id=e.id WHERE a.person_id=$1 AND t.speaker_map_json->>a.speaker_id=a.name
- AND ($2 OR EXISTS(SELECT 1 FROM podcast_catalog_access c WHERE c.show_id=e.show_id AND c.user_id=$3)))
+ AND ($2 OR EXISTS(SELECT 1 FROM podcast_visible_access c WHERE c.show_id=e.show_id AND c.user_id=$3)))
  SELECT jsonb_build_object('id',id,'name',name,'appearances',coalesce((SELECT jsonb_agg(to_jsonb(a)-'published_at' ORDER BY published_at DESC) FROM appearances a),'[]'),
  'batches',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'created_at',created_at,'hit_count',hit_count) ORDER BY created_at DESC)
  FROM podcast_people_batches WHERE $2 AND person_id=$1 AND reverted_at IS NULL),'[]'))

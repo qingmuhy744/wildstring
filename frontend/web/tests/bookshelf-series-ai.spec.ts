@@ -76,7 +76,7 @@ async function upload(
   title: string,
   index?: number | null,
 ): Promise<string> {
-  const response = await page.request.post('/api/v1/books/upload', {
+  const response = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: libraryId,
@@ -478,7 +478,7 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
       expect(patch.ok()).toBeTruthy();
     }
 
-    const txtRes = await page.request.post('/api/v1/books/upload', {
+    const txtRes = await page.request.post('/api/v1/books', {
       headers,
       multipart: {
         library_id: libraryId,

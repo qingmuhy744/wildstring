@@ -57,7 +57,7 @@ func readMusicIntakeSettings(r *http.Request, db queryable, id string) (musicInt
 	return settings, err
 }
 func (s *server) musicIntakeSettings(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), false); err != nil {
 		return err
 	}
 	id, err := s.selectedMusicLibrary(r, u)
@@ -75,7 +75,7 @@ func (s *server) musicIntakeSettings(w http.ResponseWriter, r *http.Request, u u
 var musicPartialSuffix = regexp.MustCompile(`^\.[a-zA-Z0-9_!~\-]{1,15}$`)
 
 func (s *server) saveMusicIntakeSettings(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicDeletePermission(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), true); err != nil {
 		return err
 	}
 	id, err := s.selectedMusicLibrary(r, u)
@@ -177,7 +177,7 @@ func musicIntakeDoc(row musicIntakeRow) object {
 	return object{"id": row.ID, "source_path": row.Path, "state": row.Status, "metadata": object{}, "overrides": object{}, "issues": issues, "version": row.Version, "can_approve": false}
 }
 func (s *server) musicIntakeItems(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), false); err != nil {
 		return err
 	}
 	limit, offset, err := pageValues(r, 100)
@@ -211,7 +211,7 @@ func (s *server) findIntakeRow(r *http.Request, u user) (musicIntakeRow, error) 
 	return musicIntakeRow{}, failure(404, "intake_not_found")
 }
 func (s *server) ignoreMusicIntake(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicDeletePermission(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), true); err != nil {
 		return err
 	}
 	var body struct {
@@ -254,7 +254,7 @@ func (s *server) ignoreMusicIntake(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) retryMusicIntake(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicDeletePermission(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), true); err != nil {
 		return err
 	}
 	var body struct {

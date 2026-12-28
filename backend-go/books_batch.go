@@ -42,9 +42,6 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 		if body.Metadata == nil || body.Carrier != nil || json.Unmarshal(*body.Metadata, &metadata) != nil {
 			return failure(422, "invalid_request")
 		}
-		if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-			return failure(403, "permission_denied")
-		}
 		for key := range metadata {
 			switch key {
 			case "authors", "narrators", "series_name", "publisher", "language", "tags":
@@ -61,9 +58,6 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 			return failure(422, "invalid_request")
 		}
 	case "delete", "rescan", "remove_carrier":
-		if u.Profile != "owner" && u.Profile != "librarian" {
-			return failure(403, "permission_denied")
-		}
 		if body.Metadata != nil {
 			return failure(422, "invalid_request")
 		}

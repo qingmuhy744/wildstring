@@ -4,25 +4,40 @@
 
 ## 书库与权限
 
-每个书库有独立托管根目录、库级存储模式、访问设置和自动配对选项。扫描来源统一保存在 `book_library_sources`，每个目录一条，拥有稳定来源 ID 和独立监听开关。配置删除不应删除源文件。
+每个共享书库有独立托管根目录、库级存储模式、访问设置和自动配对选项。扫描来源统一保存在 `book_sources`，每个目录一条，拥有稳定来源 ID 和独立监听开关。配置删除不应删除源文件。
 
-`GET /api/v1/book-libraries` 返回可访问书库的 ID、名称、存储模式、访问策略（`default_access`）、自动配对状态、外部侧车策略 `external_metadata_mode`、扫描忽略规则 `ignore_patterns` 和版本；仅当调用者为 `owner` 时额外返回 `managed_root` 与每条扫描来源 `{id, root, watch_enabled}`。曲库管理员收到来源数量 `source_count`，用于确定是否显示手动扫描操作。仅具备 `books:manage_libraries` 权限的所有者和曲库管理员收到 `pending_skipped_count`，统计该库状态为 `pending` 的扫描待确认文件。普通成员不接收服务器物理路径。所有者可访问全部书库，其他已登录账号可以访问 `default_access=all` 的库和明确授权的 `restricted` 库。默认访问策略为 `restricted`。
+`GET /api/v1/book-libraries` 只返回本人可访问的书库。`personal=true` 表示个人书架，仅本人可见。其他账号即使是服务器所有者，也不能列出、打开、授权、配置或删除别人的个人书架。个人书架不进入共享成员列表或转写节点授权。此处的私有性由应用授权保证，服务器运维人员仍能在宿主机上读取文件。
+
+共享书库默认 `default_access=restricted`，仅服务器所有者和明确授权的成员可见。`all` 允许所有登录账号读取。升级前的书库和书目仍保留在原库，旧书库默认使用家庭模式，原有阅读记录不迁移到个人书架。没有添加者记录的书籍由管理员处理下架。
+
+列表含 ID、名称、`mode`（`family` 或 `collaboration`）、存储模式、访问策略、自动配对设置、外部侧车策略 `external_metadata_mode`、扫描忽略规则 `ignore_patterns` 和版本。`can_add_ebook` 表示可向本地副本库添加电子书，`can_edit` 和 `can_manage` 分别表示编辑资料和管理书目，`can_manage_adders` 表示可调整已有成员的添加权。共享书库仅向服务器所有者返回 `managed_root` 和来源 `{id, root, watch_enabled}`。其他书库管理员收到来源数量 `source_count`。两者均可查看 `pending_skipped_count` 和书库规则。
 
 `POST /api/v1/book-libraries` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?}`，`PUT /api/v1/book-libraries/{library_id}` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?, external_metadata_mode?, ignore_patterns?, version}` 更新书库名称、默认访问策略、自动配对、扫描来源与每条目录的 `watch_enabled` 自动监听开关（变更 `managed_root` 或 `storage_mode` 需走存储迁移并返回 409 `library_migration_required`）。后台监听循环按 `watch_enabled=1` 目录的文件快照变化自动增量扫描入库，未开启监听的目录仅在手动扫描时纳入。来源可以留空，默认开启自动配对。省略托管目录时使用服务端运行目录下的 `books/<library_id>`。自定义绝对目录须可写且为空，来源须为现存绝对目录。书库与音乐库的托管目录、扫描来源、已保留的迁移目录，以及运行数据、播客和 Web 目录按[共享存储边界](storage-and-podcast-resources.md)校验。硬链接预检和现有库的显式模式迁移使用共享存储契约。
 
 Web 书库配置编辑固定开窗版本。遇版本冲突或响应丢失时重新读取配置并保留草稿。读取结果用于显示名称、访问、自动配对、侧车、忽略规则与来源监听差异。所有者确认后按最新版本覆盖保存，也可以明确放弃草稿后载入最新配置。读取失败时可重新检查，目标已删除时返回列表。
 
-`GET /api/v1/book-libraries/{library_id}/access` 由所有者查看书库的默认策略与当前明确授权账号列表；`PUT /api/v1/book-libraries/{library_id}/access/{user_id}` 由所有者用 `{granted: true|false}` 保存或收回单个账号的明确授权。操作幂等。建库和授权写请求沿用客户端标头检查。撤销明确授权后，公开库的访问仍由库策略提供。
+`GET /api/v1/book-libraries/{library_id}/access` 由该库管理员或服务器所有者查看书库的默认策略与当前明确授权账号列表；`PUT /api/v1/book-libraries/{library_id}/access/{user_id}` 由所有者用 `{granted: true|false}` 保存或收回单个账号的明确授权。操作幂等。建库和授权写请求沿用客户端标头检查。撤销明确授权后，公开库的访问仍由库策略提供。
 
-所有者可在本地副本书库的同一成员接口单独提交 `{can_add: true|false}`。目标必须已有明确成员记录，不能同时提交 `granted`。普通读者与资料编辑员默认没有添加权。取消成员授权同时取消添加权，重新授权默认只读。授权列表的 `members` 只返回本库可调整的成员 ID、用户名和添加状态。书库列表的 `can_manage_adders` 表示可维护该库添加权限，`can_add_ebook` 表示本人的单独授权。Web 从书库管理详情操作，Android 选定书库后从手机「⋯」或平板的成员按钮操作。只有一个书库时直接使用该库。
+服务器所有者和该库管理员可在本地副本书库的同一接口单独提交 `{can_add: true|false}`。目标必须有明确成员记录，不能同时提交 `granted`。取消成员授权同时取消该库职责，重新授权默认只读。授权列表的 `members` 只返回本库可调整的成员 ID、用户名和添加状态。服务器所有者也可用 `/api/v1/sharing/book/{library_id}/members/{user_id}` 分别任命资料编辑员、管理员和审核员，或用 `/api/v1/sharing/book/{library_id}/mode` 切换发布模式。资料编辑员可编辑书目信息、封面和章节标题。管理员还可添加、配对和拆分、重扫、处理待确认文件、下架和恢复。审核与添加、编辑、管理分别授权。单独的添加权不能用于挂载文件、替换封面、配对、编辑或删除已有书目。
 
-成员上传必须明确指定已获准的书库。多库时只选当前范围内唯一可添加的目标，选文件前展示名称和共享范围。只新增书目，不能凭此给已有书目挂载文件、替换封面、配对、编辑或删除。上传到书库的书籍对该库成员可见。阅读进度、便签、手写和识别结果各归本人。合并或拆出 PDF 时，同一事务按书目移动各人的书写数据，保留账号、页码、文件版本与便签 ID。单独拆出音频时这些数据随 PDF 保留。
+### 个人上传与共享
+
+`POST /api/v1/books` 使用 multipart 的 `file` 字段。升级时同步更新服务端和客户端。电子书创建路径已变更，客户端不得在失败后重试旧版上传地址，避免旧服务端将个人上传放入首个可写书库。所有账号省略 `library_id` 时，首次上传自动创建本人专用的本地书架，此后继续写入个人书架。直接新增共享版须明确指定可添加的目标书库。客户端应先提示目标书库及发布方式。成功直接入库返回 201 和 `{id}`。
+
+`POST /api/v1/books/{book_id}/share` 只接受本人个人书架中的电子书。请求含目标本地副本库 `library_id` 与可选的 `fields` 数组。书名和原件始终复制，另可选择 `authors`、`tags`、`description`、`publisher`、`language`、`series_name`、`published_year`。未知字段名返回 422。共享版使用独立的文件和书目 ID。未选择的书架资料、单独上传的封面、修改记录、字段锁、进度、书签、批注、PDF 笔迹与识别结果、AI 对话均不复制。原文件内嵌的资料仍包含在原件中。修改或删除个人版不会改变已提交的副本。
+
+家庭库收到电子书后立即发布。协作库对指定目标上传和主动分享均返回 202 与 `{status:"pending",submission_id}`，仅在审核通过后写入书目。待审文件只能从投稿权限保护的预览入口读取，不出现在普通书架、搜索、AI 工具或下载接口。提交者与参与本版编辑的人不能审核。协作模式限本地副本库。扫描、监听、从待确认文件导入及给已有书目挂载新原文等未接入审核的路径暂停或返回 409 `review_required`。切回家庭模式不会自动发布已有投稿。
+
+书目列表和详情返回 `personal`、`can_share`、`can_withdraw`、`can_edit`、`can_manage` 和 `can_delete`。共享资料的直接编辑记录操作者、时间和前后差异。阅读进度、便签、手写和识别结果各归本人。合并或拆出 PDF 时，同一事务按书目移动各人的书写数据，保留账号、页码、文件版本与便签 ID。单独拆出音频时这些数据随 PDF 保留。
+
+- `POST /api/v1/books/{book_id}/withdraw` 允许添加者在其他账号尚未保存阅读或收听进度、书签、批注、笔迹或便签时撤回共享书。本人使用和审核预览不计入。已有其他人使用时返回 409 `book_already_used`，由管理员决定是否下架。服务端只保留用于判断撤回资格的布尔标记，不返回使用者及其记录。事后清除进度或删除笔记不恢复撤回资格。
+- `POST /api/v1/books/{book_id}/trash` 将书目移入回收站。已发布书目的撤回也进入回收站。书目从检索和阅读入口隐藏，保留原件和所有个人记录。`GET /api/v1/books/trash` 返回有管理权的条目 `{items:[{id,title,library_id}]}`。`POST /api/v1/books/{book_id}/restore` 恢复原 ID 和记录。撤回、下架和恢复均返回 `{ok:true}`。
 
 `GET /api/v1/books` 支持按 `library_id`、`q`（书名、副标题、作者、演播者、系列）、`series_name`（系列名）、`format`（`ebook` / `audiobook` / `audio`）、`progress_status`（`unread` / `in_progress` / `finished`）过滤，并按 `limit`、`offset` 分页，返回 `items`、`total` 与 `has_more`。默认先显示近期继续阅读或收听的书籍，按系列筛选时先显示无卷号条目，再按 `series_index` 升序排列。系列可以同时包含全本电子书和分卷有声书。
 
 列表和 `GET /api/v1/books/{book_id}` 均返回独立的 `metadata_version`、书目标题、副标题、`authors`、`narrators`、`series_name`、`series_index`、`description`、`tags`、封面及载体状态。只读 `ebook_summary` 提供 `format`、`chapter_count`、`spine_count`、`total_chars`，`audiobook_summary` 提供 `total_duration_ms`、`chapter_count`、`codec_summary`。无对应载体或简介时相应值为 `null`。详情另含出版社、年份、语言、ISBN、`overrides` 和 `locked_fields`。书库筛选或单本请求中，无权访问与不存在均返回 404。响应不暴露服务器物理路径，音乐库选择标头不影响书库访问。
 
-Android 书籍详情在书名下显示已知的有声书总时长。右上角「书籍操作」里的「书籍信息」展示格式、简介和同系列书籍，并可跳转到其他分册。具备对应权限的用户还可选择「编辑书籍」。手机进入全屏编辑，平板打开居中弹窗。有上传权限时，可点书名旁的封面或缺图占位图直接选图，封面独立上传。关闭和保存固定在顶部，有未保存的手工修改时关闭需确认。重新扫描和删除在操作菜单中按权限显示，删除保留二次确认。Web 书目详情的「编辑书籍」打开弹窗，按权限提供字段编辑、封面和载体操作。手动保存成功后关闭，失败或有冲突时保留草稿。在线候选仍需按字段处理，应用后保留其他手工修改。书架卡片和详情顶部共用「书目操作」菜单，具备管理权限时可从中重新扫描或删除书目。Google Drive 书库不显示重新扫描。「问 AI 助手」进入书籍对话。带电子书的书目在助手内读取当前账号的批注，有批注时显示「选择批注」。弹窗支持搜索笔记或划线、按章节筛选和跨章复核已选内容。章节名称来自书目页的电子书目录，目录未就绪时显示章节序号。默认均不选，点击「完成」更新提问上下文，取消或关闭保留上次确认的选择。首问只附带主动勾选的笔记文字，未写笔记的划线则使用所选摘录。用于请求批注的书籍 ID、未选批注与整章正文不随提问发送。
+Android 书籍详情在书名下显示已知的有声书总时长。右上角「书籍操作」里的「书籍信息」展示格式、简介和同系列书籍，并可跳转到其他分册。具备对应权限的用户还可选择「编辑书籍」。手机进入全屏编辑，平板打开居中弹窗。有编辑权限时，可点书名旁的封面或缺图占位图直接选图，封面独立上传。关闭和保存固定在顶部，有未保存的手工修改时关闭需确认。从操作菜单按权限管理书目，共享书籍在原生端只能下架或撤回。Web 书目详情的「编辑书籍」打开弹窗，按权限提供字段编辑、封面和载体操作。手动保存成功后关闭，失败或有冲突时保留草稿。在线候选仍需按字段处理，应用后保留其他手工修改。书架卡片和详情顶部共用「书目操作」菜单，按权限显示重新扫描、撤回、下架和永久删除。Google Drive 书库不显示重新扫描。「问 AI 助手」进入书籍对话。带电子书的书目在助手内读取当前账号的批注，有批注时显示「选择批注」。弹窗支持搜索笔记或划线、按章节筛选和跨章复核已选内容。章节名称来自书目页的电子书目录，目录未就绪时显示章节序号。默认均不选，点击「完成」更新提问上下文，取消或关闭保留上次确认的选择。首问只附带主动勾选的笔记文字，未写笔记的划线则使用所选摘录。用于请求批注的书籍 ID、未选批注与整章正文不随提问发送。
 
 Web 阅读器的「问 AI」默认使用右侧浮窗，打开与关闭时保持正文、工具栏和翻页位置不变。宽窗口可点击「固定」切换为左右分栏，按浏览器和账号记住偏好。窄窗口始终使用浮窗。选段提问默认「防剧透」，以选段结尾为界。未选择文字时按当前页可见文字末尾定位。选择短人名可询问身份、经历和关系。使用模型时，人物卡按这三类列出有出处的事实，点击编号可回看对应原文。长选段保留解释、翻译和概括。出处可以跳转并返回。主动确认「全书讨论」后可使用模型对整本书的知识，不上传整书。切换模式重新开始对话并保留输入。受限模式无法保证生成式回答绝无剧透。
 
@@ -36,13 +51,13 @@ Android 阅读器长按选段后可直接打开阅读助手，手机使用已有
 
 候选应用成功后，Web 对照手工草稿的原基线与服务端新值。剩余草稿与远端变更重叠时立即展示差异，用户选择后才提交手工修改。放弃手工草稿时，已保存的候选字段继续生效。
 
-所有角色具备 `books:read`，仍需实际书库授权。所有者和曲库管理员具备书籍编辑、上传（含上传或更换封面）、书库管理和元数据搜刮能力，资料编辑员具备编辑和搜刮能力。涉及服务器路径注册、账号授予书库访问权限和存储模式迁移的操作由所有者执行。读写与删除自己的进度、书签和批注沿用 `personal:read`、`personal:write`。
+所有角色具备 `books:read`，仍需实际书库授权。下文的 `books:write` 和 `books:manage_libraries` 分别要求目标书库的编辑权、管理权。涉及服务器路径注册、账号授予书库访问权限和存储模式迁移的操作由所有者执行。读写与删除自己的进度、书签和批注沿用 `personal:read`、`personal:write`。
 
 ### 管理书目与书库
 
 Web「管理中心 → 书架 → 书库与存储」默认显示库列表。卡片进入管理详情，更多操作按钮与桌面右键共用快捷菜单。所有者在独立页内表单新建或编辑，创建和保存后回到目标库的详情。创建后由用户决定是否扫描。详情提供库概览、扫描与待确认文件或 Drive 同步、成员授权、迁移及删除。使用「在书架中打开」按目标库筛选书目，空库也保留当前筛选。
 
-`DELETE /api/v1/books/{book_id}` 和 `POST /api/v1/books/{book_id}/rescan` 需要 `books:manage_libraries`、实际书库访问授权和客户端标头。所有者和曲库管理员可用该入口及配对拆分。资料编辑员可编辑元数据及章节标题。删除书目返回 204，级联删除账号进度、书签和批注，清理托管副本、电子书缓存，以及 Drive 的服务端索引和服务器热缓存。保留导入源与 Drive 原文件，后续扫描可再次导入。
+`POST /api/v1/books/{book_id}/rescan` 需要书库管理权和客户端标头。`DELETE /api/v1/books/{book_id}` 永久删除个人版仅限本人，永久删除共享版仅限服务器所有者。删除书目返回 204，级联删除账号进度、书签和批注，清理托管副本、电子书缓存，以及 Drive 的服务端索引和服务器热缓存。保留导入源与 Drive 原文件，后续扫描可再次导入。
 
 单书重扫读取该书关联的导入文件、所属分盘目录或直传托管副本，沿用本地修复的元数据与进度保留规则，并刷新封面与便携侧车。已有章节无法安全匹配时按修复冲突返回。Drive 单书重扫返回 409 `remote_storage_local_operation`。
 
@@ -50,7 +65,7 @@ Web「管理中心 → 书架 → 书库与存储」默认显示库列表。卡�
 
 `DELETE /api/v1/books/{book_id}/progress` 可带 `kind=reading|listening`，省略时清除两种载体的当前账号进度。 `POST /api/v1/books/{book_id}/progress/complete` 将该书可用载体的当前账号进度标为完成。两者需要 `personal:write`、书库访问和客户端标头，返回 204，保留书签、批注与其他账号状态。
 
-`DELETE /api/v1/books/{book_id}/carriers/{carrier}` 接受 `ebook` 或 `audiobook`，需要客户端标头、`books:manage_libraries` 和书库访问授权。双载体书返回 200 和 `{id, removed_carrier, requeued_skipped}`。更新保留原书 ID、元数据、封面及另一载体的全部账号数据，并清除自动配对键。电子书移除会清理托管文件、独占解析缓存、阅读进度、阅读书签与批注，包括 PDF 笔迹、识别文字和便签。有声书移除会清理托管文件、音轨章节、收听进度与音频书签。单载体书调用返回 409 `book_carrier_removal_invalid`。
+`DELETE /api/v1/books/{book_id}/carriers/{carrier}` 接受 `ebook` 或 `audiobook`，需要客户端标头和永久删除权。双载体书返回 200 和 `{id, removed_carrier, requeued_skipped}`。更新保留原书 ID、元数据、封面及另一载体的全部账号数据，并清除自动配对键。电子书移除会清理托管文件、独占解析缓存、阅读进度、阅读书签与批注，包括 PDF 笔迹、识别文字和便签。有声书移除会清理托管文件、音轨章节、收听进度与音频书签。单载体书调用返回 409 `book_carrier_removal_invalid`。
 
 本地移除更新托管便携侧车。若被移除的本地电子书来自已注册、可安全读取的 TXT 导入源，且文件当前未通过扫描准入规则，文件立即回到该书的待确认队列，此时 `requeued_skipped` 为 `true`。忽略规则和专用侧车文件名仍生效。Drive 移除仅清理对应载体的服务端索引及缓存。导入源保持只读，符合准入规则的载体以后可以再次扫描入库。
 
@@ -62,8 +77,8 @@ Web「管理中心 → 书架 → 书库与存储」默认显示库列表。卡�
 | --- | --- | --- |
 | `metadata` | `books:write` | 必须提交 `metadata`，至少提供 `authors`、`narrators`、`series_name`、`publisher`、`language`、`tags` 之一。仅写入并锁定提交的字段。本地书目更新便携侧车。标签默认替换，`tags_mode=add\|remove` 要求提供 `tags`，按每本书现有标签追加或移除并保序去重。 |
 | `rescan` | `books:manage_libraries` | 沿用单书重扫。远端书目跳过，原因是 `remote_library`。 |
-| `remove_carrier` | `books:manage_libraries` | 必须提交 `carrier=ebook\|audiobook`。沿用单载体移除和 TXT 回流规则。单载体书目跳过，原因是 `single_carrier`。 |
-| `delete` | `books:manage_libraries` | 沿用单书删除。 |
+| `remove_carrier` | 永久删除权 | 必须提交 `carrier=ebook\|audiobook`。沿用单载体移除和 TXT 回流规则。单载体书目跳过，原因是 `single_carrier`。 |
+| `delete` | 永久删除权 | 沿用单书删除。 |
 | `mark_complete`、`clear_progress` | `personal:write` | 标记可用载体已读或清除进度，仅作用于当前账号。 |
 
 书目逐项检查可见性；涉及书目或托管文件变更的动作在所属书库写锁内操作，个人进度更新不阻塞于书库写锁，导入源保持只读。返回 `{action, total, succeeded, skipped, failed, requeued_skipped_count}`，其中 `total` 是去重后的数量，`succeeded` 是成功 ID 列表，`skipped` 与 `failed` 为 `{book_id, reason}` 列表。不可见和不存在均报告 `book_not_found`，失败原因使用错误码。单项失败后继续处理其他项。
@@ -111,7 +126,7 @@ Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架
 
 首次同步扫描所选目录，后续按变更同步。EPUB 和 TXT 的章节与图片在服务端解析并保存。PDF 的目录、检索、分行和页面渲染由服务端按版本读取原件。电子书下载和有声书播放使用同源端点，支持 Range。客户端无需 Drive 凭据。音频探测逐个暂存文件，读取标签、时长和内嵌章节后释放临时文件。已解析的 EPUB 和 TXT 正文在云端原件缺失后仍可阅读。下载原件、收听缺失音轨或渲染尚未缓存的 PDF 页面需先恢复文件并同步。
 
-所有者在 Web 书架选定已连接的 `drive.file` 托管书库后，可上传电子书和有声书。选择只读 Drive 书库时隐藏两项上传操作。电子书仍使用 `POST /api/v1/books/upload` 或 `POST /api/v1/books/{id}/ebook`。省略 `library_id` 的独立上传继续选择本地独立副本书库。通过「编辑书籍 → 上传电子书」附加原文时，文件存入对应的有声书文件夹。配对与拆分仅转移服务端载体引用和个人状态，Drive 上的原文件保留在原处。
+所有者在 Web 书架选定已连接的 `drive.file` 托管书库后，可上传电子书和有声书。选择只读 Drive 书库时隐藏两项上传操作。电子书仍使用 `POST /api/v1/books` 或 `POST /api/v1/books/{id}/ebook`。省略 `library_id` 的独立上传保存到个人书架。通过「编辑书籍 → 上传电子书」附加原文时，文件存入对应的有声书文件夹。配对与拆分仅转移服务端载体引用和个人状态，Drive 上的原文件保留在原处。
 
 `POST /api/v1/book-libraries/{library}/audiobooks` 只允许所有者向可写 Drive 书库上传，每次提交一本书。以 multipart 的一个或多个 `file` 字段提交 MP3、M4A、M4B、FLAC、OGG、Opus 或 WAV 音轨。服务端在绑定目录下创建独立文件夹，逐轨上传，按文件名自然排序，成功返回 201 和 `{id}`。账号角色不足返回 403，Drive 只读返回 409，无法识别音频返回 422 `audiobook_invalid`。上传失败时尝试清理本次创建的目录，原有文件不变。也可直接同步已有的 Drive 目录。仅当子目录内有唯一一本电子书且书库启用了自动配对，才尝试与同目录的有声书自动配对。
 
@@ -121,7 +136,7 @@ Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标
 
 同一本书可含电子书、有声书或两者。扫描同库识别配对，同文件夹已有外部上传书籍或候选歧义时保持独立，多文件有声书目录追加文件增量保留书目与进度；有管理权限的账号可显式配对（迁移并清理被并入目录的托管副本与侧车）或拆分。章节和媒体请求按书籍真实所属库授权，未授权时返回 404。有声书独立播放和记录进度，音乐和播客继续使用各自的队列、接续和统计。
 
-电子书上传入口只收 EPUB、TXT 和 PDF。书籍封面单独上传，限制体积与像素解码边界。所有者和曲库管理员调用 `POST /api/v1/books/upload` 时 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
+电子书上传入口只收 EPUB、TXT 和 PDF。书籍封面单独上传，限制体积与像素解码边界。上传目标见[个人上传与共享](#个人上传与共享)。`hardlink` 书库不接受直传。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 
@@ -164,7 +179,7 @@ Web 提供双栏章节与音轨管理器，窄屏使用「章节 / 音轨」标�
 
 ## AI 书目整理
 
-[Agent 工具](agent-platform.md#权限及工具)使用独立书库授权，桌面和手机 Web 也使用同一套校验。当前音乐库选择不影响书架检索。
+[Agent 工具](agent-platform.md#权限及工具)使用独立书库授权，桌面和手机 Web 也使用同一套校验。当前音乐库选择不影响书架检索。工具只能读取本人个人书架及有权访问的已发布共享书目。生成、确认、应用和撤销书目草案都要重新核对每个目标书库的当前职责。
 
 | 工具                      | 输入与返回                                                                                                                                                                     |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

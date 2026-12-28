@@ -18,7 +18,7 @@ func TestBookTranscriptReview(t *testing.T) {
 	}
 	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES('editor','editor','x','editor');
     INSERT INTO book_libraries(id,name) VALUES('spoken','Audio'),('print','Text');
-    INSERT INTO book_library_grants(library_id,user_id) VALUES('spoken','editor');
+    INSERT INTO book_library_grants(library_id,user_id,can_edit) VALUES('spoken','editor',true);
     INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES
       ('book','spoken','Book','[]','','','[]',0),('paired','spoken','Paired','[]','','','[]',0),
       ('ref','print','Ref','[]','private.epub','r1','[{"title":"Intro","blocks":[{"text":"First chapter."}]}]',14);

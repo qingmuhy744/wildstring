@@ -105,7 +105,7 @@ type importEntry struct {
 
 func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourceDir string) error {
 	var found bool
-	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM libraries WHERE id=$1 AND enabled)", library).Scan(&found); err != nil {
+	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM libraries WHERE id=$1 AND enabled AND mode='family')", library).Scan(&found); err != nil {
 		return err
 	}
 	if !found {

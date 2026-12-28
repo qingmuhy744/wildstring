@@ -1,12 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
+import { selectedLibrary } from './library-context';
 
 export interface UploadItem {
   id: string;
   file: File;
   relativePath: string;
-  status: 'pending' | 'uploading' | 'imported' | 'duplicate' | 'error';
+  status: 'pending' | 'review' | 'conflict' | 'uploading' | 'imported' | 'duplicate' | 'error';
   error?: string;
   targetPath?: string;
 }
@@ -84,10 +85,12 @@ async function scanFileSystemEntry(
 
 export function MusicUploader({
   canImport,
+  collaborative = false,
   cloud = false,
   onUploaded,
 }: {
   canImport: boolean;
+  collaborative?: boolean;
   cloud?: boolean;
   onUploaded: () => void;
 }) {
@@ -100,6 +103,8 @@ export function MusicUploader({
   const [summary, setSummary] = useState<{
     imported: number;
     duplicate: number;
+    review: number;
+    conflict: number;
     error: number;
   } | null>(null);
 
@@ -188,6 +193,9 @@ export function MusicUploader({
 
     let importedCount = 0;
     let duplicateCount = 0;
+    let review = 0;
+    let conflict = 0;
+    const libraryId = selectedLibrary();
     let errorCount = 0;
 
     const queue = [...items];
@@ -206,7 +214,7 @@ export function MusicUploader({
       while (cursor < queue.length) {
         const index = cursor++;
         const item = queue[index];
-        if (item.status === 'imported' || item.status === 'duplicate') continue;
+        if (item.status !== 'pending' && item.status !== 'error') continue;
 
         updateItem(item.id, { status: 'uploading' });
 
@@ -225,13 +233,17 @@ export function MusicUploader({
             status: string;
             target_path?: string;
             detail?: string;
-          }>('/manage/library/upload', {
+          }>('/manage/library/upload?library_id=' + encodeURIComponent(libraryId), {
             method: 'POST',
             body: formData,
             ...(cloud ? { timeoutMs: 0 } : {}),
           });
 
-          if (res.status === 'duplicate') {
+          if (res.status === 'pending' || res.status === 'conflict') {
+            if (res.status === 'pending') review++;
+            else conflict++;
+            updateItem(item.id, { status: res.status === 'pending' ? 'review' : 'conflict' });
+          } else if (res.status === 'duplicate') {
             duplicateCount++;
             updateItem(item.id, { status: 'duplicate', targetPath: res.target_path });
           } else {
@@ -252,7 +264,13 @@ export function MusicUploader({
     await Promise.all(workers);
 
     setUploading(false);
-    setSummary({ imported: importedCount, duplicate: duplicateCount, error: errorCount });
+    setSummary({
+      review,
+      conflict,
+      imported: importedCount,
+      duplicate: duplicateCount,
+      error: errorCount,
+    });
     onUploaded();
   };
 
@@ -264,7 +282,7 @@ export function MusicUploader({
 
   const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0);
   const completedCount = items.filter(
-    (i) => i.status === 'imported' || i.status === 'duplicate' || i.status === 'error',
+    (i) => i.status !== 'pending' && i.status !== 'uploading',
   ).length;
   const progressPercent = items.length > 0 ? Math.round((completedCount / items.length) * 100) : 0;
 
@@ -408,6 +426,8 @@ export function MusicUploader({
                 <strong>{summary.imported}</strong>
                 {t('musicUploader.summaryImported')} <strong>{summary.duplicate}</strong>
                 {t('musicUploader.summaryDuplicate')}
+                {summary.review > 0 && t('sharing.reviewCount', { count: summary.review })}
+                {summary.conflict > 0 && t('sharing.conflictCount', { count: summary.conflict })}
                 {summary.error > 0 && t('musicUploader.summaryFailed', { count: summary.error })}
                 {t('musicUploader.summaryPeriod')}
               </span>
@@ -431,6 +451,11 @@ export function MusicUploader({
                   {item.status === 'uploading' && (
                     <span className="status-tag uploading">
                       {t('musicUploader.statusUploading')}
+                    </span>
+                  )}
+                  {(item.status === 'review' || item.status === 'conflict') && (
+                    <span className="status-tag pending">
+                      {t(item.status === 'review' ? 'sharing.pending' : 'sharing.conflict')}
                     </span>
                   )}
                   {item.status === 'imported' && (
@@ -459,7 +484,7 @@ export function MusicUploader({
               disabled={
                 uploading ||
                 !canImport ||
-                items.every((i) => i.status === 'imported' || i.status === 'duplicate')
+                items.every((i) => i.status !== 'pending' && i.status !== 'error')
               }
               onClick={() => void startUpload()}
             >
@@ -468,7 +493,7 @@ export function MusicUploader({
                     completed: completedCount,
                     total: items.length,
                   })
-                : t('musicUploader.startUpload')}
+                : t(collaborative ? 'sharing.submit' : 'musicUploader.startUpload')}
             </button>
           </div>
         </div>

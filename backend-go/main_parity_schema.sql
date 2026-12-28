@@ -237,3 +237,10 @@ CREATE TABLE IF NOT EXISTS book_pdf_stickies (
     version integer NOT NULL,
     PRIMARY KEY (book_id, user_id, sha256, page, id)
 );
+
+CREATE OR REPLACE TRIGGER shared_book_ink AFTER INSERT ON book_pdf_ink
+ FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
+CREATE OR REPLACE TRIGGER shared_book_ink_note AFTER INSERT ON book_pdf_ink_notes
+ FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
+CREATE OR REPLACE TRIGGER shared_book_sticky AFTER INSERT ON book_pdf_stickies
+ FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();

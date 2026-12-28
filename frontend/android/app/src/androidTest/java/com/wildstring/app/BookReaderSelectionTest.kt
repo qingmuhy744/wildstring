@@ -137,6 +137,8 @@ class BookReaderSelectionTest {
                 member.assertIsOff().performClick()
                 compose.waitUntil(5_000) { requests.size == 1 && compose.onAllNodes(hasTestTag("library-add-guest") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 member.assertIsOff()
+                compose.onNodeWithText(uiString(R.string.agent_plat_err_status_403)).assertIsDisplayed()
+                InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
                 auditShot("book-permission-error")
                 member.performClick()
                 compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("library-add-guest") and isOn()).fetchSemanticsNodes().isNotEmpty() }
@@ -166,7 +168,9 @@ class BookReaderSelectionTest {
                 val upload = compose.onNodeWithTag("books-upload-button")
                 compose.waitUntil(5_000) { upload.isDisplayed() }
                 upload.performClick()
-                compose.onNodeWithText(uiString(R.string.share_library_target, "文集")).assertIsDisplayed()
+                compose.onNodeWithTag("book-target-personal").assertIsSelected()
+                compose.onNodeWithTag("book-target-fiction").assertIsNotSelected().performClick().assertIsSelected()
+                compose.onNodeWithTag("book-target-personal").assertIsNotSelected()
                 compose.onNodeWithText(uiString(R.string.books_share_ebook_visibility)).assertIsDisplayed()
                 auditShot("books-contribute")
                 compose.onNodeWithText(uiString(R.string.cancel)).performClick()
@@ -196,7 +200,7 @@ class BookReaderSelectionTest {
                 if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
                     compose.onNodeWithTag("books-more").performClick()
                     compose.onNodeWithTag("open-notifications").assertIsDisplayed()
-                    compose.onNodeWithTag("books-upload-button").assertDoesNotExist()
+                    compose.onNodeWithTag("books-upload-button").assertIsEnabled()
                     androidx.test.espresso.Espresso.pressBack()
                     compose.onNodeWithTag("books-open-search").performClick()
                 }

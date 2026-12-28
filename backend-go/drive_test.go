@@ -463,7 +463,7 @@ func TestDriveOAuthFixture(t *testing.T) {
 	if err = uploadForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	uploadReq := httptest.NewRequest("POST", "/api/v1/books/upload", &uploadBody)
+	uploadReq := httptest.NewRequest("POST", "/api/v1/books", &uploadBody)
 	uploadReq.AddCookie(&http.Cookie{Name: cookieName, Value: "owner-fixture"})
 	uploadReq.Header.Set("X-Wildstring-Client", "web")
 	uploadReq.Header.Set("Content-Type", uploadForm.FormDataContentType())

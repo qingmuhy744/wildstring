@@ -126,7 +126,7 @@ func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u 
 		LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id
 		LEFT JOIN podcast_download_history h ON h.episode_id=e.id
 		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL)
-		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))
+		AND ($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1))
 		AND ($2 OR EXISTS (
 		SELECT 1 FROM podcast_saved_episodes a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id AND a.user_id=$1

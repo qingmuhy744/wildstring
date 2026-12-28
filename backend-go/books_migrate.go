@@ -48,7 +48,7 @@ func (s *server) bookMigrations(w http.ResponseWriter, r *http.Request, u user) 
 		return failure(403, "owner_required")
 	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT state FROM book_migration_jobs WHERE library_id=$1 ORDER BY created_at DESC`, library)
@@ -75,7 +75,7 @@ func (s *server) submitBookMigration(w http.ResponseWriter, r *http.Request, u u
 		return failure(403, "owner_required")
 	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var body bookMigrationInput
@@ -89,7 +89,7 @@ func (s *server) retryBookMigration(w http.ResponseWriter, r *http.Request, u us
 		return failure(403, "owner_required")
 	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var body bookMigrationInput
@@ -110,10 +110,10 @@ func (s *server) startBookMigration(w http.ResponseWriter, r *http.Request, libr
 	if input.Version < 1 {
 		return failure(422, "invalid_request")
 	}
-	var currentMode, currentRoot string
+	var currentMode, currentRoot, mode string
 	var version int
 	var remote bool
-	if err := s.db.QueryRow(r.Context(), `SELECT l.storage_mode,l.managed_root,l.version,EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id) FROM book_libraries l WHERE l.id=$1`, library).Scan(&currentMode, &currentRoot, &version, &remote); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT l.storage_mode,l.managed_root,l.version,EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id),l.mode FROM book_libraries l WHERE l.id=$1`, library).Scan(&currentMode, &currentRoot, &version, &remote, &mode); err != nil {
 		return err
 	}
 	if remote {
@@ -125,6 +125,9 @@ func (s *server) startBookMigration(w http.ResponseWriter, r *http.Request, libr
 	targetMode := currentMode
 	if input.TargetMode != nil {
 		targetMode = *input.TargetMode
+	}
+	if targetMode == "hardlink" && mode == "collaboration" {
+		return failure(409, "local_copy_required")
 	}
 	if targetMode != "copy" && targetMode != "hardlink" {
 		return failure(422, "invalid_request")
@@ -218,7 +221,8 @@ func (s *server) startBookMigration(w http.ResponseWriter, r *http.Request, libr
 	return nil
 }
 func (s *server) bookMigrationFiles(r *http.Request, library string, storage *os.Root) ([]bookMigrationFile, error) {
-	rows, err := s.db.Query(r.Context(), `SELECT b.path,s.root,e.source_path FROM books b LEFT JOIN book_ebook_sources e ON e.book_id=b.id LEFT JOIN book_sources s ON s.id=e.source_id WHERE b.library_id=$1 AND b.path<>'' UNION ALL SELECT f.managed_path,s.root,f.source_key FROM book_audio_files f JOIN books b ON b.id=f.book_id LEFT JOIN book_audio_groups g ON g.book_id=b.id LEFT JOIN book_sources s ON s.id=g.source_id WHERE b.library_id=$1 UNION ALL SELECT b.cover_path,NULL,NULL FROM books b WHERE b.library_id=$1 AND b.cover_path IS NOT NULL`, library)
+	rows, err := s.db.Query(r.Context(), `SELECT b.path,s.root,e.source_path FROM books b LEFT JOIN book_ebook_sources e ON e.book_id=b.id LEFT JOIN book_sources s ON s.id=e.source_id WHERE b.library_id=$1 AND b.path<>'' UNION ALL SELECT f.managed_path,s.root,f.source_key FROM book_audio_files f JOIN books b ON b.id=f.book_id LEFT JOIN book_audio_groups g ON g.book_id=b.id LEFT JOIN book_sources s ON s.id=g.source_id WHERE b.library_id=$1 UNION ALL SELECT b.cover_path,NULL,NULL FROM books b WHERE b.library_id=$1 AND b.cover_path IS NOT NULL
+    UNION ALL SELECT path,NULL,NULL FROM media_submissions WHERE kind='book' AND library_id=$1 AND status IN ('pending','returned')`, library)
 	if err != nil {
 		return nil, err
 	}

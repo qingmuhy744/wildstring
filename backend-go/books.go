@@ -3,7 +3,6 @@ package main
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -23,7 +22,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type bookChapter struct {
@@ -49,6 +47,14 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/book-libraries/{library}", s.protected(s.updateBookLibrary))
 	mux.HandleFunc("DELETE /api/v1/book-libraries/{library}", s.protected(s.deleteBookLibrary))
 	mux.HandleFunc("DELETE /api/v1/books/{book}", s.protected(s.deleteBook))
+	mux.HandleFunc("POST /api/v1/books/{book}/share", s.protected(s.shareBook))
+	for _, action := range []string{"withdraw", "trash", "restore"} {
+		mux.HandleFunc("POST /api/v1/books/{book}/"+action, s.protected(func(w http.ResponseWriter, r *http.Request, u user) error {
+			r.SetPathValue("action", action)
+			return s.changeBookAvailability(w, r, u)
+		}))
+	}
+	mux.HandleFunc("GET /api/v1/books/trash", s.protected(s.bookTrash))
 	mux.HandleFunc("DELETE /api/v1/books/{book}/carriers/{carrier}", s.protected(s.removeBookCarrier))
 	mux.HandleFunc("POST /api/v1/books/batch", s.protected(s.batchBooks))
 	mux.HandleFunc("POST /api/v1/books/{book}/rescan", s.protected(s.rescanBook))
@@ -82,7 +88,7 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/books", s.protected(s.books))
 	mux.HandleFunc("GET /api/v1/books/series", s.protected(s.bookSeries))
 	mux.HandleFunc("POST /api/v1/book-libraries/{library}/audiobooks", s.protected(s.uploadDriveAudiobook))
-	mux.HandleFunc("POST /api/v1/books/upload", s.protected(s.uploadBook))
+	mux.HandleFunc("POST /api/v1/books", s.protected(s.uploadBook))
 	mux.HandleFunc("POST /api/v1/books/{book}/ebook", s.protected(s.uploadBook))
 	mux.HandleFunc("POST /api/v1/books/{book}/split", s.protected(s.splitBook))
 	mux.HandleFunc("GET /api/v1/books/{book}", s.protected(s.bookDetail))
@@ -107,7 +113,13 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 
 }
 
-const visibleBookLibrary = `(l.default_access='all' OR $2='owner' OR EXISTS (SELECT 1 FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1))`
+const visibleBookLibrary = `(l.personal_owner=$1 OR (l.personal_owner IS NULL AND (l.default_access='all' OR $2='owner'
+ OR EXISTS (SELECT 1 FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1))))`
+const visibleBook = visibleBookLibrary + ` AND b.trashed_at IS NULL`
+const canManageBook = `(l.personal_owner IS NOT NULL OR $2='owner' OR EXISTS (
+ SELECT 1 FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1 AND g.can_manage))`
+const canEditBook = `(l.personal_owner IS NOT NULL OR $2='owner' OR EXISTS (
+ SELECT 1 FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1 AND (g.can_manage OR g.can_edit)))`
 
 func bookLibraryJSON(id, name, access string, auto bool, version int, owner bool, root string) object {
 	o := object{"id": id, "name": name, "storage_mode": "copy", "storage_backend": "local", "default_access": access, "auto_pair": auto, "version": version, "external_metadata_mode": "sanitized", "ignore_patterns": []string{}}
@@ -120,32 +132,36 @@ func bookLibraryJSON(id, name, access string, auto bool, version int, owner bool
 	return o
 }
 
-// Only a named local copy library can accept a member's new ebook.
-// Read access, attachments and metadata editing are separate capabilities.
-const memberCanAddBook = `(l.storage_mode='copy'
-    AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id)
-    AND EXISTS(SELECT 1 FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1 AND g.can_add))`
-
 func (s *server) bookLibraries(w http.ResponseWriter, r *http.Request, u user) error {
-	rows, err := s.db.Query(r.Context(), `SELECT l.id,l.name,l.default_access,l.auto_pair,l.version,`+memberCanAddBook+` FROM book_libraries l WHERE `+visibleBookLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
+	rows, err := s.db.Query(r.Context(), `SELECT l.id,l.name,l.default_access,l.auto_pair,l.version,l.mode,l.personal_owner IS NOT NULL,
+        l.ignore_patterns,l.storage_mode,l.external_metadata_mode,l.managed_root,l.book_rules,
+        (SELECT COUNT(*) FROM book_skipped_files WHERE library_id=l.id AND status='pending'),
+        `+canManageBook+`, `+canEditBook+`,
+        EXISTS(SELECT FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=$1 AND g.can_add)
+        FROM book_libraries l WHERE `+visibleBookLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	items := []object{}
 	for rows.Next() {
-		var id, name, access string
-		var auto, canAdd bool
-		var version int
-		if err = rows.Scan(&id, &name, &access, &auto, &version, &canAdd); err != nil {
+		var id, name, access, mode, storage, metadata, root string
+		var auto, personal, manage, edit, add bool
+		var version, pending int
+		var patterns []string
+		var rules object
+		if err = rows.Scan(&id, &name, &access, &auto, &version, &mode, &personal, &patterns, &storage, &metadata, &root, &rules, &pending, &manage, &edit, &add); err != nil {
 			return err
 		}
-		item := bookLibraryJSON(id, name, access, auto, version, u.Profile == "owner", s.media.Name())
-		item["can_add_ebook"] = canAdd
-		if u.Profile == "librarian" {
-			item["book_rules"] = object{}
-			item["source_count"] = 0
-			item["pending_skipped_count"] = 0
+		item := bookLibraryJSON(id, name, access, auto, version, u.Profile == "owner" && !personal, s.media.Name())
+		item["mode"], item["personal"] = mode, personal
+		item["can_manage"], item["can_edit"], item["can_add_ebook"] = manage, edit, add || manage
+		item["storage_mode"], item["external_metadata_mode"], item["ignore_patterns"] = storage, metadata, patterns
+		if manage && !personal {
+			item["pending_skipped_count"], item["book_rules"] = pending, rules
+			if u.Profile == "owner" && root != "" {
+				item["managed_root"] = root
+			}
 		}
 		items = append(items, item)
 	}
@@ -154,45 +170,21 @@ func (s *server) bookLibraries(w http.ResponseWriter, r *http.Request, u user) e
 	}
 	rows.Close()
 	for _, item := range items {
-		var patterns []string
-		var mode, metadataMode, managedRoot string
-		var pending int
-		if err = s.db.QueryRow(r.Context(), `SELECT ignore_patterns,storage_mode,external_metadata_mode,managed_root,(SELECT COUNT(*) FROM book_skipped_files WHERE library_id=$1 AND status='pending') FROM book_libraries WHERE id=$1`, item["id"]).Scan(&patterns, &mode, &metadataMode, &managedRoot, &pending); err != nil {
-			return err
-		}
-		item["ignore_patterns"] = patterns
-		item["storage_mode"] = mode
-		item["external_metadata_mode"] = metadataMode
-		if u.Profile == "owner" && managedRoot != "" {
-			item["managed_root"] = managedRoot
-		}
-		if u.Profile == "owner" || u.Profile == "librarian" {
-			item["pending_skipped_count"] = pending
-		}
 		if err := s.enrichDriveBookLibrary(r, u, item); err != nil {
 			return err
 		}
-		item["can_manage_adders"] = u.Profile == "owner" && mode == "copy" && item["storage_backend"] != "gdrive"
-	}
-	if u.Profile == "owner" || u.Profile == "librarian" {
-		for _, item := range items {
+		local := item["storage_mode"] == "copy" && item["storage_backend"] != "gdrive"
+		manage := item["can_manage"] == true && item["personal"] != true
+		item["can_manage_adders"] = manage && local
+		item["can_add_ebook"] = local && item["can_add_ebook"] == true
+		if manage {
 			sources, err := s.bookSources(r, item["id"].(string))
 			if err != nil {
 				return err
 			}
 			if u.Profile == "owner" {
-				var rules object
-				if err = s.db.QueryRow(r.Context(), `SELECT book_rules FROM book_libraries WHERE id=$1`, item["id"]).Scan(&rules); err != nil {
-					return err
-				}
-				item["book_rules"] = rules
 				item["sources"] = sources
 			} else {
-				var rules object
-				if err = s.db.QueryRow(r.Context(), `SELECT book_rules FROM book_libraries WHERE id=$1`, item["id"]).Scan(&rules); err != nil {
-					return err
-				}
-				item["book_rules"] = rules
 				item["source_count"] = len(sources)
 			}
 		}
@@ -322,7 +314,7 @@ func (s *server) bookRecord(r *http.Request, u user) (string, string, string, st
 	var id, title, sha, filename string
 	var chapters []bookChapter
 	var total int
-	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.title,b.sha256,b.path,b.chapters,b.total_chars FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &title, &sha, &filename, &chapters, &total)
+	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.title,b.sha256,b.path,b.chapters,b.total_chars FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &title, &sha, &filename, &chapters, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = failure(404, "book_not_found")
 	}
@@ -330,18 +322,20 @@ func (s *server) bookRecord(r *http.Request, u user) (string, string, string, st
 }
 
 const bookSummaryQuery = `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.spine_count,b.heading_count,
-    b.total_chars,p.state,b.extra_metadata,b.metadata_version,b.cover_path IS NOT NULL
+    b.total_chars,p.state,b.extra_metadata,b.metadata_version,b.cover_path IS NOT NULL,
+    l.personal_owner IS NOT NULL, coalesce(b.added_by=$1 AND NOT b.used_by_other,false),
+    ` + canManageBook + `, ` + canEditBook + `, $2='owner'
  FROM books b JOIN book_libraries l ON l.id=b.library_id
  LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1
- WHERE ` + visibleBookLibrary
+ WHERE ` + visibleBook
 
 func scanBookSummary(row pgx.Row) (object, error) {
 	var id, library, title, filename string
 	var authors []string
 	var spineCount, chapterCount, total, version int
 	var progress, extra object
-	var hasCover bool
-	if err := row.Scan(&id, &library, &title, &filename, &authors, &spineCount, &chapterCount, &total, &progress, &extra, &version, &hasCover); err != nil {
+	var hasCover, personal, withdraw, manage, edit, owner bool
+	if err := row.Scan(&id, &library, &title, &filename, &authors, &spineCount, &chapterCount, &total, &progress, &extra, &version, &hasCover, &personal, &withdraw, &manage, &edit, &owner); err != nil {
 		return nil, err
 	}
 	status := "unread"
@@ -366,6 +360,12 @@ func scanBookSummary(row pgx.Row) (object, error) {
 		item["ebook_summary"] = nil
 	}
 	applyBookMetadata(item, extra, version, hasCover)
+	item["personal"] = personal
+	item["can_share"] = personal && filename != ""
+	item["can_withdraw"] = !personal && withdraw
+	item["can_edit"] = edit
+	item["can_manage"] = manage
+	item["can_delete"] = personal || owner
 	return item, nil
 }
 
@@ -635,9 +635,10 @@ func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string
 }
 func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) error {
 	attachID := r.PathValue("book")
-	manager := u.Profile == "owner" || u.Profile == "librarian"
-	if !manager && (attachID != "" || !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")) {
-		return failure(403, "permission_denied")
+	if attachID != "" {
+		if err := s.requireBookAccess(r, u, "manage"); err != nil {
+			return err
+		}
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<20)
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -647,15 +648,6 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 		defer r.MultipartForm.RemoveAll()
 	}
 	lib := strings.TrimSpace(r.FormValue("library_id"))
-	if !manager {
-		var allowed bool
-		if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM book_libraries l WHERE l.id=$2 AND `+memberCanAddBook+`)`, u.ID, lib).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return failure(403, "permission_denied")
-		}
-	}
 	f, header, err := r.FormFile("file")
 	if err != nil {
 		return failure(422, "invalid_request")
@@ -679,141 +671,38 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if bookAudioHeader(data) {
 		return failure(422, "audio_upload_forbidden")
 	}
-	var title string
-	authors := []string{}
-	var chapters []bookChapter
-	assets := map[string][]byte{}
-	if extension == ".epub" {
-		title, authors, chapters, assets, err = parseBookEPUBFull(data)
-	} else if extension == ".pdf" {
-		chapters, err = parseBookPDF(r.Context(), data)
-	} else {
-		chapters, err = parseBookTXT(data)
-	}
+	parsed, err := parseUploadedBook(r.Context(), extension, data)
 	if err != nil {
 		return err
 	}
-	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(header.Filename), filepath.Ext(header.Filename))
+	name := filepath.Base(header.Filename)
+	if parsed.title == "" {
+		parsed.title = strings.TrimSuffix(name, filepath.Ext(name))
 	}
-	if title == "" {
+	if parsed.title == "" {
 		return failure(422, "invalid_epub")
 	}
 	if attachID != "" {
-		id, _, _, existing, _, _, err := s.bookRecord(r, u)
-		if err != nil {
+		var existing string
+		if err = s.db.QueryRow(r.Context(), `SELECT library_id,path FROM books WHERE id=$1`, attachID).Scan(&lib, &existing); err != nil {
 			return err
 		}
 		if existing != "" {
 			return failure(409, "book_ebook_already_attached")
 		}
-		if err = s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, id).Scan(&lib); err != nil {
-			return err
-		}
-	}
-	if lib != "" {
-		if err := s.allowedBookLibrary(r, u, lib); err != nil {
-			return err
-		}
-	} else {
-		err = s.db.QueryRow(r.Context(), `SELECT l.id FROM book_libraries l WHERE `+visibleBookLibrary+` AND l.storage_mode='copy' AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id) ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile).Scan(&lib)
-		if errors.Is(err, pgx.ErrNoRows) {
-			if u.Profile != "owner" {
-				return failure(403, "book_upload_library_required")
-			}
-			lib = importID("default-book-library", time.Now().UTC().Format(time.RFC3339Nano))
-			_, err = s.db.Exec(r.Context(), `INSERT INTO book_libraries(id,name) VALUES($1,'默认书库')`, lib)
-		}
+	} else if lib == "" {
+		err = s.db.QueryRow(r.Context(), `INSERT INTO book_libraries(id,name,personal_owner,auto_pair)
+        VALUES(gen_random_uuid()::text,'个人书架',$1,false) ON CONFLICT(personal_owner)
+        DO UPDATE SET personal_owner=EXCLUDED.personal_owner RETURNING id`, u.ID).Scan(&lib)
 		if err != nil {
 			return err
 		}
 	}
-	var targetMode string
-	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, lib).Scan(&targetMode); err != nil {
-		return err
-	}
-	if targetMode != "copy" {
-		return failure(409, "book_upload_library_required")
-	}
-	storedID := importID(lib, header.Filename, time.Now().UTC().Format(time.RFC3339Nano))
-	id := storedID
-	if attachID != "" {
-		id = attachID
-	}
-	filename := "books/" + lib + "/" + id + "/" + storedID + extension
-	digest := sha256.Sum256(data)
-	total := 0
-	for _, c := range chapters {
-		for _, b := range c.Blocks {
-			total += b.CharLen
-		}
-	}
-	drive := &driveService{s: s, client: driveHTTPClient}
-	upload, err := drive.beginBookUpload(r, u, lib, filepath.Base(header.Filename), bookContentType(extension), data)
-	if err != nil {
-		return err
-	}
-	var rollback func()
-	if upload != nil {
-		filename = "gdrive/" + upload.id + extension
-		rollback = func() { drive.discardUploadedBook(r, upload) }
-	} else {
-		storage, closeStorage, err := s.bookStorageRoot(r.Context(), lib)
-		if err != nil {
-			return err
-		}
-		defer closeStorage()
-		if err = storage.MkdirAll(filepath.Dir(filename), 0700); err != nil {
-			return err
-		}
-		file, err := storage.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return err
-		}
-		_, writeErr := file.Write(data)
-		if err = errors.Join(writeErr, file.Close()); err != nil {
-			_ = storage.Remove(filename)
-			return err
-		}
-		rollback = func() { _ = storage.Remove(filename) }
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			rollback()
-		}
-	}()
-	tx, err := s.db.Begin(r.Context())
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(r.Context())
-	if attachID != "" {
-		var result pgconn.CommandTag
-		result, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,sha256=$3,chapters=$4,total_chars=$5,
- reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1 AND path=''`, id, filename, hex.EncodeToString(digest[:]), chapters, total)
-		if err == nil && result.RowsAffected() != 1 {
-			err = failure(409, "book_ebook_already_attached")
-		}
-	} else {
-		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, lib, title, authors, filename, hex.EncodeToString(digest[:]), chapters, total)
-	}
-	if err == nil {
-		err = storeBookAssets(r, tx, id, assets)
-	}
-	if err == nil && upload != nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5)`, lib, upload.id, upload.version, id, len(data))
-	}
-	if err == nil {
-		err = tx.Commit(r.Context())
-	}
-	if err != nil {
-		return err
-	}
-	committed = true
-	writeJSON(w, 201, object{"id": id})
-	return nil
+	sub := mediaSubmission{Kind: "book", LibraryID: lib, SubmitterID: u.ID, Title: parsed.title, Author: strings.Join(parsed.authors, ", "),
+		FileName: name, ContentType: bookContentType(extension), Data: object{"authors": parsed.authors, "metadata": object{}}}
+	return s.submitBook(w, r, u, sub, parsed, data, attachID, false)
 }
+
 func (chapter bookChapter) headingOnly(ext string) bool {
 	switch ext {
 	case ".txt":
@@ -844,7 +733,7 @@ func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) er
 	var chapters []bookChapter
 	var total int
 	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.sha256,b.path,b.chapters,b.total_chars,b.reader_revision
- FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &sha, &filename, &chapters, &total, &revision)
+ FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &sha, &filename, &chapters, &total, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "book_not_found")
 	}
@@ -1202,11 +1091,8 @@ func (s *server) deleteBookItem(w http.ResponseWriter, r *http.Request, u user, 
 	return nil
 }
 func (s *server) bookGrants(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" {
-		return failure(403, "owner_required")
-	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var access string
@@ -1227,7 +1113,7 @@ func (s *server) bookGrants(w http.ResponseWriter, r *http.Request, u user) erro
 			return err
 		}
 		ids = append(ids, id)
-		if profile != "owner" && profile != "librarian" {
+		if profile != "owner" {
 			members = append(members, object{"id": id, "username": username, "can_add": add})
 		}
 	}
@@ -1238,11 +1124,8 @@ func (s *server) bookGrants(w http.ResponseWriter, r *http.Request, u user) erro
 	return nil
 }
 func (s *server) setBookGrant(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" {
-		return failure(403, "owner_required")
-	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var body struct {
@@ -1258,7 +1141,7 @@ func (s *server) setBookGrant(w http.ResponseWriter, r *http.Request, u user) er
 	if body.Add != nil {
 		result, err := s.db.Exec(r.Context(), `UPDATE book_library_grants g SET can_add=$3 FROM book_libraries l
             WHERE g.library_id=$1 AND g.user_id=$2 AND l.id=g.library_id
-            AND EXISTS(SELECT 1 FROM users u WHERE u.id=$2 AND u.profile IN ('listener','editor'))
+            AND EXISTS(SELECT 1 FROM users u WHERE u.id=$2 AND u.profile<>'owner')
             AND (NOT $3 OR (l.storage_mode='copy' AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id)))`, library, r.PathValue("user"), *body.Add)
 		if err != nil {
 			return err
@@ -1268,6 +1151,9 @@ func (s *server) setBookGrant(w http.ResponseWriter, r *http.Request, u user) er
 		}
 		writeJSON(w, 200, object{"can_add": *body.Add})
 		return nil
+	}
+	if u.Profile != "owner" {
+		return failure(403, "owner_required")
 	}
 	var exists bool
 	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)`, r.PathValue("user")).Scan(&exists); err != nil {

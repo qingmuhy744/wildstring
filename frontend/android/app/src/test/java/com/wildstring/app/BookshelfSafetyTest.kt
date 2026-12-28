@@ -2,24 +2,30 @@ package com.wildstring.app
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.data.Api
+import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.data.BookLibrary
 import com.wildstring.app.data.BookMetadataSave
 import com.wildstring.app.data.BookMetadataSnapshot
 import com.wildstring.app.data.BookSummary
-import com.wildstring.app.data.EbookUploadTarget
 import com.wildstring.app.data.canAttachEbook
 import com.wildstring.app.data.extractHttpErrorDetail
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.isBookMetadataConflict
-import com.wildstring.app.data.isUploadWritable
 import com.wildstring.app.data.networkGson
 import com.wildstring.app.data.rebaseDraft
-import com.wildstring.app.data.resolveEbookUploadTarget
+import com.wildstring.app.data.sharedBookTargets
 import com.wildstring.app.data.saveBookMetadata
 import com.wildstring.app.data.withBookMetadataVersion
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -189,35 +195,43 @@ class BookshelfSafetyTest {
         assertEquals(unrelated, failure)
     }
 
-    @Test fun uploadTargetUsesExplicitWritableSelectionThenLocalCopyThenOwnerFallback() {
-        val copy = BookLibrary("copy", "Local copy", "copy", "local")
-        val hardlink = BookLibrary("hard", "Local hardlink", "hardlink", "local")
-        val readonly = BookLibrary("read", "Read-only Drive", "copy", "gdrive", false)
-        val writable = BookLibrary("write", "Writable Drive", "copy", "gdrive", true)
-        for (owner in listOf(false, true)) {
-            val fallback = if (owner) EbookUploadTarget.OwnerAutoCreate else EbookUploadTarget.Unavailable
-            assertEquals(fallback, resolveEbookUploadTarget(emptyList(), null, owner))
-            assertEquals(fallback, resolveEbookUploadTarget(listOf(hardlink), hardlink.id, owner))
-            assertEquals(fallback, resolveEbookUploadTarget(listOf(readonly), readonly.id, owner))
-            assertEquals(fallback, resolveEbookUploadTarget(listOf(writable), null, owner))
-            val libraries = listOf(writable, hardlink, readonly, copy)
-            for (selection in listOf(null, "missing", hardlink.id, readonly.id, copy.id)) {
-                assertEquals(EbookUploadTarget.Library(copy), resolveEbookUploadTarget(libraries, selection, owner))
-            }
-            assertEquals(EbookUploadTarget.Library(writable), resolveEbookUploadTarget(libraries, writable.id, owner))
+    @Test fun personalUploadsOmitTheSharedLibraryPartAndPendingIsNotPublished() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = Retrofit.Builder().baseUrl(server.url("/"))
+                .addConverterFactory(GsonConverterFactory.create(networkGson())).build().create(Api::class.java)
+            val owner = RequestOwner("reader")
+            val file = MultipartBody.Part.createFormData("file", "book.txt", "First chapter".toRequestBody())
+            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"id":"mine"}"""))
+            server.enqueue(MockResponse().setResponseCode(202).setBody("""{"status":"pending","submission_id":"draft"}"""))
+            val personal = api.uploadEbook(file = file, owner = owner)
+            assertEquals("mine", personal["id"].asString)
+            val request = server.takeRequest()
+            assertEquals("/api/v1/books", request.path)
+            assertFalse(request.body.readUtf8().contains("library_id"))
+            val shared = api.uploadEbook("family".toRequestBody(), file, owner)
+            assertEquals("pending", shared["status"].asString)
+            assertFalse(shared.has("id"))
+            val body = server.takeRequest().body.readUtf8()
+            assertTrue(body.contains("name=\"library_id\"") && body.contains("family"))
         }
+    }
+
+    @Test fun sharedTargetsRequireAnExplicitGrantAndNeverNameAPersonalLibrary() {
+        val readOnly = BookLibrary("read-only", "Read only")
+        val shared = BookLibrary("shared", "Shared", canAddEbook = true)
+        val personal = BookLibrary("mine", "Mine", canAddEbook = true, personal = true)
+        assertEquals(listOf(shared), listOf(readOnly, personal, shared).sharedBookTargets())
+        assertTrue(listOf(personal, readOnly).sharedBookTargets().isEmpty())
     }
 
     @Test fun attachmentAllowsLocalHardlinkAndRequiresExplicitDriveCapability() {
         val local = BookLibrary("lib", "Title", "copy")
-        assertTrue(local.isUploadWritable())
         assertTrue(local.canAttachEbook())
         assertTrue(local.copy(storageMode = "hardlink").canAttachEbook())
-        assertFalse(local.copy(storageMode = "hardlink").isUploadWritable())
         for (capability in listOf(null, false, true)) {
             val drive = local.copy(storageBackend = "gdrive", ebookUploadEnabled = capability)
             assertEquals(capability == true, drive.canAttachEbook())
-            assertEquals(capability == true, drive.isUploadWritable())
         }
     }
 

@@ -351,7 +351,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	if err = form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ebook := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &upload), 201)["id"].(string)
+	ebook := decode(request("POST", "/api/v1/books", "owner", form.FormDataContentType(), &upload), 201)["id"].(string)
 	pdfPath := fmt.Sprintf("/ebook/pdf/%x", sha256.Sum256(pdf))
 	const stickyPath = "/0/stickies/80a31fe1-f9fa-4dc9-a994-9bceeb166025"
 	// Both readers use the same page and sticky ID, with different private content.

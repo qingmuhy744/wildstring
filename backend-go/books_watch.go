@@ -30,7 +30,7 @@ func (s *server) runBookWatches(ctx context.Context) {
 	}
 }
 func (s *server) scanBookWatches(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `SELECT id,library_id,root,watch_snapshot FROM book_sources WHERE watch_enabled ORDER BY id`)
+	rows, err := s.db.Query(ctx, `SELECT id,library_id,root,watch_snapshot FROM book_sources WHERE watch_enabled AND library_id IN (SELECT id FROM book_libraries WHERE mode='family') ORDER BY id`)
 	if err != nil {
 		return err
 	}

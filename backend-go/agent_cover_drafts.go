@@ -176,7 +176,7 @@ func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, 
 			return failure(422, "agent_invalid_input")
 		}
 		seen[target.TrackID] = true
-		track, err := findTrack(ctx, s.db, catalogArgs(r, u), target.TrackID)
+		track, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), target.TrackID)
 		if err != nil {
 			return err
 		}
@@ -340,7 +340,7 @@ func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, catalog []an
 		}
 	}
 	for _, target := range draft.Targets {
-		track, err := findTrack(ctx, tx, catalog, target.TrackID)
+		track, err := findEditableTrack(ctx, tx, catalog, target.TrackID)
 		if err != nil {
 			return providerCoverSuggestion{}, err
 		}
@@ -568,7 +568,7 @@ func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Req
 		return failure(409, "draft_not_revertible")
 	}
 	for _, target := range snapshot.Targets {
-		track, findErr := findTrack(ctx, tx, catalogArgs(r, u), target.TrackID)
+		track, findErr := findEditableTrack(ctx, tx, catalogArgs(r, u), target.TrackID)
 		if findErr != nil {
 			return findErr
 		}

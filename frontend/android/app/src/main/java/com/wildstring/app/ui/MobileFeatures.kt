@@ -204,10 +204,10 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "playlist" -> PlaylistEditor(vm, playlist, account.supportsRichMetadataFilters, dismiss)
                         "order" -> playlist?.let { PlaylistOrder(vm, it, dismiss) }
                         "gain" -> track?.let { PlaybackGainPanel(vm, it) }
-                        else -> if (account.account?.profile in listOf("owner", "librarian", "editor")) when (route) {
+                        "album-edit" -> albumId?.let { AlbumMetadataPanel(vm, it, dismiss) }
+                        else -> if (account.canEditMusic(track?.libraryId)) when (route) {
                             "metadata" -> track?.let { MetadataPanel(vm, it) }
                             "lyrics" -> track?.let { LyricsEditorPanel(vm, it, leave) }
-                            "album-edit" -> albumId?.let { AlbumMetadataPanel(vm, it, dismiss) }
                             else -> WebManagement(vm)
                         } else Text(stringResource(R.string.metadata_permission_needed), Modifier.padding(24.dp))
                     } }

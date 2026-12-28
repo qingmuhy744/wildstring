@@ -62,6 +62,7 @@ import com.wildstring.app.data.PodcastDetail
 import com.wildstring.app.data.PodcastEpisode
 import com.wildstring.app.data.PodcastShowQueuePreference
 import com.wildstring.app.data.PodcastSummary
+import com.wildstring.app.data.Sharing
 import com.wildstring.app.data.PodcastPublisher
 import com.wildstring.app.data.EpisodeProgress
 import com.wildstring.app.data.effectiveShowPreference
@@ -134,7 +135,9 @@ fun PodcastChannelPage(
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
     var canAddPodcast by key(owner) { rememberSaveable { mutableStateOf(false) } }
-    val canEditPublisher = state.account?.profile in listOf("owner", "librarian", "editor")
+    var directoryOpen by rememberSaveable(owner) { mutableStateOf(false) }
+    var revision by remember(owner) { mutableIntStateOf(0) }
+    val sharing = rememberSharing(vm, revision, browser.listLoading)
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val currentPending = currentEpisode?.takeIf { it in queuedEpisodes && vm.followsPodcastQueue }
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
@@ -143,7 +146,7 @@ fun PodcastChannelPage(
             val policy = vm.repository.podcastCatalogPolicy()
             if (owner == vm.repository.session.cacheScope()) canAddPodcast = policy.canAdd
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { canAddPodcast = state.account?.profile in listOf("owner", "librarian") }
+        catch (_: Exception) { canAddPodcast = false }
     }
     BackHandler(enabled = selectedId == null && selectedPublisher != null) { closePublisher() }
 
@@ -172,7 +175,10 @@ fun PodcastChannelPage(
                                 listState = subscriptions,
                                 podcasts = podcasts.filter { it.followed },
                                 selectedId = selectedId,
-                                canManage = false,
+                                onDirectory = if (sharing.data?.directory != null || sharing.error != null) ({
+                                    revision++
+                                    directoryOpen = true
+                                }) else null,
                                 canAdd = canAddPodcast,
                                 onFollow = vm::togglePodcastFollow,
                                 onAutoDownload = { autoDownloadPodcast = it },
@@ -196,18 +202,6 @@ fun PodcastChannelPage(
                                         onRetry = vm::retryPodcastQueueSync,
                                     )
                                 },
-                                onDelete = { p ->
-                                    scope.launch {
-                                        try {
-                                            vm.repository.deletePodcast(p.id)
-                                            if (owner == vm.repository.session.cacheScope()) vm.podcastBrowser.remove(p.id)
-                                            vm.notify(AppLanguage.string(R.string.pod_scr_deleted_show, p.title))
-                                        } catch (e: CancellationException) { throw e }
-                                        catch (e: Exception) {
-                                            vm.notify(AppLanguage.string(R.string.pod_scr_delete_failed, friendlyError(e)))
-                                        }
-                                    }
-                                },
                             )
                         }
                     }
@@ -227,7 +221,7 @@ fun PodcastChannelPage(
                                         loadError = browser.detailErrors[selectedPodcast.id].takeIf { browser.owner == owner },
                                         onBack = vm::back,
                                         showBack = !split,
-                                        onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
+                                        onRefresh = { revision++; vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
                                         onPlayEpisode = { ep ->
                                             if (ep.id == currentEpisode) vm.toggle() else vm.playPodcastEpisode(ep, selectedPodcast)
                                         },
@@ -266,7 +260,8 @@ fun PodcastChannelPage(
                                             } catch (e: CancellationException) { throw e }
                                             catch (e: Exception) { vm.notify(friendlyError(e)) }
                                         } },
-                                        canEditPublisher = canEditPublisher,
+                                        sharing = sharing.data,
+                                        onShared = { revision++ },
                                         onOpenPublisher = {
                                             publisherOriginPodcastId = selectedPodcast.id
                                             selectedPublisherId = it.id
@@ -305,6 +300,13 @@ fun PodcastChannelPage(
                 vm.notify(AppLanguage.string(R.string.pod_scr_download_settings_saved))
             })
         }
+        if (directoryOpen) SharedShowsDialog(
+            sharing, retry = { revision++ }, close = { directoryOpen = false },
+            select = { id ->
+                directoryOpen = false
+                vm.openPodcast(id)
+            },
+        )
         if (exploring) key(owner) {
             PodcastExploreDialog(vm, canAddPodcast, onDismiss = { exploring = false }) { id ->
                 exploring = false
@@ -1117,7 +1119,7 @@ private fun PodcastListView(
     vm: MusicViewModel,
     listState: LazyListState,
     podcasts: List<PodcastSummary>,
-    canManage: Boolean,
+    onDirectory: (() -> Unit)?,
     canAdd: Boolean,
     onFollow: (PodcastSummary) -> Unit,
     onAutoDownload: (PodcastSummary) -> Unit,
@@ -1126,7 +1128,6 @@ private fun PodcastListView(
     onSelect: (PodcastSummary) -> Unit,
     onExplore: () -> Unit,
     onRefreshAll: () -> Unit,
-    onDelete: (PodcastSummary) -> Unit,
     queueHeader: @Composable () -> Unit = {},
     selectedId: String? = null,
 ) {
@@ -1145,6 +1146,9 @@ private fun PodcastListView(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
+            if (onDirectory != null) IconButton(onDirectory, Modifier.testTag("podcast-directory")) {
+                Icon(Icons.Default.PeopleOutline, stringResource(R.string.sharing_directory))
+            }
             if (podcasts.isNotEmpty() || loading || loadError != null) FilledTonalIconButton(
                 onClick = onExplore,
                 modifier = Modifier.size(48.dp).testTag("podcast-open-explore"),
@@ -1194,10 +1198,8 @@ private fun PodcastListView(
                         vm = vm,
                         podcast = podcast,
                         onClick = { onSelect(podcast) },
-                        onDelete = { onDelete(podcast) },
                         onFollow = { onFollow(podcast) },
                         onAutoDownload = { onAutoDownload(podcast) },
-                        canManage = canManage,
                         selected = podcast.id == selectedId,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1213,15 +1215,12 @@ private fun PodcastCardItem(
     vm: MusicViewModel,
     podcast: PodcastSummary,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
     onFollow: () -> Unit,
     onAutoDownload: () -> Unit,
-    canManage: Boolean,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
 ) {
     var showMenu by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1299,7 +1298,7 @@ private fun PodcastCardItem(
                 }
             }
 
-            if (podcast.followed || canManage) {
+            if (podcast.followed) {
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
@@ -1315,53 +1314,31 @@ private fun PodcastCardItem(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false },
                     ) {
-                        if (podcast.followed) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.pod_scr_menu_auto_download)) },
-                                onClick = {
-                                    showMenu = false
-                                    onAutoDownload()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Download, contentDescription = null)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.pod_scr_menu_unfollow)) },
-                                onClick = {
-                                    showMenu = false
-                                    onFollow()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.RemoveCircleOutline, contentDescription = null)
-                                },
-                            )
-                        }
-                        if (canManage) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.pod_scr_menu_delete_shared), color = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    showMenu = false
-                                    deleting = true
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                },
-                            )
-                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pod_scr_menu_auto_download)) },
+                            onClick = {
+                                showMenu = false
+                                onAutoDownload()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pod_scr_menu_unfollow)) },
+                            onClick = {
+                                showMenu = false
+                                onFollow()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.RemoveCircleOutline, contentDescription = null)
+                            },
+                        )
                     }
                 }
             }
         }
     }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text(stringResource(R.string.pod_scr_delete_dialog_title)) },
-        text = { Text(stringResource(R.string.pod_scr_delete_dialog_body, podcast.title)) },
-        confirmButton = { TextButton({ deleting = false; onDelete() }, destructive = true) { Text(stringResource(R.string.pod_scr_confirm_delete_shared)) } },
-        dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.pod_scr_keep_show)) } })
 }
 
 private fun sortedPodcastEpisodes(list: List<PodcastEpisode>, descending: Boolean): List<PodcastEpisode> {
@@ -1409,7 +1386,8 @@ private fun PodcastDetailView(
     onFollow: () -> Unit,
     onAutoDownload: () -> Unit,
     onReadDownloads: () -> Unit,
-    canEditPublisher: Boolean,
+    sharing: Sharing?,
+    onShared: () -> Unit,
     onOpenPublisher: (PodcastPublisher) -> Unit,
 ) {
     var episodeScope by rememberSaveable(podcast.id) { mutableStateOf("all") }
@@ -1433,7 +1411,15 @@ private fun PodcastDetailView(
     var headerActionsExpanded by rememberSaveable(podcast.id) { mutableStateOf(false) }
     var editingPublisher by remember(podcast.id) { mutableStateOf(false) }
 
-    if (canEditPublisher && editingPublisher) {
+    val directory = sharing?.directory
+    val listed = sharing?.podcasts?.any { it.id == podcast.id } == true
+    val canShare = directory != null && if (listed) {
+        directory.canManage && LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    } else directory.canAdd && podcast.canShare
+    var publishing by rememberSaveable(podcast.id) { mutableStateOf(false) }
+    if (publishing && canShare) ShareShowDialog(vm, podcast, directory, listed,
+        close = { publishing = false }, changed = onShared)
+    if (podcast.canEdit && editingPublisher) {
         PublisherAssignmentDialog(vm, podcast, onClose = { editingPublisher = false }) {
             vm.podcastBrowser.remember(it)
             vm.notify(AppLanguage.string(R.string.pod_scr_publisher_saved))
@@ -1480,7 +1466,13 @@ private fun PodcastDetailView(
                         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, podcast.title + " · " + podcast.feedUrl)
                         context.startActivity(android.content.Intent.createChooser(intent, shareTitle))
                     }, leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) })
-                    if (canEditPublisher) DropdownMenuItem(
+                    if (canShare) DropdownMenuItem(
+                        text = { Text(stringResource(if (listed) R.string.sharing_unlist else R.string.sharing_list)) },
+                        leadingIcon = { Icon(Icons.Default.PeopleOutline, null) },
+                        onClick = { headerActionsExpanded = false; publishing = true },
+                        modifier = Modifier.testTag("podcast-share"),
+                    )
+                    if (podcast.canEdit) DropdownMenuItem(
                         text = { Text(stringResource(R.string.pod_pub_set)) },
                         leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                         onClick = { headerActionsExpanded = false; editingPublisher = true },

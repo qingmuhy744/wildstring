@@ -50,7 +50,14 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 const showCoverField = `'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=s.id) THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END`
 
 const showDocuments = `SELECT (s.metadata - 'upstream_cover') || jsonb_build_object('id',s.id,'title',s.title,
-	'publisher_version',s.publisher_version,'publisher',(SELECT jsonb_build_object('id',pp.id,'name',pp.name) FROM podcast_publishers pp WHERE pp.id=s.publisher_id),
+	'can_share',s.feed_url<>'' AND s.feed_url !~ '[?#]' AND EXISTS(SELECT FROM podcast_catalog_access c WHERE c.user_id=$1 AND c.show_id=s.id)
+    AND NOT EXISTS(SELECT FROM podcast_publications p WHERE p.show_id=s.id)
+    AND EXISTS(SELECT FROM users actor WHERE actor.id=$1 AND (actor.profile='owner' OR EXISTS(SELECT FROM podcast_directory_members dm WHERE dm.user_id=$1 AND (dm.can_add OR dm.can_manage)))),
+    'can_manage',EXISTS(SELECT FROM users actor WHERE actor.id=$1 AND actor.profile IN ('owner','librarian')) OR EXISTS(
+      SELECT FROM podcast_publications sp JOIN podcast_directory_members g USING(library_id) WHERE sp.show_id=s.id AND g.user_id=$1 AND g.can_manage),
+    'can_edit',EXISTS(SELECT FROM users actor WHERE actor.id=$1 AND (actor.profile IN ('owner','librarian') OR actor.profile='editor' AND NOT EXISTS(SELECT FROM podcast_publications sp WHERE sp.show_id=s.id))) OR EXISTS(
+      SELECT FROM podcast_publications sp JOIN podcast_directory_members g USING(library_id) WHERE sp.show_id=s.id AND g.user_id=$1 AND (g.can_edit OR g.can_manage)),
+    'publisher_version',s.publisher_version,'publisher',(SELECT jsonb_build_object('id',pp.id,'name',pp.name) FROM podcast_publishers pp WHERE pp.id=s.publisher_id),
 	'followed',f.user_id IS NOT NULL,` + showCoverField + `,
 	'follower_count',(SELECT count(*) FROM podcast_follows WHERE show_id=s.id),
 	'total_episodes',count(e.id),'downloaded_episodes',count(e.id) FILTER(WHERE e.relative_path<>''),
@@ -88,7 +95,7 @@ const episodeJoins = episodePlaybackJoins + `
 
 func (s *server) podcasts(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), showDocuments+` WHERE (NOT $2 OR f.user_id IS NOT NULL)
-		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))
+		AND ($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$1))
 		GROUP BY s.id,f.user_id ORDER BY s.title,s.id`, u.ID, r.URL.Query().Get("followed") == "true", managesPodcasts(u))
 	if err != nil {
 		return err
@@ -111,7 +118,7 @@ func (s *server) showDocument(r *http.Request, u user) (json.RawMessage, error) 
 		group = ""
 	}
 	err := s.db.QueryRow(ctx, query+` WHERE s.id=$2 AND
-        ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))`+group, u.ID, id, managesPodcasts(u)).Scan(&show)
+        ($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$1))`+group, u.ID, id, managesPodcasts(u)).Scan(&show)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, failure(404, "podcast_not_found")
 	}
@@ -158,7 +165,7 @@ func (s *server) followPodcast(w http.ResponseWriter, r *http.Request, u user) e
 	ctx := r.Context()
 	var exists bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM podcast_shows s WHERE id=$1 AND
-		($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$2)))`,
+		($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$2)))`,
 		id, u.ID, managesPodcasts(u)).Scan(&exists); err != nil {
 		return err
 	}
@@ -269,7 +276,7 @@ func (s *server) episodeFavoriteIDs(w http.ResponseWriter, r *http.Request, u us
 	var ids []string
 	err := s.db.QueryRow(r.Context(), `SELECT coalesce(array_agg(episode_id ORDER BY episode_id),'{}')
 		FROM podcast_favorites f JOIN podcast_episodes e ON e.id=f.episode_id WHERE f.user_id=$1
-		AND ($2 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))`, u.ID, managesPodcasts(u)).Scan(&ids)
+		AND ($2 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1))`, u.ID, managesPodcasts(u)).Scan(&ids)
 	if err != nil {
 		return err
 	}
@@ -279,7 +286,7 @@ func (s *server) episodeFavoriteIDs(w http.ResponseWriter, r *http.Request, u us
 
 func (s *server) episodeFavorites(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), episodeDocuments+` WHERE f.user_id IS NOT NULL AND
-		($2 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))
+		($2 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1))
 		ORDER BY e.published_at DESC,e.id`, u.ID, managesPodcasts(u))
 	if err != nil {
 		return err
@@ -342,7 +349,7 @@ func (s *server) favoriteEpisode(w http.ResponseWriter, r *http.Request, u user)
 func requireEpisode(r *http.Request, db queryable, u user, id string) error {
 	var existing string
 	err := db.QueryRow(r.Context(), `SELECT e.id FROM podcast_episodes e WHERE e.id=$1
-		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$2))`,
+		AND ($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$2))`,
 		id, u.ID, managesPodcasts(u)).Scan(&existing)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_episode_not_found")
@@ -516,7 +523,7 @@ func loadPodcastQueue(r *http.Request, db queryable, u user) (episodeQueue, erro
 			ELSE item END ORDER BY pos),'[]'::jsonb) AS items
 		FROM original q CROSS JOIN jsonb_array_elements(q.items) WITH ORDINALITY i(item,pos)
 		JOIN podcast_episodes e ON e.id=item->>'episode_id'
-		WHERE $2 OR EXISTS (SELECT 1 FROM podcast_catalog_access a WHERE a.user_id=$1 AND a.show_id=e.show_id)
+		WHERE $2 OR EXISTS (SELECT 1 FROM podcast_visible_access a WHERE a.user_id=$1 AND a.show_id=e.show_id)
 	), cleaned AS (
 		UPDATE podcast_queues q SET items=v.items,version=q.version+1,updated_at=now()
 		FROM visible v WHERE q.user_id=$1 AND jsonb_array_length(q.items)<>jsonb_array_length(v.items) RETURNING q.*
@@ -595,7 +602,7 @@ func (s *server) savePodcastQueue(w http.ResponseWriter, r *http.Request, u user
 	if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(id ORDER BY first_pos),'{}') FROM (
 		SELECT id,min(pos) AS first_pos FROM unnest($1::text[]) WITH ORDINALITY ids(id,pos)
 		WHERE NOT EXISTS(SELECT 1 FROM podcast_episodes e WHERE e.id=ids.id AND
-		($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$2)))
+		($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$2)))
 		GROUP BY id) unavailable`,
 		ids, u.ID, managesPodcasts(u)).Scan(&missing); err != nil {
 		return err

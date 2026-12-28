@@ -69,13 +69,13 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j *wor
 		file, err := s.openTrack(t)
 		return actor, file, err
 	}
-	if actor.Profile == "" || actor.Profile == "listener" {
+	if actor.Profile == "" {
 		return actor, nil, failure(403, "book_access_revoked")
 	}
 	var library string
 	var remote bool
 	err = db.QueryRow(ctx, `SELECT l.id,EXISTS(SELECT 1 FROM worker_book_libraries WHERE library_id=l.id AND worker_id=$4),EXISTS(SELECT 1 FROM drive_book_libraries WHERE library_id=l.id)
- FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary, actor.ID, actor.Profile, j.Book, node).Scan(&library, &grant, &remote)
+ FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook+` AND `+canEditBook, actor.ID, actor.Profile, j.Book, node).Scan(&library, &grant, &remote)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return actor, nil, failure(403, "book_access_revoked")
 	}

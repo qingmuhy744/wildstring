@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { login, manageTab, section, test } from './helpers';
+import { login, manageTab, section, test, grantRole } from './helpers';
 import type { AgentDraft } from '../src/agent-api';
 
 test.use({ serviceWorkers: 'block' });
@@ -254,11 +254,12 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
         data: { username, password, profile },
       });
       expect(account.ok()).toBeTruthy();
-      const grant = await page.request.put(url + '/access/' + (await account.json()).id, {
-        headers,
-        data: { granted: true },
-      });
-      expect(grant.ok()).toBeTruthy();
+      await grantRole(
+        page.request,
+        'book/' + id,
+        (await account.json()).id,
+        profile === 'librarian' ? 'manage' : 'edit',
+      );
       const ctx = await browser.newContext({
         baseURL: new URL(page.url()).origin,
         locale: 'zh-CN',

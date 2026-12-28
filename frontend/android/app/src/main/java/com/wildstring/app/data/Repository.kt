@@ -277,8 +277,15 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     suspend fun podcastDetail(id: String): PodcastDetail {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().podcastDetail(id).also { detail ->
-            requireProfile(owner); save("podcast:$id", detail, owner)
+        try {
+            return api().podcastDetail(id).also { detail ->
+                requireProfile(owner); save("podcast:$id", detail, owner)
+            }
+        } catch (error: HttpException) {
+            if (error.code() in setOf(403, 404)) withContext(Dispatchers.IO) {
+                cache.invalidatePodcast(id, owner)
+            }
+            throw error
         }
     }
     suspend fun cachedPodcastDetail(id: String): PodcastDetail? = saved("podcast:$id", PodcastDetail::class.java)
@@ -343,7 +350,6 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     suspend fun refreshAllPodcasts(): Boolean = try { api().refreshAllPodcasts(); true }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { false }
-    suspend fun deletePodcast(id: String): Boolean = api().deletePodcast(id).isSuccessful
     suspend fun podcastDownloadSettings(id: String): PodcastDownloadSettings {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastDownloadSettings(id, RequestOwner(owner)).also { requireProfile(owner) }
@@ -886,6 +892,7 @@ fun friendlyError(error: Throwable): String = when (error) {
                     AppLanguage.string(R.string.cast_err_invalid_name)
                 detail?.contains("invalid_cast_command") == true ->
                     AppLanguage.string(R.string.cast_err_command_failed)
+                detail?.contains("public_feed_required") == true -> AppLanguage.string(R.string.sharing_private_feed)
                 detail?.contains("invalid_font_file") == true ->
                     AppLanguage.string(R.string.agent_plat_err_invalid_font_file)
                 detail?.contains("font_too_large") == true ->
@@ -897,12 +904,15 @@ fun friendlyError(error: Throwable): String = when (error) {
             401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
             403 -> AppLanguage.string(
                 when {
+                    detail?.contains("self_review_forbidden") == true -> R.string.sharing_self_review
+                    detail?.contains("permission_denied") == true -> R.string.sharing_permission
                     detail?.contains("https_required") == true -> R.string.repo_https_only
                     detail?.contains("book_upload_library_required") == true -> R.string.books_upload_library_required
                     else -> R.string.agent_plat_err_status_403
                 },
             )
             404 -> when {
+                detail?.contains("submission_not_found") == true -> AppLanguage.string(R.string.sharing_gone)
                 detail?.contains("cast_device_not_found") == true -> AppLanguage.string(R.string.cast_err_device_not_found)
                 detail?.contains("font_not_found") == true -> AppLanguage.string(R.string.agent_plat_err_font_not_found)
                 else -> AppLanguage.string(R.string.repo_not_found)
@@ -910,6 +920,13 @@ fun friendlyError(error: Throwable): String = when (error) {
             409 -> {
                 AppLanguage.string(
                     when {
+                        detail?.contains("already_shared") == true -> R.string.sharing_already
+                        detail?.contains("submission_access_changed") == true -> R.string.sharing_permission
+                        detail?.contains("preview_unavailable") == true -> R.string.sharing_no_preview
+                        detail?.contains("submission_version_conflict") == true -> R.string.sharing_version_conflict
+                        detail?.contains("preview_required") == true -> R.string.sharing_preview_failed
+                        detail?.contains("review_unavailable") == true -> R.string.sharing_review_unavailable
+                        detail?.contains("book_already_used") == true -> R.string.sharing_book_used
                         detail?.contains("recommendation_generation_in_progress") == true -> R.string.daily_generating
                         detail?.contains("album_metadata_version_conflict") == true -> R.string.album_conflict
                         detail?.contains("book_metadata_version_conflict") == true -> R.string.books_metadata_version_conflict

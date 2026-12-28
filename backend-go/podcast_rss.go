@@ -260,7 +260,7 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	err = s.db.QueryRow(r.Context(), `SELECT s.id,EXISTS(SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
 		FROM podcast_shows s WHERE (s.feed_url=ANY($2) OR EXISTS(SELECT 1 FROM podcast_feed_keys k
 		WHERE k.show_id=s.id AND k.key=ANY($4))) AND ($3 OR EXISTS(
-		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)) LIMIT 1`,
+		SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$1)) LIMIT 1`,
 		u.ID, []string{input.String(), feed.url}, managesPodcasts(u), []string{podcastFeedIdentity(input), feedIdentityOf(feed.url)}).Scan(&id, &followed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -558,8 +558,8 @@ func (s *server) refreshStoredRSS(ctx context.Context, id string) error {
 }
 
 func (s *server) refreshRSS(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	if err := s.podcastRole(r, u, r.PathValue("show"), true); err != nil {
+		return err
 	}
 	if err := s.refreshStoredRSS(r.Context(), r.PathValue("show")); err != nil {
 		return err
@@ -595,8 +595,8 @@ func (s *server) refreshAllRSS(w http.ResponseWriter, r *http.Request, u user) e
 }
 
 func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	if err := s.podcastRole(r, u, r.PathValue("show"), true); err != nil {
+		return err
 	}
 	var body struct {
 		feedInput
@@ -616,16 +616,37 @@ func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u use
 		}
 		patch["title_override"] = title
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE podcast_shows SET title=coalesce($2::jsonb->>'title_override',title),
-		metadata=metadata||$2::jsonb,refresh_at=CASE WHEN feed_url<>'' AND
-		((metadata||$2::jsonb)->>'auto_update')::boolean THEN
-		now()+make_interval(mins=>((metadata||$2::jsonb)->>'update_interval_minutes')::int) END WHERE id=$1`,
-		r.PathValue("show"), patch)
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if result.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	id := r.PathValue("show")
+	var before string
+	if err = tx.QueryRow(ctx, "SELECT title FROM podcast_shows WHERE id=$1 FOR UPDATE", id).Scan(&before); errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_not_found")
+	} else if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE podcast_shows SET title=coalesce($2::jsonb->>'title_override',title),
+		metadata=metadata||$2::jsonb,refresh_at=CASE WHEN feed_url<>'' AND
+		((metadata||$2::jsonb)->>'auto_update')::boolean THEN
+		now()+make_interval(mins=>((metadata||$2::jsonb)->>'update_interval_minutes')::int) END WHERE id=$1`,
+		id, patch)
+	if err != nil {
+		return err
+	}
+	if title, ok := patch["title_override"].(string); ok && title != before {
+		if _, err = tx.Exec(ctx, "UPDATE podcast_publications SET title=$2 WHERE show_id=$1", id, title); err != nil {
+			return err
+		}
+		if err = auditSharing(ctx, tx, u, "podcast", "family", "title", id, object{"before": before, "after": title}); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
 	}
 	return s.podcast(w, r, u)
 }

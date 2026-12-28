@@ -216,7 +216,7 @@ func (q *readerQuestion) prepare(r *http.Request, s *server, db queryable, u use
 	var sha, revision, path, library string
 	var chapters []bookChapter
 	err := db.QueryRow(ctx, `SELECT b.title,b.path,b.sha256,b.reader_revision,b.chapters,b.library_id
- FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary, u.ID, u.Profile, q.scope.Book).Scan(&q.title, &path, &sha, &revision, &chapters, &library)
+ FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, q.scope.Book).Scan(&q.title, &path, &sha, &revision, &chapters, &library)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "book_not_found")
 	}

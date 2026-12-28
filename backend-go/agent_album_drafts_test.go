@@ -45,6 +45,12 @@ func TestAlbumDraftTransportAndVersionChecks(t *testing.T) {
 	if got := invoke(strings.Replace(input, `"metadata_version":0,`, "", 1)); !strings.Contains(got, "issues") {
 		t.Fatal(got)
 	}
+	if got := invoke(input); !strings.Contains(got, "album_not_found") {
+		t.Fatal("read-only album accepted for editing", got)
+	}
+	if _, err = s.db.Exec(ctx, `UPDATE user_library_access SET can_edit=true WHERE user_id='curator' AND library_id='access'`); err != nil {
+		t.Fatal(err)
+	}
 	response := invoke(input)
 	var envelope struct {
 		Result struct {

@@ -1,4 +1,11 @@
-import { expect, test as base, type Locator, type Page, type TestInfo } from '@playwright/test';
+import {
+  expect,
+  test as base,
+  type Locator,
+  type Page,
+  type TestInfo,
+  type APIRequestContext,
+} from '@playwright/test';
 
 export const test = base.extend({
   page: async ({ page }, use) => {
@@ -132,6 +139,7 @@ export async function personalCategory(page: Page, category: string) {
     playback: '播放与歌词',
     downloads: '下载与接续',
     assistant: '助手与通知',
+    sharing: '投稿与共享',
     about: '关于撒野',
   };
   const root = page.locator('.personal-settings');
@@ -163,6 +171,7 @@ export async function manageTab(page: Page, tab: string) {
     数据源: '数据源与模型',
     模型连接: '数据源与模型',
     用户: '用户与权限',
+    共享权限: '用户与权限',
     任务记录: '任务与诊断',
     诊断: '任务与诊断',
     服务状态: '任务与诊断',
@@ -416,4 +425,23 @@ export async function readingModel(page: Page) {
   return async () => {
     await page.request.delete(path + '/' + id, { headers });
   };
+}
+
+export async function grantRole(
+  request: APIRequestContext,
+  space: string,
+  userId: string,
+  role: 'edit' | 'manage',
+) {
+  const response = await request.put('/api/v1/sharing/' + space + '/members/' + userId, {
+    headers: { 'X-Wildstring-Client': 'web' },
+    data: {
+      member: true,
+      can_add: space.startsWith('podcast/'),
+      can_edit: role === 'edit',
+      can_manage: role === 'manage',
+      can_review: false,
+    },
+  });
+  expect(response.ok()).toBeTruthy();
 }

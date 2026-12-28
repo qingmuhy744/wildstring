@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { captureThemes, login, section, podcastCatalog } from './helpers';
+import { captureThemes, login, section, podcastCatalog, grantRole } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PUBLISHERS !== '1', 'Run make test-publisher-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -241,4 +241,62 @@ test('听众可以查看聚合但没有修改入口', async ({ page }, info) => 
   await page.keyboard.press('Escape');
   await byline.getByRole('button', { name: current.podcast.author, exact: true }).press('Enter');
   await expect(page.locator('.podcast-card')).toHaveCount(1);
+});
+
+test('公开节目主动分享后成员自行关注，下架仍可收听', async ({ page, browser }, info) => {
+  await reset(page);
+  const reader = await browser.newPage({ baseURL: new URL(page.url()).origin, locale: 'zh-CN' });
+  const credentials = { username: 'directory-' + Date.now(), password: 'disposable-sharing-test' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...credentials, library_ids: [] },
+  });
+  expect(created.status()).toBe(201);
+  const user = await created.json();
+  await grantRole(page.request, 'podcast/family', user.id, 'edit');
+  try {
+    expect(
+      (await reader.request.post('/api/v1/auth/login', { headers, data: credentials })).ok(),
+    ).toBeTruthy();
+    await reader.goto('/');
+    await section(reader, '播客');
+    const directory = reader.getByRole('button', { name: '共享目录', exact: true });
+    await directory.click();
+    const catalog = reader.getByRole('dialog', { name: '共享目录' });
+    await expect(catalog).toContainText('暂时没有共享节目');
+    await reader.keyboard.press('Escape');
+    await open(page, 'radio-test', '午后广播测试');
+    const menu = page.getByRole('button', { name: '午后广播测试的更多操作', exact: true });
+    await menu.click();
+    const shared = page.waitForResponse((response) => response.url().endsWith('/radio-test/share'));
+    page.once('dialog', async (entry) => {
+      expect(entry.message()).toContain('私人密钥');
+      await entry.accept();
+    });
+    await page.getByRole('menuitem', { name: '分享到共享目录' }).click();
+    expect((await shared).status()).toBe(201);
+    await directory.click();
+    await expect(catalog).toContainText('午后广播测试');
+    await captureThemes(reader, catalog, info, 'shared-directory', { viewport: true });
+    await catalog.getByRole('button', { name: '查看节目' }).click();
+    await reader.getByRole('button', { name: '关注节目', exact: true }).click();
+    await expect(reader.getByRole('button', { name: /^已关注/ })).toBeVisible();
+    await publisherMenu(reader).click();
+    await expect(reader.getByRole('menuitem', { name: '设置出品方' })).toBeVisible();
+    await reader.keyboard.press('Escape');
+    await menu.click();
+    page.once('dialog', (entry) => entry.accept());
+    const removed = page.waitForResponse((response) =>
+      response.url().endsWith('/sharing/podcasts/radio-test'),
+    );
+    await page.getByRole('menuitem', { name: '从共享目录下架' }).click();
+    expect((await removed).status()).toBe(200);
+    await reader.reload();
+    await expect(reader.getByRole('heading', { name: '午后广播测试', exact: true })).toBeVisible();
+    await publisherMenu(reader).click();
+    await expect(reader.getByRole('menuitem', { name: '播放缓存' })).toBeVisible();
+    await expect(reader.getByRole('menuitem', { name: '设置出品方' })).toHaveCount(0);
+  } finally {
+    await reader.close();
+  }
 });

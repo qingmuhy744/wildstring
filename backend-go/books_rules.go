@@ -142,11 +142,8 @@ func ruleSeries(name string, index any, folder string, rules bookRules) (any, an
 	return name, index
 }
 func (s *server) getBookRules(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
+	if err := s.requireBookLibraryManager(r, u, id); err != nil {
 		return err
 	}
 	var rules object
@@ -173,7 +170,7 @@ func bookRulesPreview(ctx context.Context, db bookRuleDB, library string, rules 
 	rows, err := db.Query(ctx, `SELECT b.id,b.title,b.metadata_version,b.extra_metadata,coalesce(g.source_id,e.source_id,''),coalesce(g.source_group,regexp_replace(e.source_path,'[^/]+$',''),'') FROM books b
 	LEFT JOIN LATERAL (SELECT source_id,source_group FROM book_audio_groups WHERE book_id=b.id LIMIT 1) g ON true
 	LEFT JOIN LATERAL (SELECT source_id,source_path FROM book_ebook_sources WHERE book_id=b.id LIMIT 1) e ON true
-	WHERE b.library_id=$1 ORDER BY b.id`, library)
+	WHERE b.library_id=$1 AND b.trashed_at IS NULL ORDER BY b.id`, library)
 	if err != nil {
 		return nil, err
 	}
@@ -255,11 +252,8 @@ func bookRulesPreview(ctx context.Context, db bookRuleDB, library string, rules 
 	return object{"scope": "series_only", "excludes": []string{"titles", "sidecars", "unscanned_files", "shell_ambiguity"}, "rules": rules, "valid": true, "changes": changes, "skipped": object{"locked_protected": lockedCount, "sidecar_protected": sidecarCount}, "preview_digest": hex.EncodeToString(digest[:])}, nil
 }
 func (s *server) previewBookRules(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
+	if err := s.requireBookLibraryManager(r, u, id); err != nil {
 		return err
 	}
 	var input bookRulesInput
@@ -278,11 +272,8 @@ func (s *server) previewBookRules(w http.ResponseWriter, r *http.Request, u user
 	return nil
 }
 func (s *server) saveBookRules(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
+	if err := s.requireBookLibraryManager(r, u, id); err != nil {
 		return err
 	}
 	var input bookRulesInput

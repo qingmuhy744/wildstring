@@ -42,7 +42,7 @@ func (s *server) visibleQueuePreferences(ctx context.Context, u user, prefs queu
 	}
 	err := s.db.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM unnest($1::text[]) ids(id)
 		WHERE NOT EXISTS (SELECT 1 FROM podcast_shows p WHERE p.id=ids.id AND
-			($2 OR EXISTS (SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=p.id AND a.user_id=$3)))`,
+			($2 OR EXISTS (SELECT 1 FROM podcast_visible_access a WHERE a.show_id=p.id AND a.user_id=$3)))`,
 		slices.Collect(maps.Keys(prefs.Shows)), managesPodcasts(u), u.ID).Scan(&view.Dropped)
 	if err != nil {
 		return view, err

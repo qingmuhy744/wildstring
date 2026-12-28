@@ -148,7 +148,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
   ).json();
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,
@@ -360,7 +360,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
   ).json();
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,
@@ -499,7 +499,7 @@ test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', asyn
   ).json();
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,

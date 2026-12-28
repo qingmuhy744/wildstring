@@ -12,6 +12,7 @@ import { importCounterHelp } from './help-content';
 import { SystemDiagnostics } from './system-diagnostics';
 import { ProviderSettings } from './providers';
 import { LyricScanEntry } from './lyric-scans';
+import { SharingAccess } from './sharing-access';
 import { UsersPanel } from './accounts';
 import { TranscodingSettings } from './transcoding-settings';
 import { ServerSettings } from './server-settings';
@@ -291,6 +292,7 @@ export type ManagementTab =
   | 'libraries'
   | 'library-settings'
   | 'users'
+  | 'sharing'
   | 'diagnostics'
   | 'programmes'
   | 'catalog'
@@ -309,6 +311,9 @@ export type ManagementTab =
 
 type ManagementActions = {
   revision: number;
+  canManageMusic: boolean;
+  collaborative: boolean;
+  canEditTrack: (track: Track) => boolean;
   onEdit: (track: Track) => void;
   onChanged: () => void;
   onRefresh: () => void;
@@ -366,7 +371,9 @@ export function Management({
       tabs: [
         { id: 'overview', label: t('management.tabOverview') },
         { id: 'tracks', label: t('management.tabTracks') },
-        ...(canImport ? [{ id: 'intake' as const, label: t('management.tabIntake') }] : []),
+        ...(actions.canManageMusic
+          ? [{ id: 'intake' as const, label: t('management.tabIntake') }]
+          : []),
         ...(canOwner
           ? [
               { id: 'libraries' as const, label: t('management.tabLibraries') },
@@ -439,7 +446,10 @@ export function Management({
             label: t('management.groupUsers'),
             description: t('management.groupUsersDescription'),
             icon: 'artist' as const,
-            tabs: [{ id: 'users' as const, label: t('management.tabUsers') }],
+            tabs: [
+              { id: 'users' as const, label: t('management.tabUsers') },
+              { id: 'sharing' as const, label: t('sharing.access') },
+            ],
           },
         ]
       : []),
@@ -519,6 +529,9 @@ export function Management({
 
 function ManagementContent({
   revision,
+  canEditTrack,
+  canManageMusic,
+  collaborative,
   onEdit,
   onChanged,
   onRefresh,
@@ -572,17 +585,18 @@ function ManagementContent({
       setMetadataBatchId(initialAction.batchId);
     }
   }, [initialAction]);
+  const needsOverview = ['overview', 'intake', 'library-settings', 'status'].includes(tab);
   useEffect(() => {
-    const controller = new AbortController();
     setError('');
-    Promise.all([
-      api<Overview>('/manage/overview', { signal: controller.signal }),
-      api<Jobs>(`/manage/jobs?limit=10&offset=${jobOffset}`, { signal: controller.signal }),
-    ])
-      .then(([info, list]) => {
-        setOverview(info);
-        setJobs(list);
-      })
+    if (!needsOverview && tab !== 'jobs') return;
+    const controller = new AbortController();
+    const request =
+      tab === 'jobs'
+        ? api<Jobs>(`/manage/jobs?limit=10&offset=${jobOffset}`, {
+            signal: controller.signal,
+          }).then(setJobs)
+        : api<Overview>('/manage/overview', { signal: controller.signal }).then(setOverview);
+    request
       .catch((reason) => {
         if (!controller.signal.aborted) setError(reason.message);
       })
@@ -590,7 +604,7 @@ function ManagementContent({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [tick, revision, jobOffset]);
+  }, [tick, revision, jobOffset, tab]);
   useEffect(() => {
     const refresh = () => setTick((v) => v + 1);
     window.addEventListener('wildstring:libraries-updated', refresh);
@@ -665,13 +679,13 @@ function ManagementContent({
     }
   }
   const active = !!overview?.active_job;
-  const needsOverview = musicTabs.includes(tab) || tab === 'status';
+  const catalogTab = tab === 'tracks' || tab === 'jobs';
   return (
     <>
       {reviewOpen && (
         <MetadataReviewDialog onClose={() => setReviewOpen(false)} onApplied={onChanged} />
       )}
-      {['overview', 'tracks', 'intake', 'jobs'].includes(tab) && overview?.library_configured && (
+      {['overview', 'tracks', 'intake', 'jobs'].includes(tab) && (
         <LibrarySwitcher onChanged={onChanged} management />
       )}
       {tab === 'libraries' && canOwner && (
@@ -716,8 +730,9 @@ function ManagementContent({
         </>
       )}
       {tab === 'users' && canOwner && <UsersPanel />}
+      {tab === 'sharing' && canOwner && <SharingAccess />}
       {tab === 'diagnostics' && canOwner && <SystemDiagnostics />}
-      {needsOverview && error && (
+      {(needsOverview || catalogTab) && error && (
         <p role="alert" className="error">
           {error}
           <button className="text-button" onClick={() => setTick((v) => v + 1)}>
@@ -725,13 +740,13 @@ function ManagementContent({
           </button>
         </p>
       )}
-      {needsOverview &&
-        (loading ? (
+      {(needsOverview || catalogTab) &&
+        (loading && !catalogTab ? (
           <p role="status">{t('management.loadingOverview')}</p>
         ) : (
-          overview && (
+          (overview || catalogTab) && (
             <>
-              {tab !== 'status' && overview.library_configured === false ? (
+              {needsOverview && tab !== 'status' && overview?.library_configured === false ? (
                 <section
                   className="management-card management-empty-state"
                   aria-label={t('management.libraryOverviewAria')}
@@ -746,6 +761,7 @@ function ManagementContent({
               ) : (
                 <>
                   {tab === 'intake' &&
+                    overview &&
                     overview.storage_backend === 'gdrive' &&
                     (overview.remote?.scope_mode === 'drive_file' &&
                     overview.remote.account_status === 'connected' ? (
@@ -759,11 +775,12 @@ function ManagementContent({
                         )}
                       </p>
                     ))}
-                  {tab === 'intake' && overview.storage_backend !== 'gdrive' && (
+                  {tab === 'intake' && overview && overview.storage_backend !== 'gdrive' && (
                     <>
                       <LibrarySources
-                        canImport={canImport}
-                        canDelete={canImport}
+                        canImport={canManageMusic}
+                        collaborative={collaborative}
+                        canDelete={canManageMusic}
                         canPurge={canOwner}
                         onChanged={onChanged}
                         onViewJob={(id) => {
@@ -772,10 +789,10 @@ function ManagementContent({
                           setTab('jobs');
                         }}
                       />
-                      <IntakePanel />
+                      {!collaborative && <IntakePanel />}
                     </>
                   )}
-                  {tab === 'overview' && (
+                  {tab === 'overview' && overview && (
                     <>
                       <section
                         className="management-metrics"
@@ -837,53 +854,54 @@ function ManagementContent({
                             ))}
                           </div>
                         )}
-                        {(overview.storage_backend === 'gdrive' ? canOwner : canImport) && (
-                          <div className="management-task-actions">
-                            {overview.storage_backend !== 'gdrive' && (
+                        {!collaborative &&
+                          (overview.storage_backend === 'gdrive' ? canOwner : canManageMusic) && (
+                            <div className="management-task-actions">
+                              {overview.storage_backend !== 'gdrive' && (
+                                <div>
+                                  <h3>{t('management.importNewMusic')}</h3>
+                                  <p className="muted">{t('management.importDescription')}</p>
+                                  <button
+                                    className="primary"
+                                    disabled={busy || active || !overview.source.available}
+                                    onClick={() => void start('import')}
+                                  >
+                                    {t('management.importMusic')}
+                                  </button>
+                                </div>
+                              )}
                               <div>
-                                <h3>{t('management.importNewMusic')}</h3>
-                                <p className="muted">{t('management.importDescription')}</p>
+                                <h3>
+                                  {t(
+                                    overview.storage_backend === 'gdrive'
+                                      ? 'drive.sync'
+                                      : 'management.scanLibraryTitle',
+                                  )}
+                                </h3>
+                                {overview.storage_backend !== 'gdrive' && (
+                                  <p className="muted">{t('management.scanDescription')}</p>
+                                )}
+                                <label className="management-checkbox">
+                                  <input
+                                    type="checkbox"
+                                    checked={full}
+                                    onChange={(e) => setFull(e.target.checked)}
+                                  />
+                                  {t('management.rereadAllTags')}
+                                </label>
                                 <button
-                                  className="primary"
-                                  disabled={busy || active || !overview.source.available}
-                                  onClick={() => void start('import')}
+                                  disabled={busy || active || !overview.library.available}
+                                  onClick={() => void start('scan')}
                                 >
-                                  {t('management.importMusic')}
+                                  {t(
+                                    overview.storage_backend === 'gdrive'
+                                      ? 'drive.sync'
+                                      : 'management.scanLibrary',
+                                  )}
                                 </button>
                               </div>
-                            )}
-                            <div>
-                              <h3>
-                                {t(
-                                  overview.storage_backend === 'gdrive'
-                                    ? 'drive.sync'
-                                    : 'management.scanLibraryTitle',
-                                )}
-                              </h3>
-                              {overview.storage_backend !== 'gdrive' && (
-                                <p className="muted">{t('management.scanDescription')}</p>
-                              )}
-                              <label className="management-checkbox">
-                                <input
-                                  type="checkbox"
-                                  checked={full}
-                                  onChange={(e) => setFull(e.target.checked)}
-                                />
-                                {t('management.rereadAllTags')}
-                              </label>
-                              <button
-                                disabled={busy || active || !overview.library.available}
-                                onClick={() => void start('scan')}
-                              >
-                                {t(
-                                  overview.storage_backend === 'gdrive'
-                                    ? 'drive.sync'
-                                    : 'management.scanLibrary',
-                                )}
-                              </button>
                             </div>
-                          </div>
-                        )}
+                          )}
                         {active && (
                           <p role="status" className="muted">
                             {t('management.jobActiveNotice')}
@@ -965,14 +983,16 @@ function ManagementContent({
                                     {track.album || t('management.unknownAlbum')}
                                   </span>
                                 </div>
-                                <button
-                                  aria-label={t('management.editTrackAria', {
-                                    title: track.title,
-                                  })}
-                                  onClick={() => onEdit(track)}
-                                >
-                                  {t('management.editInfo')}
-                                </button>
+                                {canEditTrack(track) && (
+                                  <button
+                                    aria-label={t('management.editTrackAria', {
+                                      title: track.title,
+                                    })}
+                                    onClick={() => onEdit(track)}
+                                  >
+                                    {t('management.editInfo')}
+                                  </button>
+                                )}
                               </li>
                             ))}
                           </ul>
@@ -1066,7 +1086,7 @@ function ManagementContent({
                       )}
                     </section>
                   )}
-                  {tab === 'library-settings' && canOwner && (
+                  {tab === 'library-settings' && canOwner && overview && (
                     <>
                       <section
                         className="management-library-settings"
@@ -1105,7 +1125,7 @@ function ManagementContent({
                   )}
                 </>
               )}
-              {tab === 'status' && canOwner && (
+              {tab === 'status' && canOwner && overview && (
                 <>
                   <section className="management-card">
                     <h2>{t('management.serverStatusTitle')}</h2>

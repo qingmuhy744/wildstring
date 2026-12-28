@@ -100,14 +100,9 @@ func (s *server) computeAccess(r *http.Request, u user) (string, error) {
 		return t.LibraryID, err
 	}
 	if book != "" {
-		if u.Profile == "listener" {
-			return "", failure(403, "books_write_forbidden")
-		}
-		var library string
-		if err := s.db.QueryRow(ctx, "SELECT library_id FROM books WHERE id=$1", book).Scan(&library); err != nil {
-			return "", err
-		}
-		return "", s.allowedBookLibrary(r, u, library)
+		request := r.Clone(ctx)
+		request.SetPathValue("book", book)
+		return "", s.requireBookAccess(request, u, "edit")
 	}
 	if !managesPodcasts(u) {
 		return "", failure(403, "transcription_forbidden")

@@ -177,3 +177,49 @@ CREATE TABLE IF NOT EXISTS long_form_pauses (
     session_id text NOT NULL, version bigint NOT NULL,
     paused_at timestamptz NOT NULL DEFAULT now(), source text
 );
+
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'family' CHECK(mode IN ('family','collaboration'));
+ALTER TABLE user_library_access
+    ADD COLUMN IF NOT EXISTS can_manage boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS can_edit boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS can_review boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS podcast_directories (
+    id text PRIMARY KEY, name text NOT NULL, mode text NOT NULL DEFAULT 'family' CHECK(mode IN ('family','collaboration'))
+);
+INSERT INTO podcast_directories(id,name) VALUES('family','共享播客') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS podcast_directory_members (
+    library_id text REFERENCES podcast_directories ON DELETE CASCADE,
+    user_id text REFERENCES users ON DELETE CASCADE,
+    can_add boolean NOT NULL DEFAULT true, can_edit boolean NOT NULL DEFAULT false,
+    can_manage boolean NOT NULL DEFAULT false, can_review boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(library_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS podcast_publications (
+    show_id text PRIMARY KEY REFERENCES podcast_shows ON DELETE CASCADE, title text NOT NULL,
+    library_id text NOT NULL REFERENCES podcast_directories ON DELETE CASCADE,
+    published_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS media_submissions (
+    id text PRIMARY KEY, kind text NOT NULL CHECK(kind IN ('music','book','podcast')),
+    library_id text NOT NULL, submitter_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+    title text NOT NULL, author text NOT NULL DEFAULT '', description text NOT NULL DEFAULT '',
+    filename text NOT NULL DEFAULT '', path text NOT NULL DEFAULT '', content_type text NOT NULL DEFAULT '',
+    data jsonb NOT NULL DEFAULT '{}',
+    version integer NOT NULL DEFAULT 1, status text NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','conflict','returned','withdrawn','published')),
+    reason text NOT NULL DEFAULT '', editors text[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS media_submissions_scope ON media_submissions(kind,library_id,status);
+CREATE INDEX IF NOT EXISTS media_submissions_mine ON media_submissions(submitter_id,updated_at);
+CREATE TABLE IF NOT EXISTS media_submission_previews (
+    submission_id text REFERENCES media_submissions ON DELETE CASCADE,
+    user_id text REFERENCES users ON DELETE CASCADE, version integer NOT NULL,
+    token text NOT NULL, opened boolean NOT NULL DEFAULT false, PRIMARY KEY(submission_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS media_sharing_history (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind text NOT NULL, library_id text NOT NULL, actor_id text NOT NULL,
+    action text NOT NULL, target_id text NOT NULL, detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);

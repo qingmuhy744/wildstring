@@ -105,7 +105,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
   });
   expect(library.status()).toBe(201);
   const { id: libraryId } = await library.json();
-  const book = await page.request.post('/api/v1/books/upload', {
+  const book = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: libraryId,

@@ -18,7 +18,7 @@ type agentBookCandidate struct {
 }
 
 func (s *server) agentBookCandidates(r *http.Request, library string, seeds []string) ([]object, error) {
-	rows, err := s.db.Query(r.Context(), `SELECT b.id,b.title,b.authors,b.extra_metadata,b.path<>'',EXISTS(SELECT 1 FROM book_audio_files f WHERE f.book_id=b.id),EXISTS(SELECT 1 FROM book_skipped_files k WHERE k.book_id=b.id AND k.status='pending'),COALESCE((SELECT s.id||':'||g.source_group||'/placeholder' FROM book_audio_groups g JOIN book_sources s ON s.id=g.source_id WHERE g.book_id=b.id LIMIT 1),(SELECT s.id||':'||e.source_path FROM book_ebook_sources e JOIN book_sources s ON s.id=e.source_id WHERE e.book_id=b.id LIMIT 1),'') FROM books b WHERE b.library_id=$1 ORDER BY lower(b.title),b.id`, library)
+	rows, err := s.db.Query(r.Context(), `SELECT b.id,b.title,b.authors,b.extra_metadata,b.path<>'',EXISTS(SELECT 1 FROM book_audio_files f WHERE f.book_id=b.id),EXISTS(SELECT 1 FROM book_skipped_files k WHERE k.book_id=b.id AND k.status='pending'),COALESCE((SELECT s.id||':'||g.source_group||'/placeholder' FROM book_audio_groups g JOIN book_sources s ON s.id=g.source_id WHERE g.book_id=b.id LIMIT 1),(SELECT s.id||':'||e.source_path FROM book_ebook_sources e JOIN book_sources s ON s.id=e.source_id WHERE e.book_id=b.id LIMIT 1),'') FROM books b WHERE b.library_id=$1 AND b.trashed_at IS NULL ORDER BY lower(b.title),b.id`, library)
 	if err != nil {
 		return nil, err
 	}

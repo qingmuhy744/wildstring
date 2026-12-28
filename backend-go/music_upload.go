@@ -171,17 +171,21 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 }
 
 const canAddTrack = `(l.enabled AND d.library_id IS NULL AND coalesce(st.mode,'copy')='copy'
-    AND EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=$1 AND a.library_id=l.id AND a.can_add))`
+    AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=$1 AND a.library_id=l.id AND (a.can_add OR a.can_manage))))`
 
 func (s *server) musicContributors(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
+	a, err := s.space(r.Context(), u, "music", r.PathValue("library"))
+	if err != nil {
 		return err
+	}
+	if !a.CanManage {
+		return failure(403, "owner_required")
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',u.id,'username',u.username,'can_add',a.can_add)
         FROM user_library_access a JOIN users u ON u.id=a.user_id JOIN libraries l ON l.id=a.library_id
         LEFT JOIN music_library_storage st ON st.library_id=l.id LEFT JOIN drive_music_libraries d ON d.library_id=l.id
         WHERE l.id=$1 AND l.enabled AND d.library_id IS NULL AND coalesce(st.mode,'copy')='copy'
-        AND u.profile IN ('listener','editor') ORDER BY lower(u.username),u.id`, r.PathValue("library"))
+        AND u.profile<>'owner' ORDER BY lower(u.username),u.id`, r.PathValue("library"))
 	if err != nil {
 		return err
 	}
@@ -194,8 +198,12 @@ func (s *server) musicContributors(w http.ResponseWriter, r *http.Request, u use
 }
 
 func (s *server) changeMusicContributor(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
+	a, err := s.space(r.Context(), u, "music", r.PathValue("library"))
+	if err != nil {
 		return err
+	}
+	if !a.CanManage {
+		return failure(403, "owner_required")
 	}
 	var body struct {
 		Add *bool `json:"can_add"`
@@ -209,7 +217,7 @@ func (s *server) changeMusicContributor(w http.ResponseWriter, r *http.Request, 
 	changed, err := s.db.Exec(r.Context(), `UPDATE user_library_access a SET can_add=$3 FROM libraries l
         LEFT JOIN drive_music_libraries d ON d.library_id=l.id LEFT JOIN music_library_storage st ON st.library_id=l.id
         WHERE l.id=$1 AND l.id=a.library_id AND a.user_id=$2 AND l.enabled
-        AND EXISTS (SELECT 1 FROM users u WHERE u.id=$2 AND u.profile IN ('listener','editor'))
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id=$2 AND u.profile<>'owner')
         AND (NOT $3 OR (d.library_id IS NULL AND coalesce(st.mode,'copy')='copy'))`, r.PathValue("library"), r.PathValue("user"), *body.Add)
 	if err != nil {
 		return err
@@ -222,21 +230,22 @@ func (s *server) changeMusicContributor(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) error {
-	addOnly := u.Profile != "owner" && u.Profile != "librarian"
-	if addOnly && selectedLibrary(r) == "" {
+	var addOnly bool
+	var mode string
+	if u.Profile != "owner" && selectedLibrary(r) == "" {
 		return failure(403, "library_access_required")
 	}
 	ctx := r.Context()
 	var library string
 	var remoteAccount, remoteFolder *string
-	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id,d.root_folder_id FROM libraries l
+	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id,d.root_folder_id,l.mode,NOT (`+canManageMusic+`) FROM libraries l
 		LEFT JOIN music_library_storage st ON st.library_id=l.id
         LEFT JOIN drive_music_libraries d ON d.library_id=l.id WHERE `+allowedLibrary+`
-        AND ($2 IN ('owner','librarian') OR `+canAddTrack+`)
+        AND ($2='owner' OR `+canAddTrack+`)
 		AND (($3='' AND d.library_id IS NULL) OR l.id=$3)
-		ORDER BY l.name,l.id LIMIT 1`, catalogArgs(r, u)...).Scan(&library, &remoteAccount, &remoteFolder)
+		ORDER BY l.name,l.id LIMIT 1`, catalogArgs(r, u)...).Scan(&library, &remoteAccount, &remoteFolder, &mode, &addOnly)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if addOnly {
+		if u.Profile != "owner" {
 			return failure(403, "library_access_required")
 		}
 		return failure(404, "library_not_found")
@@ -303,12 +312,15 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	var destination io.Writer = out
 	hash := sha256.New()
-	if addOnly {
+	if addOnly || mode == "collaboration" {
 		destination = io.MultiWriter(out, hash)
 	}
 	_, copyErr := io.Copy(destination, file)
 	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
+	}
+	if mode == "collaboration" && remoteAccount != nil {
+		return failure(409, "local_copy_required")
 	}
 	if remoteAccount != nil {
 		drive := &driveService{s: s, client: driveHTTPClient}
@@ -347,13 +359,13 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	id := importID(library, "web-upload", name)
 	var before string
-	if addOnly {
+	if addOnly || mode == "collaboration" {
 		var duplicate bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tracks WHERE library_id=$1 AND (id=$2 OR source_sha256=$3 OR lower(metadata->>'relative_path')=lower($4)))`, library, id, hex.EncodeToString(hash.Sum(nil)), name).Scan(&duplicate); err != nil {
 			return err
 		}
-		if duplicate {
-			return failure(409, "track_upload_conflict")
+		if duplicate || mode == "collaboration" {
+			return s.queueMusic(w, r, u, library, source, name, kind, trimText(r.FormValue("override_artist"), 256), trimText(r.FormValue("override_album"), 256), duplicate, mode == "collaboration")
 		}
 	} else {
 		err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)

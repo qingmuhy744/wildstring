@@ -31,7 +31,7 @@ class RecommendationExperienceTest {
         @Volatile var libraries: String? = null
         @Volatile var dailyOffline = false
         @Volatile var album = Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a", "2024-06", "山野唱片",
-            listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2)
+            listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2, libraryId = "mountain")
         @Volatile var summaryStatus = 200
         @Volatile var noListening = false
         // Written on the MockWebServer thread after the request is recorded; read by the test.
@@ -51,7 +51,7 @@ class RecommendationExperienceTest {
         @Volatile var podcastAdded = false
         @Volatile var catalogGate: CountDownLatch? = null
         @Volatile var directoryThrottled = false
-        val podcast = """{"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
+        val podcast = """{"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true,"can_manage":${profile == "owner"}}"""
         val episode = """{"id":"explore-episode","podcast_id":"explore-show","guid":"episode-1","title":"探索后的第一集","audio_url":"https://podcast.example/episode.mp3","duration_seconds":1800,"pub_date":"2026-11-01T00:00:00Z"}"""
         val warnings = """[{"source":"ai","code":"budget_exhausted"},{"source":"apple_music_charts","code":"source_unavailable","region":"hk"}]"""
         val sources = """[{"id":"personal","status":"ok","matched":1},{"id":"listenbrainz_artists","status":"ok","matched":1},{"id":"apple_music_charts","status":"unavailable","matched":0,"error_code":"source_unavailable"}]"""
@@ -236,6 +236,7 @@ class RecommendationExperienceTest {
 
     @Test fun albumEditRecreationRequiresReviewOfNewVersion() {
         Fixture().use { fixture ->
+            fixture.libraries = """[{"id":"mountain","name":"山间","enabled":true,"can_edit":true}]"""
             val vm = connect(fixture)
             try {
                 compose.runOnIdle { vm.openAlbum(fixture.album) }
@@ -265,6 +266,7 @@ class RecommendationExperienceTest {
 
     @Test fun albumDescriptionConflictPreservesDraftAndPlayerReturnsToCatalog() {
         Fixture().use { fixture ->
+            fixture.libraries = """[{"id":"mountain","name":"山间","enabled":true,"can_edit":true}]"""
             val vm = connect(fixture)
             val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
             val originalScale = Settings.Global.getString(compose.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)

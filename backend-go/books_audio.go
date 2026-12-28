@@ -376,8 +376,8 @@ func moveBookReadingState(ctx context.Context, tx pgx.Tx, from, to, filename str
 }
 
 func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "manage"); err != nil {
+		return err
 	}
 	target, _, _, targetPath, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -450,7 +450,9 @@ func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error
 	if _, err = tx.Exec(r.Context(), `UPDATE book_personal_items SET book_id=$1,state=jsonb_set(state,'{book_id}',to_jsonb($1::text)) WHERE book_id=$2`, target, other); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(r.Context(), `UPDATE books t SET cover_path=COALESCE(t.cover_path,o.cover_path) FROM books o WHERE t.id=$1 AND o.id=$2`, target, other); err != nil {
+	if _, err = tx.Exec(r.Context(), `UPDATE books t SET cover_path=COALESCE(t.cover_path,o.cover_path),
+        added_by=CASE WHEN t.added_by=o.added_by THEN t.added_by END,used_by_other=t.used_by_other OR o.used_by_other
+        FROM books o WHERE t.id=$1 AND o.id=$2`, target, other); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(r.Context(), `UPDATE books SET metadata_version=metadata_version+1 WHERE id=$1`, target); err != nil {
@@ -469,8 +471,8 @@ func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error
 	return nil
 }
 func (s *server) splitBook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "manage"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -498,7 +500,7 @@ func (s *server) splitBook(w http.ResponseWriter, r *http.Request, u user) error
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	if _, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,extra_metadata,metadata_version,cover_path,audio_order_custom) SELECT $2,library_id,title,authors,'','','[]',0,extra_metadata,1,cover_path,audio_order_custom FROM books WHERE id=$1`, id, newID); err != nil {
+	if _, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,extra_metadata,metadata_version,cover_path,audio_order_custom,added_by,used_by_other) SELECT $2,library_id,title,authors,'','','[]',0,extra_metadata,1,cover_path,audio_order_custom,added_by,used_by_other FROM books WHERE id=$1`, id, newID); err != nil {
 		return err
 	}
 	if body.Carrier == "ebook" {

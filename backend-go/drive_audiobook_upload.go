@@ -16,6 +16,9 @@ func (s *server) uploadDriveAudiobook(w http.ResponseWriter, r *http.Request, u 
 		return err
 	}
 	library := r.PathValue("library")
+	if err := s.requireBookImport(r, u, library); err != nil {
+		return err
+	}
 	var accountID, root string
 	err := s.db.QueryRow(r.Context(), "SELECT account_id,root_folder_id FROM drive_book_libraries WHERE library_id=$1", library).Scan(&accountID, &root)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -28,17 +28,8 @@ func (s *server) registerMusicTrash(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/manage/library/trash/{trash}/restore", s.protected(s.restoreMusicTrash))
 	mux.HandleFunc("DELETE /api/v1/manage/library/trash/{trash}", s.protected(s.purgeMusicTrash))
 }
-func musicDeletePermission(u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "library_access_required")
-	}
-	return nil
-}
 func (s *server) listMusicTrash(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
-	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',t.id,'album_id',t.album_id,'created_at',t.created_at,'created_by',t.created_by,'status',t.status,'tracks',jsonb_array_length(t.entries)) FROM music_trash t JOIN libraries l ON l.id=t.library_id WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) ORDER BY t.created_at DESC`, u.ID, u.Profile, selectedLibrary(r))
+	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',t.id,'album_id',t.album_id,'created_at',t.created_at,'created_by',t.created_by,'status',t.status,'tracks',jsonb_array_length(t.entries)) FROM music_trash t JOIN libraries l ON l.id=t.library_id WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3) ORDER BY t.created_at DESC`, u.ID, u.Profile, selectedLibrary(r))
 	if err != nil {
 		return err
 	}
@@ -50,9 +41,6 @@ func (s *server) listMusicTrash(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 func (s *server) trashMusicAlbum(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicDeletePermission(u); err != nil {
-		return err
-	}
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
@@ -67,11 +55,14 @@ func (s *server) trashMusicAlbum(w http.ResponseWriter, r *http.Request, u user)
 	if len(rows) == 0 {
 		return failure(404, "album_not_found")
 	}
-	library := stringField(rows[0].metadata, "library_id")
-	if library == "" {
-		if err := tx.QueryRow(ctx, "SELECT library_id FROM tracks WHERE id=$1", rows[0].id).Scan(&library); err != nil {
-			return err
+	library := rows[0].track.LibraryID
+	for _, row := range rows {
+		if row.track.LibraryID != library {
+			return failure(409, "music_library_required")
 		}
+	}
+	if err := musicManager(ctx, tx, u, library, false); err != nil {
+		return err
 	}
 	storage, release, _, err := s.musicStorageRoot(ctx, library)
 	if err != nil {
@@ -175,7 +166,7 @@ func (s *server) trashMusicAlbum(w http.ResponseWriter, r *http.Request, u user)
 func (s *server) lockMusicTrash(ctx context.Context, tx pgx.Tx, u user, scope, id string) ([]musicTrashTrack, string, error) {
 	var raw []byte
 	var library string
-	err := tx.QueryRow(ctx, `SELECT t.entries,t.library_id FROM music_trash t JOIN libraries l ON l.id=t.library_id WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) AND t.id=$4 AND t.status='trashed' FOR UPDATE OF t`, u.ID, u.Profile, scope, id).Scan(&raw, &library)
+	err := tx.QueryRow(ctx, `SELECT t.entries,t.library_id FROM music_trash t JOIN libraries l ON l.id=t.library_id WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3) AND t.id=$4 AND t.status='trashed' FOR UPDATE OF t`, u.ID, u.Profile, scope, id).Scan(&raw, &library)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", failure(404, "trash_not_found")
 	}
@@ -189,9 +180,6 @@ func (s *server) lockMusicTrash(ctx context.Context, tx pgx.Tx, u user, scope, i
 	return entries, library, nil
 }
 func (s *server) restoreMusicTrash(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicDeletePermission(u); err != nil {
-		return err
-	}
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

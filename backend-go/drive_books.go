@@ -75,7 +75,11 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 	var accountID, rootID string
 	var cursor *string
 	var previous driveTree
-	err := d.s.db.QueryRow(r.Context(), `SELECT account_id,root_folder_id,changes_cursor,file_tree FROM drive_book_libraries WHERE library_id=$1`, library).Scan(&accountID, &rootID, &cursor, &previous)
+	var mode string
+	err := d.s.db.QueryRow(r.Context(), `SELECT d.account_id,d.root_folder_id,d.changes_cursor,d.file_tree,l.mode FROM drive_book_libraries d JOIN book_libraries l ON l.id=d.library_id WHERE d.library_id=$1`, library).Scan(&accountID, &rootID, &cursor, &previous, &mode)
+	if mode == "collaboration" {
+		return failure(409, "review_required")
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "remote_storage_library_not_found")
 	}
@@ -438,7 +442,7 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 		_, err = tx.Exec(r.Context(), "DELETE FROM book_ebook_assets WHERE book_id=$1", id)
 	}
 	if err == nil {
-		err = storeBookAssets(r, tx, id, assets)
+		err = storeBookAssets(r.Context(), tx, id, assets)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5) ON CONFLICT(library_id,remote_file_id) DO UPDATE SET remote_version=excluded.remote_version,file_size=excluded.file_size,available=true`, library, file.ID, version, id, int64(len(data)))

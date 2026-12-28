@@ -19,6 +19,12 @@ import { BookTimeline } from './book-timeline';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
 export interface Book {
+  personal?: boolean;
+  can_share?: boolean;
+  can_withdraw?: boolean;
+  can_edit?: boolean;
+  can_manage?: boolean;
+  can_delete?: boolean;
   id: string;
   library_id: string;
   metadata_version: number;

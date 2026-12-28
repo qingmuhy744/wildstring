@@ -106,7 +106,7 @@ internal fun TrackInfoSheet(
         track.tags.isNotEmpty() || track.genres.isNotEmpty() || credits.isNotEmpty() || artist != track.artist
 
     MusicInfoSheet(R.string.track_info, "track-info", onDismiss, fromPlayer = fromPlayer, headerAction = {
-        if (!track.isPodcast && state.account?.profile in listOf("owner", "librarian", "editor")) {
+        if (!track.isPodcast && state.canEditMusic(track.libraryId)) {
             IconButton(tactile { follow(onEdit) }, Modifier.testTag("track-info-edit")) {
                 Icon(Icons.Default.Edit, stringResource(R.string.track_edit))
             }

@@ -110,7 +110,7 @@ class MobileCompletionTest {
         var importSettings = """{"version":1,"enabled":false,"interval_seconds":60,"stable_seconds":120,"download_policy":{"wait_for_album":true,"partial_suffixes":[".part",".tmp"]}}"""
         var lyrics = "第一句\n第二句"
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
-        fun track(index: Int) = """{"id":"completion-$index","title":"手机测试歌曲 $index","artists":["测试艺人"],"album":"手机测试专辑","duration_ms":12000,"has_cover":false,"loved":false,"format":"mp3","status":"available","play_count":2,"listened_ms":6000,"last_played_at":"2026-10-17T00:00:00Z"}"""
+        fun track(index: Int) = """{"id":"completion-$index","library_id":"lib","title":"手机测试歌曲 $index","artists":["测试艺人"],"album":"手机测试专辑","duration_ms":12000,"has_cover":false,"loved":false,"format":"mp3","status":"available","play_count":2,"listened_ms":6000,"last_played_at":"2026-10-17T00:00:00Z"}"""
         fun reviewPage(): String {
             val rows = com.google.gson.JsonArray()
             (0..1).forEach { n ->
@@ -129,6 +129,7 @@ class MobileCompletionTest {
                     val url = request.requestUrl!!; val path = url.encodedPath
                     requests += request.method + " " + path + "?" + url.encodedQuery.orEmpty()
                     fun json(value: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(value)
+                    if (path.endsWith("/libraries")) return json("""[{"id":"lib","name":"合成曲库","enabled":true,"can_edit":true}]""")
                     val user = """{"id":"completion-user","username":"mobile-admin","profile":"owner","enabled":true,"version":1}"""
                     if (path.endsWith("/agent/connections")) return json("""{"items":[{"id":"test","name":"测试","model":"test","enabled":true}],"total":1}""")
                     if (path.endsWith("/auth/status")) { val authenticated = request.getHeader("Cookie")?.contains("wildstring_session=completion") == true; return json("""{"configured":true,"authenticated":$authenticated,"user":${if (authenticated) user else "null"}}""") }

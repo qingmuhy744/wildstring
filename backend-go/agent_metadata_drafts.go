@@ -156,7 +156,7 @@ type agentMetadataTarget struct {
 func (batch agentMetadataBatch) targets(ctx context.Context, tx pgx.Tx, u user, library string, apply bool) ([]agentMetadataTarget, error) {
 	targets := make([]agentMetadataTarget, 0, len(batch.Items))
 	for _, item := range batch.Items {
-		track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, library}, item.TrackID)
+		track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, library}, item.TrackID)
 		if err != nil {
 			return nil, err
 		}
@@ -352,7 +352,7 @@ func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row
 	}
 	if snapshot.Cover != nil {
 		for _, target := range snapshot.Cover.Targets {
-			track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, ""}, target.TrackID)
+			track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, ""}, target.TrackID)
 			if err != nil {
 				return err
 			}
@@ -405,7 +405,7 @@ func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row
 		}
 	}
 	for _, item := range snapshot.Items {
-		track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, ""}, item.TrackID)
+		track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, ""}, item.TrackID)
 		if err != nil {
 			return err
 		}

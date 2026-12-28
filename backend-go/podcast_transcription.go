@@ -66,7 +66,7 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 		}
 	}
 	bookLibraries := []object{}
-	bookRows, err := s.db.Query(r.Context(), `SELECT b.id, b.name FROM book_libraries b ORDER BY b.name`)
+	bookRows, err := s.db.Query(r.Context(), `SELECT b.id, b.name FROM book_libraries b WHERE b.personal_owner IS NULL ORDER BY b.name`)
 	if err == nil {
 		defer bookRows.Close()
 		for bookRows.Next() {
@@ -87,7 +87,7 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 		}
 	}
 	workerBookLibs := map[string][]string{}
-	if bgRows, bgErr := s.db.Query(r.Context(), `SELECT worker_id, library_id FROM worker_book_libraries`); bgErr == nil {
+	if bgRows, bgErr := s.db.Query(r.Context(), `SELECT g.worker_id,g.library_id FROM worker_book_libraries g JOIN book_libraries l ON l.id=g.library_id WHERE l.personal_owner IS NULL`); bgErr == nil {
 		defer bgRows.Close()
 		for bgRows.Next() {
 			var wid, lid string
@@ -278,6 +278,13 @@ func (s *server) setWorkerBookLibraries(w http.ResponseWriter, r *http.Request, 
 	}
 	if !exists {
 		return failure(http.StatusNotFound, "worker_not_found")
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM unnest($1::text[]) AS t(id)
+        WHERE trim(t.id)<>'' AND NOT EXISTS(SELECT FROM book_libraries l WHERE l.id=trim(t.id) AND l.personal_owner IS NULL))`, body.LibraryIDs).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return failure(404, "book_library_not_found")
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM worker_book_libraries WHERE worker_id=$1`, workerID); err != nil {
 		return err

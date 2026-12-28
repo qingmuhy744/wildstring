@@ -124,7 +124,7 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
 }
 
 @Composable
-internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: (() -> Unit)?, uploadEnabled: Boolean, find: MutableState<Boolean>, onMembers: (() -> Unit)? = null) {
+internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: (() -> Unit)?, uploadEnabled: Boolean, find: MutableState<Boolean>, onMembers: (() -> Unit)? = null, onTrash: (() -> Unit)? = null) {
     val focus = LocalFocusManager.current
     Row(
         Modifier.fillMaxWidth(),
@@ -155,6 +155,11 @@ internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: ((
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
             ),
         )
+        if (onTrash != null) {
+            IconButton(onTrash, Modifier.testTag("books-trash")) {
+                Icon(Icons.Default.RestoreFromTrash, stringResource(R.string.sharing_trash))
+            }
+        }
         if (onMembers != null) {
             IconButton(onMembers, Modifier.testTag("books-members")) {
                 Icon(Icons.Default.ManageAccounts, stringResource(R.string.books_add_permissions))

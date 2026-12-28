@@ -123,3 +123,9 @@ CREATE TABLE IF NOT EXISTS podcast_identity_runs (
  paused_until timestamptz, state jsonb NOT NULL DEFAULT '{}', last_run jsonb
 );
 INSERT INTO podcast_identity_runs(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+
+-- Directory membership is a live read grant. Following a published show records
+-- the listener's own independent grant via addPodcastSubscription.
+CREATE OR REPLACE VIEW podcast_visible_access AS
+ SELECT user_id,show_id FROM podcast_catalog_access
+ UNION SELECT g.user_id,p.show_id FROM podcast_publications p JOIN podcast_directory_members g USING(library_id);

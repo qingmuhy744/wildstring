@@ -39,7 +39,12 @@ export function OrganizeIntake({
     void api<{ items: BookLibrary[] }>('/book-libraries', { signal: request.signal })
       .then(({ items }) => {
         if (!request.signal.aborted)
-          setBooks(items.filter((item) => item.storage_backend !== 'gdrive'));
+          setBooks(
+            items.filter(
+              (item) =>
+                !item.personal && (owner || item.can_manage) && item.storage_backend !== 'gdrive',
+            ),
+          );
       })
       .catch(() => {
         if (!request.signal.aborted) setBookError(true);

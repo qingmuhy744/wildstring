@@ -1,3 +1,4 @@
+import { SharingDialog, useSharingResource, type Sharing, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
 import { PodcastCover } from './podcast-cover';
 import { visibleInterval } from './visible-interval';
@@ -54,6 +55,9 @@ import type { EpisodeFavorites } from './podcast-favorites';
 import { useTranslation } from 'react-i18next';
 
 export interface PodcastSummary {
+  can_share?: boolean;
+  can_manage?: boolean;
+  can_edit?: boolean;
   id: string;
   title: string;
   author: string;
@@ -200,7 +204,6 @@ function safeParseDate(str?: string | null): number {
 interface PodcastsProps {
   favorites: EpisodeFavorites;
   userId: string;
-  canEditPublishers?: boolean;
   canManageSources?: boolean;
   canManageResources?: boolean;
   currentPodcastId?: string;
@@ -287,7 +290,6 @@ const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
   favorites,
   userId,
-  canEditPublishers = false,
   canManageSources = false,
   canManageResources = false,
   currentPodcastId,
@@ -321,6 +323,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const moreActions = useRef<HTMLButtonElement>(null);
   const [editingPublisher, setEditingPublisher] = useState<string>();
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
+  const sharing = useSharingResource<Sharing>('/sharing');
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const directory = sharing.data?.spaces.find((space) => space.kind === 'podcast');
+  const published = sharing.data?.podcasts.some((item) => item.id === selectedPodcast?.id);
+  const canEditPublishers = selectedPodcast?.can_edit;
+  const canManageShow = !!selectedPodcast?.can_manage;
   const [followBusy, setFollowBusy] = useState<string | null>(null);
   const overviewPodcasts = publisherView?.podcasts ?? podcasts;
   const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
@@ -685,6 +694,42 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     return () => document.removeEventListener('visibilitychange', refresh);
   }, [selectedPodcast?.id, detailLoading, detailError, loadDetail]);
 
+  async function shareShow(show: PodcastSummary, remove: boolean) {
+    if (!directory || sharingBusy) return;
+    const confirmKey = remove
+      ? 'sharing.confirmUnshareShow'
+      : directory.mode === 'collaboration'
+        ? 'sharing.confirmSubmitShow'
+        : 'sharing.confirmShareShow';
+    if (!window.confirm(t(confirmKey, { title: show.title, name: directory.name }))) return;
+    setSharingBusy(true);
+    try {
+      const result = await api<UploadResult>(
+        remove
+          ? '/sharing/podcasts/' + encodeURIComponent(show.id)
+          : '/podcasts/' + encodeURIComponent(show.id) + '/share',
+        remove ? { method: 'DELETE' } : { method: 'POST', body: '{}' },
+      );
+      sharing.refresh();
+      showNotice(
+        t(
+          remove
+            ? 'sharing.removedShow'
+            : 'status' in result
+              ? 'sharing.submitted'
+              : 'sharing.publishedTo',
+          { name: directory.name },
+        ),
+      );
+      if (remove && !show.followed) returnToStationList();
+      else void loadDetail(show.id);
+    } catch (reason) {
+      showNotice((reason as Error).message);
+    } finally {
+      setSharingBusy(false);
+    }
+  }
+
   async function toggleFollow(podcast: PodcastSummary) {
     if (followBusy) return;
     setFollowBusy(podcast.id);
@@ -703,6 +748,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       setSelectedDetail((item) => item && { ...item, podcast: update(item.podcast) });
       setPublisherView((value) => value && { ...value, podcasts: value.podcasts.map(update) });
       invalidatePodcastDiscoverCache();
+      if (directory) sharing.refresh();
       showNotice(result.followed ? t('podcasts.followed') : t('podcasts.unfollowed'));
     } catch (reason) {
       showNotice(reason instanceof Error ? reason.message : t('podcasts.followSaveFailed'));
@@ -816,7 +862,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const handleOpenSettings = (p: PodcastSummary, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!canManageSources) return;
+    if (!p.can_manage) return;
     setStorageInfo(null);
     setStorageError(null);
     setStorageNotice(null);
@@ -1162,6 +1208,47 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
 
         <div className="podcasts-actions">
+          {!showingDetail && !showSearch && !publisherView && (directory || sharing.error) && (
+            <button
+              type="button"
+              className="podcasts-action-btn podcasts-directory-btn"
+              aria-label={t('sharing.directory')}
+              title={t('sharing.directory')}
+              onClick={() => {
+                setShowDirectory(true);
+                sharing.refresh();
+              }}
+            >
+              <Icon name="folder" />
+              <span>{t('sharing.directory')}</span>
+            </button>
+          )}
+          {showDirectory && (
+            <SharingDialog title={t('sharing.directory')} onClose={() => setShowDirectory(false)}>
+              {sharing.feedback}
+              {sharing.data && !directory && <p role="alert">{t('errors.permission_denied')}</p>}
+              {directory && sharing.data?.podcasts.length === 0 && (
+                <p className="muted">{t('sharing.emptyDirectory')}</p>
+              )}
+              {sharing.data?.podcasts.map((show) => (
+                <div key={show.id} className="sharing-line sharing-row">
+                  <div>
+                    <strong>{show.title}</strong>
+                    <p className="muted">{show.author}</p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setShowDirectory(false);
+                      pushWorkspaceDetail({ view: 'podcasts', show: show.id, publisher: '' });
+                      void openById(show.id);
+                    }}
+                  >
+                    {t('sharing.openShow')}
+                  </button>
+                </div>
+              ))}
+            </SharingDialog>
+          )}
           {!showingDetail && canManageSources && (
             <button
               type="button"
@@ -1206,7 +1293,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           {!showingDetail && queuedSet.size > 0 && (
             <button
               type="button"
-              className="podcasts-action-btn"
+              className="podcasts-action-btn podcasts-queue-play"
+              aria-label={
+                startingQueue
+                  ? t('podcastInbox.preparing')
+                  : t('podcasts.playQueueBtn', { count: queuedSet.size })
+              }
               disabled={startingQueue}
               aria-busy={startingQueue}
               onClick={async () => {
@@ -1221,6 +1313,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               }}
               title={t('podcasts.playQueueTitle')}
             >
+              <span className="podcasts-queue-count tnum" aria-hidden="true">
+                <Icon name="play" />
+                {queuedSet.size}
+              </span>
               <ActionLabel
                 active={startingQueue}
                 label={t('podcasts.playQueueBtn', { count: queuedSet.size })}
@@ -1385,7 +1481,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     showNotice(t(copied ? 'podcasts.showLinkCopied' : 'podcasts.copyLinkFailed'));
                   },
                 },
-                ...(canManageSources
+                ...(directory && (published ? directory.can_manage : selectedPodcast.can_share)
+                  ? [
+                      {
+                        label: t(published ? 'sharing.removeShow' : 'sharing.shareShow'),
+                        icon: published ? ('remove' as const) : ('podcast' as const),
+                        disabled: sharingBusy || sharing.loading,
+                        danger: !!published,
+                        run: () => void shareShow(selectedPodcast, !!published),
+                      },
+                    ]
+                  : []),
+                ...(canManageShow
                   ? [
                       {
                         label: detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow'),
@@ -1442,7 +1549,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   {t('podcasts.follow')}
                 </button>
               )}
-              {canManageSources && (
+              {canManageShow && (
                 <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
                   <Icon name="artist" />
                   {t('podcastPeople.directory')}
@@ -1456,7 +1563,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 onSaved={publisherSaved}
               />
             )}
-            {canManageSources && peopleShow === selectedPodcast.id && (
+            {canManageShow && peopleShow === selectedPodcast.id && (
               <ShowPeople
                 podcastId={peopleShow}
                 title={selectedPodcast.title}
@@ -1604,7 +1711,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
               {!selection && (
                 <div className="episode-scope-actions">
-                  {canManageSources && (
+                  {canManageShow && (
                     <button
                       type="button"
                       className="podcast-toolbar-btn"
@@ -1634,7 +1741,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 </div>
               )}
             </div>
-            {canManageSources && !selection && monitor === selectedPodcast.id && (
+            {canManageShow && !selection && monitor === selectedPodcast.id && (
               <BatchMonitor key={monitor} podcastId={monitor} />
             )}
             {selection && (
@@ -1642,7 +1749,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 key={selectedPodcast.id + episodeQuery}
                 podcastId={selectedPodcast.id}
                 userId={userId}
-                canTranscribe={canManageSources}
+                canTranscribe={canManageShow}
                 query={episodeQuery}
                 selection={selection}
                 setSelection={setSelection}
@@ -2075,7 +2182,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       <h4 className="podcast-card-title" title={p.title}>
                         {p.title}
                       </h4>
-                      {(canManageSources || p.followed) && (
+                      {(p.can_manage || p.followed) && (
                         <Menu.Root>
                           <Menu.Trigger
                             className="podcast-card-menu-btn"
@@ -2100,7 +2207,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                                     {t('podcasts.autoDownload')}
                                   </Menu.Item>
                                 )}
-                                {canManageSources && (
+                                {p.can_manage && (
                                   <>
                                     <Menu.Item
                                       className="podcast-context-item"

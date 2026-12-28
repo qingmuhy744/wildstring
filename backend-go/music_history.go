@@ -26,15 +26,12 @@ func (s *server) registerMusicHistory(mux *http.ServeMux) {
 }
 
 func (s *server) musicHistory(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile == "listener" {
-		return failure(403, "library_access_required")
-	}
 	ctx := r.Context()
 	scope := selectedLibrary(r)
 	if id := r.PathValue("job"); id != "" {
 		var result json.RawMessage
 		err := s.db.QueryRow(ctx, `SELECT `+musicScanReport+` FROM music_jobs j JOIN libraries l ON l.id=j.library_id
-		 WHERE `+allowedLibrary+` AND ($3='' OR j.library_id=$3) AND j.status<>'queued'
+		 WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR j.library_id=$3) AND j.status<>'queued'
 		   AND ((j.kind='scan' AND j.id=$4) OR (j.kind='import' AND j.result->'scan'->>'id'=$4))`,
 			u.ID, u.Profile, scope, id).Scan(&result)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -61,7 +58,7 @@ func (s *server) musicHistory(w http.ResponseWriter, r *http.Request, u user) er
 		}
 	}
 	rows, err := s.db.Query(ctx, `SELECT `+report+` FROM music_jobs j JOIN libraries l ON l.id=j.library_id
-	 WHERE `+allowedLibrary+` AND ($3='' OR j.library_id=$3) AND `+match+` AND j.status<>'queued'
+	 WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR j.library_id=$3) AND `+match+` AND j.status<>'queued'
 	 ORDER BY j.created_at DESC,j.id LIMIT $4`, u.ID, u.Profile, scope, limit)
 	if err != nil {
 		return err
@@ -75,19 +72,22 @@ func (s *server) musicHistory(w http.ResponseWriter, r *http.Request, u user) er
 }
 
 func (s *server) scanMusicNow(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "library_access_required")
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), true); err != nil {
+		return err
 	}
 	ctx := r.Context()
 	scope := selectedLibrary(r)
 	var library string
 	var remote bool
 	err := s.db.QueryRow(ctx, `SELECT l.id,EXISTS(SELECT 1 FROM drive_music_libraries d WHERE d.library_id=l.id)
-	 FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile, scope).Scan(&library, &remote)
+	 FROM libraries l WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3) ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile, scope).Scan(&library, &remote)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "library_not_found")
 	}
 	if err != nil {
+		return err
+	}
+	if err := musicManager(ctx, s.db, u, library, true); err != nil {
 		return err
 	}
 	if remote {

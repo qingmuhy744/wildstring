@@ -81,9 +81,6 @@ func albumCoverVersion(rows []musicBatchRow) string {
 }
 
 func (s *server) historyAlbum(r *http.Request, u user) ([]musicBatchRow, error) {
-	if err := musicEditor(u); err != nil {
-		return nil, err
-	}
 	rows, err := loadMusicBatch(r.Context(), s.db, u, selectedLibrary(r), r.PathValue("album"), "")
 	if err != nil {
 		return nil, err

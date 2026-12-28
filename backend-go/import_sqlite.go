@@ -739,7 +739,7 @@ func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) erro
 				continue
 			}
 			if !imp.opts.dryRun {
-				if _, err := tx.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, uid, lid); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id,can_manage,can_edit) SELECT id,$2,profile='librarian',profile IN ('librarian','editor') FROM users WHERE id=$1 ON CONFLICT DO NOTHING`, uid, lid); err != nil {
 					return err
 				}
 			}
@@ -2040,7 +2040,7 @@ func (imp *sqliteImporter) migrateBooks(ctx context.Context, tx pgx.Tx) error {
 				continue
 			}
 			if !imp.opts.dryRun {
-				if _, err := tx.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, lid, uid); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id,can_manage,can_edit) SELECT $1,id,profile='librarian',profile IN ('librarian','editor') FROM users WHERE id=$2 ON CONFLICT DO NOTHING`, lid, uid); err != nil {
 					return err
 				}
 			}

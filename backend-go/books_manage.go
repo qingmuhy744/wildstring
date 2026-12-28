@@ -18,7 +18,7 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 		return failure(403, "owner_required")
 	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
+	if err := s.requireBookLibraryManager(r, u, id); err != nil {
 		return err
 	}
 	var b struct {
@@ -165,7 +165,7 @@ func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u use
 		return failure(403, "owner_required")
 	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
+	if err := s.requireBookLibraryManager(r, u, id); err != nil {
 		return err
 	}
 	storage, closeStorage, err := s.bookStorageRoot(r.Context(), id)
@@ -186,7 +186,7 @@ func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u use
 			return err
 		}
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM book_libraries WHERE id=$1`, id); err != nil {
+	if _, err := s.db.Exec(r.Context(), `WITH removed AS (DELETE FROM book_libraries WHERE id=$1 RETURNING id) DELETE FROM media_submissions WHERE kind='book' AND library_id IN (SELECT id FROM removed)`, id); err != nil {
 		return err
 	}
 	if err := storage.RemoveAll("books/" + id); err != nil {
@@ -196,8 +196,8 @@ func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) deleteBook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "delete"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -330,8 +330,8 @@ func (s *server) completeBookProgress(w http.ResponseWriter, r *http.Request, u 
 	return nil
 }
 func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "delete"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -425,8 +425,8 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) rescanBook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "manage"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {

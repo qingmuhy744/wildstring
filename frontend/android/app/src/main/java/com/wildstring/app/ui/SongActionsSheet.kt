@@ -82,7 +82,7 @@ internal fun SongActionsSheet(
     val current = track.id == shownTrack?.id
     val artists = track.artists.filter(String::isNotBlank)
     val phoneLyrics = target.phoneLyrics?.takeIf { current && !track.isPodcast }
-    val canEdit = state.account?.profile in listOf("owner", "librarian", "editor")
+    val canEdit = state.canEditMusic(track.libraryId)
     val loved = (if (current) shownTrack else state.tracks.firstOrNull { it.id == track.id })?.loved ?: track.loved
     val likeLabel = stringResource(if (loved) R.string.song_unlike else R.string.song_like)
     val likeIcon = if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder

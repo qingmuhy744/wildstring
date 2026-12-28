@@ -20,7 +20,8 @@ const agentBookDraftJSON = `jsonb_build_object('id',id,'kind',kind,'title',title
 // before returning its contents, counting it on a page or changing its state.
 const visibleBookDraft = `user_id=$1 AND NOT EXISTS (
  SELECT FROM jsonb_array_elements(coalesce(before_values->'items',jsonb_build_array(before_values))) target
- WHERE NOT EXISTS (SELECT FROM book_libraries l WHERE l.id=target->>'library_id' AND ` + visibleBookLibrary + `)
+ WHERE NOT EXISTS (SELECT FROM book_libraries l WHERE l.id=target->>'library_id' AND ` + visibleBookLibrary + `
+    AND (target->>'book_id' IS NULL OR EXISTS (SELECT FROM books b WHERE b.library_id=l.id AND b.id=target->>'book_id' AND b.trashed_at IS NULL)))
 )`
 
 func (s *server) agentBookDraft(ctx context.Context, u user, id string) (json.RawMessage, error) {
@@ -79,9 +80,6 @@ type agentBookDraftInput struct {
 }
 
 func (s *server) agentCreateBookDraft(r *http.Request, u user, raw json.RawMessage) (json.RawMessage, string, error) {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return nil, "", failure(403, "permission_denied")
-	}
 	var input agentBookDraftInput
 	if json.Unmarshal(raw, &input) != nil || strings.TrimSpace(input.Title) == "" {
 		return nil, "", failure(422, "agent_invalid_input")
@@ -223,11 +221,8 @@ func (s *server) prepareAgentBookDraft(r *http.Request, u user, input *agentBook
 			before["library_id"] = library
 		}
 	case "book_rule":
-		if u.Profile != "owner" && u.Profile != "librarian" {
-			return nil, failure(403, "permission_denied")
-		}
 		library, _ := input.Payload["library_id"].(string)
-		if err := s.allowedBookLibrary(r, u, library); err != nil {
+		if err := s.requireBookLibraryManager(r, u, library); err != nil {
 			return nil, err
 		}
 		var current object
@@ -296,10 +291,10 @@ func (s *server) agentCheckBookCuration(r *http.Request, u user, payload object,
 	if len(skipped) > 64 {
 		return nil, failure(422, "agent_invalid_input")
 	}
+	if err = s.requireBookCuration(r, u, state["library_id"].(string), len(skipped) > 0); err != nil {
+		return nil, err
+	}
 	if len(skipped) > 0 {
-		if u.Profile != "owner" && u.Profile != "librarian" {
-			return nil, failure(403, "permission_denied")
-		}
 		library := state["library_id"].(string)
 		var remote bool
 		if err = s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM drive_book_libraries WHERE library_id=$1)`, library).Scan(&remote); err != nil {
@@ -486,25 +481,30 @@ func (s *server) agentCheckBookCuration(r *http.Request, u user, payload object,
 	return before, nil
 }
 
-// A saved review may outlive its author's role.
-func checkBookReview(u user, kind string, before object, action string) error {
-	if u.Profile == "owner" || u.Profile == "librarian" {
-		return nil
+func (s *server) requireBookCuration(r *http.Request, u user, library string, manage bool) error {
+	space, err := s.space(r.Context(), u, "book", library)
+	if err != nil {
+		return err
 	}
-	if u.Profile != "editor" || kind == "book_rule" {
+	if !space.CanEdit || manage && !space.CanManage {
 		return failure(403, "permission_denied")
 	}
-	if action == "reject" {
-		return nil
+	return nil
+}
+
+// A saved review may outlive any one of its author's library roles.
+func (s *server) checkBookReview(r *http.Request, u user, kind string, before object, action string) error {
+	if kind == "book_rule" {
+		return s.requireBookLibraryManager(r, u, before["library_id"].(string))
 	}
-	if before["skipped_files"] != nil {
-		return failure(403, "permission_required")
+	items, ok := before["items"].([]any)
+	if !ok {
+		items = []any{map[string]any(before)}
 	}
-	if items, ok := before["items"].([]any); ok {
-		for _, entry := range items {
-			if entry.(map[string]any)["skipped_files"] != nil {
-				return failure(403, "permission_required")
-			}
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		if err := s.requireBookCuration(r, u, item["library_id"].(string), action != "reject" && item["skipped_files"] != nil); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -535,7 +535,7 @@ func (s *server) agentBookTransition(w http.ResponseWriter, r *http.Request, u u
 	if err != nil {
 		return err
 	}
-	if err = checkBookReview(u, kind, before, action); err != nil {
+	if err = s.checkBookReview(r, u, kind, before, action); err != nil {
 		return err
 	}
 	if action == "approve" && (kind == "book_curation_batch" || kind == "book_rule") && (body.PreviewDigest == nil || digest == nil || *body.PreviewDigest != *digest) {
@@ -614,7 +614,7 @@ func (s *server) agentBookAcceptDraft(w http.ResponseWriter, r *http.Request, u 
 		return failure(409, "draft_preview_required")
 	}
 
-	if err = checkBookReview(u, kind, before, "accept"); err != nil {
+	if err = s.checkBookReview(r, u, kind, before, "accept"); err != nil {
 		return err
 	}
 	result := object{"applied": true}
@@ -934,7 +934,7 @@ func (s *server) agentBookRevertDraft(w http.ResponseWriter, r *http.Request, u 
 	if status != "applied" || version != body.Version {
 		return failure(409, "draft_version_conflict")
 	}
-	if err = checkBookReview(u, kind, before, "revert"); err != nil {
+	if err = s.checkBookReview(r, u, kind, before, "revert"); err != nil {
 		return err
 	}
 	tx, err := s.db.Begin(r.Context())

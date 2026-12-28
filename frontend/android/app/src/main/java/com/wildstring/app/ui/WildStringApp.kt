@@ -1651,7 +1651,7 @@ private fun AlbumActionsSheet(
                 scope.launch { action.run { onAddPlaylist(tracks()) } }
             })
             HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            if (accountState.account?.profile in listOf("owner", "librarian", "editor")) {
+            if (accountState.canEditMusic(album.libraryId)) {
                 SongAction(stringResource(R.string.album_edit), Icons.Default.Edit, navigate = true, onClick = onEdit)
             }
             Spacer(Modifier.height(24.dp))

@@ -19,7 +19,7 @@ func (s *server) downloadPreferences(w http.ResponseWriter, r *http.Request, u u
 		'version',coalesce(p.version,1),'active',f.user_id IS NOT NULL,'slow_download',coalesce((s.metadata->>'slow_download')::boolean,false))
 		FROM podcast_shows s LEFT JOIN podcast_download_preferences p ON p.show_id=s.id AND p.user_id=$1
 		LEFT JOIN podcast_follows f ON f.show_id=s.id AND f.user_id=$1
-		WHERE s.id=$2 AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))`,
+		WHERE s.id=$2 AND ($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$1))`,
 		u.ID, r.PathValue("show"), managesPodcasts(u)).Scan(&doc)
 	if err == pgx.ErrNoRows {
 		return failure(404, "podcast_not_found")
@@ -61,7 +61,7 @@ func (s *server) saveDownloadPreferences(w http.ResponseWriter, r *http.Request,
 	var active, visible bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM podcast_follows WHERE show_id=$2 AND user_id=$1),
 		EXISTS (SELECT 1 FROM podcast_shows s WHERE s.id=$2 AND ($3 OR EXISTS(
-		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)))`, u.ID, show, managesPodcasts(u)).
+		SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$1)))`, u.ID, show, managesPodcasts(u)).
 		Scan(&active, &visible)
 	if err != nil {
 		return err
@@ -84,7 +84,7 @@ func (s *server) saveDownloadPreferences(w http.ResponseWriter, r *http.Request,
 	if result.RowsAffected() == 0 {
 		return failure(409, "podcast_download_settings_conflict")
 	}
-	if input.Slow != nil && managesPodcasts(u) {
+	if input.Slow != nil && s.podcastRole(r, u, show, true) == nil {
 		if _, err := tx.Exec(ctx, `UPDATE podcast_shows SET metadata=metadata||jsonb_build_object('slow_download',$2::boolean) WHERE id=$1`,
 			show, *input.Slow); err != nil {
 			return err

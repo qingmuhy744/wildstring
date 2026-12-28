@@ -107,6 +107,7 @@ class PodcastQueueDetailLayoutTest {
             "show-0", "合成电台", author = "合成主播", feedUrl = "https://example.invalid/feed",
             coverUrl = "", description = "用于待播布局验证的节目简介。", followed = true,
             totalEpisodes = maxOf(3, queued), unplayedEpisodes = maxOf(3, queued),
+            canEdit = linked,
             publisher = if (linked) PodcastPublisher("studio", "合成主播") else null,
         )
         // episode-1 is half listened: its progress bar must not squeeze the title.

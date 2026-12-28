@@ -116,6 +116,7 @@ data class Album(val id: String, val title: String, val artists: List<String>,
     @SerializedName("release_date") val releaseDate: String? = null,
     val label: String? = null, val genres: List<String>? = null,
     val description: String? = null, @SerializedName("metadata_version") val metadataVersion: Long = 0,
+    @SerializedName("library_id") val libraryId: String? = null,
 ) {
     val metadataLine: String get() = listOfNotNull(releaseDate?.take(4), label, genres?.joinToString(" / "))
         .filter { it.isNotBlank() }.joinToString(" · ")
@@ -287,6 +288,9 @@ data class PodcastSummary(
     val publisher: PodcastPublisher? = null,
     @SerializedName("publisher_version") val publisherVersion: Int = 1,
     val followed: Boolean = false,
+    @SerializedName("can_share") val canShare: Boolean = false,
+    @SerializedName("can_edit") val canEdit: Boolean = false,
+    @SerializedName("can_manage") val canManage: Boolean = false,
 )
 
 data class MusicLibrarySource(val id: String, val root: String)
@@ -296,6 +300,8 @@ data class AddGrant(@SerializedName("can_add") val canAdd: Boolean)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
     val version: Int = 1,
     val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null,
+    val mode: String? = null,
+    @SerializedName("can_edit") val canEdit: Boolean = false,
     @SerializedName("can_add_track") val canAddTrack: Boolean = false,
     @SerializedName("can_manage_adders") val canManageAdders: Boolean = false)
 data class AccountList(val items: List<Account>)

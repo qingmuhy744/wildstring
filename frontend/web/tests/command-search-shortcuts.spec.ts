@@ -220,7 +220,7 @@ test('阅读器内不触发音乐快捷键', async ({ page }) => {
   const { id } = await (
     await page.request.post('/api/v1/book-libraries', { headers, data: { name: title } })
   ).json();
-  const uploaded = await page.request.post('/api/v1/books/upload', {
+  const uploaded = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: id,

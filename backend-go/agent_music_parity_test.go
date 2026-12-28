@@ -104,6 +104,10 @@ func TestMusicMCPTransport(t *testing.T) {
 		}
 		raw, _ := json.Marshal(payload)
 		input := object{"kind": kind, "title": "Proposal", "idempotency_key": "music-key-" + kind, "payload": string(raw)}
+		if kind == "metadata" {
+			call("create_draft", input, "metadata_write_required")
+			exec(`UPDATE user_library_access SET can_manage=true WHERE user_id='curator' AND library_id='access'`)
+		}
 		draft := call("create_draft", input, "")
 		if draft["payload"] != nil || draft["before"] != nil || draft["status"] != "pending" || (kind != "metadata" && draft["track_count"] != float64(2)) {
 			t.Fatal(draft)

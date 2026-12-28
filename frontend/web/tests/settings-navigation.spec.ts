@@ -226,7 +226,7 @@ test('个人设置分层导航、昼夜布局、歌词偏好与播放连续', as
   const center = page.getByRole('region', { name: '个人设置', exact: true });
   await expect(
     center.getByRole('navigation', { name: '设置分类' }).getByRole('button'),
-  ).toHaveCount(6);
+  ).toHaveCount(7);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   for (const theme of ['light', 'dark']) {
     await personalCategory(page, 'appearance');

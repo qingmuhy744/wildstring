@@ -1,0 +1,108 @@
+.sharing-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sharing-stack :is(h2, h3, p) {
+  margin: 0;
+}
+.sharing-stack p,
+.sharing-stack .muted {
+  line-height: 1.6;
+}
+.sharing-stack :is(input:not([type='checkbox']), textarea),
+.sharing-line select,
+.bookshelf-heading .book-upload-target {
+  color: var(--text);
+  font: inherit;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding-block: 8px;
+  padding-inline-start: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+.sharing-stack :is(input:not([type='checkbox']), textarea) {
+  width: 100%;
+  margin-top: 4px;
+  padding-inline-end: 12px;
+}
+.sharing-stack textarea {
+  resize: vertical;
+}
+.sharing-line,
+.sharing-line label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.sharing-line label {
+  min-height: 36px;
+  gap: 4px;
+}
+.sharing-line button {
+  flex-shrink: 0;
+}
+.sharing-line > :is(strong, div) {
+  min-width: 0;
+}
+.sharing-row {
+  justify-content: space-between;
+}
+.sharing-row + .sharing-row {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.sharing-row > div:first-child {
+  flex: 1 1 12rem;
+}
+.sharing-dialog .scroll-dialog-footer {
+  justify-content: flex-end;
+}
+.sharing-dialog audio,
+.sharing-dialog iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+.sharing-dialog iframe {
+  min-height: 50dvh;
+}
+.sharing-text {
+  white-space: pre-wrap;
+  font:
+    18px/1.7 Georgia,
+    serif;
+  margin: 0;
+}
+.sharing-stack [role='alert'] {
+  color: var(--danger);
+}
+.bookshelf-heading .book-upload-target {
+  max-width: min(40vw, 18rem);
+  padding-inline-end: 36px;
+}
+
+.playlist-editor.sharing-dialog .scroll-dialog-body > label {
+  margin: 0;
+  gap: 4px;
+  font-size: 14px;
+}
+.playlist-editor.sharing-dialog .scroll-dialog-body > label.sharing-line {
+  flex-direction: row;
+  gap: 8px;
+}
+.sharing-stack > .sharing-line > select {
+  padding-inline-end: 36px;
+}
+.sharing-dialog .scroll-dialog-body > * {
+  flex-shrink: 0;
+}
+.sharing-dialog .scroll-dialog-header {
+  align-items: center;
+}

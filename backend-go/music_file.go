@@ -149,12 +149,12 @@ func (s *server) manageMusicFileInfo(w http.ResponseWriter, r *http.Request, u u
 	return s.musicFileInfo(w, r, u)
 }
 func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
 	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
 	if err != nil {
+		return err
+	}
+	if err = musicManager(r.Context(), s.db, u, t.LibraryID, false); err != nil {
 		return err
 	}
 	if strings.HasPrefix(t.RelativePath, "gdrive/") {

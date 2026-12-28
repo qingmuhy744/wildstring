@@ -77,7 +77,7 @@ internal fun LibraryAddPermissions(
                     else -> LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         items(users, key = { it.id }) { user ->
                             Row(
-                                Modifier.fillMaxWidth().testTag("library-add-${user.id}")
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("library-add-${user.id}")
                                     .toggleable(user.canAdd, enabled = !saving, role = Role.Switch) { allow ->
                                         setGrant(user, allow)
                                     },

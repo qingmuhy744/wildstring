@@ -68,11 +68,8 @@ func formatEditHistoryEntry(id, tid, actorID, username, action, note string, bef
 }
 
 func (s *server) listTrackHistory(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	trackID := r.PathValue("track")
-	if _, err := findTrack(r.Context(), s.db, catalogArgs(r, u), trackID); err != nil {
+	if _, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), trackID); err != nil {
 		return err
 	}
 	limit, offset, err := pageValues(r, 100)
@@ -115,12 +112,9 @@ func (s *server) listTrackHistory(w http.ResponseWriter, r *http.Request, u user
 }
 
 func (s *server) getTrackHistoryEntry(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	trackID := r.PathValue("track")
 	entryID := r.PathValue("entry")
-	if _, err := findTrack(r.Context(), s.db, catalogArgs(r, u), trackID); err != nil {
+	if _, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), trackID); err != nil {
 		return err
 	}
 	var id, tid, actorID, username, action, note string
@@ -141,14 +135,11 @@ func (s *server) getTrackHistoryEntry(w http.ResponseWriter, r *http.Request, u 
 }
 
 func (s *server) restoreTrackHistoryEntry(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	trackID := r.PathValue("track")
 	entryID := r.PathValue("entry")
 	ctx := r.Context()
 
-	t, err := findTrack(ctx, s.db, catalogArgs(r, u), trackID)
+	t, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), trackID)
 	if err != nil {
 		return err
 	}

@@ -92,9 +92,11 @@ data class MusicState(
     val podcastId: String? = null,
     val readingBook: Boolean = false,
     val focusedBookId: String? = null,
+    val shelfRevision: Int = 0,
     val bookBarActive: Boolean = false,
     val libraries: List<MusicLibrary> = emptyList(), val selectedLibraryId: String = "all", val librariesSupported: Boolean = false,
 ) {
+    fun canEditMusic(libraryId: String?) = libraries.any { it.id == libraryId && it.canEdit }
     val collecting get() = collectionRequest != null
     val preparingTrackId get() = (collectionRequest as? CollectionRequest.PlayTrack)?.id
 }
@@ -831,6 +833,7 @@ class MusicViewModel @Inject constructor(
     fun setReadingBook(active: Boolean) {
         mutable.update { if (it.readingBook == active) it else it.copy(readingBook = active) }
     }
+    fun refreshShelf() { mutable.update { it.copy(shelfRevision = it.shelfRevision + 1) } }
     fun openBookDetail(bookId: String) {
         navigate("books")
         mutable.update {

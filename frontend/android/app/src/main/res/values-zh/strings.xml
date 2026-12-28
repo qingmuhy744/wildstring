@@ -1373,11 +1373,6 @@
     <string name="pod_scr_close">关闭</string>
     <string name="pod_scr_close_btn">关闭</string>
     <string name="pod_scr_completed">已听完</string>
-    <string name="pod_scr_confirm_delete_shared">删除共享节目</string>
-    <string name="pod_scr_delete_dialog_body">删除《%1$s》会移除所有用户的关注和收听记录。仅取消自己的关注，请使用“取消关注”。</string>
-    <string name="pod_scr_delete_dialog_title">从本服删除节目？</string>
-    <string name="pod_scr_delete_failed">删除节目失败: %1$s</string>
-    <string name="pod_scr_deleted_show">已从本服删除节目: %1$s</string>
     <string name="pod_scr_download_settings_saved">已保存你的自动下载设置</string>
     <string name="pod_scr_duration">时长：%1$s</string>
     <string name="pod_scr_episode_actions">单集操作</string>
@@ -1393,10 +1388,8 @@
     <string name="pod_scr_filter_all">全部</string>
     <string name="pod_scr_follow">关注</string>
     <string name="pod_scr_follow_show">关注节目</string>
-    <string name="pod_scr_keep_show">保留节目</string>
     <string name="pod_scr_manage_btn">管理</string>
     <string name="pod_scr_menu_auto_download">自动下载设置</string>
-    <string name="pod_scr_menu_delete_shared">删除共享节目</string>
     <string name="pod_scr_menu_unfollow">取消关注</string>
     <string name="pod_scr_more_options">更多操作</string>
     <string name="pod_scr_no_downloads">还没有你的下载，播放时缓存或选择保存后会显示在这里</string>
@@ -1795,7 +1788,7 @@
     <string name="books_add_permissions">电子书添加权限</string>
     <string name="books_no_shared_members">请先在网页管理中心为这座书库指定成员。</string>
     <string name="share_library_target">添加到「%1$s」</string>
-    <string name="books_share_ebook_visibility">书库成员都能阅读你选择的电子书。</string>
+    <string name="books_share_ebook_visibility">书库成员可以阅读原文件，包括文件内嵌的信息。</string>
     <string name="books_pick_shared_ebook">选择电子书</string>
     <string name="books_upload">上传电子书</string>
     <string name="books_prev_chapter">上一章</string>
@@ -1933,8 +1926,8 @@
     <string name="books_discard">放弃修改</string>
     <string name="books_keep_editing">继续编辑</string>
     <string name="books_rescan_book">重新扫描</string>
-    <string name="books_delete_book">删除书目</string>
-    <string name="books_delete_book_confirm">删除《%1$s》？仅移除书库记录与托管副本，保留导入源文件。</string>
+    <string name="books_delete_book">删除个人版</string>
+    <string name="books_delete_book_confirm">永久删除《%1$s》的个人版及个人记录？已发布的共享版不受影响。</string>
     <string name="books_mark_complete">标记为已完成</string>
     <string name="books_clear_progress">从继续阅读/收听中移除</string>
     <string name="books_all_series">全部系列</string>

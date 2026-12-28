@@ -548,7 +548,7 @@ class TrackInfoNavigationTest {
                             json(body)
                         }
                         "/api/v1/libraries" -> json(buildList {
-                            add(MusicLibrary(LIBRARY, "测试曲库"))
+                            add(MusicLibrary(LIBRARY, "测试曲库", canEdit = console))
                             if (otherLibrary) add(MusicLibrary(OTHER_LIBRARY, "另一曲库"))
                         })
                         "/api/v1/tracks" -> page(if (library == OTHER_LIBRARY) emptyList() else filtered)

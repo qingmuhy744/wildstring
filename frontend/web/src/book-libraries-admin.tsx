@@ -36,6 +36,8 @@ interface BookLibrarySource {
 }
 
 interface BookLibrary {
+  personal?: boolean;
+  can_manage?: boolean;
   id: string;
   name: string;
   storage_mode: 'copy' | 'hardlink';
@@ -91,7 +93,9 @@ interface ScanJob {
 }
 
 async function readBookLibraries(signal: AbortSignal) {
-  return (await api<{ items: BookLibrary[] }>('/book-libraries', { signal })).items;
+  return (await api<{ items: BookLibrary[] }>('/book-libraries', { signal })).items.filter(
+    (item) => !item.personal && item.can_manage,
+  );
 }
 
 export function BookLibraryManager({

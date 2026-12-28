@@ -87,7 +87,7 @@ async function uploadReaderFixture(
   });
   expect(library.status()).toBe(201);
   const { id: libraryId } = await library.json();
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers: bookClientHeaders,
     multipart: {
       library_id: libraryId,
@@ -1235,7 +1235,7 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
     data: { name: title },
   });
   expect(library.status()).toBe(201);
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: (await library.json()).id,
@@ -1437,7 +1437,7 @@ test('阅读位置在滚动、分页和视口重排之间保留到字符', async
     data: { name: title },
   });
   expect(library.status()).toBe(201);
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: (await library.json()).id,
@@ -1557,7 +1557,7 @@ test('服务端托管外部阅读字体上传、应用与删除', async ({ page 
   };
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,
@@ -1643,7 +1643,9 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   await expect(page.getByRole('button', { name: '立即扫描' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '迁移书库存储' })).toHaveCount(0);
 
-  // Foreground bookshelf provides one-step direct ebook upload without any hardlink/library setup UI.
+  // The export below must use the explicitly selected shared library.
+  await page.getByLabel('上传目标').selectOption(id);
+  page.once('dialog', (entry) => entry.accept());
   const directTitle = `直传书目-${info.project.name}-${Date.now()}`;
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -1781,8 +1783,9 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   ).toBe(200);
   await page.reload();
   await openShelf();
-  await expect(page.getByText('当前账号没有可访问的书库，请联系所有者授权。')).toBeVisible();
-  await expect(page.getByRole('button', { name: '上传电子书', exact: true })).toHaveCount(0);
+  await expect(page.getByText('还没有个人藏书。上传电子书后，只有你能阅读。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '上传电子书', exact: true })).toBeEnabled();
+  await expect(page.getByLabel('上传目标').getByRole('option')).toHaveCount(1);
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.screenshot({ scale: 'css', path: info.outputPath('storage-restricted.png') });
 });
@@ -1848,7 +1851,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     expect(
       (await page.request.post(`/api/v1/book-libraries/${lib.id}/scan`, { headers })).status(),
     ).toBe(200);
-    const uploaded = await page.request.post('/api/v1/books/upload', {
+    const uploaded = await page.request.post('/api/v1/books', {
       headers,
       multipart: {
         library_id: lib.id,
@@ -2005,6 +2008,8 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect(page.getByRole('button', { name: title, exact: false })).toBeVisible();
     await page.getByLabel('书库', { exact: true }).selectOption(lib.id);
     const upload = page.getByRole('button', { name: '上传电子书', exact: true });
+    await expect(page.getByLabel('上传目标')).toHaveValue('');
+    await page.getByLabel('上传目标').selectOption(lib.id);
     const dialogText = page.waitForEvent('dialog').then(async (dialog) => {
       await dialog.dismiss();
       return dialog.message();
@@ -2300,7 +2305,7 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
   const series = `风雪来信 ${info.project.name} ${Date.now()}`;
   const titles = [`${series} 第二卷`, `${series} 第一卷`];
   for (const [offset, title] of titles.entries()) {
-    const response = await page.request.post('/api/v1/books/upload', {
+    const response = await page.request.post('/api/v1/books', {
       headers: bookClientHeaders,
       multipart: {
         file: {
@@ -3254,7 +3259,7 @@ test('混合返回历史依次恢复书架、设置、节目和出版方', async
 test('分组目录直达正文，保留续读锚点并在最后正文完成', async ({ page }) => {
   await login(page);
   const title = '夏日来信';
-  const uploaded = await page.request.post('/api/v1/books/upload', {
+  const uploaded = await page.request.post('/api/v1/books', {
     headers: bookClientHeaders,
     multipart: {
       file: {
@@ -3364,7 +3369,7 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     data: { name: 'PDF sample' },
   });
   const { id: libraryId } = await library.json();
-  const upload = await page.request.post('/api/v1/books/upload', {
+  const upload = await page.request.post('/api/v1/books', {
     headers: bookClientHeaders,
     multipart: {
       library_id: libraryId,

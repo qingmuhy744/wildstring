@@ -19,7 +19,7 @@
   - `get_track` 返回 `metadata_version`、`has_lyrics` 和 `metadata.{observed,overrides,effective,origins}`。这些字段不包含源文件位置和歌词正文。不可见曲目返回 404 `track_not_found`。
   - `get_lyrics_quality` 按 `track_id` 读取当前生效歌词。最多返回首尾各 5 行，不超过 10 行时只返回一次。中间省略的行数为 `omitted_middle_lines`，非零时 `truncated=true`。质量指标覆盖整首非空歌词行，`quality.timed_coverage` 为带时间戳行占比（0–1），`quality.timeline_monotonic` 表示已有时间戳是否非递减，无时间戳时为 null。预览逐行返回 `word_count`，原文、翻译和音译每项最多 1000 字符，省略逐字时间轴。指标使用播放器的归一化时间轴。该工具不提供全文下载、历史读取或恢复入口。
   - `tag`、`genre`（最多 128 字符）及 `label`（最多 256 字符）按规范化后的值精确匹配，空白表示不筛选。`role` 可为 `artist`、`album_artist`、`vocalist`、`lyricist`、`composer`、`arranger`。同时给出 `artist_id` 时，角色必须属于该贡献者。关键词可搜索标签，曲目投影包含标签、流派、厂牌、目录编号以及作词、作曲、编曲、演唱名单。
-- **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`；音乐管理工具仍按各自的角色校验。详见[书架契约](bookshelf.md#ai-书目整理)。
+- **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`，调用时还须具备目标书库的管理权。个人书架仅对本人可见，未发布的共享投稿与已下架的书目不进入书架工具。详见[书架契约](bookshelf.md#ai-书目整理)。
 - **有声书逐字稿审阅（`books:review`）** 可按章读取逐字稿，见[有声书逐字稿校对](#有声书逐字稿校对)。
 - **电子书原文（`books:text`）** 允许配合逐字稿权限，在账号可见书库内比对电子书并分页读取整章。外部 MCP 工具凭据与 OAuth 授权页默认均不选中，须显式授权；站内聊天继承当前对话账号的实时权限与书库可见性。
 - **歌词文字审阅（`lyrics:review`）** 可使用 `get_lyrics_for_review`，见[歌词文字修订](#歌词文字修订)。
@@ -53,7 +53,7 @@
 - `lyrics`：单曲歌词候选选用草案（`{candidate_id,...}`）
 - `lyrics_revision` 用于[歌词文字修订](#歌词文字修订)，须在站内审核、应用和撤销。
 - `lyrics_batch`：基于已有 `lyric_scan` 就绪条目的同库批量歌词草案（`{scan_id,items:[{item_id,candidate_id,offset_ms?}]}`，1–50 首；固定人工确认并校验 `preview_digest`，单事务原子应用与整批撤销，不加入自动整理授权，不可经 MCP `revert_draft` 撤销）
-- `book_curation`：书目元数据、章节批量变更及待确认文本处置。支持 `books:write` 的账号可操作自己的草案，与当前音乐库无关。
+- `book_curation`：书目元数据、章节批量变更及待确认文本处置。账号按每个目标书库的实际编辑权限操作自己的草案，涉及待确认文件时还须有该库管理权。
 - `book_transcript_review` 用于[按章校对有声书逐字稿](#有声书逐字稿校对)，可单独授权自动应用，支持按版本撤销。
 - `book_curation_batch`：同库/跨库批量书目整理草案（详见下文「多书 AI 整理」），固定由站内人工确认，允许在站内按版本撤销，不支持自动应用或通过 MCP 撤销。
 - `podcast_transcript_review` 用于[单集逐字稿校订或整集确认](#播客逐字稿审校)，由节目管理者授权自动应用或手动审核，可按版本撤销。
@@ -136,7 +136,7 @@ Web 和 Android 仅在当前账号至少有一个启用的模型连接时显示�
 
 书目草案的列表、计数、详情和操作均以本人当前的书库授权为准。跨库批次需要全部目标库均可见，任一库撤权后整批隐藏，按 ID 读取返回 404。重新授权后恢复。批准、拒绝、接受、应用和撤销时重新检查编辑权限。书库规则要求有书库管理权限。
 
-单书或批量书目草案包含待确认文件动作时，批准、接受、应用和撤销还要求当前账号具有 `books:manage_libraries`，仅有编辑权限时返回 `403 permission_required`。`/reject` 仍按书目草案的编辑权限处理。
+单书或批量书目草案包含待确认文件动作时，批准、接受、应用和撤销还要求当前账号具有 `books:manage_libraries`，仅有编辑权限时返回 `403 permission_denied`。`/reject` 仍按书目草案的编辑权限处理。
 
 ## 0.5.0 助手扩展
 
@@ -241,7 +241,7 @@ remote + headers + oauth=false，Antigravity 使用 serverUrl + headers 占位�
 
 ### 书库系列规则草案
 
-POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_id`、可选的 `instructions`、`source_draft_id` 和 `apply_to_existing`。owner 或具备该库访问权的 librarian 可同步生成，模型期限 150 秒。服务端向模型提供已脱敏的系列概览和当前账号已采纳的整理证据，返回 200 与 `{status:"pending",draft,trace_id}`，无有效变更返回 `{status:"skipped_clean",trace_id}`。
+POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_id`、可选的 `instructions`、`source_draft_id` 和 `apply_to_existing`。服务器所有者或具备该库管理权的成员可同步生成，模型期限 150 秒。服务端向模型提供已脱敏的系列概览和当前账号已采纳的整理证据，返回 200 与 `{status:"pending",draft,trace_id}`，无有效变更返回 `{status:"skipped_clean",trace_id}`。
 
 `create_draft(kind="book_rule")` 接收 `library_id`、整份 `proposed_rules`、`book_ids` 与可选的 `apply_to_existing`。服务端填入 `base_rules`、书库版本与实测的 `preview` 和 `preview_digest`。审核使用草案顶层摘要，应用时再检查库版本、基线规则与书目快照。冲突返回 409 `book_rule_preview_stale`。规则草案须人工审批，应用后整份替换规则并作废同库的其他待审规则草案。通知遵循账号、角色与书库授权。
 
@@ -253,7 +253,7 @@ POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_i
 
 ### 有声书逐字稿校对
 
-- `get_book_detail` 指定 `book_id` 和从零开始的 `transcript_chapter` 后默认只读取该章逐字稿。需 `library:read`、独立授权的 `books:review` 及账号的书库访问权。该权限仅供有书目编辑权的账号使用；外部 MCP OAuth 授权页与工具凭据默认不选中，站内聊天继承当前对话账号的实时权限（`owner`/`librarian`/`editor` 可用，`listener` 不可用）。每页最多 30 段，带段号、时间、说话人、文字及截断标记。续页指定 `transcript_offset`，并传回首个响应的 `job_id` 和 `transcript_version`。不传回电子书正文、音频地址、路径或声纹。
+- `get_book_detail` 指定 `book_id` 和从零开始的 `transcript_chapter` 后默认只读取该章逐字稿。需 `library:read`、独立授权的 `books:review` 及账号的书库访问权。该权限还要求对录音所在书库有编辑权。外部 MCP OAuth 授权页与工具凭据默认不选中，站内聊天继承当前对话账号的实时权限（`owner`/`librarian`/`editor` 可用，`listener` 不可用）。每页最多 30 段，带段号、时间、说话人、文字及截断标记。续页指定 `transcript_offset`，并传回首个响应的 `job_id` 和 `transcript_version`。不传回电子书正文、音频地址、路径或声纹。
 - 对照原文时，用 `list_books(format="ebook")` 查候选书目，再给上述请求加 `reference_book_id`。另需 `books:text`，录音和电子书均须可见。录音与原文可以属于不同书目。结果 `reference` 包含参考书 ID、`reference_revision`、`spine_count`、`sampled`、`hits`、`status` 和 `range`。`matched` 提供首尾电子书目录索引（从零开始，含两端）及最多 30 个 `{segment,spine,block}` 定位样本。`insufficient` 返回空定位列表和 `range=null`。这些值仅为比对建议，不持久化配对。
 - 同一请求加 `reference_spine`、`reference_revision`、`job_id`、`transcript_version` 可读指定电子书章节。块之间用换行拼接，从 `reference_offset`（默认 0）起每页最多 3000 个 Unicode 码点，按 `reference.next_offset` 续页，末页为 null。授权覆盖指定书目的任意章节，匹配失败也可人工选章。不受阅读助手防剧透范围限制。原文和逐字稿只能作为校对资料。缺少授权返回 403，不可见与不存在均返回 404，稿件或电子书换版返回 409，续页缺参数返回 422。
 - `create_draft` 使用 `kind=book_transcript_review`。请求人需要 `books:review`、`drafts:write` 和该书的 `books:write`。提供至少一项 `evidence`。payload 包含 `book_id`、`chapter_index`、`job_id`、`transcript_version` 和 `patches`。每项仅允许 `index` 和 `text`，段号从零开始，不得重复。依据电子书校对时同时提供 `reference_book_id`、`reference_revision`，创建和应用时再次核验原文授权和版本。同库配对或拆分后，按原任务查找当前音频书目，重新检查书库权限和稿件版本。撤销使用原快照，无需重读原文。每次 1 至 100 处，每段最多 2000 字，合计最多 2 万字。不接受空白、不变、越界或已截断的段落，不能修改说话人和时间。

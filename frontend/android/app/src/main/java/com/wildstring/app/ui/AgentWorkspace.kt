@@ -143,6 +143,15 @@ internal fun SimpleNotificationsSheet(
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val pull = rememberPullToRefreshState()
     var refreshing by remember(owner) { mutableStateOf(false) }
+    var selectedSubmission by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    var sharingRevision by remember(owner) { mutableIntStateOf(0) }
+    val sharing = rememberSharing(vm, sharingRevision, refreshing)
+    selectedSubmission?.let { initial ->
+        SubmissionDialog(vm, sharing, initial, retry = {
+            sharingRevision++
+            scope.launch { vm.agent.refreshInbox(force = true) }
+        }) { selectedSubmission = null }
+    }
     val refreshLabel = stringResource(R.string.agent_ws_refresh_notifications)
     val initialLoading = state.loading && !action.busy && (!valid || (state.supported == null && state.items.isEmpty()))
     val showSkeleton = if (phone) delayed(initialLoading && !refreshing, 320) else initialLoading
@@ -155,7 +164,7 @@ internal fun SimpleNotificationsSheet(
         if (refreshing || state.loading || action.busy) return false
         refreshing = true
         scope.launch {
-            try { vm.agent.refreshInbox(force = true) }
+            try { vm.agent.refreshInbox(force = true); sharingRevision++ }
             finally { refreshing = false }
         }
         return true
@@ -208,6 +217,15 @@ internal fun SimpleNotificationsSheet(
             state.diagnostic?.let { DiagnosticCopy(it) }
             if (!action.busy && action.message != stringResource(R.string.completed)) ActionStatus(action)
         }
+        val submissions = sharing.data?.submissions.orEmpty()
+        if (sharing.error != null && state.error == null) item {
+            ErrorMessage(sharing.error) { sharingRevision++ }
+        }
+        if (submissions.isNotEmpty()) item {
+            TextButton({ selectedSubmission = "" }, Modifier.testTag("open-submissions")) {
+                Text(stringResource(R.string.sharing_submissions_count, submissions.size))
+            }
+        }
         if (showSkeleton) item { AgentSkeleton() }
         items(visible, key = { it.text("id") }) { notice ->
             val draftStatus = notice.text("draft_status").takeIf { notice.text("draft_id").isNotBlank() && it.isNotBlank() }
@@ -248,7 +266,12 @@ internal fun SimpleNotificationsSheet(
                     notice.text("task_id").takeIf { it.isNotBlank() }?.let { TextButton({ open("tasks", it) }) { Text(stringResource(R.string.agent_ws_task_result_web)) } }
                     notice.objects("actions").forEach { actionItem ->
                         val target = actionItem.text("target")
-                        if (target.isNotBlank()) TextButton({ openAction(target, actionItem.objectOrNull("params")) }) {
+                        if (target == "sharing") {
+                            val id = actionItem.objectOrNull("params")?.text("submission_id").orEmpty()
+                            TextButton({ selectedSubmission = id }, Modifier.testTag("notice-submission-$id")) {
+                                Text(stringResource(R.string.sharing_view))
+                            }
+                        } else if (target.isNotBlank()) TextButton({ openAction(target, actionItem.objectOrNull("params")) }) {
                             Text(localizeNoticeActionLabel(actionItem.text("label")).ifBlank { stringResource(R.string.agent_ws_view_result) })
                         }
                     }

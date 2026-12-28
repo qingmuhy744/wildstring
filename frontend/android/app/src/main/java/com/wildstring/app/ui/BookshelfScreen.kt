@@ -150,7 +150,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 
-private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
+private enum class BookAction { Delete, Trash, Withdraw, Rescan, ClearProgress, Complete }
 
 @Composable
 internal fun BookshelfScreen(
@@ -168,9 +168,6 @@ internal fun BookshelfScreen(
     val vmState by vm.state.collectAsStateWithLifecycle()
     val bookPlaybackState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val owner = repository.session.storageScope()
-    val profileName = vmState.account?.profile
-    val canManage = canManageBooks(profileName)
-    val canEdit = profileName in setOf("owner", "librarian", "editor")
     val gson = remember { Gson() }
     val context = LocalContext.current
     val coverLoader = remember(repository, owner) {
@@ -184,7 +181,6 @@ internal fun BookshelfScreen(
     val gridState = key(owner) { rememberLazyListState() }
     var books by remember(owner) { mutableStateOf<List<BookSummary>?>(null) }
     var bookLibraries by remember(owner) { mutableStateOf<List<BookLibrary>>(emptyList()) }
-    var librariesLoaded by remember(owner) { mutableStateOf(false) }
     var librariesFailed by remember(owner) { mutableStateOf(false) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var readerId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
@@ -204,13 +200,6 @@ internal fun BookshelfScreen(
     var searchNotesMode by rememberSaveable(owner) { mutableStateOf(false) }
     var filters by rememberSaveable(owner) { mutableStateOf(ShelfFilters()) }
     val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }
-    // A contributor must never fall through to a different library or the attach flow.
-    val contribution = if (canManage) null else bookLibraries.singleOrNull {
-        it.canAddEbook && (filters.library == null || it.id == filters.library)
-    }
-    val uploadTarget = if (canManage) resolveEbookUploadTarget(bookLibraries, filters.library, profileName == "owner")
-        else contribution?.let { EbookUploadTarget.Library(it) } ?: EbookUploadTarget.Unavailable
-    val canUpload = canManage || contribution != null
     val seriesOptions = remember(books, filters.library) {
         books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
     }
@@ -231,8 +220,8 @@ internal fun BookshelfScreen(
     var reload by remember(owner) { mutableIntStateOf(0) }
     var coverRev by remember(owner) { mutableIntStateOf(0) }
     var uploading by remember(owner) { mutableStateOf(false) }
-    var uploadLibrary by remember(owner) { mutableStateOf<BookLibrary?>(null) }
-    var attachTargetBookId by remember(owner) { mutableStateOf<String?>(null) }
+    var uploadLibraryId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    var attachTargetBookId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var coverTargetBookId by remember(owner) { mutableStateOf<String?>(null) }
 
     var managingBook by remember(owner) { mutableStateOf(false) }
@@ -247,8 +236,13 @@ internal fun BookshelfScreen(
                 val requestOwner = RequestOwner(repository.session.cacheScope())
                 if (vm.bookPlayback.state.value.book?.id == book.id) vm.bookPlayback.stopAndClose()
                 when (action) {
-                    BookAction.Delete -> {
-                        repository.api().deleteBook(book.id, requestOwner)
+                    BookAction.Delete, BookAction.Trash, BookAction.Withdraw -> {
+                        val api = repository.api()
+                        when (action) {
+                            BookAction.Delete -> api.deleteBook(book.id, requestOwner)
+                            BookAction.Withdraw -> api.withdrawBook(book.id, requestOwner)
+                            else -> api.trashBook(book.id, requestOwner)
+                        }
                         if (owner != null) repository.database.books().deleteBook(owner, book.id)
                         books = books?.filterNot { it.id == book.id }
                         selectedId = null
@@ -333,7 +327,7 @@ internal fun BookshelfScreen(
     DisposableEffect(Unit) { onDispose { vm.setReadingBook(false) } }
 
     val selectEbook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val library = uploadLibrary
+        val libraryId = uploadLibraryId
         val attachId = attachTargetBookId
         if (uri != null) scope.launch {
             uploading = true
@@ -354,12 +348,18 @@ internal fun BookshelfScreen(
                 if (attachId != null) {
                     repository.api().attachBookEbook(attachId, part, reqOwner)
                 } else {
-                    repository.api().uploadEbook(
-                        library?.id?.toRequestBody("text/plain".toMediaType()),
+                    val result = repository.api().uploadEbook(
+                        libraryId?.toRequestBody("text/plain".toMediaType()),
                         part,
                         reqOwner,
                     )
-                    if (filters.library != library?.id) filters = filters.withLibrary(null)
+                    val pending = result.text("status") == "pending"
+                    if (!pending && filters.library != libraryId) filters = filters.withLibrary(null)
+                    vm.notify(AppLanguage.string(when {
+                        pending -> R.string.sharing_submitted
+                        libraryId == null -> R.string.sharing_personal_added
+                        else -> R.string.sharing_published
+                    }))
                 }
                 reload++
             } catch (cause: CancellationException) {
@@ -374,11 +374,11 @@ internal fun BookshelfScreen(
                 actionError = friendlyError(cause)
             } finally {
                 uploading = false
-                uploadLibrary = null
+                uploadLibraryId = null
                 attachTargetBookId = null
             }
         } else {
-            uploadLibrary = null
+            uploadLibraryId = null
             attachTargetBookId = null
         }
     }
@@ -416,12 +416,11 @@ internal fun BookshelfScreen(
         }
     }
 
-    LaunchedEffect(owner, reload) {
+    LaunchedEffect(owner, reload, vmState.shelfRevision) {
         error = false
         librariesFailed = false
         try {
             bookLibraries = repository.api().bookLibraries().items
-            librariesLoaded = true
             if (filters.library != null && bookLibraries.none { it.id == filters.library }) {
                 filters = filters.withLibrary(null)
             }
@@ -429,6 +428,7 @@ internal fun BookshelfScreen(
             throw cause
         } catch (_: Exception) {
             librariesFailed = true
+            bookLibraries = emptyList()
         }
         try {
             val all = mutableListOf<BookSummary>()
@@ -489,36 +489,24 @@ internal fun BookshelfScreen(
     BackHandler(selectedId == null && !isActivelyReading && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
 
     val book = selected
-    val uploadEnabled = !uploading && librariesLoaded && uploadTarget != EbookUploadTarget.Unavailable
-    var confirmShare by remember(owner, contribution?.id) { mutableStateOf(false) }
-    fun pickEbook() {
+    val uploadEnabled = !uploading
+    var confirmShare by rememberSaveable(owner) { mutableStateOf(false) }
+    val onUpload = { confirmShare = true }
+    if (confirmShare) BookDestinationDialog(vm, bookLibraries, onPick = { library ->
         actionError = null
-        uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
+        uploadLibraryId = library?.id
         selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
-    }
-    val onUpload: (() -> Unit)? = if (!canUpload) null else ({
-        if (contribution == null) pickEbook() else confirmShare = true
-    })
-    if (contribution != null && confirmShare) {
-        AlertDialog(
-            onDismissRequest = { confirmShare = false },
-            title = { Text(stringResource(R.string.share_library_target, contribution.name)) },
-            text = { Text(stringResource(R.string.books_share_ebook_visibility)) },
-            confirmButton = {
-                TextButton(onClick = { confirmShare = false; pickEbook() }) {
-                    Text(stringResource(R.string.books_pick_shared_ebook))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmShare = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
-    val currentLibrary = if (filters.library == null) bookLibraries.singleOrNull() else bookLibraries.find { it.id == filters.library }
+    }) { confirmShare = false }
+    val currentLibrary = if (filters.library == null) bookLibraries.singleOrNull { !it.personal } else bookLibraries.find { it.id == filters.library }
     var membersOpen by remember(owner, currentLibrary?.id) { mutableStateOf(false) }
     val onMembers: (() -> Unit)? = if (currentLibrary?.canManageAdders == true) ({ membersOpen = true }) else null
     if (membersOpen && currentLibrary?.canManageAdders == true) {
         LibraryAddPermissions(repository, currentLibrary.id, currentLibrary.name, music = false) { membersOpen = false }
+    }
+    var trashOpen by rememberSaveable(owner, currentLibrary?.id) { mutableStateOf(false) }
+    val onTrash: (() -> Unit)? = if (currentLibrary?.canManage == true && !currentLibrary.personal) ({ trashOpen = true }) else null
+    if (trashOpen && currentLibrary != null && onTrash != null) {
+        BookTrashDialog(repository, currentLibrary, { reload++ }) { trashOpen = false }
     }
     val find = rememberBookFind(foreground && book == null) { searchOpen = true }
     val searchVisible = phone && searchOpen
@@ -576,13 +564,9 @@ internal fun BookshelfScreen(
                         book = book,
                         allBooks = books.orEmpty(),
                         bookPlaybackState = bookPlaybackState,
-                        canEdit = canEdit,
-                        canManage = canManage,
-                        canRescan = bookLibraries.find { it.id == book.libraryId }?.storageBackend != "gdrive",
+                        libraries = bookLibraries,
                         managing = managingBook,
                         onAction = { actOnBook(book, it) },
-                        canUpload = canManage,
-                        canAttachEbook = bookLibraries.find { it.id == book.libraryId }?.canAttachEbook() != false,
                         uploading = uploading,
                         coverRevision = coverRev,
                         onBack = ::closeDetail,
@@ -611,23 +595,16 @@ internal fun BookshelfScreen(
             } else if (book == null) {
                 if (!phone) {
                     Spacer(Modifier.height(2.dp))
-                    PadShelfSearch(search, searchNotesMode, onUpload, uploadEnabled, find, onMembers)
+                    PadShelfSearch(search, searchNotesMode, onUpload, uploadEnabled, find, onMembers, onTrash)
                 }
 
-                if (canUpload && !librariesLoaded && librariesFailed) {
+                if (librariesFailed) {
                     Text(
                         stringResource(R.string.books_upload_libraries_load_failed),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = { reload++ }) { Text(stringResource(R.string.books_retry)) }
-                } else if (canUpload && librariesLoaded && uploadTarget == EbookUploadTarget.Unavailable) {
-                    Text(
-                        stringResource(R.string.books_upload_library_required),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
                 }
 
                 val activeSeries = filters.series?.let { key ->
@@ -1226,13 +1203,9 @@ private fun BookDetailScreen(
     book: BookSummary,
     allBooks: List<BookSummary>,
     bookPlaybackState: BookPlaybackState,
-    canEdit: Boolean,
-    canManage: Boolean,
-    canRescan: Boolean,
+    libraries: List<BookLibrary>,
     managing: Boolean,
     onAction: (BookAction) -> Unit,
-    canUpload: Boolean,
-    canAttachEbook: Boolean,
     uploading: Boolean,
     coverRevision: Int,
     onBack: () -> Unit,
@@ -1260,7 +1233,13 @@ private fun BookDetailScreen(
     var showInfo by rememberSaveable(book.id) { mutableStateOf(false) }
     var editing by rememberSaveable(book.id) { mutableStateOf(false) }
     var outline by remember(book.id) { mutableStateOf(false) }
-    var confirmDelete by remember(book.id) { mutableStateOf(false) }
+    val library = libraries.find { it.id == book.libraryId }
+    val canEdit = book.canEdit
+    val canManage = book.canManage
+    val canUpload = canManage
+    val canAttachEbook = library?.canAttachEbook() == true && library.mode != "collaboration"
+    var share by rememberSaveable(book.id) { mutableStateOf(false) }
+    var removal by rememberSaveable(book.id) { mutableStateOf<BookAction?>(null) }
     var editingChapter by remember { mutableStateOf<BookAudioChapter?>(null) }
 
     LaunchedEffect(directory, book.hasAudiobook, book.hasEbook, chapterReload, coverRevision) {
@@ -1354,6 +1333,11 @@ private fun BookDetailScreen(
                             modifier = Modifier.testTag("books-edit-open"),
                         )
                     }
+                    if (book.personal && book.canShare) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.sharing_book)) },
+                        onClick = { actionsOpen = false; share = true },
+                        modifier = Modifier.testTag("book-share"),
+                    )
                     if (onAsk != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.ask_assistant)) },
@@ -1372,17 +1356,20 @@ private fun BookDetailScreen(
                         text = { Text(stringResource(R.string.books_clear_progress)) },
                         onClick = { actionsOpen = false; onAction(BookAction.ClearProgress) },
                     )
-                    if (canManage) {
-                        HorizontalDivider()
-                        if (canRescan) DropdownMenuItem(
-                            text = { Text(stringResource(R.string.books_rescan_book)) },
-                            onClick = { actionsOpen = false; onAction(BookAction.Rescan) },
-                        )
+                    if (canManage && !book.personal && library?.storageBackend != "gdrive" && library?.mode != "collaboration") DropdownMenuItem(
+                        text = { Text(stringResource(R.string.books_rescan_book)) },
+                        onClick = { actionsOpen = false; onAction(BookAction.Rescan) },
+                    )
+                    @Composable
+                    fun remove(action: BookAction, label: Int) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error) },
-                            onClick = { actionsOpen = false; confirmDelete = true },
+                            text = { Text(stringResource(label), color = MaterialTheme.colorScheme.error) },
+                            onClick = { actionsOpen = false; removal = action },
                         )
                     }
+                    if (book.personal && book.canDelete) remove(BookAction.Delete, R.string.books_delete_book)
+                    if (!book.personal && book.canWithdraw) remove(BookAction.Withdraw, R.string.sharing_book_withdraw)
+                    if (pad && canManage && !book.personal) remove(BookAction.Trash, R.string.sharing_book_trash)
                 }
             }
         }
@@ -1481,6 +1468,9 @@ private fun BookDetailScreen(
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val location = if (book.personal) stringResource(R.string.sharing_personal_book) else library?.name
+                            if (location != null) Text(location, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (authorsLine.isNotBlank()) {
                                 Text(
                                     stringResource(R.string.books_credit, stringResource(R.string.books_field_authors), authorsLine),
@@ -1536,17 +1526,26 @@ private fun BookDetailScreen(
                 TextButton(onClick = vm.bookPlayback::returnFromAlignment) { Text(stringResource(R.string.books_align_return)) }
             }
 
-            if (confirmDelete) AlertDialog(
-                onDismissRequest = { confirmDelete = false },
-                title = { Text(stringResource(R.string.books_delete_book)) },
-                text = { Text(stringResource(R.string.books_delete_book_confirm, book.title)) },
-                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
-                confirmButton = {
-                    TextButton(onClick = { confirmDelete = false; onAction(BookAction.Delete) }) {
-                        Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error)
-                    }
-                },
-            )
+            if (share && book.canShare) BookDestinationDialog(vm, libraries, book) {
+                share = false
+                onRefreshBook()
+            }
+            removal?.let { action ->
+                val (label, prompt) = when (action) {
+                    BookAction.Withdraw -> R.string.sharing_book_withdraw to R.string.sharing_book_withdraw_prompt
+                    BookAction.Trash -> R.string.sharing_book_trash to R.string.sharing_book_trash_prompt
+                    else -> R.string.books_delete_book to R.string.books_delete_book_confirm
+                }
+                AlertDialog(
+                    onDismissRequest = { removal = null },
+                    title = { Text(stringResource(label)) },
+                    text = { Text(stringResource(prompt, book.title)) },
+                    dismissButton = { TextButton({ removal = null }) { Text(stringResource(R.string.cancel)) } },
+                    confirmButton = {
+                        TextButton({ removal = null; onAction(action) }, destructive = true) { Text(stringResource(label)) }
+                    },
+                )
+            }
 
             if (outline) PdfContentsSheet(
                 repository, directory, book.readingProgress?.spineIndex,

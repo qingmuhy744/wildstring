@@ -79,7 +79,7 @@ func (s *server) agentCreateLyricDraft(r *http.Request, u user, raw json.RawMess
 	if err != nil {
 		return nil, "", err
 	}
-	track, err := findTrack(ctx, tx, catalogArgs(r, u), trackID)
+	track, err := findEditableTrack(ctx, tx, catalogArgs(r, u), trackID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -187,7 +187,7 @@ func (s *server) agentRestoreLyric(ctx context.Context, tx pgx.Tx, u user, snaps
 	if err != nil {
 		return err
 	}
-	track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, ""}, snapshot.TrackID)
+	track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, ""}, snapshot.TrackID)
 	if err != nil {
 		return err
 	}

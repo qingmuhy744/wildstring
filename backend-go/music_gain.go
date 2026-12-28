@@ -234,7 +234,7 @@ func (s *server) musicGainDocument(r *http.Request, u user, t trackRecord) (obje
 	if metadata.AlbumID != "" {
 		albumID = metadata.AlbumID
 	}
-	return object{"track_id": id, "album_id": albumID, "settings": settings, "tags": tags, "selected_mode": selected, "analysis": object{"status": status, "error": message}, "track": track, "album": album, "requested_db": requested, "applied_db": gainJSONFloat(20 * math.Log10(factor)), "factor": gainJSONFloat(factor), "limited": factor < raw-1e-9, "peak_known": peak != nil, "can_analyze": u.Profile == "owner" || u.Profile == "librarian"}, nil
+	return object{"track_id": id, "album_id": albumID, "settings": settings, "tags": tags, "selected_mode": selected, "analysis": object{"status": status, "error": message}, "track": track, "album": album, "requested_db": requested, "applied_db": gainJSONFloat(20 * math.Log10(factor)), "factor": gainJSONFloat(factor), "limited": factor < raw-1e-9, "peak_known": peak != nil, "can_analyze": musicManager(ctx, s.db, u, t.LibraryID, false) == nil}, nil
 }
 func (s *server) musicGain(w http.ResponseWriter, r *http.Request, u user) error {
 	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), r.PathValue("track"))
@@ -308,11 +308,11 @@ func (s *server) adjustMusicGain(w http.ResponseWriter, r *http.Request, u user)
 	return nil
 }
 func (s *server) queueMusicLoudness(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "library_access_required")
-	}
 	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), r.PathValue("track"))
 	if err != nil {
+		return err
+	}
+	if err = musicManager(r.Context(), s.db, u, t.LibraryID, false); err != nil {
 		return err
 	}
 	if t.Status != "available" {
@@ -342,12 +342,12 @@ func (s *server) workMusicLoudness(ctx context.Context) error {
 	}
 	var profile string
 	var enabled bool
-	if err = s.db.QueryRow(ctx, "SELECT profile,enabled FROM users WHERE id=$1", userID).Scan(&profile, &enabled); err != nil || !enabled || (profile != "owner" && profile != "librarian") {
+	if err = s.db.QueryRow(ctx, "SELECT profile,enabled FROM users WHERE id=$1", userID).Scan(&profile, &enabled); err != nil || !enabled {
 		failed("library_access_required")
 		return nil
 	}
 	t, err := findTrack(ctx, s.db, []any{userID, profile, ""}, id)
-	if err != nil || musicFileVersion(t) != version {
+	if err != nil || musicManager(ctx, s.db, user{ID: userID, Profile: profile}, t.LibraryID, false) != nil || musicFileVersion(t) != version {
 		failed("loudness_source_changed")
 		return nil
 	}

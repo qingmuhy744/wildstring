@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { section, podcastCatalog, manageTab, leaveSettings } from './helpers';
+import { section, podcastCatalog, manageTab, leaveSettings, grantRole } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_LIBRARIES !== '1', 'Run make test-libraries-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -99,19 +99,18 @@ test('资料编辑员只看到可执行的管理动作', async ({ page }, info) 
   const libraries = await owner(page);
   const primary = libraries.find((library) => library.name !== '古典测试库')!;
   const username = `editor-actions-${info.project.name}`;
-  expect(
-    (
-      await page.request.post('/api/v1/manage/users', {
-        headers,
-        data: {
-          username,
-          password: 'editor-actions-password',
-          profile: 'editor',
-          library_ids: [primary.id],
-        },
-      })
-    ).status(),
-  ).toBe(201);
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: {
+      username,
+      password: 'editor-actions-password',
+      profile: 'editor',
+      library_ids: [primary.id],
+    },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  await grantRole(page.request, 'music/' + primary.id, id, 'edit');
   await page.request.post('/api/v1/auth/logout', { headers });
   expect(
     (
@@ -704,7 +703,7 @@ test('成员只向明确授权的音乐库添加单曲，重复文件不覆盖',
   );
   await page.reload();
   const add = page.getByRole('button', { name: '添加歌曲', exact: true });
-  for (const status of [200, 409]) {
+  for (const status of [200, 202]) {
     const dialog = page.waitForEvent('dialog').then(async (entry) => {
       expect(entry.message()).toContain(name);
       await entry.accept();
@@ -719,6 +718,6 @@ test('成员只向明确授权的音乐库添加单曲，重复文件不覆盖',
     expect((await saved).status()).toBe(status);
     await expect(add).toBeEnabled();
   }
-  await expect(page.getByText(/这个库里已有同名/)).toBeVisible();
+  await expect(page.getByText(/待整理/)).toBeVisible();
   await page.screenshot({ path: '../../artifacts/member-music-conflict.png' });
 });

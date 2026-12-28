@@ -85,7 +85,7 @@ func (s *server) agentReviewAlbums(w http.ResponseWriter, r *http.Request, u use
 	}
 	var total int
 	var items []json.RawMessage
-	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),grouped AS (
+	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`),grouped AS (
  SELECT v.metadata->>'album_id' id,min(v.metadata->>'album') title,(array_agg(v.metadata->'album_artists' ORDER BY v.id))[1] artists,count(DISTINCT v.id) count
  FROM visible v JOIN music_provider_suggestions s ON s.track_id=v.id AND s.status='pending' WHERE v.metadata->>'status'='available' AND coalesce(v.metadata->>'album_id','')<>'' GROUP BY v.metadata->>'album_id'),
  listed AS (SELECT * FROM grouped ORDER BY title COLLATE "C",id LIMIT $4 OFFSET $5)
@@ -107,7 +107,7 @@ func (s *server) agentReview(w http.ResponseWriter, r *http.Request, u user) err
 	q := r.URL.Query()
 	albumID, trackID, batchID := q.Get("album_id"), q.Get("track_id"), q.Get("batch_id")
 	if trackID != "" {
-		track, err := findTrack(r.Context(), s.db, catalogArgs(r, u), trackID)
+		track, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), trackID)
 		if err != nil {
 			return err
 		}
@@ -121,7 +121,7 @@ func (s *server) agentReview(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	var ids []string
 	var total int
-	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),matched AS (SELECT v.* FROM visible v WHERE v.metadata->>'status'='available' AND (($4<>'' AND v.metadata->>'album_id'=$4) OR ($4='' AND $5<>'' AND v.id=$5) OR ($6<>'' AND EXISTS(SELECT 1 FROM music_provider_batch_members bm WHERE bm.track_id=v.id AND bm.batch_id=$6)))),
+	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`),matched AS (SELECT v.* FROM visible v WHERE v.metadata->>'status'='available' AND (($4<>'' AND v.metadata->>'album_id'=$4) OR ($4='' AND $5<>'' AND v.id=$5) OR ($6<>'' AND EXISTS(SELECT 1 FROM music_provider_batch_members bm WHERE bm.track_id=v.id AND bm.batch_id=$6)))),
  listed AS (SELECT id,sort_key FROM matched ORDER BY coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id LIMIT $7 OFFSET $8)
  SELECT (SELECT count(*) FROM matched),coalesce(array_agg(id ORDER BY sort_key COLLATE "C",id),'{}') FROM listed`, append(catalogArgs(r, u), albumID, trackID, batchID, limit, offset)...).Scan(&total, &ids)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *server) agentReview(w http.ResponseWriter, r *http.Request, u user) err
 	items := []object{}
 	providers := object{}
 	for _, id := range ids {
-		track, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
+		track, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
 		if err != nil {
 			return err
 		}
@@ -191,7 +191,7 @@ func (s *server) agentReview(w http.ResponseWriter, r *http.Request, u user) err
 	result["provider_names"] = providers
 	var releaseLock json.RawMessage
 	if albumID != "" {
-		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT to_jsonb(l) FROM music_album_release_locks l JOIN visible v ON v.library_id=l.library_id AND v.metadata->>'album_id'=l.album_id WHERE l.album_id=$4 LIMIT 1`, append(catalogArgs(r, u), albumID)...).Scan(&releaseLock)
+		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`) SELECT to_jsonb(l) FROM music_album_release_locks l JOIN visible v ON v.library_id=l.library_id AND v.metadata->>'album_id'=l.album_id WHERE l.album_id=$4 LIMIT 1`, append(catalogArgs(r, u), albumID)...).Scan(&releaseLock)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -247,7 +247,7 @@ func (s *server) agentReviewReject(w http.ResponseWriter, r *http.Request, u use
 		if body.TrackID == "" || body.MetadataVersion < 1 || body.CandidateDigest == "" {
 			return failure(422, "missing_reject_fields")
 		}
-		if _, err = findTrack(ctx, tx, catalogArgs(r, u), body.TrackID); err != nil {
+		if _, err = findEditableTrack(ctx, tx, catalogArgs(r, u), body.TrackID); err != nil {
 			return err
 		}
 		candidate, err := agentReviewCandidate(ctx, tx, body.SuggestionID, body.TrackID, true)
@@ -265,7 +265,7 @@ func (s *server) agentReviewReject(w http.ResponseWriter, r *http.Request, u use
 			return failure(409, "metadata_candidate_changed")
 		}
 	}
-	result, err := tx.Exec(ctx, `WITH visible AS (`+visibleTracks+`) UPDATE music_provider_suggestions s SET status='rejected' FROM visible v WHERE s.track_id=v.id AND s.status='pending' AND v.metadata->>'status'='available' AND ($4='' OR v.metadata->>'album_id'=$4) AND ($5='' OR v.id=$5) AND ($6='' OR s.id=$6)`, append(catalogArgs(r, u), body.AlbumID, body.TrackID, body.SuggestionID)...)
+	result, err := tx.Exec(ctx, `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`) UPDATE music_provider_suggestions s SET status='rejected' FROM visible v WHERE s.track_id=v.id AND s.status='pending' AND v.metadata->>'status'='available' AND ($4='' OR v.metadata->>'album_id'=$4) AND ($5='' OR v.id=$5) AND ($6='' OR s.id=$6)`, append(catalogArgs(r, u), body.AlbumID, body.TrackID, body.SuggestionID)...)
 	if err != nil {
 		return err
 	}
@@ -285,7 +285,7 @@ func (s *server) agentReviewPurge(w http.ResponseWriter, r *http.Request, u user
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT s.id,s.metadata_version,coalesce(m.version,1),s.match,v.metadata FROM visible v JOIN music_provider_suggestions s ON s.track_id=v.id AND s.status='pending' LEFT JOIN music_metadata m ON m.track_id=v.id`, catalogArgs(r, u)...)
+	rows, err := tx.Query(ctx, `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`) SELECT s.id,s.metadata_version,coalesce(m.version,1),s.match,v.metadata FROM visible v JOIN music_provider_suggestions s ON s.track_id=v.id AND s.status='pending' LEFT JOIN music_metadata m ON m.track_id=v.id`, catalogArgs(r, u)...)
 	if err != nil {
 		return err
 	}
@@ -423,7 +423,7 @@ func (s *server) agentReviewAccept(w http.ResponseWriter, r *http.Request, u use
 	items := []prepared{}
 	conflicts := []object{}
 	for _, item := range body.Items {
-		track, findErr := findTrack(ctx, tx, catalogArgs(r, u), item.TrackID)
+		track, findErr := findEditableTrack(ctx, tx, catalogArgs(r, u), item.TrackID)
 		if findErr != nil {
 			var problem apiError
 			if errors.As(findErr, &problem) {

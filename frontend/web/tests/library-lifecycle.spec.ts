@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { login, manageTab, test } from './helpers';
+import { login, manageTab, test, grantRole } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 // The next suite uses the default library. Clean up the temporary music libraries by ID.
@@ -270,6 +270,7 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
 
   const granted = await page.request.get(`/api/v1/book-libraries/${saved.id}/access`);
   expect((await granted.json()).user_ids).toContain(memberId);
+  await grantRole(page.request, 'book/' + saved.id, memberId, 'manage');
   await page.request.post('/api/v1/auth/logout', { headers });
   const signedIn = await page.request.post('/api/v1/auth/login', { headers, data: member });
   expect(signedIn.status()).toBe(200);

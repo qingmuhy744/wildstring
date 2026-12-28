@@ -106,6 +106,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(li
 		version: 8, name: "restore_imported_batch_covers",
 		apply: restoreImportedBatchCovers,
 	},
+	{
+		version: 9, name: "scoped_media_roles",
+		sql: `UPDATE user_library_access a SET can_manage=u.profile='librarian',can_edit=u.profile IN ('editor','librarian')
+       FROM users u WHERE u.id=a.user_id AND u.profile IN ('editor','librarian');
+       INSERT INTO book_library_grants(library_id,user_id,can_manage,can_edit)
+       SELECT l.id,u.id,u.profile='librarian',true FROM users u CROSS JOIN book_libraries l WHERE u.profile IN ('editor','librarian')
+       AND l.personal_owner IS NULL AND (l.default_access='all' OR EXISTS(SELECT FROM book_library_grants g WHERE g.library_id=l.id AND g.user_id=u.id))
+       ON CONFLICT(library_id,user_id) DO UPDATE SET can_manage=excluded.can_manage,can_edit=excluded.can_edit;`,
+	},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

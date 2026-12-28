@@ -157,7 +157,7 @@ internal fun AlbumInfoSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         detail.error?.let { ErrorMessage(it) { detail.refresh++ } }
         if (album == null && detail.error == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
-        val editable = album != null && state.account?.profile in listOf("owner", "librarian", "editor")
+        val editable = album != null && state.canEditMusic(album.libraryId)
         if (description != null || editable) {
             HorizontalDivider(Modifier.padding(top = 14.dp))
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

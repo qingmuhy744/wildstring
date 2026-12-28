@@ -1,3 +1,4 @@
+import type { SharingMode } from './sharing';
 import { visibleInterval } from './visible-interval';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -22,6 +23,9 @@ import { FieldComparison, needsRecovery, RecoveryPanel, sameValue } from './edit
 import { sourceStates, useLibraryEditRecovery } from './library-edit-recovery';
 
 export interface MusicLibrary {
+  mode: SharingMode;
+  can_edit?: boolean;
+  can_manage?: boolean;
   can_add_track?: boolean;
   can_manage_adders?: boolean;
   id: string;
@@ -38,10 +42,12 @@ export interface MusicLibrary {
 
 export function LibrarySwitcher({
   onChanged,
+  onLoaded,
   management = false,
   visible = true,
 }: {
   onChanged: () => void;
+  onLoaded?: (items: MusicLibrary[]) => void;
   management?: boolean;
   visible?: boolean;
 }) {
@@ -57,6 +63,7 @@ export function LibrarySwitcher({
         if (!active) return;
         setSupported(true);
         setLibraries(items);
+        onLoaded?.(items);
         if (management && visible && selectedLibrary() === 'all' && items[0])
           selectLibrary(items[0].id);
         if (selectedLibrary() !== 'all' && !items.some((item) => item.id === selectedLibrary()))
@@ -84,7 +91,7 @@ export function LibrarySwitcher({
       window.removeEventListener('wildstring:library-access-changed', load);
       window.removeEventListener('wildstring:libraries-updated', load);
     };
-  }, [onChanged, management, visible]);
+  }, [onChanged, onLoaded, management, visible]);
   if (!supported || !visible) return null;
   const current =
     libraries.length === 1 ? libraries[0] : libraries.find((item) => item.id === selected);
@@ -101,6 +108,7 @@ export function LibrarySwitcher({
       <div className="music-library-switcher music-library-switcher-management">
         <span>{t('musicLibraries.currentLibrary')}</span>
         <strong>{libraries[0].name}</strong>
+        {libraries[0].mode === 'collaboration' && <span>{t('sharing.collaboration')}</span>}
       </div>
     );
   return (
@@ -121,6 +129,9 @@ export function LibrarySwitcher({
             </option>
           ))}
         </select>
+        {management && current?.mode === 'collaboration' && (
+          <span>{t('sharing.collaboration')}</span>
+        )}
       </label>
       {add}
     </>
@@ -142,12 +153,25 @@ function MemberTrackUpload({
     const body = new FormData();
     body.append('file', file);
     try {
-      await api(`/manage/library/upload?library_id=${encodeURIComponent(library.id)}`, {
-        method: 'POST',
-        body,
-      });
-      onChanged();
-      toast(<span role="status">{t('musicLibraries.trackAdded', { name: library.name })}</span>);
+      const result = await api<{ status: string }>(
+        `/manage/library/upload?library_id=${encodeURIComponent(library.id)}`,
+        {
+          method: 'POST',
+          body,
+        },
+      );
+      if (result.status === 'pending' || result.status === 'conflict') {
+        toast(
+          <span role="status">
+            {t(result.status === 'pending' ? 'sharing.submitted' : 'sharing.conflictNotice', {
+              name: library.name,
+            })}
+          </span>,
+        );
+      } else {
+        onChanged();
+        toast(<span role="status">{t('musicLibraries.trackAdded', { name: library.name })}</span>);
+      }
     } catch (reason) {
       toast(
         <span role="alert">
@@ -175,7 +199,16 @@ function MemberTrackUpload({
         type="button"
         disabled={busy}
         onClick={() => {
-          if (window.confirm(t('musicLibraries.confirmAdd', { name: library.name })))
+          if (
+            window.confirm(
+              t(
+                library.mode === 'collaboration'
+                  ? 'sharing.confirmSubmit'
+                  : 'musicLibraries.confirmAdd',
+                { name: library.name },
+              ),
+            )
+          )
             input.current?.click();
         }}
       >
@@ -382,6 +415,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
           ? {
               ...(await createDriveLibrary(drive, name, 'music', defaultAccess)),
               name: name.trim(),
+              mode: 'family',
               enabled: true,
               default_access: defaultAccess,
               version: 1,

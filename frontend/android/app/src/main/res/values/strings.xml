@@ -1373,11 +1373,6 @@
     <string name="pod_scr_close">Close</string>
     <string name="pod_scr_close_btn">Close</string>
     <string name="pod_scr_completed">Completed</string>
-    <string name="pod_scr_confirm_delete_shared">Delete shared show</string>
-    <string name="pod_scr_delete_dialog_body">Deleting \"%1$s\" will remove follows and listening history for all users. To only remove your own follow, use \"Unfollow\".</string>
-    <string name="pod_scr_delete_dialog_title">Delete show from server?</string>
-    <string name="pod_scr_delete_failed">Failed to delete show: %1$s</string>
-    <string name="pod_scr_deleted_show">Deleted show from server: %1$s</string>
     <string name="pod_scr_download_settings_saved">Auto-download settings saved</string>
     <string name="pod_scr_duration">Duration: %1$s</string>
     <string name="pod_scr_episode_actions">Episode actions</string>
@@ -1393,10 +1388,8 @@
     <string name="pod_scr_filter_all">All</string>
     <string name="pod_scr_follow">Follow</string>
     <string name="pod_scr_follow_show">Follow show</string>
-    <string name="pod_scr_keep_show">Keep show</string>
     <string name="pod_scr_manage_btn">Manage</string>
     <string name="pod_scr_menu_auto_download">Auto-download settings</string>
-    <string name="pod_scr_menu_delete_shared">Delete shared show</string>
     <string name="pod_scr_menu_unfollow">Unfollow</string>
     <string name="pod_scr_more_options">More options</string>
     <string name="pod_scr_no_downloads">No downloads yet. Cached or saved episodes will appear here.</string>
@@ -1795,7 +1788,7 @@
     <string name="books_add_permissions">Who can add ebooks</string>
     <string name="books_no_shared_members">Assign members to this library in the web management center first.</string>
     <string name="share_library_target">Add to “%1$s”</string>
-    <string name="books_share_ebook_visibility">Everyone in this library can read the ebook you select.</string>
+    <string name="books_share_ebook_visibility">Library members can read the original file, including its embedded information.</string>
     <string name="books_pick_shared_ebook">Choose ebook</string>
     <string name="books_upload">Upload ebook</string>
     <string name="books_prev_chapter">Previous chapter</string>
@@ -1933,8 +1926,8 @@
     <string name="books_discard">Discard</string>
     <string name="books_keep_editing">Keep editing</string>
     <string name="books_rescan_book">Rescan book</string>
-    <string name="books_delete_book">Delete book</string>
-    <string name="books_delete_book_confirm">Delete “%1$s”? This removes its library record and managed copies. Imported source files are kept.</string>
+    <string name="books_delete_book">Delete personal copy</string>
+    <string name="books_delete_book_confirm">Permanently delete your copy of “%1$s” and its reading data? Published copies stay in their libraries.</string>
     <string name="books_mark_complete">Mark as finished</string>
     <string name="books_clear_progress">Remove from Continue Reading or Listening</string>
     <string name="books_all_series">All series</string>

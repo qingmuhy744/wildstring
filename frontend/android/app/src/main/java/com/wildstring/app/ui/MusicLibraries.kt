@@ -10,6 +10,7 @@ import com.wildstring.app.R
 import com.wildstring.app.data.MusicLibrary
 import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.data.friendlyError
+import com.wildstring.app.data.text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,9 +68,15 @@ private fun MemberMusicUpload(vm: MusicViewModel, library: MusicLibrary) {
                     context.buildMultipartFromUri(uri, "audio") { "application/octet-stream" }
                 }
                 val part = MultipartBody.Part.createFormData("file", name, body)
-                vm.repository.api().addMusicTrack(library.id, part, owner)
-                vm.refreshLibraries(recheck = true)
-                vm.notify(resources.getString(R.string.music_added_to, library.name))
+                val result = vm.repository.api().addMusicTrack(library.id, part, owner)
+                when (result.text("status")) {
+                    "pending" -> vm.notify(resources.getString(R.string.sharing_submitted))
+                    "conflict" -> vm.notify(resources.getString(R.string.sharing_conflict))
+                    else -> {
+                        vm.refreshLibraries(recheck = true)
+                        vm.notify(resources.getString(R.string.music_added_to, library.name))
+                    }
+                }
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: HttpException) {
@@ -92,7 +99,7 @@ private fun MemberMusicUpload(vm: MusicViewModel, library: MusicLibrary) {
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text(stringResource(R.string.share_library_target, library.name)) },
-        text = { Text(stringResource(R.string.music_share_visibility)) },
+        text = { Text(stringResource(if (library.mode == "collaboration") R.string.sharing_music_review else R.string.music_share_visibility)) },
         confirmButton = { TextButton(onClick = { confirm = false; select.launch(arrayOf("audio/*")) }) {
             Text(stringResource(R.string.music_pick_track))
         } },

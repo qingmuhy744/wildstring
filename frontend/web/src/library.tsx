@@ -11,7 +11,7 @@ import { readPreference, writePreference } from './user-preferences';
 import { CatalogSortControl, useCatalogSorting } from './catalog-sort';
 import { bindLibraryUser, selectLibrary, selectedLibrary } from './library-context';
 import { OrganizeIntake, type IntakeLocation } from './organize-intake';
-import { LibrarySwitcher } from './music-libraries';
+import { LibrarySwitcher, type MusicLibrary } from './music-libraries';
 import {
   Fragment,
   Suspense,
@@ -232,7 +232,11 @@ type CatalogLocation = {
   playerOpen: boolean;
   queueOpen: boolean;
   managementTab: string;
-  settingsLocation: { section: PersonalSection | null; assistantTab?: AssistantSettingsTab };
+  settingsLocation: {
+    section: PersonalSection | null;
+    assistantTab?: AssistantSettingsTab;
+    submission?: string;
+  };
   intakeLocation?: IntakeLocation;
 };
 
@@ -337,7 +341,17 @@ export function Library({
   bindLibraryUser(user.id);
   const [currentUser, setCurrentUser] = useState(user);
   const profile = currentUser.profile;
-  const canManage = profile !== 'listener';
+  const [musicLibraries, setMusicLibraries] = useState<MusicLibrary[]>([]);
+  const canManage = profile !== 'listener' || musicLibraries.some((item) => item.can_manage);
+  const owner = profile === 'owner';
+  const trackAccess = (track: Track) => musicLibraries.find((item) => item.id === track.library_id);
+  const canEditTrack = (track: Track) => owner || !!trackAccess(track)?.can_edit;
+  const canManageTrack = (track: Track) => owner || !!trackAccess(track)?.can_manage;
+  const scope = musicLibraries.filter(
+    (item) => selectedLibrary() === 'all' || item.id === selectedLibrary(),
+  );
+  const canEditAlbum = owner || (scope.length > 0 && scope.every((item) => item.can_edit));
+  const canManageAlbum = owner || (scope.length > 0 && scope.every((item) => item.can_manage));
   const canImport = profile === 'owner' || profile === 'librarian';
   const offlineStart = usingOfflineAccess() || !navigator.onLine;
   const [manageOpen, setManageOpen] = useState(
@@ -357,6 +371,7 @@ export function Library({
   );
   const [settingsLocation, setSettingsLocation] = useState<{
     section: PersonalSection | null;
+    submission?: string;
     assistantTab?: AssistantSettingsTab;
   }>(() => ({
     section: requestedSettings
@@ -371,10 +386,11 @@ export function Library({
   function openPersonalSettings(
     section: PersonalSection | null = null,
     assistantTab: AssistantSettingsTab = 'connections',
+    submission?: string,
   ) {
     navigationRequest.current?.abort();
     captureCatalogScroll();
-    setSettingsLocation({ section, assistantTab });
+    setSettingsLocation({ section, assistantTab, submission });
     setConnectionSettingsRevision((value) => value + 1);
     setAccountOpen(true);
     setManageOpen(false);
@@ -484,6 +500,8 @@ export function Library({
   }
   function openNotificationAction(action: NotificationAction) {
     setNotificationsOpen(false);
+    if (action.target === 'sharing')
+      return openPersonalSettings('sharing', undefined, action.params?.submission_id ?? action.id);
     const id = action.params?.id;
     if (action.target === 'draft' && id) return openAgentItem('drafts', id);
     if (action.target === 'task' && id) return openAgentItem('tasks', id);
@@ -1468,16 +1486,16 @@ export function Library({
     playlists: catalog.filter((item) => item.kind === 'manual'),
     onAdd: addToPlaylist,
     onCreate: (track) => setEditor({ initial: null, track }),
-    onEdit: canManage ? setEditingTrack : undefined,
+    onEdit: setEditingTrack,
+    canEditTrack,
+    canManageTrack,
     onFileInfo: setViewingFileTrack,
     onAsk: hasAI
       ? (track) =>
           ask({ kind: 'track', title: track.title, id: track.id, by: track.artists.join(' / ') })
       : undefined,
     onTrackInfo: setViewingTrackInfo,
-    onRefresh: canImport
-      ? (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title })
-      : undefined,
+    onRefresh: (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title }),
     ...(activePlaylist?.kind === 'manual'
       ? {
           onRemove: (track: Track) => void editPlaylistTrack(track),
@@ -1736,7 +1754,7 @@ export function Library({
           <Icon name="download" />
           {t('library.saveCollectionOffline')}
         </button>
-        {album && canManage && (
+        {album && canEditAlbum && (
           <button
             onClick={(event) => {
               closeCollectionMenu(event.currentTarget);
@@ -1747,7 +1765,7 @@ export function Library({
             {t('library.editAlbumAndCover')}
           </button>
         )}
-        {album && canImport && (
+        {album && canManageAlbum && (
           <button
             disabled={albumLoading}
             onClick={(event) => {
@@ -1759,7 +1777,7 @@ export function Library({
             {t('library.updateAlbumLyrics')}
           </button>
         )}
-        {album && canImport && (
+        {album && canManageAlbum && (
           <button
             onClick={(event) => {
               closeCollectionMenu(event.currentTarget);
@@ -1970,6 +1988,9 @@ export function Library({
               }}
               revision={revision}
               onBack={closeSettingsWorkspace}
+              canEditTrack={canEditTrack}
+              canManageMusic={canManageAlbum}
+              collaborative={scope.length === 1 && scope[0].mode === 'collaboration'}
               onEdit={setEditingTrack}
               onChanged={refreshLibrary}
               onRefresh={() =>
@@ -2003,6 +2024,7 @@ export function Library({
             player={player}
             cast={cast}
             initialSection={settingsLocation.section}
+            initialSubmission={settingsLocation.submission}
             initialAssistantTab={settingsLocation.assistantTab}
             onUserChange={setCurrentUser}
             onBack={closeSettingsWorkspace}
@@ -2054,7 +2076,11 @@ export function Library({
               <option value="account">{t('nav.account')}</option>
             </select>
             <div className="topbar-actions">
-              <LibrarySwitcher onChanged={refreshLibrary} visible={!specialView} />
+              <LibrarySwitcher
+                onLoaded={setMusicLibraries}
+                onChanged={refreshLibrary}
+                visible={!specialView}
+              />
               {!specialView && (
                 <form className="search" onSubmit={search} role="search" autoComplete="off">
                   <label className="sr-only" htmlFor="search">
@@ -2173,9 +2199,6 @@ export function Library({
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
                 owner={currentUser.profile === 'owner'}
-                canEdit={['owner', 'librarian', 'editor'].includes(currentUser.profile)}
-                canManage={['owner', 'librarian'].includes(currentUser.profile)}
-                canUpload={canImport}
                 onOpenBookIntake={(bookLibraryId) =>
                   openOrganize('intake', { scope: 'books', bookLibraryId })
                 }
@@ -2191,7 +2214,6 @@ export function Library({
                 favorites={favorites.episodes}
                 userId={currentUser.id}
                 onNotice={setNotice}
-                canEditPublishers={canManage}
                 canManageSources={canImport}
                 canManageResources={currentUser.profile === 'owner'}
                 currentPodcastId={playingTrack?.podcast_id}
@@ -2959,7 +2981,7 @@ export function Library({
           album={albumMenu.item}
           x={albumMenu.x}
           y={albumMenu.y}
-          canManage={canManage}
+          canManage={canEditAlbum}
           onClose={closeAlbumMenu}
           onNotice={setNotice}
           onOpen={() => {
@@ -3016,7 +3038,7 @@ export function Library({
       {viewingFileTrack && (
         <TrackFileInfoDialog
           track={viewingFileTrack}
-          canManage={canManage}
+          canManage={canManageTrack(viewingFileTrack)}
           onClose={() => setViewingFileTrack(null)}
           onRebound={() => setRevision((v) => v + 1)}
           onReorganized={() => {
@@ -3042,7 +3064,7 @@ export function Library({
             void openTrackAlbum(viewingTrackInfo);
           }}
           onEdit={
-            canManage
+            canEditTrack(viewingTrackInfo)
               ? () => {
                   setViewingTrackInfo(null);
                   setEditingTrack(viewingTrackInfo);
@@ -3054,6 +3076,7 @@ export function Library({
       {editingTrack && (
         <MetadataEditor
           track={editingTrack}
+          canManage={canManageTrack(editingTrack)}
           player={player}
           onClose={() => setEditingTrack(null)}
           onSaved={async (id) => {

@@ -14,8 +14,6 @@ import java.util.UUID
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 
-internal fun canManageBooks(profile: String?): Boolean = profile == "owner" || profile == "librarian"
-
 data class BookItems<T>(val items: List<T> = emptyList())
 data class BookSummary(
     val id: String,
@@ -43,6 +41,12 @@ data class BookSummary(
     @SerializedName("ebook_summary") val ebookSummary: BookEbookSummary? = null,
     @SerializedName("audiobook_summary") val audiobookSummary: BookAudioSummary? = null,
     @SerializedName("metadata_version") val metadataVersion: Int? = null,
+    val personal: Boolean = false,
+    @SerializedName("can_share") val canShare: Boolean = false,
+    @SerializedName("can_withdraw") val canWithdraw: Boolean = false,
+    @SerializedName("can_manage") val canManage: Boolean = false,
+    @SerializedName("can_edit") val canEdit: Boolean = false,
+    @SerializedName("can_delete") val canDelete: Boolean = false,
 )
 data class BookCarrierProgress(
     @SerializedName("chapter_title") val chapterTitle: String?,
@@ -61,35 +65,16 @@ data class BookLibrary(
     @SerializedName("ebook_upload_enabled") val ebookUploadEnabled: Boolean? = null,
     @SerializedName("can_add_ebook") val canAddEbook: Boolean = false,
     @SerializedName("can_manage_adders") val canManageAdders: Boolean = false,
+    @SerializedName("can_manage") val canManage: Boolean = false,
+    val mode: String? = null,
+    val personal: Boolean = false,
 )
 
-internal fun BookLibrary.isUploadWritable(): Boolean =
-    if (storageBackend == "gdrive") ebookUploadEnabled == true else storageMode == "copy"
+internal fun List<BookLibrary>.sharedBookTargets() = filter { !it.personal && it.canAddEbook }
 
 internal fun BookLibrary.canAttachEbook(): Boolean =
     storageBackend != "gdrive" || ebookUploadEnabled == true
 
-internal sealed interface EbookUploadTarget {
-    data class Library(val library: BookLibrary) : EbookUploadTarget
-    // A data object generates equals() that checkcasts and discards the value.
-    // CodeQL reports that temporary as an unread local (alert 336).
-    object OwnerAutoCreate : EbookUploadTarget
-    object Unavailable : EbookUploadTarget
-}
-
-internal fun resolveEbookUploadTarget(
-    libraries: List<BookLibrary>,
-    selectedLibraryId: String?,
-    isOwner: Boolean,
-): EbookUploadTarget {
-    val library = libraries.firstOrNull { it.id == selectedLibraryId && it.isUploadWritable() }
-        ?: libraries.firstOrNull { it.storageBackend != "gdrive" && it.isUploadWritable() }
-    return when {
-        library != null -> EbookUploadTarget.Library(library)
-        isOwner -> EbookUploadTarget.OwnerAutoCreate
-        else -> EbookUploadTarget.Unavailable
-    }
-}
 data class BookMetadataSource(
     val id: String,
     val name: String,

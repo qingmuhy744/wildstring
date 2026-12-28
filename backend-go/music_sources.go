@@ -20,10 +20,10 @@ import (
 )
 
 func (s *server) musicSourceList(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), false); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT ms.id,ms.root FROM music_sources ms JOIN libraries l ON l.id=ms.library_id WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) ORDER BY ms.root`, u.ID, u.Profile, selectedLibrary(r))
+	rows, err := s.db.Query(r.Context(), `SELECT ms.id,ms.root FROM music_sources ms JOIN libraries l ON l.id=ms.library_id WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3) ORDER BY ms.root`, u.ID, u.Profile, selectedLibrary(r))
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func (s *server) resolveMusicSource(r *http.Request, u user, id, sub string) (st
 		return "", failure(422, "invalid_source_folder")
 	}
 	var root string
-	err := s.db.QueryRow(r.Context(), `SELECT ms.root FROM music_sources ms JOIN libraries l ON l.id=ms.library_id WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) AND ms.id=$4`, u.ID, u.Profile, selectedLibrary(r), id).Scan(&root)
+	err := s.db.QueryRow(r.Context(), `SELECT ms.root FROM music_sources ms JOIN libraries l ON l.id=ms.library_id WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3) AND ms.id=$4`, u.ID, u.Profile, selectedLibrary(r), id).Scan(&root)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", failure(404, "source_not_found")
 	}
@@ -79,7 +79,7 @@ func (s *server) resolveMusicSource(r *http.Request, u user, id, sub string) (st
 	return root, nil
 }
 func (s *server) musicSourceFolders(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), false); err != nil {
 		return err
 	}
 	id, sub := r.URL.Query().Get("source_id"), r.URL.Query().Get("path")
@@ -123,8 +123,8 @@ func (s *server) musicSourceFolders(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 func (s *server) musicImportPreview(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "library_access_required")
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), true); err != nil {
+		return err
 	}
 	var body struct {
 		SourceID string `json:"source_id"`
@@ -217,13 +217,13 @@ func musicDirectory(path string, expose bool) object {
 	return object{"path": shown, "available": available, "free_bytes": free, "total_bytes": total}
 }
 func (s *server) musicOverview(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), false); err != nil {
 		return err
 	}
 	selected := selectedLibrary(r)
 	var id, name string
 	var version int
-	err := s.db.QueryRow(r.Context(), `SELECT l.id,l.name,l.version FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile, selected).Scan(&id, &name, &version)
+	err := s.db.QueryRow(r.Context(), `SELECT l.id,l.name,l.version FROM libraries l WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3) ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile, selected).Scan(&id, &name, &version)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}

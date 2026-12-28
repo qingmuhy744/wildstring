@@ -21,7 +21,7 @@ func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u u
 		return nil
 	}
 	rows, err := s.db.Query(r.Context(), playbackEpisodes+` WHERE e.id=ANY($2)
-		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))`,
+		AND ($3 OR EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1))`,
 		u.ID, body.EpisodeIDs, managesPodcasts(u))
 	if err != nil {
 		return err

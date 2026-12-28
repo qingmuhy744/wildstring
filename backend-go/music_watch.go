@@ -42,7 +42,7 @@ func (s *server) runMusicWatches(ctx context.Context) {
 	}
 }
 func (s *server) scanMusicWatches(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `SELECT ms.id,ms.library_id,ms.root,settings.stable_seconds,settings.download_policy FROM music_sources ms JOIN libraries l ON l.id=ms.library_id JOIN music_intake_settings settings ON settings.library_id=l.id WHERE ms.watch_enabled AND l.enabled AND settings.enabled AND (ms.watch_checked IS NULL OR ms.watch_checked<=now()-make_interval(secs=>settings.interval_seconds)) ORDER BY ms.id`)
+	rows, err := s.db.Query(ctx, `SELECT ms.id,ms.library_id,ms.root,settings.stable_seconds,settings.download_policy FROM music_sources ms JOIN libraries l ON l.id=ms.library_id JOIN music_intake_settings settings ON settings.library_id=l.id WHERE ms.watch_enabled AND l.enabled AND l.mode='family' AND settings.enabled AND (ms.watch_checked IS NULL OR ms.watch_checked<=now()-make_interval(secs=>settings.interval_seconds)) ORDER BY ms.id`)
 	if err != nil {
 		return err
 	}

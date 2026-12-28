@@ -125,11 +125,8 @@ func (s *server) bookSkippedFiles(w http.ResponseWriter, r *http.Request, u user
 	if err := requireClient(r); err != nil {
 		return err
 	}
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	status := r.URL.Query().Get("status")
@@ -263,7 +260,7 @@ func (s *server) resolveBookSkippedItem(r *http.Request, u user, library, id str
 			return nil, err
 		}
 		var same bool
-		if err = s.db.QueryRow(r.Context(), `SELECT library_id=$2 FROM books WHERE id=$1`, target, library).Scan(&same); err != nil {
+		if err = s.db.QueryRow(r.Context(), `SELECT library_id=$2 FROM books WHERE id=$1 AND trashed_at IS NULL`, target, library).Scan(&same); err != nil {
 			return nil, err
 		}
 		if !same {
@@ -317,6 +314,9 @@ func (s *server) resolveBookSkippedItem(r *http.Request, u user, library, id str
 		}
 		status = "absorbed_description"
 	case "import_ebook":
+		if err := s.requireBookImport(r, u, library); err != nil {
+			return nil, err
+		}
 		root, err := os.OpenRoot(source.Root)
 		if err != nil {
 			return nil, failure(409, "book_skipped_file_source_changed")
@@ -349,11 +349,8 @@ func (s *server) resolveBookSkippedItem(r *http.Request, u user, library, id str
 	return object{"id": id, "status": status, "book_id": book}, nil
 }
 func (s *server) resolveBookSkipped(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var remote bool
@@ -401,11 +398,8 @@ func (s *server) ignoreMatchingBookPending(ctx context.Context, library string, 
 	return err
 }
 func (s *server) batchResolveBookSkipped(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var remote bool

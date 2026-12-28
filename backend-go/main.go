@@ -435,6 +435,7 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/browse-index", s.protected(s.browseIndex))
 	s.registerPersonal(mux)
 	s.registerMusicUpload(mux)
+	s.registerSharing(mux)
 	s.registerMusicManagement(mux)
 	s.registerMusicHistory(mux)
 	s.registerMusicGain(mux)

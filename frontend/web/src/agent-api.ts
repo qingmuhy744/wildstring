@@ -175,7 +175,14 @@ export interface AgentNotification {
 }
 export interface NotificationAction {
   id: string;
-  target: 'draft' | 'task' | 'metadata-center' | 'metadata-review' | 'lyric-scan' | 'diagnostics';
+  target:
+    | 'sharing'
+    | 'draft'
+    | 'task'
+    | 'metadata-center'
+    | 'metadata-review'
+    | 'lyric-scan'
+    | 'diagnostics';
   label: string;
   params?: Record<string, string>;
   count?: number;

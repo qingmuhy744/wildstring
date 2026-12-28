@@ -43,8 +43,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, onDismiss: () -> Unit, onSaved: () -> Unit) {
     val owner = vm.repository.session.cacheScope()
-    val state by vm.state.collectAsStateWithLifecycle()
-    val canManageServer = state.account?.profile in listOf("owner", "librarian")
+    val canManageServer = podcast.canManage
     var slowDownload by remember(owner, podcast.id) { mutableStateOf(false) }
     var value by remember(owner, podcast.id) { mutableStateOf<PodcastDownloadSettings?>(null) }
     var error by remember(owner, podcast.id) { mutableStateOf<String?>(null) }

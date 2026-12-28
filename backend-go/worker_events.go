@@ -28,7 +28,7 @@ func (s *server) publishTranscription(ctx context.Context, jobID, batchID string
  'progress_chunk',progress_chunk,'total_chunks',total_chunks) FROM changed)
  ELSE (SELECT jsonb_build_object('episode_ids',jsonb_agg(episode_id ORDER BY created_at),'status','queued') FROM changed) END,
  ARRAY(SELECT u.id FROM users u WHERE u.id=ANY($3) AND u.enabled AND (u.profile IN ('owner','librarian') OR
- EXISTS(SELECT 1 FROM podcast_catalog_access a JOIN changed c ON c.show_id=a.show_id WHERE a.user_id=u.id)))`, jobID, batchID, accounts).Scan(&payload, &audience)
+ EXISTS(SELECT 1 FROM podcast_visible_access a JOIN changed c ON c.show_id=a.show_id WHERE a.user_id=u.id)))`, jobID, batchID, accounts).Scan(&payload, &audience)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("transcription event lookup failed: %v", err)

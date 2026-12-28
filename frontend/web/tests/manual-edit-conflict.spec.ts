@@ -568,7 +568,7 @@ test('目录并发后可重选曲目，整批响应丢失后核对实际覆盖�
 });
 
 test('书目个人进度不冲突，系列联动冲突可选择服务器并保存独立字段', async ({ page }, info) => {
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       file: {
@@ -1146,7 +1146,7 @@ test('歌词从打轴预览返回文本后保留时间戳和关闭确认', async
 });
 
 async function createReviewBook(page: Page, title: string) {
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       file: {

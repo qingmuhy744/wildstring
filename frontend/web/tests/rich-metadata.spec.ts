@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { Track } from '../src/api';
-import { captureExperience, audio, login, manageTab, section, test } from './helpers';
+import { captureExperience, audio, login, manageTab, section, test, grantRole } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const title = '夜晚测试曲';
@@ -35,14 +35,15 @@ async function account(
 ) {
   const username = `rich-${profile}-${suffix}`;
   const password = 'disposable-rich-metadata-password';
-  expect(
-    (
-      await admin.post('/api/v1/manage/users', {
-        headers,
-        data: { username, password, profile },
-      })
-    ).ok(),
-  ).toBe(true);
+  const created = await admin.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password, profile },
+  });
+  expect(created.ok()).toBeTruthy();
+  if (profile === 'editor') {
+    const [library] = await (await admin.get('/api/v1/libraries')).json();
+    await grantRole(admin, 'music/' + library.id, (await created.json()).id, 'edit');
+  }
   await page.goto('/');
   await page.getByLabel('账号', { exact: true }).fill(username);
   await page.getByLabel('密码', { exact: true }).fill(password);

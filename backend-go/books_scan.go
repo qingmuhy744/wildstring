@@ -162,9 +162,6 @@ type bookScanFile struct {
 }
 
 func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	library := r.PathValue("library")
 	if strings.HasSuffix(r.URL.Path, "/repair") {
 		r = r.Clone(r.Context())
@@ -173,7 +170,7 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 		r.URL.RawQuery = q.Encode()
 	}
 
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookImport(r, u, library); err != nil {
 		return err
 	}
 	rawLock, _ := bookScanLocks.LoadOrStore(library, &sync.Mutex{})
@@ -448,11 +445,8 @@ func (s *server) scanBookLibrary(w http.ResponseWriter, r *http.Request, u user)
 	return nil
 }
 func (s *server) bookScans(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
+	if err := s.requireBookLibraryManager(r, u, id); err != nil {
 		return err
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT state FROM book_scan_jobs WHERE library_id=$1 ORDER BY started_at DESC`, id)
@@ -723,7 +717,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	paired := false
 	if target != "" {
 		var targetLibrary, path string
-		if err = s.db.QueryRow(r.Context(), `SELECT library_id,path FROM books WHERE id=$1`, target).Scan(&targetLibrary, &path); err != nil {
+		if err = s.db.QueryRow(r.Context(), `SELECT library_id,path FROM books WHERE id=$1 AND trashed_at IS NULL`, target).Scan(&targetLibrary, &path); err != nil {
 			return false, false, err
 		}
 		if targetLibrary != library {
@@ -802,7 +796,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 		}
 	}
 	if err == nil {
-		err = storeBookAssets(r, tx, bookID, assets)
+		err = storeBookAssets(r.Context(), tx, bookID, assets)
 	}
 	if err == nil {
 		err = applyScannedBookRules(r.Context(), tx, library, bookID, group, paired)

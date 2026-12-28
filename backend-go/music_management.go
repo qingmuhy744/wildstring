@@ -278,8 +278,8 @@ const musicJobDoc = `jsonb_build_object(
 )`
 
 func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "library_access_required")
+	if err := musicManager(r.Context(), s.db, u, selectedLibrary(r), true); err != nil {
+		return err
 	}
 	var body struct {
 		Kind     string `json:"kind"`
@@ -331,9 +331,6 @@ func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 func (s *server) musicJobs(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile == "listener" {
-		return failure(403, "library_access_required")
-	}
 	limit, offset, err := pageValues(r, 100)
 	if err != nil {
 		return err
@@ -341,7 +338,7 @@ func (s *server) musicJobs(w http.ResponseWriter, r *http.Request, u user) error
 	lib := selectedLibrary(r)
 	var total int
 	var docs []json.RawMessage
-	err = s.db.QueryRow(r.Context(), `WITH selected AS (SELECT j.* FROM music_jobs j JOIN libraries l ON l.id=j.library_id WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3)), numbered AS (SELECT `+musicJobDoc+` AS doc,row_number() OVER(ORDER BY created_at DESC,id) AS pos FROM selected) SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(doc ORDER BY pos),'[]') FROM numbered WHERE pos>$4 AND pos<=$4::bigint+$5::bigint`, u.ID, u.Profile, lib, offset, limit).Scan(&total, &docs)
+	err = s.db.QueryRow(r.Context(), `WITH selected AS (SELECT j.* FROM music_jobs j JOIN libraries l ON l.id=j.library_id WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3)), numbered AS (SELECT `+musicJobDoc+` AS doc,row_number() OVER(ORDER BY created_at DESC,id) AS pos FROM selected) SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(doc ORDER BY pos),'[]') FROM numbered WHERE pos>$4 AND pos<=$4::bigint+$5::bigint`, u.ID, u.Profile, lib, offset, limit).Scan(&total, &docs)
 	if err != nil {
 		return err
 	}
@@ -349,11 +346,8 @@ func (s *server) musicJobs(w http.ResponseWriter, r *http.Request, u user) error
 	return nil
 }
 func (s *server) musicJob(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile == "listener" {
-		return failure(403, "library_access_required")
-	}
 	var doc json.RawMessage
-	err := s.db.QueryRow(r.Context(), `SELECT `+musicJobDoc+` FROM (SELECT j.* FROM music_jobs j JOIN libraries l ON l.id=j.library_id WHERE j.id=$3 AND ($4='' OR l.id=$4) AND `+allowedLibrary+`) selected`, u.ID, u.Profile, r.PathValue("job"), selectedLibrary(r)).Scan(&doc)
+	err := s.db.QueryRow(r.Context(), `SELECT `+musicJobDoc+` FROM (SELECT j.* FROM music_jobs j JOIN libraries l ON l.id=j.library_id WHERE j.id=$3 AND ($4='' OR l.id=$4) AND `+allowedLibrary+` AND `+canManageMusic+`) selected`, u.ID, u.Profile, r.PathValue("job"), selectedLibrary(r)).Scan(&doc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "job_not_found")
 	}
@@ -434,7 +428,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 		}
 	}
 	var allowed bool
-	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l JOIN users u ON u.id=$2 WHERE l.id=$1 AND l.enabled AND u.enabled AND (u.profile='owner' OR (u.profile='librarian' AND EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=u.id AND a.library_id=l.id))))`, lib, userID).Scan(&allowed)
+	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l JOIN users u ON u.id=$2 WHERE l.id=$1 AND l.enabled AND u.enabled AND l.mode='family' AND (u.profile='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=u.id AND a.library_id=l.id AND a.can_manage)))`, lib, userID).Scan(&allowed)
 	if err != nil || !allowed {
 		_, _ = s.db.Exec(ctx, "UPDATE music_jobs SET status='failed',error='library_access_required',finished_at=now() WHERE id=$1", id)
 		return err
@@ -909,11 +903,24 @@ func (s *server) deleteMusicLibrary(w http.ResponseWriter, r *http.Request, u us
 			return err
 		}
 	}
+	staged, err := tx.Query(ctx, `DELETE FROM media_submissions WHERE kind='music' AND library_id=$1 RETURNING id`, id)
+	if err != nil {
+		return err
+	}
+	submissions, err := pgx.CollectRows(staged, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, "DELETE FROM libraries WHERE id=$1", id); err != nil {
 		return err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
+	}
+	for _, sub := range submissions {
+		if err = s.media.RemoveAll(filepath.Join("submissions", sub)); err != nil {
+			return err
+		}
 	}
 	if !remote {
 		if err = storage.RemoveAll(filepath.Join("imported", importID(id))); err != nil {
