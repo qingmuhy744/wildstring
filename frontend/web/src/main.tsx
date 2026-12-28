@@ -361,11 +361,11 @@ function App() {
       <Login
         configured={auth.configured}
         notice={notice || (isOAuthAuthorize ? t('oauth.signInToContinue') : '')}
-        onLogin={async (passwordUser) => {
+        onLogin={async (signedInUser) => {
           const status = await api<AuthStatus>('/auth/status', { timeoutMs: 8000 }).catch(
             () => null,
           );
-          const user = passwordUser ?? (status?.authenticated ? status.user : undefined);
+          const user = signedInUser ?? (status?.authenticated ? status.user : undefined);
           if (!user) throw new Error(t('login.failed'));
           setNotice('');
           if (offlineUser() && offlineUser()?.id !== user.id) await clearOfflineAccount();

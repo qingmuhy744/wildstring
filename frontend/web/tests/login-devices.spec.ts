@@ -80,6 +80,8 @@ test('二维码按需获取，返回时撤销，拒绝、过期和掉线后可�
           return [x, y, width, height];
         }),
       );
+  // A tall fallback font for the digits used to resize the entire panel.
+  await page.addStyleTag({ content: ':root { --font-mono: system-ui }' });
   const passwordLayout = await layout();
   expect(starts).toBe(0);
   await enter.press('Enter');

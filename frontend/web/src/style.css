@@ -437,9 +437,14 @@ a {
   border-radius: 8px;
   image-rendering: pixelated;
 }
+.sign-in-qr > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+}
 .sign-in-qr strong {
-  margin-inline-start: 6px;
-  font: 600 19px var(--font-mono);
+  font: 600 19px/1.15 var(--font-mono);
   letter-spacing: 0.12em;
 }
 .sign-in-qr p {
