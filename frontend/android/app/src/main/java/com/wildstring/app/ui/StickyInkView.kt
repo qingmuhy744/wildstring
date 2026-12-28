@@ -118,8 +118,10 @@ internal class StickyInkView(
             val before = viewport.zoom
             viewport.zoom = (before * length / span).coerceIn(1f, 6f)
             val scale = viewport.zoom / before
-            viewport.x = (centerX - paper.left - (x - width / 2f) / scale) / paper.width()
-            viewport.y = (centerY - paper.top - (y - height / 2f) / scale) / paper.height()
+            val offsetX = (x - (width / 2f)) / scale
+            val offsetY = (y - (height / 2f)) / scale
+            viewport.x = (centerX - paper.left - offsetX) / paper.width()
+            viewport.y = (centerY - paper.top - offsetY) / paper.height()
             viewport.fit(width, height, paper)
             invalidate()
         }
