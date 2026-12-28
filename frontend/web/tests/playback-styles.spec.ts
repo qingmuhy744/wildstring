@@ -86,6 +86,8 @@ test('静态封面与歌词共用音频，主题和布局切换保留播放进�
 });
 
 test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件不被挤出', async ({ page }) => {
+  // Measure the track change independently of the fullscreen entrance.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const title = 'Concert Broadcast 现场录音 第四乐章 · '.repeat(8).trim();
   await page.route('**/api/v1/tracks?*', async (route) => {
     const response = await route.fetch();

@@ -1768,6 +1768,13 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
       action: 'ignore',
       auto_limit: 20,
     });
+
+  // Play all is also available from the rules tab. Report its failure where it was invoked.
+  await page.route('**/api/v1/podcasts/queue/resolve', (route) =>
+    route.fulfill({ status: 503, json: { detail: 'temporary_failure' } }),
+  );
+  await dialog.getByRole('button', { name: '▶ 播放全部' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('无法读取待播列表或单集');
 });
 
 test('761px 播客页头含待播项时保持居中，读取单集失败不提前报成功', async ({ page }) => {
