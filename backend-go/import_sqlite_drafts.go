@@ -42,7 +42,7 @@ func (imp *sqliteImporter) migrateMusicDrafts(ctx context.Context, tx pgx.Tx) er
 		var actor user
 		var kind, status string
 		var raw, old json.RawMessage
-		err = tx.QueryRow(ctx, `SELECT d.user_id,u.profile,d.kind,d.status,d.payload,d.revert_values FROM go_agent_drafts d JOIN users u ON u.id=d.user_id WHERE d.id=$1`, id).Scan(&actor.ID, &actor.Profile, &kind, &status, &raw, &old)
+		err = tx.QueryRow(ctx, `SELECT d.user_id,u.profile,d.kind,d.status,d.payload - 'cover_snapshot',d.revert_values FROM go_agent_drafts d JOIN users u ON u.id=d.user_id WHERE d.id=$1`, id).Scan(&actor.ID, &actor.Profile, &kind, &status, &raw, &old)
 		if errors.Is(err, pgx.ErrNoRows) {
 			skipped++
 			continue
@@ -55,14 +55,15 @@ func (imp *sqliteImporter) migrateMusicDrafts(ctx context.Context, tx pgx.Tx) er
 		if kind == albumDraftKind {
 			payload, before, snapshot, digest, err = sqliteAlbumDraft(ctx, tx, actor, library, status, raw, old)
 		} else {
-			payload, before, snapshot, digest, err = imp.sqliteMetadataDraft(ctx, tx, actor, library, kind, status, raw, old)
+			payload, before, snapshot, digest, err = imp.sqliteMetadataDraft(ctx, tx, actor, id, library, kind, status, raw, old)
 		}
 		if err != nil {
 			var api apiError
 			if !errors.As(err, &api) {
 				return err
 			}
-			if _, err = tx.Exec(ctx, `UPDATE go_agent_drafts SET revert_values=NULL,preview_digest=NULL WHERE id=$1`, id); err != nil {
+			if _, err = tx.Exec(ctx, `UPDATE go_agent_drafts SET preview_digest=NULL,
+ revert_values=CASE WHEN kind='metadata_batch' AND status='applied' AND payload ? 'cover_snapshot' THEN revert_values END WHERE id=$1`, id); err != nil {
 				return err
 			}
 			skipped++
@@ -106,17 +107,18 @@ func sqliteAlbumDraft(ctx context.Context, tx pgx.Tx, actor user, library, statu
 	return change, state, undo, "", nil
 }
 
-func (imp *sqliteImporter) sqliteMetadataDraft(ctx context.Context, tx pgx.Tx, actor user, library, kind, status string, raw, old json.RawMessage) (any, any, any, string, error) {
+func (imp *sqliteImporter) sqliteMetadataDraft(ctx context.Context, tx pgx.Tx, actor user, id, library, kind, status string, raw, old json.RawMessage) (any, any, any, string, error) {
 	batch, err := parseAgentMetadata(kind, raw)
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
+	if status == "applied" {
+		archive := coverArchive{media: imp.opts.mediaDir, importer: imp}
+		undo, err := archive.metadataUndo(ctx, tx, id, kind, batch, old)
+		return raw, nil, undo, "", err
+	}
 	if batch.CoverDraftID != "" {
 		return nil, nil, nil, "", failure(409, "cover_snapshot_unavailable")
-	}
-	if status == "applied" {
-		undo, err := sqliteMetadataUndo(kind, batch, old)
-		return raw, nil, undo, "", err
 	}
 	for i, item := range batch.Items {
 		if item.SourceID != "" {
@@ -141,18 +143,18 @@ type sqliteMetadataSnapshot struct {
 	Overrides map[string]any `json:"before_overrides"`
 }
 
-func sqliteMetadataUndo(kind string, batch agentMetadataBatch, raw json.RawMessage) (agentMetadataSnapshot, error) {
+func (a coverArchive) metadataUndo(ctx context.Context, tx pgx.Tx, id, kind string, batch agentMetadataBatch, raw json.RawMessage) (agentMetadataSnapshot, error) {
 	undo := agentMetadataSnapshot{Kind: kind}
 	invalid := failure(409, "draft_not_revertible")
 	var saved struct {
 		sqliteMetadataSnapshot
 		Kind  string                   `json:"kind"`
 		Items []sqliteMetadataSnapshot `json:"items"`
-		Cover *object                  `json:"cover"`
+		Cover *importedCoverSnapshot   `json:"cover"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if decoder.Decode(&saved) != nil || saved.Kind != kind || saved.Cover != nil {
+	if decoder.Decode(&saved) != nil || saved.Kind != kind || (saved.Cover != nil) != (batch.CoverDraftID != "") {
 		return undo, invalid
 	}
 	if kind == "metadata" {
@@ -168,6 +170,33 @@ func sqliteMetadataUndo(kind string, batch agentMetadataBatch, raw json.RawMessa
 		}
 		undo.Items = append(undo.Items, agentMetadataSnapshotItem{TrackID: item.Track, BeforeVersion: item.Before, AppliedVersion: item.Applied, Overrides: item.Overrides})
 		undo.AppliedVersion = max(undo.AppliedVersion, item.Applied)
+	}
+	if cover := saved.Cover; cover != nil {
+		if cover.ID != batch.CoverDraftID || cover.Version < 1 {
+			return undo, invalid
+		}
+		child := importedCover{ID: cover.ID, Snapshot: *cover}
+		var payload json.RawMessage
+		err := tx.QueryRow(ctx, `SELECT coalesce(c.before_values->>'track_id',''),c.payload
+ FROM go_agent_drafts c JOIN go_agent_drafts p ON p.id=$1 AND p.user_id=c.user_id
+ WHERE c.id=$2 AND c.kind='cover' AND c.status='applied' AND c.version=$3
+ AND c.result->'combined_review'='true'::jsonb AND c.payload=p.payload->'cover_snapshot'`, id, cover.ID, cover.Version).Scan(&child.Source, &payload)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return undo, invalid
+		}
+		if err != nil {
+			return undo, err
+		}
+		if json.Unmarshal(payload, &child.Payload) != nil {
+			return undo, invalid
+		}
+		ok, err := a.convert(ctx, tx, child, &undo)
+		if err != nil {
+			return undo, err
+		}
+		if !ok {
+			return undo, invalid
+		}
 	}
 	return undo, nil
 }

@@ -321,6 +321,17 @@ func (s *server) agentApplyMetadataDraft(ctx context.Context, tx pgx.Tx, r *http
 	result, err := json.Marshal(snapshots)
 	return ids, result, err
 }
+func (snapshot agentMetadataSnapshot) trackIDs() []string {
+	ids := make([]string, 0, len(snapshot.Items))
+	for _, item := range snapshot.Items {
+		ids = append(ids, item.TrackID)
+	}
+	if snapshot.Cover != nil {
+		ids = append(ids, coverTargetIDs(snapshot.Cover.Targets)...)
+	}
+	return ids
+}
+
 func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	if err := agentReviewPermission(u); err != nil {
 		return err

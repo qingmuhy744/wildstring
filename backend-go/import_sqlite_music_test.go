@@ -23,7 +23,7 @@ func TestSQLiteMusicExtras(t *testing.T) {
 	src.SetMaxOpenConns(1)
 	data := t.TempDir()
 	imp := sqliteImporter{opts: sqliteImportOptions{dataDir: data, mediaDir: s.media.Name(), dryRun: true}, sdb: src,
-		libRoots: map[string]string{"library": data}, trackIDs: map[string]bool{"a": true, "b": true},
+		libRoots: map[string]string{"library": data}, trackDirs: map[string]string{"a": filepath.Join(data, "Artist", "专辑🙂"), "b": data},
 		userIDs: map[string]bool{"owner": true, "other": true}}
 	art := makeTestJPEG(t, 16, 16)
 	digest := fmt.Sprintf("%x", sha256.Sum256(art))
@@ -75,12 +75,12 @@ func TestSQLiteMusicExtras(t *testing.T) {
 	if _, err = src.ExecContext(ctx, "INSERT INTO artwork_choices VALUES('a',?,'chosen',2,NULL)", digest); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Mkdir(filepath.Join(data, "artwork"), 0700); err != nil {
+	if err = os.Mkdir(filepath.Join(folder, "covers"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	old := makeTestJPEG(t, 18, 18)
 	key := fmt.Sprintf("%x", sha256.Sum256(old))
-	if err = os.WriteFile(filepath.Join(data, "artwork", key), old, 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(folder, "covers", key+".jpg"), old, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = src.ExecContext(ctx, `INSERT INTO edit_history VALUES('cover','library','cover','album','owner','manual',null,null,null,?,'{"tracks":[{"track_id":"a","filename":null}]}','{"tracks_updated":1}','2026-10-08T00:00:00Z')`, fmt.Sprintf(`{"tracks":[{"track_id":"a","filename":%q}]}`, key)); err != nil {

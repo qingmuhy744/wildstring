@@ -60,7 +60,7 @@ type sqliteImporter struct {
 	libRoots    map[string]string
 	driveTracks map[string]sqliteDriveTrack
 	bookLibs    map[string]string
-	trackIDs    map[string]bool
+	trackDirs   map[string]string
 	userIDs     map[string]bool
 	showIDs     map[string]bool
 	epIDs       map[string]bool
@@ -165,7 +165,7 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 		secretsDir: secretsDir,
 		libRoots:   map[string]string{},
 		bookLibs:   map[string]string{},
-		trackIDs:   map[string]bool{},
+		trackDirs:  map[string]string{},
 		userIDs:    map[string]bool{},
 		showIDs:    map[string]bool{},
 		epIDs:      map[string]bool{},
@@ -366,13 +366,18 @@ func (imp *sqliteImporter) resolveMediaCandidate(candidates ...string) string {
 	return ""
 }
 
+func (imp *sqliteImporter) missingMedia(kind, id string) {
+	imp.mediaStats.missing++
+	fmt.Fprintf(imp.opts.out, "Missing required %s: %q\n", kind, id)
+}
+
 func (imp *sqliteImporter) transferMedia(src, dstRel string) (string, error) {
 	dstRel = filepath.ToSlash(filepath.Clean(dstRel))
 	if !filepath.IsLocal(dstRel) {
 		return "", errors.New("invalid target media path")
 	}
 	if src == "" {
-		imp.mediaStats.missing++
+		imp.missingMedia("media", dstRel)
 		return "", nil
 	}
 	if imp.opts.dryRun {
@@ -995,7 +1000,11 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			normSearch = normalize(strings.Join(parts, " "))
 		}
 
-		imp.trackIDs[id] = true
+		folder := ""
+		if libRoot != "" && filepath.IsLocal(relOrAbsPath) && !isRemote {
+			folder = filepath.Join(libRoot, musicAlbumFolder(relOrAbsPath))
+		}
+		imp.trackDirs[id] = folder
 		if !imp.opts.dryRun {
 			metaRaw, err := json.Marshal(meta)
 			if err != nil {
@@ -1097,7 +1106,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 				if err := rc.Scan(&tid, &role, &name); err != nil {
 					return err
 				}
-				if !imp.trackIDs[tid] || strings.TrimSpace(name) == "" {
+				if _, ok := imp.trackDirs[tid]; !ok || strings.TrimSpace(name) == "" {
 					skc++
 					continue
 				}
@@ -1174,7 +1183,7 @@ func (imp *sqliteImporter) migrateCatalog(ctx context.Context, tx pgx.Tx) error 
 			if err := rll.Scan(&tid, &locked, &ver); err != nil {
 				return err
 			}
-			if !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok {
 				skll++
 				continue
 			}
@@ -1213,7 +1222,7 @@ func (imp *sqliteImporter) migrateUserState(ctx context.Context, tx pgx.Tx) erro
 			if err := rows.Scan(&uid, &tid, &loved, &lovedAt, &playCount, &listenedMS, &lastPlayed); err != nil {
 				return err
 			}
-			if !imp.userIDs[uid] || !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok || !imp.userIDs[uid] {
 				sk++
 				continue
 			}
@@ -1251,7 +1260,7 @@ func (imp *sqliteImporter) migrateUserState(ctx context.Context, tx pgx.Tx) erro
 			if err := rows.Scan(&id, &tid, &uid, &startedAt, &reportedMS, &counted, &pbState, &clientStarted); err != nil {
 				return err
 			}
-			if !imp.userIDs[uid] || !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok || !imp.userIDs[uid] {
 				sk++
 				continue
 			}
@@ -1378,7 +1387,7 @@ func (imp *sqliteImporter) migratePlaylists(ctx context.Context, tx pgx.Tx) erro
 			if err := rt.Scan(&pid, &tid, &pos); err != nil {
 				return err
 			}
-			if !imp.plIDs[pid] || !imp.trackIDs[tid] {
+			if _, ok := imp.trackDirs[tid]; !ok || !imp.plIDs[pid] {
 				skt++
 				continue
 			}
@@ -1463,12 +1472,12 @@ func (imp *sqliteImporter) migrateEditHistory(ctx context.Context, tx pgx.Tx) er
 						}
 						name := filepath.Join("provider-covers", key+".jpg")
 						if !copied[key] {
-							path, err := imp.copyMusicArtwork(key, []string{filepath.Join(imp.opts.dataDir, "artwork", key)})
+							path, err := imp.copyMusicArtwork(key, item.TrackID)
 							if err != nil {
 								return err
 							}
 							if path == "" {
-								imp.mediaStats.missing++
+								imp.missingMedia("history artwork", key)
 							}
 							copied[key] = true
 						}
@@ -1648,7 +1657,7 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 			if localPath.Valid && localPath.String != "" {
 				cand := imp.resolveMediaCandidate(localPath.String, filepath.Join(imp.opts.dataDir, "podcasts", localPath.String))
 				if cand == "" {
-					imp.mediaStats.missing++
+					imp.missingMedia("podcast episode", id)
 				} else {
 					ext := filepath.Ext(cand)
 					if ext == "" {

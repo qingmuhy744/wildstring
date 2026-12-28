@@ -102,6 +102,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(li
 		version: 7, name: "restore_imported_cover_drafts",
 		apply: restoreImportedCoverDrafts,
 	},
+	{
+		version: 8, name: "restore_imported_batch_covers",
+		apply: restoreImportedBatchCovers,
+	},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

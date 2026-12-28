@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +97,26 @@ func TestImportAlbumAssetsAndTrash(t *testing.T) {
 	check(e)
 	if doc["album_id"] == before {
 		t.Fatal("changing the album must regroup the recording")
+	}
+}
+
+func TestImportMissingOriginal(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	fx := buildSQLiteFixture(t)
+	if err := os.Remove(filepath.Join(fx.DataDir, "library", "01-beijing.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	var report bytes.Buffer
+	opts := sqliteImportOptions{sqlitePath: fx.SQLitePath, dataDir: fx.DataDir, mediaDir: s.media.Name(), dryRun: true, out: &report}
+	if _, err := importSQLite(ctx, nil, opts); err != nil || !strings.Contains(report.String(), fx.TrackIDs[0]) || !strings.Contains(report.String(), "missing=1") {
+		t.Fatalf("preflight did not identify the missing track: %v", err)
+	}
+	opts.dryRun = false
+	if _, err := importSQLite(ctx, s.db, opts); err == nil || !strings.Contains(err.Error(), "missing 1 required media") {
+		t.Fatalf("missing track must prevent commit: %v", err)
+	}
+	var empty bool
+	if err := s.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT FROM users) AND NOT EXISTS(SELECT FROM tracks)").Scan(&empty); err != nil || !empty {
+		t.Fatalf("partial import: %v", err)
 	}
 }

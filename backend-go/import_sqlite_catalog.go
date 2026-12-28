@@ -142,7 +142,7 @@ func (imp *sqliteImporter) finishCatalogImport(ctx context.Context, tx pgx.Tx, t
 	}
 	seen := map[string]bool{}
 	for id, bin := range trash {
-		if !imp.trackIDs[id] {
+		if _, ok := imp.trackDirs[id]; !ok {
 			return fmt.Errorf("missing track for active trash entry %s", id)
 		}
 		if seen[bin.id] {

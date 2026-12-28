@@ -82,7 +82,12 @@ func matchesMusicArtwork(key, path string) (bool, error) {
 	return hex.EncodeToString(sum[:]) == key && validMusicCover(data), nil
 }
 
-func (imp *sqliteImporter) copyMusicArtwork(key string, candidates []string) (string, error) {
+func (imp *sqliteImporter) copyMusicArtwork(key, track string) (string, error) {
+	candidates := []string{filepath.Join(imp.opts.dataDir, "artwork", key)}
+	if folder := imp.trackDirs[track]; folder != "" {
+		dir := filepath.Join(folder, portableDir)
+		candidates = append(candidates, filepath.Join(dir, "covers", key+".jpg"), filepath.Join(dir, "cover.jpg"))
+	}
 	for _, candidate := range candidates {
 		ok, err := matchesMusicArtwork(key, candidate)
 		if err != nil {
@@ -96,8 +101,7 @@ func (imp *sqliteImporter) copyMusicArtwork(key string, candidates []string) (st
 }
 
 func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) error {
-	rows, err := imp.sdb.QueryContext(ctx, `SELECT a.track_id,a.filename,a.mode,a.version,a.source_url,t.library_id,t.path
-        FROM artwork_choices a JOIN tracks t ON t.id=a.track_id`)
+	rows, err := imp.sdb.QueryContext(ctx, `SELECT track_id,filename,mode,version,source_url FROM artwork_choices`)
 	if err != nil {
 		return err
 	}
@@ -105,26 +109,21 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 	copied := map[string]string{}
 	total, skipped := 0, 0
 	for rows.Next() {
-		var id, mode, library, path string
+		var id, mode string
 		var filename, source *string
 		var version int
-		if err = rows.Scan(&id, &filename, &mode, &version, &source, &library, &path); err != nil {
+		if err = rows.Scan(&id, &filename, &mode, &version, &source); err != nil {
 			return err
 		}
 		total++
-		if filename == nil || !portableDigest.MatchString(*filename) || !imp.trackIDs[id] {
+		if _, ok := imp.trackDirs[id]; !ok || filename == nil || !portableDigest.MatchString(*filename) {
 			skipped++
 			continue
 		}
 		key := *filename
 		cover := copied[key]
 		if cover == "" {
-			folder := filepath.Join(imp.libRoots[library], musicAlbumFolder(path), portableDir)
-			candidates := []string{filepath.Join(imp.opts.dataDir, "artwork", key)}
-			if filepath.IsLocal(path) && imp.libRoots[library] != "" {
-				candidates = append(candidates, filepath.Join(folder, "covers", key+".jpg"), filepath.Join(folder, "cover.jpg"))
-			}
-			cover, err = imp.copyMusicArtwork(key, candidates)
+			cover, err = imp.copyMusicArtwork(key, id)
 			if err != nil {
 				return err
 			}
@@ -132,7 +131,7 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 		}
 		if cover == "" {
 			skipped++
-			imp.mediaStats.missing++
+			imp.missingMedia("track artwork", id)
 			continue
 		}
 		if tx == nil {
@@ -199,7 +198,7 @@ func (imp *sqliteImporter) migrateMusicLoudness(ctx context.Context, tx pgx.Tx) 
 			return err
 		}
 		total++
-		if owner == nil || !imp.trackIDs[id] || !imp.userIDs[*owner] {
+		if _, ok := imp.trackDirs[id]; !ok || owner == nil || !imp.userIDs[*owner] {
 			skipped++
 			continue
 		}

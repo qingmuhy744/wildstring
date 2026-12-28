@@ -168,3 +168,113 @@ func TestPreviousPostgresCoverImport(t *testing.T) {
 		t.Fatalf("restart changed the restored draft: %v", err)
 	}
 }
+
+// Python kept the previous covers on the batch, not the applied child.
+func TestImportCombinedCoverDraft(t *testing.T) {
+	for _, mode := range []string{"sqlite", "previous_postgres"} {
+		t.Run(mode, func(t *testing.T) { checkCombinedCoverDraft(t, mode == "previous_postgres") })
+	}
+}
+
+func checkCombinedCoverDraft(t *testing.T, previousPG bool) {
+	ctx, s := isolatedContractServer(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("WILDSTRING_GO_MEDIA_DIR", s.media.Name())
+	if !previousPG {
+		check(runMigrations(ctx, s.db))
+	}
+	fx := buildSQLiteFixture(t)
+	first, second := fx.TrackIDs[0], fx.TrackIDs[1]
+	db, err := sql.Open("sqlite", fx.SQLitePath)
+	check(err)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(query, args...)
+		check(err)
+	}
+	applied, prior := makeTestJPEG(t, 18, 18), makeTestJPEG(t, 20, 20)
+	key, previous := fmt.Sprintf("%x", sha256.Sum256(applied)), fmt.Sprintf("%x", sha256.Sum256(prior))
+	folder := filepath.Join(fx.DataDir, "library", portableDir, "covers")
+	check(os.MkdirAll(folder, 0700))
+	check(os.WriteFile(filepath.Join(folder, key+".jpg"), applied, 0600))
+	oldFile := prior
+	if previousPG {
+		oldFile = applied // Valid JPEG, wrong digest. The batch must remain history-only.
+	}
+	check(os.WriteFile(filepath.Join(folder, previous+".jpg"), oldFile, 0600))
+	exec("UPDATE track_metadata SET version=2 WHERE track_id IN (?,?)", first, second)
+	exec(`UPDATE track_metadata SET overrides='{"title":"Current"}' WHERE track_id=?`, first)
+	exec(`INSERT INTO artwork_choices(track_id,filename,mode,version) SELECT id,?,'chosen',2 FROM tracks WHERE id IN (?,?)`, key, first, second)
+	exec(`INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,status,approved_version,created_at,updated_at,trace_id,result)
+ SELECT 'art','admin',id,'cover','Art',json_object('suggestion_id','suggestion','metadata_version',1,'image_sha256',?1,
+ 'targets',json_array(json_object('track_id',?2,'metadata_version',1),json_object('track_id',?3,'metadata_version',1))),
+ '[]',json_object('track_id',?2,'provider','test'),'applied',1,datetime('now'),datetime('now'),'art','{"combined_review":true}' FROM libraries`, key, first, second)
+	exec(`INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,status,created_at,updated_at,trace_id,revert_values)
+ SELECT 'joint','admin',library_id,'metadata_batch','Joint',json_object('items',json_array(json_object('track_id',?1,'metadata_version',1,'overrides',json_object('title','Current'))),
+ 'cover_draft_id',id,'cover_snapshot',json(payload)),'[]','{}','applied',datetime('now'),datetime('now'),'batch',
+ json_object('kind','metadata_batch','items',json_array(json_object('track_id',?1,'before_version',1,'applied_version',2,'before_overrides',json_object('title','Previous'))),
+ 'cover',json_object('cover_draft_id',id,'cover_draft_version',1,'targets',json_array(
+ json_object('track_id',?1,'before_version',1,'applied_version',2,'metadata_reverted_by_items',json('true'),'had_choice',json('true'),'filename',?3),
+ json_object('track_id',?2,'before_version',1,'applied_version',2,'metadata_reverted_by_items',json('false'),'had_choice',json('false'),'before_has_cover',json('true')))))
+ FROM agent_drafts WHERE id='art'`, first, second, previous)
+	check(db.Close())
+	t.Setenv("WILDSTRING_GO_AGENT_SECRETS_DIR", filepath.Join(s.media.Name(), ".agent-secrets"))
+	reports, err := importSQLite(ctx, s.db, sqliteImportOptions{sqlitePath: fx.SQLitePath, dataDir: fx.DataDir, mediaDir: s.media.Name()})
+	check(err)
+	app := httptest.NewServer(s.handler(t.TempDir()))
+	defer app.Close()
+	client := newRSSFixtureClient(t, app.URL)
+	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
+	if previousPG {
+		skipped := false
+		for _, r := range reports {
+			if r.Table == "music_draft_previews" && r.Skipped == 1 {
+				skipped = true
+			}
+		}
+		doc := client.request("GET", "/agent/drafts/joint", nil, 200)
+		if !skipped || doc["revertible"] != false || doc["mcp_revertible"] != false {
+			t.Fatal("unverified cover should be reported without undo")
+		}
+		client.request("POST", "/agent/drafts/joint/revert", object{"version": 1}, 409)
+		// Older imports kept Python JSON. Restore the verified image to the
+		// managed directory and upgrade without access to the SQLite files.
+		check(os.RemoveAll(fx.DataDir))
+		check(s.media.WriteFile("provider-covers/"+previous+".jpg", prior, 0600))
+		check(runMigrations(ctx, s.db))
+		check(runMigrations(ctx, s.db))
+	}
+	for _, id := range []string{"joint", "art"} {
+		doc := client.request("GET", "/agent/drafts/"+id, nil, 200)
+		if doc["revertible"] != (id == "joint") {
+			t.Fatalf("unexpected undo for %s: %v", id, doc["revertible"])
+		}
+	}
+	version := object{"version": 1}
+	client.request("POST", "/agent/drafts/art/revert", version, 409)
+	_, err = s.db.Exec(ctx, "UPDATE music_metadata SET version=4 WHERE track_id=$1", first)
+	check(err)
+	client.request("POST", "/agent/drafts/joint/revert", version, 409)
+	var unchanged bool
+	check(s.db.QueryRow(ctx, `SELECT t.cover_path=$2 AND m.version=2 FROM tracks t JOIN music_metadata m ON m.track_id=t.id WHERE t.id=$1`, second, "provider-covers/"+key+".jpg").Scan(&unchanged))
+	if !unchanged {
+		t.Fatal("metadata conflict left a partial cover revert")
+	}
+	_, err = s.db.Exec(ctx, "UPDATE music_metadata SET version=2 WHERE track_id=$1", first)
+	check(err)
+	client.request("POST", "/agent/drafts/joint/revert", version, 200)
+	var restored bool
+	check(s.db.QueryRow(ctx, `SELECT (SELECT overrides->>'title'='Previous' FROM music_metadata WHERE track_id=$1)
+ AND (SELECT cover_path=$3 FROM tracks WHERE id=$1)
+ AND (SELECT count(*)=2 FROM music_metadata WHERE track_id IN ($1,$2) AND version=3)
+ AND (SELECT array_agg(track_id)=ARRAY[$1] FROM music_cover_overrides)
+ AND (SELECT status='reverted' FROM go_agent_cover_drafts WHERE id='art')`, first, second, "provider-covers/"+previous+".jpg").Scan(&restored))
+	if !restored {
+		t.Fatal("batch did not restore both previous covers and title together")
+	}
+}

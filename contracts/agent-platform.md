@@ -59,9 +59,9 @@
 - `podcast_transcript_review` 用于[单集逐字稿校订或整集确认](#播客逐字稿审校)，由节目管理者授权自动应用或手动审核，可按版本撤销。
 - `book_rule`：书库级系列别名与噪音词规则草案（详见下文「书库系列规则草案」），固定待站内人工确认，不支持自动应用与撤销。
 
-从 SQLite 导入时保留创建键及原始请求指纹。待审曲目资料和专辑简介按导入后的目标、版本及发行锁重新生成预览。来源候选先按旧摘要核对，再绑定导入后的文字候选。已批准的批量资料、专辑简介与有声书校订因预览重新生成，回到待确认状态，导入不会自动应用。缺失来源、批量资料关联旧封面或快照无法核对时，导入报告在 `music_draft_previews` 或 `book_transcript_review` 中给出跳过数。保留旧库备份，重新核对后再提交草案。
+从 SQLite 导入时保留创建键及原始请求指纹。待审曲目资料和专辑简介按导入后的目标、版本及发行锁重新生成预览。来源候选先按旧摘要核对，再绑定导入后的文字候选。已批准的批量资料、专辑简介与有声书校订因预览重新生成，回到待确认状态，导入不会自动应用。缺失来源、待审批次关联旧封面或快照无法核对时，导入报告在 `music_draft_previews` 或 `book_transcript_review` 中给出跳过数。保留旧库备份，重新核对后再提交草案。
 
-已经应用的独立封面草案在导入和 PostgreSQL 升级时核对图片摘要、目标及原封面。材料齐全后沿用站内封面撤销，草案 ID 不变。原图缺失时保留历史，详情与通知均不提供撤销。后续已修改的曲目仍须通过当前版本和封面路径检查。MCP 不开放独立封面撤销。
+已应用的封面草案在导入和 PostgreSQL 升级时核对图片摘要、目标、版本及原封面。独立封面沿用站内撤销。合并审批的封面还须与同一用户的原资料批次及保存的选图一致，只能从批次一起撤销。重叠目标只增加一次版本，任一冲突整批回滚。草案 ID 不变。仅撤销所需的原图缺失时保留历史，详情与通知均不提供撤销。后续已修改的曲目仍须通过当前版本和封面路径检查。独立封面沿用原有工具权限与时间窗，合并审批的封面不能单独撤销。
 
 草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected|reverted,version,approved_version,created_at,updated_at,reverted_at,revertible,mcp_revertible,result,trace_id`。其中 `revertible` 表示站内服务端是否保有可逆快照，而 `mcp_revertible` 按 MCP 白名单类型（`metadata` / `album_metadata` / `metadata_batch` / `lyrics` / `cover` / `playlist` / `podcast_transcript_review` / `book_transcript_review`，不含 `lyrics_batch`）与 7 天时间窗精确标识当前是否允许经 `revert_draft` 撤回。`revert_values` 私有回滚快照仅存服务端内部，绝不进入公开投影或 MCP 输出。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列（`status=history` 包含 `approved|applied|rejected|reverted`）。Android 默认待处理视图，简单歌单草案保留确认，复杂元数据与书目核对仍在 Web 处理；已应用/已拒绝/已撤销自动进入处理记录（展示只读变更摘要，并在存在 `revertible` / `draft_revertible` 时于通知与处理记录提供简单的单条确认撤销）。Web 在手动审核模式下默认待确认，在自动整理模式下默认进入处理记录（若有待确认项则显示待确认数量并可一键切换），保留已应用/已拒绝/已撤销视图。共享曲库修改（元数据、封面、歌词候选、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。来源链接须为 HTTPS，空串和纯空白按未提供处理。`book_curation` 的 payload 仅接受 `book_id`、`state_digest`、`metadata`、`chapters`、`skipped_files`，其中两份列表传 null 按空列表处理。元数据更新合并既有人工覆盖，不清空无关修改。
 

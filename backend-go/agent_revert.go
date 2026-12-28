@@ -274,11 +274,7 @@ func (s *server) agentRevertDraft(w http.ResponseWriter, r *http.Request, u user
 	}
 	var metadata agentMetadataSnapshot
 	if json.Unmarshal(row.Raw, &metadata) == nil && (metadata.Kind == "metadata" || metadata.Kind == "metadata_batch") {
-		ids := []string{}
-		for _, item := range metadata.Items {
-			ids = append(ids, item.TrackID)
-		}
-		s.refreshMusicPortable(ctx, ids...)
+		s.refreshMusicPortable(ctx, metadata.trackIDs()...)
 	}
 	return s.agentGetDraft(w, r, u)
 }
@@ -391,11 +387,7 @@ func (s *server) agentRevertBatch(w http.ResponseWriter, r *http.Request, u user
 		}
 		var metadata agentMetadataSnapshot
 		if json.Unmarshal(row.Raw, &metadata) == nil && (metadata.Kind == "metadata" || metadata.Kind == "metadata_batch") {
-			ids := []string{}
-			for _, item := range metadata.Items {
-				ids = append(ids, item.TrackID)
-			}
-			s.refreshMusicPortable(ctx, ids...)
+			s.refreshMusicPortable(ctx, metadata.trackIDs()...)
 		}
 		var snapshot agentLyricSnapshot
 		if json.Unmarshal(row.Raw, &snapshot) == nil && (snapshot.Kind == "lyrics" || snapshot.Kind == reviewKindLyricsRevision) {
