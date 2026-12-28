@@ -229,7 +229,7 @@ func (s *server) previewAgentMetadata(r *http.Request, tx pgx.Tx, u user, kind s
 		if err != nil {
 			return nil, nil, "", err
 		}
-		if _, err = s.agentValidateCover(r.Context(), tx, r, u, cover); err != nil {
+		if _, err = s.agentValidateCover(r.Context(), tx, catalogArgs(r, u), cover); err != nil {
 			return nil, nil, "", err
 		}
 		before["cover"] = coverDraftDoc(cover)
@@ -252,7 +252,7 @@ func (s *server) agentApplyMetadataDraft(ctx context.Context, tx pgx.Tx, r *http
 		if coverErr != nil {
 			return nil, nil, coverErr
 		}
-		coverCandidate, coverErr = s.agentValidateCover(ctx, tx, r, u, draft)
+		coverCandidate, coverErr = s.agentValidateCover(ctx, tx, catalogArgs(r, u), draft)
 		if coverErr != nil {
 			return nil, nil, coverErr
 		}

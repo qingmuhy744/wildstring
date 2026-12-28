@@ -278,3 +278,73 @@ func checkCombinedCoverDraft(t *testing.T, previousPG bool) {
 		t.Fatal("batch did not restore both previous covers and title together")
 	}
 }
+
+func TestImportPendingBatchCovers(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(runMigrations(ctx, s.db))
+	fx := buildSQLiteFixture(t)
+	db, err := sql.Open("sqlite", fx.SQLitePath)
+	check(err)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(sql, args...)
+		check(err)
+	}
+	cover, err := os.ReadFile(filepath.Join(fx.DataDir, "library", "COVER.JPG"))
+	check(err)
+	digest := fmt.Sprintf("%x", sha256.Sum256(cover))
+	check(os.MkdirAll(filepath.Join(fx.DataDir, "artwork"), 0700))
+	check(os.WriteFile(filepath.Join(fx.DataDir, "artwork", digest), cover, 0600))
+	first, second, source := fx.TrackIDs[0], fx.TrackIDs[1], fx.TrackIDs[2]
+	exec(`INSERT INTO provider_jobs(id,track_id,metadata_version,status,created_at,updated_at) VALUES('lookup',?,1,'succeeded',1,1)`, first)
+	exec(`INSERT INTO metadata_suggestions(id,track_id,job_id,metadata_version,provider,source_url,cover_url,fields,match,created_at)
+ VALUES('picture',?,'lookup',1,'test','https://example.test/source','https://example.test/cover','{"title":"林声"}','{"input_fingerprint":"835ed51182c4376d3b9a6c27084a7103a43de2ed3d473ac674414366b1ebb9a6","release_id":"A"}',1)`, first)
+	// Python used spaced JSON for cover keys and compact JSON for metadata keys.
+	const key = "f526b9a5dce87ea5d9a91149189019c53afa3834627eb5115cb29e8d6a873f39"
+	for _, id := range []string{"online", "reuse", "stale"} {
+		track, provider := first, "test"
+		payload := fmt.Sprintf(`{"suggestion_id":"picture","candidate_key":%q,"metadata_version":1,"image_sha256":%q}`, key, digest)
+		if id == "reuse" {
+			track, provider = second, "album_track"
+			reuseKey := tokenHash(fmt.Sprintf(`["album_track", %q, 1, %q]`, source, digest))
+			payload = fmt.Sprintf(`{"source_track_id":%q,"source_metadata_version":1,"candidate_key":%q,"targets":[{"track_id":%q,"metadata_version":1}],"image_sha256":%q}`, source, reuseKey, second, digest)
+		} else if id == "stale" {
+			payload = strings.Replace(payload, key, strings.Repeat("0", 64), 1)
+		}
+		exec(`INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,status,approved_version,created_at,updated_at,trace_id)
+ SELECT ?||'-art','admin',id,'cover','Artwork',?,'[]',json_object('track_id',?,'provider',?),'approved',1,datetime('now'),datetime('now'),'art' FROM libraries`, id, payload, track, provider)
+		exec(`INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,status,approved_version,created_at,updated_at,trace_id)
+ SELECT ?1,user_id,library_id,'metadata_batch','Batch',json_object('items',json_array(json_object('track_id',?2,'metadata_version',1,'overrides',json_object('title','Corrected'))),'cover_draft_id',id,'cover_snapshot',json(payload)),'[]','{}','approved',1,datetime('now'),datetime('now'),'batch'
+ FROM agent_drafts WHERE id=?1||'-art'`, id, track)
+	}
+	check(db.Close())
+	t.Setenv("WILDSTRING_GO_AGENT_SECRETS_DIR", filepath.Join(s.media.Name(), ".agent-secrets"))
+	_, err = importSQLite(ctx, s.db, sqliteImportOptions{sqlitePath: fx.SQLitePath, dataDir: fx.DataDir, mediaDir: s.media.Name()})
+	check(err)
+	app := httptest.NewServer(s.handler(t.TempDir()))
+	defer app.Close()
+	client := newRSSFixtureClient(t, app.URL)
+	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
+	if doc := client.request("GET", "/agent/drafts/stale", nil, 200); doc["preview_digest"] != nil {
+		t.Fatal("changed candidate became actionable")
+	}
+	for _, id := range []string{"online", "reuse"} {
+		path := "/agent/drafts/" + id
+		doc := client.request("GET", path, nil, 200)
+		child := remoteObject(remoteObject(doc["before"])["cover"])
+		if doc["status"] != "pending" || doc["preview_digest"] == nil || child["status"] != "pending" || child["preview_digest"] == nil || child["approved_version"] != nil {
+			t.Fatalf("%s: missing fresh preview or retained approval", id)
+		}
+		accept := object{"version": 1, "idempotency_key": "review-" + id}
+		client.request("POST", path+"/accept", accept, 409)
+		accept["preview_digest"] = doc["preview_digest"]
+		client.request("POST", path+"/accept", accept, 200)
+		client.request("POST", path+"/revert", object{"version": 1}, 200)
+	}
+}

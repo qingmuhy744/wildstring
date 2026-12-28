@@ -117,21 +117,25 @@ func (imp *sqliteImporter) sqliteMetadataDraft(ctx context.Context, tx pgx.Tx, a
 		undo, err := archive.metadataUndo(ctx, tx, id, kind, batch, old)
 		return raw, nil, undo, "", err
 	}
-	if batch.CoverDraftID != "" {
-		return nil, nil, nil, "", failure(409, "cover_snapshot_unavailable")
-	}
 	for i, item := range batch.Items {
 		if item.SourceID != "" {
-			digest, err := imp.importDraftCandidate(ctx, tx, item)
+			candidate, err := imp.importDraftCandidate(ctx, tx, item, false)
 			if err != nil {
 				return nil, nil, nil, "", err
 			}
-			batch.Items[i].SourceDigest = digest
+			batch.Items[i].SourceDigest = candidate.Digest
 		}
 	}
 	payload, before, err := batch.preview(ctx, tx, actor, library, kind)
 	if err != nil {
 		return nil, nil, nil, "", err
+	}
+	if batch.CoverDraftID != "" {
+		cover, err := imp.previewBatchCover(ctx, tx, actor, library, id, batch.CoverDraftID)
+		if err != nil {
+			return nil, nil, nil, "", err
+		}
+		before["cover"] = coverDraftDoc(cover)
 	}
 	return payload, before, nil, alignmentDigest([]any{before, payload}), nil
 }
@@ -203,7 +207,7 @@ func (a coverArchive) metadataUndo(ctx context.Context, tx pgx.Tx, id, kind stri
 
 // The released candidate digest covers the raw SQLite JSON strings. Verify it
 // before converting them to jsonb, then bind the draft to the stored Go version.
-func (imp *sqliteImporter) importDraftCandidate(ctx context.Context, tx pgx.Tx, item agentMetadataItem) (string, error) {
+func (imp *sqliteImporter) importDraftCandidate(ctx context.Context, tx pgx.Tx, item agentMetadataItem, forCover bool) (agentCandidate, error) {
 	var job, provider, url, fields, match string
 	var cover *string
 	var created float64
@@ -211,27 +215,35 @@ func (imp *sqliteImporter) importDraftCandidate(ctx context.Context, tx pgx.Tx, 
  WHERE id=? AND track_id=? AND metadata_version=? AND status='pending'`, item.SourceID, item.TrackID, item.MetadataVersion).Scan(&job, &provider, &url, &fields, &match, &cover, &created)
 	invalid := failure(409, "metadata_candidate_changed")
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", invalid
+		return agentCandidate{}, invalid
 	}
 	if err != nil {
-		return "", err
+		return agentCandidate{}, err
 	}
-	var encoded strings.Builder
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	if err = encoder.Encode([]any{item.SourceID, item.TrackID, item.MetadataVersion, provider, url, fields, cover, match}); err != nil {
-		return "", err
+	if !json.Valid([]byte(fields)) || !json.Valid([]byte(match)) {
+		return agentCandidate{}, invalid
 	}
-	if tokenHash(strings.TrimSuffix(encoded.String(), "\n")) != item.SourceDigest || !json.Valid([]byte(fields)) || !json.Valid([]byte(match)) {
-		return "", invalid
+	if forCover {
+		if cover == nil || *cover == "" || legacyCoverKey(item.SourceID, item.TrackID, item.MetadataVersion, provider, url, *cover, fields, match) != item.SourceDigest {
+			return agentCandidate{}, invalid
+		}
+	} else {
+		var encoded strings.Builder
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		if err = encoder.Encode([]any{item.SourceID, item.TrackID, item.MetadataVersion, provider, url, fields, cover, match}); err != nil {
+			return agentCandidate{}, err
+		}
+		if tokenHash(strings.TrimSuffix(encoded.String(), "\n")) != item.SourceDigest {
+			return agentCandidate{}, invalid
+		}
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO music_provider_jobs(id,track_id,metadata_version,status,options,created_at,updated_at) SELECT $1,$2,$3,'succeeded','{}',to_timestamp($4),to_timestamp($4) WHERE EXISTS(SELECT FROM tracks WHERE id=$2) ON CONFLICT DO NOTHING`, job, item.TrackID, item.MetadataVersion, created); err != nil {
-		return "", err
+		return agentCandidate{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO music_provider_suggestions(id,job_id,track_id,metadata_version,provider,source_url,fields,match,created_at)
  SELECT $1,$2,$3,$4,$5,$6,$7,$8,to_timestamp($9) WHERE EXISTS(SELECT FROM music_provider_jobs WHERE id=$2 AND track_id=$3) ON CONFLICT DO NOTHING`, item.SourceID, job, item.TrackID, item.MetadataVersion, provider, url, fields, match, created); err != nil {
-		return "", err
+		return agentCandidate{}, err
 	}
-	candidate, err := agentReviewCandidate(ctx, tx, item.SourceID, item.TrackID, false)
-	return candidate.Digest, err
+	return agentReviewCandidate(ctx, tx, item.SourceID, item.TrackID, false)
 }

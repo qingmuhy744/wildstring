@@ -78,7 +78,7 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 		if body.PreviewDigest == nil || *body.PreviewDigest != draft.PreviewDigest {
 			return failure(409, "draft_preview_required")
 		}
-		if _, err = s.agentValidateCover(ctx, tx, r, u, draft); err != nil {
+		if _, err = s.agentValidateCover(ctx, tx, catalogArgs(r, u), draft); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE go_agent_cover_drafts SET status='approved',approved_version=version,updated_at=now() WHERE id=$1`, id); err != nil {

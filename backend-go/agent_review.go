@@ -498,7 +498,7 @@ func (s *server) agentReviewAccept(w http.ResponseWriter, r *http.Request, u use
 		if coverErr != nil {
 			return coverErr
 		}
-		coverCandidate, coverErr = s.agentValidateCover(ctx, tx, r, u, draft)
+		coverCandidate, coverErr = s.agentValidateCover(ctx, tx, catalogArgs(r, u), draft)
 		if coverErr != nil {
 			var problem apiError
 			if errors.As(coverErr, &problem) {
