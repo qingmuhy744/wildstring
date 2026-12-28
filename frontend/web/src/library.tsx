@@ -939,7 +939,8 @@ export function Library({
     return () => window.removeEventListener('scroll', scroll);
   });
   useLayoutEffect(() => {
-    if (manageOpen || accountOpen || (!visible && !specialView)) return;
+    // Discover restores its own scroll position once daily recommendations load.
+    if (manageOpen || accountOpen || view === 'discover' || (!visible && !specialView)) return;
     if (prependAnchor.current) {
       const anchor = prependAnchor.current;
       const element = Array.from(
@@ -963,7 +964,7 @@ export function Library({
       repositionList(() => window.scrollTo({ top, behavior: 'instant' }));
       scrollToRestore.current = null;
     }
-  }, [visible, lyricsOpen, navigation.length, manageOpen, accountOpen, specialView]);
+  }, [visible, lyricsOpen, navigation.length, manageOpen, accountOpen, specialView, view]);
   useEffect(() => {
     pendingJump.current = false;
     prependAnchor.current = null;
