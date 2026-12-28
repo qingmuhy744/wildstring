@@ -274,6 +274,7 @@ test('播客管理集中入口、策略持久化与快捷入口保持一致', as
   try {
     await section(page, '管理中心');
     await expect(page.locator('.sidebar .manage-entry')).toHaveClass(/nav-current/);
+    await expect(page.getByRole('region', { name: '曲库概览' })).toBeVisible();
     await page.screenshot({ path: `../../artifacts/settings-management-${info.project.name}.png` });
     await manageTab(page, '共享音频管理');
     const resources = page.getByRole('region', { name: '共享音频管理', exact: true });

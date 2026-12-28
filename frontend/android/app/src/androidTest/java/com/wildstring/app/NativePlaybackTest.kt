@@ -362,6 +362,12 @@ class NativePlaybackTest {
             compose.mainClock.advanceTimeBy(android.view.ViewConfiguration.getLongPressTimeout() + 100L)
             preview.assertIsDisplayed()
         }
+        // Clearing a Media3 queue keeps the service’s last repeat and shuffle modes.
+        compose.runOnIdle {
+            session.player.repeatMode = Player.REPEAT_MODE_OFF
+            session.player.shuffleModeEnabled = false
+        }
+        expect(Player.REPEAT_MODE_OFF)
         button.performTouchInput { click() }
         expect(Player.REPEAT_MODE_ALL)
         hold()

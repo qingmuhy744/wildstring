@@ -124,6 +124,29 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
   };
 }
 
+test('从管理中心返回推荐时，等待每日歌曲加载后恢复滚动位置', async ({ page }) => {
+  const { daily } = await fixture(page);
+  await section(page, '全部歌曲');
+  const first = daily.items[0];
+  daily.items = Array.from({ length: 20 }, (_, index) => ({
+    ...first,
+    track: { ...first.track, id: 'daily-' + index },
+  }));
+  await section(page, '推荐');
+  const rows = page.locator('.daily-track');
+  await expect(rows).toHaveCount(20);
+  const previous = await page.evaluate(() => {
+    window.scrollTo(0, 680);
+    return window.scrollY;
+  });
+  expect(previous).toBeGreaterThan(0);
+  await section(page, '管理中心');
+  await expect(page.getByRole('region', { name: '曲库概览' })).toBeVisible();
+  await page.goBack();
+  await expect(rows).toHaveCount(20);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(previous);
+});
+
 test('统一连接和来源：保存不执行模型，显式请求共用连接与额度', async ({ page }, info) => {
   await page.clock.install();
   let finishAI!: () => void;
