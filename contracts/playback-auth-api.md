@@ -6,7 +6,7 @@
 
 - 内置恢复账号为 `admin`；其他账号由管理员创建。首次在可信服务端终端执行 `make admin`（Docker 使用 `make docker-admin`），交互输入 12–128 字符密码。没有默认密码，也没有匿名网页注册接口。
 - 可通过未跟踪的 `.env` 中 `WILDSTRING_ADMIN_PASSWORD` 在首次启动时初始化；已有管理员时忽略该值。密码使用随机盐与 scrypt 存储，服务端不保存明文。
-- 修改密码撤销该用户全部会话；退出撤销当前会话；会话有效期 7 天，重启后保留。SQLite 只保存令牌哈希，原令牌仅发到 Cookie。
+- 修改密码撤销该用户全部会话；退出撤销当前会话；会话有效期 7 天，重启后保留。PostgreSQL 只保存会话令牌的哈希，原令牌仅发到 Cookie。
 - 连续 5 次失败会暂停登录 60 秒；这是单实例的基础限流，不是公网接入方案。
 - 登录、退出及其他写接口需 `X-Wildstring-Client: web`、`android`、`ios` 或 `macos` 请求头，共用有效 Cookie 认证，不开放跨域 CORS。Android / iOS / Mac 普通请求、封面与媒体 Range 共用认证客户端，不在 URL 中携带令牌；旧服务返回 `client_header_required` 时的兼容重试见各客户端说明。HTTPS 部署设置 `WILDSTRING_COOKIE_SECURE=true`；本机 HTTP 默认 false。
 
@@ -17,6 +17,24 @@
 | POST | `/api/v1/auth/logout` | 撤销当前会话、清 Cookie，返回 204；可重复调用 |
 
 账号创建、角色、密码与域名限制见 [账号与访问](users-and-access.md)。
+
+## 扫码登录
+
+新设备在选定线路申请二维码。已登录的手机只向当前服务器查询请求，核对账号、服务器、目标设备、传输协议和两端的六位码，再明确同意或拒绝。手机不访问二维码里的地址，也不向新设备转发 Cookie。HTTP 仍需按[线路策略](server-connections.md)显式允许。
+
+以下均为 `POST /api/v1/auth/qr/` 下的 JSON 请求。全部要求客户端标头，响应禁止缓存。
+
+| 操作 | 请求体 | 结果 |
+| --- | --- | --- |
+| `start` | `{}` | 200，返回 `{request_id,poll_token,code,qr_png,expires_in:120,interval:2}`。同一直接来源 120 秒内最多 30 次，单进程最多 256 次，超过返回 429 |
+| `inspect` | `{request_id}` | 需登录。200，返回 `{code,device,transport,expires_in}`，剩余时间以秒计。请求无效或已处理返回 410 |
+| `confirm` | `{request_id,approve}` | 需登录。`approve` 必须是布尔值。首次决定返回 204，请求无效或已处理返回 410 |
+| `poll` | `{request_id,poll_token}` | 200，返回 `{status}`。等待为 `pending`，拒绝为 `denied`，取消、超时、失效或已兑换为 `expired`。只有首次 `approved` 会设置独立会话 Cookie |
+| `cancel` | `{request_id,poll_token}` | 204。取消尚未兑换的请求，可重复调用 |
+
+`qr_png` 是带留白的 PNG 的 Base64 编码，不带数据 URL 前缀。内容严格为 `wildstring:login:<request_id>`，其中 ID 为 32 位小写十六进制。`code` 为保留前导零的六位数字字符串，仅供核对。`poll_token` 仅由发起端在内存保管，禁止写入 URL、日志或持久存储。发起端每隔 `interval` 秒轮询，关闭时取消，收到终态或超时后停止。批准后读取 `/api/v1/auth/status` 恢复登录状态。
+
+取消与兑换须使用发起时的传输协议。兑换时服务端再次核对批准会话仍有效，手机退出、密码或角色变更使未兑换的授权失效。兑换成功后两个会话独立，均遵守[登录设备管理](users-and-access.md#登录设备)规则。扫码请求仅在发起它的服务进程中有效，重启后需重新申请，已登录的会话保留。
 
 ## 原文件串流
 

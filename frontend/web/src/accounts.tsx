@@ -4,6 +4,7 @@ import { api, type User } from './api';
 import { applyLanguagePreference, languagePreferences, type LanguagePreference } from './i18n';
 import { LastfmAccount } from './providers';
 import { AvatarEditor } from './avatar';
+import { LoginDevices } from './login-devices';
 import type { MusicLibrary } from './music-libraries';
 
 type Profile = User['profile'];
@@ -141,7 +142,7 @@ export function AccountSettings({
   return (
     <div className="account-settings">
       <nav className="settings-tabs" aria-label={t('settings.account')}>
-        {(['profile', 'security', 'lastfm'] as const).map((key) => (
+        {(['profile', 'security', 'loginDevices', 'lastfm'] as const).map((key) => (
           <button key={key} aria-pressed={tab === key} disabled={busy} onClick={() => setTab(key)}>
             {key === 'lastfm' ? 'Last.fm' : t(`settings.${key}`)}
           </button>
@@ -255,6 +256,7 @@ export function AccountSettings({
           </form>
         </>
       )}
+      {tab === 'loginDevices' && <LoginDevices />}
       {tab === 'lastfm' && <LastfmAccount />}
     </div>
   );

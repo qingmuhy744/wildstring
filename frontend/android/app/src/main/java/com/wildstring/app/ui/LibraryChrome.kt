@@ -143,6 +143,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable internal fun PersonalHeader(
     vm: MusicViewModel,
+    openLogins: () -> Unit,
     state: MusicState,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -156,10 +157,16 @@ import androidx.compose.ui.unit.dp
         AccountAvatar(vm, Modifier.size(if (compact) 40.dp else 48.dp))
         Text(
             state.account?.username ?: stringResource(R.string.my_music),
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleLarge,
             maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
+        TextButton(openLogins, Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Default.QrCodeScanner, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(R.string.login_devices))
+        }
     }
 }
 

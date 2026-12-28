@@ -41,6 +41,25 @@ class RealBackendCompletionTest {
             val tracks = runBlocking { repo.tracks(query = "测试曲").items }
             assertTrue(tracks.size >= 2)
             val track = tracks.first()
+            step = "QR login and device revocation"
+            runBlocking {
+                lateinit var tablet: Api
+                val (signedIn, _) = repo.authenticate(repo.requireEndpoint()) { client ->
+                    tablet = client
+                    val request = client.startQrLogin()
+                    val target = api.inspectQrLogin(QrInspection(request.request_id))
+                    assertEquals(request.code, target.code)
+                    api.confirmQrLogin(QrDecision(request.request_id, true))
+                    assertEquals("approved", client.pollQrLogin(QrPoll(request.request_id, request.poll_token)).status)
+                }
+                assertEquals(vm.state.value.account?.id, signedIn.user?.id)
+                assertEquals(LibraryRole.Manager, tablet.libraries().single { it.id == track.libraryId }.role)
+                val device = tablet.loginDevices().items.single { it.current }
+                assertTrue(api.loginDevices().items.any { it.id == device.id && !it.current })
+                api.revokeLogin(device.id)
+                assertFalse(tablet.status().authenticated)
+                assertTrue(api.status().authenticated)
+            }
             step = "content display"
             runBlocking {
                 val owner = RequestOwner(repo.session.cacheScope())

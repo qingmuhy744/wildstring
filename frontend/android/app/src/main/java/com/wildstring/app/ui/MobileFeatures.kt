@@ -102,6 +102,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
     var subpage by remember(route) { mutableStateOf<String?>(null) }
     val title = when (subpage ?: route) {
         "assistant" -> stringResource(R.string.assistant_name); "notifications" -> stringResource(R.string.notifications)
+        "login-devices" -> stringResource(R.string.login_devices)
         "drafts" -> stringResource(R.string.playlist_drafts)
         "connections" -> stringResource(R.string.model_connections); "research" -> stringResource(R.string.settings_research); "channels" -> stringResource(R.string.settings_notifications)
         "external" -> stringResource(R.string.discover_new_music); "rankings" -> stringResource(R.string.listening_rankings); "daily" -> stringResource(R.string.daily_recommendations); "ai" -> stringResource(R.string.ai_music_playlists); "offline" -> stringResource(R.string.offline_save); "statistics" -> stringResource(R.string.listening_statistics); "devices" -> stringResource(R.string.settings_music_handoff)
@@ -185,6 +186,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "offline" -> OfflinePanel(vm) { dismiss(); onOpenAction("library", null) }
                         "statistics" -> StatisticsPanel(vm)
                         "devices" -> DevicesPanel(vm)
+                        "login-devices" -> LoginDevicesPanel(vm.repository.api(), account.server, account.account?.username.orEmpty())
                         "playlist" -> PlaylistEditor(vm, playlist, account.supportsRichMetadataFilters, dismiss)
                         "order" -> playlist?.let { PlaylistOrder(vm, it, dismiss) }
                         "gain" -> track?.let { PlaybackGainPanel(vm, it) }

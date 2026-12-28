@@ -2466,6 +2466,18 @@
     "watchTitle": "Monitoring & Auto-Import"
   },
   "login": {
+    "byPassword": "Password",
+    "qr": "QR sign-in",
+    "qrImage": "Sign-in QR code",
+    "matchCode": "Match code",
+    "qrHint": "Open Me → Login devices on your phone. Scan, then check that both codes match.",
+    "qrState": {
+      "failed": "QR sign-in failed. Check your connection and try again.",
+      "expired": "This QR code has expired. Refresh to scan again.",
+      "denied": "Sign-in declined on your phone. Scan a new code to try again.",
+      "limited": "Too many requests. Wait a moment and try again."
+    },
+    "newQr": "Refresh QR code",
     "failed": "Sign-in failed. Try again.",
     "password": "Password",
     "passwordPlaceholder": "Enter password",
@@ -2479,6 +2491,20 @@
     "username": "Username",
     "usernamePlaceholder": "Enter username",
     "welcomeBack": "Welcome back"
+  },
+  "loginDevices": {
+    "current": "This device",
+    "lastSeen": "Last active",
+    "signedIn": "Signed in",
+    "expires": "Expires",
+    "signOut": "Sign out",
+    "signOutDevice": "Sign out {{device}}",
+    "signOutOthers": "Sign out other devices",
+    "confirmOne": "Sign out {{device}}? This device will need to sign in again.",
+    "confirmOthers": "Sign out all other devices? You’ll stay signed in here.",
+    "loadFailed": "Couldn’t load devices. Check your connection and refresh.",
+    "revokeFailed": "Couldn’t sign out. Refresh the list and try again.",
+    "empty": "No signed-in devices. Refresh the list."
   },
   "lyricScans": {
     "actionFailed": "Operation failed, please try again.",
@@ -5357,7 +5383,8 @@
     "about": "About WildString",
     "aboutDescription": "Web app and server versions",
     "account": "Account & security",
-    "accountDescription": "Profile, password and Last.fm",
+    "accountDescription": "Profile, password, signed-in devices and Last.fm",
+    "loginDevices": "Login devices",
     "appearance": "Appearance & language",
     "sidebar": "Sidebar navigation",
     "sidebarReset": "Restore defaults",

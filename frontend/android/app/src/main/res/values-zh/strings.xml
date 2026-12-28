@@ -1,6 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Simplified Chinese. Keep keys in sync; scripts/check_i18n_keys.py enforces parity. -->
 <resources>
+    <string name="login_devices">登录设备</string>
+    <string name="login_devices_empty">未找到登录设备，请刷新重试。</string>
+    <string name="login_current">当前设备</string>
+    <string name="login_last_seen">最近活跃  %1$s</string>
+    <string name="login_created">登录时间  %1$s</string>
+    <string name="login_expires">到期时间  %1$s</string>
+    <string name="login_revoke_others">退出其他所有设备</string>
+    <string name="login_revoke_title">退出 %1$s？</string>
+    <string name="login_revoke_all_title">退出其他所有设备？</string>
+    <string name="login_revoke_message">当前设备会保持登录。已退出的设备需要重新登录。</string>
+    <string name="login_revoked">已退出所选设备。</string>
+    <string name="qr_login">扫码登录</string>
+    <string name="qr_server_required">先填写服务器地址，再获取登录二维码。</string>
+    <string name="qr_code">核对码  %1$s</string>
+    <string name="qr_instructions">在已登录的手机上打开「我的 → 登录设备」，扫描二维码并核对两端数字。</string>
+    <string name="qr_denied">登录请求已被拒绝。如需重试，请重新生成二维码。</string>
+    <string name="qr_expired">二维码已过期，请重新生成。</string>
+    <string name="qr_camera_prompt">扫描撒野登录二维码</string>
+    <string name="qr_camera_permission">无法使用相机，请在系统设置中允许相机权限后重新扫码。</string>
+    <string name="qr_scan">扫码登录</string>
+    <string name="qr_invalid">无法识别此二维码，请扫描撒野登录二维码。</string>
+    <string name="qr_scan_expired">登录请求已失效，请在另一台设备上重新生成二维码后再扫。</string>
+    <string name="qr_confirm_title">允许这台设备登录？</string>
+    <string name="qr_account">账号  %1$s</string>
+    <string name="qr_unencrypted">对方设备使用未加密的 HTTP 连接，请仅在可信网络下继续。</string>
+    <string name="qr_confirm_hint">请确认是本人操作，且两台设备显示的核对码一致。</string>
+    <string name="qr_approve">确认登录</string>
+    <string name="qr_deny">拒绝</string>
+    <string name="qr_approved">已确认。另一台设备登录后，刷新即可查看。</string>
+    <string name="qr_rejected">已拒绝登录请求。</string>
     <string name="retry">重试</string>
     <string name="session_unreachable">暂时无法连接服务器</string>
     <string name="session_sign_in_again">重新登录</string>
