@@ -3767,8 +3767,9 @@ test.describe('播客投放书签', () => {
     await expect.poll(() => commands.at(-1)?.action).toBe('resume');
 
     await report('playing', 960, undefined, 'radio-5', 1);
+    // A later progress flush can arrive before the assertion polls the first write for B.
     await expect
-      .poll(() => writes.at(-1))
+      .poll(() => writes.find((write) => write.id === 'radio-5'))
       .toMatchObject({ id: 'radio-5', event: 'play', position_seconds: 960, intent: 'resume' });
     expect(writes.some((w) => w.id === 'radio-6' && w.position_seconds === 960)).toBe(false);
   });
