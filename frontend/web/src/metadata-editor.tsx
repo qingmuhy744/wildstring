@@ -97,11 +97,13 @@ function display(value: unknown): string {
   return Array.isArray(value) ? value.join('\n') : value == null ? '' : String(value);
 }
 export function MetadataEditor({
+  canManage,
   track,
   player,
   onClose,
   onSaved,
 }: {
+  canManage: boolean;
   track: Track;
   player: Player;
   onClose: () => void;
@@ -492,6 +494,7 @@ export function MetadataEditor({
                 </div>
               )}
               <OnlineMetadataMatcher
+                libraryId={track.library_id}
                 trackId={track.id}
                 currentTitle={values.title || track.title}
                 currentArtist={
@@ -790,7 +793,7 @@ export function MetadataEditor({
       {showFileInfo && (
         <TrackFileInfoDialog
           track={track}
-          canManage={true}
+          canManage={canManage}
           onClose={() => setShowFileInfo(false)}
           onReorganized={discardDraft}
           onRebound={discardDraft}

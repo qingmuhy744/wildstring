@@ -305,7 +305,7 @@ class ContinuousCatalogTest {
                 compose.waitUntil(15_000) { compose.runOnIdle { results.size == 1 } }
                 assertEquals(listOf(false), results)
                 assertEquals(0, compose.runOnIdle { vm.controller!!.mediaItemCount })
-                compose.runOnIdle { vm.repository.selectLibrary("all") }
+                compose.runOnIdle { vm.repository.selectLibrary(null) }
                 val lockedOwner = CountDownLatch(1)
                 val releaseOwner = CountDownLatch(1)
                 val ownerHolder = Thread {
@@ -558,7 +558,7 @@ class ContinuousCatalogTest {
     @Test fun albumTitleOpensFullDetailsWithoutMovingTracks() {
         val title = "1989 (Big City Radio Release Special – Studio Sessions, Commentary and Bonus Tracks)"
         MockWebServer().use { server ->
-            fixture(server, albumTitle = title, role = "listener")
+            fixture(server, albumTitle = title, role = "user")
             val vm = connect(server)
             try {
                 compose.runOnIdle { vm.openAlbum(Album("album-v", title, listOf("演唱者"), 12, null)) }

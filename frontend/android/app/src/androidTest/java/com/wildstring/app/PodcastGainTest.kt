@@ -54,7 +54,7 @@ class PodcastGainTest {
                 compose.runOnIdle {
                     vm.repository.session.configure(serverUrl, true)
                     vm.repository.session.write("wildstring_session=fixture; Path=/; Max-Age=3600")
-                    vm.repository.session.bindAccount(Account("offline-listener", "offline-listener", "listener"))
+                    vm.repository.session.bindAccount(Account("offline-listener", "offline-listener", "user"))
                     compose.activity.setContent {
                         MaterialTheme(colorScheme = lightColors) {
                             PodcastChannelPage(vm, kotlinx.coroutines.flow.emptyFlow(), Modifier.safeDrawingPadding())
@@ -96,7 +96,7 @@ class PodcastGainTest {
             compose.runOnIdle {
                 vm.repository.session.configure(serverUrl, true)
                 vm.repository.session.write("wildstring_session=fixture; Path=/; Max-Age=3600")
-                vm.repository.session.bindAccount(Account("gain-listener", "gain-listener", "listener"))
+                vm.repository.session.bindAccount(Account("gain-listener", "gain-listener", "user"))
                 vm.settings.bindAccount(vm.repository.session.activeServerId, "gain-listener")
                 vm.settings.interfaceAnimations(false)
                 vm.settings.podcastGainDb(show.id, 0)

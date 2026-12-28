@@ -26,7 +26,7 @@ type musicQueryRows interface {
 }
 
 func loadMusicBatch(ctx context.Context, db musicQueryRows, u user, scope, album, folder string) ([]musicBatchRow, error) {
-	rows, err := db.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT v.id,v.relative_path,v.metadata,coalesce(m.version,1),coalesce(m.overrides,'{}'::jsonb),v.size_bytes,v.mtime_ns,v.cover_path,v.library_id,coalesce(v.metadata->>'status',''),coalesce(v.metadata->>'format',''),(v.metadata->>'duration_ms')::bigint,EXISTS(SELECT 1 FROM music_cover_overrides c WHERE c.track_id=v.id) FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' AND ($4='' OR v.metadata->>'album_id'=$4) ORDER BY (v.metadata->>'disc_number')::int NULLS FIRST,(v.metadata->>'track_number')::int NULLS LAST,v.relative_path,v.id`, u.ID, u.Profile, scope, album)
+	rows, err := db.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT v.id,v.relative_path,v.metadata,coalesce(m.version,1),coalesce(m.overrides,'{}'::jsonb),v.size_bytes,v.mtime_ns,v.cover_path,v.library_id,coalesce(v.metadata->>'status',''),coalesce(v.metadata->>'format',''),(v.metadata->>'duration_ms')::bigint,EXISTS(SELECT 1 FROM music_cover_overrides c WHERE c.track_id=v.id),(EXISTS(SELECT FROM user_library_access a WHERE a.library_id=v.library_id AND a.user_id=$1 AND a.role IN ('editor','manager'))) FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' AND ($4='' OR v.metadata->>'album_id'=$4) ORDER BY (v.metadata->>'disc_number')::int NULLS FIRST,(v.metadata->>'track_number')::int NULLS LAST,v.relative_path,v.id`, u.ID, u.Profile, scope, album)
 	if err != nil {
 		return nil, err
 	}
@@ -34,13 +34,20 @@ func loadMusicBatch(ctx context.Context, db musicQueryRows, u user, scope, album
 	out := []musicBatchRow{}
 	for rows.Next() {
 		var item musicBatchRow
+		var editable bool
 		var data, over []byte
-		err := rows.Scan(&item.id, &item.path, &data, &item.version, &over, &item.track.Size, &item.track.Mtime, &item.track.CoverPath, &item.track.LibraryID, &item.track.Status, &item.track.Format, &item.track.Duration, &item.custom)
+		err := rows.Scan(&item.id, &item.path, &data, &item.version, &over, &item.track.Size, &item.track.Mtime, &item.track.CoverPath, &item.track.LibraryID, &item.track.Status, &item.track.Format, &item.track.Duration, &item.custom, &editable)
 		if err != nil {
 			return nil, err
 		}
 		if folder != "" && filepath.ToSlash(filepath.Dir(item.path)) != folder {
 			continue
+		}
+		if len(out) > 0 && out[0].track.LibraryID != item.track.LibraryID {
+			return nil, failure(422, "library_required")
+		}
+		if !editable {
+			return nil, failure(403, "metadata_write_required")
 		}
 		if err = json.Unmarshal(data, &item.metadata); err != nil {
 			return nil, err
@@ -174,9 +181,6 @@ func (s *server) registerMusicBatch(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/manage/albums/{album}/cover", s.protected(s.removeMusicAlbumCover))
 }
 func (s *server) getMusicAlbumMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.URL.Query().Get("album_id")
 	if id == "" {
 		return failure(422, "invalid_album")
@@ -202,9 +206,6 @@ func (s *server) getMusicAlbumMetadata(w http.ResponseWriter, r *http.Request, u
 	return nil
 }
 func (s *server) getMusicFolderMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	folder := r.URL.Query().Get("folder")
 	if folder != "" && !fs.ValidPath(folder) {
 		return failure(422, "invalid_folder")
@@ -264,9 +265,6 @@ func (s *server) putMusicFolderMetadata(w http.ResponseWriter, r *http.Request, 
 	return s.putMusicBatch(w, r, u, false)
 }
 func (s *server) putMusicBatch(w http.ResponseWriter, r *http.Request, u user, album bool) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	var body musicBatchRequest
 	if err := readJSON(w, r, &body); err != nil {
 		return err

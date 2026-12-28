@@ -48,7 +48,7 @@ class PodcastResumeUiTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.requestUrl!!.encodedPath
-                    if (path.endsWith("/auth/status")) return json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"resume-ui","username":"resume-ui","profile":"listener"}}""")
+                    if (path.endsWith("/auth/status")) return json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"resume-ui","username":"resume-ui","profile":"user"}}""")
                     if (path.endsWith("/auth/login")) return json("{}").setHeader("Set-Cookie", "wildstring_session=resume-ui; Path=/; Max-Age=3600")
                     if (path.endsWith("/resume-mode")) {
                         if (request.method == "PUT") mode.set(JsonParser.parseString(request.body.readUtf8()).asJsonObject.get("resume_mode").asString)

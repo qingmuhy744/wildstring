@@ -58,6 +58,7 @@ func TestImportAppliedCoverDrafts(t *testing.T) {
 	check(err)
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
+	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	notifications := client.request("GET", "/agent/notifications", nil, 200)
@@ -125,6 +126,7 @@ func TestPreviousPostgresCoverImport(t *testing.T) {
 	}
 	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','','owner');
  INSERT INTO libraries(id,name) VALUES('lib','Music');
+ INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path)
  VALUES ('src','lib','src.flac',1,1,'src','src','{"title":"Original"}',NULL),
  ('dest','lib','dest.flac',1,1,'dest','dest','{"title":"Unchanged","has_cover":true,"status":"available","format":"flac","duration_ms":10000}','`+path+`');
@@ -141,7 +143,7 @@ func TestPreviousPostgresCoverImport(t *testing.T) {
 	if err = runMigrations(ctx, s.db); err != nil {
 		t.Fatal(err)
 	}
-	actor := user{ID: "owner", Profile: "owner", Enabled: true}
+	actor := user{ID: "owner", Profile: "owner", editsMusic: true, Enabled: true}
 	draft, err := s.agentCoverDraft(ctx, s.db, actor, "old", false)
 	if err != nil || draft.SourceTrack != "src" || draft.Version != 3 || draft.Status != "applied" {
 		t.Fatal(draft, err)
@@ -151,7 +153,7 @@ func TestPreviousPostgresCoverImport(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "/revert", strings.NewReader(`{"version":3}`))
 	req.SetPathValue("draft", "old")
-	if err = s.agentRevertDraft(httptest.NewRecorder(), req, user{ID: "owner", Profile: "listener", Enabled: true}); err != failure(403, "admin_required") {
+	if err = s.agentRevertDraft(httptest.NewRecorder(), req, user{ID: "owner", Profile: "user", Enabled: true}); err != failure(403, "admin_required") {
 		t.Fatalf("revoked owner can still undo: %v", err)
 	}
 	w := httptest.NewRecorder()
@@ -228,6 +230,7 @@ func checkCombinedCoverDraft(t *testing.T, previousPG bool) {
 	check(err)
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
+	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	if previousPG {
@@ -329,6 +332,7 @@ func TestImportPendingBatchCovers(t *testing.T) {
 	check(err)
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
+	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	if doc := client.request("GET", "/agent/drafts/stale", nil, 200); doc["preview_digest"] != nil {

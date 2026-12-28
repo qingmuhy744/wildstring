@@ -212,13 +212,8 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 	ctx := r.Context()
 
 	if libraryID != "" {
-		var ok bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM book_libraries l WHERE l.id=$3 AND `+visibleBookLibrary+`)`,
-			u.ID, u.Profile, libraryID).Scan(&ok); err != nil {
+		if err := s.allowedBookLibrary(r, u, libraryID); err != nil {
 			return err
-		}
-		if !ok {
-			return failure(http.StatusNotFound, "book_library_not_found")
 		}
 	}
 
@@ -235,7 +230,7 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		FROM book_personal_items p
 		JOIN books b ON b.id=p.book_id
 		JOIN book_libraries l ON l.id=b.library_id
-		WHERE p.user_id=$1 AND `+visibleBookLibrary+` AND ($3='' OR l.id=$3)
+		WHERE p.user_id=$1 AND `+displayedBook+` AND ($3='' OR l.id=$3)
 		  AND p.kind IN ('annotations', 'bookmarks')
 		  AND (
 			LOWER(COALESCE(p.state->>'note','')) LIKE $4 ESCAPE '\'
@@ -364,7 +359,7 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		JOIN book_libraries l ON l.id=b.library_id
 		JOIN book_pdf_ink i ON i.book_id=n.book_id AND i.user_id=n.user_id
 			AND i.sha256=n.sha256 AND i.page=n.page AND i.strokes_json != '[]'::jsonb
-		WHERE n.user_id=$1 AND `+visibleBookLibrary+` AND ($3='' OR l.id=$3)
+		WHERE n.user_id=$1 AND `+displayedBook+` AND ($3='' OR l.id=$3)
 		  AND lower(right(b.path, 4))='.pdf' AND lower(b.sha256)=lower(n.sha256)
 		  AND LOWER(COALESCE(n.manual_text, n.recognized_text)) LIKE $4 ESCAPE '\'
 		ORDER BY n.updated_at DESC`,

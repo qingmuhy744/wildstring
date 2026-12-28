@@ -153,7 +153,7 @@ func (s *server) localRecommendationCandidates(r *http.Request, u user, scope, s
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`),
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+displayedTracks+`),
 	community AS (
 		SELECT ls.track_id,count(*) FILTER(WHERE ls.counted) AS plays
 		FROM listening_sessions ls JOIN users usr ON usr.id=ls.user_id AND usr.enabled
@@ -673,7 +673,7 @@ func (s *server) recommendationTracks(r *http.Request, u user, ids []string, cac
 	if len(ids) == 0 {
 		return docs, nil
 	}
-	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+displayedTracks+`)
         SELECT `+recTrackJSON+` FROM visible v WHERE v.id=ANY($4) AND v.metadata->>'status'='available'
         AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f
             WHERE f.user_id=$1 AND f.scope=$3 AND f.track_id=v.id
@@ -917,7 +917,7 @@ func (s *server) discoverRecommendations(w http.ResponseWriter, r *http.Request,
 	if len(items) == 0 {
 		title = "曲库中没有可推荐的歌曲"
 		var hasTracks bool
-		if err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT EXISTS(SELECT 1 FROM visible WHERE metadata->>'status'='available')`, catalogArgs(r, u)...).Scan(&hasTracks); err != nil {
+		if err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`) SELECT EXISTS(SELECT 1 FROM visible WHERE metadata->>'status'='available')`, catalogArgs(r, u)...).Scan(&hasTracks); err != nil {
 			return err
 		}
 		warning = "empty_library"

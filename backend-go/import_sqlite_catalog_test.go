@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -45,6 +46,7 @@ func TestImportAlbumAssetsAndTrash(t *testing.T) {
 	check(e)
 	defer root.Close()
 	s := server{db: pool, media: root}
+	grantImportedMusic(t, pool)
 	var composer string
 	check(pool.QueryRow(ctx, "SELECT a.name FROM track_artists ta JOIN artists a ON a.id=ta.artist_id WHERE ta.track_id=$1 AND ta.role='composer'", fx.TrackIDs[0]).Scan(&composer))
 	if composer != "Fixture Writer" {
@@ -118,5 +120,14 @@ func TestImportMissingOriginal(t *testing.T) {
 	var empty bool
 	if err := s.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT FROM users) AND NOT EXISTS(SELECT FROM tracks)").Scan(&empty); err != nil || !empty {
 		t.Fatalf("partial import: %v", err)
+	}
+}
+
+// Restoration preserves the original read grants. Tests for later edits grant
+// the fixture account a role explicitly, just as an owner does after upgrade.
+func grantImportedMusic(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE user_library_access SET role='manager' WHERE user_id='admin'`); err != nil {
+		t.Fatal(err)
 	}
 }

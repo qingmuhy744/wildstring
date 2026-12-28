@@ -58,8 +58,8 @@ func parseAudioChapterEdit(index int, values map[string]json.RawMessage) (audioC
 	return edit, nil
 }
 func (s *server) applyAudioChapterEdits(r *http.Request, u user, edits []audioChapterEdit) error {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "edit"); err != nil {
+		return err
 	}
 	id, _, _, _, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -178,8 +178,8 @@ func (s *server) patchAudioChapterBatch(w http.ResponseWriter, r *http.Request, 
 	return s.audioManifest(w, r, u)
 }
 func (s *server) resetAudioChapters(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "manage"); err != nil {
+		return err
 	}
 	id, _, _, _, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -223,8 +223,8 @@ func (s *server) resetAudioChapters(w http.ResponseWriter, r *http.Request, u us
 	return s.audioManifest(w, r, u)
 }
 func (s *server) reorderAudioFiles(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "manage"); err != nil {
+		return err
 	}
 	id, _, _, _, _, _, err := s.bookRecord(r, u)
 	if err != nil {

@@ -169,9 +169,7 @@
     <string name="saving">Saving…</string>
     <string name="profile_save">Save profile</string>
     <string name="role_owner">Owner</string>
-    <string name="role_librarian">Librarian</string>
-    <string name="role_editor">Metadata editor</string>
-    <string name="role_listener">Listener</string>
+    <string name="role_user">User</string>
     <string name="nav_discover">Discover</string>
     <string name="nav_radio">Radio</string>
     <string name="nav_books">Bookshelf</string>
@@ -213,14 +211,12 @@
     <string name="view_all">View all</string>
     <string name="view_more">View more</string>
     <string name="album_actions">Album actions</string>
-    <string name="all_music">All music</string>
     <string name="discovery_albums_offline">No albums cached here yet. Refresh when online.</string>
     <string name="discovery_albums_empty">No albums yet. Import music on the web to get started.</string>
     <string name="discovery_added_offline">New arrivals are not cached yet. Refresh when online.</string>
     <string name="discovery_added_empty">Newly added songs will appear here.</string>
     <string name="discovery_recent_offline">You are offline and no listening history is cached here.</string>
     <string name="discovery_recent_empty">Songs you listen to will appear here.</string>
-    <string name="library_no_access">No music is available. Ask your administrator for library access.</string>
     <string name="play_named">Play %1$s</string>
     <string name="lastfm_load_failed">Cannot load Last.fm right now. Check the server version and connection.</string>
     <string name="lastfm_save_failed">Sync settings could not be saved and were restored. Refresh and try again.</string>
@@ -1112,9 +1108,7 @@
     <string name="mob_feat_processing">Processing…</string>
     <string name="mob_feat_server_account_changed">Server or account has changed.</string>
     <string name="model_artist_unknown">Unknown artist</string>
-    <string name="model_profile_editor">Editor</string>
-    <string name="model_profile_librarian">Librarian</string>
-    <string name="model_profile_listener">Listener</string>
+    <string name="model_profile_user">User</string>
     <string name="model_profile_owner">Owner</string>
     <string name="model_unavailable_missing">File missing</string>
     <string name="model_unavailable_unreadable">File unreadable</string>
@@ -1359,11 +1353,6 @@
     <string name="pod_scr_close_btn">Close</string>
     <string name="pod_scr_completed">Completed</string>
     <string name="pod_scr_configure_rules">Configure auto-queue rules</string>
-    <string name="pod_scr_confirm_delete_shared">Delete shared show</string>
-    <string name="pod_scr_delete_dialog_body">Deleting \"%1$s\" will remove follows and listening history for all users. To only remove your own follow, use \"Unfollow\".</string>
-    <string name="pod_scr_delete_dialog_title">Delete show from server?</string>
-    <string name="pod_scr_delete_failed">Failed to delete show: %1$s</string>
-    <string name="pod_scr_deleted_show">Deleted show from server: %1$s</string>
     <string name="pod_scr_download_settings_saved">Auto-download settings saved</string>
     <string name="pod_scr_duration">Duration: %1$s</string>
     <string name="pod_scr_empty_admin_hint">After adding RSS shows, all users can follow them.\nThe server fetches new episodes automatically.</string>
@@ -1382,11 +1371,9 @@
     <string name="pod_scr_filter_all">All</string>
     <string name="pod_scr_follow">Follow</string>
     <string name="pod_scr_follow_show">Follow show</string>
-    <string name="pod_scr_keep_show">Keep show</string>
     <string name="pod_scr_loading_episodes">Loading episodes…</string>
     <string name="pod_scr_manage_btn">Manage</string>
     <string name="pod_scr_menu_auto_download">Auto-download settings</string>
-    <string name="pod_scr_menu_delete_shared">Delete shared show</string>
     <string name="pod_scr_menu_unfollow">Unfollow</string>
     <string name="pod_scr_more_options">More options</string>
     <string name="pod_scr_no_description">No description</string>
@@ -1830,7 +1817,6 @@
     <string name="books_chapter_actions">Chapter actions for %1$s</string>
     <string name="books_edit_chapter">Edit chapter title</string>
     <string name="books_chapter_title_label">Chapter title</string>
-    <string name="books_all_libraries">All libraries</string>
     <string name="books_all_formats">All formats</string>
     <string name="books_all_statuses">All statuses</string>
     <string name="books_status_in_progress">In progress</string>
@@ -1897,7 +1883,7 @@
     <string name="books_field_tags">Tags</string>
     <string name="books_series_volume">Volume %1$s</string>
     <string name="books_credit">%1$s: %2$s</string>
-    <string name="books_upload_library_required">Ask the owner to create or grant access to a local copy library to upload ebooks.</string>
+    <string name="books_upload_library_required">No book library accepts uploads from your account.</string>
     <string name="books_upload_libraries_load_failed">Could not load ebook upload destinations. Try again.</string>
     <string name="books_attach_drive_unavailable">This Drive library cannot accept ebook uploads. Ask the owner to check its Drive permissions.</string>
     <string name="books_attach_ebook">Attach ebook</string>
@@ -1921,8 +1907,6 @@
     <string name="books_discard">Discard</string>
     <string name="books_keep_editing">Keep editing</string>
     <string name="books_rescan_book">Rescan book</string>
-    <string name="books_delete_book">Delete book</string>
-    <string name="books_delete_book_confirm">Delete “%1$s”? This removes its library record and managed copies. Imported source files are kept.</string>
     <string name="books_mark_complete">Mark as finished</string>
     <string name="books_clear_progress">Remove from Continue Reading or Listening</string>
     <string name="books_all_series">All series</string>

@@ -17,9 +17,9 @@ func TestMusicMCPTransport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES('curator','curator','x','librarian');
+	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES('curator','curator','x','user');
     INSERT INTO libraries(id,name) VALUES('access','A'),('private','B');
-    INSERT INTO user_library_access VALUES('curator','access');
+    INSERT INTO user_library_access(user_id,library_id,role) VALUES('curator','access','viewer');
     INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics)
     VALUES('a','access','private.flac',1,1,'a','song','{"title":"Song","album":"First","album_id":"one","status":"available","format":"flac","duration_ms":1000,"composers":["Singer"],"tags":["Rain"],"genres":["Rock"],"label":"Label A"}','{"kind":"plain","lines":[{"text":"private lyric"}]}'),
     ('b','access','b.flac',1,1,'b','song','{"title":"Other","album":"First","album_id":"one","status":"available","format":"flac","duration_ms":1000,"vocalists":["Singer"]}',null),
@@ -85,7 +85,7 @@ func TestMusicMCPTransport(t *testing.T) {
 		req := httptest.NewRequest("PATCH", "/", strings.NewReader(body))
 		req.SetPathValue("draft", id)
 		w := httptest.NewRecorder()
-		if err := handler(w, req, user{ID: "curator", Profile: "librarian"}); err != nil {
+		if err := handler(w, req, user{ID: "curator", Profile: "user", editsMusic: true}); err != nil {
 			writeError(w, err)
 		}
 		var doc object
@@ -104,6 +104,10 @@ func TestMusicMCPTransport(t *testing.T) {
 		}
 		raw, _ := json.Marshal(payload)
 		input := object{"kind": kind, "title": "Proposal", "idempotency_key": "music-key-" + kind, "payload": string(raw)}
+		if kind == "metadata" {
+			call("create_draft", input, "admin_required")
+			exec(`UPDATE user_library_access SET role='manager' WHERE user_id='curator' AND library_id='access'`)
+		}
 		draft := call("create_draft", input, "")
 		if draft["payload"] != nil || draft["before"] != nil || draft["status"] != "pending" || (kind != "metadata" && draft["track_count"] != float64(2)) {
 			t.Fatal(draft)
@@ -208,5 +212,5 @@ func TestMusicMCPTransport(t *testing.T) {
 	}
 	exec(`DELETE FROM user_library_access WHERE user_id='curator'`)
 	call("get_draft", object{"draft_id": id}, "draft_not_found")
-	call("create_draft", proposal, "track_not_found")
+	call("create_draft", proposal, "admin_required")
 }

@@ -14,7 +14,7 @@ import (
 
 func TestApprovedLyricRevision(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
-	u := user{ID: "owner", Profile: "owner"}
+	u := user{ID: "owner", Profile: "owner", editsMusic: true, managesMusic: true}
 	sql := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.db.Exec(ctx, query, args...); err != nil {
@@ -22,7 +22,7 @@ func TestApprovedLyricRevision(t *testing.T) {
 		}
 	}
 	sql(`INSERT INTO users(id,username,password_hash,profile) VALUES ('owner','owner','x','owner');
- INSERT INTO libraries(id,name) VALUES('lib','Music');`)
+ INSERT INTO libraries(id,name) VALUES('lib','Music'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager');`)
 	path := filepath.Join(s.media.Name(), "synthetic.mp3")
 	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
 		t.Fatal(err)

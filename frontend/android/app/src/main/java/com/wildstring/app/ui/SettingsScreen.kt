@@ -56,6 +56,7 @@ private val LocalSettingsFeedback = staticCompositionLocalOf<() -> Unit> { {} }
 
 internal enum class SettingsSection(@androidx.annotation.StringRes val title: Int, @androidx.annotation.StringRes val summary: Int, val icon: ImageVector) {
     Account(R.string.settings_category_account, R.string.settings_account_summary, Icons.Default.AccountCircle),
+    Content(R.string.content_display, R.string.content_display_summary, Icons.Default.LibraryMusic),
     Playback(R.string.settings_category_playback, R.string.settings_playback_summary, Icons.Default.GraphicEq),
     Podcast(R.string.settings_category_podcast, R.string.settings_podcast_summary, Icons.Default.Podcasts),
     Appearance(R.string.settings_category_appearance, R.string.settings_appearance_summary, Icons.Default.Palette),
@@ -175,6 +176,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         WebManagement(vm, compact = true)
                     }
                 }
+                SettingsSection.Content -> ContentDisplay(vm, state)
                 SettingsSection.Playback -> {
                     SettingsGroup(stringResource(R.string.settings_group_playback)) {
                         val qualityLabel: (Int) -> String = { rate -> if (rate == 0) resources.getString(R.string.quality_original) else resources.getString(R.string.quality_aac, rate) }
@@ -574,7 +576,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     }
 }
 
-@Composable private fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
@@ -720,9 +722,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
 
 @androidx.annotation.StringRes internal fun roleLabel(profile: String): Int = when (profile) {
     "owner" -> R.string.role_owner
-    "librarian" -> R.string.role_librarian
-    "editor" -> R.string.role_editor
-    else -> R.string.role_listener
+    else -> R.string.role_user
 }
 
 @androidx.annotation.StringRes internal fun lyricSizeLabel(size: com.wildstring.app.data.LyricSize): Int = when (size) {

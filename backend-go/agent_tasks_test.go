@@ -41,9 +41,10 @@ func TestInspectionTasksAndSchedules(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner'),($2,$2,'x','listener')`, []any{owner, listener}},
+		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner'),($2,$2,'x','user')`, []any{owner, listener}},
 		{`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day'),($3,$4,now()+interval '1 day')`, []any{tokenHash(prefix + "owner-session"), owner, tokenHash(prefix + "listener-session"), listener}},
 		{`INSERT INTO libraries(id,name) VALUES($1,'Inspection')`, []any{library}},
+		{`INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'manager')`, []any{owner, library}},
 	} {
 		if _, err = db.Exec(ctx, item.sql, item.args...); err != nil {
 			t.Fatal(err)

@@ -438,7 +438,7 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 		_, err = tx.Exec(r.Context(), "DELETE FROM book_ebook_assets WHERE book_id=$1", id)
 	}
 	if err == nil {
-		err = storeBookAssets(r, tx, id, assets)
+		err = storeBookAssets(r.Context(), tx, id, assets)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5) ON CONFLICT(library_id,remote_file_id) DO UPDATE SET remote_version=excluded.remote_version,file_size=excluded.file_size,available=true`, library, file.ID, version, id, int64(len(data)))

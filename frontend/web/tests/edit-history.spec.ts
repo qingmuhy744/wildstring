@@ -289,11 +289,11 @@ test('所有者先预览全服清理，确认后才提交执行请求', async ({
   await expect(execute).toHaveCount(0);
 });
 
-test('曲库管理员不能访问服务器状态和全服历史清理', async ({ page }) => {
+test('音乐库管理者不能访问服务器状态和全服历史清理', async ({ page }) => {
   await page.route('**/api/v1/auth/status', async (route) => {
     const response = await route.fetch();
     const status = await response.json();
-    status.user.profile = 'librarian';
+    status.user.profile = 'user';
     await route.fulfill({ response, json: status });
   });
   await page.goto('/?manage=1');

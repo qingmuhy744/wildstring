@@ -52,6 +52,7 @@ func TestMetadataDraftAtomicApplyAndRevert(t *testing.T) {
 		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner')`, []any{owner}},
 		{`INSERT INTO sessions VALUES($1,$2,now()+interval '1 day')`, []any{tokenHash(id + "session"), owner}},
 		{`INSERT INTO libraries(id,name) VALUES($1,'Synthetic')`, []any{library}},
+		{`INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'manager')`, []any{owner, library}},
 		{`INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES($1,$3,'one.flac',9,1,'1','one','{"status":"available","title":"One","album":"Original","format":"flac","duration_ms":1000}'),($2,$3,'two.flac',9,1,'2','two','{"status":"available","title":"Two","album":"Original","format":"flac","duration_ms":1000}')`, []any{one, two, library}},
 	} {
 		if _, err = db.Exec(ctx, statement.query, statement.args...); err != nil {
@@ -116,12 +117,12 @@ func TestMetadataDraftAtomicApplyAndRevert(t *testing.T) {
 	}
 	modelInput := json.RawMessage(fmt.Sprintf(`{"kind":"metadata","title":"Model","payload":{"track_id":%q,"metadata_version":3,"overrides":{"album":"From model"}}}`, one))
 	request := httptest.NewRequest("POST", "/api/v1/agent/conversations/1/messages", nil)
-	if _, _, err = s.agentCreateModelDraft(request, user{ID: owner, Profile: "owner"}, modelInput, map[string]bool{}); err == nil {
+	if _, _, err = s.agentCreateModelDraft(request, user{ID: owner, Profile: "owner", editsMusic: true, managesMusic: true}, modelInput, map[string]bool{}); err == nil {
 		t.Fatal("model accepted unobserved track")
 	}
 	observed := map[string]bool{}
 	observeAgentIDs(map[string]any{"items": []any{map[string]any{"id": one}}}, observed)
-	created, modelID, err := s.agentCreateModelDraft(request, user{ID: owner, Profile: "owner"}, modelInput, observed)
+	created, modelID, err := s.agentCreateModelDraft(request, user{ID: owner, Profile: "owner", editsMusic: true, managesMusic: true}, modelInput, observed)
 	if err != nil {
 		t.Fatal(err)
 	}

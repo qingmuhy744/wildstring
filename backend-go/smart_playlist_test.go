@@ -42,7 +42,7 @@ func TestRichMetadataIndexAndYearSemantics(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	s.catalogCache = newCatalogCache()
 	u := user{ID: "owner", Profile: "owner"}
-	_, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('lib','Library');
+	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,profile,password_hash) VALUES('owner','owner','owner','x');INSERT INTO libraries(id,name) VALUES('lib','Library'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES
  ('a','lib','a.mp3',1,1,'a','a','{"status":"available","tags":["Demo","Studio"],"genres":["Pop"],"release_date":"2024-02-29"}'),
  ('b','lib','b.mp3',1,1,'b','b','{"status":"available","tags":["Demo"],"genres":["Folk"],"release_date":"2023-02-29"}'),

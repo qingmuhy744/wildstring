@@ -76,7 +76,7 @@ const mcpRevertibleKinds = `('playlist','metadata','metadata_batch','album_metad
 // Only verified cover snapshots are moved to the dedicated cover table.
 const genericDraftRevertible = `(d.kind<>'cover' AND d.status='applied' AND d.revert_values IS NOT NULL
  AND NOT (d.kind='metadata_batch' AND d.payload ? 'cover_snapshot'))`
-const agentDraftJSON = `jsonb_build_object('id',id,'kind',kind,'title',title,'payload',payload,'evidence',evidence,
+const agentDraftJSON = `jsonb_build_object('id',id,'can_apply',` + visibleRevision + `,'kind',kind,'title',title,'payload',payload,'evidence',evidence,
  'before',before_values,'preview_digest',preview_digest,'status',status,'version',version,'approved_version',approved_version,'result',result,'reverted_at',reverted_at,'revertible',` + genericDraftRevertible + `,
  'created_at',created_at,'updated_at',updated_at,'trace_id',id)||jsonb_build_object('mcp_revertible',kind IN ` + mcpRevertibleKinds + ` AND ` + genericDraftRevertible + ` AND updated_at>=now()-interval '7 days')
  ||CASE WHEN kind='podcast_transcript_review' THEN jsonb_build_object('alias_count',coalesce(jsonb_array_length(nullif(payload->'speaker_aliases','null')),0),'patch_count',jsonb_array_length(payload->'patches')) WHEN kind IN ('lyrics_revision','book_transcript_review') THEN jsonb_build_object('patch_count',jsonb_array_length(payload->'patches')) ELSE '{}'::jsonb END`
@@ -141,7 +141,7 @@ func (s *server) agentDrafts(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	drafts := ` FROM (
         SELECT id,status,updated_at,'playlist' kind FROM go_agent_drafts d WHERE user_id=$1 AND ` + clause + `
-        UNION ALL SELECT id,status,updated_at,'cover' kind FROM go_agent_cover_drafts WHERE user_id=$1
+        UNION ALL SELECT id,status,updated_at,'cover' kind FROM go_agent_cover_drafts c` + coverDraftAccess + ` WHERE user_id=$1
         UNION ALL SELECT id,status,updated_at,'book' kind FROM go_agent_book_drafts WHERE ` + visibleBookDraft + `
     ) d WHERE ($3='' OR status=$3 OR ($3='history' AND status IN ('approved','applied','rejected','reverted')))`
 	var total int
@@ -626,7 +626,9 @@ func (s *server) agentAcceptDraft(w http.ResponseWriter, r *http.Request, u user
 			return err
 		}
 		objectID = review.Episode
-		revertData, err = review.apply(ctx, tx)
+		if err = requirePodcastEpisodeEditor(ctx, tx, u, review.Episode); err == nil {
+			revertData, err = review.apply(ctx, tx)
+		}
 	} else if kind == reviewKindLyricsRevision {
 		if err = json.Unmarshal(payload, &revision); err != nil {
 			return err

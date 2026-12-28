@@ -62,15 +62,12 @@ func (s *server) searchBookText(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 func (s *server) uploadBookCover(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
-	if err != nil {
+	if err := s.requireBookAccess(r, u, "edit"); err != nil {
 		return err
 	}
+	id := r.PathValue("book")
 	r.Body = http.MaxBytesReader(w, r.Body, 9<<20)
-	if err = r.ParseMultipartForm(1 << 20); err != nil {
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		return failure(422, "invalid_request")
 	}
 	if r.MultipartForm != nil {
@@ -127,7 +124,22 @@ func (s *server) uploadBookCover(w http.ResponseWriter, r *http.Request, u user)
 	} else if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if _, err = s.db.Exec(r.Context(), `UPDATE books SET cover_path=$2 WHERE id=$1`, id, name); err != nil {
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), `UPDATE books SET cover_path=$2 WHERE id=$1`, id, name); err != nil {
+		return err
+	}
+	var previous string
+	if old != nil {
+		previous = filepath.Base(*old)
+	}
+	if err = auditSharing(r.Context(), tx, u, "book", library, "cover", id, object{"before": previous, "after": filepath.Base(name)}); err != nil {
+		return err
+	}
+	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
 	if old != nil && *old != name {

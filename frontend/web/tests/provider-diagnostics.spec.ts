@@ -60,13 +60,13 @@ test('真实后端：管理员允许联网来源，个人分别保存本库和�
     );
     await save.click();
     expect((await updated).ok()).toBe(true);
-    // Management can switch from all libraries to the first library. Read back in the same scope.
     const loading = page.waitForResponse('**' + prefs);
     await section(page, '推荐');
     const loaded = await loading;
     const { source_capabilities: _caps, ...before } = await loaded.json();
     const library = loaded.request().headers()['x-wildstring-library'];
-    const scoped = { ...headers, 'X-Wildstring-Library': library };
+    expect(library).toBeUndefined();
+    const scoped = headers;
     await page.getByText('推荐偏好', { exact: true }).click();
     const form = page.locator('#recommendation-preferences');
     const local = form.getByRole('group', { name: '本库推荐的可选联网来源' });

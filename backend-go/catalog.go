@@ -14,14 +14,19 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const allowedLibrary = `l.enabled AND ($2='owner' OR EXISTS (
-	SELECT 1 FROM user_library_access a WHERE a.library_id=l.id AND a.user_id=$1))`
+const allowedLibrary = `l.enabled AND EXISTS (
+	SELECT FROM user_library_access a JOIN users actor ON actor.id=a.user_id
+	WHERE a.library_id=l.id AND a.user_id=$1 AND actor.enabled AND actor.profile=$2)`
+const displayedLibrary = allowedLibrary + ` AND EXISTS (SELECT FROM user_library_access g WHERE g.library_id=l.id AND g.user_id=$1 AND g.displayed)`
 const visibleTracks = `
 	SELECT t.*, coalesce(p.loved,false) AS loved, coalesce(p.play_count,0) AS play_count,
 		coalesce(p.listened_ms,0) AS listened_ms,p.last_played_at,p.loved_at
 	FROM tracks t JOIN libraries l ON l.id=t.library_id
 	LEFT JOIN user_track_state p ON p.track_id=t.id AND p.user_id=$1
 	WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)`
+
+// Personal playlists and direct playback remain authorized when a library is hidden.
+const displayedTracks = visibleTracks + ` AND EXISTS (SELECT FROM user_library_access g WHERE g.library_id=l.id AND g.user_id=$1 AND g.displayed)`
 const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_id,
 	'path',coalesce(nullif(metadata->>'relative_path',''),relative_path),
 	'label',coalesce(metadata->>'label',''),'catalog_number',coalesce(metadata->>'catalog_number',''),
@@ -32,9 +37,6 @@ func selectedLibrary(r *http.Request) string {
 	id := r.URL.Query().Get("library_id")
 	if id == "" {
 		id = r.Header.Get("X-Wildstring-Library")
-	}
-	if id == "all" {
-		return ""
 	}
 	return id
 }
@@ -58,14 +60,16 @@ func catalogLikePattern(query string) string {
 
 func (s *server) libraries(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',l.id,'name',l.name,'enabled',l.enabled,'version',l.version,
-		'storage_backend',CASE WHEN d.library_id IS NULL THEN 'local' ELSE 'gdrive' END) ||
+        'kind','music','role',coalesce(g.role,''),'displayed',coalesce(g.displayed,false),
+        'require_confirmation',l.require_confirmation,'storage_mode',coalesce(st.mode,'copy'),
+        'storage_backend',CASE WHEN d.library_id IS NULL THEN 'local' ELSE 'gdrive' END) ||
 		CASE WHEN $2='owner' THEN jsonb_build_object('default_access',l.default_access,'sources',coalesce((SELECT jsonb_agg(jsonb_build_object('id',ms.id,'root',ms.root,'watch_enabled',CASE WHEN ms.watch_enabled THEN 1 ELSE 0 END) ORDER BY ms.root) FROM music_sources ms WHERE ms.library_id=l.id),'[]'::jsonb),
-			'storage_mode',coalesce(st.mode,'copy'),'managed_root',coalesce(nullif(st.managed_root,''),$4::text),'remote',CASE WHEN d.library_id IS NOT NULL THEN
+			'managed_root',coalesce(nullif(st.managed_root,''),$4::text),'remote',CASE WHEN d.library_id IS NOT NULL THEN
 			jsonb_build_object('collection','music','library_id',l.id,'account_id',d.account_id,
 				'root_folder_name',d.root_folder_name,'last_synced_at',d.last_synced_at,
 				'cache_max_mb',d.cache_max_mb,'cache_used_bytes',COALESCE((SELECT SUM(size_bytes) FROM drive_media_cache c WHERE c.collection='music' AND c.library_id=l.id),0),'scope_mode',a.scope_mode,
 				'account_status',a.status,'last_error',a.last_error) END) ELSE '{}'::jsonb END
-		FROM libraries l LEFT JOIN music_library_storage st ON st.library_id=l.id LEFT JOIN drive_music_libraries d ON d.library_id=l.id
+		FROM libraries l LEFT JOIN user_library_access g ON g.library_id=l.id AND g.user_id=$1 LEFT JOIN music_library_storage st ON st.library_id=l.id LEFT JOIN drive_music_libraries d ON d.library_id=l.id
 		LEFT JOIN drive_accounts a ON a.id=d.account_id WHERE (`+allowedLibrary+`) OR ($2='owner' AND $3)
 		ORDER BY l.name,l.id`, u.ID, u.Profile, r.URL.Query().Get("include_disabled") == "true", s.media.Name())
 	if err != nil {
@@ -136,7 +140,7 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 		return "", "", nil, failure(422, "invalid_role")
 	}
 	args := append(catalogArgs(r, u), catalogLikePattern(query), artistID, albumID, role, q.Get("include_unavailable") == "true", q.Get("played_only") == "true")
-	ctes := `WITH visible AS (` + visibleTracks + `), matched AS (
+	ctes := `WITH visible AS (` + displayedTracks + `), matched AS (
 		SELECT v.* FROM visible v
 		WHERE ($8 OR v.metadata->>'status'='available') AND (NOT $9 OR v.last_played_at IS NOT NULL)
 		AND ($6='' OR v.metadata->>'album_id'=$6)
@@ -291,7 +295,7 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 		if incUnavail {
 			statusFilter = ""
 		}
-		libFilter := `EXISTS (SELECT 1 FROM libraries l WHERE l.id=t.library_id AND ` + allowedLibrary + ` AND ($3='' OR l.id=$3))`
+		libFilter := `EXISTS (SELECT 1 FROM libraries l WHERE l.id=t.library_id AND ` + displayedLibrary + ` AND ($3='' OR l.id=$3))`
 		err = s.db.QueryRow(r.Context(), `
 			SELECT
 				(SELECT count(*) FROM tracks t
@@ -343,8 +347,8 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 		SELECT (SELECT count(*) FROM listed),
 			coalesce((
 				SELECT jsonb_agg(document || jsonb_build_object(
-					'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=r.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
-					'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=r.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
+					'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=r.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
+					'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=r.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
 				) ORDER BY pos)
 				FROM (
 					SELECT id, document, row_number() OVER () AS pos
@@ -442,8 +446,8 @@ func (s *server) catalogDetail(w http.ResponseWriter, r *http.Request, u user, k
 	if kind == "albums" {
 		err = s.db.QueryRow(r.Context(), ctes+` SELECT d.document || jsonb_build_object(
             'description',coalesce(am.description,''),'metadata_version',coalesce(am.version,0),
-			'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=d.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
-			'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=d.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
+			'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=d.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
+			'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=d.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
 		) FROM (`+listing+`) d
          LEFT JOIN music_album_metadata am ON am.album_id=d.id AND am.library_id=d.document->>'library_id'
          WHERE d.id=$10`, append(args, id)...).Scan(&item)
@@ -540,7 +544,7 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 	var sqlText string
 	if kind == "tracks" && !hasCatalogFilter(q) && !playedOnly && artistID == "" && normQuery == "" {
 		sqlText = `SELECT t.sort_key FROM tracks t JOIN libraries l ON l.id=t.library_id
-			WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)
+			WHERE ` + displayedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)
 			AND ($4 OR t.metadata->>'status'='available')
 			ORDER BY t.sort_key COLLATE "C", t.id`
 		args = []any{u.ID, u.Profile, lib, incUnavail}

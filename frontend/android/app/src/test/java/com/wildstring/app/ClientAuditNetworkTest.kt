@@ -44,6 +44,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -63,13 +65,57 @@ import org.robolectric.annotation.LooperMode
     shadows = [PodcastProgressNetworkTest.MemorySessionKey::class])
 @LooperMode(LooperMode.Mode.INSTRUMENTATION_TEST)
 class ClientAuditNetworkTest {
+    @Test fun temporaryScopeDoesNotLeakIntoUploadsBooksOrPersonalPlaylists() = Fixture().use { fixture ->
+        runBlocking {
+            val repository = fixture.repository
+            val owner = RequestOwner(repository.session.cacheScope())
+            val part = MultipartBody.Part.createFormData("file", "sample.txt", "example".toRequestBody())
+            val empty = """{"items":[],"total":0,"limit":50,"offset":0}"""
+            fixture.respond { request ->
+                when {
+                    request.method == "POST" -> json("""{"status":"pending","submission_id":"item"}""").setResponseCode(202)
+                    request.requestUrl!!.encodedPath.endsWith("/tracks/queued") -> json("""{"id":"queued","title":"Q","library_id":"family","artists":[]}""")
+                    else -> json(empty)
+                }
+            }
+            repository.selectLibrary("jazz")
+            repository.tracks()
+            assertEquals("jazz", fixture.server.takeRequest().getHeader("X-Wildstring-Library"))
+            val api = repository.api()
+            api.track(repository.url("api", "v1", "tracks", "queued"))
+            assertNull(fixture.server.takeRequest().getHeader("X-Wildstring-Library"))
+            api.objectGet(repository.managementUrl("family", "metadata", "albums"))
+            val management = fixture.server.takeRequest()
+            assertEquals("family", management.requestUrl!!.queryParameter("library_id"))
+            assertNull(management.getHeader("X-Wildstring-Library"))
+            api.missingTracks("favorites-audit", 0, owner)
+            val favorites = fixture.server.takeRequest()
+            assertNull(favorites.getHeader("X-Wildstring-Library"))
+            assertEquals("favorites-audit", favorites.requestUrl!!.queryParameter("playlist_id"))
+            assertEquals("pending", api.uploadMusic("family", part, owner).text("status"))
+            val music = fixture.server.takeRequest()
+            assertEquals("/api/v1/manage/library/upload", music.requestUrl!!.encodedPath)
+            assertEquals("family", music.requestUrl!!.queryParameter("library_id"))
+            assertNull(music.getHeader("X-Wildstring-Library"))
+            assertEquals("item", api.uploadEbook("fiction".toRequestBody(), part, owner).text("submission_id"))
+            val book = fixture.server.takeRequest()
+            assertEquals("/api/v1/books", book.requestUrl!!.encodedPath)
+            assertNull(book.getHeader("X-Wildstring-Library"))
+            val form = book.body.readUtf8()
+            assertTrue(form.contains("name=\"library_id\"") && form.contains("fiction"))
+            repository.selectLibrary(null)
+            repository.tracks()
+            assertNull(fixture.server.takeRequest().getHeader("X-Wildstring-Library"))
+        }
+    }
+
     @Test fun dailyScopeAlbumCountDraftIdentityAndConflictCodes() = Fixture().use { fixture ->
         val track = Track("a", "A", emptyList(), null, 20L, libraryId = "a")
         val daily = DailyRecommendations(items = listOf(RecommendationItem(track), RecommendationItem(track.copy(libraryId = "b"))))
-        val state = MusicState(librariesSupported = true, libraries = listOf(MusicLibrary("a", "A")), total = 2, albumFilter = "alpha")
+        val state = MusicState(librariesSupported = true, libraries = listOf(MusicLibrary("a", "A", displayed = true), MusicLibrary("b", "B", displayed = false)), total = 2, albumFilter = "alpha")
         assertEquals(listOf(track), daily.authorizedFor(state).items.map { it.track })
         assertTrue(daily.authorizedFor(state.copy(libraries = emptyList())).items.isEmpty())
-        val album = Album("alpha", "Album", listOf("Artist"), 7, null)
+        val album = Album("alpha", "Album", listOf("Artist"), 7, null, libraryId = "a")
         assertEquals(2, state.albumCount(album))
         assertEquals(7, state.copy(albumFilter = null).albumCount(album))
         val before = jsonBody("album_title" to "Album", "album_id" to "alpha", "artists" to jsonStrings(listOf("A", "B")))
@@ -87,6 +133,7 @@ class ClientAuditNetworkTest {
             fixture.repository.albumDetail("alpha")
             assertEquals("/api/v1/albums/alpha?include_unavailable=true", requested.get())
             val failure = runCatching { fixture.repository.saveAlbumDescription(album, "draft") }.exceptionOrNull() as retrofit2.HttpException
+            assertEquals("/api/v1/manage/metadata/albums?library_id=a", requested.get())
             assertFalse(failure.isAlbumMetadataConflict())
             assertEquals(AppLanguage.string(R.string.books_migration_busy), friendlyError(failure))
         }

@@ -22,6 +22,9 @@ const cookieName = "wildstring_session"
 const sessionDuration = 7 * 24 * time.Hour
 
 type user struct {
+	// Only used to expose relevant tools. The operation checks the actual target library.
+	editsMusic, editsBooks, editsPodcasts, managesMusic bool
+
 	ID          string `json:"id"`
 	Username    string `json:"username"`
 	Profile     string `json:"profile"`
@@ -32,10 +35,14 @@ type user struct {
 	Enabled     bool   `json:"enabled"`
 }
 
-const userColumns = "u.id,u.username,u.profile,u.version,coalesce(u.display_name,''),coalesce(u.email,''),u.language,u.enabled"
+const userColumns = `u.id,u.username,u.profile,u.version,coalesce(u.display_name,''),coalesce(u.email,''),u.language,u.enabled,
+ EXISTS(SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id WHERE g.user_id=u.id AND l.enabled AND g.role IN ('editor','manager')),
+ EXISTS(SELECT FROM book_library_grants g WHERE g.user_id=u.id AND g.role IN ('editor','manager')),
+ EXISTS(SELECT FROM podcast_directory_members g WHERE g.user_id=u.id AND g.role IN ('editor','manager')),
+ EXISTS(SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id WHERE g.user_id=u.id AND l.enabled AND g.role='manager')`
 
 func (u *user) fields() []any {
-	return []any{&u.ID, &u.Username, &u.Profile, &u.Version, &u.DisplayName, &u.Email, &u.Language, &u.Enabled}
+	return []any{&u.ID, &u.Username, &u.Profile, &u.Version, &u.DisplayName, &u.Email, &u.Language, &u.Enabled, &u.editsMusic, &u.editsBooks, &u.editsPodcasts, &u.managesMusic}
 }
 
 func hashPassword(password string) (string, error) {

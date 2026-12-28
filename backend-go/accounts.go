@@ -22,7 +22,6 @@ func (s *server) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/manage/users", s.protected(s.createUser))
 	mux.HandleFunc("PUT /api/v1/manage/users/{user}", s.protected(s.updateUser))
 	mux.HandleFunc("POST /api/v1/manage/users/{user}/password", s.protected(s.resetUserPassword))
-	mux.HandleFunc("PUT /api/v1/libraries/access/{user}", s.protected(s.setLibraryAccess))
 }
 
 func duplicateUsername(err error) error {
@@ -35,7 +34,7 @@ func duplicateUsername(err error) error {
 
 func knownRole(profile string) bool {
 	switch profile {
-	case "owner", "librarian", "editor", "listener":
+	case "owner", "user":
 		return true
 	}
 	return false
@@ -133,7 +132,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request, u user) erro
 		return err
 	}
 	if value.Profile == "" {
-		value.Profile = "listener"
+		value.Profile = "user"
 	}
 	if !usernamePattern.MatchString(value.Username) || !knownRole(value.Profile) || len(value.LibraryIDs) > 1000 {
 		return failure(422, "invalid_account_input")
@@ -163,7 +162,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request, u user) erro
 		if _, err = tx.Exec(ctx, `INSERT INTO user_library_access SELECT $1,id FROM libraries WHERE default_access AND enabled`, id); err != nil {
 			return err
 		}
-	} else if err = replaceGrants(r, tx, id, value.LibraryIDs); err != nil {
+	} else if err = grantInitialMusicLibraries(r, tx, id, value.LibraryIDs); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -257,7 +256,7 @@ func (s *server) resetUserPassword(w http.ResponseWriter, r *http.Request, u use
 	return s.changeUser(w, r, u, value.Version, "", nil, hash)
 }
 
-func replaceGrants(r *http.Request, tx pgx.Tx, id string, libraries []string) error {
+func grantInitialMusicLibraries(r *http.Request, tx pgx.Tx, id string, libraries []string) error {
 	ctx := r.Context()
 	var available bool
 	err := tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM unnest($1::text[]) input(id)
@@ -268,82 +267,6 @@ func replaceGrants(r *http.Request, tx pgx.Tx, id string, libraries []string) er
 	if !available {
 		return failure(404, "library_not_found")
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM user_library_access a USING libraries l
-		WHERE a.user_id=$1 AND l.id=a.library_id AND l.enabled`, id); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_library_access SELECT $1,l.id FROM libraries l WHERE l.id=ANY($2) AND l.enabled`, id, libraries)
+	_, err = tx.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id) SELECT $1,l.id FROM libraries l WHERE l.id=ANY($2) AND l.enabled ON CONFLICT DO NOTHING`, id, libraries)
 	return err
-}
-
-func (s *server) libraryAccess(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
-	id := r.PathValue("user")
-	var version int
-	var ids []string
-	err := s.db.QueryRow(r.Context(), `SELECT coalesce(v.version,1),
-		ARRAY(SELECT l.id FROM libraries l WHERE l.enabled AND u.enabled AND
-			(u.profile='owner' OR EXISTS (SELECT 1 FROM user_library_access a WHERE a.user_id=u.id AND a.library_id=l.id)) ORDER BY l.id)
-		FROM users u LEFT JOIN library_access_versions v ON v.user_id=u.id WHERE u.id=$1`, id).Scan(&version, &ids)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return failure(404, "user_not_found")
-	}
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, object{"version": version, "library_ids": ids})
-	return nil
-}
-
-func (s *server) setLibraryAccess(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
-	var value struct {
-		Version    int      `json:"version"`
-		LibraryIDs []string `json:"library_ids"`
-	}
-	if err := readJSON(w, r, &value); err != nil {
-		return err
-	}
-	if value.Version < 1 || value.LibraryIDs == nil || len(value.LibraryIDs) > 1000 {
-		return failure(422, "invalid_library_access")
-	}
-	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	id := r.PathValue("user")
-	var profile string
-	err = tx.QueryRow(ctx, "SELECT profile FROM users WHERE id=$1 FOR UPDATE", id).Scan(&profile)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return failure(404, "user_not_found")
-	}
-	if err != nil {
-		return err
-	}
-	if profile == "owner" {
-		return failure(409, "owner_library_access_implicit")
-	}
-	row, err := tx.Exec(ctx, `INSERT INTO library_access_versions(user_id,version)
-		SELECT $1,2 WHERE $2::int=1 OR EXISTS(SELECT 1 FROM library_access_versions WHERE user_id=$1)
-		ON CONFLICT(user_id) DO UPDATE SET version=library_access_versions.version+1
-		WHERE library_access_versions.version=$2`, id, value.Version)
-	if err != nil {
-		return err
-	}
-	if row.RowsAffected() == 0 {
-		return failure(409, "library_access_version_conflict")
-	}
-	if err = replaceGrants(r, tx, id, value.LibraryIDs); err != nil {
-		return err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return err
-	}
-	return s.libraryAccess(w, r, u)
 }

@@ -72,9 +72,12 @@ test('管理直达链接遵守成员权限并可返回播放', async ({ page }) 
   await page.route('**/api/v1/auth/status', async (route) => {
     const response = await route.fetch();
     const status = await response.json();
-    status.user.profile = 'listener';
+    status.user.profile = 'user';
     await route.fulfill({ response, json: status });
   });
+  await page.route('**/api/v1/sharing', (route) =>
+    route.fulfill({ json: { spaces: [], submissions: [], podcasts: [] } }),
+  );
   await page.goto('/?manage=1');
   await expect(page.getByRole('button', { name: '播放全部', exact: true })).toBeVisible();
   await expect(heading).toHaveCount(0);
@@ -92,7 +95,10 @@ test('管理导航、播放持续、曲库命名持久化与部署设置', async
   expect((await audio(page)).time).toBeGreaterThanOrEqual(before.time);
   await page.screenshot({ path: `../../artifacts/manage-overview-${info.project.name}.png` });
   await manageTab(page, '当前音乐库设置');
-  const original = (await (await page.request.get('/api/v1/manage/overview')).json()).preferences;
+  const libraryHeaders = { ...headers, 'X-Wildstring-Library': 'main' };
+  const original = (
+    await (await page.request.get('/api/v1/manage/overview', { headers: libraryHeaders })).json()
+  ).preferences;
   try {
     await page.getByLabel('曲库名称', { exact: true }).fill(`摇滚收藏 ${info.project.name}`);
     await page.getByRole('button', { name: '保存设置', exact: true }).click();
@@ -111,9 +117,11 @@ test('管理导航、播放持续、曲库命名持久化与部署设置', async
       true,
     );
   } finally {
-    const current = (await (await page.request.get('/api/v1/manage/overview')).json()).preferences;
+    const current = (
+      await (await page.request.get('/api/v1/manage/overview', { headers: libraryHeaders })).json()
+    ).preferences;
     await page.request.put('/api/v1/manage/preferences', {
-      headers,
+      headers: libraryHeaders,
       data: { name: original.name, version: current.version },
     });
   }
@@ -208,12 +216,7 @@ test('直传跳过 WAV 并提示从来源目录导入', async ({ page, isMobile 
   await login(page);
   const libraryOverview = page.waitForResponse((response) => {
     const library = response.request().headers()['x-wildstring-library'];
-    return (
-      response.url().endsWith('/api/v1/manage/overview') &&
-      response.ok() &&
-      !!library &&
-      library !== 'all'
-    );
+    return response.url().endsWith('/api/v1/manage/overview') && response.ok() && !!library;
   });
   await manageTab(page, '导入与整理');
   await libraryOverview;

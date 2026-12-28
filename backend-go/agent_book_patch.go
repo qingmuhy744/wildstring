@@ -12,9 +12,6 @@ import (
 )
 
 func (s *server) agentBookPatchDraft(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(403, "permission_denied")
-	}
 	var body struct {
 		Version  int              `json:"version"`
 		Title    *string          `json:"title"`

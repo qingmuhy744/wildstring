@@ -108,13 +108,14 @@ func (d *driveService) driveJSON(r *http.Request, a driveAccount, method, addres
 }
 func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request, u user) error {
 	var b struct {
-		Collection    string `json:"collection"`
-		Name          string `json:"name"`
-		AccountID     string `json:"account_id"`
-		FolderID      string `json:"folder_id"`
-		CacheMaxMB    *int   `json:"cache_max_mb"`
-		DefaultAccess bool   `json:"default_access"`
-		AutoPair      bool   `json:"auto_pair"`
+		Collection      string `json:"collection"`
+		Name            string `json:"name"`
+		AccountID       string `json:"account_id"`
+		FolderID        string `json:"folder_id"`
+		CacheMaxMB      *int   `json:"cache_max_mb"`
+		InitialMemberID string `json:"initial_member_id"`
+		DefaultAccess   bool   `json:"default_access"`
+		AutoPair        bool   `json:"auto_pair"`
 	}
 	b.AutoPair = true
 	if err := readJSON(w, r, &b); err != nil {
@@ -151,13 +152,12 @@ func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request
 	if b.Collection == "music" {
 		_, err = tx.Exec(r.Context(), `INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,true,$3)`, id, b.Name, b.DefaultAccess)
 	} else {
-		access := "restricted"
-		if b.DefaultAccess {
-			access = "all"
-		}
-		_, err = tx.Exec(r.Context(), `INSERT INTO book_libraries(id,name,default_access,auto_pair) VALUES($1,$2,$3,$4)`, id, b.Name, access, b.AutoPair)
+		_, err = tx.Exec(r.Context(), `INSERT INTO book_libraries(id,name,auto_pair) VALUES($1,$2,$3)`, id, b.Name, b.AutoPair)
 	}
 	if err != nil {
+		return err
+	}
+	if err = grantInitialManager(r.Context(), tx, strings.TrimSuffix(b.Collection, "s"), id, b.InitialMemberID, u); err != nil {
 		return err
 	}
 	cache := 2048
@@ -303,8 +303,13 @@ func readDriveMusicTags(r *http.Request, tagFile *os.File, file driveFile) (obje
 	if channels < 1 {
 		return nil, failure(422, "audio_probe_failed")
 	}
+	digest := sha256.New()
+	if _, err := io.Copy(digest, io.NewSectionReader(tagFile, 0, info.Size())); err != nil {
+		return nil, err
+	}
 	bitrate, _ := strconv.Atoi(probe.Format.BitRate)
 	metadata := object{"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": normalize(album), "artists": authors, "album_artists": albumAuthors, "artist_credit": artist, "album_artist_credit": albumArtist, "track_number": musicTagNumber(tags.first("track", "tracknumber")), "disc_number": musicTagNumber(tags.first("disc", "discnumber")), "duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000, "size_bytes": info.Size(), "relative_path": file.Name, "status": "available", "has_cover": false, "added_at": time.Now().UTC()}
+	metadata["_source_sha256"] = fmt.Sprintf("%x", digest.Sum(nil))
 	for key, value := range tags.details() {
 		metadata[key] = value
 	}
@@ -332,10 +337,16 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	if b.Collection == "books" {
+		if err := d.s.requireBookLibraryManager(r, u, b.LibraryID); err != nil {
+			return err
+		}
 		return d.syncDriveBooks(w, r, b.LibraryID)
 	}
 	if b.Collection != "music" {
 		return failure(422, "invalid_request")
+	}
+	if err := musicManager(r.Context(), d.s.db, u, b.LibraryID); err != nil {
+		return err
 	}
 	driveSyncMutex.Lock()
 	defer driveSyncMutex.Unlock()
@@ -477,6 +488,8 @@ func (d *driveService) saveDriveMusicTrack(r *http.Request, library, id string, 
 	delete(metadata, "_embedded_lyrics")
 	lyricVersion := remoteText(metadata["_lyric_version"])
 	delete(metadata, "_lyric_version")
+	digest := metadata["_source_sha256"]
+	delete(metadata, "_source_sha256")
 	var coverPath *string
 	if cover, ok := metadata["_embedded_cover"].([]byte); ok {
 		path := fmt.Sprintf("drive-artwork/%x.jpg", sha256.Sum256(cover))
@@ -533,14 +546,15 @@ func (d *driveService) saveDriveMusicTrack(r *http.Request, library, id string, 
 	for key := range metadataArrays {
 		terms = append(terms, strings.Join(driveMusicNames(effective[key]), " "))
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path)
-	 VALUES($1,$2,$3,$4,hashtextextended($8,0),$5,$6,$7,$9) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes,
+	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path,source_sha256)
+	 VALUES($1,$2,$3,$4,hashtextextended($8,0),$5,$6,$7,$9,$10) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes,
+	 source_sha256=excluded.source_sha256,
 	 mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
 	 cover_path=CASE WHEN tracks.metadata->>'cover_source' IN ('online','user') THEN tracks.cover_path ELSE excluded.cover_path END,
 	 metadata=excluded.metadata||jsonb_build_object('added_at',tracks.metadata->'added_at','has_cover',
 	 CASE WHEN tracks.metadata->>'cover_source' IN ('online','user') THEN tracks.cover_path IS NOT NULL ELSE excluded.cover_path IS NOT NULL END,
 	 'cover_source',CASE WHEN tracks.metadata->>'cover_source' IN ('online','user') THEN tracks.metadata->>'cover_source' ELSE excluded.metadata->>'cover_source' END)`,
-		id, library, "gdrive/"+file.ID, metadata["size_bytes"], normalize(remoteText(effective["title"])), normalize(strings.Join(terms, " ")), effective, version, coverPath)
+		id, library, "gdrive/"+file.ID, metadata["size_bytes"], normalize(remoteText(effective["title"])), normalize(strings.Join(terms, " ")), effective, version, coverPath, digest)
 	if err != nil {
 		return "", err
 	}
@@ -574,6 +588,9 @@ func (d *driveService) saveDriveMusicTrack(r *http.Request, library, id string, 
 				return "", err
 			}
 		}
+	}
+	if err := restoreImportedTracks(ctx, tx, []string{id}); err != nil {
+		return "", err
 	}
 	return id, tx.Commit(ctx)
 }

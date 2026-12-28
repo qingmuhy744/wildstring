@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
+import { hasRole, useSpaces } from './sharing';
 import { Icon } from './icons';
 import { LyricsAlignment } from './lyrics-alignment';
 import {
@@ -15,7 +16,7 @@ import {
 import { BookCurationBatchDraftPreview, BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
 import { notifyInboxChanged } from './notifications';
-import { api, ApiError, errorCodeMessage, eventId, type User, type Track } from './api';
+import { api, ApiError, errorCodeMessage, eventId, type Track } from './api';
 import type {
   AgentConnection,
   AgentDraft,
@@ -102,7 +103,6 @@ const localizeAnalysis = (t: TFunction, text: string) => {
 
 function DraftDetail({
   draft,
-  user,
   onUpdated,
   onApplied,
   onGenerated,
@@ -110,7 +110,6 @@ function DraftDetail({
 }: {
   onDefer?: () => void;
   draft: AgentDraft;
-  user: User;
   onUpdated: (
     value: AgentDraft,
     kind: 'accept' | 'reject' | 'edit' | 'revert',
@@ -132,7 +131,7 @@ function DraftDetail({
     [tracks, setTracks] = useState<Track[]>([]);
   const isPlaylistPatch = draft.kind === 'playlist' && draft.payload.operation === 'patch';
   const original = useWorkspaceResource<{ effective: Record<string, unknown> }>(
-    draft.kind === 'metadata' && user.profile !== 'listener'
+    draft.kind === 'metadata' && draft.can_apply
       ? `/manage/tracks/${encodeURIComponent(String(draft.payload.track_id))}/metadata`
       : null,
   );
@@ -310,19 +309,14 @@ function DraftDetail({
     }
   }
   const bookCuration = draft.kind === 'book_curation' || draft.kind === 'book_curation_batch';
-  const ruleManager = user.profile === 'owner' || user.profile === 'librarian';
   const sourceLibrary = draft.before?.library_id;
+  const ruleManager = useSpaces().some(
+    (space) => space.kind === 'book' && space.id === sourceLibrary && space.role === 'manager',
+  );
   const needsRuleRefresh =
     (ruleStale && draft.status !== 'rejected' && draft.status !== 'reverted') ||
     (draft.kind === 'book_rule' && draft.result?.reason === 'book_rule_preview_stale');
-  const permitted =
-    ((draft.kind === 'book_rule' || draft.kind === 'podcast_transcript_review') && ruleManager) ||
-    draft.kind === 'playlist' ||
-    user.profile === 'owner' ||
-    ((bookCuration ||
-      draft.kind === 'book_transcript_review' ||
-      draft.kind === 'lyrics_revision') &&
-      user.profile !== 'listener');
+  const permitted = draft.can_apply;
   return (
     <article
       className={bookCuration ? 'workspace-card book-curation-workbench' : 'workspace-card'}
@@ -737,7 +731,7 @@ function DraftDetail({
       {!permitted &&
         (draft.status === 'pending' || draft.status === 'approved' || draft.revertible) && (
           <p role="alert">
-            {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.adminRequiredNote')}
+            {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.permission')}
           </p>
         )}
       {Boolean(draft.result?.automatic_error) && (
@@ -822,7 +816,6 @@ function DraftDetail({
   );
 }
 type DraftProps = {
-  user: User;
   selectedId?: string;
   initialFilter?: 'pending' | 'history';
   onChanged: () => void;
@@ -845,7 +838,6 @@ export function Drafts({
       key={JSON.stringify(ids)}
       scope={reviewScope!}
       ids={ids}
-      user={props.user}
       onChanged={props.onChanged}
       exit={onExitScope}
       onGenerated={onGenerated}
@@ -860,14 +852,12 @@ function actionable(draft: AgentDraft) {
 function TaskDrafts({
   scope,
   ids,
-  user,
   onChanged,
   exit,
   onGenerated,
 }: {
   scope: DraftReviewScope;
   ids: string[];
-  user: User;
   onChanged: () => void;
   exit: () => void;
   onGenerated: (draft: AgentDraft) => void;
@@ -1011,7 +1001,6 @@ function TaskDrafts({
         <DraftDetail
           key={current.id}
           draft={current}
-          user={user}
           onApplied={onChanged}
           onUpdated={updated}
           onGenerated={onGenerated}
@@ -1025,7 +1014,7 @@ function TaskDrafts({
   );
 }
 
-function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps) {
+function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
   const { t } = useTranslation();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [filter, setFilter] = useState<string>(initialFilter || 'pending'),
@@ -1082,7 +1071,9 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
     api<AgentPage<AgentDraft>>(
       `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
     );
-  const canReview = user.profile === 'owner';
+  const canReview = useSpaces().some(
+    (space) => space.kind === 'music' && hasRole(space.role, 'editor'),
+  );
   const metadata = useWorkspaceResource<{ total: number }>(
     canReview && filter === 'pending' ? '/agent/metadata-review/albums?limit=1' : null,
   );
@@ -1318,7 +1309,6 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
           <DraftDetail
             key={selected.id}
             draft={selected}
-            user={user}
             onGenerated={(draft) => {
               setFilter('pending');
               setOffset(0);

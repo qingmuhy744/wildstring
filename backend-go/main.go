@@ -335,6 +335,10 @@ func (s *server) protected(handler actorHandler) http.HandlerFunc {
 				return
 			}
 		}
+		if selectedLibrary(r) == "all" {
+			writeError(w, failure(422, "invalid_library_id"))
+			return
+		}
 		if err := handler(w, r, u); err != nil {
 			writeError(w, err)
 			return
@@ -444,6 +448,7 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/password", s.protected(s.changePassword))
 	s.registerPodcasts(mux)
 	s.registerBooks(mux)
+	s.registerSharing(mux)
 	s.registerAgent(mux)
 	s.registerAgentMCP(mux)
 	s.registerAgentOAuth(mux, webDir)

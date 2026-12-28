@@ -19,10 +19,10 @@ function formatSyncTime(value: string | null): string {
 }
 
 export function PodcastProgrammesAdmin({
-  canCleanResources,
+  canManageDirectory,
   onView,
 }: {
-  canCleanResources: boolean;
+  canManageDirectory: boolean;
   onView: (podcastId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -88,8 +88,10 @@ export function PodcastProgrammesAdmin({
     setNotice(null);
     setError(null);
     try {
-      const res = await api<{ updated_count: number }>('/podcasts/refresh-all', { method: 'POST' });
-      setNotice(t('podcastProgrammesAdmin.refreshAllNotice', { count: res.updated_count }));
+      const res = await api<{ refreshed_count: number }>('/podcasts/refresh-all', {
+        method: 'POST',
+      });
+      setNotice(t('podcastProgrammesAdmin.refreshAllNotice', { count: res.refreshed_count }));
       await load(true);
     } catch (reason) {
       setError(
@@ -131,7 +133,7 @@ export function PodcastProgrammesAdmin({
   }
 
   async function cleanPodcastCache(podcast: PodcastSummary) {
-    if (!canCleanResources) return;
+    if (!podcast.can_manage) return;
     setBusyId(podcast.id);
     setNotice(null);
     setError(null);
@@ -205,11 +207,17 @@ export function PodcastProgrammesAdmin({
           <h2>{t('podcastProgrammesAdmin.heading')}</h2>
           <p className="muted">{t('podcastProgrammesAdmin.headingHelp')}</p>
         </div>
-        <button type="button" disabled={refreshingAll || loading} onClick={() => void refreshAll()}>
-          {refreshingAll
-            ? t('podcastProgrammesAdmin.refreshing')
-            : t('podcastProgrammesAdmin.refreshActiveShows')}
-        </button>
+        {canManageDirectory && (
+          <button
+            type="button"
+            disabled={refreshingAll || loading}
+            onClick={() => void refreshAll()}
+          >
+            {refreshingAll
+              ? t('podcastProgrammesAdmin.refreshing')
+              : t('podcastProgrammesAdmin.refreshActiveShows')}
+          </button>
+        )}
       </div>
 
       <div className="management-metrics" aria-label={t('podcastProgrammesAdmin.metricsAriaLabel')}>
@@ -328,7 +336,7 @@ export function PodcastProgrammesAdmin({
                   )}
                 </div>
                 <div className="podcast-admin-programme-actions">
-                  {podcast.downloaded_episodes > 0 && !storage && (
+                  {podcast.can_manage && podcast.downloaded_episodes > 0 && !storage && (
                     <button
                       type="button"
                       disabled={isBusy}
@@ -340,30 +348,34 @@ export function PodcastProgrammesAdmin({
                   <button type="button" onClick={() => onView(podcast.id)}>
                     {t('podcastProgrammesAdmin.viewEpisodes')}
                   </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void refreshSingle(podcast)}
-                  >
-                    {t('podcastProgrammesAdmin.syncNow')}
-                  </button>
-                  {canCleanResources && podcast.downloaded_episodes > 0 && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void cleanPodcastCache(podcast)}
-                    >
-                      {t('podcastProgrammesAdmin.cleanZeroRefCache')}
-                    </button>
+                  {podcast.can_manage && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void refreshSingle(podcast)}
+                      >
+                        {t('podcastProgrammesAdmin.syncNow')}
+                      </button>
+                      {podcast.downloaded_episodes > 0 && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void cleanPodcastCache(podcast)}
+                        >
+                          {t('podcastProgrammesAdmin.cleanZeroRefCache')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={isBusy}
+                        onClick={() => void deleteProgramme(podcast)}
+                      >
+                        {t('podcastProgrammesAdmin.deleteFromServer')}
+                      </button>
+                    </>
                   )}
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={isBusy}
-                    onClick={() => void deleteProgramme(podcast)}
-                  >
-                    {t('podcastProgrammesAdmin.deleteFromServer')}
-                  </button>
                 </div>
               </article>
             );

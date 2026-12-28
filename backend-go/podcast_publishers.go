@@ -19,8 +19,8 @@ func (s *server) registerPodcastPublishers(mux *http.ServeMux) {
 func (s *server) listPodcastPublishers(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',p.id,'name',p.name,'podcast_count',count(s.id))
 		FROM podcast_publishers p JOIN podcast_shows s ON s.publisher_id=p.id
-		WHERE $2 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)
-		GROUP BY p.id ORDER BY lower(p.name),p.id`, u.ID, managesPodcasts(u))
+		WHERE EXISTS(SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)
+		GROUP BY p.id ORDER BY lower(p.name),p.id`, u.ID)
 	if err != nil {
 		return err
 	}
@@ -35,9 +35,9 @@ func (s *server) listPodcastPublishers(w http.ResponseWriter, r *http.Request, u
 func (s *server) podcastPublisher(w http.ResponseWriter, r *http.Request, u user) error {
 	ctx := r.Context()
 	id := r.PathValue("publisher")
-	rows, err := s.db.Query(ctx, showDocuments+` WHERE s.publisher_id=$2 AND ($3 OR EXISTS(
-		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))
-		GROUP BY s.id,f.user_id ORDER BY s.title,s.id`, u.ID, id, managesPodcasts(u))
+	rows, err := s.db.Query(ctx, showDocuments+` WHERE s.publisher_id=$2 AND EXISTS(
+		SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)
+		GROUP BY s.id,f.user_id ORDER BY s.title,s.id`, u.ID, id)
 	if err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (s *server) podcastPublisher(w http.ResponseWriter, r *http.Request, u user
 	if err != nil {
 		return err
 	}
-	if len(shows) == 0 && !managesPodcasts(u) {
+	if len(shows) == 0 {
 		return failure(404, "podcast_publisher_not_found")
 	}
 	var name string
@@ -61,8 +61,8 @@ func (s *server) podcastPublisher(w http.ResponseWriter, r *http.Request, u user
 }
 
 func (s *server) assignPodcastPublisher(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) && u.Profile != "editor" {
-		return failure(403, "scope_required")
+	if err := s.podcastRole(r, u, r.PathValue("show"), false); err != nil {
+		return err
 	}
 	var body struct {
 		Version   int     `json:"version"`
@@ -91,9 +91,10 @@ func (s *server) assignPodcastPublisher(w http.ResponseWriter, r *http.Request, 
 	}
 	defer tx.Rollback(ctx)
 	var version int
-	err = tx.QueryRow(ctx, `SELECT publisher_version FROM podcast_shows s WHERE id=$1 AND ($2 OR EXISTS(
-		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$3)) FOR UPDATE`,
-		show, managesPodcasts(u), u.ID).Scan(&version)
+	var previous *string
+	err = tx.QueryRow(ctx, `SELECT publisher_version,publisher_id FROM podcast_shows s WHERE id=$1 AND EXISTS(
+		SELECT 1 FROM podcast_visible_access a WHERE a.show_id=s.id AND a.user_id=$2) FOR UPDATE`,
+		show, u.ID).Scan(&version, &previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_not_found")
 	}
@@ -106,7 +107,7 @@ func (s *server) assignPodcastPublisher(w http.ResponseWriter, r *http.Request, 
 	identity := body.Publisher
 	if identity != nil {
 		var found bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM podcast_publishers WHERE id=$1)", *identity).Scan(&found)
+		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM podcast_shows s JOIN podcast_visible_access a ON a.show_id=s.id WHERE s.publisher_id=$1 AND a.user_id=$2)", *identity, u.ID).Scan(&found)
 		if err != nil {
 			return err
 		}
@@ -125,6 +126,9 @@ func (s *server) assignPodcastPublisher(w http.ResponseWriter, r *http.Request, 
 		identity = &id
 	}
 	if _, err := tx.Exec(ctx, "UPDATE podcast_shows SET publisher_id=$2,publisher_version=publisher_version+1 WHERE id=$1", show, identity); err != nil {
+		return err
+	}
+	if err = auditSharing(ctx, tx, u, "podcast", "family", "publisher", show, object{"before": previous, "after": identity}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

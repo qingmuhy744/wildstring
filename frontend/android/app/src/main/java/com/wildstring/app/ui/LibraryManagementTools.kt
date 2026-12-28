@@ -234,7 +234,7 @@ private fun OnlineMetadataMatcher(
 
     suspend fun load() {
         do {
-            val response = vm.repository.api().objectGet(vm.repository.url("api", "v1", "manage", "providers", "tracks", track.id))
+            val response = vm.repository.api().objectGet(vm.repository.managementUrl(requireNotNull(track.libraryId), "providers", "tracks", track.id))
             results = response
             val running = response.objects("jobs").any { it.text("status") in listOf("queued", "running") }
             if (running) delay(1500)
@@ -255,7 +255,7 @@ private fun OnlineMetadataMatcher(
                 scope.launch {
                     action.run {
                         vm.repository.api().objectPost(
-                            vm.repository.url("api", "v1", "manage", "providers", "query"),
+                            vm.repository.managementUrl(requireNotNull(track.libraryId), "providers", "query"),
                             obj("track_ids" to JsonArray().apply { add(track.id) }),
                         )
                         load()
@@ -315,7 +315,7 @@ private fun OnlineMetadataMatcher(
 internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
     val state by vm.state.collectAsStateWithLifecycle()
     val action = remember(track.id) { FeatureAction() }
-    val url = vm.repository.url("api", "v1", "manage", "tracks", track.id, "metadata")
+    val url = vm.repository.managementUrl(requireNotNull(track.libraryId), "tracks", track.id, "metadata")
     var original by remember(track.id) { mutableStateOf<JsonObject?>(null) }
     val edits = remember(track.id) { mutableStateMapOf<String, String>() }
     var restore by remember(track.id) { mutableStateOf(emptySet<String>()) }
@@ -437,7 +437,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
 internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Unit) {
     val scope = rememberCoroutineScope()
     val action = remember(track.id) { FeatureAction() }
-    val url = vm.repository.url("api", "v1", "manage", "tracks", track.id, "lyrics")
+    val url = vm.repository.managementUrl(requireNotNull(track.libraryId), "tracks", track.id, "lyrics")
     var tabIndex by remember { mutableIntStateOf(0) }
     var record by remember(track.id) { mutableStateOf<JsonObject?>(null) }
     var text by remember(track.id) { mutableStateOf("") }
@@ -515,7 +515,7 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Un
                 TextButton({
                     scope.launch {
                         action.run {
-                            val preview = vm.repository.api().objectPost("$url/preview", obj("text" to if (restore) null else text))
+                            val preview = vm.repository.api().objectPost(vm.repository.managementUrl(requireNotNull(track.libraryId), "tracks", track.id, "lyrics", "preview"), obj("text" to if (restore) null else text))
                             action.message = AppLanguage.string(R.string.lib_mgmt_preview_passed, preview.objects("lines").size)
                         }
                     }
@@ -570,9 +570,9 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Un
 }
 
 @Composable
-internal fun AlbumMetadataPanel(vm: MusicViewModel, albumId: String, dismiss: () -> Unit) {
+internal fun AlbumMetadataPanel(vm: MusicViewModel, albumId: String, libraryId: String, dismiss: () -> Unit) {
     val action = remember(albumId) { FeatureAction() }
-    val url = vm.repository.url("api", "v1", "manage", "metadata", "albums")
+    val url = vm.repository.managementUrl(libraryId, "metadata", "albums")
     var detail by remember(albumId) { mutableStateOf<JsonObject?>(null) }
     var editedAlbum by remember(albumId) { mutableStateOf<String?>(null) }
     var editedArtists by remember(albumId) { mutableStateOf<String?>(null) }
@@ -584,7 +584,7 @@ internal fun AlbumMetadataPanel(vm: MusicViewModel, albumId: String, dismiss: ()
         tracks.flatMap { it.getAsJsonArray("album_artists").map { name -> name.asString } }.distinct()
     }
     suspend fun load() {
-        detail = vm.repository.api().objectGet(url + "?album_id=" + java.net.URLEncoder.encode(albumId, "UTF-8"))
+        detail = vm.repository.api().objectGet(url + "&album_id=" + java.net.URLEncoder.encode(albumId, "UTF-8"))
         action.message = null
     }
     LaunchedEffect(albumId) { action.run { load() } }
@@ -656,7 +656,7 @@ internal fun AlbumMetadataPanel(vm: MusicViewModel, albumId: String, dismiss: ()
 }
 
 @Composable
-internal fun MetadataRefreshPrompt(vm: MusicViewModel, scopeName: String, id: String?, dismiss: () -> Unit) {
+internal fun MetadataRefreshPrompt(vm: MusicViewModel, scopeName: String, id: String, libraryId: String, dismiss: () -> Unit) {
     var missing by remember { mutableStateOf(true) }; var force by remember { mutableStateOf(false) }
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = { if (!action.busy) dismiss() }, title = { Text(stringResource(R.string.lib_mgmt_refresh_prompt_title)) }, text = {
@@ -667,7 +667,7 @@ internal fun MetadataRefreshPrompt(vm: MusicViewModel, scopeName: String, id: St
             ActionStatus(action)
         }
     }, confirmButton = { TextButton({ scope.launch { action.run {
-        val result = vm.repository.api().objectPost(vm.repository.url("api", "v1", "manage", "providers", "refresh"), obj("scope" to scopeName, "id" to id, "mode" to if (missing) "missing" else "all", "force" to force))
+        val result = vm.repository.api().objectPost(vm.repository.managementUrl(libraryId, "providers", "refresh"), obj("scope" to scopeName, "id" to id, "mode" to if (missing) "missing" else "all", "force" to force))
         val queued = result.number("queued").toInt(); val active = result.number("already_active").toInt(); val upgraded = result.number("upgraded").toInt(); val intents = result.number("refresh_intents").toInt()
         action.message = if (queued == 0 && active == result.number("total").toInt() && upgraded + intents == 0) {
             AppLanguage.string(R.string.lib_mgmt_refresh_already_active, result.number("total").toInt())

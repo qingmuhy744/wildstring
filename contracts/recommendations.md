@@ -60,7 +60,7 @@ Web 与 Android 允许取消已保存但已停用的来源，禁止新选不可�
 
 响应 `{id,items,wanted_items,generated_at,next_refresh_at,status,cached,stale,warnings,degraded,source_status,connection_id,scope}`。status 是 `disabled|manual|ready|empty|unavailable`；scope 固定 `new_to_library_not_new_release`，表示发现尚未收藏的音乐，不声称是新发行。
 
-条目 `{external_id,name,artists,album,source_url,reason,evidence:[{source,summary,url}],local_track,local_versions,wanted}`。external_id 为 `lastfm:` 或 `apple_music:` 加艺人和标题归一化摘要。跨来源重复曲目沿用已有反馈 ID，显示来源以 evidence 为准。无专辑资料时 album=null。source_url 只提供 Apple Music 或 Last.fm 的 HTTPS 资料页，无法确认则为空。按标题、署名艺人以及候选提供的专辑匹配所选可见曲库中的可用录音。「全部曲库」按所有可访问的库匹配。任意一首匹配即可排除一条新推荐。一个可播放版本通过 local_track 返回，多个版本通过 local_versions 返回。
+条目 `{external_id,name,artists,album,source_url,reason,evidence:[{source,summary,url}],local_track,local_versions,wanted}`。external_id 为 `lastfm:` 或 `apple_music:` 加艺人和标题归一化摘要。跨来源重复曲目沿用已有反馈 ID，显示来源以 evidence 为准。无专辑资料时 album=null。source_url 只提供 Apple Music 或 Last.fm 的 HTTPS 资料页，无法确认则为空。按标题、署名艺人以及候选提供的专辑匹配所选可见曲库中的可用录音。未指定库时按账号勾选的显示库匹配。任意一首匹配即可排除一条新推荐。一个可播放版本通过 local_track 返回，多个版本通过 local_versions 返回。
 
 want 保存当时安全元数据，换批后仍出现在 items 和独立 wanted_items。默认列表隐藏其中已收录的条目，「想听」仍显示并提供播放或选择版本。dismiss 跨批在模型筛选前生效。读取缓存会重新匹配并更新收藏条目的提示。带候选索引的批次可重算来源统计，首次换批以前的旧统计保留生成时的数值。want 清单不执行下载、导入或文件操作。
 

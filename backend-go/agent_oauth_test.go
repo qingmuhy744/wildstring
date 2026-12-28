@@ -38,7 +38,7 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec(ctx, `DELETE FROM users WHERE id=$1`, id)
-	if _, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','listener')`, id); err != nil {
+	if _, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','user')`, id); err != nil {
 		t.Fatal(err)
 	}
 	remoteHost := "2001:db8::" + id[:4]

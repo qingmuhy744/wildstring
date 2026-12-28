@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
+import { api, type User } from './api';
 
-type CatalogPolicy = { version: number; allow_user_subscriptions: boolean; can_add: boolean };
+type CatalogPolicy = {
+  version: number;
+  allow_user_subscriptions: boolean;
+  can_add: boolean;
+  blocked_user_ids: string[];
+};
 
-export function useCanAddPodcast(userId: string, canManage: boolean) {
+export function useCanAddPodcast(userId: string) {
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     let active = true;
@@ -23,19 +28,25 @@ export function useCanAddPodcast(userId: string, canManage: boolean) {
       window.removeEventListener('focus', load);
     };
   }, [userId]);
-  return canManage || allowed;
+  return allowed;
 }
 
 export function PodcastCatalogSettings() {
   const { t } = useTranslation();
   const [policy, setPolicy] = useState<CatalogPolicy | null>(null);
+  const [members, setMembers] = useState<User[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   useEffect(() => {
     let active = true;
-    void api<CatalogPolicy>('/podcasts/catalog-settings')
-      .then((value) => {
-        if (active) setPolicy(value);
+    void Promise.all([
+      api<CatalogPolicy>('/podcasts/catalog-settings'),
+      api<{ items: User[] }>('/manage/users'),
+    ])
+      .then(([value, users]) => {
+        if (!active) return;
+        setPolicy(value);
+        setMembers(users.items.filter(({ profile }) => profile === 'user'));
       })
       .catch((error: Error) => {
         if (active) setMessage(error.message);
@@ -55,6 +66,7 @@ export function PodcastCatalogSettings() {
           body: JSON.stringify({
             version: policy.version,
             allow_user_subscriptions: policy.allow_user_subscriptions,
+            blocked_user_ids: policy.blocked_user_ids,
           }),
         }),
       );
@@ -66,6 +78,7 @@ export function PodcastCatalogSettings() {
       setBusy(false);
     }
   }
+  const blocked = policy?.blocked_user_ids ?? [];
   return (
     <section className="management-card" aria-label={t('podcastCatalogSettings.cardTitle')}>
       <h2>{t('podcastCatalogSettings.cardTitle')}</h2>
@@ -84,6 +97,29 @@ export function PodcastCatalogSettings() {
             <span>{t('podcastCatalogSettings.allowUserSubscriptions')}</span>
           </label>
           <p className="muted">{t('podcastCatalogSettings.allowUserSubscriptionsHelp')}</p>
+          {members.length > 0 && policy.allow_user_subscriptions && (
+            <details>
+              <summary>{t('podcastCatalogSettings.members')}</summary>
+              {members.map(({ id, username }) => (
+                <label className="music-library-grant-option" key={id}>
+                  <input
+                    type="checkbox"
+                    checked={!blocked.includes(id)}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setPolicy({
+                        ...policy,
+                        blocked_user_ids: event.target.checked
+                          ? blocked.filter((item) => item !== id)
+                          : [...blocked, id],
+                      })
+                    }
+                  />
+                  <span>{username}</span>
+                </label>
+              ))}
+            </details>
+          )}
           <button type="button" disabled={busy} onClick={() => void save()}>
             {busy ? t('podcastCatalogSettings.saving') : t('podcastCatalogSettings.saveButton')}
           </button>

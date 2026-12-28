@@ -1,3 +1,4 @@
+import { useSpaces, hasRole } from './sharing';
 import { copyTextToClipboard } from './clipboard';
 import { setAssistantSendMode, useAssistantSendMode } from './assistant-send-mode';
 import { McpOnboarding } from './mcp-onboarding';
@@ -813,6 +814,16 @@ function OAuthConnections() {
 }
 
 export function ToolCredentials({ user }: { user: User }) {
+  const spaces = useSpaces();
+  function permitted(scope: string) {
+    if (scope === 'diagnostics:read') return isOwner(user);
+    if (scope === 'library:manage') return spaces.some((space) => hasRole(space.role, 'editor'));
+    if (scope === 'lyrics:review' || scope === 'tasks:write')
+      return spaces.some((space) => space.kind === 'music' && hasRole(space.role, 'editor'));
+    if (scope === 'books:review')
+      return spaces.some((space) => space.kind === 'book' && hasRole(space.role, 'editor'));
+    return true;
+  }
   const { t } = useTranslation();
   const list = useWorkspaceResource<AgentPage<ToolCredential>>('/agent/credentials?limit=100');
   const [name, setName] = useState(''),
@@ -913,14 +924,7 @@ export function ToolCredentials({ user }: { user: User }) {
                 </legend>
                 <div className="workspace-check-grid">
                   {Object.keys(scopeKeys)
-                    .filter(
-                      (key) =>
-                        isOwner(user) ||
-                        (key !== 'diagnostics:read' &&
-                          (!['lyrics:review', 'books:review', 'books:text'].includes(key) ||
-                            user.profile !== 'listener') &&
-                          (key !== 'library:manage' || user.profile === 'librarian')),
-                    )
+                    .filter(permitted)
                     .map((key) => (
                       <label className="workspace-check" key={key}>
                         <input

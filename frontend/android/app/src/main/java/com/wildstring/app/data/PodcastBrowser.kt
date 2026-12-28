@@ -5,6 +5,7 @@ import com.wildstring.app.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import retrofit2.HttpException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,7 +104,16 @@ class PodcastBrowser(
                 if (active()) { lastDetailFetch[id] = System.nanoTime() / 1_000_000; putDetail(detail) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (active()) mutable.update { it.copy(detailErrors = it.detailErrors + (id to AppLanguage.string(R.string.pod_brw_episodes_failed, friendlyError(e)))) }
+                if (active()) {
+                    val denied = e is HttpException && e.code() in setOf(403, 404)
+                    mutable.update { state ->
+                        state.copy(
+                            details = if (denied) state.details - id else state.details,
+                            podcasts = if (denied) state.podcasts.filterNot { it.id == id } else state.podcasts,
+                            detailErrors = state.detailErrors + (id to AppLanguage.string(R.string.pod_brw_episodes_failed, friendlyError(e))),
+                        )
+                    }
+                }
             } finally {
                 if (active()) {
                     mutable.update { it.copy(loadingDetails = it.loadingDetails - id) }

@@ -1,0 +1,265 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func (s *server) requireBookAccess(r *http.Request, u user, action string) error {
+	var membership mediaSpace
+	err := s.db.QueryRow(r.Context(), `SELECT g.role FROM books b
+		JOIN book_library_grants g ON g.library_id=b.library_id AND g.user_id=$1
+		WHERE b.id=$2 AND b.trashed_at IS NULL`, u.ID, r.PathValue("book")).Scan(&membership.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "book_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if action == "edit" && membership.canEdit() || membership.Role == "manager" && (action == "manage" || action == "delete" && u.Profile == "owner") {
+		return nil
+	}
+	return failure(403, "permission_denied")
+}
+
+func (s *server) requireBookLibraryManager(r *http.Request, u user, library string) error {
+	space, err := s.space(r.Context(), u, "book", library)
+	if err != nil {
+		return err
+	}
+	if space.Role != "manager" {
+		return failure(403, "permission_denied")
+	}
+	return nil
+}
+
+type parsedUploadBook struct {
+	title    string
+	authors  []string
+	chapters []bookChapter
+	assets   map[string][]byte
+	total    int
+	digest   string
+}
+
+func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedUploadBook, error) {
+	p := parsedUploadBook{authors: []string{}}
+	var err error
+	switch ext {
+	case ".epub":
+		p.title, p.authors, p.chapters, p.assets, err = parseBookEPUBFull(data)
+	case ".pdf":
+		p.chapters, err = parseBookPDF(ctx, data)
+	case ".txt":
+		p.chapters, err = parseBookTXT(data)
+	default:
+		return p, failure(422, "unsupported_ebook_format")
+	}
+	if err != nil {
+		return p, err
+	}
+	for _, c := range p.chapters {
+		for _, b := range c.Blocks {
+			p.total += b.CharLen
+		}
+	}
+	hash := sha256.Sum256(data)
+	p.digest = hex.EncodeToString(hash[:])
+	return p, nil
+}
+
+func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub mediaSubmission, parsed parsedUploadBook, data []byte, attachID string, space mediaSpace) error {
+	ctx := r.Context()
+	if space.StorageMode != "copy" {
+		return failure(409, "book_upload_library_required")
+	}
+	id, err := agentID()
+	if err != nil {
+		return err
+	}
+	ext := strings.ToLower(filepath.Ext(sub.FileName))
+	dir := id
+	if attachID != "" {
+		dir = attachID
+		sub.Data["attach_id"] = attachID
+	}
+	sub.Path = filepath.Join("books", sub.LibraryID, dir, id+ext)
+	sub.Data["sha256"] = parsed.digest
+	var remote *driveUploadedBook
+	var rollback func()
+	if space.StorageBackend == "gdrive" {
+		service := &driveService{s: s, client: driveHTTPClient}
+		remote, err = service.beginBookUpload(r, u, sub.LibraryID, sub.FileName, sub.ContentType, data)
+		if err != nil {
+			return err
+		}
+		sub.Path = "gdrive/" + remote.id + ext
+		rollback = func() { service.discardUploadedBook(r, remote) }
+	} else {
+		root, closeRoot, err := s.bookStorageRoot(ctx, sub.LibraryID)
+		if err != nil {
+			return err
+		}
+		defer closeRoot()
+		if err = root.MkdirAll(filepath.Dir(sub.Path), 0700); err != nil {
+			return err
+		}
+		f, err := root.OpenFile(sub.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		rollback = func() { _ = root.Remove(sub.Path) }
+		_, writeErr := f.Write(data)
+		if err = errors.Join(writeErr, f.Close()); err != nil {
+			rollback()
+			return err
+		}
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rollback()
+		}
+	}()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	pending := space.pending()
+	if pending {
+		id, err = s.enqueueSubmission(ctx, tx, sub)
+	} else {
+		id, err = storeUploadedBook(ctx, tx, id, sub, parsed)
+	}
+	if err != nil {
+		return err
+	}
+	if remote != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size)
+        VALUES($1,$2,$3,$4,'ebook',$5)`, sub.LibraryID, remote.id, remote.version, id, len(data)); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	committed = true
+	if pending {
+		writeJSON(w, 202, object{"status": "pending", "submission_id": id})
+	} else {
+		writeJSON(w, 201, object{"id": id})
+	}
+	return nil
+}
+
+func (s *server) publishSharedBook(ctx context.Context, tx pgx.Tx, sub mediaSubmission) (string, error) {
+	root, closeRoot, err := s.bookStorageRoot(ctx, sub.LibraryID)
+	if err != nil {
+		return "", err
+	}
+	defer closeRoot()
+	data, err := root.ReadFile(sub.Path)
+	if err != nil {
+		return "", failure(409, "book_file_unavailable")
+	}
+	ext := filepath.Ext(sub.Path)
+	parsed, err := parseUploadedBook(ctx, ext, data)
+	if err != nil {
+		return "", err
+	}
+	if sub.Data["sha256"] != parsed.digest {
+		return "", failure(409, "book_repair_source_changed")
+	}
+	id := strings.TrimSuffix(filepath.Base(sub.Path), ext)
+	return storeUploadedBook(ctx, tx, id, sub, parsed)
+}
+
+func storeUploadedBook(ctx context.Context, tx pgx.Tx, id string, sub mediaSubmission, parsed parsedUploadBook) (string, error) {
+	if attachID, ok := sub.Data["attach_id"].(string); ok {
+		id = attachID
+		result, err := tx.Exec(ctx, `UPDATE books b SET path=$2,sha256=$3,chapters=$4,total_chars=$5,
+			reader_revision=gen_random_uuid()::text,metadata_version=metadata_version+1
+			WHERE id=$1 AND library_id=$6 AND path='' AND trashed_at IS NULL`,
+			id, sub.Path, parsed.digest, parsed.chapters, parsed.total, sub.LibraryID)
+		if err != nil {
+			return "", err
+		}
+		if result.RowsAffected() != 1 {
+			return "", failure(409, "book_ebook_already_attached")
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,added_by)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, sub.LibraryID, sub.Title, sub.Data["authors"], sub.Path, parsed.digest, parsed.chapters, parsed.total, sub.SubmitterID); err != nil {
+			return "", err
+		}
+	}
+	return id, storeBookAssets(ctx, tx, id, parsed.assets)
+}
+
+func (s *server) bookTrash(w http.ResponseWriter, r *http.Request, u user) error {
+	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',b.id,'title',b.title,'library_id',b.library_id)
+        FROM books b JOIN book_libraries l ON l.id=b.library_id
+        WHERE b.trashed_at IS NOT NULL AND `+canManageBook+` AND ($3='' OR b.library_id=$3)
+		ORDER BY b.trashed_at DESC,b.id`, u.ID, u.Profile, r.URL.Query().Get("library_id"))
+	if err != nil {
+		return err
+	}
+	items, err := collectJSON(rows)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"items": items})
+	return nil
+}
+
+func (s *server) changeBookAvailability(w http.ResponseWriter, r *http.Request, u user) error {
+	ctx := r.Context()
+	action := r.PathValue("action")
+	id := r.PathValue("book")
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var lib string
+	var manage, mine, used bool
+	err = tx.QueryRow(ctx, `SELECT b.library_id,`+canManageBook+`,coalesce(b.added_by=$1,false),b.used_by_other
+        FROM books b JOIN book_libraries l ON l.id=b.library_id
+        WHERE b.id=$3 AND (b.trashed_at IS NOT NULL)=$4 AND `+visibleBookLibrary+` FOR UPDATE OF b`, u.ID, u.Profile, id, action == "restore").Scan(&lib, &manage, &mine, &used)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "book_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if action == "withdraw" {
+		if !mine {
+			return failure(403, "permission_denied")
+		}
+		if used {
+			return failure(409, "book_already_used")
+		}
+	} else if !manage {
+		return failure(403, "permission_denied")
+	}
+	if _, err = tx.Exec(ctx, `UPDATE books SET trashed_at=CASE WHEN $2 THEN NULL ELSE now() END WHERE id=$1`, id, action == "restore"); err != nil {
+		return err
+	}
+	if err = auditSharing(ctx, tx, u, "book", lib, action, id, nil); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"ok": true})
+	return nil
+}

@@ -1,9 +1,9 @@
+import { openBookLibrary, grantRole, login, manageTab, section, test } from './helpers';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 
@@ -58,7 +58,6 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
         name,
         source_roots: [source],
         paused_source_roots: [source],
-        default_access: 'all',
         storage_mode: 'hardlink',
       },
     });
@@ -72,7 +71,6 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     const sections = panel.locator('.book-library-section');
     await expect(sections.locator(':scope > h3')).toHaveText([
       '扫描与便携清单',
-      '成员访问授权',
       '存储与迁移',
       '危险操作',
     ]);
@@ -121,7 +119,7 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     const dual = books.items.find((book: { has_audiobook: boolean }) => book.has_audiobook);
     expect(dual.has_ebook).toBe(true);
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(library.id);
+    await openBookLibrary(page, library.id);
     const grid = page.locator('.bookshelf-grid');
     const cards = grid.getByRole('checkbox');
     await page.getByRole('button', { name: '批量管理' }).click();
@@ -159,9 +157,8 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     await expect(grid.getByText('吴编辑 · 周作者')).toHaveCount(3);
 
     await page.getByRole('button', { name: '全选当前' }).click();
-    await page.getByLabel('书库', { exact: true }).selectOption('');
+    await page.getByRole('button', { name: '清空选择' }).click();
     await expect(page.getByRole('status').filter({ hasText: '已选 0 本' })).toBeVisible();
-    await page.getByLabel('书库', { exact: true }).selectOption(library.id);
     await expect(cards).toHaveCount(3);
     await page.getByRole('button', { name: '全选当前' }).click();
     page.once('dialog', async (dialog) => {
@@ -198,9 +195,10 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     };
     const reader = await page.request.post('/api/v1/manage/users', {
       headers,
-      data: { ...credentials, profile: 'listener', library_ids: [] },
+      data: { ...credentials, profile: 'user', library_ids: [] },
     });
     expect(reader.status()).toBe(201);
+    await grantRole(page.request, 'book/' + library.id, (await reader.json()).id, 'viewer');
     const context = await page
       .context()
       .browser()!
@@ -217,7 +215,7 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
       const member = await context.newPage();
       await member.goto(page.url());
       await section(member, '书架');
-      await member.getByLabel('书库', { exact: true }).selectOption(library.id);
+      await openBookLibrary(member, library.id);
       await member.getByRole('button', { name: '批量管理' }).click();
       await member.getByRole('button', { name: '全选当前' }).click();
       for (const name of ['编辑元数据', '重新扫描', '移除电子书', '移除有声书', '删除']) {

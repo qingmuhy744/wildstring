@@ -9,7 +9,7 @@ data class DiscSummary(val number: Int, @SerializedName("track_count") val track
     @SerializedName("duration_ms") val durationMs: Long, val offset: Int)
 data class Page<T>(val items: List<T>, val total: Int, val limit: Int, val offset: Int, val discs: List<DiscSummary>? = null)
 data class Account(val id: String, val username: String,
-    val profile: String = "listener", val enabled: Boolean = true, val version: Int = 1,
+    val profile: String = "user", val enabled: Boolean = true, val version: Int = 1,
     @SerializedName("display_name") val displayName: String? = null,
     val email: String? = null,
     /** Interface language stored on the account: "auto" | "zh" | "en". */
@@ -18,9 +18,7 @@ data class Account(val id: String, val username: String,
     @get:StringRes
     val profileLabelRes: Int get() = when (profile) {
         "owner" -> R.string.model_profile_owner
-        "librarian" -> R.string.model_profile_librarian
-        "editor" -> R.string.model_profile_editor
-        else -> R.string.model_profile_listener
+        else -> R.string.model_profile_user
     }
     val profileLabel: String get() = AppLanguage.string(profileLabelRes)
 }
@@ -103,6 +101,7 @@ data class Album(val id: String, val title: String, val artists: List<String>,
     @SerializedName("release_date") val releaseDate: String? = null,
     val label: String? = null, val genres: List<String>? = null,
     val description: String? = null, @SerializedName("metadata_version") val metadataVersion: Long = 0,
+    @SerializedName("library_id") val libraryId: String? = null,
 ) {
     val metadataLine: String get() = listOfNotNull(releaseDate?.take(4), label, genres?.joinToString(" / "))
         .filter { it.isNotBlank() }.joinToString(" · ")
@@ -268,12 +267,18 @@ data class PodcastSummary(
     val publisher: PodcastPublisher? = null,
     @SerializedName("publisher_version") val publisherVersion: Int = 1,
     val followed: Boolean = false,
+    @SerializedName("can_share") val canShare: Boolean = false,
+    @SerializedName("can_manage") val canManage: Boolean = false,
+    @SerializedName("can_edit") val canEdit: Boolean = false,
 )
 
 data class MusicLibrarySource(val id: String, val root: String)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
     val version: Int = 1,
-    val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null)
+    val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null,
+    val role: LibraryRole? = null, val displayed: Boolean = false,
+    @SerializedName("require_confirmation") val requireConfirmation: Boolean = false,
+)
 data class AccountList(val items: List<Account>)
 data class PodcastFollow(val followed: Boolean)
 data class PodcastDownloadSettings(val version: Int = 1,

@@ -160,7 +160,7 @@ internal fun SongActionsSheet(
                     }
                 }
             }
-            if (state.account?.profile in listOf("owner", "librarian", "editor")) {
+            if (state.canEditMusic(track.libraryId)) {
                 Spacer(Modifier.height(8.dp))
                 SongGridRow(Modifier.background(colors.surfaceContainerHighest, RoundedCornerShape(16.dp))) {
                     ActionCell(stringResource(R.string.track_edit), Icons.Default.Edit) { onFeature("metadata") }

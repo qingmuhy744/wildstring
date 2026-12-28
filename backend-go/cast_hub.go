@@ -783,7 +783,7 @@ func (s *server) castTrack(r *http.Request, u user, id string) (object, error) {
 		}
 		var library, title string
 		var authors []string
-		if err = s.db.QueryRow(ctx, "SELECT library_id,title,authors FROM books WHERE id=$1", book).Scan(&library, &title, &authors); err != nil || s.allowedBookLibrary(r, u, library) != nil {
+		if err = s.db.QueryRow(ctx, "SELECT library_id,title,authors FROM books WHERE id=$1 AND trashed_at IS NULL", book).Scan(&library, &title, &authors); err != nil || s.allowedBookLibrary(r, u, library) != nil {
 			return nil, failure(404, "track_not_found")
 		}
 		files, err := s.bookAudioFiles(r, book)

@@ -220,7 +220,7 @@ func (s *server) repairBookContent(r *http.Request, root *os.Root, name, id stri
 	if _, err = tx.Exec(r.Context(), `DELETE FROM book_ebook_assets WHERE book_id=$1`, id); err != nil {
 		return err
 	}
-	if err = storeBookAssets(r, tx, id, assets); err != nil {
+	if err = storeBookAssets(r.Context(), tx, id, assets); err != nil {
 		return err
 	}
 	return tx.Commit(r.Context())

@@ -18,16 +18,12 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 		return failure(403, "owner_required")
 	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
-		return err
-	}
 	var b struct {
 		Name                 string   `json:"name"`
 		SourceRoots          []string `json:"source_roots"`
 		PausedSourceRoots    []string `json:"paused_source_roots"`
 		ManagedRoot          *string  `json:"managed_root"`
 		StorageMode          *string  `json:"storage_mode"`
-		DefaultAccess        *string  `json:"default_access"`
 		AutoPair             *bool    `json:"auto_pair"`
 		ExternalMetadataMode *string  `json:"external_metadata_mode"`
 		IgnorePatterns       []string `json:"ignore_patterns"`
@@ -42,6 +38,9 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	}
 	var currentRoot string
 	if err := s.db.QueryRow(r.Context(), `SELECT managed_root FROM book_libraries WHERE id=$1`, id).Scan(&currentRoot); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return failure(404, "book_library_not_found")
+		}
 		return err
 	}
 	displayRoot := filepath.Join(s.media.Name(), "books", id)
@@ -52,9 +51,6 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 		return failure(409, "library_migration_required")
 	}
 
-	if b.DefaultAccess != nil && *b.DefaultAccess != "all" && *b.DefaultAccess != "restricted" {
-		return failure(422, "invalid_request")
-	}
 	if b.ExternalMetadataMode != nil && *b.ExternalMetadataMode != "sanitized" && *b.ExternalMetadataMode != "off" {
 		return failure(422, "invalid_request")
 	}
@@ -96,11 +92,11 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	var access, mode, metadataMode string
+	var mode, metadataMode string
 	var auto bool
 	var version int
 	var currentPatterns []string
-	if err = tx.QueryRow(r.Context(), `SELECT default_access,auto_pair,version,storage_mode,external_metadata_mode,ignore_patterns FROM book_libraries WHERE id=$1 FOR UPDATE`, id).Scan(&access, &auto, &version, &mode, &metadataMode, &currentPatterns); err != nil {
+	if err = tx.QueryRow(r.Context(), `SELECT auto_pair,version,storage_mode,external_metadata_mode,ignore_patterns FROM book_libraries WHERE id=$1 FOR UPDATE`, id).Scan(&auto, &version, &mode, &metadataMode, &currentPatterns); err != nil {
 		return err
 	}
 	if version != b.Version {
@@ -124,13 +120,10 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	if b.IgnorePatterns == nil {
 		patterns = currentPatterns
 	}
-	if b.DefaultAccess != nil {
-		access = *b.DefaultAccess
-	}
 	if b.AutoPair != nil {
 		auto = *b.AutoPair
 	}
-	if _, err = tx.Exec(r.Context(), `UPDATE book_libraries SET name=$2,default_access=$3,auto_pair=$4,version=version+1,external_metadata_mode=$5,ignore_patterns=$6 WHERE id=$1`, id, b.Name, access, auto, metadataMode, patterns); err != nil {
+	if _, err = tx.Exec(r.Context(), `UPDATE book_libraries SET name=$2,auto_pair=$3,version=version+1,external_metadata_mode=$4,ignore_patterns=$5 WHERE id=$1`, id, b.Name, auto, metadataMode, patterns); err != nil {
 		return err
 	}
 	ids := make([]string, 0, len(sources))
@@ -146,28 +139,16 @@ func (s *server) updateBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	item := bookLibraryJSON(id, b.Name, access, auto, version+1, true, s.media.Name())
-	item["sources"] = sources
-	if currentRoot != "" {
-		item["managed_root"] = currentRoot
-	}
-	item["storage_mode"] = mode
-	item["external_metadata_mode"] = metadataMode
-	item["ignore_patterns"] = patterns
 	if err = s.ignoreMatchingBookPending(r.Context(), id, patterns); err != nil {
 		return err
 	}
-	writeJSON(w, 200, item)
-	return nil
+	return s.writeBookLibrary(w, r, u, id, 200)
 }
 func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u user) error {
 	if u.Profile != "owner" {
 		return failure(403, "owner_required")
 	}
 	id := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, id); err != nil {
-		return err
-	}
 	storage, closeStorage, err := s.bookStorageRoot(r.Context(), id)
 	if err != nil {
 		return err
@@ -186,7 +167,7 @@ func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u use
 			return err
 		}
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM book_libraries WHERE id=$1`, id); err != nil {
+	if _, err := s.db.Exec(r.Context(), `WITH removed AS (DELETE FROM book_libraries WHERE id=$1 RETURNING id) DELETE FROM media_submissions WHERE kind='book' AND library_id IN (SELECT id FROM removed)`, id); err != nil {
 		return err
 	}
 	if err := storage.RemoveAll("books/" + id); err != nil {
@@ -196,8 +177,8 @@ func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) deleteBook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "delete"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -330,8 +311,8 @@ func (s *server) completeBookProgress(w http.ResponseWriter, r *http.Request, u 
 	return nil
 }
 func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "delete"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
@@ -425,8 +406,8 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) rescanBook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "manage"); err != nil {
+		return err
 	}
 	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {

@@ -42,12 +42,12 @@ func parseAlbumDraft(raw json.RawMessage) (albumDraftChange, error) {
 
 // Resolve the display name and artists from the same visible album as the catalog.
 func currentDraftAlbum(ctx context.Context, tx pgx.Tx, u user, library, album string) (albumDraftState, error) {
+	return readDraftAlbum(ctx, tx, u, library, album, visibleTracks+" AND "+canEditMusic)
+}
+func readDraftAlbum(ctx context.Context, tx pgx.Tx, u user, library, album, scope string) (albumDraftState, error) {
 	var state albumDraftState
-	if err := agentReviewPermission(u); err != nil {
-		return state, err
-	}
 	state.Album = album
-	err := tx.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`), album AS (
+	err := tx.QueryRow(ctx, `WITH visible AS (`+scope+`), album AS (
  SELECT library_id,min(metadata->>'album') AS title,(array_agg(metadata->'album_artists' ORDER BY id))[1] AS artists,array_agg(id ORDER BY id) AS ids
  FROM visible WHERE metadata->>'status'='available' AND metadata->>'album_id'=$4 GROUP BY library_id)
  SELECT a.library_id,a.title,a.artists,a.ids,coalesce(m.version,0),coalesce(m.description,'') FROM album a

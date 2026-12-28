@@ -29,12 +29,12 @@ func (s *server) bookAudioTranscriptAvailable(r *http.Request, libID string) boo
 }
 
 func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(http.StatusForbidden, "books_write_forbidden")
+	if err := s.requireBookAccess(r, u, "edit"); err != nil {
+		return err
 	}
 	bookID := r.PathValue("book")
 	var libID string
-	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, bookID).Scan(&libID); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1 AND trashed_at IS NULL`, bookID).Scan(&libID); err != nil {
 		return failure(http.StatusNotFound, "book_not_found")
 	}
 	if err := s.allowedBookLibrary(r, u, libID); err != nil {
@@ -178,7 +178,7 @@ func (s *server) getBookChapterTranscript(w http.ResponseWriter, r *http.Request
 		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	var libID string
-	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, bookID).Scan(&libID); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1 AND trashed_at IS NULL`, bookID).Scan(&libID); err != nil {
 		return failure(http.StatusNotFound, "book_not_found")
 	}
 	if err := s.allowedBookLibrary(r, u, libID); err != nil {
@@ -199,7 +199,11 @@ func (s *server) getBookChapterTranscript(w http.ResponseWriter, r *http.Request
 	}
 	ch := chapters[chapterIdx]
 	snap := snapshotChapter(ch, files[ch.FileIndex], "")
-	resp := object{"can_transcribe": u.Profile != "listener", "configured": configured, "remote": isRemote, "job": nil, "segments": nil}
+	space, err := s.space(r.Context(), u, "book", libID)
+	if err != nil {
+		return err
+	}
+	resp := object{"can_transcribe": space.canEdit(), "configured": configured, "remote": isRemote, "job": nil, "segments": nil}
 	var job, segments json.RawMessage
 	var mode *string
 	err = s.db.QueryRow(r.Context(), `SELECT to_jsonb(j)-'extra_options_json',j.extra_options_json->>'content_mode',
@@ -223,7 +227,7 @@ func (s *server) getBookChapterTranscriptReference(w http.ResponseWriter, r *htt
 		return failure(http.StatusNotFound, "book_chapter_not_found")
 	}
 	var libID string
-	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, bookID).Scan(&libID); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1 AND trashed_at IS NULL`, bookID).Scan(&libID); err != nil {
 		return failure(http.StatusNotFound, "book_not_found")
 	}
 	if err := s.allowedBookLibrary(r, u, libID); err != nil {
@@ -272,7 +276,7 @@ func (s *server) getBookChapterTranscriptReference(w http.ResponseWriter, r *htt
 
 	var refLibID, refTitle, refPath, refSHA string
 	var refChapters []bookChapter
-	err = s.db.QueryRow(r.Context(), `SELECT library_id, title, path, sha256, chapters FROM books WHERE id=$1`, targetID).
+	err = s.db.QueryRow(r.Context(), `SELECT library_id, title, path, sha256, chapters FROM books WHERE id=$1 AND trashed_at IS NULL`, targetID).
 		Scan(&refLibID, &refTitle, &refPath, &refSHA, &refChapters)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if !explicitRef {

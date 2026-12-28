@@ -45,7 +45,7 @@ func TestDriveOAuthFixture(t *testing.T) {
 	if _, err = db.Exec(ctx, schema+serverSettingsSchema+booksSchema+string(musicSQL)+string(driveSQL)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('owner2','owner2','unused','owner'),('listener','listener','unused','listener') ON CONFLICT DO NOTHING`); err != nil {
+	if _, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('owner2','owner2','unused','owner'),('listener','listener','unused','user') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(ctx, `INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,'owner',now()+interval '1 day'),($2,'owner2',now()+interval '1 day'),($3,'listener',now()+interval '1 day') ON CONFLICT DO NOTHING`, tokenHash("owner-fixture"), tokenHash("owner2-fixture"), tokenHash("listener-fixture")); err != nil {
@@ -463,7 +463,7 @@ func TestDriveOAuthFixture(t *testing.T) {
 	if err = uploadForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	uploadReq := httptest.NewRequest("POST", "/api/v1/books/upload", &uploadBody)
+	uploadReq := httptest.NewRequest("POST", "/api/v1/books", &uploadBody)
 	uploadReq.AddCookie(&http.Cookie{Name: cookieName, Value: "owner-fixture"})
 	uploadReq.Header.Set("X-Wildstring-Client", "web")
 	uploadReq.Header.Set("Content-Type", uploadForm.FormDataContentType())

@@ -1,0 +1,360 @@
+package com.wildstring.app
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.wildstring.app.data.text
+import com.wildstring.app.ui.MusicViewModel
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.mockwebserver.*
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class SharingWorkflowTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val writes = LinkedBlockingQueue<Pair<String, JsonObject>>()
+    private val previews = AtomicInteger()
+    private var version = 1
+    private var contentType = "text/plain"
+    private var original: ByteArray? = null
+    private val audio get() = contentType == "audio/mpeg"
+    @Volatile private var secondVisible = true
+    @Volatile private var allHidden = false
+    @Volatile private var familyVisible = true
+    @Volatile private var missing = true
+    private val scopes = LinkedBlockingQueue<String>()
+    private val book = """{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction",
+        "has_ebook":true,"role":"contributor","tags":["旅行"]}"""
+    private val books = """{"kind":"book","id":"fiction","name":"家庭文集","storage_mode":"copy","role":"contributor","displayed":true,"require_confirmation":true}"""
+    private fun libraries() = """[
+        {"kind":"music","id":"family","name":"家庭音乐","storage_mode":"copy","role":"manager","displayed":$familyVisible,"require_confirmation":true},
+        {"kind":"music","id":"jazz","name":"爵士收藏","storage_mode":"copy","role":"viewer","displayed":$secondVisible,"require_confirmation":false}
+    ]"""
+    private val show = """{"id":"radio","title":"夜航电台","author":"江月","feed_url":"https://example.invalid/radio",
+        "followed":true,"can_share":true,"description":"沿河的声音","total_episodes":0}"""
+    private fun submission() = """{"id":"novel","kind":"${if (audio) "music" else "book"}","title":"长河 · 河畔的四季与一场久别重逢",
+        "submitter":"reader01","version":$version,"status":"pending","can_review":true,"library_name":"家人的收藏",
+        "preview_url":"/api/v1/sharing/submissions/novel/preview","mine":true,
+        "preview_type":"$contentType"}"""
+
+    private val dispatcher = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+            val path = request.requestUrl!!.encodedPath.removePrefix("/api/v1/")
+            if (request.method in listOf("PUT", "POST") && (path.startsWith("sharing/") || path.endsWith("/share") || path.startsWith("missing-tracks/"))) {
+                writes.add(path to JsonParser.parseString(request.body.readUtf8()).asJsonObject)
+            }
+            if (path.startsWith("books/") && path.contains("/progress")) writes.add(path to JsonObject())
+            return when (path) {
+                "auth/status" -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"alice","username":"alice","profile":"user"}}""")
+                "auth/login" -> json("{}").setHeader("Set-Cookie", "wildstring_session=alice; Path=/; Max-Age=3600")
+                "agent/notifications" -> json("""{"items":[{"id":"notice","title":"有新的投稿待审核","severity":"info","summary":"请先查看原件和本版资料",
+                    "actions":[{"target":"sharing","params":{"submission_id":"novel"}}]}],"total":1,"unread_count":1}""")
+                "sharing" -> if (allHidden) json("""{"spaces":${libraries()}}""")
+                    else json("""{"spaces":[${libraries().trim().removePrefix("[").removeSuffix("]")},$books,
+                    {"kind":"podcast","id":"directory","name":"共享目录","role":"contributor","displayed":true,"require_confirmation":true}],
+                    "submissions":[${submission()}],"podcasts":[{"id":"shared","title":"社区广播","followed":false}]}""")
+                "sharing/music/family/display" -> {
+                    familyVisible = writes.last().second["displayed"].asBoolean
+                    json("""{"ok":true}""")
+                }
+                "sharing/music/jazz/display" -> {
+                    secondVisible = writes.last().second["displayed"].asBoolean
+                    json("""{"ok":true}""")
+                }
+                "sharing/music/family/members" -> json("""{"members":[
+                    {"id":"kid","username":"琪琪","role":"viewer"},{"id":"editor","username":"于舟","role":"editor"}]}""")
+                "sharing/music/family/members/kid" -> json("""{"ok":true}""")
+                "sharing/submissions/novel" -> json(submission())
+                "sharing/submissions/novel/preview" -> {
+                    if (request.getHeader("Cookie") == null || request.getHeader("X-Wildstring-Client") != "android") return json("{}").setResponseCode(403)
+                    val count = previews.incrementAndGet()
+                    original?.let { return MockResponse().setBody(Buffer().write(it)).setHeader("Content-Type", contentType) }
+                    if (audio) {
+                        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
+                        MockResponse().setBody(Buffer().write(sample)).setHeader("Content-Type", "audio/mpeg")
+                    } else if (count == 1) json("{}").setResponseCode(503)
+                    else MockResponse().setBody("第 $version 版原文。桥下，河水从山间流过。").setHeader("Content-Type", "text/plain")
+                }
+                "sharing/submissions/novel/approve" -> if (audio) json("""{"ok":true}""") else {
+                    version++
+                    json("""{"detail":"submission_version_conflict"}""").setResponseCode(409)
+                }
+                "sharing/submissions/novel/return" -> json("""{"ok":true}""")
+                "book-libraries" -> json("""{"items":[$books]}""")
+                "books" -> json("""{"items":[$book]}""")
+                "books/river" -> json(book)
+                "podcasts" -> json("[$show]")
+                "podcasts/radio" -> json("""{"podcast":$show,"episodes":[]}""")
+                "podcasts/radio/share" -> json("""{"id":"radio"}""").setResponseCode(201)
+                "podcasts/catalog-settings" -> json("""{"can_add":false}""")
+                "favorites/ids" -> json("""{"ids":[]}""")
+                "albums" -> {
+                    scopes += request.getHeader("X-Wildstring-Library") ?: "union"
+                    json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                }
+                "tracks" -> if (request.requestUrl!!.queryParameter("q") == "小河") json(
+                    """{"items":[{"id":"new","title":"小河","artists":["林川"],"album":"风声","library_id":"family","duration_ms":91000}],"total":1,"offset":0,"limit":50}""")
+                    else json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                "missing-tracks" -> if (missing) json("""{"items":[{"id":"lost","title":"小河","artists":["林川"],"album":"旧专辑",
+                    "duration_ms":90000,"loved":true,"play_count":15,"listened_ms":280000}],"total":1,"offset":0,"limit":50}""")
+                    else json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                "missing-tracks/lost" -> { missing = false; MockResponse().setResponseCode(204) }
+                "playlists","agent/connections" -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                "libraries" -> json(libraries())
+                else -> json("{}").setResponseCode(404)
+            }
+        }
+    }
+
+    private fun connected(block: (MusicViewModel) -> Unit) {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        MockWebServer().use { server ->
+            server.dispatcher = dispatcher
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "alice", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.onNodeWithTag("nav-books").performClick()
+                await("book-card-river")
+                block(vm)
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
+    private fun await(tag: String): SemanticsNodeInteraction {
+        val node = compose.onNodeWithTag(tag)
+        compose.waitUntil(10_000) { node.isDisplayed() }
+        return node
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("auditTheme") == null) return
+        compose.waitForIdle()
+        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 2_000)
+        // With software graphics, the compositor can still be showing the previous frame.
+        android.os.SystemClock.sleep(650)
+        auditShot(name)
+    }
+
+    private fun openReview() {
+        await("open-notifications").performClick()
+        await("notice-submission-novel").performClick()
+    }
+
+    @Test fun managerMayConfirmOwnSubmissionWithoutPreviewAndMustReloadAfterConflict() = connected {
+        openReview()
+        val retry = compose.onNodeWithText(uiString(R.string.retry))
+        await("submission-approve").assertIsEnabled().performClick()
+        assertEquals(0, previews.get())
+        compose.waitUntil(10_000) { retry.isDisplayed() }
+        compose.onNodeWithTag("submission-approve").assertDoesNotExist()
+        retry.performClick()
+        await("submission-preview").performClick()
+        compose.waitUntil(10_000) { retry.isDisplayed() }
+        await("submission-return").assertIsEnabled()
+        capture("review-error")
+        retry.performClick()
+        compose.waitUntil(10_000) { previews.get() == 2 || compose.onNodeWithTag("submission-preview").isDisplayed() }
+        if (compose.onNodeWithTag("submission-preview").isDisplayed()) await("submission-preview").performClick()
+        await("submission-text").assertTextContains("第 2 版", substring = true)
+        capture("review-book")
+        await("submission-return").performClick()
+        await("submission-confirm").assertIsNotEnabled()
+        await("submission-input").performTextInput("请核对署名")
+        assertEquals(1, writes.size)
+        capture("review-return")
+        await("submission-confirm").performClick()
+        compose.waitUntil(10_000) { !compose.onNodeWithTag("submission-dialog").isDisplayed() }
+        assertEquals(2, previews.get())
+        assertEquals(listOf("approve", "return"), writes.map { it.first.substringAfterLast('/') })
+        assertEquals(listOf(setOf("version"), setOf("version", "reason")), writes.map { it.second.keySet() })
+        assertEquals(listOf(1, 2), writes.map { it.second["version"].asInt })
+        assertEquals("请核对署名", writes.last().second.text("reason"))
+        await("notice-submission-novel")
+    }
+
+    @Test fun audioReviewUsesAuthenticatedSampleWithoutAddingItToPlayback() {
+        contentType = "audio/mpeg"
+        connected { vm ->
+            openReview()
+            await("submission-approve").assertIsEnabled()
+            await("submission-listen").performClick()
+            compose.waitUntil(15_000) { previews.get() > 0 }
+            capture("review-audio")
+            await("submission-approve").performClick()
+            compose.waitUntil(10_000) { !compose.onNodeWithTag("submission-dialog").isDisplayed() }
+            assertTrue(previews.get() > 0)
+            assertEquals(setOf("version"), writes.single().second.keySet())
+            assertEquals(null, vm.state.value.current)
+        }
+    }
+
+    @Test fun epubPreviewFollowsSpineOrderAndKeepsReviewerProgressPrivate() {
+        contentType = "application/epub+zip"
+        val data = ByteArrayOutputStream()
+        ZipOutputStream(data).use { zip ->
+            fun entry(name: String, text: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+            entry("META-INF/container.xml", """<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>""")
+            entry("OPS/book.opf", """<package><manifest><item id="b" href="b.xhtml"/><item id="a" href="a.xhtml"/></manifest>
+                <spine><itemref idref="a"/><itemref idref="b"/></spine></package>""")
+            entry("OPS/b.xhtml", "<html><body><p>第二章 河口</p></body></html>")
+            entry("OPS/a.xhtml", "<html><body><p>第一章 灯塔</p></body></html>")
+        }
+        original = data.toByteArray()
+        connected {
+            openReview()
+            await("submission-preview").performClick()
+            await("submission-text").assertTextEquals("第一章 灯塔")
+            compose.onNodeWithContentDescription(uiString(R.string.sharing_next)).performClick()
+            await("submission-text").assertTextEquals("第二章 河口")
+            capture("review-epub")
+            assertTrue(writes.isEmpty())
+        }
+    }
+
+    @Test fun pdfPreviewReadsTheNextPageWithoutAReaderSession() {
+        contentType = "application/pdf"
+        val data = ByteArrayOutputStream()
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            for (number in 1..2) {
+                val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(400, 200, number).create())
+                page.canvas.drawText("Original page $number", 32f, 76f, android.graphics.Paint().apply { textSize = 24f })
+                pdf.finishPage(page)
+            }
+            pdf.writeTo(data)
+        } finally {
+            pdf.close()
+        }
+        original = data.toByteArray()
+        connected {
+            openReview()
+            await("submission-preview").performClick()
+            fun page(number: Int) = compose.onNodeWithContentDescription(uiString(R.string.sharing_page, number))
+            compose.waitUntil(10_000) { page(1).isDisplayed() }
+            compose.onNodeWithContentDescription(uiString(R.string.sharing_next)).performClick()
+            compose.waitUntil(10_000) { page(2).isDisplayed() }
+            await("submission-approve").assertIsEnabled()
+            capture("review-pdf")
+            assertTrue(writes.isEmpty())
+        }
+    }
+
+    @Test fun explicitDestinationAndTemporaryMusicScopeKeepDisplayPreferencesIndependent() = connected { vm ->
+        await("books-upload-button").performClick()
+        compose.onNodeWithText(uiString(R.string.select_file)).assertIsNotEnabled()
+        await("target-fiction").performClick()
+        compose.onNodeWithText(uiString(R.string.confirm_upload, "家庭文集")).assertIsDisplayed()
+        capture("book-target")
+        androidx.test.espresso.Espresso.pressBack()
+        await("nav-search").performClick()
+        await("browse-music-family")
+        await("discovery-book-river")
+        capture("multi-discovery")
+        await("browse-music-family").performClick()
+        compose.waitUntil(10_000) { scopes.lastOrNull() == "family" && !vm.state.value.loading }
+        await("music-upload").performClick()
+        await("target-family").performClick()
+        compose.onNodeWithText(uiString(R.string.direct_upload, "家庭音乐")).assertIsDisplayed()
+        compose.onNodeWithTag("target-jazz").assertDoesNotExist()
+        androidx.test.espresso.Espresso.pressBack()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitUntil(10_000) { vm.state.value.kind == "discover" && scopes.lastOrNull() == "union" }
+        assertEquals(null, vm.state.value.selectedLibraryId)
+        compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
+        await("setting-category-content").performClick()
+        await("display-music-jazz").assertIsOn().performClick()
+        compose.waitUntil(10_000) { !secondVisible && vm.state.value.sharing.data?.spaces?.any { it.id == "jazz" && !it.displayed } == true }
+        await("display-music-jazz").assertIsOff()
+        capture("content-display")
+        await("space-options-family").performClick()
+        compose.onNodeWithText(uiString(R.string.add_permission)).performClick()
+        await("member-kid").assertIsOff()
+        capture("space-members")
+        await("member-kid").performClick()
+        compose.onNodeWithTag("member-editor").assertDoesNotExist()
+        compose.waitUntil(10_000) { writes.size == 2 }
+        assertEquals(listOf("sharing/music/jazz/display", "sharing/music/family/members/kid"), writes.map { it.first })
+        assertEquals(JsonParser.parseString("""{"role":"contributor"}"""), writes.last().second)
+        androidx.test.espresso.Espresso.pressBack()
+        await("settings-back").performClick()
+        if (compose.onNodeWithTag("settings-page").isDisplayed()) await("settings-back").performClick()
+        await("discovery-page")
+        compose.onNodeWithTag("library-covers").assertDoesNotExist()
+    }
+
+    @Test fun hidingAllLibrariesKeepsAnEntryPointForReenablingTheMusicCatalog() {
+        allHidden = true
+        familyVisible = false
+        secondVisible = false
+        connected { vm ->
+            await("nav-search").performClick()
+            await("open-content-display")
+            capture("display-empty")
+            await("open-content-display").performClick()
+            await("display-music-family").assertIsOff().performClick()
+            compose.waitUntil(10_000) { familyVisible && vm.state.value.sharing.data?.spaces?.any { it.displayed } == true }
+            await("settings-back").performClick()
+            if (compose.onNodeWithTag("settings-page").isDisplayed()) await("settings-back").performClick()
+            await("discovery-page")
+            compose.onNodeWithTag("open-content-display").assertDoesNotExist()
+            compose.onNodeWithTag("library-covers").assertDoesNotExist()
+            assertEquals("sharing/music/family/display", writes.single().first)
+        }
+    }
+
+    @Test fun replacingMissingTrackRequiresAnExplicitChoiceAndConfirmation() = connected {
+        await("nav-mine").performClick()
+        await("missing-tracks").performClick()
+        await("missing-lost")
+        capture("missing-track")
+        await("missing-lost").performClick()
+        await("replacement-new")
+        capture("replacement-search")
+        await("replacement-new").performClick()
+        assertTrue(writes.isEmpty())
+        capture("confirm-replacement")
+        await("confirm-replacement").performClick()
+        compose.waitUntil(10_000) { !missing && compose.onNodeWithText(uiString(R.string.missing_none)).isDisplayed() }
+        assertEquals("missing-tracks/lost", writes.single().first)
+        assertEquals(JsonParser.parseString("""{"track_id":"new"}"""), writes.single().second)
+    }
+
+    @Test fun directoryIsIndependentOfNewSubscriptionsAndSharingRequiresConfirmation() = connected { vm ->
+        compose.onNodeWithTag("nav-podcast").performClick()
+        await("podcast-directory").performClick()
+        await("directory-shared")
+        capture("podcast-directory")
+        androidx.test.espresso.Espresso.pressBack()
+        compose.runOnIdle { vm.openPodcast("radio") }
+        compose.waitUntil(10_000) { vm.podcastBrowser.state.value.details.containsKey("radio") }
+        await("podcast-more-actions").performClick()
+        await("podcast-share").performClick()
+        await("podcast-share-confirm").assertIsNotEnabled()
+        await("public-feed").performClick()
+        capture("podcast-share")
+        await("podcast-share-confirm").performClick()
+        compose.waitUntil(10_000) { !compose.onNodeWithTag("podcast-share-confirm").isDisplayed() }
+        assertEquals("podcasts/radio/share", writes.single().first)
+        assertTrue(vm.podcastBrowser.state.value.details.getValue("radio").podcast.followed)
+    }
+}

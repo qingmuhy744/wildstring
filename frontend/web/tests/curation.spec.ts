@@ -65,6 +65,7 @@ test('真实批量草案逐曲展示差异，接受一次保存整批', async ({
 test('封面草案展示快照，图片失败不能批准，恢复后可批准', async ({ page }, info) => {
   const draft = {
     id: 'fixed-cover',
+    can_apply: true,
     kind: 'cover',
     title: '封面核对',
     payload: { suggestion_id: 'candidate', image_sha256: 'a'.repeat(64) },

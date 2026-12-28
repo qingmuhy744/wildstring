@@ -13,6 +13,8 @@ export interface TrackOperations {
   onOpenAlbum?: (track: Track) => void;
   onAsk?: (track: Track) => void;
   onTrackInfo?: (track: Track) => void;
+  canEditTrack: (track: Track) => boolean;
+  canManageTrack: (track: Track) => boolean;
   onEdit?: (track: Track) => void;
   onRefresh?: (track: Track) => void;
   onDownload?: (track: Track) => void;
@@ -111,7 +113,7 @@ export function TrackActions({
                 <span>{t('trackInfo.title')}</span>
               </button>
             )}
-            {operations.onEdit && (
+            {operations.onEdit && operations.canEditTrack(track) && (
               <button
                 onClick={() => {
                   operations.onEdit!(track);
@@ -122,7 +124,7 @@ export function TrackActions({
                 <span>{t('trackActions.editTrack')}</span>
               </button>
             )}
-            {operations.onRefresh && (
+            {operations.onRefresh && operations.canManageTrack(track) && (
               <button
                 onClick={() => {
                   operations.onRefresh!(track);

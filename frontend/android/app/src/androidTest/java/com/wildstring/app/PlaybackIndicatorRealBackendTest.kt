@@ -62,7 +62,8 @@ class PlaybackIndicatorRealBackendTest {
             println("Playback indicator: opening manual playlist")
             compose.runOnIdle { vm.openPlaylist(playlist) }
             compose.waitUntil(10_000) { vm.state.value.activePlaylist?.id == playlist.id && !vm.state.value.loading }
-            compose.onNodeWithTag("catalog-item-0").performClick()
+            // The center of a tablet row is the artist link. Invoke the song's own action.
+            compose.onNodeWithTag("catalog-item-0").performSemanticsAction(SemanticsActions.OnClick) { it() }
             compose.waitUntil(10_000) { vm.state.value.current?.id == tracks[0].id && vm.state.value.playing && !vm.state.value.buffering }
             InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("catalog-item-0").fetchSemanticsNodes().isNotEmpty() }

@@ -57,7 +57,7 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if _, err := db.Exec(ctx, schema+booksSchema+musicSchema+driveSchema+pluginLyricsSchema+agentNotificationSchema+agentDeliverySchema+agentSchema+agentDraftSchema+agentCoverDraftSchema+sqliteMusicExtrasSchema); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','listener'); INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','user'); INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +99,7 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	s.registerAgentNotifications(mux)
 	s.registerMusicHistory(mux)
 	s.registerMusicUpload(mux)
+	s.registerSharing(mux)
 	s.registerMusicManagement(mux)
 	s.registerMusicGain(mux)
 	s.registerMusicEdits(mux)
@@ -794,6 +795,59 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if _, err := os.Stat(music); err != nil {
 		t.Fatal("source removed", err)
 	}
+	t.Run("member can add one track but cannot replace anything", func(t *testing.T) {
+		memberPath := "/api/v1/sharing/music/" + lib.ID + "/members"
+		change := func(who string, enabled bool, expected int) {
+			t.Helper()
+			res := call("PUT", memberPath+"/listener", fmt.Sprintf(`{"role":%q}`, map[bool]string{true: "contributor", false: "viewer"}[enabled]), who, "")
+			if res.Code != expected {
+				t.Fatal(res.Code, res.Body.String())
+			}
+		}
+		upload := func(name string, data []byte, library string, want int) {
+			t.Helper()
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			item, err := form.CreateFormFile("file", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = item.Write(data); err != nil {
+				t.Fatal(err)
+			}
+			if err = form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest("POST", "/api/v1/manage/library/upload", &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			req.Header.Set("X-Wildstring-Client", "web")
+			req.Header.Set("X-Wildstring-Library", library)
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: "listener"})
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+			if res.Code != want {
+				t.Fatalf("upload %s: got %d, want %d: %s", name, res.Code, want, res.Body.String())
+			}
+		}
+		data, err := os.ReadFile("../tests/fixtures/audio/playback.mp3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		change("listener", true, 403)
+		upload("family.mp3", data, lib.ID, 403)
+		change("owner", true, 200)
+		if res := call("GET", memberPath, "", "owner", ""); res.Code != 200 || !strings.Contains(res.Body.String(), `"role":"contributor"`) {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		upload("family.mp3", data, "all", 422)
+		upload("family.mp3", data, "missing", 403)
+		upload("family.lrc", data, lib.ID, 403)
+		upload("family.mp3", data, lib.ID, 200)
+		upload("Family.mp3", append(bytes.Clone(data), 0), lib.ID, 202)
+		upload("renamed.mp3", data, lib.ID, 202)
+		change("owner", false, 200)
+		upload("another.mp3", data, lib.ID, 403)
+	})
 	w = call("DELETE", "/api/v1/libraries/"+lib.ID, "", "owner", lib.ID)
 	if w.Code != 204 {
 		t.Fatal(w.Code, w.Body.String())
@@ -839,7 +893,7 @@ func TestMusicHardlinkStorage(t *testing.T) {
 	if _, err := db.Exec(ctx, schema+booksSchema+musicSchema+driveSchema+pluginLyricsSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','listener'); INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','user'); INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1191,7 +1245,7 @@ func TestMusicFLACRebind(t *testing.T) {
 	if _, err := db.Exec(ctx, schema+booksSchema+musicSchema+driveSchema+pluginLyricsSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','listener'); INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','user'); INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
 	if err != nil {
 		t.Fatal(err)
 	}

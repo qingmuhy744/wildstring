@@ -97,7 +97,7 @@ internal fun secondaryWindow(maxWidth: androidx.compose.ui.unit.Dp = 720.dp): Mo
     else Modifier.fillMaxSize()
 
 @Composable
-internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = null, playlist: Playlist? = null, albumId: String? = null, initialBatchId: String? = null, onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }, dismiss: () -> Unit) {
+internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = null, playlist: Playlist? = null, albumId: String? = null, albumLibraryId: String? = null, initialBatchId: String? = null, onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }, dismiss: () -> Unit) {
     val account by vm.state.collectAsStateWithLifecycle()
     var subpage by remember(route) { mutableStateOf<String?>(null) }
     val title = when (subpage ?: route) {
@@ -167,7 +167,10 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    CompositionLocalProvider(LocalEditorDirty provides dirty) { when (route) {
+                    val musicScope = if (route in setOf("daily", "rankings", "external", "ai")) {
+                        account.selectedLibraryId to account.libraries
+                    } else null
+                    CompositionLocalProvider(LocalEditorDirty provides dirty) { key(musicScope) { when (route) {
                         "assistant" -> AgentWorkspace(vm, "chat", onOpenAction)
                         "notifications" -> SimpleNotificationsSheet(vm, onOpenAction)
                         "drafts" -> AgentDrafts(vm, initialBatchId)
@@ -185,13 +188,13 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "playlist" -> PlaylistEditor(vm, playlist, account.supportsRichMetadataFilters, dismiss)
                         "order" -> playlist?.let { PlaylistOrder(vm, it, dismiss) }
                         "gain" -> track?.let { PlaybackGainPanel(vm, it) }
-                        else -> if (account.account?.profile in listOf("owner", "librarian", "editor")) when (route) {
+                        else -> if (account.canEditMusic(if (route == "album-edit") albumLibraryId else track?.libraryId)) when (route) {
                             "metadata" -> track?.let { MetadataPanel(vm, it) }
                             "lyrics" -> track?.let { LyricsEditorPanel(vm, it, leave) }
-                            "album-edit" -> albumId?.let { AlbumMetadataPanel(vm, it, dismiss) }
+                            "album-edit" -> albumId?.let { AlbumMetadataPanel(vm, it, requireNotNull(albumLibraryId), dismiss) }
                             else -> WebManagement(vm)
                         } else Text(stringResource(R.string.metadata_permission_needed), Modifier.padding(24.dp))
-                    } }
+                    } } }
                 }
             }
         }

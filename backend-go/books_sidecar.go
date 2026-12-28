@@ -22,11 +22,8 @@ func (s *server) exportBookSidecars(w http.ResponseWriter, r *http.Request, u us
 	if err := requireClient(r); err != nil {
 		return err
 	}
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
 	library := r.PathValue("library")
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	count, err := s.writeBookSidecars(r, library, "")
@@ -56,7 +53,7 @@ func (s *server) writeBookSidecars(r *http.Request, library, only string) (int, 
 		return 0, err
 	}
 	defer closeRoot()
-	rows, err := s.db.Query(r.Context(), `SELECT id,title,authors,path,sha256,extra_metadata,cover_path FROM books WHERE library_id=$1 AND ($2='' OR id=$2) ORDER BY id`, library, only)
+	rows, err := s.db.Query(r.Context(), `SELECT id,title,authors,path,sha256,extra_metadata,cover_path FROM books WHERE library_id=$1 AND trashed_at IS NULL AND ($2='' OR id=$2) ORDER BY id`, library, only)
 	if err != nil {
 		return 0, err
 	}

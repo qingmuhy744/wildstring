@@ -66,7 +66,7 @@ func (s *server) matchExternal(r *http.Request, u user, items []object) (map[str
 			titles[normalize(remoteText(recMap(raw)["name"]))] = true
 		}
 	}
-	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT coalesce(v.metadata->>'title',''),`+recTrackJSON+` FROM visible v WHERE v.metadata->>'status'='available'`, u.ID, u.Profile, selectedLibrary(r))
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+displayedTracks+`) SELECT coalesce(v.metadata->>'title',''),`+recTrackJSON+` FROM visible v WHERE v.metadata->>'status'='available'`, u.ID, u.Profile, selectedLibrary(r))
 	if err != nil {
 		return nil, err
 	}

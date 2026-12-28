@@ -177,7 +177,6 @@ async function getCastTrack(trackId: string, signal?: AbortSignal): Promise<Trac
   if (epId) return readPodcastTrack(epId, signal);
   return api<Track>(`/tracks/${encodeURIComponent(trackId)}`, {
     signal,
-    headers: { 'X-Wildstring-Library': 'all' },
   });
 }
 

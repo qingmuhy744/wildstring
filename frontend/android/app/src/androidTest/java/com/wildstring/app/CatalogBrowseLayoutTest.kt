@@ -388,7 +388,7 @@ class CatalogBrowseLayoutTest {
                         return json(mapOf("items" to items.drop(offset).take(limit), "total" to items.size, "offset" to offset, "limit" to limit))
                     }
                     return when {
-                        path.endsWith("/auth/status") -> json(mapOf("configured" to true, "authenticated" to (request.getHeader("Cookie") != null), "user" to mapOf("id" to "catalog-user", "username" to "catalog", "profile" to "listener")))
+                        path.endsWith("/auth/status") -> json(mapOf("configured" to true, "authenticated" to (request.getHeader("Cookie") != null), "user" to mapOf("id" to "catalog-user", "username" to "catalog", "profile" to "user")))
                         path.endsWith("/auth/login") -> json(emptyMap<String, Any>()).setHeader("Set-Cookie", "wildstring_session=catalog; Path=/; Max-Age=3600")
                         path.endsWith("/playlists") -> page(emptyList())
                         path.endsWith("/agent/connections") -> page(listOf(mapOf("id" to "sample", "name" to "合成连接名称很长", "model" to "sample-model-with-a-long-label", "enabled" to true)))

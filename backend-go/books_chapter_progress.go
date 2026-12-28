@@ -20,7 +20,7 @@ func (s *server) bookChapterProgress(w http.ResponseWriter, r *http.Request, u u
 	err := s.db.QueryRow(ctx, `SELECT b.reader_revision,jsonb_array_length(b.chapters),
  EXISTS(SELECT FROM book_reading_progress WHERE book_id=b.id AND user_id=$1),
  EXISTS(SELECT FROM book_listening_progress WHERE book_id=b.id AND user_id=$1)
- FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary, u.ID, u.Profile, id).Scan(&revision, &count, &readCheckpoint, &listenCheckpoint)
+ FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, id).Scan(&revision, &count, &readCheckpoint, &listenCheckpoint)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "book_not_found")
 	}

@@ -1,5 +1,5 @@
-import { expect } from '@playwright/test';
 import {
+  openBookLibrary,
   audio,
   captureExperience,
   captureThemes,
@@ -9,6 +9,7 @@ import {
   section,
   test,
 } from './helpers';
+import { expect } from '@playwright/test';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 test('从搜索框进入当前高亮歌曲并用左右键选择下一首播放', async ({ page }, info) => {
@@ -220,7 +221,7 @@ test('阅读器内不触发音乐快捷键', async ({ page }) => {
   const { id } = await (
     await page.request.post('/api/v1/book-libraries', { headers, data: { name: title } })
   ).json();
-  const uploaded = await page.request.post('/api/v1/books/upload', {
+  const uploaded = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: id,
@@ -233,7 +234,7 @@ test('阅读器内不触发音乐快捷键', async ({ page }) => {
   });
   expect(uploaded.status()).toBe(201);
   await section(page, '书架');
-  await page.getByRole('combobox', { name: '书库', exact: true }).selectOption(id);
+  await openBookLibrary(page, id);
   await page
     .locator('.bookshelf-grid')
     .getByRole('button', { name: new RegExp(title) })

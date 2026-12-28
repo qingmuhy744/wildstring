@@ -368,16 +368,16 @@ def run_scenario(
         "/api/v1/manage/users",
         checks_fn=lambda r: {"non_empty": bool(_safe_len(r.body))},
     )
-    listener_pw = f"ParityUser-{secrets.token_hex(6)}"
+    member_pw = f"ParityUser-{secrets.token_hex(6)}"
     step(
         "user_create",
         "rs-1/go-2",
         "POST",
         "/api/v1/manage/users",
         body={
-            "username": "parity_listener",
-            "password": listener_pw,
-            "profile": "listener",
+            "username": "parity_member",
+            "password": member_pw,
+            "profile": "user",
             "library_ids": [],
         },
         on_result=lambda r: ctx.state.update(
@@ -397,7 +397,7 @@ def run_scenario(
         "PUT",
         f"/api/v1/manage/users/{uid}",
         display_path="/api/v1/manage/users/{user_id}",
-        body={"version": u_ver, "profile": "editor", "enabled": True},
+        body={"version": u_ver, "profile": "user", "enabled": True},
         skip_reason=None if uid else "user_create did not return id",
         checks_fn=lambda r: {
             "profile": r.body.get("profile") if isinstance(r.body, dict) else None,
@@ -475,29 +475,29 @@ def run_scenario(
             skip_reason="no import job_id",
         )
 
+    members_path = f"/api/v1/sharing/music/{lib_id}/members"
     step(
-        "library_access_get",
-        "rs-1/go-2",
-        "GET",
-        f"/api/v1/libraries/access/{uid}",
-        display_path="/api/v1/libraries/access/{user_id}",
-        on_result=lambda r: ctx.state.update(
-            access_version=r.body.get("version") if isinstance(r.body, dict) else None
-        ),
-        skip_reason=None if uid else "no user_id",
-    )
-    acc_ver = ctx.state.get("access_version") or 1
-    step(
-        "library_access_put",
+        "library_member_put",
         "rs-1/go-2",
         "PUT",
-        f"/api/v1/libraries/access/{uid}",
-        display_path="/api/v1/libraries/access/{user_id}",
-        body={"version": acc_ver, "library_ids": [lib_id] if lib_id else []},
+        f"{members_path}/{uid}",
+        display_path="/api/v1/sharing/music/{library_id}/members/{user_id}",
+        body={"role": "editor"},
+        skip_reason=None if (uid and lib_id) else "missing user_id or library_id",
+        checks_fn=lambda r: {"ok": isinstance(r.body, dict) and r.body.get("ok") is True},
+    )
+    step(
+        "library_members_get",
+        "rs-1/go-2",
+        "GET",
+        members_path,
+        display_path="/api/v1/sharing/music/{library_id}/members",
         skip_reason=None if (uid and lib_id) else "missing user_id or library_id",
         checks_fn=lambda r: {
-            "library_granted": bool(
-                isinstance(r.body, dict) and lib_id in (r.body.get("library_ids") or [])
+            "library_granted": isinstance(r.body, dict)
+            and any(
+                member.get("id") == uid and member.get("role") == "editor"
+                for member in r.body.get("members", [])
             )
         },
     )

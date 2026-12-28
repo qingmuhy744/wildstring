@@ -74,9 +74,7 @@ export function PodcastDownloadDialog({
             version: value.version,
             download_policy: value.download_policy,
             retention_policy: value.retention_policy,
-            ...(value.slow_download !== undefined
-              ? { slow_download: Boolean(value.slow_download) }
-              : {}),
+            ...(podcast.can_manage ? { slow_download: Boolean(value.slow_download) } : {}),
           }),
         },
       );
@@ -178,20 +176,22 @@ export function PodcastDownloadDialog({
                   {t('podcastDownloadSettings.retentionHelp')}
                 </p>
               </fieldset>
-              <fieldset className="storage-policy-group" disabled={busy || !value.active}>
-                <legend>{t('podcasts.antiRateLimitStrategy')}</legend>
-                <label className="storage-choice">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(value.slow_download)}
-                    onChange={(event) =>
-                      setValue({ ...value, slow_download: event.target.checked })
-                    }
-                  />
-                  <span>{t('podcasts.gentleDownload')}</span>
-                </label>
-                <p className="podcast-settings-desc">{t('podcasts.gentleDownloadHint')}</p>
-              </fieldset>
+              {podcast.can_manage && (
+                <fieldset className="storage-policy-group" disabled={busy || !value.active}>
+                  <legend>{t('podcasts.antiRateLimitStrategy')}</legend>
+                  <label className="storage-choice">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(value.slow_download)}
+                      onChange={(event) =>
+                        setValue({ ...value, slow_download: event.target.checked })
+                      }
+                    />
+                    <span>{t('podcasts.gentleDownload')}</span>
+                  </label>
+                  <p className="podcast-settings-desc">{t('podcasts.gentleDownloadHint')}</p>
+                </fieldset>
+              )}
             </>
           )}
           {error && (

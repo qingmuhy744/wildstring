@@ -35,7 +35,7 @@ func (s *server) manageReleaseLock(w http.ResponseWriter, r *http.Request, u use
 	args := catalogArgs(r, u)
 	album := r.PathValue("album")
 	var library string
-	err := s.db.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`) SELECT library_id FROM visible WHERE metadata->>'album_id'=$4
+	err := s.db.QueryRow(ctx, `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`) SELECT library_id FROM visible WHERE metadata->>'album_id'=$4
 	 AND metadata->>'status'='available' LIMIT 1`, append(args, album)...).Scan(&library)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "album_not_found")
@@ -161,7 +161,7 @@ func (s *server) loadProviderCover(ctx context.Context, r *http.Request, u user,
 	if err != nil {
 		return candidate, err
 	}
-	_, err = findTrack(ctx, s.db, catalogArgs(r, u), candidate.Track)
+	_, err = findEditableTrack(ctx, s.db, catalogArgs(r, u), candidate.Track)
 	return candidate, err
 }
 

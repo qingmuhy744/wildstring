@@ -90,8 +90,16 @@ func (s *server) registerLyricScans(mux *http.ServeMux) {
 		"PUT /api/v1/manage/tracks/{track}/lyric-lock":        s.lyricLock,
 	} {
 		mux.HandleFunc(pattern, s.protected(func(w http.ResponseWriter, r *http.Request, u user) error {
-			if err := userOwner(u); err != nil {
-				return err
+			if strings.HasSuffix(pattern, "/lyric-scan-settings") || strings.HasSuffix(pattern, "/sources") {
+				if r.Method != "GET" || !u.editsMusic {
+					if err := userOwner(u); err != nil {
+						return err
+					}
+				}
+			} else if r.PathValue("track") == "" {
+				if err := s.requireMusicEditor(r, u, selectedLibrary(r)); err != nil {
+					return err
+				}
 			}
 			return handler(w, r, u)
 		}))
@@ -190,7 +198,7 @@ func (s *server) createLyricScan(w http.ResponseWriter, r *http.Request, u user)
 	}
 	lib := selectedLibrary(r)
 	const selection = `FROM tracks t JOIN libraries l ON l.id=t.library_id WHERE l.enabled AND t.metadata->>'status'='available'
-	 AND ($1='' OR t.library_id=$1) AND ($2::text IS NULL OR t.metadata->>'album_id'=$2)`
+	 AND t.library_id=$1 AND ($2::text IS NULL OR t.metadata->>'album_id'=$2)`
 	if strings.HasSuffix(r.URL.Path, "/preview") {
 		var total int
 		if err = s.db.QueryRow(ctx, "SELECT count(*) "+selection, lib, opts.ScopeID).Scan(&total); err != nil {
@@ -361,7 +369,7 @@ func (s *server) lyricScanControl(w http.ResponseWriter, r *http.Request, u user
 func (s *server) lyricLock(w http.ResponseWriter, r *http.Request, u user) error {
 	ctx := r.Context()
 	id := r.PathValue("track")
-	if _, err := findTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
+	if _, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
 		return err
 	}
 	result := struct {
@@ -514,7 +522,11 @@ func (s *server) processLyricScan(ctx context.Context) error {
 	return errors.Join(err, finishErr)
 }
 func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error {
-	track, err := findTrack(ctx, s.db, []any{w.Actor, "owner", ""}, w.Track)
+	actor, err := s.agentRunActor(ctx, w.Actor)
+	var track trackRecord
+	if err == nil {
+		track, err = findEditableTrack(ctx, s.db, []any{actor.ID, actor.Profile, ""}, w.Track)
+	}
 	status := "no_match"
 	reason := ""
 	var baseline, quality *lyricScanQuality
@@ -715,7 +727,7 @@ func (s *server) applyLyricScanItem(ctx context.Context, r *http.Request, u user
 	 WHERE t.id=$1 FOR UPDATE OF t`, track).Scan(&version, &locked); err != nil {
 		return err
 	}
-	record, err := findTrack(ctx, tx, catalogArgs(r, u), track)
+	record, err := findEditableTrack(ctx, tx, catalogArgs(r, u), track)
 	if err != nil {
 		return err
 	}

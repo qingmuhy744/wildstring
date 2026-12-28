@@ -77,9 +77,8 @@ for (const theme of ['light', 'dark'] as const) {
     await panel.getByLabel('新托管目录').fill(`${source}-target`);
     const first = panel.getByRole('button', { name: '立即扫描', exact: true });
     const last = panel.getByRole('button', { name: '删除书库', exact: true });
-    const grant = panel.getByRole('checkbox', { name: member, exact: true });
     const migrate = panel.getByRole('button', { name: '迁移书库存储', exact: true });
-    await expect(grant).toBeVisible();
+
     for (const [key, start, end] of [
       ['Tab', first, last],
       ['Shift+Tab', last, first],
@@ -88,7 +87,6 @@ for (const theme of ['light', 'dark'] as const) {
       const visited = new Set<string>();
       for (let index = 0; index < 60; index++) {
         await expectFocusAbovePlayer(page);
-        if (await grant.evaluate((node) => node === document.activeElement)) visited.add('grant');
         if (await migrate.evaluate((node) => node === document.activeElement))
           visited.add('migrate');
         if (await end.evaluate((node) => node === document.activeElement)) {
@@ -97,12 +95,26 @@ for (const theme of ['light', 'dark'] as const) {
         }
         await page.keyboard.press(key);
       }
-      expect([...visited].sort()).toEqual(['end', 'grant', 'migrate']);
+      expect([...visited].sort()).toEqual(['end', 'migrate']);
     }
     await page.screenshot({
       path: info.outputPath(`books-detail-focus-${theme}.png`),
       scale: 'css',
     });
+    await manageTab(page, '存储与成员');
+    const library = page.getByRole('region', { name, exact: true });
+    const expand = library.getByRole('button', { name: '库成员' });
+    await expand.click();
+    const grant = library
+      .locator('.sharing-row')
+      .filter({ hasText: member })
+      .getByRole('button', { name: '添加为只读' });
+    await grant.focus();
+    for (const key of ['Tab', 'Shift+Tab', 'Shift+Tab', 'Tab']) {
+      await page.keyboard.press(key);
+      await expectFocusAbovePlayer(page);
+    }
+    await expect(grant).toBeFocused();
   });
 }
 

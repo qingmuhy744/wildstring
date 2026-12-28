@@ -18,14 +18,15 @@ func init() {
 	registerExtendedAgentTool("list_book_skipped_files", "library:manage", "List pending book intake decisions.", true, object{"book_library_id": page["book_library_id"], "book_id": text, "status": text, "limit": integer, "offset": integer}, nil, agentListBookSkipped)
 }
 func agentBookManage(s *server, r *http.Request, u user) bool {
-	return (u.Profile == "owner" || u.Profile == "librarian") && s.agentRequireScope(r, u, "library:manage") == nil
+	return s.agentRequireScope(r, u, "library:manage") == nil
 }
 func agentListBookLibraries(s *server, r *http.Request, u user, raw json.RawMessage) (any, error) {
 	var args struct{}
 	if err := decodeScopedArgs(raw, &args); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT l.id,l.name,l.auto_pair,l.external_metadata_mode,(SELECT count(*) FROM books b WHERE b.library_id=l.id),EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id),(SELECT count(*) FROM book_skipped_files f WHERE f.library_id=l.id AND f.status='pending') FROM book_libraries l WHERE `+visibleBookLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
+	canManage := agentBookManage(s, r, u)
+	rows, err := s.db.Query(r.Context(), `SELECT l.id,l.name,l.auto_pair,l.external_metadata_mode,(SELECT count(*) FROM books b WHERE b.library_id=l.id AND b.trashed_at IS NULL),EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id),(SELECT count(*) FROM book_skipped_files f WHERE f.library_id=l.id AND f.status='pending'),`+canManageBook+` FROM book_libraries l WHERE `+displayedBookLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -33,9 +34,9 @@ func agentListBookLibraries(s *server, r *http.Request, u user, raw json.RawMess
 	items := []object{}
 	for rows.Next() {
 		var id, name, mode string
-		var auto, remote bool
+		var auto, remote, manage bool
 		var count, pending int
-		if err = rows.Scan(&id, &name, &auto, &mode, &count, &remote, &pending); err != nil {
+		if err = rows.Scan(&id, &name, &auto, &mode, &count, &remote, &pending, &manage); err != nil {
 			return nil, err
 		}
 		backend := "local"
@@ -43,7 +44,7 @@ func agentListBookLibraries(s *server, r *http.Request, u user, raw json.RawMess
 			backend = "gdrive"
 		}
 		item := object{"id": id, "name": name, "storage_backend": backend, "auto_pair": auto, "external_metadata_mode": mode, "book_count": count}
-		if agentBookManage(s, r, u) {
+		if manage && canManage {
 			item["pending_skipped_count"] = pending
 		}
 		items = append(items, item)
@@ -107,7 +108,7 @@ func agentListBooks(s *server, r *http.Request, u user, raw json.RawMessage) (an
 			return nil, err
 		}
 	}
-	predicate := ` FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE ` + visibleBookLibrary + ` AND ($3='' OR l.id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0) AND ($5 NOT IN ('ebook','both') OR b.path<>'') AND ($5 NOT IN ('audiobook','both') OR EXISTS(SELECT 1 FROM book_audio_files f WHERE f.book_id=b.id))`
+	predicate := ` FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE ` + displayedBook + ` AND ($3='' OR l.id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0) AND ($5 NOT IN ('ebook','both') OR b.path<>'') AND ($5 NOT IN ('audiobook','both') OR EXISTS(SELECT 1 FROM book_audio_files f WHERE f.book_id=b.id))`
 	query := strings.TrimSpace(args.Query)
 	var total int
 	if err = s.db.QueryRow(r.Context(), `SELECT count(*)`+predicate, u.ID, u.Profile, args.Library, query, args.Format).Scan(&total); err != nil {
@@ -132,12 +133,13 @@ func agentListBooks(s *server, r *http.Request, u user, raw json.RawMessage) (an
 		return nil, err
 	}
 	items := []object{}
+	canManage := agentBookManage(s, r, u)
 	for _, id := range ids {
 		item, e := agentBookPublic(s, r, u, id)
 		if e != nil {
 			return nil, e
 		}
-		if agentBookManage(s, r, u) {
+		if item["can_manage"] == true && canManage {
 			var count int
 			if e = s.db.QueryRow(r.Context(), `SELECT count(*) FROM book_skipped_files WHERE book_id=$1 AND status='pending'`, id).Scan(&count); e != nil {
 				return nil, e
@@ -184,7 +186,7 @@ func agentGetBookDetail(s *server, r *http.Request, u user, raw json.RawMessage)
 	total := len(chapters)
 	start := min(args.Offset, total)
 	end := min(start+args.Limit, total)
-	manage := agentBookManage(s, r, u)
+	manage := book["can_manage"] == true && agentBookManage(s, r, u)
 	skipped := []object{}
 	if manage {
 		raw, _ := json.Marshal(object{"book_id": args.BookID, "limit": 100})
@@ -222,11 +224,6 @@ func agentListBookSkipped(s *server, r *http.Request, u user, raw json.RawMessag
 	default:
 		return nil, failure(422, "agent_invalid_input")
 	}
-	if args.Library != "" {
-		if err = s.allowedBookLibrary(r, u, args.Library); err != nil {
-			return nil, err
-		}
-	}
 	if args.Book != "" {
 		state, _, e := s.agentBookState(r, u, args.Book)
 		if e != nil {
@@ -238,7 +235,12 @@ func agentListBookSkipped(s *server, r *http.Request, u user, raw json.RawMessag
 		}
 		args.Library = library
 	}
-	predicate := ` FROM book_skipped_files f JOIN book_libraries l ON l.id=f.library_id WHERE ` + visibleBookLibrary + ` AND ($3='' OR f.library_id=$3) AND ($4='' OR f.book_id=$4) AND ($5='all' OR f.status=$5)`
+	if args.Library != "" {
+		if err = s.requireBookLibraryManager(r, u, args.Library); err != nil {
+			return nil, err
+		}
+	}
+	predicate := ` FROM book_skipped_files f JOIN book_libraries l ON l.id=f.library_id WHERE ` + canManageBook + ` AND ($3='' OR f.library_id=$3) AND ($4='' OR f.book_id=$4) AND ($5='all' OR f.status=$5)`
 	var total int
 	if err = s.db.QueryRow(r.Context(), `SELECT count(*)`+predicate, u.ID, u.Profile, args.Library, args.Book, args.Status).Scan(&total); err != nil {
 		return nil, err

@@ -153,10 +153,14 @@ type agentMetadataTarget struct {
 	before    object
 }
 
-func (batch agentMetadataBatch) targets(ctx context.Context, tx pgx.Tx, u user, library string, apply bool) ([]agentMetadataTarget, error) {
+// Rebuilding a historical snapshot only reads the member's data. Live previews and
+// mutations require edit access on every target.
+type lookupDraftTrack func(context.Context, queryable, []any, string) (trackRecord, error)
+
+func (batch agentMetadataBatch) targets(ctx context.Context, tx pgx.Tx, u user, library string, apply bool, lookup lookupDraftTrack) ([]agentMetadataTarget, error) {
 	targets := make([]agentMetadataTarget, 0, len(batch.Items))
 	for _, item := range batch.Items {
-		track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, library}, item.TrackID)
+		track, err := lookup(ctx, tx, []any{u.ID, u.Profile, library}, item.TrackID)
 		if err != nil {
 			return nil, err
 		}
@@ -204,8 +208,8 @@ func (batch agentMetadataBatch) targets(ctx context.Context, tx pgx.Tx, u user, 
 	return targets, nil
 }
 
-func (batch agentMetadataBatch) preview(ctx context.Context, tx pgx.Tx, u user, library, kind string) (any, object, error) {
-	targets, err := batch.targets(ctx, tx, u, library, false)
+func (batch agentMetadataBatch) preview(ctx context.Context, tx pgx.Tx, u user, library, kind string, lookup lookupDraftTrack) (any, object, error) {
+	targets, err := batch.targets(ctx, tx, u, library, false, lookup)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,7 +224,7 @@ func (batch agentMetadataBatch) preview(ctx context.Context, tx pgx.Tx, u user, 
 }
 
 func (s *server) previewAgentMetadata(r *http.Request, tx pgx.Tx, u user, kind string, batch agentMetadataBatch) (any, any, string, error) {
-	payload, before, err := batch.preview(r.Context(), tx, u, selectedLibrary(r), kind)
+	payload, before, err := batch.preview(r.Context(), tx, u, selectedLibrary(r), kind, findEditableTrack)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -271,7 +275,7 @@ func (s *server) agentApplyMetadataDraft(ctx context.Context, tx pgx.Tx, r *http
 	}
 	snapshots := agentMetadataSnapshot{Kind: kind, Items: []agentMetadataSnapshotItem{}}
 	ids := []string{}
-	targets, err := batch.targets(ctx, tx, u, selectedLibrary(r), true)
+	targets, err := batch.targets(ctx, tx, u, selectedLibrary(r), true, findEditableTrack)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -352,7 +356,7 @@ func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row
 	}
 	if snapshot.Cover != nil {
 		for _, target := range snapshot.Cover.Targets {
-			track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, ""}, target.TrackID)
+			track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, ""}, target.TrackID)
 			if err != nil {
 				return err
 			}
@@ -405,7 +409,7 @@ func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row
 		}
 	}
 	for _, item := range snapshot.Items {
-		track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, ""}, item.TrackID)
+		track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, ""}, item.TrackID)
 		if err != nil {
 			return err
 		}

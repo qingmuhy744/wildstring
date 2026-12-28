@@ -325,7 +325,7 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	})
 	tlsCfg, overrides := mockPluginCatalog(t)
 	if _, err := db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES
-		('owner','owner','x','owner'),('listener','listener','x','listener');
+		('owner','owner','x','owner'),('listener','listener','x','user');
 		INSERT INTO sessions VALUES ('`+tokenHash("fixture-owner")+`','owner',now()+interval '1 hour'),
 			('`+tokenHash("fixture-listener")+`','listener',now()+interval '1 hour')`); err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	}
 
 	// Upload FLAC fixture and exercise online lyrics via v3 WASM plugin
-	if _, err := db.Exec(ctx, "INSERT INTO libraries(id,name) VALUES('library-fixture','合成曲库')"); err != nil {
+	if _, err := db.Exec(ctx, "INSERT INTO libraries(id,name) VALUES('library-fixture','合成曲库'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','library-fixture','manager')"); err != nil {
 		t.Fatal(err)
 	}
 	var upload bytes.Buffer

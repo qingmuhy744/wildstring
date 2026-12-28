@@ -400,7 +400,7 @@ func (s *server) agentExecuteRun(ctx context.Context, work agentRunWork) {
 			q = q[:256]
 		}
 		var rows pgx.Rows
-		rows, err = s.db.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT jsonb_build_object('id',id,'title',metadata->>'title','artists',metadata->'artists') FROM visible WHERE metadata->>'status'='available' AND strpos(search_text,$4)>0 ORDER BY sort_key COLLATE "C",id LIMIT 10`, append(catalogArgs(work.Request, u), normalize(string(q)))...)
+		rows, err = s.db.Query(ctx, `WITH visible AS (`+displayedTracks+`) SELECT jsonb_build_object('id',id,'title',metadata->>'title','artists',metadata->'artists') FROM visible WHERE metadata->>'status'='available' AND strpos(search_text,$4)>0 ORDER BY sort_key COLLATE "C",id LIMIT 10`, append(catalogArgs(work.Request, u), normalize(string(q)))...)
 		if err == nil {
 			var tracks []json.RawMessage
 			tracks, err = collectJSON(rows)

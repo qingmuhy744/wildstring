@@ -10,9 +10,22 @@ function pkcePair() {
 
 test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站内撤销', async ({
   page,
+  request,
   isMobile,
 }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  // Provision an explicit book editing grant without signing in the browser.
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const signedIn = await request.post('/api/v1/auth/login', {
+    headers,
+    data: { username: 'admin', password: 'disposable-browser-test-password' },
+  });
+  expect(signedIn.ok()).toBeTruthy();
+  const library = await request.post('/api/v1/book-libraries', {
+    headers,
+    data: { name: 'OAuth ' + info.project.name + ' ' + Date.now() },
+  });
+  expect(library.status()).toBe(201);
   const redirectUri = 'https://oauth-redirect.googleusercontent.com/r/wildstring-e2e';
 
   const registered = await page.request.post('/oauth/register', {
@@ -119,6 +132,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
     scope: string;
   };
   expect(tokens.scope).toBe('library:read');
+  await request.delete('/api/v1/book-libraries/' + (await library.json()).id, { headers });
   expect(tokens.access_token.startsWith('ws_')).toBe(true);
 
   const mcpRes = await page.request.post('/mcp', {

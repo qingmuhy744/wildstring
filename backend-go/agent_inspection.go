@@ -79,7 +79,7 @@ func inspectionAlbumKey(t inspectionTrack) string {
 	}, normalize(inspectionString(t.Metadata["album"]))) + "\x00" + strings.Join(inspectionNames(t.Metadata["artists"]), "\x00")
 }
 func (s *server) agentInspectionContext(ctx context.Context, u user, library string) (*inspectionIndex, error) {
-	rows, err := s.db.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT v.id,v.metadata,v.lyrics,coalesce(m.version,1) FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' ORDER BY v.id LIMIT 10001`, u.ID, u.Profile, library)
+	rows, err := s.db.Query(ctx, `WITH visible AS (`+displayedTracks+`) SELECT v.id,v.metadata,v.lyrics,coalesce(m.version,1) FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' ORDER BY v.id LIMIT 10001`, u.ID, u.Profile, library)
 	if err != nil {
 		return nil, err
 	}

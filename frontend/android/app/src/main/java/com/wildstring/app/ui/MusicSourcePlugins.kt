@@ -94,7 +94,8 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
     var result by remember { mutableStateOf<JsonObject?>(null) }; var selected by remember { mutableStateOf<JsonObject?>(null) }; var offset by remember { mutableStateOf("0") }
     var filterMode by remember { mutableStateOf("all") }
     var showWordSplits by remember { mutableStateOf(true) }
-    suspend fun load() { result = vm.repository.feature("manage/tracks/${track.id}/online-lyrics") }
+    val library = mapOf("library_id" to requireNotNull(track.libraryId))
+    suspend fun load() { result = vm.repository.feature("manage/tracks/${track.id}/online-lyrics", query = library) }
     LaunchedEffect(track.id) { action.run { load() }; if (action.message == "\u5df2\u5b8c\u6210") action.message = null }
     val running = result?.objects("jobs")?.any { it.text("status") in listOf("queued", "running") } == true
     LaunchedEffect(running, track.id) { while (result?.objects("jobs")?.any { it.text("status") in listOf("queued", "running") } == true) { delay(2000); load() } }
@@ -113,7 +114,7 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
         HorizontalDivider(); Text(stringResource(R.string.src_plugin_lyrics_candidates_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.src_plugin_lyrics_candidates_hint), style = MaterialTheme.typography.bodySmall)
         ActionStatus(action)
-        TextButton({ scope.launch { action.run { vm.repository.feature("manage/tracks/${track.id}/online-lyrics", "POST"); load() } } }, enabled = !action.busy && !running) { Text(if (running) stringResource(R.string.src_plugin_searching_lyrics) else stringResource(R.string.src_plugin_find_online_lyrics)) }
+        TextButton({ scope.launch { action.run { vm.repository.feature("manage/tracks/${track.id}/online-lyrics", "POST", query = library); load() } } }, enabled = !action.busy && !running) { Text(if (running) stringResource(R.string.src_plugin_searching_lyrics) else stringResource(R.string.src_plugin_find_online_lyrics)) }
         if (running) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -223,7 +224,7 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                 ActionStatus(action)
             }
         }, confirmButton = { TextButton({ scope.launch { action.run {
-            vm.repository.feature("manage/lyric-candidates/${candidate.text("id")}/apply", "POST", jsonBody("version" to candidate.number("lyrics_version"), "file_version" to candidate.text("file_version"), "offset_ms" to (offset.toIntOrNull() ?: 0)))
+            vm.repository.feature("manage/lyric-candidates/${candidate.text("id")}/apply", "POST", jsonBody("version" to candidate.number("lyrics_version"), "file_version" to candidate.text("file_version"), "offset_ms" to (offset.toIntOrNull() ?: 0)), query = library)
             selected = null; load(); applied(); vm.refreshLyrics(); action.message = AppLanguage.string(R.string.src_plugin_lyric_saved_notice)
         } } }, enabled = !action.busy && offset.toIntOrNull() in -60000..60000) { Text(stringResource(R.string.src_plugin_confirm_use_lyric)) } }, dismissButton = { TextButton({ selected = null }, enabled = !action.busy) { Text(stringResource(R.string.src_plugin_cancel)) } })
     }

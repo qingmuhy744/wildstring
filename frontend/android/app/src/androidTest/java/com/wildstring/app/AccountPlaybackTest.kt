@@ -89,7 +89,7 @@ class AccountPlaybackTest {
                     fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
                     val owner = account.get()
                     val authenticated = owner != null && request.getHeader("Cookie")?.contains("wildstring_session=$owner") == true
-                    fun user(name: String) = """{"id":"user-$name","username":"$name","profile":"listener","enabled":true,"version":1}"""
+                    fun user(name: String) = """{"id":"user-$name","username":"$name","profile":"user","enabled":true,"version":1}"""
                     if (path.endsWith("/auth/status")) return json("""{"configured":true,"authenticated":$authenticated,"user":${if (authenticated) user(owner!!) else "null"}}""")
                     if (path.endsWith("/auth/login")) {
                         val body = gson.fromJson(request.body.readUtf8(), Map::class.java)
@@ -150,7 +150,7 @@ class AccountPlaybackTest {
             }
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(uiString(R.string.settings_title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
-            compose.onNodeWithText("alice · ${compose.activity.getString(R.string.role_listener)}").assertExists()
+            compose.onNodeWithText("alice · ${compose.activity.getString(R.string.role_user)}").assertExists()
             compose.onNodeWithTag("setting-category-playback").performClick()
             compose.onNodeWithTag("setting-quality").performScrollTo().performClick()
             compose.onNodeWithText("AAC · 192 kbps").performClick()
@@ -220,7 +220,7 @@ class AccountPlaybackTest {
             assertTrue(vm.state.value.queue.isEmpty())
             assertTrue(runBlocking { vm.repository.database.queue().entries().isEmpty() })
             compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
-            compose.onNodeWithText("bob · ${compose.activity.getString(R.string.role_listener)}").assertExists()
+            compose.onNodeWithText("bob · ${compose.activity.getString(R.string.role_user)}").assertExists()
             capture("account-settings.png")
             compose.onNodeWithTag("setting-category-account").performClick()
             compose.onNodeWithText(compose.activity.getString(R.string.settings_change_password)).performClick()

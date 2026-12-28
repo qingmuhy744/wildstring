@@ -36,7 +36,7 @@ internal class AlbumDetailState {
 }
 
 @Composable
-internal fun rememberAlbumDetail(vm: MusicViewModel, id: String, libraryId: String): AlbumDetailState {
+internal fun rememberAlbumDetail(vm: MusicViewModel, id: String, libraryId: String?): AlbumDetailState {
     val detail = remember(id, libraryId) { AlbumDetailState() }
     LaunchedEffect(detail, detail.refresh) {
         detail.error = null
@@ -112,7 +112,8 @@ internal fun AlbumInfoSheet(
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
     val album = detail.album
-    if (editing && album != null) {
+    val editable = album != null && state.canEditMusic(album.libraryId)
+    if (editing && editable) {
         AlbumDescriptionEditor(vm.repository, album, close) {
             detail.album = it
             close()
@@ -137,7 +138,6 @@ internal fun AlbumInfoSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         detail.error?.let { ErrorMessage(it) { detail.refresh++ } }
         if (album == null && detail.error == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
-        val editable = album != null && state.account?.profile in listOf("owner", "librarian", "editor")
         if (description != null || editable) {
             HorizontalDivider(Modifier.padding(top = 14.dp))
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

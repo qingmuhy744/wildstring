@@ -86,6 +86,8 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 	claim([]string{"lyrics_align"}, 426)
 	claim([]string{"lyrics_align"}, 204)
 	sql(`INSERT INTO libraries(id,name,enabled) VALUES($1,'Synthetic',true)`, id)
+	sql(`INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'manager')`, u.ID, id)
+	u.editsMusic = true
 	defer sql("DELETE FROM libraries WHERE id=$1", id)
 	audio := []byte("synthetic-local-audio")
 	path := filepath.Join(root, "test.mp3")
@@ -162,6 +164,8 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 		t.Fatal("already applied")
 	}
 	sql(`INSERT INTO podcast_shows(id,title,metadata) VALUES($1,'Podcast','{}')`, id)
+	sql(`INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family',$1,'manager')`, u.ID)
+	sql(`INSERT INTO podcast_publications(library_id,show_id,title) VALUES('family',$1,'Podcast')`, id)
 	defer sql("DELETE FROM podcast_shows WHERE id=$1", id)
 	sql(`INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES($1,$1,'test.mp3',now(),'{"title":"Episode","duration_seconds":60}')`, id)
 	state := call(s.enqueueEpisodeTranscribe, object{}, "", 200)
@@ -239,6 +243,8 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 			t.Fatal(err)
 		}
 		sql("INSERT INTO book_libraries(id,name) VALUES($1,'Synthetic')", id)
+		sql("INSERT INTO book_library_grants(library_id,user_id,role) VALUES($1,$2,'manager')", id, u.ID)
+		u.editsBooks = true
 		defer sql("DELETE FROM book_libraries WHERE id=$1", id)
 		sql(`INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$1,'Title','[]','','','[]',0)`, id)
 		sql(`INSERT INTO book_audio_files(book_id,file_index,source_key,source_size,source_mtime_ns,managed_path,relative_name,duration_ms,codec,file_size,start_book_ms,chapter_title,embedded_chapters)
@@ -280,6 +286,8 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 		sql("INSERT INTO drive_accounts(id,name,scope_mode,client_id,status) VALUES($1,'Drive','drive_readonly','test','connected')", id)
 		defer sql("DELETE FROM drive_accounts WHERE id=$1", id)
 		sql("INSERT INTO book_libraries(id,name) VALUES($1,'Cloud')", id)
+		sql("INSERT INTO book_library_grants(library_id,user_id,role) VALUES($1,$2,'manager')", id, u.ID)
+		u.editsBooks = true
 		defer sql("DELETE FROM book_libraries WHERE id=$1", id)
 		sql("INSERT INTO drive_book_libraries(library_id,account_id,root_folder_id,root_folder_name) VALUES($1,$1,'root','Root')", id)
 		sql(`INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$1,'Book','[]','','','[]',0)`, id)

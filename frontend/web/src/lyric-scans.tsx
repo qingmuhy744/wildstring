@@ -75,9 +75,13 @@ type Scan = {
 };
 
 export function LyricScans({
+  libraryId,
+  canConfigure,
   albumId,
   initialBatchId,
 }: {
+  libraryId?: string;
+  canConfigure?: boolean;
   albumId?: string;
   initialBatchId?: string;
 }) {
@@ -128,35 +132,39 @@ export function LyricScans({
   const optionsKey = JSON.stringify(options);
   useEffect(() => setPreview(null), [optionsKey]);
   async function load(id = batch?.id, pageOffset = offset) {
-    const list = await api<{ items: Scan[] }>(endpoint);
+    const list = await api<{ items: Scan[] }>(endpoint, { libraryId });
     const scoped = list.items.filter((s) => !albumId || s.options.scope_id === albumId);
     const selectedId = id ?? (albumId ? scoped[0]?.id : undefined);
     if (selectedId)
-      setBatch(await api<Scan>(`${endpoint}/${selectedId}?offset=${pageOffset}&limit=50`));
+      setBatch(
+        await api<Scan>(`${endpoint}/${selectedId}?offset=${pageOffset}&limit=50`, { libraryId }),
+      );
     setScans(scoped);
   }
   useEffect(() => {
     void load(initialBatchId).catch((error) => setMessage(String(error)));
-    void api<RateSettings>('/manage/lyric-scan-settings')
+    void api<RateSettings>('/manage/lyric-scan-settings', { libraryId })
       .then((value) => {
         setDefaults(value);
         setRateProfile(value.default_profile);
       })
       .catch((error) => setMessage(String(error)));
-    void api<{ items: { id: string; name: string }[] }>('/manage/lyric-scans/sources')
+    void api<{ items: { id: string; name: string }[] }>('/manage/lyric-scans/sources', {
+      libraryId,
+    })
       .then((value) => {
         const items = value.items || [];
         setAvailableSources(items);
         setCheckedPluginIds(items.map((item) => item.id));
       })
       .catch(() => {});
-  }, [albumId, initialBatchId]);
+  }, [albumId, initialBatchId, libraryId]);
   useEffect(() => {
     if (!batch || !['queued', 'running'].includes(batch.status)) return;
     let disposed = false;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible')
-        void api<Scan>(`${endpoint}/${batch.id}?offset=${offset}&limit=50`)
+        void api<Scan>(`${endpoint}/${batch.id}?offset=${offset}&limit=50`, { libraryId })
           .then((result) => {
             if (!disposed) setBatch(result);
           })
@@ -168,7 +176,7 @@ export function LyricScans({
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [batch?.id, batch?.status, offset]);
+  }, [batch?.id, batch?.status, offset, libraryId]);
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setMessage('');
@@ -185,6 +193,7 @@ export function LyricScans({
     await run(async () => {
       setBatch(
         await api(`${endpoint}/${batch.id}/control`, {
+          libraryId,
           method: 'POST',
           body: JSON.stringify({ action }),
         }),
@@ -195,6 +204,7 @@ export function LyricScans({
   }
   async function checkScope() {
     const result = await api<{ total: number }>(`${endpoint}/preview`, {
+      libraryId,
       method: 'POST',
       body: optionsKey,
     });
@@ -202,7 +212,7 @@ export function LyricScans({
     return result.total;
   }
   async function createScan() {
-    const result = await api<Scan>(endpoint, { method: 'POST', body: optionsKey });
+    const result = await api<Scan>(endpoint, { libraryId, method: 'POST', body: optionsKey });
     setBatch(result);
     setOffset(0);
     setSelected([]);
@@ -356,7 +366,7 @@ export function LyricScans({
           {scanOptions}
         </details>
       )}
-      {!albumId && defaults && (
+      {canConfigure && defaults && (
         <details>
           <summary>{t('lyricScans.rateDefaultsSummary')}</summary>
           <fieldset disabled={busy} className="lyric-scan-options">
@@ -528,7 +538,11 @@ export function LyricScans({
                       : void run(async () => {
                           const result = await api<{ items: { status: string }[] }>(
                             `${endpoint}/${batch.id}/apply`,
-                            { method: 'POST', body: JSON.stringify({ item_ids: selected }) },
+                            {
+                              libraryId,
+                              method: 'POST',
+                              body: JSON.stringify({ item_ids: selected }),
+                            },
                           );
                           setMessage(
                             t('lyricScans.appliedResultNotice', {
@@ -610,6 +624,7 @@ export function LyricScans({
                       onClick={() =>
                         void run(async () => {
                           await api(`/manage/lyric-scan-items/${item.id}/restore`, {
+                            libraryId,
                             method: 'POST',
                           });
                           window.dispatchEvent(
@@ -710,11 +725,15 @@ export function LyricScans({
 }
 
 export function LyricScanDialog({
+  libraryId,
+  canConfigure,
   albumId,
   albumTitle,
   batchId,
   onClose,
 }: {
+  libraryId?: string;
+  canConfigure?: boolean;
   albumId?: string;
   albumTitle?: string;
   batchId?: string;
@@ -741,7 +760,12 @@ export function LyricScanDialog({
         <DialogCloseButton aria-label={t('lyricScans.closeAria')} onClick={onClose} />
       </header>
       <div className="scroll-dialog-body">
-        <LyricScans albumId={albumId} initialBatchId={batchId} />
+        <LyricScans
+          libraryId={libraryId}
+          canConfigure={canConfigure}
+          albumId={albumId}
+          initialBatchId={batchId}
+        />
       </div>
     </dialog>
   );
@@ -755,7 +779,7 @@ export function LyricScanEntry() {
       <h2>{t('lyricScans.entryTitle')}</h2>
       <p className="muted">{t('lyricScans.entryMuted')}</p>
       <button onClick={() => setOpen(true)}>{t('lyricScans.openLyricScans')}</button>
-      {open && <LyricScanDialog onClose={() => setOpen(false)} />}
+      {open && <LyricScanDialog canConfigure onClose={() => setOpen(false)} />}
     </section>
   );
 }

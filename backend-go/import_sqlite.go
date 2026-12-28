@@ -559,12 +559,10 @@ func deterministicUUID(id string) string {
 }
 
 func normalizeProfile(p string) string {
-	switch p {
-	case "owner", "librarian", "editor", "listener":
+	if p == "owner" {
 		return p
-	default:
-		return "listener"
 	}
+	return "user"
 }
 
 func normalizeLanguage(l string) string {
@@ -720,6 +718,13 @@ func (imp *sqliteImporter) migrateLibraries(ctx context.Context, tx pgx.Tx) erro
 		return err
 	}
 	imp.record("libraries", "libraries", src, n, 0, "")
+
+	if !imp.opts.dryRun {
+		if _, err := tx.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id)
+		SELECT u.id,l.id FROM users u CROSS JOIN libraries l WHERE u.profile='owner' ON CONFLICT DO NOTHING`); err != nil {
+			return err
+		}
+	}
 
 	if ok, _ := imp.sqliteHasTable(ctx, "user_library_access"); ok {
 		srcA := imp.queryCount(ctx, "user_library_access")
@@ -2004,13 +2009,17 @@ func (imp *sqliteImporter) migrateBooks(ctx context.Context, tx pgx.Tx) error {
 			imp.bookLibs[id] = managedRoot
 			imp.blIDs[id] = true
 			if !imp.opts.dryRun {
-				if _, err := tx.Exec(ctx, `INSERT INTO book_libraries(id,name,default_access,auto_pair,version,external_metadata_mode,ignore_patterns,book_rules,storage_mode,managed_root)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-					ON CONFLICT(id) DO UPDATE SET name=excluded.name,default_access=excluded.default_access,
+				if _, err := tx.Exec(ctx, `INSERT INTO book_libraries(id,name,auto_pair,version,external_metadata_mode,ignore_patterns,book_rules,storage_mode,managed_root)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+					ON CONFLICT(id) DO UPDATE SET name=excluded.name,
 					auto_pair=excluded.auto_pair,version=excluded.version,external_metadata_mode=excluded.external_metadata_mode,
 					ignore_patterns=excluded.ignore_patterns,book_rules=excluded.book_rules,storage_mode=excluded.storage_mode,managed_root=excluded.managed_root`,
-					id, name, defAccess, autoPair != 0, ver, extMode, jsonRawOr(ignoreJSON, "[]"),
+					id, name, autoPair != 0, ver, extMode, jsonRawOr(ignoreJSON, "[]"),
 					jsonRawOr(rulesJSON, "{}"), storageMode, ""); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id)
+				 SELECT $1,id FROM users WHERE profile='owner' OR $2 IN ('all','public') ON CONFLICT DO NOTHING`, id, defAccess); err != nil {
 					return err
 				}
 			}

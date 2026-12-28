@@ -147,6 +147,7 @@ test('通知跨页、已读补拉、快照批量已读与待确认跳转', async
   }));
   const draft = {
     id: 'draft-one',
+    can_apply: true,
     kind: 'playlist',
     title: '轻摇滚候选',
     payload: { name: '轻摇滚候选', track_ids: [] },
@@ -223,6 +224,7 @@ test('草案接受即应用，网络重试沿用幂等键且保留诊断编号',
   await fixture(page);
   let draft: any = {
     id: 'playlist-draft',
+    can_apply: true,
     kind: 'playlist',
     title: '待确认歌单',
     payload: { name: '待确认歌单', track_ids: [] },
@@ -270,6 +272,7 @@ test('草案处理后自动已读且通知展示最新状态标签', async ({ pa
   await fixture(page);
   let draftOne: any = {
     id: 'draft-notice-accept',
+    can_apply: true,
     kind: 'playlist',
     title: '自动已读歌单草案',
     payload: { name: '自动已读歌单草案', track_ids: [] },
@@ -283,6 +286,7 @@ test('草案处理后自动已读且通知展示最新状态标签', async ({ pa
   };
   let draftTwo: any = {
     id: 'draft-notice-reject',
+    can_apply: true,
     kind: 'playlist',
     title: '待拒绝歌单草案',
     payload: { name: '待拒绝歌单草案', track_ids: [] },
@@ -469,6 +473,7 @@ test('多轮助手保留中文组合输入，失败不丢草稿，成功展示�
     r.fulfill({
       json: {
         id: 'draft-one',
+        can_apply: true,
         kind: 'playlist',
         title: '中文找歌',
         payload: { track_ids: [] },
@@ -1142,6 +1147,7 @@ test('工作台视觉验收：前台入口、通知与错误草案在浅色深�
   await fixture(page);
   const draft = {
     id: 'visual',
+    can_apply: true,
     kind: 'playlist',
     title: '把明天留给摇滚',
     payload: { name: '把明天留给摇滚', track_ids: [] },
@@ -1235,6 +1241,7 @@ test('站外安全详情链接登录后打开本人草案，发消息只使用�
   await fixture(page);
   const draft = {
     id: 'deep-draft',
+    can_apply: true,
     kind: 'playlist',
     title: '站外通知详情',
     payload: { name: '站外通知详情', track_ids: [] },

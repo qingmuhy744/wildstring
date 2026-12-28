@@ -6,15 +6,14 @@ import com.wildstring.app.data.BookLibrary
 import com.wildstring.app.data.BookMetadataSave
 import com.wildstring.app.data.BookMetadataSnapshot
 import com.wildstring.app.data.BookSummary
-import com.wildstring.app.data.EbookUploadTarget
+import com.wildstring.app.data.SharingSpace
+import com.wildstring.app.data.LibraryRole
 import com.wildstring.app.data.canAttachEbook
 import com.wildstring.app.data.extractHttpErrorDetail
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.isBookMetadataConflict
-import com.wildstring.app.data.isUploadWritable
 import com.wildstring.app.data.networkGson
 import com.wildstring.app.data.rebaseDraft
-import com.wildstring.app.data.resolveEbookUploadTarget
 import com.wildstring.app.data.saveBookMetadata
 import com.wildstring.app.data.withBookMetadataVersion
 import java.io.IOException
@@ -189,35 +188,29 @@ class BookshelfSafetyTest {
         assertEquals(unrelated, failure)
     }
 
-    @Test fun uploadTargetUsesExplicitWritableSelectionThenLocalCopyThenOwnerFallback() {
-        val copy = BookLibrary("copy", "Local copy", "copy", "local")
-        val hardlink = BookLibrary("hard", "Local hardlink", "hardlink", "local")
-        val readonly = BookLibrary("read", "Read-only Drive", "copy", "gdrive", false)
-        val writable = BookLibrary("write", "Writable Drive", "copy", "gdrive", true)
-        for (owner in listOf(false, true)) {
-            val fallback = if (owner) EbookUploadTarget.OwnerAutoCreate else EbookUploadTarget.Unavailable
-            assertEquals(fallback, resolveEbookUploadTarget(emptyList(), null, owner))
-            assertEquals(fallback, resolveEbookUploadTarget(listOf(hardlink), hardlink.id, owner))
-            assertEquals(fallback, resolveEbookUploadTarget(listOf(readonly), readonly.id, owner))
-            assertEquals(fallback, resolveEbookUploadTarget(listOf(writable), null, owner))
-            val libraries = listOf(writable, hardlink, readonly, copy)
-            for (selection in listOf(null, "missing", hardlink.id, readonly.id, copy.id)) {
-                assertEquals(EbookUploadTarget.Library(copy), resolveEbookUploadTarget(libraries, selection, owner))
-            }
-            assertEquals(EbookUploadTarget.Library(writable), resolveEbookUploadTarget(libraries, writable.id, owner))
+    @Test fun uploadAndConfirmationDependOnMembershipAndTargetStorage() {
+        for (role in LibraryRole.entries) {
+            val target = SharingSpace("book", "books", "Books", role, true, true, storageMode = "copy")
+            assertEquals(role != LibraryRole.Viewer, target.acceptsUpload(false))
+            assertEquals(role != LibraryRole.Viewer, target.acceptsUpload(true))
+            assertEquals(role != LibraryRole.Manager, target.needsConfirmation)
+            assertFalse(target.copy(requireConfirmation = false).needsConfirmation)
+            assertFalse(target.copy(storageMode = "hardlink").acceptsUpload(true))
+            val drive = target.copy(storageBackend = "gdrive")
+            assertFalse(drive.acceptsUpload(false))
+            assertEquals(role == LibraryRole.Manager, drive.acceptsUpload(true))
         }
     }
 
-    @Test fun attachmentAllowsLocalHardlinkAndRequiresExplicitDriveCapability() {
-        val local = BookLibrary("lib", "Title", "copy")
-        assertTrue(local.isUploadWritable())
-        assertTrue(local.canAttachEbook())
-        assertTrue(local.copy(storageMode = "hardlink").canAttachEbook())
-        assertFalse(local.copy(storageMode = "hardlink").isUploadWritable())
+    @Test fun attachmentRequiresAnEditorAndExplicitDriveCapability() {
+        val local = BookLibrary("lib", "Title", "copy", role = LibraryRole.Editor)
+        assertTrue(local.canAttachEbook(false))
+        assertTrue(local.copy(storageMode = "hardlink").canAttachEbook(false))
+        assertFalse(local.copy(role = LibraryRole.Contributor).canAttachEbook(true))
         for (capability in listOf(null, false, true)) {
-            val drive = local.copy(storageBackend = "gdrive", ebookUploadEnabled = capability)
-            assertEquals(capability == true, drive.canAttachEbook())
-            assertEquals(capability == true, drive.isUploadWritable())
+            val drive = local.copy(storageBackend = "gdrive", role = LibraryRole.Manager, ebookUploadEnabled = capability)
+            assertFalse(drive.canAttachEbook(false))
+            assertEquals(capability == true, drive.canAttachEbook(true))
         }
     }
 

@@ -218,9 +218,6 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 	return &item, err
 }
 func (s *server) approveMusicIntake(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicDeletePermission(u); err != nil {
-		return err
-	}
 	library, err := s.selectedMusicLibrary(r, u)
 	if err != nil {
 		return err
@@ -256,19 +253,13 @@ func (s *server) approveMusicIntake(w http.ResponseWriter, r *http.Request, u us
 }
 
 func (s *server) approveMusicIntakeTx(ctx context.Context, tx pgx.Tx, r *http.Request, u user, itemID, library string, version int, overrides map[string]any) (object, error) {
-	if err := musicDeletePermission(u); err != nil {
+	if err := musicManager(ctx, tx, u, library); err != nil {
 		return nil, err
 	}
 	if err := validateMusicOverrides(overrides); err != nil {
 		return nil, err
 	}
-	var allowed bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l WHERE `+allowedLibrary+` AND l.id=$3)`, u.ID, u.Profile, library).Scan(&allowed); err != nil {
-		return nil, err
-	}
-	if !allowed {
-		return nil, failure(404, "library_not_found")
-	}
+
 	r = r.Clone(ctx)
 	r.Header = r.Header.Clone()
 	r.Header.Set("X-Wildstring-Library", library)

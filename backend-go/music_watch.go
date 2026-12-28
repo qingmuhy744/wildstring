@@ -176,7 +176,7 @@ func (s *server) scanMusicWatches(ctx context.Context) error {
 				continue
 			}
 			var owner string
-			err = s.db.QueryRow(ctx, "SELECT id FROM users WHERE profile='owner' AND enabled ORDER BY id LIMIT 1").Scan(&owner)
+			err = s.db.QueryRow(ctx, "SELECT u.id FROM users u JOIN user_library_access g ON g.user_id=u.id WHERE g.role='manager' AND g.library_id=$1 AND u.enabled ORDER BY u.id LIMIT 1", item.library).Scan(&owner)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}

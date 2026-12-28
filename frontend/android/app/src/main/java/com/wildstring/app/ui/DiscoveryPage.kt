@@ -12,8 +12,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.*
+import com.wildstring.app.data.BookSummary
+import com.wildstring.app.data.friendlyError
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -24,8 +26,26 @@ import com.wildstring.app.data.Track
 import kotlinx.coroutines.flow.Flow
 
 /** New library arrivals and personal listening history have independent ordering and queues. */
-@Composable internal fun DiscoveryPage(vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, play: (List<Track>, Int) -> Unit, recent: () -> Unit, header: @Composable () -> Unit = {}, albumActions: (Album) -> Unit = {}, trackActions: (Track) -> Unit = {}) {
+@Composable internal fun DiscoveryPage(vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, openDisplay: () -> Unit, play: (List<Track>, Int) -> Unit, recent: () -> Unit, header: @Composable () -> Unit = {}, albumActions: (Album) -> Unit = {}, trackActions: (Track) -> Unit = {}) {
     val feedback = LocalTactileFeedback.current
+    val spaces = state.sharing.data?.spaces.orEmpty()
+    val visible = spaces.filter { it.displayed }
+    val bookSpaces = visible.filter { it.kind == "book" }
+    val directory = visible.firstOrNull { it.kind == "podcast" }
+    var books by remember(bookSpaces) { mutableStateOf<List<BookSummary>?>(null) }
+    var bookError by remember(bookSpaces) { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(bookSpaces, state.shelfRevision, retry) {
+        if (bookSpaces.isEmpty()) return@LaunchedEffect
+        bookError = null
+        try {
+            books = vm.repository.api().books(limit = 6).items
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            bookError = friendlyError(e)
+        }
+    }
     val list = rememberLazyListState()
     LaunchedEffect(tabReselections) {
         tabReselections.collect { if (it == "search") list.requestScrollToItem(0) }
@@ -34,7 +54,45 @@ import kotlinx.coroutines.flow.Flow
         val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
         val columns = pad && maxWidth >= 760.dp
         LazyColumn(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-page"), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
-            item(key = "discovery-header") { header() }
+            // Keep the first item keyed when membership arrives after the initial catalog response.
+            item(key = "discovery-header") {
+                if (visible.groupBy { it.kind }.any { it.value.size > 1 }) SpaceStrip(vm, visible)
+                if (spaces.isNotEmpty() && visible.isEmpty()) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(stringResource(R.string.no_display))
+                        TextButton(openDisplay, Modifier.testTag("open-content-display")) {
+                            Text(stringResource(R.string.content_display))
+                        }
+                    }
+                } else if (spaces.isEmpty() || visible.any { it.kind == "music" }) header()
+            }
+            if (bookSpaces.isNotEmpty()) item(key = "discovery-books") {
+                SectionHeading(stringResource(R.string.nav_books), stringResource(R.string.view_all)) { vm.navigate("books") }
+                when {
+                    bookError != null -> ErrorMessage(checkNotNull(bookError)) { retry++ }
+                    books == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+                    books.isNullOrEmpty() -> Text(stringResource(R.string.books_empty), Modifier.padding(horizontal = 20.dp))
+                    else -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(books.orEmpty(), key = { it.id }) { book ->
+                            DiscoveryCard(vm, "book", book.id, book.title, book.authors.joinToString(" / "),
+                                vm.repository.bookArtwork(book.id).takeIf { book.hasCover }) { vm.openBookDetail(book.id) }
+                        }
+                    }
+                }
+            }
+            if (directory != null) item(key = "discovery-directory") {
+                SectionHeading(stringResource(R.string.sharing_directory), stringResource(R.string.view_all)) { vm.browseSpace(directory) }
+                val shows = state.sharing.data?.podcasts.orEmpty().take(6)
+                if (shows.isEmpty()) Text(stringResource(R.string.sharing_directory_empty), Modifier.padding(horizontal = 20.dp))
+                else LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(shows, key = { it.id }) { show ->
+                        DiscoveryCard(vm, "podcast", show.id, show.title, show.author, vm.repository.podcastArtwork(show.id)) {
+                            vm.openPodcast(show.id)
+                        }
+                    }
+                }
+            }
+            if (spaces.isNotEmpty() && visible.none { it.kind == "music" }) return@LazyColumn
             item {
                 SectionHeading(stringResource(R.string.recently_added_albums), stringResource(R.string.view_all)) { vm.recentlyAdded("albums") }
             }
@@ -77,6 +135,17 @@ import kotlinx.coroutines.flow.Flow
             }
         }
         if (state.loading && state.albums.isEmpty() && state.tracks.isEmpty()) DiscoverySkeleton()
+    }
+}
+
+@Composable
+private fun DiscoveryCard(vm: MusicViewModel, kind: String, id: String, title: String, by: String?, cover: String?, open: () -> Unit) {
+    Column(Modifier.width(116.dp).testTag("discovery-$kind-$id").clickable(onClick = open),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LibraryArtwork(vm, kind, cover, Modifier.fillMaxWidth().aspectRatio(1f))
+        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!by.isNullOrBlank()) Text(by, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

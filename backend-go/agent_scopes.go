@@ -11,12 +11,14 @@ func agentRoleAllows(u user, scope string) bool {
 	switch scope {
 	case "library:read", "personal:read", "drafts:write", "drafts:apply", "notifications:read", "personal:write", "web:search":
 		return true
-	case "lyrics:review", "books:review", "books:text":
-		return u.Profile == "owner" || u.Profile == "librarian" || u.Profile == "editor"
-	case "tasks:write":
-		return u.Profile != "listener"
+	case "books:text":
+		return true
+	case "books:review":
+		return u.editsBooks
+	case "lyrics:review", "tasks:write":
+		return u.editsMusic
 	case "library:manage":
-		return u.Profile == "owner" || u.Profile == "librarian"
+		return u.editsMusic || u.editsBooks || u.editsPodcasts
 	case "diagnostics:read":
 		return u.Profile == "owner"
 	default:

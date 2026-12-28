@@ -52,7 +52,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 200',()=>pm.response.to.have.status(200));"]
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
+            ]
           }
         }
       ]
@@ -87,7 +89,7 @@
       ]
     },
     {
-      "name": "03 Find storage and read-only source",
+      "name": "03 Select a managed library and its read-only source",
       "request": {
         "method": "GET",
         "header": [
@@ -109,7 +111,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "const lib=pm.response.json().find(x=>x.is_default); pm.expect(lib).to.exist; const parent=lib.managed_root.slice(0,lib.managed_root.lastIndexOf('/')); const name='postman-folder-'+pm.collectionVariables.get('run_id'); pm.collectionVariables.set('parent',parent); pm.collectionVariables.set('browse_parent',encodeURIComponent(parent)); pm.collectionVariables.set('browse_source',encodeURIComponent(lib.sources[0].root)); pm.collectionVariables.set('create_body',JSON.stringify({parent_path:parent,name})); pm.collectionVariables.set('source_body',JSON.stringify({parent_path:lib.sources[0].root,name})); pm.collectionVariables.set('expected_path',parent+'/'+name);"
+              "const lib=pm.response.json().find(x=>x.id==='main' && x.role==='manager'); pm.expect(lib).to.exist; const parent=lib.managed_root.slice(0,lib.managed_root.lastIndexOf('/')); const name='postman-folder-'+pm.collectionVariables.get('run_id'); pm.collectionVariables.set('parent',parent); pm.collectionVariables.set('browse_parent',encodeURIComponent(parent)); pm.collectionVariables.set('browse_source',encodeURIComponent(lib.sources[0].root)); pm.collectionVariables.set('create_body',JSON.stringify({parent_path:parent,name})); pm.collectionVariables.set('source_body',JSON.stringify({parent_path:lib.sources[0].root,name})); pm.collectionVariables.set('expected_path',parent+'/'+name);"
             ]
           }
         }
@@ -250,7 +252,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 422',()=>pm.response.to.have.status(422));"]
+            "exec": [
+              "pm.test('HTTP 422',()=>pm.response.to.have.status(422));"
+            ]
           }
         }
       ]
@@ -348,7 +352,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 403',()=>pm.response.to.have.status(403));"]
+            "exec": [
+              "pm.test('HTTP 403',()=>pm.response.to.have.status(403));"
+            ]
           }
         }
       ]
@@ -370,7 +376,7 @@
         "url": "{{base_url}}/api/v1/manage/users",
         "body": {
           "mode": "raw",
-          "raw": "{\"username\": \"folder-user-{{run_id}}\", \"password\": \"folder-test-password\", \"profile\": \"listener\", \"library_ids\": []}",
+          "raw": "{\"username\": \"folder-user-{{run_id}}\", \"password\": \"folder-test-password\", \"profile\": \"user\", \"library_ids\": []}",
           "options": {
             "raw": {
               "language": "json"
@@ -383,7 +389,10 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 201',()=>pm.response.to.have.status(201));"]
+            "exec": [
+              "pm.test('HTTP 201',()=>pm.response.to.have.status(201));",
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
+            ]
           }
         }
       ]
@@ -409,7 +418,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 204',()=>pm.response.to.have.status(204));"]
+            "exec": [
+              "pm.test('HTTP 204',()=>pm.response.to.have.status(204));"
+            ]
           }
         }
       ]
@@ -444,7 +455,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 200',()=>pm.response.to.have.status(200));"]
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
+            ]
           }
         }
       ]
@@ -479,7 +492,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 403',()=>pm.response.to.have.status(403));"]
+            "exec": [
+              "pm.test('HTTP 403',()=>pm.response.to.have.status(403));"
+            ]
           }
         }
       ]
@@ -505,7 +520,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 403',()=>pm.response.to.have.status(403));"]
+            "exec": [
+              "pm.test('HTTP 403',()=>pm.response.to.have.status(403));"
+            ]
           }
         }
       ]
@@ -531,7 +548,9 @@
           "listen": "test",
           "script": {
             "type": "text/javascript",
-            "exec": ["pm.test('HTTP 204',()=>pm.response.to.have.status(204));"]
+            "exec": [
+              "pm.test('HTTP 204',()=>pm.response.to.have.status(204));"
+            ]
           }
         }
       ]

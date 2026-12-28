@@ -6,7 +6,7 @@
 
 - 目录来源仅 Apple Podcasts（iTunes Search API），无需密钥；不接入 Podcast Index。
 - 默认并行搜索 `us`、`tw`、`cn` 三个区域，按规范化 RSS 地址与 `collectionId` 合并去重，结果标注来源区域。区域默认值来自 `WILDSTRING_PODCAST_SEARCH_REGIONS`，最多 5 个，非法区域在启动 / 请求时报 `podcast_search_region_invalid`。
-- 所有已登录账号都能搜索与预览；能否新增节目沿用 `catalog_policy.require_add`（所有者、曲库管理员，或管理员开启「允许普通用户添加 RSS 并关注」）。
+- 所有已登录账号均可搜索和预览。个人 RSS 订阅默认开启。`GET /api/v1/podcasts/catalog-settings` 返回 `version`、`allow_user_subscriptions` 与本人是否可添加 `can_add`。仅实例所有者可见 `blocked_user_ids` 并用 `PUT` 修改开关与受限账号列表。该设置只约束新增个人订阅。
 - 少儿不宜节目依据 `collectionExplicitness == "explicit"` 只打标记（`explicit: true`），默认不过滤。
 - 预览不写入数据库；只有确认「添加并关注」才调用既有 `POST /api/v1/podcasts`。
 - 同一节目只按 `itunes_id` 或规范化 RSS 地址（含重定向后的地址）匹配，绝不按标题匹配。
@@ -20,7 +20,15 @@
 - 缓存 10 分钟；未缓存时消耗两次共享上游调用配额。成人内容过滤、个人目录可见性及错误提示沿用搜索。浏览和预览不入库，明确关注后才创建或复用节目。
 - Web、Android、Mac 提供探索入口、区域选择、关键词搜索及预览后关注。
 
-节目无人关注时暂停定时抓取 RSS；重新关注后恢复原定时策略。取消关注保留节目资料、单集、收听进度和个人保存引用。音频仍使用既有零引用保留期清理，不按关注人数直接删除。
+## 个人订阅与共享目录
+
+`GET /api/v1/podcasts` 合并本人添加或关注的节目与已勾选目录的已发布节目。同一节目只列一次。`followed=true` 仅列本人关注的节目。出品方、搜索结果的本服标记、RSS 和 OPML 预览也按本人的显示范围判断。所有者没有隐式内容访问权。只有已经加入目录的账号能通过目录读取节目，隐藏目录不会取消关注或清空队列。
+
+添加个人 RSS 只登记本人的访问权和关注。发布到共享目录使用 `POST /api/v1/podcasts/{show}/share`，需本人已有节目访问记录，且有该目录的添加权限。带查询参数、凭据或片段的私有地址不得发布。开启上传确认时，非管理员提交后返回 202 和 `submission_id`。管理员直接发布，成功返回 201。管理员用 `DELETE /api/v1/sharing/podcasts/{show}` 下架目录条目，已关注者仍可以个人身份读取。仅凭节目 ID 无法关注他人的未发布订阅。
+
+节目只有发布后才可由目录成员维护。`can_edit` 表示 `editor` 或 `manager`，允许修改节目标题、出品方、逐字稿和人物。`can_manage` 仅表示该目录的 `manager`，允许更新共享设置、手动刷新和管理节目资源。永久删除节目同时要求实例所有者与目录管理员权限。`can_share` 表示当前账号可提交已有个人节目。
+
+`POST /api/v1/podcasts/refresh-all` 仅允许共享目录管理员手动刷新已发布节目。定时抓取仍按个人关注及节目刷新策略执行。节目无人关注时暂停定时抓取 RSS；重新关注后恢复原定时策略。取消关注保留节目资料、单集、收听进度和个人保存引用。音频仍使用既有零引用保留期清理，不按关注人数直接删除。
 
 ### `GET /api/v1/podcasts/directory-cover/{key}`
 
@@ -61,7 +69,7 @@
 ```
 
 - 没有公开 `feedUrl` 或标题的条目被丢弃。排序以各区域内的最好名次为准。
-- `in_catalog` / `catalog_podcast_id` 只对调用者可见的节目生效（管理员看全部本服节目，普通账号只看自己的关注 / 个人目录），不泄露他人添加的节目。
+- `in_catalog` / `catalog_podcast_id` 只对调用者可见的节目生效（自己的个人节目与已勾选的授权共享目录），不泄露他人添加的节目。
 - 部分区域失败时返回其余结果并列出 `failed_regions`；全部失败时：上游限流 `429 podcast_search_upstream_rate_limited`，超时 `504 podcast_search_timeout`，其它 `502 podcast_search_upstream_failed`。错误不会被吞成空列表。
 
 ### `POST /api/v1/podcasts/preview`
@@ -73,7 +81,7 @@
 ### `POST /api/v1/podcasts`（扩展）
 
 - 新增可选 `itunes_id`（`^[1-9][0-9]{0,19}$`）。权限检查把 `feed_url` 与 `itunes_id` 视为添加所需的最小字段。
-- 去重顺序：抓取前按原始地址规范化 + 已验证的 `itunes_id` 查找；抓取后再用重定向后的地址查找；写入时在 `BEGIN IMMEDIATE` 事务内复查，避免并发重复。命中已有节目则只为当前账号关注。
+- 去重顺序：抓取前按原始地址规范化 + 已验证的 `itunes_id` 查找；抓取后再用重定向后的地址查找；写入时在 PostgreSQL 事务内复查，避免并发重复。命中已有节目则只为当前账号关注。
 - 客户端提交的 `itunes_id` 只有在与搜索缓存或一次 iTunes lookup 中该 ID 的 `feedUrl` 规范化后与原始地址或重定向地址一致时才写入，防止伪造 ID 污染目录。
 - 行为变化：RSS 抓取失败由原来的 `400`（中文文本）改为 `502 podcast_feed_fetch_failed`，解析失败为 `422`。
 
@@ -120,11 +128,11 @@ Web 从「添加节目」进入搜索页，能添加节目的账号可在这里�
 
 ### `PUT /api/v1/podcasts/search-settings`
 
-所有者与曲库管理员（`library:manage`，`can_manage=true`）。请求体 `{"version", "regions": [...] | null, "filter_explicit": bool}`；`regions` 为空或 `null` 即恢复服务器默认。区域代码不区分大小写、自动去重，必须是受支持的 Apple 店面代码且最多 5 个，否则 `422 podcast_search_region_invalid`；版本过期返回 `409 podcast_search_settings_conflict`。
+仅实例所有者（`can_manage=true`）。请求体 `{"version", "regions": [...] | null, "filter_explicit": bool}`；`regions` 为空或 `null` 即恢复服务器默认。区域代码不区分大小写、自动去重，必须是受支持的 Apple 店面代码且最多 5 个，否则 `422 podcast_search_region_invalid`；版本过期返回 `409 podcast_search_settings_conflict`。
 
 - `filter_explicit=false`（默认）：成人内容只显示「成人」标记。`true`：从搜索结果中移除，响应 `explicit_hidden` 给出隐藏数量；不影响已添加的节目和 RSS 地址预览。
 - 修改立即生效；各区域的缓存仍按区域分别保存 10 分钟。
-- 网页：管理 → 设置 →「播客目录搜索」（所有者与曲库管理员可见），可添加、移除、调整区域顺序，勾选隐藏成人内容，或「恢复默认区域」。
+- 网页：管理 → 设置 →「播客目录搜索」（仅实例所有者可见），可添加、移除、调整区域顺序，勾选隐藏成人内容，或「恢复默认区域」。
 
 [SQLite 导入](../backend-go/import_sqlite.go)保留地区顺序、过滤开关和设置版本。旧库的逗号分隔地区转为 [PostgreSQL 数组](../backend-go/rss_schema.sql)，未自选地区时仍沿用服务器默认值。若旧版本导入时漏掉了目录设置，升级后请对照原备份到管理中心核对，现有 PostgreSQL 中的选择保持不变。
 
@@ -134,8 +142,8 @@ Web 从「添加节目」进入搜索页，能添加节目的账号可在这里�
 
 ### 回填任务
 
-- `POST /api/v1/podcasts/identity/backfill`（所有者与曲库管理员，需 `X-Wildstring-Client`）：请求体可选 `{"limit": 1..1000（默认 100）, "retry_unmatched": false}`，在后台线程启动一轮，返回 `202` 与状态；已在运行时 `409 podcast_identity_backfill_running`。
-- `GET /api/v1/podcasts/identity/backfill`（所有者与曲库管理员）：`{"running", "processed", "matched", "no_match", "failed", "ambiguous", "paused_until", "trigger", "last_run", "total", "with_itunes_id", "unchecked", "counts"}`。
+- `POST /api/v1/podcasts/identity/backfill`（仅实例所有者，需 `X-Wildstring-Client`）：请求体可选 `{"limit": 1..1000（默认 100）, "retry_unmatched": false}`，在后台线程启动一轮，返回 `202` 与状态；已在运行时 `409 podcast_identity_backfill_running`。
+- `GET /api/v1/podcasts/identity/backfill`（仅实例所有者）：`{"running", "processed", "matched", "no_match", "failed", "ambiguous", "paused_until", "trigger", "last_run", "total", "with_itunes_id", "unchecked", "counts"}`。
 - 每个待检查节目：先请求一次 RSS 以得到重定向后的地址（两次请求至少间隔 2 秒），再以节目名称、必要时「名称 + 作者」在当前设置的区域搜索 Apple（iTunes 没有按 RSS 地址查询的接口）。**只有** Apple 记录的 `feedUrl` 规范化后等于本节目的规范化地址或重定向后的地址时才写入 `itunes_id`，绝不只按名称匹配。同一 RSS 在 Apple 有多个编号时取数值最小（最早上架）的一个，并计入 `ambiguous`。
 - 与用户搜索共用每分钟约 20 次的 Apple 预算，并为用户保留 5 次；预算用尽或 Apple 限流时任务等待（`paused_until`，单节目最多等 5 分钟），服务停止时立即结束。
 - RSS 抓取失败且无法核实匹配时记录 `failed`，后续可自动重试。
@@ -149,14 +157,14 @@ Web 从「添加节目」进入搜索页，能添加节目的账号可在这里�
 
 ### 重复报告与合并
 
-- `GET /api/v1/podcasts/identity/duplicates`（所有者与曲库管理员）：成对列出可能重复的节目，`{"duplicates": [{"confidence", "reasons", "itunes_id", "suggested_keep_id", "podcasts": [两条摘要]}], "verified", "possible"}`。`reasons` 取自 `itunes_id`（同一编号）、`feed`（规范化地址或重定向地址相同）、`title`（规范化名称相同且作者相同或其一为空）。
+- `GET /api/v1/podcasts/identity/duplicates`（共享目录管理员，仅限已发布节目）：成对列出可能重复的节目，`{"duplicates": [{"confidence", "reasons", "itunes_id", "suggested_keep_id", "podcasts": [两条摘要]}], "verified", "possible"}`。`reasons` 取自 `itunes_id`（同一编号）、`feed`（规范化地址或重定向地址相同）、`title`（规范化名称相同且作者相同或其一为空）。
 - 只有两条记录的 `itunes_id` 相同（该编号已按 RSS 核实）才是 `verified`；其余都是 `possible`，只报告、不合并。保留规则（`suggested_keep_id`，合并时由服务器执行）：订阅地址未重定向的优先；两个都重定向或都未重定向时保留关注多的，再依次比较下载多、更早添加。
-- `POST /api/v1/podcasts/identity/merge`（所有者与曲库管理员）`{"podcast_ids": [两个节目 ID]}`：顺序无关，保留哪一个按上面的保留规则由服务器决定。未核实 `409 podcast_merge_unverified`；任一节目有排队、下载中的单集或未过期的播放／传输租约时返回 `409 podcast_merge_busy`；同一节目 `422 podcast_merge_same`；不存在 `404 podcast_not_found`。在一个事务内：
+- `POST /api/v1/podcasts/identity/merge`（必须对两档已发布节目均具备目录管理员权限）`{"podcast_ids": [两个节目 ID]}`：顺序无关，保留哪一个按上面的保留规则由服务器决定。未核实 `409 podcast_merge_unverified`；任一节目有排队、下载中的单集或未过期的播放／传输租约时返回 `409 podcast_merge_busy`；同一节目 `422 podcast_merge_same`；不存在 `404 podcast_not_found`。在一个事务内：
   - 单集按 `guid`、其次按音频地址对齐；对不上的单集整条移入保留节目（进度、引用、下载随之）。
   - 对齐的单集：同一账号两边都有进度时保留最近收听的一条（版本号递增）；播放缓存、资源引用（手动/自动标记取并集）、保护状态和租约迁到保留的单集。保留的单集没有下载而另一边有时，转移已下载文件；两边都有时删除重复的那份。
   - 关注、个人目录与个人节目设置迁到保留节目（已存在则以保留节目为准）；出品方为空时继承。随后删除被合并的节目。
   - 返回 `{"kept_id", "merged_id", "episodes_moved", "episodes_matched", "progress_moved", "progress_replaced", "downloads_moved", "follows_moved"}`。
-- 网页：管理 → 设置 →「播客去重与回填」显示统计、开始回填、进度，以及「已核实 / 疑似」重复列表；已核实的标出「将保留」的节目，二次确认后合并，疑似的只给出核对建议。所有者与曲库管理员可见；设置页对曲库管理员只显示「播客目录搜索」与「播客去重与回填」。
+- 网页：管理 → 设置 →「播客去重与回填」显示统计、开始回填、进度，以及「已核实 / 疑似」重复列表；已核实的标出「将保留」的节目，二次确认后合并，疑似的只给出核对建议。仅实例所有者可见；设置页对曲库管理员只显示「播客目录搜索」与「播客去重与回填」。
 
 ## 数据库（schema 44）
 

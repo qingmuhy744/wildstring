@@ -1,6 +1,6 @@
+import { openBookLibrary, audio, manageTab, section, test } from './helpers';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { audio, manageTab, section, test } from './helpers';
 
 test.skip(
   process.env.WILDSTRING_TEST_GDRIVE !== '1',
@@ -111,9 +111,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
 
   await expect(music.getByRole('button', { name: '立即扫描', exact: true })).toHaveCount(0);
   await music.getByRole('button', { name: '在音乐中打开', exact: true }).click();
-  await expect(page.getByLabel('选择音乐库', { exact: true }).locator('option:checked')).toHaveText(
-    musicName,
-  );
+  await expect(page.locator('.space-back')).toContainText(musicName);
   await page.getByRole('button', { name: '播放 云端测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
   const streamURL = new URL((await audio(page)).source);
@@ -149,9 +147,8 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
 
   await expect(books.getByRole('button', { name: '立即扫描', exact: true })).toHaveCount(0);
   await books.getByRole('button', { name: '在书架中打开', exact: true }).click();
-  const selectedBookLibrary = page.getByLabel('书库', { exact: true });
-  await expect(selectedBookLibrary.locator('option:checked')).toHaveText(bookName);
-  const bookLibraryId = await selectedBookLibrary.inputValue();
+  await expect(page.locator('.space-back')).toContainText(bookName);
+  const bookLibraryId = new URL(page.url()).searchParams.get('space')!;
   await expect(page.getByRole('button', { name: '上传有声书' })).toHaveCount(0);
   expect(
     (
@@ -273,7 +270,9 @@ test('可写 Drive 书库直传多轨有声书，配对原文后重新同步保�
   });
   await page.goto('/');
   await section(page, '书架');
-  await page.getByLabel('书库', { exact: true }).selectOption(library_id);
+  await openBookLibrary(page, library_id);
+  await page.getByLabel('上传目标').selectOption(library_id);
+  page.once('dialog', (entry) => entry.accept());
   const upload = page.getByRole('button', { name: '上传有声书' });
   await expect(upload).toBeVisible();
   await visual(page, info, 'audio-upload');

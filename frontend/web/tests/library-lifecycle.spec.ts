@@ -1,7 +1,7 @@
+import { grantRole, login, manageTab, test } from './helpers';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { login, manageTab, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 // The next suite uses the default library. Clean up the temporary music libraries by ID.
@@ -16,11 +16,11 @@ test.afterEach(async ({ page }) => {
   }
 });
 
-const bookList = '**/api/v1/book-libraries';
+const bookList = '**/api/v1/book-libraries*';
 const musicList = '**/api/v1/libraries?include_disabled=true';
 const folders = /\/api\/v1\/libraries\/folders(?:\?|$)/;
 const selectedMusic = (page: Page) =>
-  page.evaluate(() => localStorage.getItem('wildstring:library:admin'));
+  page.evaluate(() => new URL(location.href).searchParams.get('space'));
 
 async function capture(page: Page, info: TestInfo, state: string, anchor: Locator) {
   if (process.env.WILDSTRING_LIFECYCLE_EVIDENCE !== '1') return;
@@ -163,7 +163,7 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   await expect(draft).toHaveCount(0);
   await capture(page, info, 'books-read-error', panel);
   const reloaded = page.waitForResponse(
-    (response) => response.url().endsWith('/book-libraries') && response.ok(),
+    (response) => response.url().endsWith('/book-libraries?include_disabled=true') && response.ok(),
   );
   await reread.click();
   await reloaded;
@@ -219,7 +219,7 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   };
   const memberResponse = await page.request.post('/api/v1/manage/users', {
     headers,
-    data: { ...member, profile: 'librarian', library_ids: [primary.id] },
+    data: { ...member, profile: 'user', library_ids: [primary.id] },
   });
   expect(memberResponse.status()).toBe(201);
   const memberId = (await memberResponse.json()).id;
@@ -249,7 +249,7 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   }
   await card.press('Enter');
   await expect(title).toBeFocused();
-  await panel.getByRole('checkbox', { name: member.username, exact: true }).check();
+  await grantRole(page.request, 'book/' + saved.id, memberId, 'manager');
   await migrate.fill('/temporary-book-migration-draft');
   await panel.getByRole('button', { name: '立即扫描', exact: true }).click();
   await expect(panel.getByText(/^扫描完成 ·/)).toBeVisible();
@@ -260,16 +260,15 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   await expect(panel.getByRole('heading', { name: siblingName, exact: true })).toBeFocused();
   await expect(panel.getByText(/^扫描完成 ·/)).toHaveCount(0);
   await expect(migrate).toHaveValue('');
-  await expect(
-    panel.getByRole('checkbox', { name: member.username, exact: true }),
-  ).not.toBeChecked();
   await expect(panel.getByRole('button', { name: '立即扫描', exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: '在书架中打开', exact: true }).click();
-  await expect(page.getByLabel('书库', { exact: true })).toHaveValue(sibling.id);
+  await expect(page.locator('.space-back')).toContainText(sibling.name);
   await expect(page.getByText('没有匹配的书籍')).toBeVisible();
 
-  const granted = await page.request.get(`/api/v1/book-libraries/${saved.id}/access`);
-  expect((await granted.json()).user_ids).toContain(memberId);
+  const granted = await page.request.get(`/api/v1/sharing/book/${saved.id}/members`);
+  expect((await granted.json()).members).toContainEqual(
+    expect.objectContaining({ id: memberId, role: 'manager' }),
+  );
   await page.request.post('/api/v1/auth/logout', { headers });
   const signedIn = await page.request.post('/api/v1/auth/login', { headers, data: member });
   expect(signedIn.status()).toBe(200);
@@ -290,7 +289,7 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   await page.unroute(bookList);
 });
 
-test('音乐库详情保持浏览范围，目录只在初始 404 回退，显式跳转选中目标库', async ({
+test('音乐库详情保持合并浏览，目录只在初始 404 回退，显式跳转选中目标库', async ({
   page,
   isMobile,
 }, info) => {
@@ -476,7 +475,7 @@ test('音乐库详情保持浏览范围，目录只在初始 404 回退，显式
   await expect(panel.getByText(/扫描已提交/)).toBeVisible();
   expect(await selectedMusic(page)).toBe(scope);
   await panel.getByRole('button', { name: '在音乐中打开', exact: true }).click();
-  await expect(page.getByLabel('选择音乐库', { exact: true })).toHaveValue(saved.id);
+  await expect(page.locator('.space-back')).toContainText(saved.name);
   await manageTab(page, '存储与曲库');
   await expect(create).toBeVisible();
   await expect(title).toHaveCount(0);

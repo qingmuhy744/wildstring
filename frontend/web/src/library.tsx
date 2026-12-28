@@ -10,7 +10,9 @@ import { readPreference, writePreference } from './user-preferences';
 import { CatalogSortControl, useCatalogSorting } from './catalog-sort';
 import { bindLibraryUser, selectLibrary, selectedLibrary } from './library-context';
 import { OrganizeIntake, type IntakeLocation } from './organize-intake';
-import { LibrarySwitcher } from './music-libraries';
+import { AddMusic } from './music-libraries';
+import { hasRole, Spaces, useSharingResource, type Sharing, type Space } from './sharing';
+import { MissingTracks } from './missing-tracks';
 import {
   Suspense,
   lazy,
@@ -230,7 +232,14 @@ type CatalogLocation = {
   playerOpen: boolean;
   queueOpen: boolean;
   managementTab: ManagementTab;
-  settingsLocation: { section: PersonalSection | null; assistantTab?: AssistantSettingsTab };
+  settingsLocation: {
+    section: PersonalSection | null;
+    assistantTab?: AssistantSettingsTab;
+    submission?: string;
+  };
+  space?: Pick<Space, 'id' | 'kind'>;
+  libraryId: string;
+  stripScroll: number;
   intakeLocation?: IntakeLocation;
 };
 
@@ -324,13 +333,39 @@ export function Library({
   bindLibraryUser(user.id);
   const [currentUser, setCurrentUser] = useState(user);
   const profile = currentUser.profile;
-  const canManage = profile !== 'listener';
-  const canImport = profile === 'owner' || profile === 'librarian';
+  const sharing = useSharingResource<Sharing>('/sharing');
+  const spaces = sharing.data?.spaces ?? [];
+  const previousMemberships = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!sharing.data) return;
+    const memberships = new Set(
+      sharing.data.spaces.map((space) => [space.kind, space.id, space.role].join('/')),
+    );
+    if ([...previousMemberships.current].some((grant) => !memberships.has(grant)))
+      window.dispatchEvent(new Event('wildstring:library-access-changed'));
+    previousMemberships.current = memberships;
+  }, [sharing.data]);
+  const [temporary, setTemporary] = useState<Pick<Space, 'id' | 'kind'>>();
+  const space = spaces.find(
+    (item) => item.kind === temporary?.kind && item.id === temporary?.id && item.displayed,
+  );
+  const owner = profile === 'owner';
+  const musicRole = (item: { library_id?: string }) =>
+    spaces.find((space) => space.kind === 'music' && space.id === item.library_id)?.role;
+  const canEditTrack = (track: Track) => hasRole(musicRole(track), 'editor');
+  const canManageTrack = (track: Track) => musicRole(track) === 'manager';
+  const canImport = spaces.some((item) => item.kind !== 'podcast' && item.role === 'manager');
+  const canManage =
+    owner || canImport || spaces.some((item) => item.kind === 'music' && item.role === 'editor');
+  const canManageMusic = spaces.some(
+    (item) => item.kind === 'music' && item.id === selectedLibrary() && item.role === 'manager',
+  );
+  const stripScroll = useRef(0);
   const offlineStart = usingOfflineAccess() || !navigator.onLine;
   const [manageOpen, setManageOpen] = useState(
     () =>
       !offlineStart &&
-      ((canManage && new URLSearchParams(window.location.search).get('manage') === '1') ||
+      (new URLSearchParams(window.location.search).get('manage') === '1' ||
         (user.profile === 'owner' && hasDriveCallback())),
   );
   const requestedSettings =
@@ -344,6 +379,7 @@ export function Library({
   );
   const [settingsLocation, setSettingsLocation] = useState<{
     section: PersonalSection | null;
+    submission?: string;
     assistantTab?: AssistantSettingsTab;
   }>(() => ({
     section: requestedSettings
@@ -358,10 +394,11 @@ export function Library({
   function openPersonalSettings(
     section: PersonalSection | null = null,
     assistantTab: AssistantSettingsTab = 'connections',
+    submission?: string,
   ) {
     navigationRequest.current?.abort();
     captureCatalogScroll();
-    setSettingsLocation({ section, assistantTab });
+    setSettingsLocation({ section, assistantTab, submission });
     setConnectionSettingsRevision((value) => value + 1);
     setAccountOpen(true);
     setManageOpen(false);
@@ -392,7 +429,6 @@ export function Library({
     if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
     try {
       const saved = readPreference('wildstring:active_view');
-      if (saved === 'intake' && !canImport) return 'drafts';
       if (saved && Object.hasOwn(labels, saved)) {
         return ['devices', 'assistant-settings', 'notifications'].includes(saved)
           ? 'tracks'
@@ -467,6 +503,8 @@ export function Library({
   }
   function openNotificationAction(action: NotificationAction) {
     setNotificationsOpen(false);
+    if (action.target === 'sharing')
+      return openPersonalSettings('sharing', undefined, action.params?.submission_id ?? action.id);
     const id = action.params?.id;
     if (action.target === 'draft' && id) return openAgentItem('drafts', id);
     if (action.target === 'task' && id) return openAgentItem('tasks', id);
@@ -477,12 +515,14 @@ export function Library({
         setMetadataReviewBatch(batchId);
         return;
       }
+      if (action.params?.library_id) selectLibrary(action.params.library_id);
       setManagementAction({ type: 'metadata-center', batchId });
       openManagement('jobs');
       return;
     }
     if (action.target === 'lyric-scan') {
-      setLyricScanBatch(action.params?.batch_id || null);
+      if (action.params?.batch_id)
+        setLyricScanBatch({ id: action.params.batch_id, libraryId: action.params.library_id });
     }
   }
   const [collectionBusy, setCollectionBusy] = useState(false);
@@ -500,10 +540,6 @@ export function Library({
     hasDriveCallback() ? 'libraries' : 'home',
   );
   const [focusPodcastId, setFocusPodcastId] = useState<string | null>(null);
-  const [bookLibraryTarget, setBookLibraryTarget] = useState<{
-    id: string;
-    revision: number;
-  } | null>(null);
   const [focusedAudioBook, setFocusedAudioBook] = useState<Book | null>(null);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [metadataRefresh, setMetadataRefresh] = useState<RefreshTarget | null>(null);
@@ -513,10 +549,13 @@ export function Library({
   }, [manageOpen]);
   const refreshLibrary = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
-    const changed = () => {
-      if (!manageOpen) switchView(view);
+    const update = () => {
+      sharing.refresh();
       refreshLibrary();
     };
+    window.addEventListener('wildstring:libraries-updated', update);
+    window.addEventListener('focus', sharing.refresh);
+    window.addEventListener('online', sharing.refresh);
     const accessChanged = () => {
       navigationRequest.current?.abort();
       collectionRequest.current?.abort();
@@ -531,16 +570,28 @@ export function Library({
       setLyricScanAlbum(null);
       setLyricScanBatch(null);
       setSelectedAgentItem(null);
-      if (profile !== 'owner') switchView('tracks');
+      if (!manageOpen && !accountOpen && !specialView && (album || selectedArtist))
+        switchView('tracks');
       refreshLibrary();
     };
     window.addEventListener('wildstring:library-access-changed', accessChanged);
-    window.addEventListener('wildstring:library-changed', changed);
+    window.addEventListener('wildstring:library-changed', refreshLibrary);
     return () => {
       window.removeEventListener('wildstring:library-access-changed', accessChanged);
-      window.removeEventListener('wildstring:library-changed', changed);
+      window.removeEventListener('wildstring:library-changed', refreshLibrary);
+      window.removeEventListener('wildstring:libraries-updated', update);
+      window.removeEventListener('focus', sharing.refresh);
+      window.removeEventListener('online', sharing.refresh);
     };
-  }, [refreshLibrary, view, manageOpen, profile]);
+  }, [refreshLibrary, view, manageOpen, accountOpen, sharing.refresh]);
+  useEffect(() => {
+    if (!sharing.data) return;
+    if (temporary && !space) {
+      setTemporary(undefined);
+      selectLibrary('');
+    }
+    if (manageOpen && !canManage) setManageOpen(false);
+  }, [sharing.data, space, temporary, manageOpen, canManage]);
   const [album, setAlbum] = useState<Album | null>(null);
   const [albumLoading, setAlbumLoading] = useState(false);
   useEffect(() => {
@@ -559,7 +610,9 @@ export function Library({
     return () => controller.abort();
   }, [album, albumLoading, t]);
   const [lyricScanAlbum, setLyricScanAlbum] = useState<string | null>(null);
-  const [lyricScanBatch, setLyricScanBatch] = useState<string | null>(null);
+  const [lyricScanBatch, setLyricScanBatch] = useState<{ id: string; libraryId: string } | null>(
+    null,
+  );
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
   const [artistLibraryId, setArtistLibraryId] = useState<string>();
   const [artistRole, setArtistRole] = useState('');
@@ -859,7 +912,7 @@ export function Library({
     return () => window.removeEventListener('scroll', scroll);
   });
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || specialView) return;
     if (prependAnchor.current) {
       const anchor = prependAnchor.current;
       const element = Array.from(
@@ -926,6 +979,9 @@ export function Library({
       query,
       draft,
       scroll: window.scrollY,
+      space: temporary,
+      libraryId: selectedLibrary(),
+      stripScroll: document.querySelector('.space-strip')?.scrollLeft ?? 0,
       playerOpen: lyricsOpen,
       queueOpen,
       managementTab,
@@ -936,6 +992,7 @@ export function Library({
   const catalogEntry = useRef<{ route: string; id: number; hasBack: boolean } | null>(null);
   const restoringCatalog = useRef(false);
   const catalogRoute = new URLSearchParams({ view });
+  if (temporary) catalogRoute.set('space', temporary.id);
   if (manageOpen) catalogRoute.set('manage', '1');
   if (accountOpen) catalogRoute.set('settings', '1');
   if (album) catalogRoute.set('album', album.id);
@@ -1002,7 +1059,6 @@ export function Library({
       collectionRequest.current?.abort();
       setCollectionBusy(false);
       setFocusPodcastId(null);
-      setBookLibraryTarget(null);
       setManagementAction(null);
       setNotificationsOpen(false);
       restoreLocation(entry.location);
@@ -1019,6 +1075,7 @@ export function Library({
     else {
       setManageOpen(false);
       setAccountOpen(false);
+      selectLibrary(temporary?.kind === 'music' ? temporary.id : '');
     }
     setManagementAction(null);
   }
@@ -1029,6 +1086,9 @@ export function Library({
     return location;
   }
   function restoreLocation(previous: CatalogLocation) {
+    selectLibrary(previous.libraryId || '');
+    setTemporary(previous.space);
+    stripScroll.current = previous.stripScroll;
     setView(previous.view);
     setManageOpen(previous.manageOpen);
     setAccountOpen(previous.accountOpen);
@@ -1106,7 +1166,10 @@ export function Library({
       (target === 'books' || target === 'podcasts')
     )
       resetWorkspaceDetail(target);
-    if (target !== 'books') setBookLibraryTarget(null);
+    if (resetHistory) {
+      setTemporary(undefined);
+      selectLibrary('');
+    }
     setAccountOpen(false);
     try {
       writePreference('wildstring:active_view', target);
@@ -1441,16 +1504,22 @@ export function Library({
     playlists: catalog.filter((item) => item.kind === 'manual'),
     onAdd: addToPlaylist,
     onCreate: (track) => setEditor({ initial: null, track }),
-    onEdit: canManage ? setEditingTrack : undefined,
+    onEdit: setEditingTrack,
+    canEditTrack,
+    canManageTrack,
     onFileInfo: setViewingFileTrack,
     onAsk: hasAI
       ? (track) =>
           ask({ kind: 'track', title: track.title, id: track.id, by: track.artists.join(' / ') })
       : undefined,
     onTrackInfo: setViewingTrackInfo,
-    onRefresh: canImport
-      ? (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title })
-      : undefined,
+    onRefresh: (track) =>
+      setMetadataRefresh({
+        scope: 'track',
+        libraryId: track.library_id,
+        id: track.id,
+        label: track.title,
+      }),
     ...(activePlaylist?.kind === 'manual'
       ? {
           onRemove: (track: Track) => void editPlaylistTrack(track),
@@ -1556,6 +1625,17 @@ export function Library({
     : cast.activeTargetId
       ? cast.activeTrack
       : player.current;
+  const spaceBack = space && (
+    <button
+      className="text-button space-back"
+      onClick={backToLocation}
+      aria-label={t('library.backToName', {
+        name: t(navigation.at(-1)?.manageOpen ? 'nav.manage' : 'views.discover'),
+      })}
+    >
+      ← {space.name}
+    </button>
+  );
   const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
   const collectionCount = t(`collection.count.${kind}`, {
     count: visible?.total ?? 0,
@@ -1589,6 +1669,15 @@ export function Library({
         : query
           ? `“${query}”`
           : '';
+  function enterSpace(item: Pick<Space, 'kind' | 'id'>) {
+    rememberLocation();
+    switchView(
+      item.kind === 'music' ? 'tracks' : item.kind === 'book' ? 'books' : 'podcasts',
+      false,
+    );
+    selectLibrary(item.kind === 'music' ? item.id : '');
+    setTemporary({ kind: item.kind, id: item.id });
+  }
   function openOrganize(
     target: 'drafts' | 'intake' | 'tasks',
     location: IntakeLocation = {},
@@ -1645,7 +1734,7 @@ export function Library({
   const headingCover =
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
   return (
-    <>
+    <Spaces.Provider value={spaces}>
       {panel === 'help' && <ShortcutHelp close={() => setPanel(null)} />}
       {panel === 'search' && (
         <CommandSearch
@@ -1808,7 +1897,8 @@ export function Library({
             </div>
           </div>
         </aside>
-        {manageOpen && (
+        {manageOpen && !canManage && sharing.feedback}
+        {manageOpen && canManage && (
           <Suspense
             fallback={
               <p role="status" className="workspace-empty">
@@ -1830,25 +1920,26 @@ export function Library({
               }}
               revision={revision}
               onBack={closeSettingsWorkspace}
+              canEditTrack={canEditTrack}
+              canManageMusic={canManageMusic}
               onEdit={setEditingTrack}
               onChanged={refreshLibrary}
               onRefresh={() =>
-                setMetadataRefresh({ scope: 'library', label: t('library.entireLibrary') })
+                setMetadataRefresh({
+                  scope: 'library',
+                  libraryId: selectedLibrary(),
+                  label: t('library.entireLibrary'),
+                })
               }
               onOpenConnections={openModelConnections}
               onViewPodcast={openPodcastShow}
               onOpenMusicLibrary={(id) => {
                 setFocusPodcastId(null);
-                selectLibrary(id);
-                switchView('tracks');
+                enterSpace({ kind: 'music', id });
               }}
               onOpenBookLibrary={(id) => {
                 setFocusPodcastId(null);
-                setBookLibraryTarget((previous) => ({
-                  id,
-                  revision: (previous?.revision ?? 0) + 1,
-                }));
-                switchView('books');
+                enterSpace({ kind: 'book', id });
               }}
               profile={profile}
               initialAction={managementAction}
@@ -1863,6 +1954,8 @@ export function Library({
             player={player}
             cast={cast}
             initialSection={settingsLocation.section}
+            sharingFeedback={sharing.feedback}
+            initialSubmission={settingsLocation.submission}
             initialAssistantTab={settingsLocation.assistantTab}
             onUserChange={setCurrentUser}
             onBack={closeSettingsWorkspace}
@@ -1914,7 +2007,6 @@ export function Library({
               <option value="account">{t('nav.account')}</option>
             </select>
             <div className="topbar-actions">
-              <LibrarySwitcher onChanged={refreshLibrary} visible={!specialView} />
               {!specialView && (
                 <form className="search" onSubmit={search} role="search" autoComplete="off">
                   <label className="sr-only" htmlFor="search">
@@ -1994,9 +2086,15 @@ export function Library({
             )}
           </header>
           <BookAudioElement session={bookAudio} />
+          {space?.kind === 'music' && !album && !selectedArtist && !playlist && spaceBack}
           <Discover
-            key={JSON.stringify([currentUser.id, selectedLibrary()])}
-            active={view === 'discover'}
+            key={currentUser.id}
+            onEnterSpace={enterSpace}
+            onDisplay={() => openPersonalSettings('display')}
+            stripScroll={stripScroll}
+            sharing={sharing}
+            restoreScroll={scrollToRestore}
+            active={view === 'discover' && !manageOpen && !accountOpen}
             owner={profile === 'owner'}
             onOpenMusicLibraries={() => openManagement('libraries')}
             playlists={operations.playlists}
@@ -2028,12 +2126,10 @@ export function Library({
                 onAsk={hasAI ? ask : undefined}
                 renderAssistant={renderAssistant}
                 onOpenDrafts={openDrafts}
-                key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
-                initialLibraryId={bookLibraryTarget?.id}
+                key={`${currentUser.id}:${temporary?.id ?? ''}`}
+                spaceBack={spaceBack}
+                initialLibraryId={temporary?.kind === 'book' ? temporary.id : undefined}
                 owner={currentUser.profile === 'owner'}
-                canEdit={['owner', 'librarian', 'editor'].includes(currentUser.profile)}
-                canManage={['owner', 'librarian'].includes(currentUser.profile)}
-                canUpload={canImport}
                 onOpenBookIntake={(bookLibraryId) =>
                   openOrganize('intake', { scope: 'books', bookLibraryId })
                 }
@@ -2049,9 +2145,8 @@ export function Library({
                 favorites={favorites.episodes}
                 userId={currentUser.id}
                 onNotice={setNotice}
-                canEditPublishers={canManage}
-                canManageSources={canImport}
-                canManageResources={currentUser.profile === 'owner'}
+                spaceBack={spaceBack}
+                owner={owner}
                 currentPodcastId={playingTrack?.podcast_id}
                 currentEpisodeId={
                   playingTrack?.podcast_id ? playingTrack.id.replace(/^podcast_ep_/, '') : null
@@ -2101,7 +2196,6 @@ export function Library({
                     reviewScope={reviewScope}
                     onExitScope={() => openDrafts()}
                     onGenerated={(draft) => openAgentItem('drafts', draft.id)}
-                    user={currentUser}
                     selectedId={
                       selectedAgentItem?.kind === 'drafts' ? selectedAgentItem.id : undefined
                     }
@@ -2335,7 +2429,7 @@ export function Library({
                           <Icon name="download" />
                           {t('library.saveCollectionOffline')}
                         </button>
-                        {album && canManage && (
+                        {album && hasRole(musicRole(album), 'editor') && (
                           <button
                             onClick={(event) => {
                               closeCollectionMenu(event.currentTarget);
@@ -2346,7 +2440,7 @@ export function Library({
                             {t('library.editAlbumAndCover')}
                           </button>
                         )}
-                        {album && canImport && (
+                        {album && musicRole(album) === 'manager' && (
                           <button
                             disabled={albumLoading}
                             onClick={(event) => {
@@ -2358,12 +2452,13 @@ export function Library({
                             {t('library.updateAlbumLyrics')}
                           </button>
                         )}
-                        {album && canImport && (
+                        {album && musicRole(album) === 'manager' && (
                           <button
                             onClick={(event) => {
                               closeCollectionMenu(event.currentTarget);
                               setMetadataRefresh({
                                 scope: 'album',
+                                libraryId: album.library_id,
                                 id: album.id,
                                 label: album.title,
                               });
@@ -2414,6 +2509,9 @@ export function Library({
                     {t('library.editPlaylist')}
                   </button>
                 )}
+                {view === 'tracks' && !album && !hasTrackFilter && (
+                  <AddMusic onChanged={refreshLibrary} />
+                )}
                 {sortable && (
                   <CatalogSortControl
                     context={sortContext}
@@ -2435,6 +2533,15 @@ export function Library({
                 {loading ? t('library.loading') : t('library.refreshLibrary')}
               </button>
             </div>
+            {!specialView &&
+              (activePlaylist?.kind === 'manual' || activePlaylist?.kind === 'favorites') && (
+                <MissingTracks
+                  key={activePlaylist.id}
+                  playlistId={activePlaylist.id}
+                  onChanged={refreshLibrary}
+                  revision={revision}
+                />
+              )}
             {localError && visible && (
               <div className="browse-error" role="alert">
                 <span>{localError}</span>
@@ -2495,6 +2602,23 @@ export function Library({
                   {t('library.loadingMusic')}
                 </div>
               )
+            ) : !activePlaylist &&
+              !playlistGrid &&
+              view !== 'listening' &&
+              sharing.data &&
+              !spaces.some((item) => item.kind === 'music' && item.displayed) ? (
+              <div className="empty">
+                <h2>
+                  {t(
+                    spaces.some((item) => item.kind === 'music')
+                      ? 'sharing.noneDisplayed'
+                      : 'musicLibraries.noPlayableMusic',
+                  )}
+                </h2>
+                <button onClick={() => openPersonalSettings('display')}>
+                  {t('settings.display')}
+                </button>
+              </div>
             ) : !visible?.items.length ? (
               <div className="empty">
                 <span className="empty-symbol">≋</span>
@@ -2828,13 +2952,18 @@ export function Library({
       </AnimatePresence>
       {lyricScanAlbum && (
         <LyricScanDialog
+          libraryId={album?.library_id}
           albumId={lyricScanAlbum}
           albumTitle={album?.id === lyricScanAlbum ? album.title : undefined}
           onClose={() => setLyricScanAlbum(null)}
         />
       )}
       {lyricScanBatch && (
-        <LyricScanDialog batchId={lyricScanBatch} onClose={() => setLyricScanBatch(null)} />
+        <LyricScanDialog
+          libraryId={lyricScanBatch.libraryId}
+          batchId={lyricScanBatch.id}
+          onClose={() => setLyricScanBatch(null)}
+        />
       )}
       {metadataRefresh && (
         <MetadataRefreshDialog
@@ -2893,7 +3022,7 @@ export function Library({
           album={albumMenu.item}
           x={albumMenu.x}
           y={albumMenu.y}
-          canManage={canManage}
+          canManage={hasRole(musicRole(albumMenu.item), 'editor')}
           onClose={closeAlbumMenu}
           onNotice={setNotice}
           onOpen={() => {
@@ -2950,7 +3079,7 @@ export function Library({
       {viewingFileTrack && (
         <TrackFileInfoDialog
           track={viewingFileTrack}
-          canManage={canManage}
+          canManage={canManageTrack(viewingFileTrack)}
           onClose={() => setViewingFileTrack(null)}
           onRebound={() => setRevision((v) => v + 1)}
           onReorganized={() => {
@@ -2976,7 +3105,7 @@ export function Library({
             void openTrackAlbum(viewingTrackInfo);
           }}
           onEdit={
-            canManage
+            canEditTrack(viewingTrackInfo)
               ? () => {
                   setViewingTrackInfo(null);
                   setEditingTrack(viewingTrackInfo);
@@ -2988,6 +3117,7 @@ export function Library({
       {editingTrack && (
         <MetadataEditor
           track={editingTrack}
+          canManage={canManageTrack(editingTrack)}
           player={player}
           onClose={() => setEditingTrack(null)}
           onSaved={async (id) => {
@@ -3001,6 +3131,6 @@ export function Library({
           }}
         />
       )}
-    </>
+    </Spaces.Provider>
   );
 }

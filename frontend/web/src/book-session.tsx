@@ -19,6 +19,9 @@ import { BookTimeline } from './book-timeline';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
 export interface Book {
+  role: import('./sharing').Role;
+  can_withdraw: boolean;
+  can_delete?: boolean;
   id: string;
   library_id: string;
   metadata_version: number;

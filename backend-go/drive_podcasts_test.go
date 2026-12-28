@@ -27,9 +27,10 @@ func TestDrivePodcastSaveAndRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sql(`INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','fake','owner'),('other','other','fake','listener');
+	sql(`INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','fake','owner'),('other','other','fake','user');
  INSERT INTO drive_accounts(id,name,scope_mode,client_id,status) VALUES('acct','Drive','drive_file','client','connected'),('ro','Existing','drive_readonly','client','connected');
  INSERT INTO podcast_shows VALUES('show','Show','{}');
+ INSERT INTO podcast_catalog_access VALUES('owner','show');
  INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata,upstream_audio) VALUES ('episode','show','',now(),'{"title":"Synthetic"}','https://audio.example.org/episode.wav');`)
 	audio := rssFixtureWAV()
 	var reads int

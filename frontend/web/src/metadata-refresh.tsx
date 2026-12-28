@@ -6,7 +6,12 @@ import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnost
 import { DialogCloseButton } from './dialog-close';
 import { openModalDialog } from './modal-dialog';
 
-export type RefreshTarget = { scope: 'track' | 'album' | 'library'; id?: string; label: string };
+export type RefreshTarget = {
+  libraryId?: string;
+  scope: 'track' | 'album' | 'library';
+  id?: string;
+  label: string;
+};
 interface RefreshBatch {
   total: number;
   queued: number;
@@ -30,6 +35,7 @@ export function MetadataRefreshDialog({
   onReviewBatch?: (batchId: string) => void;
 }) {
   const { t } = useTranslation();
+  const { libraryId } = target;
   const dialog = useRef<HTMLDialogElement>(null),
     pending = useRef(false);
   const progress = useRef<HTMLParagraphElement>(null);
@@ -47,6 +53,7 @@ export function MetadataRefreshDialog({
   useEffect(() => {
     const controller = new AbortController();
     void api<{ items: { id: string; name: string }[] }>('/manage/providers/sources', {
+      libraryId,
       signal: controller.signal,
     })
       .then((response) => {
@@ -57,7 +64,7 @@ export function MetadataRefreshDialog({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [libraryId]);
   useEffect(() => {
     if (done) {
       progress.current?.focus({ preventScroll: true });
@@ -76,7 +83,7 @@ export function MetadataRefreshDialog({
       try {
         const response = await api<RefreshBatch>(
           `/manage/providers/refresh/${encodeURIComponent(batchId)}`,
-          { signal: controller.signal },
+          { libraryId, signal: controller.signal },
         );
         if (controller.signal.aborted) return;
         setBatch(response);
@@ -95,7 +102,7 @@ export function MetadataRefreshDialog({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [batchId, retry]);
+  }, [batchId, retry, libraryId]);
   const selectedInOrder = availableSources
     .filter((source) => checkedSources.includes(source.id))
     .map((source) => source.id);
@@ -116,6 +123,7 @@ export function MetadataRefreshDialog({
         total: number;
         batch_id: string;
       }>('/manage/providers/refresh', {
+        libraryId,
         method: 'POST',
         body: JSON.stringify({
           scope: target.scope,

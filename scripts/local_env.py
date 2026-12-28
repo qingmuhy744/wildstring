@@ -618,7 +618,7 @@ def _sync_book_metadata(client: ApiClient, config: dict[str, Any]) -> None:
 def _sync_book_libraries(
     client: ApiClient, config: dict[str, Any], *, base_dir: Path, scan_timeout: float
 ) -> dict[str, str]:
-    existing_items = client.get("/api/v1/book-libraries").get("items", [])
+    existing_items = client.get("/api/v1/book-libraries?include_disabled=true").get("items", [])
     by_name = {item["name"]: item for item in existing_items}
     id_map: dict[str, str] = {item["name"]: item["id"] for item in existing_items}
 
@@ -636,8 +636,6 @@ def _sync_book_libraries(
             }
             if paused is not None:
                 payload["paused_source_roots"] = paused
-            if "default_access" in entry:
-                payload["default_access"] = str(entry["default_access"])
             if "auto_pair" in entry:
                 payload["auto_pair"] = bool(entry["auto_pair"])
             if "external_metadata_mode" in entry:
@@ -650,7 +648,6 @@ def _sync_book_libraries(
                 "name": name,
                 "source_roots": source_roots,
                 "storage_mode": str(entry.get("storage_mode", "copy")),
-                "default_access": str(entry.get("default_access", "restricted")),
                 "auto_pair": bool(entry.get("auto_pair", True)),
                 "external_metadata_mode": str(entry.get("external_metadata_mode", "sanitized")),
                 "ignore_patterns": [str(item) for item in entry.get("ignore_patterns", [])],
@@ -943,7 +940,7 @@ def _sync_users(
     raw_libs = client.get("/api/v1/libraries?include_disabled=true")
     all_music = raw_libs if isinstance(raw_libs, list) else raw_libs.get("items", [])
     full_music_map = {item["name"]: str(item["id"]) for item in all_music} | music_map
-    all_books = client.get("/api/v1/book-libraries").get("items", [])
+    all_books = client.get("/api/v1/book-libraries?include_disabled=true").get("items", [])
     full_book_map = {item["name"]: str(item["id"]) for item in all_books} | book_map
 
     existing_users = {
@@ -955,7 +952,7 @@ def _sync_users(
         username = str(entry.get("username") or "").strip()
         if not username:
             raise LocalEnvError("Every `[[users]]` entry requires `username`.")
-        profile = str(entry.get("profile", "listener"))
+        profile = str(entry.get("profile", "user"))
         enabled = bool(entry.get("enabled", True))
         music_ids = _resolve_library_ids("music", entry.get("music_libraries"), full_music_map)
         book_ids = _resolve_library_ids("book", entry.get("book_libraries"), full_book_map)
@@ -970,7 +967,7 @@ def _sync_users(
                 "password": password,
                 "profile": profile,
             }
-            if music_ids is not None and profile != "owner":
+            if music_ids is not None:
                 payload["library_ids"] = music_ids
             user = client.post("/api/v1/manage/users", json_body=payload)
             if not enabled:
@@ -995,23 +992,24 @@ def _sync_users(
                         "enabled": enabled,
                     },
                 )
-            if music_ids is not None and profile != "owner":
-                access = client.get(f"/api/v1/libraries/access/{user['id']}")
-                if sorted(access.get("library_ids", [])) != sorted(music_ids):
-                    client.put(
-                        f"/api/v1/libraries/access/{user['id']}",
-                        json_body={
-                            "version": int(access["version"]),
-                            "library_ids": music_ids,
-                        },
-                    )
 
-        if book_ids is not None and profile != "owner":
-            for book_lib_id in book_ids:
-                client.put(
-                    f"/api/v1/book-libraries/{book_lib_id}/access/{user['id']}",
-                    json_body={"granted": True},
-                )
+        # Preserve the role of an existing member. A new membership is read-only.
+        if enabled:
+            for kind, libraries, ids in (
+                ("music", full_music_map, music_ids),
+                ("book", full_book_map, book_ids),
+            ):
+                if ids is None:
+                    continue
+                for library in libraries.values():
+                    url = f"/api/v1/sharing/{kind}/{library}/members"
+                    members = client.get(url)["members"]
+                    granted = any(m["id"] == user["id"] and m["role"] for m in members)
+                    endpoint = f"{url}/{user['id']}"
+                    if library in ids and not granted:
+                        client.put(endpoint, json_body={"role": "viewer"})
+                    elif library not in ids and granted:
+                        client.request("DELETE", endpoint)
         synced[username] = str(user["id"])
     return synced
 
@@ -1092,7 +1090,8 @@ def verify_environment(
     book_entries = config.get("book_libraries") or []
     if book_entries:
         by_name = {
-            item["name"]: item for item in client.get("/api/v1/book-libraries").get("items", [])
+            item["name"]: item
+            for item in client.get("/api/v1/book-libraries?include_disabled=true").get("items", [])
         }
         for entry in book_entries:
             name = str(entry["name"])

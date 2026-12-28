@@ -1,3 +1,4 @@
+import { ContentDisplay } from './sharing-access';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
@@ -26,12 +27,23 @@ type BuildInfo = {
 };
 declare const __WILDSTRING_BUILD__: BuildInfo;
 
+const SharingSubmissions = lazy(() =>
+  import('./sharing-submissions').then((module) => ({ default: module.SharingSubmissions })),
+);
+
 const AssistantSettings = lazy(() =>
   import('./assistant-settings').then((module) => ({ default: module.AssistantSettings })),
 );
 
 export type PersonalSection =
-  'account' | 'appearance' | 'playback' | 'downloads' | 'assistant' | 'about';
+  | 'account'
+  | 'appearance'
+  | 'playback'
+  | 'downloads'
+  | 'display'
+  | 'sharing'
+  | 'assistant'
+  | 'about';
 function AboutSettings({
   onOpenShortcuts,
   playing,
@@ -135,6 +147,8 @@ export function PersonalSettings({
   cast,
   initialSection,
   initialAssistantTab,
+  initialSubmission,
+  sharingFeedback,
   onUserChange,
   onBack,
   onPodcasts,
@@ -146,6 +160,8 @@ export function PersonalSettings({
   cast?: CastController;
   initialSection: PersonalSection | null;
   initialAssistantTab?: AssistantSettingsTab;
+  initialSubmission?: string;
+  sharingFeedback: React.ReactNode;
   onUserChange: (user: User) => void;
   onBack: () => void;
   onPodcasts: () => void;
@@ -159,6 +175,8 @@ export function PersonalSettings({
     { id: 'playback', icon: 'music' },
     { id: 'downloads', icon: 'download' },
     { id: 'assistant', icon: 'assistant' },
+    { id: 'display', icon: 'album' },
+    { id: 'sharing', icon: 'task' },
     { id: 'about', icon: 'info' },
   ].map((item) => ({
     ...item,
@@ -213,6 +231,12 @@ export function PersonalSettings({
         {section === 'assistant' && (
           <Suspense fallback={<p role="status">{t('settings.loadingAssistant')}</p>}>
             <AssistantSettings user={user} initialTab={initialAssistantTab} embedded />
+          </Suspense>
+        )}
+        {section === 'display' && (sharingFeedback ?? <ContentDisplay />)}
+        {section === 'sharing' && (
+          <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+            <SharingSubmissions initialId={initialSubmission} />
           </Suspense>
         )}
         {section === 'about' && (

@@ -1,4 +1,6 @@
-import { visibleInterval } from './visible-interval';
+import { InitialMember } from './sharing-access';
+import { SharingDialog, hasRole, useSpaces, type Role } from './sharing';
+import { toast } from 'sonner';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, NetworkError } from './api';
@@ -21,6 +23,9 @@ import { FieldComparison, needsRecovery, RecoveryPanel, sameValue } from './edit
 import { sourceStates, useLibraryEditRecovery } from './library-edit-recovery';
 
 export interface MusicLibrary {
+  role: Role | '';
+  displayed: boolean;
+  require_confirmation: boolean;
   id: string;
   name: string;
   enabled: boolean;
@@ -33,85 +38,141 @@ export interface MusicLibrary {
   remote?: DriveBinding;
 }
 
-export function LibrarySwitcher({
-  onChanged,
-  management = false,
-  visible = true,
-}: {
-  onChanged: () => void;
-  management?: boolean;
-  visible?: boolean;
-}) {
+export function LibrarySwitcher({ managerOnly = false }: { managerOnly?: boolean }) {
   const { t } = useTranslation();
-  const [libraries, setLibraries] = useState<MusicLibrary[]>([]);
-  const [selected, setSelected] = useState(selectedLibrary());
-  const [supported, setSupported] = useState(false);
+  const libraries = useSpaces().filter(
+    (space) => space.kind === 'music' && hasRole(space.role, managerOnly ? 'manager' : 'editor'),
+  );
+  const selected = selectedLibrary();
+  const current = libraries.find((space) => space.id === selected);
   useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const items = await api<MusicLibrary[]>('/libraries');
-        if (!active) return;
-        setSupported(true);
-        setLibraries(items);
-        if (management && visible && selectedLibrary() === 'all' && items[0])
-          selectLibrary(items[0].id);
-        if (selectedLibrary() !== 'all' && !items.some((item) => item.id === selectedLibrary()))
-          selectLibrary('all');
-        setSelected(selectedLibrary());
-      } catch {
-        /* Older servers keep their single-library interface. */
-      }
-    }
-    const changed = () => {
-      setSelected(selectedLibrary());
-      onChanged();
-    };
-    void load();
-    window.addEventListener('focus', load);
-    window.addEventListener('wildstring:library-changed', changed);
-    window.addEventListener('wildstring:library-access-changed', load);
-    window.addEventListener('wildstring:libraries-updated', load);
-    const interval = visibleInterval(() => void load(), 30_000);
-    return () => {
-      active = false;
-      interval?.();
-      window.removeEventListener('focus', load);
-      window.removeEventListener('wildstring:library-changed', changed);
-      window.removeEventListener('wildstring:library-access-changed', load);
-      window.removeEventListener('wildstring:libraries-updated', load);
-    };
-  }, [onChanged, management, visible]);
-  if (!supported || !visible || (!management && libraries.length === 1)) return null;
-  if (management && libraries.length === 0) return null;
-  if (!management && libraries.length === 0)
-    return <small className="music-access-empty">{t('musicLibraries.noPlayableMusic')}</small>;
-  if (management && libraries.length === 1)
-    return (
-      <div className="music-library-switcher music-library-switcher-management">
-        <span>{t('musicLibraries.currentLibrary')}</span>
-        <strong>{libraries[0].name}</strong>
-      </div>
-    );
+    if (!current && libraries.length) selectLibrary(libraries[0].id);
+  }, [current, libraries]);
+  if (!libraries.length) return null;
   return (
-    <label
-      className={`music-library-switcher ${management ? 'music-library-switcher-management' : 'music-library-switcher-browse'}`}
-    >
-      {management ? t('musicLibraries.currentLibrary') : t('musicLibraries.browseScope')}
-      <select
-        aria-label={t('musicLibraries.selectLibraryAria')}
-        value={selected}
-        onChange={(event) => selectLibrary(event.target.value)}
-      >
-        {!management && <option value="all">{t('musicLibraries.allMusic')}</option>}
-        {libraries.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name}
-          </option>
-        ))}
-      </select>
-      {libraries.length === 0 && <small>{t('musicLibraries.noAssignedLibraries')}</small>}
+    <label className="music-library-switcher music-library-switcher-management">
+      {t('musicLibraries.currentLibrary')}
+      {libraries.length === 1 ? (
+        <strong>{libraries[0].name}</strong>
+      ) : (
+        <select
+          aria-label={t('musicLibraries.selectLibraryAria')}
+          value={selected}
+          onChange={(event) => selectLibrary(event.target.value)}
+        >
+          {libraries.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      )}
     </label>
+  );
+}
+
+export function AddMusic({ onChanged }: { onChanged: () => void }) {
+  const { t } = useTranslation();
+  const [libraryId, setLibraryId] = useState('');
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const targets = useSpaces().filter(
+    (space) =>
+      space.kind === 'music' &&
+      hasRole(space.role, 'contributor') &&
+      space.storage_backend !== 'gdrive' &&
+      space.storage_mode !== 'hardlink',
+  );
+  const target = targets.find((space) => space.id === libraryId);
+  if (!targets.length) return null;
+  async function upload(file: File) {
+    if (!target) return;
+    setBusy(true);
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const result = await api<{ status: string }>(
+        '/manage/library/upload?library_id=' + encodeURIComponent(target.id),
+        { method: 'POST', body, headers: { 'X-Wildstring-Library': target.id } },
+      );
+      if (result.status === 'pending' || result.status === 'conflict')
+        toast(
+          t(result.status === 'pending' ? 'sharing.submitted' : 'sharing.conflictNotice', {
+            name: target.name,
+          }),
+        );
+      else if (result.status === 'duplicate') toast(t('musicUploader.statusDuplicate'));
+      else {
+        onChanged();
+        toast(t('sharing.added', { name: target.name }));
+      }
+      setOpen(false);
+      setLibraryId('');
+    } catch (reason) {
+      toast.error((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        onClick={() => {
+          setLibraryId('');
+          setOpen(true);
+        }}
+      >
+        {t('sharing.addTrack')}
+      </button>
+      {open && (
+        <SharingDialog title={t('sharing.addTrack')} busy={busy} onClose={() => setOpen(false)}>
+          <label>
+            {t('sharing.destination')}
+            <select
+              value={target?.id ?? ''}
+              disabled={busy}
+              onChange={(e) => setLibraryId(e.target.value)}
+            >
+              <option value="">{t('sharing.chooseMusic')}</option>
+              {targets.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {target && (
+            <p>
+              {t(
+                target.require_confirmation && target.role !== 'manager'
+                  ? 'sharing.uploadReview'
+                  : 'sharing.uploadDirect',
+                { name: target.name },
+              )}
+            </p>
+          )}
+          <input
+            type="file"
+            hidden
+            ref={input}
+            accept=".flac,.mp3,.m4a"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void upload(file);
+              e.target.value = '';
+            }}
+          />
+          <button
+            disabled={!target || busy}
+            className="primary"
+            onClick={() => input.current?.click()}
+          >
+            {t(busy ? 'common.loading' : 'musicUploader.selectAudioFiles')}
+          </button>
+        </SharingDialog>
+      )}
+    </>
   );
 }
 
@@ -124,6 +185,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   const id = useId();
   const { libraries, load, loading, readError, updateLibraries } =
     useLibraryList(readMusicLibraries);
+  const [initialMember, setInitialMember] = useState('');
   const [editBase, setEditBase] = useState<MusicLibrary>();
   const {
     latest,
@@ -189,6 +251,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       setBackend(item?.storage_backend || 'local');
       setDrive(defaultDriveDraft);
       setName(item?.name || '');
+      setInitialMember('');
       setDefaultAccess(item?.default_access ?? false);
       setFolders(item?.sources?.map((s) => s.root).join('\n') || '');
       setPaused(item?.sources?.filter((s) => s.watch_enabled === 0).map((s) => s.root) || []);
@@ -246,8 +309,14 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       const saved: MusicLibrary =
         !base && backend === 'gdrive'
           ? {
-              ...(await createDriveLibrary(drive, name, 'music', defaultAccess)),
+              ...(await createDriveLibrary(drive, name, 'music', {
+                default_access: defaultAccess,
+                initial_member_id: initialMember || undefined,
+              })),
               name: name.trim(),
+              role: '',
+              displayed: false,
+              require_confirmation: false,
               enabled: true,
               default_access: defaultAccess,
               version: 1,
@@ -257,6 +326,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               body: JSON.stringify({
                 name,
                 default_access: defaultAccess,
+                ...(!base && initialMember ? { initial_member_id: initialMember } : {}),
                 source_roots: parsedSources,
                 paused_source_roots: paused.filter((root) => parsedSources.includes(root)),
                 ...(!base && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
@@ -322,7 +392,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
     try {
       await api(`/libraries/${item.id}`, { method: 'DELETE' });
       updateLibraries((items) => items.filter((entry) => entry.id !== item.id));
-      if (selectedLibrary() === item.id) selectLibrary('all');
+      if (selectedLibrary() === item.id) selectLibrary('');
       window.dispatchEvent(new Event('wildstring:libraries-updated'));
       show('list');
       setNotice(t('musicLibraries.deletedNotice'));
@@ -351,7 +421,10 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   }
 
   const canScan = (item: MusicLibrary) =>
-    item.enabled && item.storage_backend !== 'gdrive' && !!item.sources?.length;
+    item.role === 'manager' &&
+    item.enabled &&
+    item.storage_backend !== 'gdrive' &&
+    !!item.sources?.length;
   const toggleLabel = (item: MusicLibrary) =>
     t(item.enabled ? 'musicLibraries.disableLibrary' : 'musicLibraries.enableLibrary');
 
@@ -421,7 +494,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                   {
                     label: t('libraryLifecycle.openMusic'),
                     icon: 'music',
-                    disabled: !item.enabled,
+                    disabled: !item.enabled || !item.role || !item.displayed,
                     run: () => onOpenLibrary(item.id),
                   },
                   {
@@ -477,6 +550,13 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
             maxLength={100}
             disabled={formLocked}
           />
+          {!editing && (
+            <InitialMember
+              value={initialMember}
+              onChange={setInitialMember}
+              disabled={formLocked}
+            />
+          )}
           <label className="music-library-grant-option">
             <input
               type="checkbox"
@@ -697,7 +777,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
             )}
             <button
               type="button"
-              disabled={!selected.enabled || busy}
+              disabled={!selected.enabled || !selected.role || !selected.displayed || busy}
               onClick={() => onOpenLibrary(selected.id)}
             >
               {t('libraryLifecycle.openMusic')}

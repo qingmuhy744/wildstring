@@ -106,6 +106,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(li
 		version: 8, name: "restore_imported_batch_covers",
 		apply: restoreImportedBatchCovers,
 	},
+	{
+		version: 9, name: "library_membership",
+		sql: `ALTER TABLE users DROP CONSTRAINT users_profile_check;
+UPDATE users SET profile='user' WHERE profile<>'owner';
+ALTER TABLE users ADD CONSTRAINT users_profile_check CHECK(profile IN ('owner','user'));
+INSERT INTO user_library_access(user_id,library_id)
+ SELECT u.id,l.id FROM users u CROSS JOIN libraries l WHERE u.profile='owner' ON CONFLICT DO NOTHING;
+INSERT INTO book_library_grants(library_id,user_id)
+ SELECT l.id,u.id FROM book_libraries l CROSS JOIN users u
+ WHERE u.profile='owner' OR to_jsonb(l)->>'default_access' IN ('all','public') ON CONFLICT DO NOTHING;
+ALTER TABLE book_libraries DROP COLUMN IF EXISTS default_access;` + missingTrackMigration,
+	},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

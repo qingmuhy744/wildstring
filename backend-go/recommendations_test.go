@@ -44,12 +44,12 @@ func TestRecommendationsHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(ctx, schema+musicSchema+agentSchema+agentModelSchema+providerSchema); err != nil {
+	if _, err := db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','listener');
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','user');
  INSERT INTO sessions VALUES($1,'owner',now()+interval '1 hour'),($2,'listener',now()+interval '1 hour');
- INSERT INTO libraries(id,name) VALUES('lib','Fixture'),('hidden','Hidden');INSERT INTO user_library_access VALUES('listener','lib');
+ INSERT INTO libraries(id,name) VALUES('lib','Fixture'),('hidden','Hidden'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager'),('owner','hidden','manager');INSERT INTO user_library_access VALUES('listener','lib');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES
  ('a','lib','a',1,1,'a','first one','{"title":"First","artists":["One"],"album":"Album","status":"available","format":"mp3","duration_ms":100000}'),
  ('b','lib','b',1,1,'b','second two','{"title":"Second","artists":["Two"],"album":"Album","status":"available","format":"mp3","duration_ms":100000}'),

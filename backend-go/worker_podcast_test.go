@@ -13,15 +13,17 @@ func TestWorkerPeopleAndEvents(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	mux := http.NewServeMux()
 	s.registerMainParity(mux)
-	u := user{ID: "owner", Profile: "owner"}
+	u := user{ID: "owner", Profile: "owner", editsPodcasts: true}
 	sql := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.db.Exec(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	sql(`INSERT INTO users(id,username,password_hash,profile) VALUES ('owner','owner','x','owner'),('listener','listener','x','listener'),('outsider','outsider','x','listener');
+	sql(`INSERT INTO users(id,username,password_hash,profile) VALUES ('owner','owner','x','owner'),('listener','listener','x','user'),('outsider','outsider','x','user');
  INSERT INTO podcast_shows(id,title,metadata) VALUES('show','Show','{}'),('other','Other','{}');
+ INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','owner','manager');
+ INSERT INTO podcast_publications(show_id,library_id,title) SELECT id,'family',title FROM podcast_shows;
  INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata)
  VALUES('one','show','',now(),'{}'),('two','show','',now(),'{}'),('three','other','',now(),'{}');
  INSERT INTO podcast_catalog_access(show_id,user_id) VALUES('show','listener')`)

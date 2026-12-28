@@ -59,7 +59,7 @@ func (s *server) agentProviderSuggestions(r *http.Request, u user, raw json.RawM
 	}
 	r = agentToolLibrary(r, args.Library)
 	ctx := r.Context()
-	track, err := findTrack(ctx, s.db, catalogArgs(r, u), args.Track)
+	track, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), args.Track)
 	if err != nil {
 		return nil, err
 	}
@@ -120,8 +120,12 @@ func (s *server) agentProviderRefresh(r *http.Request, u user, raw json.RawMessa
 	}
 	r = agentToolLibrary(r, args.Library)
 	for _, id := range uniqueProviderIDs(args.TrackIDs) {
-		if _, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id); err != nil {
+		track, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
+		if err != nil {
 			return nil, err
+		}
+		if selectedLibrary(r) == "" {
+			r = agentToolLibrary(r, track.LibraryID)
 		}
 	}
 	body, _ := json.Marshal(object{"track_ids": args.TrackIDs, "force": args.Force})

@@ -50,7 +50,7 @@ func TestTranscodeCacheHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+musicSchema); err != nil {
+	if _, err = db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -62,9 +62,9 @@ func TestTranscodeCacheHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('u','u','x','owner'),('l','l','x','listener');
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('u','u','x','owner'),('l','l','x','user');
  INSERT INTO sessions VALUES($1,'u',now()+interval '1 hour'),($2,'l',now()+interval '1 hour');
- INSERT INTO libraries(id,name) VALUES('lib','lib');INSERT INTO user_library_access VALUES('l','lib');
+ INSERT INTO libraries(id,name) VALUES('lib','lib'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('u','lib','manager');INSERT INTO user_library_access VALUES('l','lib');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
  VALUES('audio','lib','tone.flac',$3,$4,'audio','audio','{"title":"audio","status":"available","format":"flac","duration_ms":3000,"channels":1}')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"), info.Size(), info.ModTime().UnixNano())
 	if err != nil {

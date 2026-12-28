@@ -100,6 +100,8 @@ func TestPodcastIdentityDirectoryAndCleanupPostgres(t *testing.T) {
 	 ('ea','a','podcasts/ea.wav',now(),'{"guid":"same","title":"First","duration_seconds":10}','https://example.test/first.wav'),
 	 ('eb','b','',now()-interval '1 day','{"guid":"same","title":"First old","duration_seconds":10}','https://example.test/first.wav'),
 	 ('ec','b','',now()-interval '2 day','{"guid":"separate","title":"Second","duration_seconds":10}','https://example.test/second.wav');
+	 INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','admin','manager') ON CONFLICT(library_id,user_id) DO UPDATE SET role='manager';
+	 INSERT INTO podcast_publications(show_id,library_id,title) SELECT id,'family',title FROM podcast_shows;
 	 INSERT INTO podcast_follows VALUES('admin','a'),('admin','b');
 	 INSERT INTO podcast_catalog_access VALUES('admin','a'),('admin','b');
 	 INSERT INTO podcast_favorites(user_id,episode_id) VALUES('admin','eb')`); err != nil {

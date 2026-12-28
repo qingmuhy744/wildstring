@@ -10,9 +10,9 @@ import (
 
 func TestAlbumDraftTransportAndVersionChecks(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
-	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('curator','curator','x','librarian');
+	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('curator','curator','x','user');
  INSERT INTO libraries(id,name) VALUES('access','A'),('private','B');
- INSERT INTO user_library_access VALUES('curator','access');
+ INSERT INTO user_library_access(user_id,library_id,role) VALUES('curator','access','viewer');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
  VALUES('a','access','a.flac',1,1,'a','a','{"title":"A","album":"First","album_artists":["Singer"],"album_id":"one","status":"available","description":"track text"}'),
  ('b','private','b.flac',1,1,'b','b','{"title":"B","album":"Second","album_id":"two","status":"available"}')`)
@@ -39,6 +39,15 @@ func TestAlbumDraftTransportAndVersionChecks(t *testing.T) {
 		return response.String()
 	}
 	const input = `{"kind":"album_metadata","title":"Description","idempotency_key":"album-test","payload":{"album_id":"one","metadata_version":0,"description":"first draft"}}`
+	if got := invoke(strings.Replace(input, "one", "two", 1)); !strings.Contains(got, "admin_required") {
+		t.Fatal(got)
+	}
+	if got := invoke(input); !strings.Contains(got, "admin_required") {
+		t.Fatal("read-only album accepted for editing", got)
+	}
+	if _, err = s.db.Exec(ctx, `UPDATE user_library_access SET role='editor' WHERE user_id='curator' AND library_id='access'`); err != nil {
+		t.Fatal(err)
+	}
 	if got := invoke(strings.Replace(input, "one", "two", 1)); !strings.Contains(got, "album_not_found") {
 		t.Fatal(got)
 	}
@@ -65,7 +74,7 @@ func TestAlbumDraftTransportAndVersionChecks(t *testing.T) {
 		t.Fatal(got)
 	}
 	req := httptest.NewRequest("POST", "/", nil)
-	curator := user{ID: "curator", Profile: "librarian"}
+	curator := user{ID: "curator", Profile: "user", editsMusic: true}
 	call := func(handler actorHandler, body object, code int) object {
 		t.Helper()
 		data, _ := json.Marshal(body)

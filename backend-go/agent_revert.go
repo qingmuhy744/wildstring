@@ -176,7 +176,8 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 		delete(alias, snapshot.PlaylistID)
 	} else {
 		var count int
-		if err = tx.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE id=ANY($1::text[])`, snapshot.BeforeTrackIDs).Scan(&count); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM unnest($1::text[]) AS input(id)
+			WHERE id='' OR EXISTS (SELECT 1 FROM tracks t WHERE t.id=input.id)`, snapshot.BeforeTrackIDs).Scan(&count); err != nil {
 			return err
 		}
 		if count != len(snapshot.BeforeTrackIDs) {
@@ -185,10 +186,7 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 		if _, err = tx.Exec(ctx, `UPDATE playlists SET name=$2,version=version+1,updated_at=now() WHERE id=$1`, snapshot.PlaylistID, snapshot.BeforeName); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id=$1`, snapshot.PlaylistID); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO playlist_tracks(playlist_id,track_id,position) SELECT $1,id,ordinality FROM unnest($2::text[]) WITH ORDINALITY input(id,ordinality)`, snapshot.PlaylistID, snapshot.BeforeTrackIDs); err != nil {
+		if err = setPlaylistOrder(ctx, tx, snapshot.PlaylistID, snapshot.BeforeTrackIDs, true); err != nil {
 			return err
 		}
 		alias[snapshot.PlaylistID] = agentRevertAlias{logical: snapshot.BeforeVersion, physical: current + 1}

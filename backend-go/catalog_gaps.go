@@ -67,7 +67,7 @@ func (s *server) catalogGaps(w http.ResponseWriter, r *http.Request, u user) err
 	for i, reference := range targets {
 		terms[i] = normalize(reference.Title)
 	}
-	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT id,metadata->>'title',coalesce(metadata->>'format',''),
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+displayedTracks+`) SELECT id,metadata->>'title',coalesce(metadata->>'format',''),
 	 metadata->>'album',coalesce((metadata->>'duration_ms')::bigint,0),coalesce(metadata->'artists','[]')
 	 FROM visible WHERE metadata->>'status'='available' ORDER BY id`, catalogArgs(r, u)...)
 	if err != nil {

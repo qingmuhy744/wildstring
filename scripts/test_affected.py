@@ -72,6 +72,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     ],
     "offline-panel": ["playlist-offline.spec.ts", "completion.spec.ts"],
     "personal-settings": [
+        "sharing.spec.ts",
         "about-version.spec.ts",
         "personal-settings.spec.ts",
         "settings-navigation.spec.ts",
@@ -79,6 +80,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "i18n.spec.ts",
     ],
     "management": [
+        "sharing.spec.ts",
         "management.spec.ts",
         "settings-navigation.spec.ts",
         "podcast-identity-admin.spec.ts",
@@ -91,6 +93,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "podcast-search.spec.ts",
     ],
     "library": [
+        "sharing.spec.ts",
         "task-scoped-draft-review.spec.ts",
         "assistant-playable-context.spec.ts",
         "collections.spec.ts",
@@ -106,7 +109,11 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "track-file-info-dialog": ["track-file-info.spec.ts", "music-rebind.spec.ts"],
     "import-folder-dialog": ["import-folder.spec.ts"],
     "folder-picker": ["music-libraries.spec.ts", "bookshelf.spec.ts"],
-    "user-library-access": ["music-libraries.spec.ts"],
+    "library-context": ["sharing.spec.ts", "music-libraries.spec.ts"],
+    "sharing": ["sharing.spec.ts", "music-libraries.spec.ts", "library-lifecycle.spec.ts"],
+    "sharing-access": ["sharing.spec.ts", "music-libraries.spec.ts"],
+    "sharing-submissions": ["sharing.spec.ts"],
+    "missing-tracks": ["sharing.spec.ts", "collections.spec.ts"],
     "single-track-sources": ["source-selection.spec.ts"],
     "metadata-editor": [
         "management.spec.ts",

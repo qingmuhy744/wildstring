@@ -50,6 +50,7 @@ func TestLyricDraftApprovalApplyAndRevert(t *testing.T) {
 		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner')`, []any{owner}},
 		{`INSERT INTO sessions VALUES($1,$2,now()+interval '1 day')`, []any{tokenHash(id + "session"), owner}},
 		{`INSERT INTO libraries(id,name) VALUES($1,'Synthetic')`, []any{library}},
+		{`INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'manager')`, []any{owner, library}},
 		{`INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics) VALUES($1,$2,'song.flac',9,1,'s','song','{"status":"available","title":"Synthetic","format":"flac","duration_ms":1000}','{"kind":"plain","lines":[{"text":"before"}]}')`, []any{track, library}},
 		{`INSERT INTO plugin_lyric_jobs(id,track_id,user_id,plugin_ids,status) VALUES($1,$2,$3,'{}','succeeded')`, []any{id + "job", track, owner}},
 	} {

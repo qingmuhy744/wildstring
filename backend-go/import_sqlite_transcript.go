@@ -43,14 +43,14 @@ func (imp *sqliteImporter) migrateBookTranscriptReviews(ctx context.Context, tx 
 			Patches []object `json:"patches"`
 		}
 		if err = decodeScopedArgs(d.payload, &change); err == nil {
-			if json.Unmarshal(d.before, &old) != nil || change.Chapter == nil || d.book == "" || len(old.Patches) != len(change.Patches) || !agentRoleAllows(d.actor, "books:review") {
+			if json.Unmarshal(d.before, &old) != nil || change.Chapter == nil || d.book == "" || len(old.Patches) != len(change.Patches) {
 				err = failure(422, "agent_invalid_input")
 			}
 		}
 		var snapshot *bookReviewUndo
 		if err == nil && d.status == "applied" {
 			var state bookTranscriptState
-			state, err = loadBookTranscript(ctx, tx, d.actor, d.book, *change.Chapter, false)
+			state, err = readBookTranscript(ctx, tx, d.actor, d.book, *change.Chapter, false, visibleBook)
 			if err == nil {
 				var original struct {
 					bookReviewUndo
@@ -97,7 +97,7 @@ func (imp *sqliteImporter) migrateBookTranscriptReviews(ctx context.Context, tx 
 			}
 			if err == nil {
 				var before object
-				_, before, err = change.check(ctx, tx, d.actor, false)
+				_, before, err = change.validateTranscript(ctx, tx, d.actor, false, visibleBook)
 				if err == nil && before["library_id"] != old.Library {
 					err = failure(409, "book_transcript_conflict")
 				}

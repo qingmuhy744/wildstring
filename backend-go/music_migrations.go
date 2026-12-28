@@ -24,21 +24,11 @@ type musicMigrationRequest struct {
 }
 
 func (s *server) registerMusicMigrations(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/libraries/{library}/{section}", s.protected(s.libraryReadSection))
+	mux.HandleFunc("GET /api/v1/libraries/{library}/migrations", s.protected(s.musicMigrations))
 	mux.HandleFunc("POST /api/v1/libraries/{library}/migrations", s.protected(s.submitMusicMigration))
 	mux.HandleFunc("POST /api/v1/libraries/{library}/migrations/{job}/retry", s.protected(s.retryMusicMigration))
 }
 
-func (s *server) libraryReadSection(w http.ResponseWriter, r *http.Request, u user) error {
-	if r.PathValue("library") == "access" {
-		r.SetPathValue("user", r.PathValue("section"))
-		return s.libraryAccess(w, r, u)
-	}
-	if r.PathValue("section") == "migrations" {
-		return s.musicMigrations(w, r, u)
-	}
-	return failure(404, "not_found")
-}
 func (s *server) musicMigrations(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := userOwner(u); err != nil {
 		return err

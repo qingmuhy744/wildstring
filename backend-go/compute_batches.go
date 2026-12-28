@@ -15,9 +15,6 @@ func (s *server) createTranscriptionBatch(w http.ResponseWriter, r *http.Request
 	return s.transcriptionBatch(w, r, u, false)
 }
 func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u user, preview bool) error {
-	if !managesPodcasts(u) {
-		return failure(403, "transcription_forbidden")
-	}
 	var body struct {
 		IDs  []string `json:"episode_ids"`
 		Mode string   `json:"content_mode"`
@@ -39,6 +36,9 @@ func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u us
 	}
 	defer tx.Rollback(ctx)
 	pid := r.PathValue("podcast_id")
+	if err := s.podcastRole(r, u, pid, false); err != nil {
+		return err
+	}
 	var available []string
 	var missing, unknown, ready, busy, configured, online int
 	var duration float64
@@ -108,15 +108,15 @@ const computeSummary = `SELECT to_jsonb(b)||to_jsonb(n)||jsonb_build_object('eta
  WHERE j.batch_id=b.id AND j.status='completed' AND (e.metadata->>'duration_seconds')::float8>0 AND j.completed_at>j.started_at ORDER BY j.completed_at DESC LIMIT 20) recent) stats`
 
 func (s *server) computeBatches(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "compute_forbidden")
-	}
 	pid := r.URL.Query().Get("podcast_id")
 	if pid == "" {
 		writeJSON(w, http.StatusUnprocessableEntity, object{"detail": []object{{
 			"type": "missing", "loc": []string{"query", "podcast_id"}, "msg": "Field required", "input": nil,
 		}}})
 		return nil
+	}
+	if err := s.podcastRole(r, u, pid, false); err != nil {
+		return err
 	}
 	rows, err := s.db.Query(r.Context(), computeSummary+" WHERE b.podcast_id=$1 ORDER BY b.created_at DESC LIMIT 20", pid)
 	if err != nil {
@@ -130,10 +130,10 @@ func (s *server) computeBatches(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 func (s *server) computeBatch(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "compute_forbidden")
-	}
 	id := r.PathValue("batch_id")
+	if err := s.requireBatchAccess(r, u, id); err != nil {
+		return err
+	}
 	var item object
 	err := s.db.QueryRow(r.Context(), computeSummary+" WHERE b.id=$1", id).Scan(&item)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -163,9 +163,6 @@ func (s *server) computeBatch(w http.ResponseWriter, r *http.Request, u user) er
 	return nil
 }
 func (s *server) computeBatchAction(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "compute_forbidden")
-	}
 	var body struct {
 		Action string `json:"action"`
 	}
@@ -173,6 +170,9 @@ func (s *server) computeBatchAction(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	id := r.PathValue("batch_id")
+	if err := s.requireBatchAccess(r, u, id); err != nil {
+		return err
+	}
 	var err error
 	switch body.Action {
 	case "pause", "resume":
@@ -190,4 +190,15 @@ func (s *server) computeBatchAction(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	return s.computeBatch(w, r, u)
+}
+
+func (s *server) requireBatchAccess(r *http.Request, u user, id string) error {
+	var ok bool
+	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM compute_batches b JOIN podcast_edit_access g ON g.show_id=b.podcast_id WHERE b.id=$1 AND g.user_id=$2)`, id, u.ID).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return failure(404, "batch_not_found")
+	}
+	return nil
 }

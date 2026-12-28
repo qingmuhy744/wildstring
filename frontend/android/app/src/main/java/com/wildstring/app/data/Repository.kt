@@ -35,7 +35,7 @@ const val DISCOVERY_CACHE_TTL = 3600_000L
 data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.repo_tab_discover),
     val query: String = "", val offset: Int = 0, val collection: String? = null, val collectionId: String? = null,
     val playlist: Playlist? = null, val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val order: String = "asc",
-    val libraryId: String = "all", val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null, val artistLibraryId: String? = null) {
+    val libraryId: String? = null, val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null, val artistLibraryId: String? = null) {
     val indexed: Boolean get() = kind in listOf("tracks", "albums", "artists") && sort in listOf("title", "name") && order == "asc" &&
         collection != "playlists" && collection != "albums" && albumFilter == null
     val key: String get() {
@@ -63,7 +63,6 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         }
     }
     private val gson = Gson()
-    private val libraryPrefs = context.getSharedPreferences("music-libraries", Context.MODE_PRIVATE)
     private val bookPrefs = context.getSharedPreferences("bookshelf-prefs", Context.MODE_PRIVATE)
     internal val bookProgressSaved = kotlinx.coroutines.flow.MutableSharedFlow<SavedBookProgress>(extraBufferCapacity = 1)
     val bookSyncConflict = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -84,15 +83,19 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     fun bookCacheBytes(): Long = java.io.File(context.filesDir, "book_cache")
         .takeIf { it.exists() }?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-    val selectedLibraryId: String get() = libraryPrefs.getString("selected:${session.storageScope()}", "all") ?: "all"
-    fun selectLibrary(id: String) { session.storageScope()?.let { libraryPrefs.edit().putString("selected:$it", id).apply() } }
+    @Volatile var selectedLibraryId: String? = null
+        private set
+    fun selectLibrary(id: String?) { selectedLibraryId = id }
     private val accessChanges = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val libraryAccessChanges = accessChanges.asSharedFlow()
     @Volatile private var libraryAccessFingerprint = ""
     @Volatile private var fingerprintOwner: String? = null
-    private fun libraryInterceptor(owner: String, selection: String) = okhttp3.Interceptor { chain ->
+    private fun libraryInterceptor(owner: String, selection: String?) = okhttp3.Interceptor { chain ->
         val request = chain.request()
-        val response = chain.proceed(if (request.header("X-Wildstring-Library") == null) {
+        // The music view must not narrow an existing queue, a personal playlist or another media type.
+        val path = request.url.encodedPath.substringAfter("/api/v1/")
+        val scoped = path == "tracks" || path.substringBefore('/') in setOf("albums", "artists", "browse-index", "recommendations", "ai", "agent")
+        val response = chain.proceed(if (scoped && selection != null && request.header("X-Wildstring-Library") == null) {
             request.newBuilder().header("X-Wildstring-Library", selection).build()
         } else request)
         if (owner == session.cacheScope()) response.header("X-Wildstring-Library-Access")?.let { fingerprint ->
@@ -174,6 +177,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     internal fun requireEndpoint(): HttpUrl = session.endpoint ?: throw IOException(AppLanguage.string(R.string.repo_connect_server_first))
     fun url(vararg segments: String): String = url(requireEndpoint(), *segments)
+    fun managementUrl(libraryId: String, vararg segments: String): String =
+        url("api", "v1", "manage", *segments).toHttpUrl().newBuilder().addQueryParameter("library_id", libraryId).build().toString()
+
     private fun url(endpoint: HttpUrl, vararg segments: String): String {
         val builder = endpoint.newBuilder()
         segments.forEach { builder.addPathSegment(it) }
@@ -222,7 +228,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         }
     fun stream(id: String, original: String = originalStream(id)): String = PlaybackRequest.url(original, if (podcastEpisodeId(id) != null || downloads.file(id) != null) 0 else settings.state.value.aacBitrate)
 
-    suspend fun podcasts(): List<PodcastSummary> = api().podcasts(if (session.account?.profile in listOf("owner", "librarian")) null else true)
+    suspend fun podcasts(): List<PodcastSummary> = api().podcasts(true)
     suspend fun libraries(includeDisabled: Boolean = false): List<MusicLibrary> {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().libraries(includeDisabled).also { requireProfile(owner) }
@@ -278,8 +284,15 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     suspend fun podcastDetail(id: String): PodcastDetail {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().podcastDetail(id).also { detail ->
-            requireProfile(owner); save("podcast:$id", detail, owner)
+        try {
+            return api().podcastDetail(id).also { detail ->
+                requireProfile(owner); save("podcast:$id", detail, owner)
+            }
+        } catch (error: HttpException) {
+            if (error.code() in setOf(403, 404)) withContext(Dispatchers.IO) {
+                cache.invalidatePodcast(id, owner)
+            }
+            throw error
         }
     }
     suspend fun cachedPodcastDetail(id: String): PodcastDetail? = saved("podcast:$id", PodcastDetail::class.java)
@@ -287,7 +300,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     suspend fun albumDetail(id: String): Album = api().albumDetail(url("api", "v1", "albums", id))
 
     suspend fun saveAlbumDescription(album: Album, description: String): Album {
-        val result = api().objectPut(url("api", "v1", "manage", "metadata", "albums"), jsonBody(
+        val result = api().objectPut(managementUrl(requireNotNull(album.libraryId), "metadata", "albums"), jsonBody(
             "album_id" to album.id,
             "album_description" to description,
             "album_metadata_version" to album.metadataVersion,
@@ -344,7 +357,6 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     suspend fun refreshAllPodcasts(): Boolean = try { api().refreshAllPodcasts(); true }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { false }
-    suspend fun deletePodcast(id: String): Boolean = api().deletePodcast(id).isSuccessful
     suspend fun podcastDownloadSettings(id: String): PodcastDownloadSettings {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastDownloadSettings(id, RequestOwner(owner)).also { requireProfile(owner) }
@@ -870,6 +882,7 @@ fun friendlyError(error: Throwable): String = when (error) {
                     AppLanguage.string(R.string.cast_err_invalid_name)
                 detail?.contains("invalid_cast_command") == true ->
                     AppLanguage.string(R.string.cast_err_command_failed)
+                detail?.contains("public_feed_required") == true -> AppLanguage.string(R.string.sharing_private_feed)
                 detail?.contains("invalid_font_file") == true ->
                     AppLanguage.string(R.string.agent_plat_err_invalid_font_file)
                 detail?.contains("font_too_large") == true ->
@@ -881,12 +894,14 @@ fun friendlyError(error: Throwable): String = when (error) {
             401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
             403 -> AppLanguage.string(
                 when {
+                    detail?.contains("permission_denied") == true -> R.string.sharing_permission
                     detail?.contains("https_required") == true -> R.string.repo_https_only
                     detail?.contains("book_upload_library_required") == true -> R.string.books_upload_library_required
                     else -> R.string.agent_plat_err_status_403
                 },
             )
             404 -> when {
+                detail?.contains("submission_not_found") == true -> AppLanguage.string(R.string.sharing_gone)
                 detail?.contains("cast_device_not_found") == true -> AppLanguage.string(R.string.cast_err_device_not_found)
                 detail?.contains("font_not_found") == true -> AppLanguage.string(R.string.agent_plat_err_font_not_found)
                 else -> AppLanguage.string(R.string.repo_not_found)
@@ -894,6 +909,10 @@ fun friendlyError(error: Throwable): String = when (error) {
             409 -> {
                 AppLanguage.string(
                     when {
+                        detail?.contains("already_shared") == true -> R.string.sharing_already
+                        detail?.contains("submission_access_changed") == true -> R.string.sharing_permission
+                        detail?.contains("submission_version_conflict") == true -> R.string.sharing_version_conflict
+                        detail?.contains("book_already_used") == true -> R.string.sharing_book_used
                         detail?.contains("recommendation_generation_in_progress") == true -> R.string.daily_generating
                         detail?.contains("album_metadata_version_conflict") == true -> R.string.album_conflict
                         detail?.contains("book_metadata_version_conflict") == true -> R.string.books_metadata_version_conflict

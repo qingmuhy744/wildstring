@@ -29,7 +29,7 @@ func (s *server) registerReaderFonts(mux *http.ServeMux) {
 }
 
 func canManageReaderFonts(u user) bool {
-	return u.Profile == "owner" || u.Profile == "librarian"
+	return u.Profile == "owner"
 }
 
 func (s *server) readerFontDir() string {

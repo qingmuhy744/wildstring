@@ -1,6 +1,6 @@
+import { grantRole, captureExperience, audio, login, manageTab, section, test } from './helpers';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { Track } from '../src/api';
-import { captureExperience, audio, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const title = '夜晚测试曲';
@@ -30,19 +30,18 @@ async function openInfo(scope: Page | ReturnType<Page['locator']>, song = title)
 async function account(
   admin: APIRequestContext,
   page: Page,
-  profile: 'listener' | 'editor',
+  role: 'viewer' | 'editor',
   suffix: string,
 ) {
-  const username = `rich-${profile}-${suffix}`;
+  const username = `rich-${role}-${suffix}`;
   const password = 'disposable-rich-metadata-password';
-  expect(
-    (
-      await admin.post('/api/v1/manage/users', {
-        headers,
-        data: { username, password, profile },
-      })
-    ).ok(),
-  ).toBe(true);
+  const [library] = await (await admin.get('/api/v1/libraries')).json();
+  const created = await admin.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password, profile: 'user', library_ids: [] },
+  });
+  expect(created.ok()).toBeTruthy();
+  await grantRole(admin, 'music/' + library.id, (await created.json()).id, role);
   await page.goto('/');
   await page.getByLabel('账号', { exact: true }).fill(username);
   await page.getByLabel('密码', { exact: true }).fill(password);
@@ -98,7 +97,7 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     (await admin.put(endpoint, { data: { version: initial.version, overrides: rich } })).ok(),
   ).toBe(true);
   try {
-    await account(admin, page, 'listener', testInfo.project.name);
+    await account(admin, page, 'viewer', testInfo.project.name);
     await page.getByRole('button', { name: `播放 ${title}`, exact: true }).click();
     await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.2);
     const restore = page.waitForResponse(
@@ -517,12 +516,22 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
   const track = tracks.items.find((item: { title: string }) => item.title === title);
   const source = track.library_id;
   const browsing = 'synthetic-browsing-library';
-  await page.route('**/api/v1/libraries', (route) =>
+  await page.route('**/api/v1/sharing', (route) =>
     route.fulfill({
-      json: [
-        { id: source, name: '来源曲库', enabled: true, version: 1 },
-        { id: browsing, name: '浏览曲库', enabled: true, version: 1 },
-      ],
+      json: {
+        spaces: [
+          { id: source, name: '来源曲库' },
+          { id: browsing, name: '浏览曲库' },
+        ].map((item) => ({
+          ...item,
+          kind: 'music',
+          role: 'viewer',
+          displayed: true,
+          require_confirmation: false,
+        })),
+        submissions: [],
+        podcasts: [],
+      },
     }),
   );
   await page.route('**/api/v1/tracks?*', (route) => {
@@ -532,8 +541,12 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
   await page.getByRole('button', { name: `播放 ${title}`, exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain(track.id);
   await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
-  const picker = page.getByRole('combobox', { name: '选择音乐库' });
-  await picker.selectOption(browsing);
+  await section(page, '推荐');
+  await page
+    .getByRole('navigation', { name: '我的库' })
+    .getByRole('button', { name: '浏览曲库' })
+    .click();
+  await expect(page.locator('.space-back')).toContainText('浏览曲库');
 
   const requests: { path: string; offset: number; limit: number; library?: string }[] = [];
   await page.route(/\/api\/v1\/(?:artists|browse-index)(?:[/?]|$)/, (route) => {
@@ -594,7 +607,7 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
     .getByRole('button', { name: `查看艺人 ${track.artists[0]}`, exact: true })
     .click();
   await expect(table(page)).toContainText(title);
-  await expect(picker).toHaveValue(browsing);
+  expect(new URL(page.url()).searchParams.get('space')).toBe(browsing);
   await page
     .getByRole('group', { name: '曲库显示方式' })
     .getByRole('button', { name: '专辑' })
@@ -623,7 +636,7 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
   expect(requests.some(({ path }) => path.endsWith('/browse-index'))).toBe(true);
   expect(requests.every(({ library }) => library === source)).toBe(true);
   await page.getByRole('button', { name: /返回艺人/ }).click();
-  await expect(picker).toHaveValue(browsing);
+  expect(new URL(page.url()).searchParams.get('space')).toBe(browsing);
 });
 
 test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ page }, info) => {

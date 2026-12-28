@@ -42,9 +42,6 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 		if body.Metadata == nil || body.Carrier != nil || json.Unmarshal(*body.Metadata, &metadata) != nil {
 			return failure(422, "invalid_request")
 		}
-		if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-			return failure(403, "permission_denied")
-		}
 		for key := range metadata {
 			switch key {
 			case "authors", "narrators", "series_name", "publisher", "language", "tags":
@@ -61,9 +58,6 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 			return failure(422, "invalid_request")
 		}
 	case "delete", "rescan", "remove_carrier":
-		if u.Profile != "owner" && u.Profile != "librarian" {
-			return failure(403, "permission_denied")
-		}
 		if body.Metadata != nil {
 			return failure(422, "invalid_request")
 		}
@@ -80,6 +74,20 @@ func (s *server) batchBooks(w http.ResponseWriter, r *http.Request, u user) erro
 		}
 	default:
 		return failure(422, "invalid_request")
+	}
+	if body.Action != "mark_complete" && body.Action != "clear_progress" {
+		var found, libraries int
+		if err := s.db.QueryRow(r.Context(), `SELECT count(*),count(DISTINCT b.library_id)
+			FROM books b JOIN book_libraries l ON l.id=b.library_id
+			WHERE `+visibleBook+` AND b.id=ANY($3)`, u.ID, u.Profile, ids).Scan(&found, &libraries); err != nil {
+			return err
+		}
+		if found != len(ids) {
+			return failure(404, "book_not_found")
+		}
+		if libraries != 1 {
+			return failure(422, "library_required")
+		}
 	}
 	requeued := 0
 	succeeded := []string{}

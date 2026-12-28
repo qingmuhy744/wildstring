@@ -28,6 +28,7 @@ type Candidate = {
   stale_reason?: string | null;
 };
 export type ReviewTrack = {
+  library_id: string;
   id: string;
   title: string;
   album: string;
@@ -1145,7 +1146,12 @@ export function MetadataReviewWorkbench({
       </footer>
       {refresh && current && (
         <MetadataRefreshDialog
-          target={{ scope: 'album', id: current.album_id, label: current.album }}
+          target={{
+            scope: 'album',
+            libraryId: current.library_id,
+            id: current.album_id,
+            label: current.album,
+          }}
           onClose={() => setRefresh(false)}
           onQueued={() => setNotice(t('metadataReview.refreshQueuedNotice'))}
         />

@@ -1,6 +1,6 @@
 import { toast } from 'sonner';
 import './recommendations.css';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
@@ -21,7 +21,13 @@ import { RowMenu } from './row-menu';
 import { RecommendationLyricsDialog, RecommendationPlaylistDialog } from './recommendation-dialogs';
 import type { Player } from './player';
 import { episodeId } from './podcast-progress';
-import type { MusicLibrary } from './music-libraries';
+import {
+  SpaceArtwork,
+  useSpaces,
+  type Space,
+  type Sharing,
+  type useSharingResource,
+} from './sharing';
 import { modeNames, musicWindow, type PlaybackMode } from './playback-state';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RecommendationPreferencesForm, RecommendationSources } from './recommendation-preferences';
@@ -308,6 +314,11 @@ function Choices({
   );
 }
 type DiscoverProps = {
+  onEnterSpace: (space: Space) => void;
+  onDisplay: () => void;
+  stripScroll: React.RefObject<number>;
+  restoreScroll: React.RefObject<number | null>;
+  sharing: ReturnType<typeof useSharingResource<Sharing>>;
   owner: boolean;
   onOpenMusicLibraries: () => void;
   player: Player;
@@ -377,38 +388,68 @@ function DiscoveryPage({
   onOpenAlbum,
   owner,
   onOpenMusicLibraries,
+  onEnterSpace,
+  onDisplay,
+  stripScroll,
+  restoreScroll,
+  sharing,
 }: DiscoverProps & { draft: ReturnType<typeof useDiscoveryDraft> }) {
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
   const [section, setSection] = useState('daily');
-  const [libraryState, setLibraryState] = useState<'loading' | 'empty' | 'available' | 'error'>(
-    'loading',
+  const spaces = useSpaces();
+  const musicScope = spaces
+    .filter((space) => space.displayed && space.kind === 'music')
+    .map((item) => item.id)
+    .join(',');
+  const libraryState = sharing.error
+    ? 'error'
+    : !sharing.data
+      ? 'loading'
+      : musicScope
+        ? 'available'
+        : 'empty';
+  const visible = spaces.filter((item) => item.displayed);
+  const showStrip = new Set(visible.map((item) => item.kind)).size < visible.length;
+  const heading = (
+    <>
+      <header className="discovery-hero sharing-line sharing-row">
+        <h1>{t('discover.title')}</h1>
+        <button
+          className="icon-button"
+          onClick={onDisplay}
+          aria-label={t('settings.display')}
+          title={t('settings.display')}
+        >
+          <Icon name="settings" />
+        </button>
+      </header>
+      {showStrip && (
+        <nav
+          className="space-strip"
+          aria-label={t('sharing.myLibraries')}
+          onScroll={(event) => {
+            stripScroll.current = event.currentTarget.scrollLeft;
+          }}
+          ref={(node) => {
+            if (node) node.scrollLeft = stripScroll.current;
+          }}
+        >
+          {visible.map((space) => (
+            <button
+              key={space.kind + space.id}
+              title={space.name}
+              onClick={() => onEnterSpace(space)}
+            >
+              <SpaceArtwork space={space} />
+              <strong>{space.name}</strong>
+              <Icon name={space.kind} />
+            </button>
+          ))}
+        </nav>
+      )}
+    </>
   );
-  const [libraryRevision, setLibraryRevision] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    void api<MusicLibrary[]>('/libraries', { signal: controller.signal })
-      .then((items) => {
-        if (!controller.signal.aborted) setLibraryState(items.length ? 'available' : 'empty');
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted)
-          setLibraryState(
-            reason instanceof ApiError && reason.status === 404 ? 'available' : 'error',
-          );
-      });
-    return () => controller.abort();
-  }, [libraryRevision]);
-  useEffect(() => {
-    const update = () => setLibraryRevision((value) => value + 1);
-    window.addEventListener('wildstring:libraries-updated', update);
-    window.addEventListener('wildstring:library-access-changed', update);
-    return () => {
-      window.removeEventListener('wildstring:libraries-updated', update);
-      window.removeEventListener('wildstring:library-access-changed', update);
-    };
-  }, []);
-
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(new Set<string>());
   const [playlistTracks, setPlaylistTracks] = useState<Track[] | null>(null);
@@ -516,7 +557,17 @@ function DiscoveryPage({
         if (!controller.signal.aborted) showFailure(reason, t('discover.messages.loadError'));
       });
     return () => controller.abort();
-  }, [refresh, libraryState]);
+  }, [refresh, libraryState, musicScope]);
+  useLayoutEffect(() => {
+    if (
+      restoreScroll.current === null ||
+      libraryState === 'loading' ||
+      (libraryState === 'available' && !daily && !error)
+    )
+      return;
+    window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
+    restoreScroll.current = null;
+  }, [daily, error, libraryState, restoreScroll]);
   function showFailure(reason: unknown, fallback: string) {
     if (
       reason instanceof ApiError &&
@@ -642,9 +693,7 @@ function DiscoveryPage({
   if (libraryState !== 'available') {
     return (
       <section className="completion-page music-discovery" aria-label={t('discover.aria')}>
-        <header className="discovery-hero">
-          <h1>{t('discover.title')}</h1>
-        </header>
+        {heading}
         {tabs}
         {section === 'rankings' ? (
           <ListeningRankings player={player} favorites={favorites} />
@@ -655,14 +704,20 @@ function DiscoveryPage({
         ) : libraryState === 'error' ? (
           <p className="error" role="alert">
             {t('organizeIntake.loadMusicFailed')}{' '}
-            <button onClick={() => setLibraryRevision((value) => value + 1)}>
-              {t('discover.reload')}
-            </button>
+            <button onClick={sharing.refresh}>{t('discover.reload')}</button>
           </p>
         ) : (
           <div className="workspace-empty">
-            <p>{t(owner ? 'organizeIntake.noMusicOwner' : 'organizeIntake.noMusicMember')}</p>
-            {owner && (
+            <p>
+              {t(
+                spaces.some((item) => item.kind === 'music')
+                  ? 'sharing.noneDisplayed'
+                  : owner
+                    ? 'organizeIntake.noMusicOwner'
+                    : 'organizeIntake.noMusicMember',
+              )}
+            </p>
+            {owner && !spaces.some((item) => item.kind === 'music') && (
               <button className="primary" onClick={onOpenMusicLibraries}>
                 {t('organizeIntake.manageMusic')}
               </button>
@@ -674,9 +729,7 @@ function DiscoveryPage({
   }
   return (
     <section className="completion-page music-discovery" aria-label={t('discover.aria')}>
-      <header className="discovery-hero">
-        <h1>{t('discover.title')}</h1>
-      </header>
+      {heading}
       {connections.error && (
         <p className="error" role="alert">
           {connections.error}

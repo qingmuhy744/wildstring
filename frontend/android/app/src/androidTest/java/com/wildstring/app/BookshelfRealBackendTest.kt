@@ -469,7 +469,10 @@ class BookshelfRealBackendTest {
             pdf.writeTo(data)
         } finally { pdf.close() }
         val part = okhttp3.MultipartBody.Part.createFormData("file", "$title.pdf", data.toByteArray().toRequestBody())
-        val id = runBlocking { api.uploadEbook(file = part, owner = owner).get("id").asString }
+        val id = runBlocking {
+            val library = api.books().items.first { it.title == "Portable Pages" }.libraryId
+            api.uploadEbook(library.toRequestBody(), part, owner).get("id").asString
+        }
         try {
             compose.activity.applicationContext.getSharedPreferences("pdf-tools", 0).edit().clear().commit()
             openBookshelf()

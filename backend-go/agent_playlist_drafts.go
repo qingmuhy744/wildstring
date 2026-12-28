@@ -7,14 +7,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type agentPlaylistTrack struct {
-	ID      string
-	Visible bool
-}
 type agentPlaylistState struct {
 	ID, Name string
 	Version  int
-	Tracks   []agentPlaylistTrack
+	Tracks   []playlistSlot
 }
 
 func agentPlaylist(ctx context.Context, db agentQueryer, u user, p agentPlaylistPayload, lock bool) (agentPlaylistState, error) {
@@ -38,20 +34,8 @@ func agentPlaylist(ctx context.Context, db agentQueryer, u user, p agentPlaylist
 	if p.PlaylistVersion == nil || *p.PlaylistVersion != state.Version {
 		return state, failure(409, "playlist_version_conflict")
 	}
-	rows, err := db.Query(ctx, `SELECT pt.track_id,(l.enabled AND ($2='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=$1 AND a.library_id=l.id)) AND t.metadata->>'status'='available') FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id JOIN libraries l ON l.id=t.library_id WHERE pt.playlist_id=$3 ORDER BY pt.position,pt.track_id`, u.ID, u.Profile, p.PlaylistID)
-	if err != nil {
-		return state, err
-	}
-	defer rows.Close()
-	state.Tracks = []agentPlaylistTrack{}
-	for rows.Next() {
-		var track agentPlaylistTrack
-		if err = rows.Scan(&track.ID, &track.Visible); err != nil {
-			return state, err
-		}
-		state.Tracks = append(state.Tracks, track)
-	}
-	return state, rows.Err()
+	state.Tracks, err = playlistSlots(ctx, db, u, p.PlaylistID)
+	return state, err
 }
 func agentPlaylistBefore(ctx context.Context, db agentQueryer, u user, p agentPlaylistPayload, libraries ...string) (object, error) {
 	ids := p.TrackIDs
@@ -71,7 +55,7 @@ func agentPlaylistBefore(ctx context.Context, db agentQueryer, u user, p agentPl
 	visible := []string{}
 	set := map[string]bool{}
 	for _, track := range state.Tracks {
-		if track.Visible {
+		if track.Available {
 			visible = append(visible, track.ID)
 			set[track.ID] = true
 		}
@@ -131,7 +115,7 @@ func agentApplyPlaylist(ctx context.Context, tx pgx.Tx, u user, p agentPlaylistP
 		visible := map[string]bool{}
 		for _, track := range state.Tracks {
 			before = append(before, track.ID)
-			if track.Visible {
+			if track.Available {
 				visible[track.ID] = true
 			}
 		}
@@ -162,7 +146,7 @@ func agentApplyPlaylist(ctx context.Context, tx pgx.Tx, u user, p agentPlaylistP
 		} else {
 			index := 0
 			for _, track := range state.Tracks {
-				if !track.Visible {
+				if !track.Available {
 					tracks = append(tracks, track.ID)
 				} else if index < len(p.TrackIDs) {
 					tracks = append(tracks, p.TrackIDs[index])
@@ -178,13 +162,9 @@ func agentApplyPlaylist(ctx context.Context, tx pgx.Tx, u user, p agentPlaylistP
 		if err != nil {
 			return "", nil, err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id=$1`, playlistID)
-		if err != nil {
-			return "", nil, err
-		}
 		snapshot["action"], snapshot["playlist_id"], snapshot["before_name"], snapshot["before_track_ids"], snapshot["before_version"], snapshot["applied_version"] = "update", playlistID, state.Name, before, state.Version, state.Version+1
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO playlist_tracks(playlist_id,track_id,position) SELECT $1,id,ordinality FROM unnest($2::text[]) WITH ORDINALITY tracks(id,ordinality)`, playlistID, tracks)
+	err := setPlaylistOrder(ctx, tx, playlistID, tracks, true)
 	if err != nil {
 		return "", nil, err
 	}

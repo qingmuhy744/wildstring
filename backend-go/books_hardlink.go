@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
 )
 
@@ -176,6 +177,9 @@ func linkBookFile(source *os.Root, sourceName string, target *os.Root, targetNam
 func (s *server) bookStorageRoot(ctx context.Context, library string) (*os.Root, func(), error) {
 	var configured string
 	if err := s.db.QueryRow(ctx, `SELECT managed_root FROM book_libraries WHERE id=$1`, library).Scan(&configured); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, failure(404, "book_library_not_found")
+		}
 		return nil, nil, err
 	}
 	if configured == "" {

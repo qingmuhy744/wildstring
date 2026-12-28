@@ -89,7 +89,7 @@
       ]
     },
     {
-      "name": "03 Owner sees newcomer defaults",
+      "name": "03 Select a managed library",
       "request": {
         "method": "GET",
         "header": [
@@ -111,61 +111,41 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "const libs=pm.response.json(); const lib=libs.find(x=>!x.is_default); pm.expect(lib).to.exist; pm.collectionVariables.set('library',JSON.stringify(lib)); pm.test('Default library preserves newcomer access',()=>pm.expect(libs.find(x=>x.is_default).default_access).to.eql(true));"
+              "const lib=pm.response.json().find(x=>x.id==='main' && x.role==='manager');",
+              "pm.test('Owner is an explicit manager',()=>pm.expect(lib).to.exist);",
+              "pm.collectionVariables.set('library_id',lib.id);"
             ]
           }
         }
       ]
     },
     {
-      "name": "04 Configure newcomer access",
+      "name": "04 Confirm the owner's library role",
       "request": {
-        "method": "PUT",
+        "method": "GET",
         "header": [
           {
             "key": "X-Wildstring-Client",
             "value": "web"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
           }
         ],
-        "url": "{{base_url}}/api/v1/libraries/{{library_id}}",
-        "body": {
-          "mode": "raw",
-          "raw": "{{library_update}}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/members"
       },
       "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "const lib=JSON.parse(pm.collectionVariables.get('library')); pm.variables.set('library_id',lib.id); pm.variables.set('library_update',JSON.stringify({name:lib.name,source_roots:lib.sources.map(x=>x.root),version:lib.version,default_access:true}));"
-            ]
-          }
-        },
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('Newcomer default enabled',()=>pm.expect(pm.response.json().default_access).to.eql(true));"
+              "pm.test('Membership is library-specific',()=>pm.expect(pm.response.json().members.find(m=>m.username==='admin').role).to.eql('manager'));"
             ]
           }
         }
       ]
     },
     {
-      "name": "05 New account inherits configured defaults",
+      "name": "05 Create a regular user with a music membership",
       "request": {
         "method": "POST",
         "header": [
@@ -181,7 +161,7 @@
         "url": "{{base_url}}/api/v1/manage/users",
         "body": {
           "mode": "raw",
-          "raw": "{\"username\": \"default-check-{{run_id}}\", \"password\": \"disposable-default-check-password\"}",
+          "raw": "{\"username\": \"default-check-{{run_id}}\", \"password\": \"disposable-default-check-password\", \"profile\": \"user\", \"library_ids\": [\"{{library_id}}\"]}",
           "options": {
             "raw": {
               "language": "json"
@@ -196,27 +176,24 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "pm.collectionVariables.set('default_user',pm.response.json().id);"
+              "pm.collectionVariables.set('music_user',pm.response.json().id);",
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
             ]
           }
         }
       ]
     },
     {
-      "name": "06 Verify default grants",
+      "name": "06 New member starts as viewer",
       "request": {
         "method": "GET",
         "header": [
           {
             "key": "X-Wildstring-Client",
             "value": "web"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
           }
         ],
-        "url": "{{base_url}}/api/v1/libraries/access/{{default_user}}"
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/members"
       },
       "event": [
         {
@@ -225,7 +202,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "const lib=JSON.parse(pm.collectionVariables.get('library')); pm.test('New user has opted-in library',()=>pm.expect(pm.response.json().library_ids).to.include(lib.id));"
+              "pm.test('Initial grants are read only',()=>pm.expect(pm.response.json().members.find(m=>m.id===pm.collectionVariables.get('music_user')).role).to.eql('viewer'));"
             ]
           }
         }
@@ -248,7 +225,7 @@
         "url": "{{base_url}}/api/v1/manage/users",
         "body": {
           "mode": "raw",
-          "raw": "{\"username\": \"rss-check-{{run_id}}\", \"password\": \"disposable-rss-check-password\", \"library_ids\": []}",
+          "raw": "{\"username\": \"rss-check-{{run_id}}\", \"password\": \"disposable-rss-check-password\", \"library_ids\": [], \"profile\": \"user\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -263,16 +240,42 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "pm.collectionVariables.set('listener_id',pm.response.json().id);"
+              "pm.collectionVariables.set('podcast_user',pm.response.json().id);",
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
             ]
           }
         }
       ]
     },
     {
-      "name": "08 Explicit empty grants override defaults",
+      "name": "08 Podcast user has no music role",
       "request": {
         "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/members"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('A candidate need not be a member',()=>pm.expect(pm.response.json().members.find(m=>m.id===pm.collectionVariables.get('podcast_user')).role).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08a Grant podcast publishing only",
+      "request": {
+        "method": "PUT",
         "header": [
           {
             "key": "X-Wildstring-Client",
@@ -283,7 +286,77 @@
             "value": "application/json"
           }
         ],
-        "url": "{{base_url}}/api/v1/libraries/access/{{listener_id}}"
+        "url": "{{base_url}}/api/v1/sharing/podcast/family/members/{{podcast_user}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"role\": \"contributor\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08b Promote a music member",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/members/{{music_user}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"role\": \"editor\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08c Check changed role",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/members"
       },
       "event": [
         {
@@ -292,7 +365,155 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('No music grants',()=>pm.expect(pm.response.json().library_ids).to.eql([]));"
+              "pm.test('Music editor role recorded',()=>pm.expect(pm.response.json().members.find(m=>m.id===pm.collectionVariables.get('music_user')).role).to.eql('editor'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08d Revoke music membership",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/members/{{music_user}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08e Hide the music library",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/display",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"displayed\": false}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08f Hidden library is not browsed",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/tracks?library_id={{library_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Explicit filter cannot expand display selection',()=>pm.expect(pm.response.json().total).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08g Restore the music library",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/music/{{library_id}}/display",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"displayed\": true}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08h Browse restored music",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/tracks?library_id={{library_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Visible tracks return',()=>pm.expect(pm.response.json().total).to.be.above(0));"
             ]
           }
         }
@@ -423,7 +644,7 @@
       ]
     },
     {
-      "name": "13 Listener login",
+      "name": "13 Member login",
       "request": {
         "method": "POST",
         "header": [
@@ -489,7 +710,94 @@
       ]
     },
     {
-      "name": "15 Listener cannot browse server filesystem",
+      "name": "14a Shared directory is initially displayed",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Membership makes the shared fixture visible',()=>pm.expect(pm.response.json().map(x=>x.id)).to.include('radio-test'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14b Hide this directory for the member",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/podcast/family/display",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"displayed\": false}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14c No visible shows before subscribing",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('An empty selection does not fall back to all shows',()=>pm.expect(pm.response.json()).to.eql([]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 Member cannot browse server filesystem",
       "request": {
         "method": "GET",
         "header": [
@@ -517,7 +825,7 @@
       ]
     },
     {
-      "name": "16 Listener can add when enabled",
+      "name": "16 Member can add when enabled",
       "request": {
         "method": "GET",
         "header": [
@@ -546,7 +854,7 @@
       ]
     },
     {
-      "name": "17 Listener cannot administer switch",
+      "name": "17 Member cannot administer switch",
       "request": {
         "method": "PUT",
         "header": [
@@ -613,7 +921,6 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "if(pm.response.code!==200) console.log(pm.response.text());",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "const b=pm.response.json(); pm.collectionVariables.set('podcast_id',b.podcast.id); pm.test('Only personal follow and safe defaults',()=>{pm.expect(b.podcast.followed).to.eql(true);pm.expect(b.podcast.download_policy).to.eql('none');pm.expect(b.episodes).to.have.lengthOf(1);});"
             ]
@@ -653,7 +960,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('Same shared programme',()=>pm.expect(pm.response.json().podcast.id).to.eql(pm.collectionVariables.get('podcast_id')));"
+              "pm.test('Same personal programme',()=>pm.expect(pm.response.json().podcast.id).to.eql(pm.collectionVariables.get('podcast_id')));"
             ]
           }
         }
@@ -864,7 +1171,7 @@
       ]
     },
     {
-      "name": "26 One shared copy, no malformed feed record",
+      "name": "26 Individual RSS remains available with the directory hidden",
       "request": {
         "method": "GET",
         "header": [
@@ -886,14 +1193,14 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('Exactly one simulated programme',()=>{const shows=pm.response.json().filter(x=>x.feed_url.startsWith('http://rss.wildstring.test/'));pm.expect(shows).to.have.lengthOf(1);});"
+              "pm.test('Only the personal programme remains',()=>pm.expect(pm.response.json().map(x=>x.id)).to.eql([pm.collectionVariables.get('podcast_id')]));"
             ]
           }
         }
       ]
     },
     {
-      "name": "27 Listener logout",
+      "name": "27 Member logout",
       "request": {
         "method": "POST",
         "header": [
@@ -981,6 +1288,30 @@
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "pm.test('Owner follow list unchanged',()=>pm.expect(pm.response.json().map(x=>x.id)).not.to.include(pm.collectionVariables.get('podcast_id')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "29a Owner cannot read an unpublished personal RSS",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts/{{podcast_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));"
             ]
           }
         }
@@ -1081,7 +1412,7 @@
       ]
     },
     {
-      "name": "33 Listener login after switch",
+      "name": "33 Member login after switch",
       "request": {
         "method": "POST",
         "header": [
@@ -1178,6 +1509,55 @@
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "pm.test('Disabling additions preserves personal follow',()=>pm.expect(pm.response.json().map(x=>x.id)).to.include(pm.collectionVariables.get('podcast_id')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "36 Publish the existing personal feed",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts/{{podcast_id}}/share"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "pm.test('Published the selected programme',()=>pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('podcast_id')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "37 Contributors cannot take programmes down",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/podcasts/{{podcast_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
             ]
           }
         }

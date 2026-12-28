@@ -106,17 +106,13 @@ func (s *server) browseCacheKey(ctx context.Context, u user, lib, kind, query, a
 		SELECT
 			coalesce((SELECT string_agg(l.id || ':' || l.version::text, ',' ORDER BY l.id)
 			          FROM libraries l
-			          WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3)), ''),
+			          WHERE `+displayedLibrary+` AND ($3='' OR l.id=$3)), ''),
 			coalesce((SELECT v.version FROM library_access_versions v WHERE v.user_id=$1), 0)
 	`, u.ID, u.Profile, lib).Scan(&libVersionKey, &accessVersion)
 	if err != nil {
 		return "", false
 	}
-	// For played_only queries or personalized state, include user.ID so results never leak across users.
-	scopeUser := ""
-	if playedOnly || u.Profile != "owner" {
-		scopeUser = u.ID
-	}
+	scopeUser := u.ID
 	var b strings.Builder
 	b.Grow(96 + len(libVersionKey) + len(query))
 	b.WriteString(kind)

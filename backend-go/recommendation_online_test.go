@@ -16,7 +16,7 @@ func TestOnlineRecommendationSources(t *testing.T) {
 	if err := bootstrapOwner(ctx, s.db, password); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('test','Library');
+	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('test','Library'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('admin','test','manager');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES
  ('s','test','s',1,1,'s','s','{"title":"Seed","artists":["Source"],"status":"available"}'),
  ('m','test','m',1,1,'m','m','{"title":"Local","artists":["Neighbor"],"status":"available"}'),

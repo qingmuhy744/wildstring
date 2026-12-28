@@ -1,6 +1,5 @@
-import { section } from './helpers';
+import { section, login } from './helpers';
 import { expect, test, type Page } from '@playwright/test';
-import { login } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 
 test('真实后端：草案确认后应用一次，歌单和通知可从网页补拉', async ({ page }, info) => {
@@ -115,13 +114,13 @@ test('真实后端：纯规则巡检完成、任务回读和关闭的计划可�
   await expect(panel).not.toContainText(`测试计划-${info.project.name}`);
 });
 
-test('曲库管理员能查看个人草案，不请求仅限所有者的专辑审核', async ({ page }) => {
+test('只读成员可查看个人草案，不请求资料编辑的专辑审核', async ({ page }) => {
   await login(page);
   const account = { username: 'review-librarian', password: 'disposable-review-test-password' };
   const [library] = await (await page.request.get('/api/v1/libraries')).json();
   const created = await page.request.post('/api/v1/manage/users', {
     headers,
-    data: { ...account, profile: 'librarian', library_ids: [library.id] },
+    data: { ...account, profile: 'user', library_ids: [library.id] },
   });
   expect(created.status()).toBe(201);
   await page.request.post('/api/v1/auth/logout', { headers });

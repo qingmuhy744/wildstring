@@ -10,6 +10,7 @@ for (const kind of ['intake', 'lyrics']) {
     function draft() {
       return {
         id: 'mcp-proposal',
+        can_apply: true,
         kind,
         title,
         status,

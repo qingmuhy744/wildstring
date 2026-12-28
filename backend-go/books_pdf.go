@@ -42,7 +42,7 @@ func (s *server) resolvePDFDocument(r *http.Request, u user) (bookID, sha, absPa
 	}
 	var libID, storedSHA, relPath string
 	var pages int
-	err = s.db.QueryRow(r.Context(), `SELECT library_id, sha256, path, jsonb_array_length(chapters) FROM books WHERE id=$1`, bookID).
+	err = s.db.QueryRow(r.Context(), `SELECT library_id, sha256, path, jsonb_array_length(chapters) FROM books WHERE id=$1 AND trashed_at IS NULL`, bookID).
 		Scan(&libID, &storedSHA, &relPath, &pages)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", 0, failure(http.StatusNotFound, "book_not_found")

@@ -13,7 +13,8 @@ func TestBookHistoryMigrationAndVisits(t *testing.T) {
 	ctx := t.Context()
 	s, mux := readerTestServer(t)
 	s.registerMainParity(mux)
-	if _, err := s.db.Exec(ctx, `INSERT INTO book_libraries(id,name,default_access) VALUES('lib','History','all');
+	if _, err := s.db.Exec(ctx, `INSERT INTO book_libraries(id,name) VALUES('lib','History');
+ INSERT INTO book_library_grants(library_id,user_id) VALUES('lib','owner'),('lib','listener');
  INSERT INTO books(id,library_id,title,authors,path,sha256,reader_revision,chapters,total_chars)
  VALUES('dual','lib','History','[]','book.txt','text','edition',
  '[{"blocks":[{"text":"甲乙丙丁","char_len":4}]},{"blocks":[{"text":"春夏秋冬","char_len":4}]}]',8);

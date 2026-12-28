@@ -1,3 +1,4 @@
+import { hasRole, type Role, type UploadResult } from './sharing';
 import { PdfContents, PdfReader } from './pdf-reader';
 import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
@@ -54,7 +55,9 @@ import {
 export interface BookLibrary {
   id: string;
   name: string;
-  default_access?: 'restricted' | 'all';
+  role: Role;
+  displayed: boolean;
+  require_confirmation: boolean;
   storage_mode: 'copy' | 'hardlink';
   storage_backend?: 'local' | 'gdrive';
   ebook_upload_enabled?: boolean;
@@ -356,11 +359,9 @@ export function Bookshelf({
   onAsk,
   renderAssistant,
   owner,
-  canEdit,
-  canManage,
-  canUpload,
   audioSession,
   initialLibraryId = '',
+  spaceBack,
   focusedBook,
   onFocusBookHandled,
   onConnections,
@@ -369,11 +370,9 @@ export function Bookshelf({
   onOpenDrafts,
 }: {
   owner: boolean;
-  canEdit: boolean;
-  canManage: boolean;
-  canUpload: boolean;
   audioSession: BookAudioSession;
   initialLibraryId?: string;
+  spaceBack?: ReactNode;
   focusedBook?: Book | null;
   onFocusBookHandled?: () => void;
   onConnections: () => void;
@@ -384,7 +383,8 @@ export function Bookshelf({
   onOpenBookIntake?: (libraryId?: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [libraryId, setLibraryId] = useState(initialLibraryId);
+  const libraryId = initialLibraryId;
+  const [uploadId, setUploadId] = useState('');
   const [libraries, setLibraries] = useState<BookLibrary[]>([]);
   const [books, setBooks] = useState<ShelfEntry[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -688,22 +688,35 @@ export function Bookshelf({
 
   const selection = libraries.find((library) => library.id === libraryId);
   const selectedLibrary = libraries.find((library) => library.id === selected?.library_id);
-  const uploadTarget =
-    selection && isLibraryUploadWritable(selection)
-      ? selection
-      : libraries.find(
-          (library) => library.storage_backend !== 'gdrive' && isLibraryUploadWritable(library),
-        );
-  const canUploadToAnyTarget = Boolean(uploadTarget || owner);
-  const cloudReadOnly =
-    selection?.storage_backend === 'gdrive' && !isLibraryUploadWritable(selection);
+  const canEdit = hasRole(selectedLibrary?.role, 'editor');
+  const canManage = selectedLibrary?.role === 'manager';
+  const uploadTargets = libraries.filter(
+    (item) =>
+      hasRole(item.role, 'contributor') &&
+      isLibraryUploadWritable(item) &&
+      (owner || item.storage_backend !== 'gdrive'),
+  );
+  const uploadTarget = uploadTargets.find((item) => item.id === uploadId);
   const canUploadAudio =
-    owner && selection?.storage_backend === 'gdrive' && isLibraryUploadWritable(selection);
+    uploadTarget?.role === 'manager' && uploadTarget.storage_backend === 'gdrive';
+  const requiresConfirmation =
+    uploadTarget?.require_confirmation && uploadTarget.role !== 'manager';
+  useEffect(() => {
+    const update = () => refresh((value) => value + 1);
+    window.addEventListener('wildstring:libraries-updated', update);
+    window.addEventListener('wildstring:library-access-changed', update);
+    return () => {
+      window.removeEventListener('wildstring:libraries-updated', update);
+      window.removeEventListener('wildstring:library-access-changed', update);
+    };
+  }, []);
   const attachBlocked =
     selectedLibrary?.storage_backend === 'gdrive' && !isLibraryUploadWritable(selectedLibrary);
   const pendingCount = libraries.reduce(
     (sum, library) =>
-      library.storage_backend !== 'gdrive' && (!libraryId || libraryId === library.id)
+      library.role === 'manager' &&
+      library.storage_backend !== 'gdrive' &&
+      (!libraryId || libraryId === library.id)
         ? sum + (library.pending_skipped_count ?? 0)
         : sum,
     0,
@@ -726,7 +739,7 @@ export function Bookshelf({
     const request = new AbortController();
     void Promise.all([
       api<{ items: BookLibrary[] }>('/book-libraries', { signal: request.signal }),
-      canEdit || owner
+      canEdit
         ? api<{ items: MetadataSource[] }>('/books/metadata/sources', {
             signal: request.signal,
           }).catch(() => null)
@@ -747,7 +760,7 @@ export function Bookshelf({
         if (!request.signal.aborted) setError(cause.message);
       });
     return () => request.abort();
-  }, [canEdit, owner, revision]);
+  }, [canEdit, revision]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -1084,7 +1097,7 @@ export function Bookshelf({
     setError('');
     try {
       const base =
-        book.overrides || !canEdit
+        book.overrides || !hasRole(book.role, 'editor')
           ? book
           : await api<Book>(`/books/${book.id}`, {
               signal: session.controller.signal,
@@ -1309,30 +1322,40 @@ export function Bookshelf({
     );
   }
 
-  function bookAction(book: Book, action: 'delete' | 'rescan' | 'clear' | 'complete') {
+  function bookAction(
+    book: Book,
+    action: 'delete' | 'rescan' | 'clear' | 'complete' | 'trash' | 'withdraw',
+  ) {
     setOpenActions(null);
-    if (
-      action === 'delete' &&
-      !window.confirm(t('bookshelf.confirmDeleteBook', { title: book.title }))
-    )
-      return;
+    const confirmation =
+      action === 'delete'
+        ? 'bookshelf.confirmDeleteBook'
+        : action === 'trash'
+          ? 'sharing.confirmTrash'
+          : action === 'withdraw'
+            ? 'sharing.confirmWithdraw'
+            : '';
+    if (confirmation && !window.confirm(t(confirmation, { title: book.title }))) return;
     void write(async () => {
       const prefix = `/books/${book.id}`;
-      if (audioSession.book?.id === book.id) audioSession.discard();
       await api(
         prefix +
           {
             delete: '',
+            trash: '/trash',
+            withdraw: '/withdraw',
             rescan: '/rescan',
             clear: '/progress',
             complete: '/progress/complete',
           }[action],
         {
           method: action === 'delete' || action === 'clear' ? 'DELETE' : 'POST',
+          body: action === 'trash' || action === 'withdraw' ? '{}' : undefined,
           timeoutMs: action === 'rescan' ? 0 : undefined,
         },
       );
-      if (action === 'delete') {
+      if (action === 'delete' || action === 'trash' || action === 'withdraw') {
+        if (audioSession.book?.id === book.id) audioSession.discard();
         setBooks(
           (items) => items?.filter((item) => 'entry_kind' in item || item.id !== book.id) ?? null,
         );
@@ -1419,7 +1442,12 @@ export function Bookshelf({
                 {t('bookshelf.clearProgress')}
               </button>
             )}
-            {canManage && (
+            {book.can_withdraw && (
+              <button type="button" disabled={pending} onClick={() => bookAction(book, 'withdraw')}>
+                {t('sharing.withdrawBook')}
+              </button>
+            )}
+            {book.role === 'manager' && (
               <>
                 <hr />
                 {libraries.find((library) => library.id === book.library_id)?.storage_backend !==
@@ -1432,14 +1460,19 @@ export function Bookshelf({
                     {t('bookshelf.rescanBook')}
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={pending}
-                  className="danger"
-                  onClick={() => bookAction(book, 'delete')}
-                >
-                  {t('bookshelf.deleteBook')}
+                <button type="button" disabled={pending} onClick={() => bookAction(book, 'trash')}>
+                  {t('sharing.moveToTrash')}
                 </button>
+                {book.can_delete && (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className="danger"
+                    onClick={() => bookAction(book, 'delete')}
+                  >
+                    {t('bookshelf.deleteBook')}
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1502,6 +1535,7 @@ export function Bookshelf({
   }
 
   async function uploadBookFiles(files: File[], kind: 'ebook' | 'audio', attach?: Book) {
+    if (!attach && !uploadTarget) return;
     const body = new FormData();
     for (const file of files) body.append('file', file);
     if (kind === 'ebook' && !attach && uploadTarget) {
@@ -1509,16 +1543,23 @@ export function Bookshelf({
     }
     const path =
       kind === 'audio'
-        ? `/book-libraries/${libraryId}/audiobooks`
+        ? `/book-libraries/${uploadTarget!.id}/audiobooks`
         : attach
           ? `/books/${attach.id}/ebook`
-          : '/books/upload';
+          : '/books';
     setUploading(kind);
     try {
       await write(async () => {
-        const result = await api<{ id: string }>(path, { method: 'POST', body, timeoutMs: 0 });
+        const result = await api<UploadResult>(path, { method: 'POST', body, timeoutMs: 0 });
+        if ('status' in result) {
+          onNotice(t('sharing.submitted', { name: uploadTarget?.name }));
+          return;
+        }
+        if (!attach && (!uploadTarget?.displayed || (libraryId && libraryId !== uploadTarget.id))) {
+          onNotice(t('sharing.added', { name: uploadTarget?.name }));
+          return;
+        }
         const book = await api<Book>(`/books/${result.id}`);
-        if (!attach && libraryId && libraryId !== book.library_id) setLibraryId(book.library_id);
         if (attach) setSelected(book);
         else changeBook(book);
       });
@@ -1538,6 +1579,17 @@ export function Bookshelf({
 
   const visible = (books ?? []).filter((item): item is Book => !('entry_kind' in item));
   const checked = visible.filter((book) => checkedBooks.has(book.id));
+  const oneTarget = checked.every((book) => book.library_id === checked[0]?.library_id);
+  const batchEdit =
+    oneTarget &&
+    (checked.length
+      ? checked.every((book) => hasRole(book.role, 'editor'))
+      : visible.some((book) => hasRole(book.role, 'editor')));
+  const batchManage =
+    oneTarget &&
+    (checked.length
+      ? checked.every((book) => book.role === 'manager')
+      : visible.some((book) => book.role === 'manager'));
   const activeSeries = seriesOptions?.find((item) => item.series_name === seriesNameFilter);
 
   function openSeries(name: string) {
@@ -1856,8 +1908,22 @@ export function Bookshelf({
                 {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
               </button>
             )}
-            {!selecting && canUpload && !cloudReadOnly && (
+            {!selecting && uploadTargets.length > 0 && (
               <>
+                <select
+                  className="book-upload-target"
+                  aria-label={t('sharing.destination')}
+                  value={uploadTarget?.id ?? ''}
+                  disabled={pending}
+                  onChange={(event) => setUploadId(event.target.value)}
+                >
+                  <option value="">{t('sharing.chooseBook')}</option>
+                  {uploadTargets.map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.name}
+                    </option>
+                  ))}
+                </select>
                 {canUploadAudio && (
                   <>
                     <input
@@ -1878,7 +1944,10 @@ export function Bookshelf({
                       type="button"
                       className="bookshelf-upload-btn"
                       disabled={pending}
-                      onClick={() => audioUploadInputRef.current?.click()}
+                      onClick={() => {
+                        if (window.confirm(t('sharing.uploadDirect', { name: uploadTarget.name })))
+                          audioUploadInputRef.current?.click();
+                      }}
                     >
                       {uploading === 'audio'
                         ? t('bookshelf.uploading')
@@ -1902,9 +1971,18 @@ export function Bookshelf({
                 <button
                   type="button"
                   className="bookshelf-upload-btn"
-                  disabled={pending || !canUploadToAnyTarget}
-                  aria-describedby={!canUploadToAnyTarget ? 'book-upload-unavailable' : undefined}
-                  onClick={() => uploadInputRef.current?.click()}
+                  disabled={pending || !uploadTarget}
+                  onClick={() => {
+                    if (
+                      uploadTarget &&
+                      window.confirm(
+                        t(requiresConfirmation ? 'sharing.uploadReview' : 'sharing.uploadDirect', {
+                          name: uploadTarget.name,
+                        }),
+                      )
+                    )
+                      uploadInputRef.current?.click();
+                  }}
                 >
                   {uploading === 'ebook' ? t('bookshelf.uploading') : t('bookshelf.upload')}
                 </button>
@@ -1913,6 +1991,7 @@ export function Bookshelf({
           </div>
         </header>
       )}
+      {!selected && spaceBack}
       {selected && (
         <div className="book-detail-topbar">
           <button
@@ -1946,12 +2025,12 @@ export function Bookshelf({
           </span>
         </p>
       )}
-      {!selected && canUpload && !canUploadToAnyTarget && (
+      {!selected && !loading && !uploadTargets.length && (
         <p id="book-upload-unavailable" className="bookshelf-banner bookshelf-banner-notice">
-          {t('organizeIntake.uploadUnavailable')}
+          {t('sharing.noTargets')}
         </p>
       )}
-      {!selected && canManage && pendingCount > 0 && onOpenBookIntake && (
+      {!selected && pendingCount > 0 && onOpenBookIntake && (
         <p className="bookshelf-banner bookshelf-banner-notice">
           <span className="tnum">{t('organizeIntake.bookNotice', { count: pendingCount })}</span>
           <button type="button" onClick={() => onOpenBookIntake(selection?.id)}>
@@ -2032,7 +2111,7 @@ export function Bookshelf({
                   </a>
                 )}
                 <div className="book-detail-tools">
-                  {(canEdit || canUpload) && (
+                  {canEdit && (
                     <button
                       type="button"
                       aria-haspopup="dialog"
@@ -2200,18 +2279,16 @@ export function Bookshelf({
               )}
             </div>
           )}
-          {showBookEdit && (canEdit || canUpload) && (
+          {showBookEdit && canEdit && (
             <BookEditDialog
               onClose={closeBookEdit}
               pending={pending}
               saveDisabled={
-                canEdit && !bookRecovery
-                  ? pending || bookPending || !dirtyBookFields.length
-                  : undefined
+                !bookRecovery ? pending || bookPending || !dirtyBookFields.length : undefined
               }
               error={bookEditError || error}
             >
-              {canEdit && bookEditBase?.id === selected.id && (
+              {bookEditBase?.id === selected.id && (
                 <BookMetadataForm
                   book={bookEditBase}
                   pending={pending || bookPending}
@@ -2297,142 +2374,134 @@ export function Bookshelf({
                   }
                 />
               )}
-              {canEdit && (
-                <div className="book-edit-row book-edit-row-stack">
-                  <div className="book-edit-row-controls">
-                    <div
-                      className="source-checkbox-group"
-                      role="group"
-                      aria-label={t('bookshelf.metadataSearch')}
-                    >
-                      <span className="source-checkbox-title">{t('bookshelf.metadataSearch')}</span>
-                      <div className="source-checkbox-list">
-                        {enabledSources.map((source) => (
-                          <label className="check-label" key={source.id}>
-                            <input
-                              type="checkbox"
-                              checked={checkedSources.includes(source.id)}
-                              onChange={(event) =>
-                                setCheckedSources((prev) =>
-                                  event.target.checked
-                                    ? [...prev, source.id]
-                                    : prev.filter((item) => item !== source.id),
-                                )
-                              }
-                            />
-                            {source.name}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={pending || bookPending || !checkedSources.length}
-                      onClick={async () => {
-                        const session = bookEditSession.current;
-                        if (!session) return;
-                        setBookPending(true);
-                        setBookEditError('');
-                        try {
-                          const selectedIds = enabledSources
-                            .map((item) => item.id)
-                            .filter((id) => checkedSources.includes(id));
-                          const query = (
-                            bookDraft.title ??
-                            bookEditBase?.title ??
-                            selected.title
-                          ).trim();
-                          const qs = new URLSearchParams({
-                            sources: selectedIds.join(','),
-                            ...(query ? { q: query } : {}),
-                          });
-                          const result = await api<{ items: Candidate[] }>(
-                            `/books/${session.id}/metadata/search?${qs.toString()}`,
-                            { signal: session.controller.signal },
-                          );
-                          if (bookEditSession.current === session) setCandidates(result.items);
-                        } catch (reason) {
-                          if (bookEditSession.current === session)
-                            setBookEditError((reason as Error).message);
-                        } finally {
-                          if (bookEditSession.current === session) setBookPending(false);
-                        }
-                      }}
-                    >
-                      {t('bookshelf.search')}
-                    </button>
-                  </div>
-                  {candidates?.length === 0 && <p role="status">{t('bookshelf.metadataEmpty')}</p>}
-                  {!!candidates?.length && (
-                    <ul className="bookshelf-grid book-candidate-grid">
-                      {candidates.map((candidate) => (
-                        <li
-                          key={candidate.provider + candidate.external_id + candidate.fields.title}
-                        >
-                          <button
-                            type="button"
-                            disabled={pending || bookPending || !!bookRecovery || !bookEditBase}
-                            onClick={() => {
-                              if (!bookEditBase) return;
-                              if (
-                                dirtyBookFields.some((key) =>
-                                  Object.hasOwn(candidate.fields, key),
-                                ) &&
-                                !window.confirm(t('editRecovery.replaceCandidateFields'))
+              <div className="book-edit-row book-edit-row-stack">
+                <div className="book-edit-row-controls">
+                  <div
+                    className="source-checkbox-group"
+                    role="group"
+                    aria-label={t('bookshelf.metadataSearch')}
+                  >
+                    <span className="source-checkbox-title">{t('bookshelf.metadataSearch')}</span>
+                    <div className="source-checkbox-list">
+                      {enabledSources.map((source) => (
+                        <label className="check-label" key={source.id}>
+                          <input
+                            type="checkbox"
+                            checked={checkedSources.includes(source.id)}
+                            onChange={(event) =>
+                              setCheckedSources((prev) =>
+                                event.target.checked
+                                  ? [...prev, source.id]
+                                  : prev.filter((item) => item !== source.id),
                               )
-                                return;
-                              void saveBookMetadata(bookEditBase, candidate.fields, true, true);
-                            }}
-                          >
-                            <div className="bookshelf-card-body">
-                              <strong>{candidate.fields.title}</strong>
-                              <span className="bookshelf-card-authors">
-                                {[
-                                  candidate.fields.authors?.join(', '),
-                                  candidate.provider_name || candidate.provider,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
-                            </div>
-                          </button>
-                        </li>
+                            }
+                          />
+                          {source.name}
+                        </label>
                       ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-              {canUpload && (
-                <div className="book-edit-row">
-                  <span className="book-edit-label">{t('bookshelf.cover')}</span>
-                  <input
-                    ref={coverInputRef}
-                    className="sr-only"
-                    type="file"
-                    tabIndex={-1}
-                    aria-hidden="true"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(event) => {
-                      const file = event.currentTarget.files?.[0];
-                      event.currentTarget.value = '';
-                      if (file) void uploadCoverFile(file, selected);
-                    }}
-                  />
-                  <div className="book-edit-row-actions">
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => coverInputRef.current?.click()}
-                    >
-                      {t('bookshelf.changeCover')}
-                    </button>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={pending || bookPending || !checkedSources.length}
+                    onClick={async () => {
+                      const session = bookEditSession.current;
+                      if (!session) return;
+                      setBookPending(true);
+                      setBookEditError('');
+                      try {
+                        const selectedIds = enabledSources
+                          .map((item) => item.id)
+                          .filter((id) => checkedSources.includes(id));
+                        const query = (
+                          bookDraft.title ??
+                          bookEditBase?.title ??
+                          selected.title
+                        ).trim();
+                        const qs = new URLSearchParams({
+                          sources: selectedIds.join(','),
+                          ...(query ? { q: query } : {}),
+                        });
+                        const result = await api<{ items: Candidate[] }>(
+                          `/books/${session.id}/metadata/search?${qs.toString()}`,
+                          { signal: session.controller.signal },
+                        );
+                        if (bookEditSession.current === session) setCandidates(result.items);
+                      } catch (reason) {
+                        if (bookEditSession.current === session)
+                          setBookEditError((reason as Error).message);
+                      } finally {
+                        if (bookEditSession.current === session) setBookPending(false);
+                      }
+                    }}
+                  >
+                    {t('bookshelf.search')}
+                  </button>
                 </div>
-              )}
-              {canUpload && attachBlocked && !selected.has_ebook && (
+                {candidates?.length === 0 && <p role="status">{t('bookshelf.metadataEmpty')}</p>}
+                {!!candidates?.length && (
+                  <ul className="bookshelf-grid book-candidate-grid">
+                    {candidates.map((candidate) => (
+                      <li key={candidate.provider + candidate.external_id + candidate.fields.title}>
+                        <button
+                          type="button"
+                          disabled={pending || bookPending || !!bookRecovery || !bookEditBase}
+                          onClick={() => {
+                            if (!bookEditBase) return;
+                            if (
+                              dirtyBookFields.some((key) => Object.hasOwn(candidate.fields, key)) &&
+                              !window.confirm(t('editRecovery.replaceCandidateFields'))
+                            )
+                              return;
+                            void saveBookMetadata(bookEditBase, candidate.fields, true, true);
+                          }}
+                        >
+                          <div className="bookshelf-card-body">
+                            <strong>{candidate.fields.title}</strong>
+                            <span className="bookshelf-card-authors">
+                              {[
+                                candidate.fields.authors?.join(', '),
+                                candidate.provider_name || candidate.provider,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="book-edit-row">
+                <span className="book-edit-label">{t('bookshelf.cover')}</span>
+                <input
+                  ref={coverInputRef}
+                  className="sr-only"
+                  type="file"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void uploadCoverFile(file, selected);
+                  }}
+                />
+                <div className="book-edit-row-actions">
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => coverInputRef.current?.click()}
+                  >
+                    {t('bookshelf.changeCover')}
+                  </button>
+                </div>
+              </div>
+              {attachBlocked && !selected.has_ebook && (
                 <p className="muted">{t('organizeIntake.attachUnavailable')}</p>
               )}
-              {canUpload && !attachBlocked && !selected.has_ebook && (
+              {!attachBlocked && !selected.has_ebook && (
                 <div className="book-edit-row">
                   <span className="book-edit-label">{t('bookshelf.ebook')}</span>
                   <input
@@ -2737,23 +2806,6 @@ export function Bookshelf({
             </div>
           )}
           <div className="bookshelf-controls bookshelf-filter-bar">
-            <select
-              aria-label={t('bookshelf.library')}
-              value={libraryId}
-              disabled={pending}
-              onChange={(event) => {
-                clearBookSelection();
-                setSeriesNameFilter('');
-                setLibraryId(event.target.value);
-              }}
-            >
-              <option value="">{t('bookshelf.allLibraries')}</option>
-              {libraries.map((library) => (
-                <option key={library.id} value={library.id}>
-                  {library.name}
-                </option>
-              ))}
-            </select>
             <input
               ref={searchRef}
               type="search"
@@ -2886,7 +2938,8 @@ export function Bookshelf({
               </div>
               <div className="bookshelf-batch-actions">
                 <div className="book-batch-controls">
-                  {canEdit && enabledConnections.length > 0 && (
+                  {!oneTarget && <span role="status">{t('sharing.oneTarget')}</span>}
+                  {batchEdit && enabledConnections.length > 0 && (
                     <button
                       type="button"
                       disabled={pending || !checked.length || curationBatch.running}
@@ -2898,7 +2951,7 @@ export function Bookshelf({
                       {t('bookCurationBatch.title')}
                     </button>
                   )}
-                  {canEdit && (
+                  {batchEdit && (
                     <button
                       type="button"
                       disabled={pending || !checkedBooks.size}
@@ -2925,7 +2978,7 @@ export function Bookshelf({
                     {t('bookshelf.batch.clear_progress')}
                   </button>
                 </div>
-                {canManage && (
+                {batchManage && (
                   <div className="book-batch-controls">
                     <button
                       type="button"
@@ -2934,17 +2987,21 @@ export function Bookshelf({
                     >
                       {t('bookshelf.rescanBook')}
                     </button>
-                    {(['removeEbook', 'removeAudiobook', 'delete'] as const).map((action) => (
-                      <button
-                        type="button"
-                        className="danger"
-                        key={action}
-                        disabled={pending || !checkedBooks.size}
-                        onClick={() => runBatch(action)}
-                      >
-                        {t(`bookshelf.batch.${action}`)}
-                      </button>
-                    ))}
+                    {(['removeEbook', 'removeAudiobook', 'delete'] as const)
+                      .filter(
+                        (action) => action !== 'delete' || checked.every((book) => book.can_delete),
+                      )
+                      .map((action) => (
+                        <button
+                          type="button"
+                          className="danger"
+                          key={action}
+                          disabled={pending || !checkedBooks.size}
+                          onClick={() => runBatch(action)}
+                        >
+                          {t(`bookshelf.batch.${action}`)}
+                        </button>
+                      ))}
                   </div>
                 )}
               </div>

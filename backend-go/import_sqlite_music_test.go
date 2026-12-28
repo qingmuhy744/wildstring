@@ -101,8 +101,9 @@ func TestSQLiteMusicExtras(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('other','other','x','listener');
+	if _, err = tx.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('other','other','x','user');
         INSERT INTO libraries(id,name) VALUES('library','Music');
+ INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','library','manager');
         INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
             VALUES('a','library','new.mp3',25,1010,'a','a','{"status":"available","title":"a","duration_ms":5000,"album":"Album","album_id":"album","description":"Track text","format":"mp3"}'),
             ('b','library','other.mp3',25,991,'b','b','{"status":"available","title":"b","duration_ms":5000,"format":"mp3"}');`); err != nil {

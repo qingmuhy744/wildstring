@@ -124,17 +124,23 @@ func agentMusicRequest(r *http.Request, u user, s *server, args map[string]any, 
 	clone := r.Clone(r.Context())
 	clone.Header = r.Header.Clone()
 	if scoped {
-		requested, _ := args["library_id"].(string)
-		id, err := agentTaskLibrary(r.Context(), s.db, u, requested)
-		if err != nil {
-			return nil, err
+		id, _ := args["library_id"].(string)
+		if id == "" {
+			id = selectedLibrary(r)
+		}
+		if id == "" && args["track_id"] == nil {
+			var err error
+			id, err = agentTaskLibrary(r.Context(), s.db, u, "")
+			if err != nil {
+				return nil, err
+			}
 		}
 		clone.Header.Set("X-Wildstring-Library", id)
 	}
 	return clone, nil
 }
 func (s *server) runAgentMusicSpec(r *http.Request, u user, raw json.RawMessage, spec agentMusicSpec) (any, error) {
-	if spec.owner {
+	if spec.owner && !spec.library {
 		if err := userOwner(u); err != nil {
 			return nil, err
 		}
@@ -191,9 +197,6 @@ func (s *server) runAgentMusicSpec(r *http.Request, u user, raw json.RawMessage,
 	return agentCallHandler(clone, u, spec.handler(s), spec.path, string(payload), pathValues, query)
 }
 func (s *server) agentMusicIntakeItem(r *http.Request, u user, raw json.RawMessage) (any, error) {
-	if err := userOwner(u); err != nil {
-		return nil, err
-	}
 	var args struct {
 		LibraryID string `json:"library_id"`
 		ItemID    string `json:"item_id"`
@@ -206,6 +209,9 @@ func (s *server) agentMusicIntakeItem(r *http.Request, u user, raw json.RawMessa
 		return nil, err
 	}
 	library := selectedLibrary(clone)
+	if err := musicManager(r.Context(), s.db, u, library); err != nil {
+		return nil, err
+	}
 	review, err := readMusicReview(s.db.QueryRow(r.Context(), "SELECT "+musicReviewColumns+" FROM music_intake_reviews WHERE id=$1 AND library_id=$2", args.ItemID, library))
 	if err == nil {
 		return musicReviewDoc(review), nil
@@ -235,9 +241,6 @@ func (s *server) agentMusicIntakeItem(r *http.Request, u user, raw json.RawMessa
 }
 
 func (s *server) agentMusicDiscover(r *http.Request, u user, raw json.RawMessage) (any, error) {
-	if err := userOwner(u); err != nil {
-		return nil, err
-	}
 	var args struct {
 		LibraryID string `json:"library_id"`
 		Limit     int    `json:"limit"`
@@ -257,6 +260,9 @@ func (s *server) agentMusicDiscover(r *http.Request, u user, raw json.RawMessage
 		return nil, err
 	}
 	library := selectedLibrary(clone)
+	if err := musicManager(r.Context(), s.db, u, library); err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(r.Context(), `SELECT id,root FROM music_sources WHERE library_id=$1 ORDER BY root`, library)
 	if err != nil {
 		return nil, err
@@ -352,9 +358,6 @@ func (s *server) agentMusicDiscover(r *http.Request, u user, raw json.RawMessage
 	return object{"items": items, "limit": args.Limit, "offset": args.Offset, "has_more": more}, nil
 }
 func (s *server) agentMusicLyricScans(r *http.Request, u user, raw json.RawMessage) (any, error) {
-	if err := userOwner(u); err != nil {
-		return nil, err
-	}
 	var args struct {
 		LibraryID string `json:"library_id"`
 		Limit     int    `json:"limit"`
@@ -374,6 +377,9 @@ func (s *server) agentMusicLyricScans(r *http.Request, u user, raw json.RawMessa
 		return nil, err
 	}
 	lib := selectedLibrary(clone)
+	if err := s.requireMusicEditor(r, u, lib); err != nil {
+		return nil, err
+	}
 	var total int
 	if err = s.db.QueryRow(r.Context(), `SELECT count(*) FROM go_lyric_batches WHERE library_id=$1`, lib).Scan(&total); err != nil {
 		return nil, err
@@ -389,9 +395,6 @@ func (s *server) agentMusicLyricScans(r *http.Request, u user, raw json.RawMessa
 	return page(items, total, args.Limit, args.Offset), nil
 }
 func (s *server) agentMusicAnalyze(r *http.Request, u user, raw json.RawMessage) (any, error) {
-	if err := userOwner(u); err != nil {
-		return nil, err
-	}
 	var args struct {
 		LibraryID string   `json:"library_id"`
 		TrackIDs  []string `json:"track_ids"`
@@ -448,7 +451,7 @@ func (s *server) agentMusicLyricsQuality(r *http.Request, u user, raw json.RawMe
 	if args.TrackID == "" {
 		return nil, failure(422, "agent_invalid_input")
 	}
-	clone, err := agentMusicRequest(r, u, s, map[string]any{"library_id": args.LibraryID}, true)
+	clone, err := agentMusicRequest(r, u, s, map[string]any{"library_id": args.LibraryID, "track_id": args.TrackID}, true)
 	if err != nil {
 		return nil, err
 	}
