@@ -1,0 +1,393 @@
+import { expect, type Page } from '@playwright/test';
+import {
+  captureThemes,
+  openBookLibrary,
+  login,
+  manageTab,
+  personalSettings,
+  section,
+  test,
+} from './helpers';
+
+const headers = { 'X-Wildstring-Client': 'web' };
+
+async function captureWindows(page: Page, info: Parameters<typeof captureThemes>[2], name: string) {
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    const target = page.locator('dialog:modal,.settings-content:visible').last();
+    await captureThemes(page, target, info, name + '-' + width, { viewport: true });
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
+}
+
+test('跨账号投稿明确上传目标，退回、修订及确认入库后可以移入回收站和恢复', async ({
+  page,
+  browser,
+}, info) => {
+  test.setTimeout(60_000);
+  await login(page);
+  const stamp = Date.now();
+  const credentials = { username: 'books-' + stamp, password: 'disposable-sharing-test' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...credentials, library_ids: [] },
+  });
+  expect(created.status()).toBe(201);
+  const name = '冬日读书会 ' + stamp;
+  const library = await page.request.post('/api/v1/book-libraries', { headers, data: { name } });
+  expect(library.status()).toBe(201);
+  const { id } = await library.json();
+  const reader = await browser.newPage({ baseURL: new URL(page.url()).origin, locale: 'zh-CN' });
+  const title = '海边的来信 ' + stamp;
+  try {
+    await manageTab(page, '存储与成员');
+    const storage = page.getByRole('region', { name, exact: true });
+    await storage.getByRole('button', { name: '库成员' }).click();
+    const role = storage.getByLabel(credentials.username + ' 的库角色');
+    await storage
+      .locator('.sharing-row')
+      .filter({ hasText: credentials.username })
+      .getByRole('button', { name: '添加为只读' })
+      .click();
+    await expect(role).toHaveValue('viewer');
+    await role.selectOption('contributor');
+    await expect(role).toHaveValue('contributor');
+    const confirmation = storage.getByLabel('他人上传需确认入库');
+    await confirmation.click();
+    await expect(confirmation).toBeChecked();
+    await captureWindows(page, info, 'grants');
+    expect(
+      (await reader.request.post('/api/v1/auth/login', { headers, data: credentials })).ok(),
+    ).toBeTruthy();
+    await reader.goto('/');
+    await section(reader, '书架');
+    await expect(reader.getByLabel('上传目标')).toHaveValue('');
+    await expect(reader.getByRole('button', { name: '上传电子书', exact: true })).toBeDisabled();
+    await reader.getByLabel('上传目标').selectOption(id);
+    reader.once('dialog', async (dialog) => {
+      expect(dialog.message()).toContain(name);
+      expect(dialog.message()).toContain('确认');
+      await dialog.accept();
+    });
+    const chooser = reader.waitForEvent('filechooser');
+    await reader.getByRole('button', { name: '上传电子书', exact: true }).click();
+    const upload = reader.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' && response.url().endsWith('/api/v1/books'),
+    );
+    await (
+      await chooser
+    ).setFiles({
+      name: title + '.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('第一章\n海岸线上的白色灯塔。'),
+    });
+    const submitted = await upload;
+    expect(submitted.status()).toBe(202);
+    const { submission_id } = await submitted.json();
+    const visibleToOwner = async () =>
+      (await (await page.request.get('/api/v1/books?library_id=' + id)).json()).items;
+    await personalSettings(reader, 'sharing');
+    const open = reader.getByRole('button', { name: '查看投稿' });
+    await open.click();
+    const own = reader.getByRole('dialog', { name: '查看投稿' });
+    await expect(own.getByRole('button', { name: '撤回投稿' })).toBeVisible();
+    await expect(own.getByRole('button', { name: '确认入库' })).toHaveCount(0);
+    await reader.keyboard.press('Escape');
+    await expect(open).toBeFocused();
+    expect(await visibleToOwner()).toHaveLength(0);
+
+    await section(page, '通知中心');
+    await page
+      .locator('#notification-popover')
+      .getByRole('button', { name: '刷新', exact: true })
+      .click();
+    await page
+      .locator('#notification-popover')
+      .getByRole('button', { name: '查看投稿' })
+      .first()
+      .click();
+    const review = page.getByRole('dialog', { name: '查看投稿' });
+    await expect(review).toContainText('海岸线上的白色灯塔');
+    await expect(review.getByRole('button', { name: '退回', exact: true })).toBeDisabled();
+    const approve = review.getByRole('button', { name: '确认入库' });
+    await expect(approve).toBeEnabled();
+    await captureWindows(page, info, 'review');
+    await review.getByLabel('退回原因').fill('请补充卷号');
+    await expect(approve).toBeDisabled();
+    await review.getByRole('button', { name: '退回', exact: true }).click();
+    await expect(review).toHaveCount(0);
+    await reader.getByRole('button', { name: '刷新', exact: true }).click();
+    await expect(reader.getByText('请补充卷号')).toBeVisible();
+    await open.click();
+    await own.getByLabel('标题', { exact: true }).fill(title + ' 上卷');
+    await own.getByRole('button', { name: '重新提交' }).click();
+    await expect(own).toHaveCount(0);
+    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    const reopen = page
+      .locator('.sharing-row')
+      .filter({ hasText: name })
+      .getByRole('button', { name: '查看投稿' });
+    await reopen.click();
+    await expect(review).toContainText(title + ' 上卷');
+    await review.getByLabel('标题', { exact: true }).fill(title + ' 第一卷');
+    await expect(approve).toBeDisabled();
+    await review.getByRole('button', { name: '保存修改' }).click();
+    await expect(review).toHaveCount(0);
+    await page.route('**/sharing/submissions/' + submission_id + '/preview', (route) =>
+      route.fulfill({ status: 503 }),
+    );
+    await reopen.click();
+    await expect(review.getByRole('alert')).toContainText('原件加载失败');
+    const decision = page.waitForRequest((request) =>
+      request.url().endsWith('/' + submission_id + '/approve'),
+    );
+    await approve.click();
+    expect((await decision).postDataJSON()).toEqual({ version: expect.any(Number) });
+    await expect(review).toHaveCount(0);
+    expect(await visibleToOwner()).toMatchObject([{ title: title + ' 第一卷' }]);
+    await openBookLibrary(page, id);
+    await page.locator('.bookshelf-grid').getByRole('button', { name: '书目操作' }).click();
+    page.once('dialog', (entry) => entry.accept());
+    await page.getByRole('button', { name: '移入回收站' }).click();
+    await expect(page.getByText(title + ' 第一卷')).toHaveCount(0);
+    await personalSettings(page, 'sharing');
+    await page.getByRole('button', { name: '恢复', exact: true }).click();
+    await expect(page.getByRole('button', { name: '恢复', exact: true })).toHaveCount(0);
+    expect(await visibleToOwner()).toHaveLength(1);
+  } finally {
+    await reader.close();
+    await page.request.delete('/api/v1/book-libraries/' + id, { headers });
+  }
+});
+
+test('在我喜欢中手动选择替代歌曲，取消确认不会发起替换', async ({ page }, info) => {
+  await login(page);
+  const [target] = (await (await page.request.get('/api/v1/tracks')).json()).items;
+  let replaced = false;
+  const missing = {
+    id: 'unavailable',
+    title: '海面下的钟声',
+    artists: ['高原'],
+    album: '晨雾',
+    duration_ms: 208000,
+    play_count: 8,
+    listened_ms: 923000,
+  };
+  await page.route('**/api/v1/missing-tracks?*', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('playlist_id')).toMatch(/^favorites-/);
+    return route.fulfill({ json: { items: replaced ? [] : [missing], total: replaced ? 0 : 1 } });
+  });
+  await page.route('**/api/v1/missing-tracks/unavailable', (route) => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({ track_id: target.id });
+    replaced = true;
+    return route.fulfill({ status: 204 });
+  });
+  await section(page, '我喜欢');
+  await page.getByRole('button', { name: '选择替代歌曲' }).click();
+  const dialog = page.getByRole('dialog', { name: '选择替代歌曲' });
+  const query = dialog.getByRole('searchbox');
+  await expect(query).toHaveValue('');
+  await query.fill(target.title);
+  await query.press('Enter');
+  const confirm = dialog.getByRole('button', { name: '使用这首' }).first();
+  await expect(confirm).toBeVisible();
+  await captureWindows(page, info, 'replace');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await confirm.click();
+  expect(replaced).toBeFalsy();
+  page.once('dialog', (dialog) => dialog.accept());
+  await confirm.click();
+  await expect(page.getByRole('region', { name: '失效歌曲' })).toHaveCount(0);
+  expect(replaced).toBeTruthy();
+});
+
+test('推荐页临时浏览音乐库，浏览器返回后恢复合并；内容显示按账号保存', async ({ page }, info) => {
+  await login(page);
+  const [primary] = await (await page.request.get('/api/v1/libraries')).json();
+  const name = '仅临时浏览的音乐库 ' + Date.now();
+  const created = await page.request.post('/api/v1/libraries', {
+    headers,
+    data: { name, source_roots: [] },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { id } = await created.json();
+  try {
+    await page.reload();
+    await section(page, '推荐');
+    const strip = page.getByRole('navigation', { name: '我的库' });
+    await expect(strip.getByRole('button', { name })).toBeVisible();
+    for (const width of [1360, 900]) {
+      await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+      await captureThemes(
+        page,
+        page.getByRole('region', { name: '音乐发现' }),
+        info,
+        'strip-' + width,
+        { viewport: true },
+      );
+    }
+    const scoped = page.waitForRequest(
+      (r) =>
+        new URL(r.url()).pathname === '/api/v1/tracks' &&
+        r.headers()['x-wildstring-library'] === id,
+    );
+    await strip.getByRole('button', { name }).click();
+    await scoped;
+    await expect(page.locator('.space-back')).toContainText(name);
+    await page.goBack();
+    await expect(strip).toBeVisible();
+    const merged = page.waitForRequest(
+      (r) => new URL(r.url()).pathname === '/api/v1/tracks' && !r.headers()['x-wildstring-library'],
+    );
+    await section(page, '全部歌曲');
+    await merged;
+    await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(3);
+    await personalSettings(page, 'display');
+    const toggle = page.getByRole('switch', { name });
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await captureWindows(page, info, 'display');
+    await page.reload();
+    await section(page, '推荐');
+    await expect(strip.getByRole('button', { name })).toHaveCount(0);
+    await page.getByRole('button', { name: '内容显示', exact: true }).click();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByRole('switch', { name: primary.name })).toBeChecked();
+  } finally {
+    await page.request.delete('/api/v1/libraries/' + id, { headers });
+  }
+});
+
+test('指定首位库管理员不授予所有者内容权限，管理员只能切换已有成员的只读和可添加角色', async ({
+  page,
+  browser,
+}, info) => {
+  await login(page);
+  const stamp = Date.now();
+  const manager = { username: 'manager-' + stamp, password: 'temporary-manager-password' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...manager, library_ids: [] },
+  });
+  expect(created.status()).toBe(201);
+  const user = await created.json();
+  const name = '河畔唱片室 ' + stamp;
+  await manageTab(page, '存储与曲库');
+  const form = page.getByRole('region', { name: '音乐库配置' });
+  await form.getByRole('button', { name: '新建音乐库', exact: true }).click();
+  await form.getByLabel('库名称', { exact: true }).fill(name);
+  await form.getByLabel('首位库管理员').selectOption(user.id);
+  const [primary] = await (await page.request.get('/api/v1/libraries')).json();
+  await form.getByLabel('源文件夹，每行一个').fill(primary.sources[0].root);
+  const create = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/libraries'),
+  );
+  await form.getByRole('button', { name: '保存音乐库', exact: true }).click();
+  const saved = await create;
+  expect(saved.status()).toBe(201);
+  const { id } = await saved.json();
+  const other = await browser.newPage({ baseURL: new URL(page.url()).origin, locale: 'zh-CN' });
+  try {
+    const spaces = await (await page.request.get('/api/v1/sharing')).json();
+    expect(spaces.spaces).not.toContainEqual(expect.objectContaining({ kind: 'music', id }));
+    await manageTab(page, '存储与成员');
+    const row = page.getByRole('region', { name, exact: true });
+    await expect(row).toContainText(manager.username);
+    await row.getByRole('button', { name: '库成员' }).click();
+    await expect(row.getByLabel(manager.username + ' 的库角色')).toHaveValue('manager');
+    await row
+      .locator('.sharing-row')
+      .filter({ hasText: 'admin' })
+      .getByRole('button', { name: '添加为只读' })
+      .click();
+    await expect(row.getByLabel('admin 的库角色')).toHaveValue('viewer');
+    const loginResponse = await other.request.post('/api/v1/auth/login', {
+      headers,
+      data: manager,
+    });
+    expect(loginResponse.ok()).toBeTruthy();
+    await other.goto('/?manage=1');
+    await expect(other.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
+    await personalSettings(other, 'sharing');
+    const panel = other.getByRole('region', { name, exact: true });
+    await panel.getByRole('button', { name: '库成员' }).click();
+    const role = panel.getByLabel('admin 的库角色');
+    await expect(role.locator('option')).toHaveText(['只读', '可添加']);
+    await role.selectOption('contributor');
+    await expect(role).toHaveValue('contributor');
+    await expect(panel.getByRole('button', { name: '移除' })).toHaveCount(0);
+    await expect(panel.getByLabel('他人上传需确认入库')).toHaveCount(0);
+    await captureWindows(other, info, 'manager');
+    await section(other, '全部歌曲');
+    const add = other.getByRole('button', { name: '添加音乐', exact: true });
+    await add.click();
+    const dialog = other.getByRole('dialog', { name: '添加音乐' });
+    await expect(dialog.getByLabel('上传目标')).toHaveValue('');
+    const pick = dialog.getByRole('button', { name: '选择音频文件' });
+    await expect(pick).toBeDisabled();
+    await dialog.getByLabel('上传目标').selectOption(id);
+    await expect(dialog.getByText(/直接加入/)).toContainText(name);
+    await captureWindows(other, info, 'add');
+    await other.keyboard.press('Escape');
+    await expect(add).toBeFocused();
+    await personalSettings(other, 'display');
+    const toggle = other.getByRole('switch', { name });
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await section(other, '推荐');
+    await expect(other.getByRole('navigation', { name: '我的库' })).toHaveCount(0);
+    const empty = other
+      .getByRole('region', { name: '音乐发现' })
+      .getByText('尚未选择要显示的音乐库。', { exact: true });
+    await expect(empty).toBeVisible();
+    await captureThemes(other, empty, info, 'nothing-displayed', { viewport: true });
+    await other.getByRole('button', { name: '内容显示', exact: true }).click();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+  } finally {
+    await other.close();
+    await page.request.delete('/api/v1/libraries/' + id, { headers });
+  }
+});
+
+test('隐藏音乐库保留正在播放的曲目，撤销成员资格后重新检查并清空失权队列', async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  const [library] = await (await page.request.get('/api/v1/libraries')).json();
+  const account = { username: 'viewer-' + Date.now(), password: 'disposable-playback-password' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...account, library_ids: [library.id] },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const listener = await browser.newPage({ baseURL: new URL(page.url()).origin, locale: 'zh-CN' });
+  try {
+    expect(
+      (await listener.request.post('/api/v1/auth/login', { headers, data: account })).ok(),
+    ).toBe(true);
+    await listener.goto('/');
+    await listener.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+    const player = listener.getByRole('region', { name: '音乐播放器', exact: true });
+    await expect(player).toContainText('晴天测试曲');
+    await personalSettings(listener, 'display');
+    const display = listener.getByRole('switch', { name: library.name });
+    await display.click();
+    await expect(display).not.toBeChecked();
+    await expect(player).toContainText('晴天测试曲');
+    const removed = await page.request.delete(
+      '/api/v1/sharing/music/' + library.id + '/members/' + id,
+      { headers },
+    );
+    expect(removed.ok()).toBe(true);
+    await listener.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(display).toHaveCount(0);
+    await expect(player).toContainText('未播放');
+  } finally {
+    await listener.close();
+  }
+});

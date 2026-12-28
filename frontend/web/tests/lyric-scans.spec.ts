@@ -222,7 +222,8 @@ test('专辑歌词从页面直接开启，空范围不创建任务', async ({ pa
   const dialog = page.getByRole('dialog', { name: '更新专辑歌词', exact: true });
   await expect(dialog).toBeVisible();
   const start = dialog.getByRole('button', { name: '开始查找歌词', exact: true });
-  await expect(start).toBeEnabled();
+  // The previous real scan may still be finishing its last track at the configured rate.
+  await expect(start).toBeEnabled({ timeout: 20000 });
   await expect(dialog.getByRole('combobox', { name: '请求频率' })).toBeHidden();
   await dialog.getByText('查询选项', { exact: true }).click();
   await expect(dialog.getByRole('combobox', { name: '请求频率' })).toBeVisible();
@@ -256,6 +257,7 @@ test('专辑歌词从页面直接开启，空范围不创建任务', async ({ pa
   );
   const request = page.waitForRequest((r) => r.url().endsWith('/manage/lyric-scans/preview'));
   await start.click();
+  expect((await request).headers()['x-wildstring-library']).toBe(albums.items[0].library_id);
   const body = (await request).postDataJSON();
   expect(body.scope).toBe('album');
   expect(body.scope_id).toBe(albums.items[0].id);

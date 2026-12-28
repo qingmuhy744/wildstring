@@ -51,7 +51,7 @@ func (s *server) longPause(r *http.Request, u user, music playbackSnapshot) (obj
  LEFT JOIN books b ON b.id=a.book_id
  LEFT JOIN book_libraries l ON l.id=b.library_id
  WHERE p.user_id=$1 AND p.paused_at BETWEEN now()-interval '30 minutes' AND now()
- AND ((sh.id IS NOT NULL AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access c WHERE c.user_id=$1 AND c.show_id=sh.id))) OR (l.id IS NOT NULL AND `+visibleBookLibrary+`))`, u.ID, u.Profile, managesPodcasts(u)).Scan(&kind, &id, &device, &version, &source, &paused, &title, &subtitle, &position, &chapter, &rate)
+ AND ((sh.id IS NOT NULL AND (EXISTS(SELECT 1 FROM podcast_visible_access c WHERE c.user_id=$1 AND c.show_id=sh.id))) OR (l.id IS NOT NULL AND `+visibleBook+`))`, u.ID, u.Profile).Scan(&kind, &id, &device, &version, &source, &paused, &title, &subtitle, &position, &chapter, &rate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

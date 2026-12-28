@@ -42,7 +42,7 @@ type agentLyricOverride struct {
 }
 
 func (s *server) agentCreateLyricDraft(r *http.Request, u user, raw json.RawMessage) (json.RawMessage, string, error) {
-	if err := userOwner(u); err != nil {
+	if err := musicEditor(u); err != nil {
 		return nil, "", err
 	}
 	var input agentLyricInput
@@ -79,7 +79,7 @@ func (s *server) agentCreateLyricDraft(r *http.Request, u user, raw json.RawMess
 	if err != nil {
 		return nil, "", err
 	}
-	track, err := findTrack(ctx, tx, catalogArgs(r, u), trackID)
+	track, err := findEditableTrack(ctx, tx, catalogArgs(r, u), trackID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -130,7 +130,7 @@ func (s *server) agentCreateLyricDraft(r *http.Request, u user, raw json.RawMess
 }
 
 func (s *server) agentApplyLyricDraft(ctx context.Context, tx pgx.Tx, r *http.Request, u user, raw, beforeRaw []byte) (string, []byte, error) {
-	if err := userOwner(u); err != nil {
+	if err := musicEditor(u); err != nil {
 		return "", nil, err
 	}
 	var input agentLyricPayload
@@ -154,13 +154,6 @@ func (s *server) agentApplyLyricDraft(ctx context.Context, tx pgx.Tx, r *http.Re
 func (s *server) agentRevertLyric(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	var snapshot agentLyricSnapshot
 	if err := json.Unmarshal(row.Raw, &snapshot); err != nil {
-		return err
-	}
-	if snapshot.Kind == reviewKindLyricsRevision {
-		if err := musicEditor(u); err != nil {
-			return err
-		}
-	} else if err := userOwner(u); err != nil {
 		return err
 	}
 	if err := s.agentRestoreLyric(ctx, tx, u, snapshot, alias); err != nil {
@@ -187,7 +180,7 @@ func (s *server) agentRestoreLyric(ctx context.Context, tx pgx.Tx, u user, snaps
 	if err != nil {
 		return err
 	}
-	track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, ""}, snapshot.TrackID)
+	track, err := findEditableTrack(ctx, tx, []any{u.ID, u.Profile, ""}, snapshot.TrackID)
 	if err != nil {
 		return err
 	}

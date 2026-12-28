@@ -307,8 +307,8 @@ func (s *server) composeDirectory(ctx context.Context, u user, hits []*podcastDi
 		err := s.db.QueryRow(ctx, `SELECT s.id,EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=s.id AND f.user_id=$1)
 			FROM podcast_shows s WHERE (s.feed_url=$2 OR s.itunes_id=nullif($3,'') OR
 				EXISTS(SELECT 1 FROM podcast_feed_keys k WHERE k.show_id=s.id AND k.key=$4))
-			AND ($5 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))
-			ORDER BY s.id LIMIT 1`, u.ID, hit.public["feed_url"], hit.iTunes, hit.feedKey, managesPodcasts(u)).Scan(&id, &followed)
+			AND EXISTS(SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)
+			ORDER BY s.id LIMIT 1`, u.ID, hit.public["feed_url"], hit.iTunes, hit.feedKey).Scan(&id, &followed)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, 0, err
 		}

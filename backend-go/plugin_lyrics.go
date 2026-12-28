@@ -41,12 +41,9 @@ func (s *server) registerPluginLyrics(mux *http.ServeMux) {
 }
 
 func (s *server) pluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
 	ctx := r.Context()
-	if _, err := findTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
+	if _, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
 		return err
 	}
 	var items, jobs, sources json.RawMessage
@@ -65,9 +62,6 @@ func (s *server) pluginLyrics(w http.ResponseWriter, r *http.Request, u user) er
 }
 
 func (s *server) queuePluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
 	var body struct {
 		PluginIDs []string `json:"plugin_ids"`
 	}
@@ -80,7 +74,7 @@ func (s *server) queuePluginLyrics(w http.ResponseWriter, r *http.Request, u use
 	}
 	ctx := r.Context()
 	id := r.PathValue("track")
-	record, err := findTrack(ctx, s.db, catalogArgs(r, u), id)
+	record, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}
@@ -374,10 +368,7 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 	if err != nil {
 		return err
 	}
-	if role != "owner" {
-		return failure(403, "owner_required")
-	}
-	t, err := findTrack(ctx, s.db, []any{actor, role, ""}, id)
+	t, err := findEditableTrack(ctx, s.db, []any{actor, role, ""}, id)
 	if err != nil {
 		return err
 	}
@@ -506,9 +497,6 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 }
 
 func (s *server) applyPluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
 	var body struct {
 		Version     int    `json:"version"`
 		FileVersion string `json:"file_version"`
@@ -556,7 +544,7 @@ func (s *server) applyLyricCandidate(ctx context.Context, tx pgx.Tx, r *http.Req
 	if err = tx.QueryRow(ctx, `SELECT lyrics_version,lyrics FROM tracks WHERE id=$1 FOR UPDATE`, trackID).Scan(&current, &old); err != nil {
 		return agentLyricSnapshot{}, err
 	}
-	track, err := findTrack(ctx, tx, catalogArgs(r, u), trackID)
+	track, err := findEditableTrack(ctx, tx, catalogArgs(r, u), trackID)
 	if err != nil {
 		return agentLyricSnapshot{}, err
 	}

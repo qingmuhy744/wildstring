@@ -4,13 +4,21 @@
 
 ## 角色与身份
 
-音乐、封面和歌词按音乐库共享，访问同时受角色能力和库授权限制；收藏、普通/规则歌单、播放次数、时长与最近播放按用户隔离。所有者只能通过个人歌单接口操作自己的歌单。播客节目与音频缓存共享，个人关注和进度独立，详见[多库与个人关注](multiple-libraries.md)。
+服务器身份和库成员资格分别保存。`owner` 管理账号、建库、删库、存储、实例设置和成员。`user` 是普通用户。服务器身份本身不授予任何库的内容访问权。只加入音乐库的管理员无法查看书库，也无法管理另一个音乐库。
 
-- `owner`：配置音乐库及多个来源、分配库权限、管理账号和实例设置，隐式访问全部启用库。
-- `librarian`：在获授权库内导入、扫描和管理共享音乐资料。
-- `editor`：在获授权库内编辑资料。
-- `listener`：浏览和播放获授权库，管理自己的歌单、收藏、关注与收听进度。
-- `/api/v1/manage/**` 按具体能力校验；仅隐藏网页管理入口不能构成授权。AI/MCP 与后台任务沿用同样的检查。
+每人每库只有一个 `role`，下表每行包含上一行的权限。新成员默认只读。
+
+| 角色 | 用户看到的名称 | 增加的能力 |
+| --- | --- | --- |
+| `viewer` | 只读 | 浏览、播放或阅读，维护自己的个人记录 |
+| `contributor` | 可添加 | 向指定库投稿，可撤回自己的待处理投稿 |
+| `editor` | 资料编辑 | 整理本库资料、封面、歌词、逐字稿和待确认稿件 |
+| `manager` | 库管理员 | 处理入库确认与冲突、管理回收站和库内任务，在已有只读与可添加成员之间调整授权 |
+
+只有服务器所有者在 Web 完整管理成员和入库设置。永久清理内容时按对应资源契约检查所有者身份及库权限。服务端按目标对象重新校验，后台任务和 AI/MCP 同样受限。详见[成员和内容范围](multiple-libraries.md)。
+
+收藏、普通和规则歌单、收听统计、关注、待播、阅读进度、书签、批注及 AI 对话归本人。仅一位成员的库可以作为个人存储使用。服务器所有者能看到库名、成员和占用并管理成员或删除库。主机管理员仍可访问底层文件，这项隔离不提供加密保护。
+
 - HTTP Cookie、认证音频和写请求的 `X-Wildstring-Client: web|android|ios|macos` 规则继续生效，不把令牌放入 URL。
 
 `GET /api/v1/auth/status` 保留 `configured`、`authenticated`；已登录时增加 `user`。`POST /api/v1/auth/login` 接受 `{username,password}`，返回用户的 `profile` 等公开资料。用户名不区分大小写，内置账号 ID 仍为 admin。
@@ -23,7 +31,7 @@
 | --- | --- | --- |
 | POST | `/api/v1/auth/password` | 已登录用户提交 `{current_password,new_password}`；成功 204，清 Cookie，撤销该用户所有设备会话 |
 | GET | `/api/v1/manage/users` | 所有者读取 `{items:[User]}`，不返回凭据 |
-| POST | `/api/v1/manage/users` | `{username,password,profile,library_ids?:[id]}`，默认听众；成功 201 |
+| POST | `/api/v1/manage/users` | `{username,password,profile,library_ids?:[id]}`，默认 `user`，成功 201 |
 | PUT | `/api/v1/manage/users/{id}` | `{version,profile,enabled}`；更新后撤销目标用户全部会话 |
 | POST | `/api/v1/manage/users/{id}/password` | `{version,new_password}`；管理员重置其他用户密码，成功 204 并撤销目标用户全部会话 |
 
@@ -53,4 +61,4 @@ UPDATE site_access SET enabled=0, version=version+1 WHERE id=1;
 
 ## 客户端对接
 
-新增用户身份读取、角色显示和密码修改接口需要客户端实现。账号登录框不能固定 admin。遇到 401 应清理当前连接的私密状态并停止播放；403 表示当前账号的角色或库授权不允许，不应无限重试。域名限制使用客户端配置的服务端 URL 对应的 Host；修改 Base URL 时必须重新建立该地址的认证上下文。本文不代表 Android/iOS 等原生客户端已完成新增 UI。
+客户端按所在库的成员角色展示操作。账号登录框不能固定 admin。遇到 401 应清理当前连接的私密状态并停止播放；403 表示当前账号的角色或库授权不允许，不应无限重试。域名限制使用客户端配置的服务端 URL 对应的 Host；修改 Base URL 时必须重新建立该地址的认证上下文。本文不代表 Android/iOS 等原生客户端已完成新增 UI。

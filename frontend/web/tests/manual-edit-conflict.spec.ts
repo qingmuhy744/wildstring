@@ -1,10 +1,10 @@
+import { newTestShelf, captureExperience, login, manageTab, section, test } from './helpers';
 import { expect, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AlbumMetadataRecord } from '../src/api';
-import { captureExperience, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 
@@ -243,7 +243,11 @@ test('单曲自动合并再次撞上并发版本时停止并请求确认', async
 test('手填同值安全合并，文件观测值变化后恢复文件值须确认', async ({ page }) => {
   const { dialog, path } = await trackEditor(page);
   const base = await (await page.request.get(path)).json();
-  const { library } = await (await page.request.get('/api/v1/manage/overview')).json();
+  const { library } = await (
+    await page.request.get('/api/v1/manage/overview', {
+      headers: { 'X-Wildstring-Library': 'main' },
+    })
+  ).json();
   expect(basename(dirname(library.path))).toMatch(/^TestBrowserFixture\d+$/);
   const audio = join(library.path, base.path);
   const original = await readFile(audio);
@@ -568,9 +572,10 @@ test('目录并发后可重选曲目，整批响应丢失后核对实际覆盖�
 });
 
 test('书目个人进度不冲突，系列联动冲突可选择服务器并保存独立字段', async ({ page }, info) => {
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
+      library_id: await newTestShelf(page),
       file: {
         name: '冲突测试短篇.txt',
         mimeType: 'text/plain',
@@ -659,7 +664,7 @@ test('书目个人进度不冲突，系列联动冲突可选择服务器并保�
 for (const books of [false, true]) {
   test(`${books ? '书库' : '音乐库'}配置冲突展示差异并显式覆盖`, async ({ page }, info) => {
     const endpoint = books ? '/api/v1/book-libraries' : '/api/v1/libraries';
-    const list = books ? endpoint : `${endpoint}?include_disabled=true`;
+    const list = `${endpoint}?include_disabled=true`;
     const source = info.outputPath('long-source-'.repeat(5));
     await mkdir(source, { recursive: true });
     const created = await page.request.post(endpoint, {
@@ -680,7 +685,7 @@ for (const books of [false, true]) {
       source_roots: sources,
       paused_source_roots: paused,
       name: baseline.name,
-      default_access: baseline.default_access,
+      ...(!books ? { default_access: baseline.default_access } : {}),
       ...(books
         ? {
             auto_pair: baseline.auto_pair,
@@ -706,7 +711,7 @@ for (const books of [false, true]) {
               name: '服务端库配置名称',
               version: baseline.version,
               paused_source_roots: [],
-              default_access: books ? 'all' : true,
+              ...(!books ? { default_access: true } : {}),
               ...(books
                 ? {
                     auto_pair: !baseline.auto_pair,
@@ -725,7 +730,7 @@ for (const books of [false, true]) {
       await expect(conflict).toContainText('服务端库配置名称');
       await expect(conflict).toContainText('扫描来源');
       await expect(conflict).toContainText('不监听');
-      await expect(conflict).toContainText('默认访问权限');
+      if (!books) await expect(conflict).toContainText('默认访问权限');
       await expect(draft).toHaveValue('我的库配置名称');
       const overwrite = conflict.getByRole('button', { name: '以我的修改覆盖保存' });
       await snapshot(
@@ -927,7 +932,6 @@ for (const scenario of ['upload', 'delete', 'merge-upload', 'merge-delete'] as c
         expect(savedCover.ok(), await savedCover.text()).toBe(true);
       }
       await page.reload();
-      await page.getByLabel('选择音乐库', { exact: true }).selectOption(library.id);
       await section(page, '专辑');
       await page.getByRole('button', { name: `打开专辑 ${original}`, exact: true }).click();
       await page.getByLabel('集合更多操作').click();
@@ -1146,9 +1150,10 @@ test('歌词从打轴预览返回文本后保留时间戳和关闭确认', async
 });
 
 async function createReviewBook(page: Page, title: string) {
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
+      library_id: await newTestShelf(page),
       file: {
         name: `${title}.txt`,
         mimeType: 'text/plain',

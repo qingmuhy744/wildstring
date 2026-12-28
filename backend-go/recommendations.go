@@ -50,7 +50,7 @@ func (s *server) registerRecommendations(mux *http.ServeMux) {
 }
 func (s *server) recommendationScope(ctx context.Context, u user, scope string) (bool, error) {
 	var exists bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3))`, u.ID, u.Profile, scope).Scan(&exists)
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l WHERE `+displayedLibrary+` AND ($3='' OR l.id=$3))`, u.ID, u.Profile, scope).Scan(&exists)
 	return exists, err
 }
 func loadRecommendations(ctx context.Context, db queryable, u user, scope string) (recommendationPreferences, error) {
@@ -352,7 +352,7 @@ func (s *server) recommendationRankings(w http.ResponseWriter, r *http.Request, 
 			reason += fmt.Sprintf("listening in the last %d days", days)
 		}
 	}
-	query := `WITH visible AS (` + visibleTracks + `), stats AS (` + source + `), numbered AS (SELECT ` + recTrackJSON + ` AS track,stats.plays,stats.listened,row_number() OVER(ORDER BY stats.` + order + ` DESC,stats.listened DESC,v.id) AS rank FROM visible v JOIN stats ON stats.track_id=v.id WHERE v.metadata->>'status'='available' AND stats.` + order + `>0) SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(jsonb_build_object('rank',rank,'track',track,'play_count',plays,'listened_ms',listened,'reason',$6::text) ORDER BY rank),'[]') FROM numbered WHERE rank>$7 AND rank<=$7::bigint+$8::bigint`
+	query := `WITH visible AS (` + displayedTracks + `), stats AS (` + source + `), numbered AS (SELECT ` + recTrackJSON + ` AS track,stats.plays,stats.listened,row_number() OVER(ORDER BY stats.` + order + ` DESC,stats.listened DESC,v.id) AS rank FROM visible v JOIN stats ON stats.track_id=v.id WHERE v.metadata->>'status'='available' AND stats.` + order + `>0) SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(jsonb_build_object('rank',rank,'track',track,'play_count',plays,'listened_ms',listened,'reason',$6::text) ORDER BY rank),'[]') FROM numbered WHERE rank>$7 AND rank<=$7::bigint+$8::bigint`
 	// The all-time branch does not otherwise reference the interval parameter.
 	if period == "all" {
 		query = strings.Replace(query, "usr.enabled AND ($4=", "usr.enabled AND $5::int=0 AND ($4=", 1)

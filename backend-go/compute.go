@@ -15,9 +15,6 @@ const (
 )
 
 func (s *server) computeWorkers(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	trackID := strings.TrimSpace(r.URL.Query().Get("track_id"))
 	if trackID == "" {
 		writeJSON(w, http.StatusUnprocessableEntity, object{
@@ -33,7 +30,7 @@ func (s *server) computeWorkers(w http.ResponseWriter, r *http.Request, u user) 
 	var libID string
 	err := s.db.QueryRow(r.Context(), `SELECT t.library_id FROM tracks t
 		JOIN libraries l ON l.id=t.library_id
-		WHERE `+allowedLibrary+` AND NOT t.trashed AND t.id=$3`, u.ID, u.Profile, trackID).Scan(&libID)
+		WHERE `+allowedLibrary+` AND `+canEditMusic+` AND NOT t.trashed AND t.id=$3`, u.ID, u.Profile, trackID).Scan(&libID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(http.StatusNotFound, "track_not_found")
 	}
@@ -96,23 +93,15 @@ func (s *server) computeAccess(r *http.Request, u user) (string, error) {
 		if actor != u.ID {
 			return "", failure(404, "job_not_found")
 		}
-		t, err := findTrack(ctx, s.db, catalogArgs(r, u), track)
+		t, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), track)
 		return t.LibraryID, err
 	}
 	if book != "" {
-		if u.Profile == "listener" {
-			return "", failure(403, "books_write_forbidden")
-		}
-		var library string
-		if err := s.db.QueryRow(ctx, "SELECT library_id FROM books WHERE id=$1", book).Scan(&library); err != nil {
-			return "", err
-		}
-		return "", s.allowedBookLibrary(r, u, library)
+		request := r.Clone(ctx)
+		request.SetPathValue("book", book)
+		return "", s.requireBookAccess(request, u, "edit")
 	}
-	if !managesPodcasts(u) {
-		return "", failure(403, "transcription_forbidden")
-	}
-	return "", requireEpisode(r, s.db, u, episode)
+	return "", requirePodcastEpisodeEditor(ctx, s.db, u, episode)
 }
 func (s *server) computeJob(w http.ResponseWriter, r *http.Request, u user) error {
 	library, err := s.computeAccess(r, u)

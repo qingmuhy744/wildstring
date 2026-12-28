@@ -122,7 +122,7 @@ class PodcastQueueDetailLayoutTest {
                     fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
                     return when {
                         path.endsWith("/auth/status") -> json(
-                            """{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"qa-user","username":"qa","profile":"listener"}}"""
+                            """{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"qa-user","username":"qa","profile":"user"}}"""
                         )
                         path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=qa; Path=/; Max-Age=3600")
                         path == "/api/v1/podcasts" -> json(gson.toJson(listOf(show)))

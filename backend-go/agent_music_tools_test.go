@@ -11,7 +11,7 @@ import (
 
 func TestAgentMusicTools(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
-	if _, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','listener'); INSERT INTO libraries(id,name) VALUES('library','Fixture'); INSERT INTO user_library_access(user_id,library_id) VALUES('listener','library')`); err != nil {
+	if _, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner'),('listener','listener','x','user'); INSERT INTO libraries(id,name) VALUES('library','Fixture'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','library','manager'); INSERT INTO user_library_access(user_id,library_id) VALUES('listener','library')`); err != nil {
 		t.Fatal(err)
 	}
 	source := t.TempDir()
@@ -31,8 +31,8 @@ func TestAgentMusicTools(t *testing.T) {
 	if _, err = s.db.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics) VALUES('song','library','song.mp3',$1,$2,'song','song','{"title":"Fixture","artists":["Artist"],"album_id":"album","duration_ms":1000,"status":"available","format":"mp3"}','{"kind":"plain","source":"embedded","lines":[{"text":"Hello"}]}')`, info.Size(), info.ModTime().UnixNano()); err != nil {
 		t.Fatal(err)
 	}
-	owner := user{ID: "owner", Profile: "owner", Enabled: true}
-	listener := user{ID: "listener", Profile: "listener", Enabled: true}
+	owner := user{ID: "owner", Profile: "owner", editsMusic: true, managesMusic: true, Enabled: true}
+	listener := user{ID: "listener", Profile: "user", Enabled: true}
 	r := httptest.NewRequest("POST", "/api/v1/agent/tools/call", nil)
 	call := func(name string, args object, actor user) map[string]any {
 		t.Helper()
@@ -90,7 +90,7 @@ func TestAgentMusicTools(t *testing.T) {
 	if got := call("list_library_tasks", lib, owner); got["total"] != float64(1) {
 		t.Fatal(got)
 	}
-	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('other','Other'); INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,status) VALUES('other-job','other','owner','scan',false,'completed')`); err != nil {
+	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('other','Other'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','other','manager'); INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,status) VALUES('other-job','other','owner','scan',false,'completed')`); err != nil {
 		t.Fatal(err)
 	}
 	wrongScope, _ := json.Marshal(object{"library_id": "library", "task_id": "other-job"})
@@ -176,8 +176,8 @@ func TestAgentMusicTools(t *testing.T) {
 
 func TestAgentMetadataValues(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
-	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('listener','listener','x','listener'),('owner','owner','x','owner');
-        INSERT INTO libraries(id,name) VALUES('lib','Music'),('other','Other');
+	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('listener','listener','x','user'),('owner','owner','x','owner');
+        INSERT INTO libraries(id,name) VALUES('lib','Music'),('other','Other'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager'),('owner','other','manager');
         INSERT INTO user_library_access VALUES('listener','lib');
         INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES
         ('a','lib','a.flac',1,1,'a','a','{"status":"available","genres":["Jazz"," Jazz ","Blues"],"tags":["首选"],"release_date":"2021-09-01"}'),
@@ -219,14 +219,14 @@ func TestAgentMetadataValues(t *testing.T) {
 	if !found {
 		t.Fatal("metadata query fields absent in tools/list")
 	}
-	owner := user{ID: "owner", Profile: "owner", Enabled: true}
+	owner := user{ID: "owner", Profile: "owner", editsMusic: true, managesMusic: true, Enabled: true}
 	for _, name := range []string{"get_lyrics_for_review", "get_book_transcript_for_review"} {
 		if _, err = s.agentScopedTool(r, owner, name, json.RawMessage(`{}`)); err != failure(403, "permission_required") {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
 	r = httptest.NewRequest("POST", "/mcp", nil)
-	listener := user{ID: "listener", Profile: "listener", Enabled: true}
+	listener := user{ID: "listener", Profile: "user", Enabled: true}
 	call := func(raw string) object {
 		t.Helper()
 		result, err := s.agentScopedTool(r, listener, "list_metadata_values", json.RawMessage(raw))

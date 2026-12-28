@@ -1,10 +1,10 @@
+import { openBookLibrary, login, manageTab, section, test } from './helpers';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentDraft } from '../src/agent-api';
-import { login, manageTab, section, test } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -76,7 +76,7 @@ async function upload(
   title: string,
   index?: number | null,
 ): Promise<string> {
-  const response = await page.request.post('/api/v1/books/upload', {
+  const response = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: libraryId,
@@ -147,7 +147,7 @@ test('书架默认折叠系列，可展开、返回、筛选和平铺', async ({
   await upload(page, libraryId, titles[1], 1);
   await upload(page, libraryId, '远方车站');
   await section(page, '书架');
-  await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+  await openBookLibrary(page, libraryId);
   const card = page.getByRole('button', { name: `${series} · 共 3 册`, exact: true });
   await expect(card).toBeVisible();
   await expect(card.locator('img')).toHaveCount(0);
@@ -235,10 +235,8 @@ test('同库批量 AI 整理和整批草案连续审阅', async ({ page }) => {
     const submit = dialog.getByRole('button', { name: 'AI 整理', exact: true });
     await firstBook.click();
     await otherBook.click();
-    await open.click();
-    await expect(dialog.getByRole('status')).toContainText('跨书库多选');
-    await expect(submit).toBeDisabled();
-    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(open).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: '请只选择同一个书库' })).toBeVisible();
     await otherBook.click();
     await secondBook.click();
     await open.click();
@@ -478,7 +476,7 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
       expect(patch.ok()).toBeTruthy();
     }
 
-    const txtRes = await page.request.post('/api/v1/books/upload', {
+    const txtRes = await page.request.post('/api/v1/books', {
       headers,
       multipart: {
         library_id: libraryId,
@@ -503,19 +501,7 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
 
     const openAndPlayBook = async (bookTitle: string) => {
       await section(page, '书架');
-      const librarySelect = page.getByLabel('书库', { exact: true });
-      await expect(librarySelect).toBeVisible();
-      if ((await librarySelect.inputValue()) !== libraryId) {
-        await Promise.all([
-          page.waitForResponse(
-            (res) =>
-              res.url().includes('/api/v1/books') &&
-              new URL(res.url()).searchParams.get('library_id') === libraryId &&
-              res.ok(),
-          ),
-          librarySelect.selectOption(libraryId),
-        ]);
-      }
+      await openBookLibrary(page, libraryId);
       const seriesCard = page.getByRole('button', {
         name: `${autoplaySeries} · 共 4 册`,
         exact: true,

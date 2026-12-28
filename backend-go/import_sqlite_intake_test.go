@@ -117,6 +117,7 @@ func TestImportSQLiteMusicIntake(t *testing.T) {
 	if err != nil || !settings.Enabled || settings.Version != 6 || settings.Interval != 90 || settings.Stable != 300 || !settings.DownloadPolicy.WaitForAlbum || !slices.Equal(settings.DownloadPolicy.PartialSuffixes, []string{".busy"}) {
 		t.Errorf("intake settings lost: %+v %v", settings, err)
 	}
+	grantImportedMusic(t, s.db)
 	owner := user{ID: fx.AdminUser, Profile: "owner", Enabled: true}
 	items, err := s.listIntakeRows(r, owner)
 	if err != nil || len(items) != 3 || items[0].Error == nil || *items[0].Error != "source_missing" || items[0].Version != 4 {

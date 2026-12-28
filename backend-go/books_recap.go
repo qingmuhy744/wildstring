@@ -43,7 +43,7 @@ func parseListeningAnswer(content string, passages []object) (any, []object) {
 func (s *server) recapBookAudiobook(w http.ResponseWriter, r *http.Request, u user) error {
 	bookID := r.PathValue("book")
 	var libID string
-	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, bookID).Scan(&libID); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1 AND trashed_at IS NULL`, bookID).Scan(&libID); err != nil {
 		return failure(http.StatusNotFound, "book_not_found")
 	}
 	if err := s.allowedBookLibrary(r, u, libID); err != nil {

@@ -36,7 +36,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	if _, err = db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','user') ON CONFLICT DO NOTHING`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	s := &server{db: db, media: root}
 	mux := http.NewServeMux()
 	s.registerBooks(mux)
+	s.registerSharing(mux)
 	s.registerMainParity(mux)
 	request := func(method, path, who, content string, body io.Reader) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, body)
@@ -172,7 +173,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	if portableManifest["chapters"].([]any)[0].(map[string]any)["title"] != "Corrected chapter" {
 		t.Fatal(portableManifest)
 	}
-	owner := user{ID: "owner", Profile: "owner"}
+	owner := user{ID: "owner", Profile: "owner", editsBooks: true}
 	draftRaw, _ := json.Marshal(object{"kind": "book_curation", "title": "Fixture draft", "payload": object{"book_id": id, "metadata": object{"publisher": "Fixture publisher"}, "chapters": []object{{"chapter_index": 0, "title": "Draft chapter"}}}})
 	draftDoc, draftID, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, draftRaw)
 	if err != nil {
@@ -191,21 +192,26 @@ func TestBookAudiobookFixture(t *testing.T) {
 		return rec
 	}
 	// Keep the library visible while removing the right to edit it.
-	if _, err = db.Exec(ctx, "INSERT INTO book_library_grants(library_id,user_id) VALUES($1,'owner')", library); err != nil {
-		t.Fatal(err)
-	}
-	denied := func(profile, method string, handler actorHandler, body string) {
+	grant := func(role string) {
 		t.Helper()
-		req := httptest.NewRequest("POST", "/api/v1/agent/drafts/"+draftID+"/"+method, strings.NewReader(body))
-		req.SetPathValue("draft", draftID)
-		if err := handler(httptest.NewRecorder(), req, user{ID: owner.ID, Profile: profile, Enabled: true}); err != failure(403, "permission_denied") {
-			t.Fatalf("role %s could %s old draft: %v", profile, method, err)
+		if _, err := db.Exec(ctx, `UPDATE book_library_grants SET role=$2 WHERE library_id=$1 AND user_id='owner'`, library, role); err != nil {
+			t.Fatal(err)
 		}
 	}
-	denied("listener", "approve", s.agentBookApproveDraft, `{"version":1}`)
-	denied("listener", "accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"old-access"}`)
+	denied := func(role, method string, handler actorHandler, body string) {
+		t.Helper()
+		grant(role)
+		defer grant("manager")
+		req := httptest.NewRequest("POST", "/api/v1/agent/drafts/"+draftID+"/"+method, strings.NewReader(body))
+		req.SetPathValue("draft", draftID)
+		if err := handler(httptest.NewRecorder(), req, owner); err != failure(403, "permission_denied") {
+			t.Fatalf("role %s could %s old draft: %v", role, method, err)
+		}
+	}
+	denied("viewer", "approve", s.agentBookApproveDraft, `{"version":1}`)
+	denied("viewer", "accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"old-access"}`)
 	decode(action("accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"fixture-123"}`), 200)
-	denied("listener", "revert", s.agentBookRevertDraft, `{"version":1}`)
+	denied("viewer", "revert", s.agentBookRevertDraft, `{"version":1}`)
 	updated := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
 	if updated["publisher"] != "Fixture publisher" {
 		t.Fatal(updated)
@@ -268,7 +274,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	}
 	decode(request("GET", prefix+"/ebook/manifest", "owner", "", nil), 404)
 	decode(request("GET", prefix+"/audiobook", "reader", "", nil), 404)
-	decode(jsonreq("PUT", "/api/v1/book-libraries/"+library+"/access/reader", "owner", `{"granted":true}`), 200)
+	decode(jsonreq("PUT", "/api/v1/sharing/book/"+library+"/members/reader", "owner", `{"role":"viewer"}`), 200)
 	rangeReq := httptest.NewRequest("GET", prefix+"/audiobook/files/0/stream", nil)
 	rangeReq.AddCookie(&http.Cookie{Name: cookieName, Value: "reader-token"})
 	rangeReq.Header.Set("Range", "bytes=0-9")
@@ -351,7 +357,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	if err = form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ebook := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &upload), 201)["id"].(string)
+	ebook := decode(request("POST", "/api/v1/books", "owner", form.FormDataContentType(), &upload), 201)["id"].(string)
 	pdfPath := fmt.Sprintf("/ebook/pdf/%x", sha256.Sum256(pdf))
 	const stickyPath = "/0/stickies/80a31fe1-f9fa-4dc9-a994-9bceeb166025"
 	// Both readers use the same page and sticky ID, with different private content.
@@ -836,7 +842,7 @@ func TestBookHardlinkAndIntakeFixture(t *testing.T) {
 		t.Fatal(queue)
 	}
 	first := queue["items"].([]any)[0].(map[string]any)["id"].(string)
-	owner := user{ID: "owner", Profile: "owner"}
+	owner := user{ID: "owner", Profile: "owner", editsBooks: true}
 	checkSkippedDraft := func(item, action, pattern string) {
 		change := object{"item_id": item, "action": action}
 		if pattern != "" {

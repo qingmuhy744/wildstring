@@ -16,9 +16,9 @@ func TestBookTranscriptReview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES('editor','editor','x','editor');
+	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES('editor','editor','x','user');
     INSERT INTO book_libraries(id,name) VALUES('spoken','Audio'),('print','Text');
-    INSERT INTO book_library_grants(library_id,user_id) VALUES('spoken','editor');
+    INSERT INTO book_library_grants(library_id,user_id,role) VALUES('spoken','editor','editor');
     INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES
       ('book','spoken','Book','[]','','','[]',0),('paired','spoken','Paired','[]','','','[]',0),
       ('ref','print','Ref','[]','private.epub','r1','[{"title":"Intro","blocks":[{"text":"First chapter."}]}]',14);
@@ -57,6 +57,16 @@ func TestBookTranscriptReview(t *testing.T) {
 		}
 		return wire.Result.StructuredContent.Result
 	}
+	exec(`UPDATE book_library_grants SET displayed=false WHERE library_id='spoken'`)
+	for _, tool := range []string{"list_books", "list_book_libraries"} {
+		if page := call(tool, object{}, ""); page["total"] != float64(0) {
+			t.Fatalf("hidden library in %s: %v", tool, page)
+		}
+	}
+	exec(`UPDATE book_library_grants SET displayed=true WHERE library_id='spoken'`)
+	if page := call("list_books", object{}, ""); page["total"] != float64(2) {
+		t.Fatal(page)
+	}
 	read := object{"book_id": "book", "transcript_chapter": 0}
 	call("get_book_detail", read, "permission_required")
 	exec(`UPDATE go_agent_credentials SET scopes=scopes||ARRAY['books:review']`)
@@ -92,7 +102,7 @@ func TestBookTranscriptReview(t *testing.T) {
 	id := draft["id"].(string)
 	req := httptest.NewRequest("POST", "/", strings.NewReader(`{"version":1}`))
 	req.SetPathValue("draft", id)
-	editor := user{ID: "editor", Profile: "editor"}
+	editor := user{ID: "editor", Profile: "user", editsBooks: true}
 	if err := s.agentApproveDraft(httptest.NewRecorder(), req, editor); err != failure(409, "draft_preview_required") {
 		t.Fatal(err)
 	}
@@ -139,7 +149,9 @@ func TestBookTranscriptReview(t *testing.T) {
 	if err := s.db.QueryRow(ctx, `SELECT result_json->'raw'->0->>'text' FROM compute_jobs WHERE id='job'`).Scan(&original); err != nil || original != "Old" {
 		t.Fatal(original, err)
 	}
-	exec(`DELETE FROM book_library_grants WHERE library_id='spoken'`)
+	// Retain the global scope through a different library while losing this book.
+	exec(`DELETE FROM book_library_grants WHERE library_id='spoken';
+		INSERT INTO book_library_grants(library_id,user_id,role) VALUES('print','editor','editor')`)
 	call("get_draft", object{"draft_id": id}, "draft_not_found")
 	call("get_book_detail", object{"book_id": "paired", "transcript_chapter": 0}, "book_not_found")
 }

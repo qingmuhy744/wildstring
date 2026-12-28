@@ -106,7 +106,7 @@ func TestBookEmbeddedChaptersFixture(t *testing.T) {
 	if err != nil || !strings.Contains(string(sidecar), "Corrected ending") {
 		t.Fatal(string(sidecar), err)
 	}
-	owner := user{ID: "owner", Profile: "owner"}
+	owner := user{ID: "owner", Profile: "owner", editsBooks: true}
 	draftRaw, _ := json.Marshal(object{"kind": "book_curation", "title": "Chapter draft", "payload": object{"book_id": id, "chapters": []object{{"chapter_index": 1, "title": "AI ending"}}}})
 	_, draft, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, draftRaw)
 	if err != nil {

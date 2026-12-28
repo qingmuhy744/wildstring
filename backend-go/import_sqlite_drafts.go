@@ -84,7 +84,7 @@ func sqliteAlbumDraft(ctx context.Context, tx pgx.Tx, actor user, library, statu
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
-	state, err := currentDraftAlbum(ctx, tx, actor, library, change.Album)
+	state, err := readDraftAlbum(ctx, tx, actor, library, change.Album, visibleTracks)
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
@@ -126,7 +126,7 @@ func (imp *sqliteImporter) sqliteMetadataDraft(ctx context.Context, tx pgx.Tx, a
 			batch.Items[i].SourceDigest = candidate.Digest
 		}
 	}
-	payload, before, err := batch.preview(ctx, tx, actor, library, kind)
+	payload, before, err := batch.preview(ctx, tx, actor, library, kind, findTrack)
 	if err != nil {
 		return nil, nil, nil, "", err
 	}

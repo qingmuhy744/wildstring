@@ -163,6 +163,9 @@ func (s *server) createPodcastReview(r *http.Request, u user, raw json.RawMessag
 	if body.Title == "" || utf8.RuneCountInString(body.Title) > 200 || len(body.Key) > 128 || len(body.Evidence) == 0 || strings.TrimSpace(change.Episode) == "" || utf8.RuneCountInString(change.Episode) > 128 {
 		return nil, failure(422, "agent_invalid_input")
 	}
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, change.Episode); err != nil {
+		return nil, err
+	}
 	if err := validateDraftEvidence(body.Evidence); err != nil {
 		return nil, err
 	}
@@ -292,6 +295,9 @@ func restorePodcastReview(ctx context.Context, tx pgx.Tx, u user, row agentRever
 	}
 	var snap podcastReviewSnapshot
 	if err := json.Unmarshal(row.Raw, &snap); err != nil {
+		return err
+	}
+	if err := requirePodcastEpisodeEditor(ctx, tx, u, snap.Episode); err != nil {
 		return err
 	}
 	state, err := loadPodcastReview(ctx, tx, snap.Episode)

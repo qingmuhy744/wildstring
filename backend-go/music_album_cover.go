@@ -19,9 +19,6 @@ import (
 )
 
 func (s *server) uploadMusicAlbumCover(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, 9<<20)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		return failure(422, "invalid_cover")
@@ -57,9 +54,6 @@ func (s *server) uploadMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 	return s.changeMusicAlbumCover(w, r, u, encoded, r.FormValue("expected_membership"), saveSidecar != "false", nil)
 }
 func (s *server) removeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	return s.changeMusicAlbumCover(w, r, u, nil, r.URL.Query().Get("expected_membership"), false, nil)
 }
 func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u user, data []byte, expected string, saveSidecar bool, restore *coverRestore) error {

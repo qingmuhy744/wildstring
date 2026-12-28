@@ -159,7 +159,7 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		}
 		var total int
 		var items []json.RawMessage
-		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),matched AS (SELECT * FROM visible WHERE metadata->>'status'='available' AND `+condition+`),listed AS (SELECT * FROM matched ORDER BY `+order+` LIMIT $4 OFFSET $5) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(jsonb_build_object('id',id,'title',metadata->>'title','artists',metadata->'artists','album',metadata->>'album','album_id',metadata->>'album_id','duration_ms',metadata->'duration_ms','loved',loved,'play_count',play_count,'last_played_at',last_played_at) ORDER BY `+order+`),'[]'::jsonb) FROM listed`, u.ID, u.Profile, selectedLibrary(r), limit, args.Offset).Scan(&total, &items)
+		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`),matched AS (SELECT * FROM visible WHERE metadata->>'status'='available' AND `+condition+`),listed AS (SELECT * FROM matched ORDER BY `+order+` LIMIT $4 OFFSET $5) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(jsonb_build_object('id',id,'title',metadata->>'title','artists',metadata->'artists','album',metadata->>'album','album_id',metadata->>'album_id','duration_ms',metadata->'duration_ms','loved',loved,'play_count',play_count,'last_played_at',last_played_at) ORDER BY `+order+`),'[]'::jsonb) FROM listed`, u.ID, u.Profile, selectedLibrary(r), limit, args.Offset).Scan(&total, &items)
 		if err != nil {
 			return nil, err
 		}

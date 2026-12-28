@@ -55,7 +55,7 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "INSERT INTO libraries(id,name) VALUES('lib','Library')"); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO users(id,username,profile,password_hash) VALUES('owner','owner','owner','x');INSERT INTO libraries(id,name) VALUES('lib','Library'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager')"); err != nil {
 		t.Fatal(err)
 	}
 	if err = imp.migrateCatalog(ctx, tx); err != nil {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -18,6 +20,7 @@ func (s *server) registerMusicUpload(mux *http.ServeMux) {
 }
 
 type localLibraryInput struct {
+	InitialMemberID   string   `json:"initial_member_id"`
 	Name              string   `json:"name"`
 	Enabled           *bool    `json:"enabled"`
 	DefaultAccess     *bool    `json:"default_access"`
@@ -167,18 +170,21 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 }
 
 func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "library_access_required")
+	if selectedLibrary(r) == "" {
+		return failure(422, "library_required")
 	}
 	ctx := r.Context()
 	var library string
 	var remoteAccount, remoteFolder *string
-	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id,d.root_folder_id FROM libraries l
-		LEFT JOIN drive_music_libraries d ON d.library_id=l.id WHERE `+allowedLibrary+`
-		AND (($3='' AND d.library_id IS NULL) OR l.id=$3)
-		ORDER BY l.name,l.id LIMIT 1`, catalogArgs(r, u)...).Scan(&library, &remoteAccount, &remoteFolder)
+	var addOnly, needsReview bool
+	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id,d.root_folder_id,g.role<>'manager',l.require_confirmation AND g.role<>'manager'
+	FROM libraries l JOIN user_library_access g ON g.library_id=l.id AND g.user_id=$1
+	LEFT JOIN music_library_storage st ON st.library_id=l.id
+	LEFT JOIN drive_music_libraries d ON d.library_id=l.id
+	WHERE l.enabled AND l.id=$3 AND g.role<>'viewer' AND
+	((d.library_id IS NULL AND coalesce(st.mode,'copy')='copy') OR (d.library_id IS NOT NULL AND $2='owner' AND g.role='manager'))`, catalogArgs(r, u)...).Scan(&library, &remoteAccount, &remoteFolder, &addOnly, &needsReview)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return failure(404, "library_not_found")
+		return failure(403, "library_access_required")
 	}
 	if err != nil {
 		return err
@@ -208,6 +214,9 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	ext := strings.ToLower(path.Ext(name))
 	kind := strings.TrimPrefix(ext, ".")
 	lyrics := ext == ".lrc" || ext == ".txt"
+	if addOnly && (lyrics || path.Base(name) != name || r.FormValue("override_artist") != "" || r.FormValue("override_album") != "") {
+		return failure(403, "permission_denied")
+	}
 	if ext == ".wav" {
 		return failure(400, "unsupported_audio_format: .wav")
 	}
@@ -237,9 +246,17 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, file)
+	var destination io.Writer = out
+	hash := sha256.New()
+	if addOnly {
+		destination = io.MultiWriter(out, hash)
+	}
+	_, copyErr := io.Copy(destination, file)
 	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
+	}
+	if needsReview && remoteAccount != nil {
+		return failure(409, "local_copy_required")
 	}
 	if remoteAccount != nil {
 		drive := &driveService{s: s, client: driveHTTPClient}
@@ -278,12 +295,25 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	id := importID(library, "web-upload", name)
 	var before string
-	err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
+	if addOnly {
+		var duplicate bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tracks WHERE library_id=$1 AND (id=$2 OR source_sha256=$3 OR lower(metadata->>'relative_path')=lower($4)))`, library, id, hex.EncodeToString(hash.Sum(nil)), name).Scan(&duplicate); err != nil {
+			return err
+		}
+		if duplicate || needsReview {
+			return s.queueMusic(w, r, u, library, source, name, kind, trimText(r.FormValue("override_artist"), 256), trimText(r.FormValue("override_album"), 256), duplicate, needsReview)
+		}
+	} else {
+		err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 	}
-	tags := importOverrides{artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
+	tags := importOverrides{addOnly: addOnly, artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
 	if err := importTrack(ctx, s.db, source, storage.Name(), filepath.Join(storage.Name(), dir), library, "web-upload", name, kind, tags); err != nil {
+		if errors.Is(err, errTrackUploadConflict) {
+			return failure(409, "track_upload_conflict")
+		}
 		return failure(422, "metadata_invalid")
 	}
 	var imported string

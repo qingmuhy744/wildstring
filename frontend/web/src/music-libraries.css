@@ -462,22 +462,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-.music-library-switcher-browse {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-.music-library-switcher-browse select {
-  width: auto;
-  max-width: 180px;
-  padding: 8px 36px 8px 10px;
-}
-.music-access-empty {
-  color: var(--muted);
-  max-width: 240px;
-  line-height: 1.5;
-}
 @media (max-width: 760px) {
   .topbar-actions {
     flex-wrap: wrap;
@@ -487,12 +471,6 @@
   .topbar-actions > .search {
     flex: 1;
     min-width: 0;
-  }
-  .music-library-switcher-browse,
-  .music-access-empty {
-    order: 2;
-    flex-basis: 100%;
-    max-width: none;
   }
   .library .topbar-context {
     display: grid;

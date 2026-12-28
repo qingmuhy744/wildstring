@@ -253,5 +253,5 @@ func parseSmart(raw json.RawMessage) (smartPlan, error) {
 
 func smartSelection(plan smartPlan, u user) (string, []any) {
 	args := append([]any{u.ID, u.Profile, "", plan.limit}, plan.args...)
-	return `WITH visible AS (` + visibleTracks + `), selected AS (SELECT v.*,row_number() OVER (ORDER BY ` + plan.order + `) AS smart_position FROM visible v WHERE v.metadata->>'status'='available' AND ` + plan.condition + ` ORDER BY ` + plan.order + ` LIMIT $4)`, args
+	return `WITH visible AS (` + displayedTracks + `), selected AS (SELECT v.*,row_number() OVER (ORDER BY ` + plan.order + `) AS smart_position FROM visible v WHERE v.metadata->>'status'='available' AND ` + plan.condition + ` ORDER BY ` + plan.order + ` LIMIT $4)`, args
 }

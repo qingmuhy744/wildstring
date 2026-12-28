@@ -4184,7 +4184,7 @@ textarea {
 .account-list-heading,
 .account-list li {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) 144px 112px 196px;
+  grid-template-columns: minmax(130px, 1fr) 144px 196px;
   align-items: center;
   gap: 12px;
 }
@@ -4231,13 +4231,6 @@ textarea {
   background-color: transparent;
   color: inherit;
 }
-.user-library-dialog {
-  width: min(620px, calc(100vw - 32px));
-}
-.user-library-dialog .editor-heading p {
-  margin: 8px 0 0;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 1100px) {
   .account-list-heading {
     display: none;
@@ -4247,9 +4240,6 @@ textarea {
   }
   .account-list li {
     grid-template-columns: minmax(0, 1fr) 196px;
-  }
-  .account-row-access {
-    grid-column: 1;
   }
   .account-row-actions {
     grid-column: 2;
@@ -4587,10 +4577,7 @@ textarea {
     grid-column: 1 / -1;
   }
   .account-row-role {
-    grid-column: 1;
-  }
-  .account-row-access {
-    grid-column: 2;
+    grid-column: 1 / -1;
   }
   .account-row-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));

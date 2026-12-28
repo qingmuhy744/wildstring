@@ -33,12 +33,11 @@ func sqliteAssistantPreferences(value, profile string) (sqliteAssistantSettings,
 		if policy.Mode != "manual" && policy.Mode != "automatic" {
 			return p, errors.New("invalid application policy")
 		}
-		// A role change must not activate a stale permission. Python restricted
-		// album metadata to owners even when a librarian can now edit it.
-		allowed := agentAllowedApplicationKinds(user{Profile: profile})
+		// Imported memberships are read-only until the owner grants a role.
+		allowed := agentAllowedApplicationKinds(user{})
 		kinds := []string{}
 		for _, kind := range policy.Kinds {
-			if containsAgentScope(allowed, kind) && (kind != albumDraftKind || profile == "owner") {
+			if containsAgentScope(allowed, kind) {
 				kinds = append(kinds, kind)
 			}
 		}

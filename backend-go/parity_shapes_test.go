@@ -141,7 +141,7 @@ func TestParityShapesPostgres(t *testing.T) {
 		t.Errorf("auth_status.user.display_name want string")
 	}
 
-	createdUser := decode(t, "user_create", call("POST", "/api/v1/manage/users", `{"username":"listener1","password":"listener-password-123","profile":"listener"}`, cookie, "", 201))
+	createdUser := decode(t, "user_create", call("POST", "/api/v1/manage/users", `{"username":"listener1","password":"listener-password-123","profile":"user"}`, cookie, "", 201))
 	if _, ok := createdUser["display_name"].(string); !ok {
 		t.Errorf("user_create.display_name want string, got %T", createdUser["display_name"])
 	}
@@ -149,7 +149,7 @@ func TestParityShapesPostgres(t *testing.T) {
 		t.Errorf("user_create.email want string, got %T", createdUser["email"])
 	}
 	uid := createdUser["id"].(string)
-	updatedUser := decode(t, "user_update", call("PUT", "/api/v1/manage/users/"+uid, `{"version":1,"profile":"editor","enabled":true}`, cookie, "", 200))
+	updatedUser := decode(t, "user_update", call("PUT", "/api/v1/manage/users/"+uid, `{"version":1,"profile":"user","enabled":true}`, cookie, "", 200))
 	if _, ok := updatedUser["display_name"].(string); !ok {
 		t.Errorf("user_update.display_name want string, got %T", updatedUser["display_name"])
 	}
@@ -192,7 +192,7 @@ func TestParityShapesPostgres(t *testing.T) {
 
 	// Seed a synthetic library + track for track/playlist/metadata/history/lyrics/release-lock tests
 	_, err = s.db.Exec(ctx, `
-		INSERT INTO libraries(id,name,enabled) VALUES('lib1','Test Lib',true);
+		INSERT INTO libraries(id,name,enabled) VALUES('lib1','Test Lib',true); INSERT INTO user_library_access(user_id,library_id,role) VALUES('admin','lib1','manager');
 		INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,metadata,lyrics,sort_key,search_text)
 		VALUES('trk1','lib1','test.flac',100,1000,'{"id":"trk1","library_id":"lib1","album_id":"alb1","title":"Song A","title_source":"tag","artists":["Artist A"],"album":"Test Album","album_artists":["Artist A"],"track_number":1,"disc_number":1,"duration_ms":180000,"format":"flac","sample_rate":44100,"channels":2,"has_cover":false,"size_bytes":100,"status":"available","added_at":"2026-01-01T00:00:00Z","artist_credit":"Artist A","album_artist_credit":"Artist A","composers":[],"lyricists":[],"arrangers":[],"vocalists":[],"genres":[],"track_total":null,"disc_total":null,"release_date":null,"original_date":null,"external_ids":{},"label":"","catalog_number":"","description":"","tags":[]}'::jsonb,'{"kind":"none","source":null,"lines":[]}'::jsonb,'song a','song a artist a');
 	`)

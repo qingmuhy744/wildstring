@@ -113,7 +113,7 @@ func (s *server) scanBookWatches(ctx context.Context) error {
 			}
 			request.SetPathValue("library", item.library)
 			response := httptest.NewRecorder()
-			if err = s.scanBookLibrary(response, request, user{Profile: "owner"}); err != nil || response.Code != 200 {
+			if err = s.scanBookSources(response, request, item.library); err != nil || response.Code != 200 {
 				continue
 			}
 			var result struct {

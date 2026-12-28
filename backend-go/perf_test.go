@@ -339,8 +339,8 @@ func TestSearchTrgmAndBrowseCacheInvalidation(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	s.catalogCache = newCatalogCache()
 	if _, err := s.db.Exec(ctx, `
-		INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','hash','owner'), ('listener','listener','hash','listener');
-		INSERT INTO libraries(id,name) VALUES('pub','Public'), ('priv','Private');
+		INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','hash','owner'), ('listener','listener','hash','user');
+		INSERT INTO libraries(id,name) VALUES('pub','Public'), ('priv','Private'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','pub','manager'),('owner','priv','manager');
 		INSERT INTO user_library_access(user_id,library_id) VALUES('listener','pub');
 		INSERT INTO artists(id,name,sort_key,search_text) VALUES
 			('a-lin','林声','11:linsheng:林声','林声'),
@@ -367,7 +367,7 @@ func TestSearchTrgmAndBrowseCacheInvalidation(t *testing.T) {
 	}
 
 	owner := user{ID: "owner", Profile: "owner"}
-	listener := user{ID: "listener", Profile: "listener"}
+	listener := user{ID: "listener", Profile: "user"}
 
 	// Chinese album search matching 1 track title returns FULL album track_count=2!
 	rec := httptest.NewRecorder()
@@ -492,7 +492,7 @@ func TestImport5000TracksPerformance(t *testing.T) {
 	s.catalogCache = newCatalogCache()
 	if _, err := s.db.Exec(ctx, `
 		INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','hash','owner');
-		INSERT INTO libraries(id,name) VALUES('perf5k','Perf 5000');
+		INSERT INTO libraries(id,name) VALUES('perf5k','Perf 5000'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','perf5k','manager');
 	`); err != nil {
 		t.Fatal(err)
 	}

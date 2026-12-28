@@ -138,7 +138,7 @@ func agentGetLyricsForReview(s *server, r *http.Request, u user, raw json.RawMes
 	if args.Limit < 1 || args.Limit > 100 || args.Offset < 0 || args.Offset > 1000000 {
 		return nil, failure(http.StatusUnprocessableEntity, "agent_invalid_input")
 	}
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), args.TrackID)
+	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), args.TrackID)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func agentGetLyricsForReview(s *server, r *http.Request, u user, raw json.RawMes
 }
 
 func agentPodcastReviewManager(u user) error {
-	if !managesPodcasts(u) {
+	if !u.editsPodcasts {
 		return failure(http.StatusForbidden, "transcription_forbidden")
 	}
 	return nil
@@ -218,7 +218,7 @@ func agentListPodcastTranscripts(s *server, r *http.Request, u user, raw json.Ra
 		JOIN podcast_episodes e ON e.id=t.episode_id
 		JOIN podcast_shows p ON p.id=e.show_id
 		WHERE t.status='ready' AND t.review_scope!='complete'
-		  AND ($1='' OR e.show_id=$1)`, podcastID).Scan(&total)
+		  AND ($1='' OR e.show_id=$1) AND EXISTS(SELECT FROM podcast_publications p JOIN podcast_directory_members g USING(library_id) WHERE p.show_id=e.show_id AND g.user_id=$2 AND g.role IN ('editor','manager') AND g.displayed)`, podcastID, u.ID).Scan(&total)
 	if err != nil {
 		return nil, err
 	}
@@ -228,9 +228,9 @@ func agentListPodcastTranscripts(s *server, r *http.Request, u user, raw json.Ra
 		JOIN podcast_episodes e ON e.id=t.episode_id
 		JOIN podcast_shows p ON p.id=e.show_id
 		WHERE t.status='ready' AND t.review_scope!='complete'
-		  AND ($1='' OR e.show_id=$1)
+		  AND ($1='' OR e.show_id=$1) AND EXISTS(SELECT FROM podcast_publications p JOIN podcast_directory_members g USING(library_id) WHERE p.show_id=e.show_id AND g.user_id=$4 AND g.role IN ('editor','manager') AND g.displayed)
 		ORDER BY t.updated_at DESC, t.episode_id
-		LIMIT $2 OFFSET $3`, podcastID, args.Limit, args.Offset)
+		LIMIT $2 OFFSET $3`, podcastID, args.Limit, args.Offset, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func agentGetPodcastTranscript(s *server, r *http.Request, u user, raw json.RawM
 		FROM podcast_episode_transcripts t
 		JOIN podcast_episodes e ON e.id=t.episode_id
 		JOIN podcast_shows p ON p.id=e.show_id
-		WHERE t.episode_id=$1 AND t.status='ready'`, args.EpisodeID).
+		WHERE t.episode_id=$1 AND t.status='ready' AND EXISTS(SELECT FROM podcast_publications p JOIN podcast_directory_members g USING(library_id) WHERE p.show_id=e.show_id AND g.user_id=$2 AND g.role IN ('editor','manager'))`, args.EpisodeID, u.ID).
 		Scan(&epID, &showID, &version, &reviewScope, &segs, &aliases, &pTitle, &eTitle, &pDesc, &eDesc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, failure(http.StatusNotFound, "podcast_transcript_not_found")

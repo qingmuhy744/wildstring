@@ -23,8 +23,11 @@ type bookTranscriptState struct {
 
 // Match the current audio edition and chapter boundaries used for playback.
 func loadBookTranscript(ctx context.Context, db mediaQuery, u user, book string, chapter int, lock bool) (bookTranscriptState, error) {
+	return readBookTranscript(ctx, db, u, book, chapter, lock, visibleBook+" AND "+canEditBook)
+}
+func readBookTranscript(ctx context.Context, db mediaQuery, u user, book string, chapter int, lock bool, access string) (bookTranscriptState, error) {
 	var state bookTranscriptState
-	err := db.QueryRow(ctx, `SELECT b.library_id,b.title FROM books b JOIN book_libraries l ON b.library_id=l.id WHERE b.id=$3 AND `+visibleBookLibrary, u.ID, u.Profile, book).Scan(&state.Library, &state.Title)
+	err := db.QueryRow(ctx, `SELECT b.library_id,b.title FROM books b JOIN book_libraries l ON b.library_id=l.id WHERE b.id=$3 AND `+access, u.ID, u.Profile, book).Scan(&state.Library, &state.Title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, failure(404, "book_not_found")
 	}
@@ -58,7 +61,7 @@ func loadBookTranscript(ctx context.Context, db mediaQuery, u user, book string,
 func loadBookReference(ctx context.Context, db queryable, u user, book, expected string) ([]bookChapter, string, error) {
 	var chapters []bookChapter
 	var path, sha string
-	err := db.QueryRow(ctx, `SELECT b.path,b.sha256,b.chapters FROM books b JOIN book_libraries l ON b.library_id=l.id WHERE b.id=$3 AND `+visibleBookLibrary, u.ID, u.Profile, book).Scan(&path, &sha, &chapters)
+	err := db.QueryRow(ctx, `SELECT b.path,b.sha256,b.chapters FROM books b JOIN book_libraries l ON b.library_id=l.id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, book).Scan(&path, &sha, &chapters)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", failure(404, "book_not_found")
 	}
@@ -98,6 +101,9 @@ type bookTranscriptReview struct {
 }
 
 func (change bookTranscriptReview) check(ctx context.Context, tx pgx.Tx, u user, apply bool) (bookTranscriptState, object, error) {
+	return change.validateTranscript(ctx, tx, u, apply, visibleBook+" AND "+canEditBook)
+}
+func (change bookTranscriptReview) validateTranscript(ctx context.Context, tx pgx.Tx, u user, apply bool, access string) (bookTranscriptState, object, error) {
 	var state bookTranscriptState
 	invalid := failure(422, "agent_invalid_input")
 	if change.Book == "" || len(change.Book) > 128 || change.Job == "" || len(change.Job) > 128 || change.Chapter == nil || *change.Chapter < 0 || change.Version < 1 || len(change.Patches) == 0 || len(change.Patches) > 100 ||
@@ -109,7 +115,7 @@ func (change bookTranscriptReview) check(ctx context.Context, tx pgx.Tx, u user,
 			return state, nil, err
 		}
 	}
-	state, err := loadBookTranscript(ctx, tx, u, change.Book, *change.Chapter, apply)
+	state, err := readBookTranscript(ctx, tx, u, change.Book, *change.Chapter, apply, access)
 	if err != nil {
 		return state, nil, err
 	}

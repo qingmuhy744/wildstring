@@ -45,7 +45,7 @@ func TestPlaylistOrderingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(ctx, schema); err != nil {
+	if _, err := db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	musicSchema, err := os.ReadFile("music_schema.sql")
@@ -55,7 +55,7 @@ func TestPlaylistOrderingPostgres(t *testing.T) {
 	if _, err := db.Exec(ctx, string(musicSchema)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('u','u','x','listener');
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('u','u','x','user');
  INSERT INTO sessions VALUES($1,'u',now()+interval '1 hour');
  INSERT INTO libraries(id,name) VALUES('l','l'),('hidden','hidden'); INSERT INTO user_library_access VALUES('u','l');
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES

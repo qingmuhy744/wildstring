@@ -164,7 +164,7 @@ func (s *server) listPodcastResources(w http.ResponseWriter, r *http.Request, u 
 	if !r.URL.Query().Has("limit") {
 		limit = 100
 	}
-	values, err := listPodcastResourceRows(r.Context(), s.db, "")
+	values, err := listPodcastResourceRows(r.Context(), s.db, " AND EXISTS(SELECT FROM podcast_visible_access a WHERE a.user_id=$1 AND a.show_id=e.show_id)", u.ID)
 	if err != nil {
 		return err
 	}
@@ -348,9 +348,6 @@ func (s *server) cleanupPodcastFile(ctx context.Context, result *podcastCleanupR
 }
 
 func (s *server) cleanupPodcastResources(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
 	var body struct {
 		Dry  *bool  `json:"dry_run"`
 		Show string `json:"podcast_id"`
@@ -360,6 +357,13 @@ func (s *server) cleanupPodcastResources(w http.ResponseWriter, r *http.Request,
 	}
 	if len(body.Show) > 128 {
 		return failure(422, "invalid_request")
+	}
+	if body.Show != "" {
+		if err := s.podcastRole(r, u, body.Show, true); err != nil {
+			return err
+		}
+	} else if err := userOwner(u); err != nil {
+		return err
 	}
 	dry := body.Dry == nil || *body.Dry
 	result, err := s.episodeCleanup(r.Context(), dry, false, body.Show)
@@ -371,7 +375,7 @@ func (s *server) cleanupPodcastResources(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *server) cleanPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
+	if err := s.podcastRole(r, u, r.PathValue("show"), true); err != nil {
 		return err
 	}
 	result, err := s.episodeCleanup(r.Context(), false, false, r.PathValue("show"))
@@ -383,8 +387,8 @@ func (s *server) cleanPodcastDownloads(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *server) podcastStorage(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	if err := s.podcastRole(r, u, r.PathValue("show"), true); err != nil {
+		return err
 	}
 	ctx := r.Context()
 	id := r.PathValue("show")

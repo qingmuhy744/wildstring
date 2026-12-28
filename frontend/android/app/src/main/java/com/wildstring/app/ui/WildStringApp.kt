@@ -502,6 +502,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var catalogBottomPx by remember { mutableIntStateOf(0) }
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var contentSettings by rememberSaveable { mutableStateOf(false) }
     var readerModelsLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val castState by vm.cast.state.collectAsStateWithLifecycle()
@@ -531,7 +532,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var featurePlaylist by remember { mutableStateOf<Playlist?>(null) }
     var featureBatchId by remember { mutableStateOf<String?>(null) }
     var sleepDialog by remember { mutableStateOf(false) }
-    var refreshAlbum by remember { mutableStateOf<String?>(null) }
+    var refreshAlbum by remember { mutableStateOf<Album?>(null) }
     var lyricScanAlbum by remember { mutableStateOf<String?>(null) }
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var playlistActions by remember { mutableStateOf<Playlist?>(null) }
@@ -562,7 +563,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     }
     var playlistChoices by remember { mutableStateOf<List<Playlist>?>(null) }
     var playlistTracksToAdd by remember { mutableStateOf<List<Track>?>(null) }
-    var featureAlbumId by remember { mutableStateOf<String?>(null) }
+    var featureAlbum by remember { mutableStateOf<Album?>(null) }
     var chooseTrack by remember { mutableStateOf<Track?>(null) }
     var createAndAddOpen by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -837,7 +838,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                 ),
             ) {
-            if (target == "settings") savedPages.SaveableStateProvider("settings") { SettingsScreen(vm, wide = rail && safeWidth >= 840.dp, bottomBar = {
+            if (target == "settings") savedPages.SaveableStateProvider("settings") { SettingsScreen(vm, wide = rail && safeWidth >= 840.dp,
+                initialSection = if (contentSettings) SettingsSection.Content else null, bottomBar = {
                 val showBookInSettings = bookState.book != null &&
                     showBookMiniPlayer(state, bookState.playing || bookState.buffering)
                 Box(Modifier.onSizeChanged { settingsBottomPx = it.height }) {
@@ -854,7 +856,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
                     }
                 }
-            }) { settings = false } }
+            }) { settings = false; contentSettings = false } }
             else {
                 val showBookMini = bookState.book != null &&
                     showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
@@ -1012,7 +1014,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             if (state.kind == "podcast") {
                                 savedPages.SaveableStateProvider("podcast") { PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize()) }
                             } else if (state.kind == "books") {
-                                savedPages.SaveableStateProvider("books") {
+                                savedPages.SaveableStateProvider(state.focusedSpace?.let { "books:${it.id}" } ?: "books") {
                                     BookshelfScreen(
                                         onAsk = if (hasAI) ::askAssistant else null,
                                         vm = vm,
@@ -1036,7 +1038,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                             } else {
                             Column(Modifier.fillMaxSize()) {
-                                MusicLibraryChoice(vm)
                                 if (!replaceTabs && state.tab == "library" && state.collection == null) LibraryTabs(
                                     state.kind,
                                     vm::kind,
@@ -1119,6 +1120,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             }
                                         }
                                     }
+                                    if (state.tab == "mine" && (state.collection == "playlists" || state.kind == "playlists")) {
+                                        MissingTracks(vm, state.activePlaylist?.id)
+                                    }
                                     if (state.kind == "artists" && state.collection == null) {
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"), verticalAlignment = Alignment.CenterVertically) {
                                             ArtistRoleChips(state.role, vm::role, Modifier.weight(1f))
@@ -1143,6 +1147,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     if (state.kind == "albums") Row(Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         CatalogSortControls(state, vm::sort, vm::toggleSortOrder)
+                                        if (state.tab == "library" && state.collection == null) MusicUpload(vm, state)
                                         if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (state.kind == "tracks" || state.kind == "recent") CatalogToolbar(state,
@@ -1183,6 +1188,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     indicator = { WildRefreshIndicator(showRefreshIndicator, pullRefresh, Modifier.align(Alignment.TopCenter)) }) {
                                     savedPages.SaveableStateProvider(state.contentKey.ifBlank { "initial" }) {
                                         if (state.kind == "discover") DiscoveryPage(vm, state, tabReselections,
+                                            openDisplay = { contentSettings = true; settings = true },
                                             play = { tracks, index -> vm.play(tracks, index); playerReturnDepth = -1; expanded = true; lyrics = false; queue = false }, recent = vm::recent, header = header,
                                             albumActions = { albumActions = it }, trackActions = { actions = SongActionTarget(it, fromPlayer = false) })
                                         else CatalogBrowser(vm, state, tabReselections, header,
@@ -1357,7 +1363,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             }
         }
     }
-    feature?.let { route -> FeatureDialog(vm, route, featureTrack, featurePlaylist, albumId = featureAlbumId, dismiss = { feature = null; featureTrack = null; featurePlaylist = null; featureBatchId = null; featureAlbumId = null }, initialBatchId = featureBatchId, onOpenAction = ::openFeatureAction) }
+    feature?.let { route -> FeatureDialog(vm, route, featureTrack, featurePlaylist, albumId = featureAlbum?.id, albumLibraryId = featureAlbum?.libraryId, dismiss = { feature = null; featureTrack = null; featurePlaylist = null; featureBatchId = null; featureAlbum = null }, initialBatchId = featureBatchId, onOpenAction = ::openFeatureAction) }
     offlineConfirmation?.let { request ->
         AlertDialog(
             onDismissRequest = { vm.respondToOfflineConfirmation(request, false) },
@@ -1398,12 +1404,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             playlistTracksToAdd = tracks
             scope.launch { try { playlistChoices = vm.playlistsForAdd() } catch (e: Exception) { localError = friendlyError(e) } }
         },
-        onEdit = { albumActions = null; featureAlbumId = album.id; feature = "album-edit" },
-        onReview = { albumActions = null; featureAlbumId = album.id; feature = "management" },
-        onRefresh = { albumActions = null; refreshAlbum = album.id },
+        onEdit = { albumActions = null; featureAlbum = album; feature = "album-edit" },
+        onReview = { albumActions = null; featureAlbum = album; feature = "management" },
+        onRefresh = { albumActions = null; refreshAlbum = album },
     ) }
     lyricScanAlbum?.let { albumId -> FeatureDialog(vm, "lyric-scans", albumId = albumId, dismiss = { lyricScanAlbum = null }) }
-    refreshAlbum?.let { albumId -> MetadataRefreshPrompt(vm, "album", albumId) { refreshAlbum = null } }
+    refreshAlbum?.takeIf { state.canEditMusic(it.libraryId) }?.let { album -> MetadataRefreshPrompt(vm, "album", album.id, requireNotNull(album.libraryId)) { refreshAlbum = null } }
     if (sleepDialog) SleepDialog(vm) { sleepDialog = false }
     if (crashReportOpen) CrashReportsDialog { crashReportOpen = false }
     deletingPlaylist?.let { playlist -> AlertDialog(onDismissRequest = { if (!playlistAction.busy) deletingPlaylist = null }, title = { Text(stringResource(R.string.playlist_delete_title)) }, text = { Column { Text(playlist.name); ActionStatus(playlistAction) } }, confirmButton = { TextButton({ scope.launch { playlistAction.run { vm.deletePlaylist(playlist); deletingPlaylist = null } } }, enabled = !playlistAction.busy, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deletingPlaylist = null }, enabled = !playlistAction.busy) { Text(stringResource(R.string.cancel)) } }) }
@@ -1508,7 +1514,7 @@ private fun AlbumActionsSheet(
     val action = remember { FeatureAction() }
     val resources = androidx.compose.ui.platform.LocalResources.current
     val scope = rememberCoroutineScope()
-    val albumQuery = CatalogQuery(tab = "library", kind = "tracks", title = album.title, collection = "albums", collectionId = album.id, sort = "title")
+    val albumQuery = CatalogQuery(tab = "library", kind = "tracks", title = album.title, collection = "albums", collectionId = album.id, sort = "title", libraryId = accountState.selectedLibraryId)
     suspend fun tracks(): List<Track> = vm.repository.collectionTracks(albumQuery)
     fun withPlaybackPage(apply: suspend (Page<Track>) -> Boolean) {
         scope.launch {
@@ -1553,7 +1559,7 @@ private fun AlbumActionsSheet(
                 scope.launch { action.run { onAddPlaylist(tracks()) } }
             })
             HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            if (accountState.account?.profile in listOf("owner", "librarian", "editor")) {
+            if (accountState.canEditMusic(album.libraryId)) {
                 SongAction(stringResource(R.string.album_edit), Icons.Default.Edit, navigate = true, onClick = onEdit)
             }
             Spacer(Modifier.height(24.dp))

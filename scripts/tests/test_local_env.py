@@ -418,7 +418,6 @@ default_access = false
 name = "真实测试书库"
 source_roots = [{json.dumps(str(books_src))}]
 storage_mode = "copy"
-default_access = "restricted"
 
 [book_metadata]
 itunes = true
@@ -456,7 +455,7 @@ items = ["fixture-source"]
 [[users]]
 username = "listener1"
 password = "${{TEST_LISTENER_PW}}"
-profile = "listener"
+profile = "user"
 music_libraries = ["真实默认音乐库"]
 book_libraries = ["真实测试书库"]
 """,

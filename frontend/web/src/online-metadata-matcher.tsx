@@ -38,12 +38,14 @@ interface ProviderResponse {
 }
 
 export function OnlineMetadataMatcher({
+  libraryId,
   trackId,
   currentTitle,
   currentArtist,
   onApply,
 }: {
   trackId: string;
+  libraryId?: string;
   currentTitle: string;
   currentArtist: string;
   onApply: (fields: Record<string, unknown>) => void;
@@ -121,6 +123,7 @@ export function OnlineMetadataMatcher({
       if (trimmedTitle) payload.query_title = trimmedTitle;
       if (trimmedArtist) payload.query_artist = trimmedArtist;
       await api('/manage/providers/query', {
+        libraryId,
         method: 'POST',
         body: JSON.stringify(payload),
       });

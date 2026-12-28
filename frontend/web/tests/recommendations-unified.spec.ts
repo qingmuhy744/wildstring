@@ -709,7 +709,11 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
   expect((await (await page.request.get('/api/v1/recommendations/preferences')).json()).count).toBe(
     8,
   );
+  const refresh = page.waitForResponse((response) =>
+    response.url().endsWith('/recommendations/daily/refresh'),
+  );
   await panel.getByRole('button', { name: '换一批', exact: true }).click();
+  expect((await refresh).ok()).toBeTruthy();
   await expect(panel.getByRole('button', { name: '播放推荐', exact: true })).toBeEnabled();
   const batch = await (await page.request.get('/api/v1/recommendations/daily')).json();
   expect(batch.connection_id).toBe('local');
@@ -818,7 +822,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
     password = 'synthetic-private-password';
   const created = await page.request.post('/api/v1/manage/users', {
     headers,
-    data: { username, password, profile: 'listener' },
+    data: { username, password, profile: 'user' },
   });
   expect(created.ok()).toBe(true);
   const model = await page.request.post('/api/v1/agent/connections', {

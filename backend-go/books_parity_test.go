@@ -230,7 +230,8 @@ func TestNoteSettingsInkNotesAndSearchParity(t *testing.T) {
 		t.Fatalf("write pdf: %v", err)
 	}
 
-	if _, err := s.db.Exec(ctx, `INSERT INTO book_libraries(id, name, default_access) VALUES($1, 'Test Lib', 'all')`, libID); err != nil {
+	if _, err := s.db.Exec(ctx, `WITH created AS (INSERT INTO book_libraries(id, name) VALUES($1, 'Test Lib') RETURNING id)
+		INSERT INTO book_library_grants(library_id,user_id) SELECT id,$2 FROM created`, libID, u.ID); err != nil {
 		t.Fatalf("insert book_library: %v", err)
 	}
 	t.Cleanup(func() { _, _ = s.db.Exec(context.Background(), `DELETE FROM book_libraries WHERE id=$1`, libID) })
@@ -413,6 +414,9 @@ func TestComputeWorkersRequiresTrackIDAndReviewToolsWired(t *testing.T) {
 	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id, name, enabled) VALUES($1,'Music',true)`, libID); err != nil {
 		t.Fatalf("insert library: %v", err)
 	}
+	if _, err := s.db.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'editor')`, u.ID, libID); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _, _ = s.db.Exec(context.Background(), `DELETE FROM libraries WHERE id=$1`, libID) })
 	if _, err := s.db.Exec(ctx, `INSERT INTO tracks(id, library_id, relative_path, size_bytes, mtime_ns, metadata, sort_key, search_text, trashed)
 		VALUES($1,$2,'a.mp3',1,1,'{"title":"Song","artists":["Artist"],"status":"available"}'::jsonb,'song','song artist',false)`, trackID, libID); err != nil {
@@ -454,6 +458,10 @@ func TestComputeWorkersRequiresTrackIDAndReviewToolsWired(t *testing.T) {
 			t.Fatalf("expected review tool %q registered in agentTools", toolName)
 		}
 	}
+	if _, err := s.db.Exec(ctx, `INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family',$1,'editor') ON CONFLICT DO NOTHING`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	u.editsPodcasts = true
 	listRes, err := extendedAgentTools["list_podcast_transcripts"](s, httptest.NewRequest("POST", "/mcp", nil), u, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("list_podcast_transcripts failed: %v", err)

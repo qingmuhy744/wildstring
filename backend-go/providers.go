@@ -109,7 +109,7 @@ func publicProviderSettings(p providerSettings, c providerCredentials) object {
 }
 
 func (s *server) providerConfig(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := musicEditor(u); err != nil && u.Profile != "owner" {
 		return err
 	}
 	config, creds, _, err := s.loadProviders(r.Context(), s.db, false)
@@ -136,7 +136,7 @@ func parseProviderProxy(raw string) (*url.URL, error) {
 }
 
 func (s *server) saveProviderConfig(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
+	if err := userOwner(u); err != nil {
 		return err
 	}
 	var body struct {

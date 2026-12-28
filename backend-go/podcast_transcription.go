@@ -87,7 +87,7 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 		}
 	}
 	workerBookLibs := map[string][]string{}
-	if bgRows, bgErr := s.db.Query(r.Context(), `SELECT worker_id, library_id FROM worker_book_libraries`); bgErr == nil {
+	if bgRows, bgErr := s.db.Query(r.Context(), `SELECT g.worker_id,g.library_id FROM worker_book_libraries g`); bgErr == nil {
 		defer bgRows.Close()
 		for bgRows.Next() {
 			var wid, lid string
@@ -279,6 +279,13 @@ func (s *server) setWorkerBookLibraries(w http.ResponseWriter, r *http.Request, 
 	if !exists {
 		return failure(http.StatusNotFound, "worker_not_found")
 	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM unnest($1::text[]) AS t(id)
+        WHERE trim(t.id)<>'' AND NOT EXISTS(SELECT FROM book_libraries l WHERE l.id=trim(t.id)))`, body.LibraryIDs).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return failure(404, "book_library_not_found")
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM worker_book_libraries WHERE worker_id=$1`, workerID); err != nil {
 		return err
 	}
@@ -300,15 +307,16 @@ func (s *server) setWorkerBookLibraries(w http.ResponseWriter, r *http.Request, 
 
 func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u user) error {
 	id := r.PathValue("episode_id")
-	if err := requireEpisode(r, s.db, u, id); err != nil {
+	ctx := r.Context()
+	editable, err := podcastEpisodeEditable(ctx, s.db, u, id)
+	if err != nil {
 		return err
 	}
-	ctx := r.Context()
 	if _, err := s.db.Exec(ctx, reclaimLeases+" AND episode_id=$2", maxTranscriptionAttempts, id); err != nil {
 		return err
 	}
 	var state object
-	err := s.db.QueryRow(ctx, `WITH last_job AS (
+	err = s.db.QueryRow(ctx, `WITH last_job AS (
  SELECT id,episode_id,job_type,status,stage,worker_name,progress_chunk,total_chunks,elapsed_sec,error_code,
  CASE WHEN $2 THEN error_detail END AS error_detail,retryable,attempt_count,created_at,updated_at,started_at,completed_at
  FROM compute_jobs WHERE episode_id=$1 ORDER BY created_at DESC LIMIT 1),
@@ -321,7 +329,7 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
  FROM nodes n LEFT JOIN last_job j ON true LEFT JOIN podcast_episode_transcripts t ON t.episode_id=$1
  LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('text',v->>'text','start',v->'start','end',v->'end','speaker',speaker) ORDER BY idx) AS items,count(distinct speaker) AS speakers
  FROM jsonb_array_elements(coalesce(nullif(nullif(t.polished_segments_json,'null'::jsonb),'[]'::jsonb),t.raw_segments_json)) WITH ORDINALITY a(v,idx)
- CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>coalesce(nullif(v->>'cluster_id',''),(v->>'chunk')||':'||(v->>'speaker'),v->>'speaker'),v->>'speaker','说话人') AS speaker) names) p ON true`, id, managesPodcasts(u)).Scan(&state)
+ CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>coalesce(nullif(v->>'cluster_id',''),(v->>'chunk')||':'||(v->>'speaker'),v->>'speaker'),v->>'speaker','说话人') AS speaker) names) p ON true`, id, editable).Scan(&state)
 	if err != nil {
 		return err
 	}
@@ -330,11 +338,8 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
 }
 
 func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "transcription_forbidden")
-	}
 	epID := r.PathValue("episode_id")
-	if err := requireEpisode(r, s.db, u, epID); err != nil {
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, epID); err != nil {
 		return err
 	}
 	var body struct {
@@ -383,11 +388,8 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 	return s.getEpisodeTranscript(w, r, u)
 }
 func (s *server) cancelEpisodeTranscribe(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "transcription_forbidden")
-	}
 	epID := r.PathValue("episode_id")
-	if err := requireEpisode(r, s.db, u, epID); err != nil {
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, epID); err != nil {
 		return err
 	}
 	var jobID string

@@ -63,6 +63,7 @@ export interface Evidence {
   url?: string;
 }
 export interface AgentDraft {
+  can_apply: boolean;
   id: string;
   kind:
     | 'playlist'
@@ -175,7 +176,14 @@ export interface AgentNotification {
 }
 export interface NotificationAction {
   id: string;
-  target: 'draft' | 'task' | 'metadata-center' | 'metadata-review' | 'lyric-scan' | 'diagnostics';
+  target:
+    | 'sharing'
+    | 'draft'
+    | 'task'
+    | 'metadata-center'
+    | 'metadata-review'
+    | 'lyric-scan'
+    | 'diagnostics';
   label: string;
   params?: Record<string, string>;
   count?: number;

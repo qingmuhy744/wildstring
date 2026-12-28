@@ -45,7 +45,7 @@ internal class PodcastRoutingFixture : AutoCloseable {
         origin.start(InetAddress.getByName("127.0.0.1"), 0)
         session.configure(server.url("/").toString(), true)
         session.write("wildstring_session=synthetic; Path=/; Max-Age=3600")
-        session.bindAccount(Account("test", "test", "listener"))
+        session.bindAccount(Account("test", "test", "user"))
         val show = PodcastSummary("show", "Show", feedUrl = "https://example.com/feed", coverUrl = origin.url("/art.jpg").toString())
         val episode = PodcastEpisode("episode", "show", "guid", "Episode", audioUrl = origin.url("/audio.mp3").toString())
         repository.rememberPlaybackTrack(episode.toTrack(show))

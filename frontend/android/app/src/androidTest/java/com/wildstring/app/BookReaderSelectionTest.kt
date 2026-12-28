@@ -145,7 +145,7 @@ class BookReaderSelectionTest {
                     more.performClick()
                     ask.assertIsDisplayed()
                     compose.onNodeWithTag("books-edit-open").assertDoesNotExist()
-                    compose.onNodeWithText(uiString(R.string.books_delete_book)).assertDoesNotExist()
+                    compose.onNodeWithText(uiString(R.string.sharing_book_trash)).assertDoesNotExist()
                     compose.onNodeWithText(uiString(R.string.books_mark_complete)).assertIsDisplayed()
                     auditShot("book-actions-menu-$theme")
                     if (theme == "light") androidx.test.espresso.Espresso.pressBack()
@@ -377,7 +377,7 @@ class BookReaderSelectionTest {
             val path = request.requestUrl!!.encodedPath
             return when {
                 path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
-                path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "listener" else "owner"}"}}""")
+                path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "user" else "owner"}"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
                 path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio],"total":4}""")
@@ -385,7 +385,8 @@ class BookReaderSelectionTest {
                 // A generic success response from a server without chapter history must leave the reader usable.
                 path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")
                     else json("""{"reading":{},"listening":{},"incomplete":[]}""")
-                path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy"}]}""")
+                path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy","role":"${if (withProgress) "viewer" else "manager"}","displayed":true}]}""")
+                path.endsWith("/sharing") -> json("""{"spaces":[{"id":"fiction","name":"文集","kind":"book","storage_mode":"copy","role":"${if (withProgress) "viewer" else "manager"}","displayed":true}]}""")
                 path.endsWith("/ebook/manifest") && firstContents.getAndSet(false) -> json("{}").setResponseCode(503)
                 path.endsWith("/annotations") && request.method == "POST" -> {
                     val mark = JsonParser.parseString(request.body.readUtf8()).asJsonObject

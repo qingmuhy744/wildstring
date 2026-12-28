@@ -5,7 +5,6 @@ import { applyLanguagePreference, languagePreferences, type LanguagePreference }
 import { LastfmAccount } from './providers';
 import { AvatarEditor } from './avatar';
 import type { MusicLibrary } from './music-libraries';
-import { UserLibraryAccessDialog } from './user-library-access';
 
 type Profile = User['profile'];
 /** Account-wide language; saved on the server so every device follows it. */
@@ -273,11 +272,10 @@ export function UsersPanel() {
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState(''),
     [confirmation, setConfirmation] = useState(''),
-    [profile, setProfile] = useState<Profile>('listener');
+    [profile, setProfile] = useState<Profile>('user');
   const [resetting, setResetting] = useState<User | null>(null),
     [resetPassword, setResetPassword] = useState(''),
     [resetConfirm, setResetConfirm] = useState('');
-  const [granting, setGranting] = useState<User | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
@@ -289,8 +287,10 @@ export function UsersPanel() {
     if (signal?.aborted) return;
     setUsers(list.items);
     setSelf(auth.user);
-    const available = await api<MusicLibrary[]>('/libraries', { signal }).catch(() => []);
-    if (!signal?.aborted) setLibraries(available);
+    const available = await api<MusicLibrary[]>('/libraries?include_disabled=true', {
+      signal,
+    }).catch(() => []);
+    if (!signal?.aborted) setLibraries(available.filter((item) => item.enabled));
   }
   useEffect(() => {
     const controller = new AbortController();
@@ -413,7 +413,6 @@ export function UsersPanel() {
         <div className="account-list-heading" aria-hidden="true">
           <span>{t('accountsAdmin.colAccount')}</span>
           <span>{t('accountsAdmin.colRole')}</span>
-          <span>{t('accountsAdmin.colLibraries')}</span>
           <span>{t('accountsAdmin.colActions')}</span>
         </div>
         <ul className="account-list" aria-label={t('accountsAdmin.accountList')}>
@@ -435,24 +434,9 @@ export function UsersPanel() {
                 value={userProfile(user)}
                 onChange={(e) => update(user, { profile: e.target.value as Profile })}
               >
-                <option value="listener">{t('accountsAdmin.roleListener')}</option>
-                <option value="editor">{t('accountsAdmin.roleEditor')}</option>
-                <option value="librarian">{t('accountsAdmin.roleLibrarian')}</option>
+                <option value="user">{t('accountsAdmin.roleUser')}</option>
                 <option value="owner">{t('accountsAdmin.roleOwner')}</option>
               </select>
-              <button
-                className="account-row-access"
-                aria-label={t('accountsAdmin.libraryAccessAria', { username: user.username })}
-                title={
-                  user.profile === 'owner' ? t('accountsAdmin.ownerFullAccessHint') : undefined
-                }
-                disabled={busy || !self || user.profile === 'owner'}
-                onClick={() => setGranting(user)}
-              >
-                {user.profile === 'owner'
-                  ? t('accountsAdmin.allLibraries')
-                  : t('accountsAdmin.libraryAccess')}
-              </button>
               <div className="account-row-actions">
                 <button
                   aria-label={
@@ -481,16 +465,6 @@ export function UsersPanel() {
             </li>
           ))}
         </ul>
-        {granting && (
-          <UserLibraryAccessDialog
-            user={granting}
-            onClose={() => setGranting(null)}
-            onSaved={() => {
-              setNotice(t('accountsAdmin.userAccessSaved', { username: granting.username }));
-              setGranting(null);
-            }}
-          />
-        )}
         {resetting && (
           <form
             className="account-form reset-password-form"
@@ -563,13 +537,11 @@ export function UsersPanel() {
         <label>
           {t('accountsAdmin.role')}
           <select value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
-            <option value="listener">{t('accountsAdmin.roleListener')}</option>
-            <option value="editor">{t('accountsAdmin.roleEditor')}</option>
-            <option value="librarian">{t('accountsAdmin.roleLibrarian')}</option>
+            <option value="user">{t('accountsAdmin.roleUser')}</option>
             <option value="owner">{t('accountsAdmin.roleOwner')}</option>
           </select>
         </label>
-        {profile !== 'owner' && (
+        {libraries.length > 0 && (
           <fieldset className="music-library-options">
             <legend>{t('accountsAdmin.accessibleLibraries')}</legend>
             {libraries.map((library) => (

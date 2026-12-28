@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS podcast_catalog_settings (
     allow_user_subscriptions boolean NOT NULL DEFAULT true,
     version integer NOT NULL DEFAULT 1
 );
-INSERT INTO podcast_catalog_settings VALUES(true,true,1) ON CONFLICT DO NOTHING;
+ALTER TABLE podcast_catalog_settings ADD COLUMN IF NOT EXISTS blocked_user_ids text[] NOT NULL DEFAULT '{}';
+INSERT INTO podcast_catalog_settings(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS podcast_saved_episodes (
     user_id text REFERENCES users ON DELETE CASCADE,
     episode_id text REFERENCES podcast_episodes ON DELETE CASCADE,
@@ -122,3 +123,19 @@ CREATE TABLE IF NOT EXISTS podcast_identity_runs (
  paused_until timestamptz, state jsonb NOT NULL DEFAULT '{}', last_run jsonb
 );
 INSERT INTO podcast_identity_runs(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+
+-- Directory membership is a live read grant. Following a published show records
+-- the listener's own independent grant via addPodcastSubscription.
+CREATE OR REPLACE VIEW podcast_visible_access AS
+ SELECT user_id,show_id FROM podcast_catalog_access
+ UNION SELECT g.user_id,p.show_id FROM podcast_publications p JOIN podcast_directory_members g USING(library_id);
+
+-- Hiding a directory narrows discovery without revoking a subscription,
+-- saved episode, queue item, or active playback session.
+CREATE OR REPLACE VIEW podcast_displayed_access AS
+ SELECT user_id,show_id FROM podcast_catalog_access
+ UNION SELECT g.user_id,p.show_id FROM podcast_publications p JOIN podcast_directory_members g USING(library_id) WHERE g.displayed;
+
+CREATE OR REPLACE VIEW podcast_edit_access AS
+ SELECT g.user_id,p.show_id,g.role FROM podcast_publications p JOIN podcast_directory_members g USING(library_id)
+ WHERE g.role IN ('editor','manager');

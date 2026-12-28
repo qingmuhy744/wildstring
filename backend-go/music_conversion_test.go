@@ -36,7 +36,7 @@ FILE "image.wav" WAVE
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner');
-	 INSERT INTO libraries(id,name) VALUES('music','Conversion fixture')`); err != nil {
+	 INSERT INTO libraries(id,name) VALUES('music','Conversion fixture'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','music','manager')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec(ctx, `INSERT INTO music_sources(id,library_id,root) VALUES('synthetic','music',$1)`, dir); err != nil {

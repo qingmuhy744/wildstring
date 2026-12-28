@@ -96,7 +96,7 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 			before, _ = json.Marshal(preview)
 			digest = &value
 		case "lyrics":
-			if err = userOwner(u); err != nil {
+			if err = musicEditor(u); err != nil {
 				return err
 			}
 			var value agentLyricPayload
@@ -117,7 +117,7 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 			if err != nil {
 				return err
 			}
-			track, findErr := findTrack(ctx, tx, catalogArgs(r, u), trackID)
+			track, findErr := findEditableTrack(ctx, tx, catalogArgs(r, u), trackID)
 			if findErr != nil {
 				return findErr
 			}
@@ -146,7 +146,7 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 			before, _ = json.Marshal(preview)
 			digest = nil
 		case "lyrics_batch":
-			if err = userOwner(u); err != nil {
+			if err = musicEditor(u); err != nil {
 				return err
 			}
 			var value agentLyricBatchPayload
@@ -161,9 +161,6 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 			valueDigest := tokenHash(string(before))
 			digest = &valueDigest
 		case "intake":
-			if err = musicDeletePermission(u); err != nil {
-				return err
-			}
 			var value agentIntakePayload
 			if err = decodeScopedArgs(body.Payload, &value); err != nil {
 				return err
@@ -174,7 +171,7 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 			if err = validateMusicOverrides(value.Overrides); err != nil {
 				return err
 			}
-			row := tx.QueryRow(ctx, `SELECT `+musicReviewColumns+` FROM music_intake_reviews WHERE id=$4 AND library_id IN (SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3))`, u.ID, u.Profile, selectedLibrary(r), value.ItemID)
+			row := tx.QueryRow(ctx, `SELECT `+musicReviewColumns+` FROM music_intake_reviews WHERE id=$4 AND library_id IN (SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND `+canManageMusic+` AND ($3='' OR l.id=$3))`, u.ID, u.Profile, selectedLibrary(r), value.ItemID)
 			item, readErr := readMusicReview(row)
 			if errors.Is(readErr, pgx.ErrNoRows) {
 				return failure(404, "intake_not_found")

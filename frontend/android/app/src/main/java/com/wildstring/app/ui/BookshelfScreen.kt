@@ -151,6 +151,22 @@ import okio.BufferedSink
 import okio.source
 import retrofit2.HttpException
 
+internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt: String, allowedMime: (String) -> String): MultipartBody.Part {
+    val resolver = contentResolver
+    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    } ?: "upload.$fallbackExt"
+    val mime = allowedMime(name).toMediaType()
+    val body = object : RequestBody() {
+        override fun contentType() = mime
+        override fun writeTo(sink: BufferedSink) {
+            val stream = resolver.openInputStream(uri) ?: throw IOException("Cannot open file")
+            stream.source().use { source -> sink.writeAll(source) }
+        }
+    }
+    return MultipartBody.Part.createFormData("file", name, body)
+}
+
 private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 
 @Composable
@@ -166,10 +182,6 @@ internal fun BookshelfScreen(
     val vmState by vm.state.collectAsStateWithLifecycle()
     val bookPlaybackState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val owner = repository.session.storageScope()
-    val profileName = vmState.account?.profile
-    val canManage = canManageBooks(profileName)
-    val canUpload = canManage
-    val canEdit = profileName in setOf("owner", "librarian", "editor")
     val gson = remember { Gson() }
     val context = LocalContext.current
     val coverLoader = remember(repository, owner) {
@@ -200,9 +212,13 @@ internal fun BookshelfScreen(
     var localNoteHits by remember(owner) { mutableStateOf<List<LocalNoteHit>>(emptyList()) }
     var noteSearching by remember(owner) { mutableStateOf(false) }
     var noteSearchError by remember(owner) { mutableStateOf<String?>(null) }
-    var libraryFilter by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    val libraryFilter = vmState.focusedSpace?.takeIf { it.kind == "book" }?.id
     val noteListState = key(owner, filter, libraryFilter) { rememberLazyListState() }
-    val uploadTarget = resolveEbookUploadTarget(bookLibraries, libraryFilter, profileName == "owner")
+    val uploadTargets = vmState.sharing.data?.spaces.orEmpty().filter { space ->
+        space.kind == "book" && (libraryFilter == null || libraryFilter == space.id) && space.acceptsUpload(vmState.account?.isOwner == true) &&
+            bookLibraries.any { it.id == space.id && (it.storageBackend != "gdrive" || it.ebookUploadEnabled == true) }
+    }
+    var chooseUpload by rememberSaveable(owner) { mutableStateOf(false) }
     var formatFilter by rememberSaveable(owner) { mutableStateOf("all") }
     var statusFilter by rememberSaveable(owner) { mutableStateOf("all") }
     var groupBySeries by rememberSaveable(owner) { mutableStateOf(true) }
@@ -218,8 +234,8 @@ internal fun BookshelfScreen(
     var reload by remember(owner) { mutableIntStateOf(0) }
     var coverRev by remember(owner) { mutableIntStateOf(0) }
     var uploading by remember(owner) { mutableStateOf(false) }
-    var uploadLibrary by remember(owner) { mutableStateOf<BookLibrary?>(null) }
-    var attachTargetBookId by remember(owner) { mutableStateOf<String?>(null) }
+    var uploadLibraryId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    var attachTargetBookId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var coverTargetBookId by remember(owner) { mutableStateOf<String?>(null) }
 
     var managingBook by remember(owner) { mutableStateOf(false) }
@@ -235,7 +251,8 @@ internal fun BookshelfScreen(
                 if (vm.bookPlayback.state.value.book?.id == book.id) vm.bookPlayback.stopAndClose()
                 when (action) {
                     BookAction.Delete -> {
-                        repository.api().deleteBook(book.id, requestOwner)
+                        if (book.role == LibraryRole.Manager) repository.api().trashBook(book.id, requestOwner)
+                        else repository.api().withdrawBook(book.id, requestOwner)
                         if (owner != null) repository.database.books().deleteBook(owner, book.id)
                         books = books?.filterNot { it.id == book.id }
                         selectedId = null
@@ -317,31 +334,15 @@ internal fun BookshelfScreen(
     LaunchedEffect(isActivelyReading) { vm.setReadingBook(isActivelyReading) }
     DisposableEffect(Unit) { onDispose { vm.setReadingBook(false) } }
 
-    fun buildMultipartFromUri(uri: Uri, fieldName: String, fallbackExt: String, allowedMime: (String) -> String): Pair<String, RequestBody> {
-        val resolver = context.contentResolver
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        } ?: "upload.$fallbackExt"
-        val mime = allowedMime(name).toMediaType()
-        val body = object : RequestBody() {
-            override fun contentType() = mime
-            override fun writeTo(sink: BufferedSink) {
-                val stream = resolver.openInputStream(uri) ?: throw IOException("Cannot open file")
-                stream.source().use { source -> sink.writeAll(source) }
-            }
-        }
-        return name to body
-    }
-
     val selectEbook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val library = uploadLibrary
+        val library = uploadLibraryId
         val attachId = attachTargetBookId
         if (uri != null) scope.launch {
             uploading = true
             actionError = null
             try {
-                val (name, body) = withContext(Dispatchers.IO) {
-                    buildMultipartFromUri(uri, "file", "epub") { fileName ->
+                val part = withContext(Dispatchers.IO) {
+                    context.buildMultipartFromUri(uri, "epub") { fileName ->
                         when (fileName.substringAfterLast('.').lowercase()) {
                             "pdf" -> "application/pdf"
                             "epub" -> "application/epub+zip"
@@ -350,17 +351,17 @@ internal fun BookshelfScreen(
                         }
                     }
                 }
-                val part = MultipartBody.Part.createFormData("file", name, body)
                 val reqOwner = RequestOwner(repository.session.cacheScope())
                 if (attachId != null) {
                     repository.api().attachBookEbook(attachId, part, reqOwner)
                 } else {
-                    repository.api().uploadEbook(
-                        library?.id?.toRequestBody("text/plain".toMediaType()),
+                    val result = repository.api().uploadEbook(
+                        checkNotNull(library).toRequestBody("text/plain".toMediaType()),
                         part,
                         reqOwner,
                     )
-                    if (libraryFilter != library?.id) libraryFilter = null
+                    vm.notify(AppLanguage.string(if (result.text("status") == "pending") R.string.sharing_submitted else R.string.sharing_published))
+                    vm.refreshSharing()
                 }
                 reload++
             } catch (cause: CancellationException) {
@@ -375,15 +376,20 @@ internal fun BookshelfScreen(
                 actionError = friendlyError(cause)
             } finally {
                 uploading = false
-                uploadLibrary = null
+                uploadLibraryId = null
                 attachTargetBookId = null
             }
         } else {
-            uploadLibrary = null
+            uploadLibraryId = null
             attachTargetBookId = null
         }
     }
 
+    if (chooseUpload) UploadTargetDialog(uploadTargets, close = { chooseUpload = false }) { target ->
+        chooseUpload = false
+        uploadLibraryId = target.id
+        selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
+    }
     val selectCover = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val bookId = coverTargetBookId
         coverTargetBookId = null
@@ -391,8 +397,8 @@ internal fun BookshelfScreen(
             uploading = true
             actionError = null
             try {
-                val (name, body) = withContext(Dispatchers.IO) {
-                    buildMultipartFromUri(uri, "file", "jpg") { fileName ->
+                val part = withContext(Dispatchers.IO) {
+                    context.buildMultipartFromUri(uri, "jpg") { fileName ->
                         when (fileName.substringAfterLast('.').lowercase()) {
                             "png" -> "image/png"
                             "webp" -> "image/webp"
@@ -402,7 +408,7 @@ internal fun BookshelfScreen(
                 }
                 repository.api().uploadBookCover(
                     bookId,
-                    MultipartBody.Part.createFormData("file", name, body),
+                    part,
                     RequestOwner(repository.session.cacheScope()),
                 )
                 coverRev++
@@ -417,15 +423,12 @@ internal fun BookshelfScreen(
         }
     }
 
-    LaunchedEffect(owner, reload) {
+    LaunchedEffect(owner, reload, libraryFilter, vmState.shelfRevision, vmState.sharing.data?.spaces) {
         error = false
         librariesFailed = false
         try {
             bookLibraries = repository.api().bookLibraries().items
             librariesLoaded = true
-            if (libraryFilter != null && bookLibraries.none { it.id == libraryFilter }) {
-                libraryFilter = null
-            }
         } catch (cause: CancellationException) {
             throw cause
         } catch (_: Exception) {
@@ -435,7 +438,7 @@ internal fun BookshelfScreen(
             val all = mutableListOf<BookSummary>()
             var offset = 0
             while (true) {
-                val page = repository.api().books(limit = 100, offset = offset).items
+                val page = repository.api().books(libraryId = libraryFilter, limit = 100, offset = offset).items
                 all += page
                 if (page.size < 100) break
                 offset += page.size
@@ -444,7 +447,7 @@ internal fun BookshelfScreen(
             all.firstOrNull { it.id == bookPlaybackState.book?.id }?.let { updated ->
                 vm.bookPlayback.refreshBookSummary(updated)
             }
-            if (owner != null) {
+            if (owner != null && libraryFilter == null) {
                 repository.database.books().replaceBooks(
                     owner,
                     withContext(Dispatchers.Default) { all.map { BookEntity(owner, it.id, gson.toJson(it)) } },
@@ -455,7 +458,10 @@ internal fun BookshelfScreen(
                 val rows = repository.database.books().books(key)
                 withContext(Dispatchers.Default) { rows.map { gson.fromJson(it.payload, BookSummary::class.java) } }
             }.orEmpty()
-            if (cached.isNotEmpty()) books = cached
+            books = cached.filter { book ->
+                (libraryFilter == null || book.libraryId == libraryFilter) &&
+                    (!librariesLoaded || bookLibraries.any { it.id == book.libraryId && it.displayed })
+            }.ifEmpty { null }
             error = true
         } catch (_: HttpException) {
             books = null
@@ -514,13 +520,13 @@ internal fun BookshelfScreen(
                         book = book,
                         allBooks = books.orEmpty(),
                         bookPlaybackState = bookPlaybackState,
-                        canEdit = canEdit,
-                        canManage = canManage,
+                        canEdit = book.role.mayEdit,
+                        canManage = book.role == LibraryRole.Manager,
                         canRescan = bookLibraries.find { it.id == book.libraryId }?.storageBackend != "gdrive",
                         managing = managingBook,
                         onAction = { actOnBook(book, it) },
-                        canUpload = canUpload,
-                        canAttachEbook = bookLibraries.find { it.id == book.libraryId }?.canAttachEbook() != false,
+                        canUpload = book.role.mayEdit,
+                        canAttachEbook = bookLibraries.find { it.id == book.libraryId }?.canAttachEbook(vmState.account?.isOwner == true) == true,
                         uploading = uploading,
                         coverRevision = coverRev,
                         onBack = ::closeDetail,
@@ -575,19 +581,18 @@ internal fun BookshelfScreen(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                         ),
                     )
-                    if (canUpload) {
+                    if (uploadTargets.isNotEmpty()) {
                         val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
                         val label = stringResource(R.string.books_upload)
                         FilledTonalButton(
-                            enabled = !uploading && librariesLoaded && uploadTarget != EbookUploadTarget.Unavailable,
+                            enabled = !uploading && librariesLoaded,
                             shape = RoundedCornerShape(10.dp),
                             modifier = (if (phone) Modifier.size(56.dp) else Modifier.height(56.dp))
                                 .testTag("books-upload-button"),
                             contentPadding = PaddingValues(horizontal = if (phone) 0.dp else 14.dp),
                             onClick = {
                                 actionError = null
-                                uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
-                                selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
+                                chooseUpload = true
                             },
                         ) {
                             Icon(Icons.Default.UploadFile, label.takeIf { phone }, Modifier.size(if (phone) 24.dp else 18.dp))
@@ -599,14 +604,14 @@ internal fun BookshelfScreen(
                     }
                 }
 
-                if (canUpload && !librariesLoaded && librariesFailed) {
+                if (librariesFailed || vmState.sharing.error != null) {
                     Text(
                         stringResource(R.string.books_upload_libraries_load_failed),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
-                    TextButton(onClick = { reload++ }) { Text(stringResource(R.string.books_retry)) }
-                } else if (canUpload && librariesLoaded && uploadTarget == EbookUploadTarget.Unavailable) {
+                    TextButton(onClick = { vm.refreshSharing(); reload++ }) { Text(stringResource(R.string.books_retry)) }
+                } else if (librariesLoaded && vmState.sharing.data != null && uploadTargets.isEmpty()) {
                     Text(
                         stringResource(R.string.books_upload_library_required),
                         style = MaterialTheme.typography.bodySmall,
@@ -615,7 +620,8 @@ internal fun BookshelfScreen(
                     )
                 }
 
-                LaunchedEffect(searchNotesMode, filter, libraryFilter, owner) {
+                val visibleBookIds = remember(books) { books.orEmpty().mapTo(mutableSetOf()) { it.id } }
+                LaunchedEffect(searchNotesMode, filter, libraryFilter, owner, visibleBookIds) {
                     if (!searchNotesMode) return@LaunchedEffect
                     val term = filter.trim()
                     if (term.isEmpty()) {
@@ -634,7 +640,7 @@ internal fun BookshelfScreen(
                     val local = NoteIndex.searchLocalAllBooks(context, owner, term)
                     val remoteKeys = remote.filter { it.kind == "pdf_ink" }.map { "${it.bookId}:${it.sha256}:${it.page}" }.toSet()
                     noteHits = remote
-                    localNoteHits = local.filter { "${it.bookId}:${it.sha256}:${it.page}" !in remoteKeys }
+                    localNoteHits = local.filter { it.bookId in visibleBookIds && "${it.bookId}:${it.sha256}:${it.page}" !in remoteKeys }
                     noteSearching = false
                 }
 
@@ -655,35 +661,6 @@ internal fun BookshelfScreen(
                         label = { Text(stringResource(R.string.search_mode_notes)) },
                         modifier = Modifier.testTag("books-search-mode-notes"),
                     )
-                    if (bookLibraries.size > 1) {
-                        var libMenu by remember { mutableStateOf(false) }
-                        val libLabel = bookLibraries.find { it.id == libraryFilter }?.name
-                            ?: stringResource(R.string.books_all_libraries)
-                        Box {
-                            ShelfFilter(
-                                label = libLabel,
-                                selected = libraryFilter != null,
-                                onClick = { libMenu = true },
-                                trailingIcon = Icons.Default.ArrowDropDown,
-                            )
-                            DropdownMenu(libMenu, { libMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.books_all_libraries)) },
-                                    onClick = { libMenu = false; libraryFilter = null },
-                                )
-                                bookLibraries.forEach { lib ->
-                                    DropdownMenuItem(
-                                        text = { Text(lib.name) },
-                                        trailingIcon = if (libraryFilter == lib.id) {
-                                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                        } else null,
-                                        onClick = { libMenu = false; libraryFilter = lib.id },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     StaticShelfFilter(
                         formatFilter,
                         listOf(
@@ -1457,14 +1434,14 @@ private fun BookDetailScreen(
                         text = { Text(stringResource(R.string.books_clear_progress)) },
                         onClick = { actionsOpen = false; onAction(BookAction.ClearProgress) },
                     )
-                    if (canManage) {
+                    if (canManage || book.canWithdraw) {
                         HorizontalDivider()
-                        if (canRescan) DropdownMenuItem(
+                        if (canManage && canRescan) DropdownMenuItem(
                             text = { Text(stringResource(R.string.books_rescan_book)) },
                             onClick = { actionsOpen = false; onAction(BookAction.Rescan) },
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error) },
+                            text = { Text(stringResource(if (canManage) R.string.sharing_book_trash else R.string.sharing_book_withdraw), color = MaterialTheme.colorScheme.error) },
                             onClick = { actionsOpen = false; confirmDelete = true },
                         )
                     }
@@ -1629,14 +1606,14 @@ private fun BookDetailScreen(
                 )
             }
 
-            if (confirmDelete) AlertDialog(
+            if (confirmDelete && (canManage || book.canWithdraw)) AlertDialog(
                 onDismissRequest = { confirmDelete = false },
-                title = { Text(stringResource(R.string.books_delete_book)) },
-                text = { Text(stringResource(R.string.books_delete_book_confirm, book.title)) },
+                title = { Text(stringResource(if (canManage) R.string.sharing_book_trash else R.string.sharing_book_withdraw)) },
+                text = { Text(stringResource(if (canManage) R.string.sharing_book_trash_prompt else R.string.sharing_book_withdraw_prompt, book.title)) },
                 dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
                 confirmButton = {
                     TextButton(onClick = { confirmDelete = false; onAction(BookAction.Delete) }) {
-                        Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(if (canManage) R.string.sharing_book_trash else R.string.sharing_book_withdraw), color = MaterialTheme.colorScheme.error)
                     }
                 },
             )

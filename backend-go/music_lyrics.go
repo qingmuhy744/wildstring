@@ -177,11 +177,8 @@ func (s *server) musicLyricsState(r *http.Request, id string, t trackRecord, db 
 	return object{"track_id": id, "version": version, "file_version": hex.EncodeToString(digest[:]), "override": override, "observed": obs, "observed_text": musicLyricsText(obs), "effective": effective, "source_digest": musicLyricDigest(effective), "text": text, "selected_candidate": selected}, nil
 }
 func (s *server) musicLyricsEditor(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
+	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}
@@ -193,11 +190,8 @@ func (s *server) musicLyricsEditor(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) previewMusicLyrics(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
+	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}
@@ -223,11 +217,8 @@ func (s *server) previewMusicLyrics(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 func (s *server) saveMusicLyrics(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
+	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}

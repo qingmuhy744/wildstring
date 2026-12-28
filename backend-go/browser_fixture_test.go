@@ -39,6 +39,7 @@ func TestBrowserFixture(t *testing.T) {
 	s.transcoding = newTranscodeCache(ctx, s.db, filepath.Join(s.media.Name(), "cache", "transcoding"))
 	must(s.startDiagnostics(ctx, ctx))
 	must(bootstrapOwner(ctx, s.db, "disposable-browser-test-password"))
+	sql("INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','admin','manager')")
 	var err error
 	s.dummyHash, err = hashPassword("unused-browser-password")
 	must(err)
@@ -46,6 +47,7 @@ func TestBrowserFixture(t *testing.T) {
 	if !on("ZERO_MUSIC") {
 		seedMusic := func(id, name, folder, source string) {
 			sql("INSERT INTO libraries(id,name,default_access) VALUES($1,$2,true)", id, name)
+			sql("INSERT INTO user_library_access(user_id,library_id,role) VALUES('admin',$1,'manager')", id)
 			sql("INSERT INTO music_sources(id,library_id,root,watch_enabled) VALUES($1,$2,$3,false)", importID(id, filepath.Join(root, source)), id, filepath.Join(root, source))
 			must(importMusic(ctx, s.db, s.media.Name(), id, filepath.Join(root, folder)))
 		}
@@ -58,6 +60,8 @@ func TestBrowserFixture(t *testing.T) {
 		show := func(id, name, author string) {
 			feed := "https://example.invalid/" + id + ".xml"
 			sql("INSERT INTO podcast_shows(id,title,feed_url,metadata) VALUES($1,$2,$3,$4)", id, name, feed, object{"author": author, "description": "", "download_policy": "none", "retention_policy": "keep", "auto_update": false, "update_interval_minutes": 60, "feed_url": feed, "created_at": "2026-01-01T00:00:00Z"})
+			sql("INSERT INTO podcast_catalog_access(user_id,show_id) VALUES('admin',$1)", id)
+			sql("INSERT INTO podcast_publications(library_id,show_id,title) VALUES('family',$1,$2)", id, name)
 		}
 		show("radio-test", "午后广播测试", "撒野测试")
 		if on("PUBLISHERS") {
@@ -81,7 +85,7 @@ func TestBrowserFixture(t *testing.T) {
 		}
 	}
 	if on("BOOKSHELF") || on("API_ONLY") {
-		sql("INSERT INTO book_libraries(id,name,default_access,auto_pair) VALUES('shelf','Synthetic Books','all',true)")
+		sql("INSERT INTO book_libraries(id,name,auto_pair) VALUES('shelf','Synthetic Books',true); INSERT INTO book_library_grants(library_id,user_id,role) VALUES('shelf','admin','manager')")
 		sql("INSERT INTO book_sources(id,library_id,root,watch_enabled) VALUES('src','shelf',$1,false)", filepath.Join(root, "books_source"))
 		r := httptest.NewRequest("POST", "/scan", nil).WithContext(ctx)
 		r.SetPathValue("library", "shelf")

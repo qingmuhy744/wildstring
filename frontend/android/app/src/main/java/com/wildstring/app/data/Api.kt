@@ -5,6 +5,41 @@ import com.google.gson.JsonObject
 import retrofit2.http.*
 
 interface Api {
+    @GET("api/v1/sharing") suspend fun sharing(@Tag owner: RequestOwner): Sharing
+    @GET("api/v1/sharing/submissions/{id}") suspend fun submission(
+        @Path("id") id: String, @Tag owner: RequestOwner,
+    ): Submission
+    @Streaming @GET suspend fun submissionPreview(@Url url: String, @Tag owner: RequestOwner): ResponseBody
+    @POST("api/v1/sharing/submissions/{id}/{action}") suspend fun decideSubmission(
+        @Path("id") id: String, @Path("action") action: String, @Body decision: JsonObject, @Tag owner: RequestOwner,
+    )
+    @POST("api/v1/books/{id}/withdraw") suspend fun withdrawBook(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject())
+    @POST("api/v1/books/{id}/trash") suspend fun trashBook(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject())
+    @GET("api/v1/books/trash") suspend fun bookTrash(@Tag owner: RequestOwner): BookItems<TrashedBook>
+    @POST("api/v1/books/{id}/restore") suspend fun restoreBook(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject())
+    @POST("api/v1/podcasts/{id}/share") suspend fun sharePodcast(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject()): JsonObject
+    @DELETE("api/v1/sharing/podcasts/{id}") suspend fun unsharePodcast(@Path("id") id: String, @Tag owner: RequestOwner)
+
+    @PUT("api/v1/sharing/{kind}/{id}/display") suspend fun setDisplay(
+        @Path("kind") kind: String, @Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
+    )
+    @GET("api/v1/sharing/{kind}/{id}/members") suspend fun libraryMembers(
+        @Path("kind") kind: String, @Path("id") id: String, @Tag owner: RequestOwner,
+    ): LibraryMembers
+    @PUT("api/v1/sharing/{kind}/{id}/members/{user}") suspend fun changeMember(
+        @Path("kind") kind: String, @Path("id") id: String, @Path("user") user: String,
+        @Body body: JsonObject, @Tag owner: RequestOwner,
+    )
+    @Multipart @POST("api/v1/manage/library/upload") suspend fun uploadMusic(
+        @Query("library_id") libraryId: String, @Part file: okhttp3.MultipartBody.Part, @Tag owner: RequestOwner,
+    ): JsonObject
+    @GET("api/v1/missing-tracks") suspend fun missingTracks(
+        @Query("playlist_id") playlistId: String?, @Query("offset") offset: Int, @Tag owner: RequestOwner,
+    ): Page<MissingTrack>
+    @PUT("api/v1/missing-tracks/{id}") suspend fun replaceMissingTrack(
+        @Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
+    ): retrofit2.Response<Unit>
+
     @GET("api/v1/libraries") suspend fun libraries(@Query("include_disabled") includeDisabled: Boolean = false): List<MusicLibrary>
     @GET("api/v1/manage/users") suspend fun users(): AccountList
     @PUT("api/v1/podcasts/{id}/follow") suspend fun followPodcast(@Path("id") id: String, @Body body: PodcastFollow, @Tag owner: RequestOwner): PodcastFollow
@@ -78,7 +113,6 @@ interface Api {
         @Query("sources") sources: String? = null,
         @Query("q") q: String? = null,
     ): BookItems<BookMetadataCandidate>
-    @DELETE("api/v1/books/{id}") suspend fun deleteBook(@Path("id") id: String, @Tag owner: RequestOwner)
     @POST("api/v1/books/{id}/rescan") suspend fun rescanBook(@Path("id") id: String, @Tag owner: RequestOwner): JsonObject
     @DELETE("api/v1/books/{id}/progress") suspend fun clearBookProgress(@Path("id") id: String, @Tag owner: RequestOwner)
     @POST("api/v1/books/{id}/progress/complete") suspend fun completeBook(@Path("id") id: String, @Tag owner: RequestOwner)
@@ -201,8 +235,8 @@ interface Api {
         @Path("id") id: String, @Path("annId") annId: String, @Tag owner: RequestOwner,
     ): retrofit2.Response<Unit>
     @Multipart
-    @POST("api/v1/books/upload") suspend fun uploadEbook(
-        @Part("library_id") library: okhttp3.RequestBody? = null,
+    @POST("api/v1/books") suspend fun uploadEbook(
+        @Part("library_id") library: okhttp3.RequestBody,
         @Part file: okhttp3.MultipartBody.Part,
         @Tag owner: RequestOwner,
     ): JsonObject
@@ -219,7 +253,6 @@ interface Api {
     @GET("api/v1/podcasts/episodes/{id}") suspend fun podcastEpisode(@Path("id") id: String): PodcastEpisode
     @POST("api/v1/podcasts/{id}/refresh") suspend fun refreshPodcast(@Path("id") id: String): PodcastDetail
     @POST("api/v1/podcasts/refresh-all") suspend fun refreshAllPodcasts(): JsonObject
-    @DELETE("api/v1/podcasts/{id}") suspend fun deletePodcast(@Path("id") id: String): retrofit2.Response<Unit>
     @GET("api/v1/podcasts/resume-mode") suspend fun podcastResumeMode(@Tag owner: RequestOwner): PodcastResumeMode
     @PUT("api/v1/podcasts/resume-mode") suspend fun updatePodcastResumeMode(@Body body: PodcastResumeMode, @Tag owner: RequestOwner): PodcastResumeMode
     @GET("api/v1/podcasts/episodes/{id}/progress") suspend fun podcastProgress(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeProgress

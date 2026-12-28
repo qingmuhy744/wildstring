@@ -1,5 +1,5 @@
+import { grantRole, section, podcastCatalog, manageTab, leaveSettings } from './helpers';
 import { expect, test, type Page } from '@playwright/test';
-import { section, podcastCatalog, manageTab, leaveSettings } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_LIBRARIES !== '1', 'Run make test-libraries-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -56,7 +56,9 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   await expect(page.getByRole('region', { name: '音乐播放器', exact: true })).toContainText(
     '晴天测试曲',
   );
-  await page.getByLabel('选择音乐库', { exact: true }).selectOption(classical.id);
+  await section(page, '推荐');
+  const shelf = page.getByRole('navigation', { name: '我的库' });
+  await shelf.getByRole('button', { name: classical.name, exact: true }).click();
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(2);
   await expect(page.getByRole('table', { name: '歌曲列表' })).toContainText('跨库测试曲');
   await expect(page.getByRole('region', { name: '音乐播放器', exact: true })).toContainText(
@@ -86,8 +88,7 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   }
 
   await section(page, '全部歌曲');
-  await expect(page.getByLabel('选择音乐库', { exact: true })).toHaveValue(classical.id);
-  await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(2);
+  await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(4);
   await section(page, '歌单');
   await page
     .getByRole('button', { name: `打开歌单 跨库歌单-${info.project.name}`, exact: true })
@@ -95,23 +96,16 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(4);
 });
 
-test('资料编辑员只看到可执行的管理动作', async ({ page }, info) => {
+test('音乐库编辑者只看到可执行的管理动作', async ({ page }, info) => {
   const libraries = await owner(page);
   const primary = libraries.find((library) => library.name !== '古典测试库')!;
   const username = `editor-actions-${info.project.name}`;
-  expect(
-    (
-      await page.request.post('/api/v1/manage/users', {
-        headers,
-        data: {
-          username,
-          password: 'editor-actions-password',
-          profile: 'editor',
-          library_ids: [primary.id],
-        },
-      })
-    ).status(),
-  ).toBe(201);
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password: 'editor-actions-password', profile: 'user', library_ids: [] },
+  });
+  expect(created.status()).toBe(201);
+  await grantRole(page.request, 'music/' + primary.id, (await created.json()).id, 'editor');
   await page.request.post('/api/v1/auth/logout', { headers });
   expect(
     (
@@ -122,17 +116,10 @@ test('资料编辑员只看到可执行的管理动作', async ({ page }, info) 
     ).status(),
   ).toBe(200);
   await page.reload();
-  await section(page, '管理');
-  await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
-  for (const name of ['导入音乐', '扫描曲库', '更新曲库元数据', '批量核对资料']) {
-    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
-  }
-  for (const name of ['导入与整理', '设置', '用户', '诊断']) {
-    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
-  }
-  await manageTab(page, '任务记录');
-  await expect(page.getByText('补全歌曲信息', { exact: true })).toHaveCount(0);
   await manageTab(page, '歌曲信息');
+  for (const name of ['概览', '导入与整理', '任务记录', '用户', '诊断', '存储与成员']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
   await expect(page.getByRole('button', { name: '查询本页资料', exact: true })).toHaveCount(0);
   await expect(page.getByText('编辑信息', { exact: true }).first()).toBeVisible();
 });
@@ -168,37 +155,24 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   const saved = (await (await page.request.get('/api/v1/libraries')).json()).find(
     (item: Library) => item.name === name,
   );
-  await manageTab(page, '用户');
-  const accounts = page.getByRole('region', { name: '用户管理', exact: true });
-  await expect(
-    accounts.getByRole('button', { name: 'admin 的库权限', exact: true }),
-  ).toBeDisabled();
-  await accounts.getByRole('button', { name: `${username} 的库权限`, exact: true }).click();
-  const grants = page.getByRole('dialog', { name: `${username} 的库权限`, exact: true });
-  await grants.getByRole('checkbox', { name, exact: true }).check();
-  // A concurrent administrator's change must be reread before this form can overwrite it.
-  const access = await (await page.request.get(`/api/v1/libraries/access/${user.id}`)).json();
-  const primary = libraries.find((library) => library.name !== '古典测试库')!;
-  expect(
-    (
-      await page.request.put(`/api/v1/libraries/access/${user.id}`, {
-        headers,
-        data: { version: access.version, library_ids: [primary.id] },
-      })
-    ).status(),
-  ).toBe(200);
-  await grants.getByRole('button', { name: '保存库权限', exact: true }).click();
-  await expect(grants.getByRole('alert')).toContainText('库权限已被修改');
-  await expect(grants.getByRole('checkbox', { name: primary.name, exact: true })).toBeChecked();
-  await expect(grants.getByRole('checkbox', { name, exact: true })).not.toBeChecked();
-  await grants.getByRole('checkbox', { name: primary.name, exact: true }).uncheck();
-  await grants.getByRole('checkbox', { name, exact: true }).check();
-  await grants.getByRole('button', { name: '保存库权限', exact: true }).click();
-  await expect(grants).not.toBeVisible();
-  await expect(accounts.getByRole('status')).toContainText('库权限已保存');
-  expect(
-    (await (await page.request.get(`/api/v1/libraries/access/${user.id}`)).json()).library_ids,
-  ).toEqual([saved.id]);
+  await manageTab(page, '存储与成员');
+  const storage = page.locator('.storage-space').filter({ hasText: name });
+  await storage.getByRole('button', { name: '库成员' }).click();
+  const row = storage.locator('.sharing-row').filter({ hasText: username });
+  await row.getByRole('button', { name: '添加为只读' }).click();
+  const select = storage.getByLabel(username + ' 的库角色');
+  await expect(select).toHaveValue('viewer');
+  await select.selectOption('contributor');
+  await expect(select).toHaveValue('contributor');
+  const members = await (
+    await page.request.get('/api/v1/sharing/music/' + saved.id + '/members')
+  ).json();
+  expect(members.members).toContainEqual(
+    expect.objectContaining({ id: user.id, role: 'contributor' }),
+  );
+  expect(members.members).toContainEqual(
+    expect.objectContaining({ username: 'admin', role: 'manager' }),
+  );
   await manageTab(page, '存储与曲库');
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {

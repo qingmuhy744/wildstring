@@ -55,7 +55,7 @@ class NativeNavigationTest {
     @Test fun discoveryAdaptsAndOpensTrackMetadata() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
-        val user = """{"id":"discovery-user","username":"ui-test","profile":"listener","enabled":true,"version":1}"""
+        val user = """{"id":"discovery-user","username":"ui-test","profile":"user","enabled":true,"version":1}"""
         val track = """{"id":"discovery-track","title":"布局测试歌曲","artists":["测试艺人","合作艺人"],"album":"布局测试专辑","album_id":"album-1","duration_ms":12000,"has_cover":false,"format":"mp3","status":"available"}"""
         val albums = (1..20).joinToString(",") { """{"id":"album-$it","title":"布局测试专辑 $it","artists":["测试艺人"],"track_count":1}""" }
         MockWebServer().use { server ->
@@ -175,7 +175,7 @@ class NativeNavigationTest {
             canvas.drawRect(0f, 68f, 96f, 96f, paint)
             ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it); bitmap.recycle() }.toByteArray()
         }
-        val user = """{"id":"navigation-user","username":"ui-test","profile":"listener","enabled":true,"version":1}"""
+        val user = """{"id":"navigation-user","username":"ui-test","profile":"user","enabled":true,"version":1}"""
         val track = """{"id":"navigation-track","title":"布局测试歌曲","artists":["测试艺人"],"duration_ms":12000,"has_cover":true,"loved":false,"format":"mp3","status":"available"}"""
         val albums = (1..20).joinToString(",") { """{"id":"album-$it","title":"布局测试专辑 ${it.toString().padStart(2, '0')}","artists":["测试艺人"],"track_count":1,"cover_track_id":"cover-$it"}""" }
         MockWebServer().use { server ->

@@ -152,8 +152,8 @@ func (s *server) programmeCover(w http.ResponseWriter, r *http.Request, u user) 
 	err := s.db.QueryRow(ctx, `SELECT coalesce(p.metadata->>'upstream_cover',''),c.image,
         coalesce(c.source_url=p.metadata->>'upstream_cover' AND c.fetched_at>now()-interval '7 days',false)
         FROM podcast_shows p LEFT JOIN podcast_show_artwork c ON c.show_id=p.id WHERE p.id=$1
-        AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=p.id AND a.user_id=$2))`,
-		id, u.ID, managesPodcasts(u)).Scan(&imageURL, &saved, &current)
+        AND EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=p.id AND a.user_id=$2)`,
+		id, u.ID).Scan(&imageURL, &saved, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_artwork_not_found")
 	}

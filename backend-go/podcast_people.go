@@ -9,8 +9,8 @@ import (
 )
 
 func (s *server) getEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "transcription_forbidden")
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, r.PathValue("episode_id")); err != nil {
+		return err
 	}
 	t, err := loadEpisodeVoices(r.Context(), s.db, r.PathValue("episode_id"), r.URL.Query().Get("cross_podcast") == "true", false)
 	if err != nil {
@@ -22,8 +22,8 @@ func (s *server) getEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u us
 }
 
 func (s *server) patchEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "transcription_forbidden")
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, r.PathValue("episode_id")); err != nil {
+		return err
 	}
 	var body struct {
 		Version int  `json:"transcript_version"`
@@ -75,6 +75,19 @@ func (s *server) patchEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u 
 				return failure(422, "invalid_speaker_name")
 			}
 		}
+		if item.Action == "bind" || item.Action == "reject" {
+			var found bool
+			for _, candidate := range t.Registry.People {
+				if candidate["id"] == item.Person {
+					name = candidate["name"].(string)
+					found = true
+					break
+				}
+			}
+			if !found {
+				return failure(404, "podcast_person_not_found")
+			}
+		}
 		switch item.Action {
 		case "create", "bind", "rename":
 			person := ""
@@ -85,9 +98,6 @@ func (s *server) patchEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u 
 				}
 			} else if item.Action == "bind" {
 				person = item.Person
-				if err = tx.QueryRow(ctx, "SELECT name FROM podcast_people WHERE id=$1", person).Scan(&name); err != nil {
-					return err
-				}
 			}
 			if err = t.assign(ctx, tx, key, name, person, item.Remember && person != "", "", nil); err != nil {
 				return err
@@ -104,13 +114,6 @@ func (s *server) patchEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u 
 				} else if err != pgx.ErrNoRows {
 					return err
 				}
-			}
-			var exists bool
-			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM podcast_people WHERE id=$1)", item.Person).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return failure(404, "podcast_person_not_found")
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO podcast_speaker_rejections VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, t.ID, key, item.Person); err != nil {
 				return err
@@ -180,11 +183,13 @@ func (s *server) getPodcastPerson(w http.ResponseWriter, r *http.Request, u user
  SELECT DISTINCT e.id AS episode_id,e.metadata->>'title' AS episode_title,e.show_id AS podcast_id,p.title AS podcast_title,e.published_at
  FROM podcast_episode_people a JOIN podcast_episodes e ON a.episode_id=e.id JOIN podcast_shows p ON p.id=e.show_id
  JOIN podcast_episode_transcripts t ON t.episode_id=e.id WHERE a.person_id=$1 AND t.speaker_map_json->>a.speaker_id=a.name
- AND ($2 OR EXISTS(SELECT 1 FROM podcast_catalog_access c WHERE c.show_id=e.show_id AND c.user_id=$3)))
+ AND EXISTS(SELECT FROM podcast_displayed_access c WHERE c.show_id=e.show_id AND c.user_id=$2))
  SELECT jsonb_build_object('id',id,'name',name,'appearances',coalesce((SELECT jsonb_agg(to_jsonb(a)-'published_at' ORDER BY published_at DESC) FROM appearances a),'[]'),
  'batches',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'created_at',created_at,'hit_count',hit_count) ORDER BY created_at DESC)
- FROM podcast_people_batches WHERE $2 AND person_id=$1 AND reverted_at IS NULL),'[]'))
- FROM podcast_people WHERE id=$1 AND ($2 OR EXISTS(SELECT 1 FROM appearances))`, r.PathValue("person_id"), managesPodcasts(u), u.ID).Scan(&person)
+ FROM podcast_people_batches batches WHERE person_id=$1 AND reverted_at IS NULL
+ AND hit_count=(SELECT count(*) FROM podcast_episode_people a JOIN podcast_episodes e ON e.id=a.episode_id
+	JOIN podcast_edit_access g ON g.show_id=e.show_id WHERE a.batch_id=batches.id AND g.user_id=$2)),'[]'))
+ FROM podcast_people WHERE id=$1 AND EXISTS(SELECT FROM appearances)`, r.PathValue("person_id"), u.ID).Scan(&person)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_person_not_found")
 	}
@@ -196,8 +201,8 @@ func (s *server) getPodcastPerson(w http.ResponseWriter, r *http.Request, u user
 	return nil
 }
 func (s *server) listPodcastPeople(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "transcription_forbidden")
+	if err := s.podcastRole(r, u, r.PathValue("podcast_id"), false); err != nil {
+		return err
 	}
 	var result object
 	err := s.db.QueryRow(r.Context(), `WITH bindings AS (

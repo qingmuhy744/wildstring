@@ -30,7 +30,7 @@ func (s *server) getBookMetadata(w http.ResponseWriter, r *http.Request, u user)
 	var version int
 	var hasCover bool
 	err := s.db.QueryRow(r.Context(), `SELECT b.title,b.authors,b.extra_metadata,b.metadata_version,b.cover_path IS NOT NULL
-        FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary,
+        FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook,
 		u.ID, u.Profile, r.PathValue("book")).Scan(&title, &authors, &extra, &version, &hasCover)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "book_not_found")
@@ -44,15 +44,12 @@ func (s *server) getBookMetadata(w http.ResponseWriter, r *http.Request, u user)
 	return nil
 }
 func (s *server) updateBookMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(403, "permission_denied")
-	}
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
-	if err != nil {
+	if err := s.requireBookAccess(r, u, "edit"); err != nil {
 		return err
 	}
+	id := r.PathValue("book")
 	var values map[string]json.RawMessage
-	if err = readJSON(w, r, &values); err != nil {
+	if err := readJSON(w, r, &values); err != nil {
 		return err
 	}
 	var expected *int
@@ -137,7 +134,10 @@ func (s *server) updateBookMetadata(w http.ResponseWriter, r *http.Request, u us
 	defer tx.Rollback(r.Context())
 	var version int
 	var extra object
-	if err = tx.QueryRow(r.Context(), `SELECT metadata_version,extra_metadata FROM books WHERE id=$1 FOR UPDATE`, id).Scan(&version, &extra); err != nil {
+	var previousTitle, library string
+	var previousAuthors []string
+	if err = tx.QueryRow(r.Context(), `SELECT b.metadata_version,b.extra_metadata,b.title,b.authors,b.library_id
+        FROM books b WHERE b.id=$1 FOR UPDATE`, id).Scan(&version, &extra, &previousTitle, &previousAuthors, &library); err != nil {
 		return err
 	}
 	if expected != nil && *expected != version {
@@ -148,6 +148,17 @@ func (s *server) updateBookMetadata(w http.ResponseWriter, r *http.Request, u us
 			return err
 		}
 		return s.getBookMetadata(w, r, u)
+	}
+	before := object{"locked_fields": extra["locked_fields"]}
+	for key := range changes {
+		switch key {
+		case "authors":
+			before[key] = previousAuthors
+		case "title":
+			before[key] = previousTitle
+		default:
+			before[key] = extra[key]
+		}
 	}
 	locks := map[string]bool{}
 	if prior, ok := extra["locked_fields"].([]any); ok {
@@ -193,6 +204,10 @@ func (s *server) updateBookMetadata(w http.ResponseWriter, r *http.Request, u us
 	}
 	_, err = tx.Exec(r.Context(), `UPDATE books SET title=COALESCE($2,title),authors=COALESCE($3,authors),extra_metadata=$4,metadata_version=metadata_version+1 WHERE id=$1`, id, title, authors, extra)
 	if err != nil {
+		return err
+	}
+	changes["locked_fields"] = fields
+	if err = auditSharing(r.Context(), tx, u, "book", library, "metadata", id, object{"before": before, "after": changes}); err != nil {
 		return err
 	}
 	if err = tx.Commit(r.Context()); err != nil {

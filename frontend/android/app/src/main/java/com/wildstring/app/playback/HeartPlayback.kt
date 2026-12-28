@@ -13,7 +13,7 @@ import kotlinx.coroutines.*
 
 const val MUSIC_QUEUE_LIMIT = 100
 
-data class HeartBatch(val library: String, val recommended: Boolean = false, val id: String = UUID.randomUUID().toString()) {
+data class HeartBatch(val library: String?, val recommended: Boolean = false, val id: String = UUID.randomUUID().toString()) {
     fun write(extras: Bundle) {
         extras.putString("heart_batch", id)
         extras.putString("heart_library", library)
@@ -24,7 +24,7 @@ data class HeartBatch(val library: String, val recommended: Boolean = false, val
 internal fun MediaItem?.heartBatch(): HeartBatch? {
     val extras = this?.mediaMetadata?.extras ?: return null
     val id = extras.getString("heart_batch") ?: return null
-    return HeartBatch(extras.getString("heart_library") ?: return null, extras.getBoolean("heart_recommended"), id)
+    return HeartBatch(extras.getString("heart_library"), extras.getBoolean("heart_recommended"), id)
 }
 
 /** A music batch can finish while the Activity is closed. Only the service advances it. */

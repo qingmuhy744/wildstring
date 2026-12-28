@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
+  openBookLibrary,
   captureExperience,
   captureThemes,
   leaveSettings,
@@ -10,10 +10,15 @@ import {
   section,
   test,
 } from './helpers';
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const localBook = {
   id: 'local-books',
+  role: 'manager',
+  kind: 'book',
+  displayed: true,
+  require_confirmation: false,
   name: '有待确认的书库',
   storage_mode: 'copy',
   storage_backend: 'local',
@@ -135,7 +140,9 @@ test('书架按范围显示提醒并直达书库待确认文件，整理可切�
   await page.unroute('**/api/v1/libraries');
   await page.route('**/api/v1/libraries', (route) =>
     route.fulfill({
-      json: [{ id: 'drive-music', name: 'Drive 音乐库', storage_backend: 'gdrive' }],
+      json: [
+        { id: 'drive-music', role: 'manager', name: 'Drive 音乐库', storage_backend: 'gdrive' },
+      ],
     }),
   );
   await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
@@ -153,7 +160,10 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
     route.fulfill({ json: { items: [], total: 0, pending_count: 0 } }),
   );
   await section(page, '书架');
-  await page.getByRole('combobox', { name: '书库', exact: true }).selectOption(localBook.id);
+  await page.route('**/api/v1/sharing', (route) =>
+    route.fulfill({ json: { spaces: [localBook, otherBook], submissions: [], podcasts: [] } }),
+  );
+  await openBookLibrary(page, localBook.id);
   await page.getByRole('button', { name: '去处理' }).click();
   const box = page.getByRole('region', { name: '待确认文件', exact: true });
   const library = box.getByRole('combobox', { name: '书库', exact: true });
@@ -177,6 +187,10 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
 test('零音乐库的所有者可以去管理，推荐页不发出推荐请求', async ({ page }, info) => {
   await login(page);
   await page.route('**/api/v1/libraries', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/v1/sharing', (route) =>
+    route.fulfill({ json: { spaces: [], submissions: [], podcasts: [] } }),
+  );
+  await page.reload();
   const requests: string[] = [];
   page.on('request', (request) => {
     if (request.url().includes('/api/v1/recommendations/')) requests.push(request.url());
@@ -190,14 +204,14 @@ test('零音乐库的所有者可以去管理，推荐页不发出推荐请求',
   await evidence(page, info, 'daily-empty');
 });
 
-for (const profile of ['librarian', 'listener']) {
-  test(`${profile} 的书架上传与待确认权限，以及零音乐库提示`, async ({ page, context }, info) => {
+for (const role of ['manager', 'viewer']) {
+  test(`${role} 的书架上传与待确认权限，以及零音乐库提示`, async ({ page, context }, info) => {
     await login(page);
-    const username = `organize-${profile}-${info.project.name}`;
+    const username = `organize-${role}-${info.project.name}`;
     const password = 'disposable-organize-password';
     const created = await page.request.post('/api/v1/manage/users', {
       headers,
-      data: { username, password, profile, library_ids: [] },
+      data: { username, password, profile: 'user', library_ids: [] },
     });
     expect(created.status()).toBe(201);
     await context.clearCookies();
@@ -213,29 +227,35 @@ for (const profile of ['librarian', 'listener']) {
           items: [
             {
               ...otherBook,
+              role,
               storage_mode: 'hardlink',
-              pending_skipped_count: profile === 'librarian' ? 0 : undefined,
+              pending_skipped_count: role === 'manager' ? 0 : undefined,
             },
           ],
+        },
+      }),
+    );
+    await page.route('**/api/v1/sharing', (route) =>
+      route.fulfill({
+        json: {
+          spaces: [{ ...otherBook, role, storage_mode: 'hardlink' }],
+          submissions: [],
+          podcasts: [],
         },
       }),
     );
     await page.reload();
     await section(page, '书架');
     await expect(page.getByRole('button', { name: '去处理' })).toHaveCount(0);
-    if (profile === 'librarian') {
-      await expect(page.locator('.bookshelf-upload-btn')).toBeDisabled();
-      await expect(page.getByText(/请联系所有者创建或授权本地副本书库/)).toBeVisible();
-      await evidence(page, info, 'books-upload-disabled');
-    } else {
-      await expect(page.locator('.bookshelf-upload-btn')).toHaveCount(0);
-    }
+    await expect(page.locator('.bookshelf-upload-btn')).toHaveCount(0);
+    await expect(page.getByText(/暂无可上传的书库/)).toBeVisible();
+    await evidence(page, info, 'books-upload-unavailable');
     await section(page, '推荐');
     await expect(page.getByText(/请联系所有者创建或授权音乐库/)).toBeVisible();
     await expect(page.getByRole('button', { name: '前往管理音乐库' })).toHaveCount(0);
     await section(page, '整理');
     await expect(page.getByRole('button', { name: '待确认文件', exact: true })).toHaveCount(
-      profile === 'librarian' ? 1 : 0,
+      role === 'manager' ? 1 : 0,
     );
   });
 }

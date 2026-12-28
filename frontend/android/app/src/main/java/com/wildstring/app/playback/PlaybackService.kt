@@ -834,7 +834,7 @@ class PlaybackService : MediaSessionService() {
             val heartLibrary = playbackContextPrefs.getString("heart-library:$storageOwner", null)
             val heartBatch = when {
                 legacyLong -> HeartBatch(repository.selectedLibraryId)
-                heartLibrary != null && playbackContextPrefs.getString("heart-anchor:$storageOwner", null) == entries.first().entryId ->
+                playbackContextPrefs.getString("heart-anchor:$storageOwner", null) == entries.first().entryId ->
                     HeartBatch(heartLibrary, recommended = playbackContextPrefs.getBoolean("heart-active:$storageOwner", false))
                 else -> null
             }

@@ -34,8 +34,8 @@ class TrackInfoNavigationTest {
                     vm.connect(address, "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }
-                assertEquals("listener", vm.state.value.account?.profile)
-                compose.runOnIdle { vm.selectLibrary(LIBRARY) }
+                assertEquals("user", vm.state.value.account?.profile)
+                compose.runOnIdle { vm.browseSpace(SharingSpace("music", LIBRARY, "测试曲库", LibraryRole.Viewer, true, false)) }
                 compose.waitUntil(10_000) { vm.state.value.selectedLibraryId == LIBRARY && !vm.state.value.loading }
                 compose.runOnIdle { vm.search(fixture.rich.title) }
                 waitForTracks(vm, fixture.rich)
@@ -346,7 +346,7 @@ class TrackInfoNavigationTest {
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }
                 assertEquals(supported, vm.state.value.supportsRichMetadataFilters)
-                assertEquals("all", vm.state.value.selectedLibraryId)
+                assertNull(vm.state.value.selectedLibraryId)
                 compose.runOnIdle { vm.search(fixture.rich.title) }
                 waitForTracks(vm, fixture.rich)
                 openTrackInfo(uiString(R.string.track_actions_named, fixture.rich.title))
@@ -358,7 +358,7 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
                 compose.runOnIdle { vm.play(listOf(fixture.rich), autoplay = false) }
                 compose.waitUntil(10_000) { vm.state.value.current?.id == fixture.rich.id }
-                compose.runOnIdle { vm.selectLibrary(OTHER_LIBRARY) }
+                compose.runOnIdle { vm.browseSpace(SharingSpace("music", OTHER_LIBRARY, "另一曲库", LibraryRole.Viewer, true, false)) }
                 compose.waitUntil(10_000) {
                     vm.state.value.selectedLibraryId == OTHER_LIBRARY && !vm.state.value.loading
                 }
@@ -490,14 +490,14 @@ class TrackInfoNavigationTest {
                             .setHeader("Set-Cookie", "wildstring_session=rich-fixture; Path=/; HttpOnly")
                         "/api/v1/auth/status" -> {
                             val authenticated = request.getHeader("Cookie") != null
-                            val body = gson.toJsonTree(AuthStatus(true, authenticated, Account("rich-listener", "listener", if (console) "editor" else "listener"),
+                            val body = gson.toJsonTree(AuthStatus(true, authenticated, Account("rich-listener", "listener", "user"),
                                 capabilities = listOf("rich_metadata_filters"))).asJsonObject
                             if (!supported || !authenticated) body.remove("capabilities")
                             json(body)
                         }
                         "/api/v1/libraries" -> json(buildList {
-                            add(MusicLibrary(LIBRARY, "测试曲库"))
-                            if (otherLibrary) add(MusicLibrary(OTHER_LIBRARY, "另一曲库"))
+                            add(MusicLibrary(LIBRARY, "测试曲库", role = if (console) LibraryRole.Editor else LibraryRole.Viewer, displayed = true))
+                            if (otherLibrary) add(MusicLibrary(OTHER_LIBRARY, "另一曲库", role = LibraryRole.Viewer, displayed = true))
                         })
                         "/api/v1/tracks" -> page(if (library == OTHER_LIBRARY) emptyList() else filtered)
                         "/api/v1/browse-index" -> json(BrowseIndex("tracks", filtered.size,

@@ -54,7 +54,10 @@ func TestImportSQLiteBookTranscriptReview(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT preview_digest,(SELECT revert_values IS NULL FROM go_agent_drafts WHERE id='gone') FROM go_agent_drafts WHERE id='review2'`).Scan(&digest, &unavailable); err != nil || digest == "" || !unavailable {
 		t.Fatalf("migrated review %v, missing undo disabled %v", err, unavailable)
 	}
-	owner := user{ID: "admin", Profile: "owner"}
+	if _, err = pool.Exec(ctx, `UPDATE book_library_grants SET role='editor' WHERE user_id='admin'`); err != nil {
+		t.Fatal(err)
+	}
+	owner := user{ID: "admin", Profile: "owner", editsBooks: true}
 	body, _ := json.Marshal(object{"version": 1, "idempotency_key": "second-approval", "preview_digest": digest})
 	req := httptest.NewRequest("POST", "/accept", strings.NewReader(string(body)))
 	req.SetPathValue("draft", "review2")

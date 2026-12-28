@@ -72,6 +72,7 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
     });
   });
   await page.route('**/api/v1/manage/providers/query', async (route) => {
+    expect(route.request().headers()['x-wildstring-library']).toBe('main');
     matcherPayloads.push(route.request().postDataJSON());
     matcherSearchCount += 1;
     await route.fulfill({ json: { queued: 1, already_active: 0, total: 1 } });

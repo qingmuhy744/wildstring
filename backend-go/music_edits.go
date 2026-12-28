@@ -23,7 +23,7 @@ func (s *server) registerMusicEdits(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/manage/tracks/{track}/lyrics", s.protected(s.saveMusicLyrics))
 }
 func musicEditor(u user) error {
-	if u.Profile == "listener" {
+	if !u.editsMusic {
 		return failure(403, "metadata_write_required")
 	}
 	return nil
@@ -268,11 +268,8 @@ func (s *server) lookupTrackSourcePath(ctx context.Context, id string) string {
 	return filepath.Join(root, rel)
 }
 func (s *server) musicMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
+	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}
@@ -289,18 +286,15 @@ func (s *server) musicMetadata(w http.ResponseWriter, r *http.Request, u user) e
 	var metadata map[string]any
 	_ = json.Unmarshal(t.Metadata, &metadata)
 	doc["album_id"] = metadata["album_id"]
-	if sp := s.lookupTrackSourcePath(r.Context(), id); sp != "" {
+	if sp := s.lookupTrackSourcePath(r.Context(), id); sp != "" && u.Profile == "owner" {
 		doc["source_path"] = sp
 	}
 	writeJSON(w, 200, doc)
 	return nil
 }
 func (s *server) saveMusicMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := musicEditor(u); err != nil {
-		return err
-	}
 	id := r.PathValue("track")
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), id)
+	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}

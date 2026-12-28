@@ -54,10 +54,7 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 				return nil, failure(422, "agent_invalid_input")
 			}
 		}
-		library, err := agentTaskLibrary(r.Context(), s.db, u, values[2].(string))
-		if err != nil {
-			return nil, err
-		}
+		library := values[2].(string)
 		index, err := s.agentInspectionContext(r.Context(), u, library)
 		if err != nil {
 			return nil, err
@@ -116,29 +113,26 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 		}
 		return object{"items": rules, "total": len(rules)}, nil
 	case "get_library_summary":
-		library, err := agentTaskLibrary(r.Context(), s.db, u, values[2].(string))
-		if err != nil {
-			return nil, err
-		}
+		library := values[2].(string)
 		var trackCount, albumCount, missingTitle, missingArtist, missingAlbum, missingCover int
-		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT count(*),count(DISTINCT nullif(metadata->>'album_id','')),count(*) FILTER(WHERE coalesce(metadata->>'title','')=''),count(*) FILTER(WHERE coalesce(jsonb_array_length(metadata->'artists'),0)=0),count(*) FILTER(WHERE coalesce(metadata->>'album','')=''),count(*) FILTER(WHERE NOT coalesce((metadata->>'has_cover')::boolean,false)) FROM visible WHERE metadata->>'status'='available'`, u.ID, u.Profile, library).Scan(&trackCount, &albumCount, &missingTitle, &missingArtist, &missingAlbum, &missingCover)
+		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`) SELECT count(*),count(DISTINCT nullif(metadata->>'album_id','')),count(*) FILTER(WHERE coalesce(metadata->>'title','')=''),count(*) FILTER(WHERE coalesce(jsonb_array_length(metadata->'artists'),0)=0),count(*) FILTER(WHERE coalesce(metadata->>'album','')=''),count(*) FILTER(WHERE NOT coalesce((metadata->>'has_cover')::boolean,false)) FROM visible WHERE metadata->>'status'='available'`, u.ID, u.Profile, library).Scan(&trackCount, &albumCount, &missingTitle, &missingArtist, &missingAlbum, &missingCover)
 		if err != nil {
 			return nil, err
 		}
 		return object{"library_id": library, "track_count": trackCount, "album_count": albumCount, "issues": object{"missing_title": missingTitle, "missing_artist": missingArtist, "missing_album": missingAlbum, "missing_cover": missingCover}}, nil
 	case "list_music_libraries":
-		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),listed AS (
+		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`),listed AS (
  SELECT jsonb_build_object('id',l.id,'name',l.name,'enabled',l.enabled,'storage_backend','local',
  'track_count',count(v.id),'album_count',count(DISTINCT nullif(v.metadata->>'album_id',''))) doc,l.name,l.id
  FROM libraries l LEFT JOIN visible v ON v.library_id=l.id AND v.metadata->>'status'='available'
- WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) GROUP BY l.id)
+ WHERE `+displayedLibrary+` AND ($3='' OR l.id=$3) GROUP BY l.id)
  SELECT count(*),coalesce(jsonb_agg(doc ORDER BY name,id),'[]'::jsonb) FROM listed`, values...).Scan(&total, &items)
 		if err != nil {
 			return nil, err
 		}
 		return object{"items": items, "total": total}, nil
 	case "search_albums":
-		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),matched AS (
+		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`),matched AS (
  SELECT v.* FROM visible v WHERE metadata->>'status'='available' AND strpos(lower(coalesce(metadata->>'album','')),$4)>0
  AND coalesce(metadata->>'album_id','')<>'' AND ($7='' OR EXISTS(SELECT 1 FROM track_artists ta WHERE ta.track_id=v.id AND ta.artist_id=$7))
  ),grouped AS (SELECT metadata->>'album_id' id,min(metadata->>'album') title,
@@ -156,7 +150,7 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 		}
 		return page(items, total, limit, args.Offset), nil
 	case "search_artists":
-		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),grouped AS (
+		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`),grouped AS (
  SELECT a.id,a.name,a.sort_key,count(DISTINCT v.id) track_count,count(DISTINCT nullif(v.metadata->>'album_id','')) album_count
  FROM artists a JOIN track_artists ta ON ta.artist_id=a.id JOIN visible v ON v.id=ta.track_id
  WHERE v.metadata->>'status'='available' AND strpos(a.search_text,$4)>0 GROUP BY a.id),
@@ -171,7 +165,7 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 			return nil, failure(422, "agent_invalid_input")
 		}
 		var album json.RawMessage
-		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`),matched AS (
+		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`),matched AS (
  SELECT v.*,coalesce(m.version,1) AS metadata_version FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' AND v.metadata->>'album_id'=$4),
  numbered AS (SELECT *,row_number() OVER(ORDER BY coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id) position FROM matched)
  SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg((`+agentTrackProjection+` || jsonb_build_object('metadata_version',metadata_version)) ORDER BY position),'[]'::jsonb),
@@ -191,7 +185,7 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 		result := page(items, total, limit, args.Offset)
 		result["album"] = album
 		var lock json.RawMessage
-		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT to_jsonb(l) FROM music_album_release_locks l JOIN visible v ON v.library_id=l.library_id AND v.metadata->>'album_id'=l.album_id WHERE l.album_id=$4 LIMIT 1`, append(values, args.AlbumID)...).Scan(&lock)
+		err = s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`) SELECT to_jsonb(l) FROM music_album_release_locks l JOIN visible v ON v.library_id=l.library_id AND v.metadata->>'album_id'=l.album_id WHERE l.album_id=$4 LIMIT 1`, append(values, args.AlbumID)...).Scan(&lock)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
@@ -233,7 +227,7 @@ func (s *server) agentMetadataValues(r *http.Request, u user, args agentArgument
 	var library *string
 	var size int
 	err := s.db.QueryRow(r.Context(), `SELECT min(id), count(*) FROM (
-        SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) LIMIT 2
+        SELECT l.id FROM libraries l WHERE `+displayedLibrary+` AND ($3='' OR l.id=$3) LIMIT 2
     ) visible`, u.ID, u.Profile, selected).Scan(&library, &size)
 	if err != nil {
 		return nil, err
@@ -247,7 +241,7 @@ func (s *server) agentMetadataValues(r *http.Request, u user, args agentArgument
 	total := 0
 	withValue := map[string]int{}
 	if library != nil {
-		rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
+		rows, err := s.db.Query(r.Context(), `WITH visible AS (`+displayedTracks+`)
             SELECT jsonb_build_object('genres',metadata->'genres','tags',metadata->'tags',
             'composers',metadata->'composers','lyricists',metadata->'lyricists',
             'arrangers',metadata->'arrangers','vocalists',metadata->'vocalists',

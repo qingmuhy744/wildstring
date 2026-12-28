@@ -92,7 +92,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentCoverDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
+	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','user') ON CONFLICT DO NOTHING`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +108,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	s := &server{db: db, media: root}
 	mux := http.NewServeMux()
 	s.registerBooks(mux)
+	s.registerSharing(mux)
 	request := func(method, url, who, content string, body io.Reader) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, url, body)
@@ -134,7 +135,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	jsonreq := func(method, url, who, body string) *httptest.ResponseRecorder {
 		return request(method, url, who, "application/json", strings.NewReader(body))
 	}
-	lib := decode(jsonreq("POST", "/api/v1/book-libraries", "owner", `{"name":"合成书库","default_access":"restricted","source_roots":[],"paused_source_roots":[],"storage_mode":"copy","external_metadata_mode":"sanitized","ignore_patterns":[]}`), 201)["id"].(string)
+	lib := decode(jsonreq("POST", "/api/v1/book-libraries", "owner", `{"name":"合成书库","source_roots":[],"paused_source_roots":[],"storage_mode":"copy","external_metadata_mode":"sanitized","ignore_patterns":[]}`), 201)["id"].(string)
 	var imageData bytes.Buffer
 	imageDoc := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	if err = png.Encode(&imageData, imageDoc); err != nil {
@@ -153,8 +154,8 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err = richForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	decode(request("POST", "/api/v1/books/upload?library_id=missing", "owner", richForm.FormDataContentType(), bytes.NewReader(richBody.Bytes())), 404)
-	richID := decode(request("POST", "/api/v1/books/upload?library_id="+lib, "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
+	decode(request("POST", "/api/v1/books?library_id=missing", "owner", richForm.FormDataContentType(), bytes.NewReader(richBody.Bytes())), 404)
+	richID := decode(request("POST", "/api/v1/books?library_id="+lib, "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
 	assetPath := "/api/v1/books/" + richID + "/ebook/assets/0.jpg"
 	asset := request("GET", assetPath, "owner", "", nil)
 	if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/jpeg" {
@@ -177,7 +178,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err = form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	id := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &body), 201)["id"].(string)
+	id := decode(request("POST", "/api/v1/books", "owner", form.FormDataContentType(), &body), 201)["id"].(string)
 	prefix := "/api/v1/books/" + id
 	s.providerTransport = contractTransport(func(req *http.Request) (*http.Response, error) {
 		payload := `{}`
@@ -214,7 +215,7 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	owner := user{ID: "owner", Profile: "owner"}
+	owner := user{ID: "owner", Profile: "owner", editsBooks: true}
 	makeBatch := func() string {
 		raw, _ := json.Marshal(object{"kind": "book_curation_batch", "title": "Fixture batch", "payload": object{"items": []object{{"book_id": richID, "metadata": object{"publisher": "Batch A"}}, {"book_id": id, "metadata": object{"publisher": "Batch B"}}}}})
 		_, draft, e := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, raw)
@@ -305,34 +306,32 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	crossRaw, _ := json.Marshal(object{"kind": "book_curation_batch", "title": "Cross library", "payload": object{"items": []object{{"book_id": richID, "metadata": object{"publisher": "First"}}, {"book_id": otherBook, "metadata": object{"publisher": "Second"}}}}})
-	_, crossDraft, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, crossRaw)
-	if err != nil {
+	if _, _, err = s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, crossRaw); err != failure(422, "library_required") {
+		t.Fatalf("cross-library draft: %v", err)
+	}
+	// A pre-upgrade draft must stay hidden when the author loses one library.
+	crossDraft := "legacy-" + lib
+	if _, err = db.Exec(ctx, `INSERT INTO go_agent_book_drafts(id,user_id,kind,title,payload,before_values,evidence)
+		VALUES($1,'owner','book_curation_batch','Legacy','{}',jsonb_build_object('items',jsonb_build_array(
+			jsonb_build_object('library_id',$2::text),jsonb_build_object('library_id',$3::text))),'[]')`, crossDraft, lib, otherLib); err != nil {
 		t.Fatal(err)
 	}
-	// A batch must not reveal the other library after access narrows to just one.
-	if _, err = db.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id) VALUES ($1,'owner')`, lib); err != nil {
+	if _, err = db.Exec(ctx, `DELETE FROM book_library_grants WHERE library_id=$1 AND user_id='owner'`, otherLib); err != nil {
 		t.Fatal(err)
 	}
-	restricted := user{ID: owner.ID, Profile: "editor"}
-	if _, err = s.agentBookDraft(ctx, restricted, crossDraft); err != failure(404, "draft_not_found") {
+	if _, err = s.agentBookDraft(ctx, owner, crossDraft); err != failure(404, "draft_not_found") {
 		t.Fatalf("partially visible batch returned %v", err)
 	}
-	if _, err = s.agentBookDraft(ctx, restricted, patternDraft); err != nil {
+	if _, err = s.agentBookDraft(ctx, owner, patternDraft); err != nil {
 		t.Fatal(err)
 	}
 	list := httptest.NewRecorder()
-	if err = s.agentDrafts(list, httptest.NewRequest("GET", "/api/v1/agent/drafts", nil), restricted); err != nil {
+	if err = s.agentDrafts(list, httptest.NewRequest("GET", "/api/v1/agent/drafts", nil), owner); err != nil {
 		t.Fatal(err)
 	}
 	drafts := decode(list, 200)
 	if strings.Contains(list.Body.String(), crossDraft) || !strings.Contains(list.Body.String(), patternDraft) || int(drafts["total"].(float64)) != len(drafts["items"].([]any)) {
 		t.Fatal("draft list or count includes a revoked library")
-	}
-	if e := perform(crossDraft, "accept"); e != nil {
-		t.Fatal(e)
-	}
-	if e := perform(crossDraft, "revert"); e != nil {
-		t.Fatal(e)
 	}
 	patchDraft := makeBatch()
 	var oldPreview string
@@ -449,7 +448,8 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err = txtForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	txtID := decode(request("POST", "/api/v1/books/upload", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
+	memberFile := bytes.Clone(txtBody.Bytes())
+	txtID := decode(request("POST", "/api/v1/books", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
 	txtPrefix := "/api/v1/books/" + txtID
 	txtDetail := decode(request("GET", txtPrefix, "owner", "", nil), 200)
 	if summary := txtDetail["ebook_summary"].(map[string]any); summary["format"] != "txt" || summary["spine_count"] != float64(2) || summary["chapter_count"] != float64(1) {
@@ -528,7 +528,21 @@ func TestBookHTTPFixture(t *testing.T) {
 	}
 
 	decode(request("GET", prefix, "reader", "", nil), 404)
-	decode(jsonreq("PUT", "/api/v1/book-libraries/"+lib+"/access/reader", "owner", `{"granted":true}`), 200)
+	grant := "/api/v1/sharing/book/" + lib + "/members/reader"
+	add := func(status int) object {
+		t.Helper()
+		return decode(request("POST", "/api/v1/books", "reader", txtForm.FormDataContentType(), bytes.NewReader(memberFile)), status)
+	}
+	decode(jsonreq("PUT", grant, "owner", `{"role":"viewer"}`), 200)
+	add(403)
+	decode(jsonreq("PUT", grant, "reader", `{"role":"contributor"}`), 403)
+	decode(jsonreq("PUT", grant, "owner", `{"role":"contributor"}`), 200)
+	if add(201)["id"] == txtID {
+		t.Fatal("member replaced an existing book")
+	}
+	decode(request("POST", prefix+"/ebook", "reader", txtForm.FormDataContentType(), bytes.NewReader(memberFile)), 403)
+	decode(jsonreq("PUT", grant, "owner", `{"role":"viewer"}`), 200)
+	add(403)
 	detail := decode(request("GET", prefix, "reader", "", nil), 200)
 	if detail["title"] != "Revised title" {
 		t.Fatal(detail)
@@ -603,7 +617,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	if response.Code != 206 || response.Body.Len() != 10 {
 		t.Fatalf("download range: %d %d", response.Code, response.Body.Len())
 	}
-	decode(jsonreq("PUT", "/api/v1/book-libraries/"+lib+"/access/reader", "owner", `{"granted":false}`), 200)
+	decode(jsonreq("DELETE", grant, "owner", ""), 200)
 	decode(request("GET", prefix+"/ebook/manifest", "reader", "", nil), 404)
 }
 func TestBookEPUBRichBlocks(t *testing.T) {

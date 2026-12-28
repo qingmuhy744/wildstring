@@ -71,8 +71,21 @@ func (s *server) registerProviders(mux *http.ServeMux) {
 	} {
 		method, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(method+" "+prefix+path, s.protected(func(w http.ResponseWriter, r *http.Request, u user) error {
-			if err := userOwner(u); err != nil {
-				return err
+			switch {
+			case path == "/sources" || path == "" && method == "GET":
+				if !u.editsMusic && u.Profile != "owner" {
+					return failure(403, "metadata_write_required")
+				}
+			case path == "" || path == "/network-test":
+				if err := userOwner(u); err != nil {
+					return err
+				}
+			case strings.HasPrefix(path, "/tracks/") || strings.HasPrefix(path, "/suggestions/"):
+				// A concrete resource identifies the library in these handlers.
+			default:
+				if err := s.requireMusicEditor(r, u, selectedLibrary(r)); err != nil {
+					return err
+				}
 			}
 			return handler(w, r, u)
 		}))
@@ -179,7 +192,7 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `SELECT t.id,t.metadata->>'title',coalesce(m.version,1) FROM tracks t JOIN libraries l ON l.id=t.library_id
-	 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE l.enabled AND ($1='' OR t.library_id=$1) AND t.metadata->>'status'='available'
+	 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE l.enabled AND t.library_id=$1 AND t.metadata->>'status'='available'
 	 AND ($2='library' OR ($2='album' AND t.metadata->>'album_id'=$3) OR ($2='track' AND t.id=$3)
 	      OR ($2='' AND t.id=ANY($4))) ORDER BY t.id FOR UPDATE OF t`, lib, body.Scope, body.ID, body.TrackIDs)
 	if err != nil {
@@ -346,7 +359,7 @@ const providerTaskRows = `SELECT j.id,t.id track_id,t.metadata->>'title' title,j
  (SELECT count(*) FROM music_provider_suggestions s WHERE s.track_id=t.id AND s.status='pending') suggestion_count,
  CASE WHEN j.status='failed' OR j.warnings<>'[]' THEN 1 ELSE 0 END has_issue,
  CASE WHEN j.acknowledged_at IS NULL AND (j.status='failed' OR j.warnings<>'[]') THEN 1 ELSE 0 END requires_attention
- FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id WHERE ($1='' OR t.library_id=$1)
+ FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id WHERE t.library_id=$1
  AND ($2='' OR EXISTS(SELECT 1 FROM music_provider_batch_members b WHERE b.batch_id=$2 AND b.job_id=j.id))`
 
 func (s *server) providerTasks(w http.ResponseWriter, r *http.Request, u user) error {
@@ -401,7 +414,7 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 		var version int
 		var options providerOptions
 		err := s.db.QueryRow(ctx, `SELECT j.track_id,coalesce(m.version,1),j.options FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id
-		 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE j.id=$1 AND ($2='' OR t.library_id=$2) AND j.status IN ('failed','no_match','stale')`,
+		 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE j.id=$1 AND t.library_id=$2 AND j.status IN ('failed','no_match','stale')`,
 			id, lib).Scan(&track, &version, &options)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return failure(404, "provider_task_not_found")
@@ -442,13 +455,13 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/clear-queued"):
 		tag, err := s.db.Exec(ctx, `UPDATE music_provider_jobs j SET status='stale',error='refresh_cancelled',updated_at=now(),acknowledged_at=now()
-		 FROM tracks t WHERE j.track_id=t.id AND ($1='' OR t.library_id=$1) AND j.status='queued'`, lib)
+		 FROM tracks t WHERE j.track_id=t.id AND t.library_id=$1 AND j.status='queued'`, lib)
 		if err != nil {
 			return err
 		}
 		rows = tag.RowsAffected()
 	case strings.HasSuffix(r.URL.Path, "/history/clear"):
-		tag, err := s.db.Exec(ctx, `DELETE FROM music_provider_jobs j USING tracks t WHERE j.track_id=t.id AND ($1='' OR t.library_id=$1)
+		tag, err := s.db.Exec(ctx, `DELETE FROM music_provider_jobs j USING tracks t WHERE j.track_id=t.id AND t.library_id=$1
 		 AND j.updated_at<=to_timestamp($2) AND j.status NOT IN ('queued','running')
 		 AND (j.acknowledged_at IS NOT NULL OR (j.status<>'failed' AND j.warnings='[]' AND NOT EXISTS
 		   (SELECT 1 FROM music_provider_suggestions s WHERE s.job_id=j.id AND s.status='pending')))`, lib, body.Through)
@@ -458,7 +471,7 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 		rows = tag.RowsAffected()
 	default:
 		tag, err := s.db.Exec(ctx, `UPDATE music_provider_jobs j SET acknowledged_at=now() FROM tracks t WHERE j.track_id=t.id
-		 AND ($1='' OR t.library_id=$1) AND j.updated_at<=to_timestamp($2) AND j.status NOT IN ('queued','running')
+		 AND t.library_id=$1 AND j.updated_at<=to_timestamp($2) AND j.status NOT IN ('queued','running')
 		 AND ($3='' OR EXISTS(SELECT 1 FROM music_provider_batch_members b WHERE b.batch_id=$3 AND b.job_id=j.id))
 		 AND ($4='' OR t.id=$4) AND j.acknowledged_at IS NULL`, lib, body.Through, body.Batch, r.PathValue("track"))
 		if err != nil {
@@ -473,7 +486,7 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 func (s *server) providerResults(w http.ResponseWriter, r *http.Request, u user) error {
 	ctx := r.Context()
 	id := r.PathValue("track")
-	if _, err := findTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
+	if _, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
 		return err
 	}
 	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
@@ -539,7 +552,7 @@ func (s *server) providerApply(w http.ResponseWriter, r *http.Request, u user) e
 	if version != body.Version {
 		return failure(409, "metadata_version_conflict")
 	}
-	track, err := findTrack(ctx, tx, catalogArgs(r, u), id)
+	track, err := findEditableTrack(ctx, tx, catalogArgs(r, u), id)
 	if err != nil {
 		return err
 	}

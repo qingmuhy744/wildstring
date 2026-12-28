@@ -63,6 +63,7 @@ func TestIntakeDraftApplyValidatesSnapshots(t *testing.T) {
 		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner')`, []any{owner}},
 		{`INSERT INTO sessions VALUES($1,$2,now()+interval '1 day')`, []any{tokenHash(id + "session"), owner}},
 		{`INSERT INTO libraries(id,name) VALUES($1,'Synthetic')`, []any{library}},
+		{`INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'manager')`, []any{owner, library}},
 		{`INSERT INTO music_sources(id,library_id,root) VALUES($1,$2,$3)`, []any{source, library, sourceDir}},
 		{`INSERT INTO music_intake_reviews(id,library_id,source_id,source_path,source_size,source_mtime,source_sha256,stage_root,state,metadata,issues) VALUES($1,$2,$3,'song.flac',$4,$5,$6,'stage','review','{"title":"Original","album":"Album","artists":["Artist"]}','[]')`, []any{item, library, source, info.Size(), info.ModTime().UnixNano(), hex.EncodeToString(digest[:])}},
 	} {

@@ -20,7 +20,7 @@ func readerTestServer(t *testing.T) (*server, *http.ServeMux) {
 	ctx, s := isolatedContractServer(t)
 
 	for _, role := range []string{"owner", "listener"} {
-		if _, err := s.db.Exec(ctx, `INSERT INTO users(id,username,profile,password_hash) VALUES($1,$1,$1,'x')`, role); err != nil {
+		if _, err := s.db.Exec(ctx, `INSERT INTO users(id,username,profile,password_hash) VALUES($1,$1,CASE WHEN $1='owner' THEN 'owner' ELSE 'user' END,'x')`, role); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.db.Exec(ctx, `INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')`, tokenHash(role), role); err != nil {
@@ -44,7 +44,7 @@ func TestReaderScopedConversationsAndAsk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO book_libraries(id,name) VALUES('lib','Restricted');
+	exec(`INSERT INTO book_libraries(id,name) VALUES('lib','Restricted'); INSERT INTO book_library_grants(library_id,user_id,role) VALUES('lib','owner','manager');
  INSERT INTO books(id,library_id,title,path,authors,sha256,reader_revision,chapters,total_chars)
  VALUES('book','lib','书名剧透','example.txt','[]','abc','rev1',
  '[{"blocks":[{"text":"海宁第一次到车站。"},{"text":"海宁写信。"},{"text":"海宁寄信。"},{"text":"海宁买票。"}]},
@@ -109,7 +109,7 @@ func TestReaderScopedConversationsAndAsk(t *testing.T) {
 	call("POST", base, scoped, 404)
 	exec("INSERT INTO book_library_grants VALUES('lib','listener')")
 	listenerPath := base + "/" + call("POST", base, scoped, 200)["id"].(string)
-	exec("DELETE FROM book_library_grants")
+	exec("DELETE FROM book_library_grants WHERE user_id='listener'")
 	call("GET", listenerPath, nil, 404)
 	call("PATCH", listenerPath, object{"title": "forbidden"}, 404)
 	call("DELETE", listenerPath+"/summary", nil, 404)
@@ -324,6 +324,7 @@ func TestBookRecapOnlyUsesFinishedLinesOfCurrentAudio(t *testing.T) {
 	s, mux := readerTestServer(t)
 	mux.HandleFunc("POST /api/v1/books/{book}/audiobook/recap", s.protected(s.recapBookAudiobook))
 	_, err := s.db.Exec(t.Context(), `INSERT INTO book_libraries(id,name) VALUES('shelf','Shelf');
+	INSERT INTO book_library_grants(library_id,user_id) VALUES('shelf','owner');
 	INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES('book','shelf','Example','[]','','','[]',0);
 	INSERT INTO book_audio_files(book_id,file_index,source_key,source_size,source_mtime_ns,managed_path,relative_name,duration_ms,codec,file_size,start_book_ms,chapter_title,source_sha256)
 	VALUES('book',0,'audio',0,0,'audio.mp3','audio.mp3',10000,'mp3',1,0,'Opening','current');

@@ -77,7 +77,7 @@ func TestPodcastPreviousPostgresImport(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO users(id,username,password_hash,profile) VALUES
-			('a','a','','owner'),('b','b','','listener'),('c','c','','listener');
+			('a','a','','owner'),('b','b','','user'),('c','c','','user');
 		INSERT INTO podcast_shows(id,title,feed_url,metadata,refresh_at) VALUES
 			('one','One','https://example.com/1','{"serial":true,"auto_update":true,"last_updated_at":"2021-01-02T10:11:12+08:00","update_interval_minutes":90}',NULL),
 			('two','Two','https://example.com/2','{"serial":true,"auto_update":true,"update_interval_minutes":60}','2030-01-01T00:00:00Z'),

@@ -262,9 +262,6 @@ func (imp *sqliteImporter) previewBatchCover(ctx context.Context, tx pgx.Tx, act
 	d := importedCover{ID: id}
 	c := agentCoverDraft{ID: id, Status: "pending"}
 	invalid := failure(409, "cover_candidate_changed")
-	if err := agentReviewPermission(actor); err != nil {
-		return c, err
-	}
 	var payload json.RawMessage
 	err := tx.QueryRow(ctx, `SELECT coalesce(c.before_values->>'track_id',''), coalesce(c.before_values->>'provider',''), c.payload
  FROM go_agent_drafts c JOIN go_agent_drafts p ON p.id=$1 AND p.user_id=c.user_id
@@ -336,7 +333,7 @@ func (imp *sqliteImporter) previewBatchCover(ctx context.Context, tx pgx.Tx, act
 		}
 		c.CandidateDigest, c.Release = candidate.Digest, match.Release
 	}
-	if _, err = s.agentValidateCover(ctx, tx, catalog, c); err != nil {
+	if _, err = s.validateCoverTargets(ctx, tx, catalog, c, findTrack); err != nil {
 		return c, err
 	}
 	c.PreviewDigest = coverPreviewDigest(c.SuggestionID, c.CandidateDigest, c.SourceVersion, c.ImageSHA, c.Targets)

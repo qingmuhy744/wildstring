@@ -2098,13 +2098,17 @@ test.describe('播客投放书签', () => {
     await report('paused', 1210);
     await expect.poll(() => writes.at(-1)?.event).toBe('pause');
     replaceBookmark(1200);
+    const resumedWrite = writes.length;
     await compact.getByRole('button', { name: '播放', exact: true }).click();
     await expect
       .poll(() => commands[1])
       .toMatchObject({ action: 'play_queue', position_ms: 1200000 });
     expect(reads).toEqual(['radio-6', 'radio-6']);
     await report('playing', 1200);
-    await expect.poll(() => writes.at(-1)?.event).toBe('play');
+    // A later progress tick may already have arrived when the assertion runs.
+    await expect
+      .poll(() => writes[resumedWrite])
+      .toMatchObject({ event: 'play', position_seconds: 1200 });
     await report('paused', 1212);
     await expect.poll(() => writes.at(-1)?.event).toBe('pause');
     await compact.getByRole('slider', { name: '播放进度', exact: true }).fill('1790');

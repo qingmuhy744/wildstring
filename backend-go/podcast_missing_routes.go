@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u user) error {
@@ -21,8 +23,8 @@ func (s *server) resolvePodcastQueue(w http.ResponseWriter, r *http.Request, u u
 		return nil
 	}
 	rows, err := s.db.Query(r.Context(), playbackEpisodes+` WHERE e.id=ANY($2)
-		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))`,
-		u.ID, body.EpisodeIDs, managesPodcasts(u))
+		AND EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1)`,
+		u.ID, body.EpisodeIDs)
 	if err != nil {
 		return err
 	}
@@ -231,10 +233,11 @@ func (s *server) podcastEpisodeActions(w http.ResponseWriter, r *http.Request, u
 	conflicts := map[string]int64{}
 	for _, id := range body.IDs {
 		var duration int64
-		if err := tx.QueryRow(ctx, `SELECT coalesce((metadata->>'duration_seconds')::numeric,0)::bigint FROM podcast_episodes WHERE id=$1 AND show_id=$2`, id, show).Scan(&duration); err != nil {
-			return err
-		}
-		if err := requireEpisode(r, tx, u, id); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT coalesce((metadata->>'duration_seconds')::numeric,0)::bigint FROM podcast_episodes
+			WHERE id=$1 AND show_id=$2 AND EXISTS(SELECT FROM podcast_visible_access WHERE user_id=$3 AND show_id=$2)`, id, show, u.ID).Scan(&duration); err != nil {
+			if err == pgx.ErrNoRows {
+				return failure(404, "podcast_episode_not_found")
+			}
 			return err
 		}
 		switch body.Action {

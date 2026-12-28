@@ -236,12 +236,14 @@ func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourc
 		// Persist the whole chunk inside a single PostgreSQL transaction using pgx.Batch.
 		var toInsert []preparedTrack
 		var existingUpdates []preparedTrack
+		ids = ids[:0]
 		for _, res := range results {
 			if res.err != nil {
 				failed++
 				fmt.Fprintf(os.Stderr, "import %q: %v\n", res.name, res.err)
 				continue
 			}
+			ids = append(ids, res.id)
 			if res.existingOnly {
 				if res.portable != nil || res.hasPortable {
 					existingUpdates = append(existingUpdates, res)
@@ -321,10 +323,18 @@ func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourc
 					return pErr
 				}
 			}
+			if err := restoreImportedTracks(ctx, tx, ids); err != nil {
+				_ = tx.Rollback(ctx)
+				return err
+			}
 			if cErr := tx.Commit(ctx); cErr != nil {
 				return cErr
 			}
 			imported += len(toInsert) + len(existingUpdates)
+		} else if len(ids) > 0 {
+			if err := restoreImportedTracks(ctx, db, ids); err != nil {
+				return err
+			}
 		}
 	}
 	if imported > 0 {
@@ -348,6 +358,9 @@ func commitPreparedTrack(ctx context.Context, db musicImportDatabase, media stri
 			if err := applyImportedMusicPortable(ctx, tx, media, p.id, p.portable); err != nil {
 				return err
 			}
+		}
+		if err := restoreImportedTracks(ctx, tx, []string{p.id}); err != nil {
+			return err
 		}
 		return tx.Commit(ctx)
 	}
@@ -374,6 +387,9 @@ func commitPreparedTrack(ctx context.Context, db musicImportDatabase, media stri
 		if err := applyImportedMusicPortable(ctx, tx, media, p.id, p.portable); err != nil {
 			return err
 		}
+	}
+	if err := restoreImportedTracks(ctx, tx, []string{p.id}); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -708,7 +724,10 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	return res
 }
 
+var errTrackUploadConflict = errors.New("track already exists")
+
 type importOverrides struct {
+	addOnly        bool
 	inPlace        bool
 	assetsCopied   *int
 	artist, album  string
@@ -739,6 +758,9 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 	var hasPortable bool
 	err := db.QueryRow(ctx, "SELECT t.relative_path,t.source_sha256,(p.track_id IS NOT NULL) FROM tracks t LEFT JOIN music_portable_imports p ON p.track_id=t.id WHERE t.id=$1", id).Scan(&existingPath, &sourceHash, &hasPortable)
 	if err == nil {
+		if overrides.addOnly {
+			return errTrackUploadConflict
+		}
 		existing = &existingTrackRef{relativePath: existingPath, sourceHash: sourceHash, hasPortable: hasPortable}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -748,17 +770,7 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		return p.err
 	}
 	if p.existingOnly {
-		tx, err := db.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback(ctx)
-		if p.portable != nil || p.hasPortable {
-			if err := applyImportedMusicPortable(ctx, tx, media, p.id, p.portable); err != nil {
-				return err
-			}
-		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := commitPreparedTrack(ctx, db, media, p); err != nil {
 			return err
 		}
 		invalidateGlobalCatalogCache()
@@ -769,13 +781,22 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		return err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
+	query := `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+	if overrides.addOnly {
+		query += ` ON CONFLICT DO NOTHING`
+	} else {
+		query += ` ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
 		size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
-		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`,
+		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`
+	}
+	result, err := tx.Exec(ctx, query,
 		p.id, p.library, p.relative, p.sizeBytes, p.mtimeNs, p.sortKey, p.searchText, p.metadata, p.lyrics, p.coverPath, p.sourceDigest)
 	if err != nil {
 		return err
+	}
+	if result.RowsAffected() == 0 {
+		return errTrackUploadConflict
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM track_artists WHERE track_id=$1", p.id); err != nil {
 		return err
@@ -810,6 +831,9 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		if _, err := saveMetadataEdit(ctx, tx, p.id, version, combined, trackRecord{RelativePath: p.relative}); err != nil {
 			return err
 		}
+	}
+	if err := restoreImportedTracks(ctx, tx, []string{p.id}); err != nil {
+		return err
 	}
 	finish, err := organizeImportedMusic(ctx, tx, media, library, p.id, p.relative, p.sourceDigest)
 	if err != nil {
@@ -954,6 +978,9 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	}
 	defer tx.Rollback(r.Context())
 	if _, err := tx.Exec(r.Context(), "INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,$3,$4)", id, input.Name, enabled, defaultAccess); err != nil {
+		return err
+	}
+	if err = grantInitialManager(r.Context(), tx, "music", id, input.InitialMemberID, u); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(r.Context(), "INSERT INTO music_library_storage(library_id,managed_root,mode) VALUES($1,$2,$3)", id, managedRoot, mode); err != nil {

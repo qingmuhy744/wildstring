@@ -17,9 +17,7 @@ const visibleMusicDraft = `(d.kind IS NULL OR d.kind NOT IN ('metadata','metadat
  SELECT 1 FROM jsonb_array_elements(CASE WHEN d.kind='metadata_batch' THEN d.payload->'items'
  ELSE jsonb_build_array(d.payload) END) target
  WHERE NOT EXISTS(SELECT 1 FROM tracks mt JOIN libraries ml ON ml.id=mt.library_id
- JOIN users mu ON mu.id=d.user_id WHERE mt.id=target->>'track_id' AND ml.enabled AND mu.enabled AND
- (mu.profile='owner' OR (mu.profile='librarian' AND EXISTS(
- SELECT 1 FROM user_library_access a WHERE a.user_id=mu.id AND a.library_id=ml.id))))))`
+ JOIN user_library_access g ON g.library_id=ml.id AND g.user_id=d.user_id WHERE mt.id=target->>'track_id' AND ml.enabled AND g.role IN ('editor','manager'))))`
 
 type agentProposal struct {
 	Kind      string          `json:"kind"`
@@ -107,6 +105,10 @@ func (s *server) createAgentProposal(r *http.Request, u user, raw json.RawMessag
 			}
 			if len(input.Evidence) == 0 {
 				return nil, "", failure(422, "agent_invalid_input")
+			}
+		} else if input.Kind == reviewKindPodcastTranscript {
+			if err := agentPodcastReviewManager(u); err != nil {
+				return nil, "", err
 			}
 		} else if err := agentReviewPermission(u); err != nil {
 			return nil, "", err

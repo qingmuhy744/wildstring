@@ -31,9 +31,6 @@ func (s *server) bookMetadataSourceState(r *http.Request) (object, error) {
 	return object{"items": items, "all_sources": all}, nil
 }
 func (s *server) bookMetadataSources(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(403, "permission_denied")
-	}
 	state, err := s.bookMetadataSourceState(r)
 	if err != nil {
 		return err
@@ -45,7 +42,7 @@ func (s *server) updateBookMetadataSources(w http.ResponseWriter, r *http.Reques
 	if err := requireClient(r); err != nil {
 		return err
 	}
-	if u.Profile != "owner" && u.Profile != "librarian" {
+	if u.Profile != "owner" {
 		return failure(403, "permission_denied")
 	}
 	var body struct {
@@ -154,8 +151,8 @@ func bookProviderYear(v any) any {
 	return n
 }
 func (s *server) searchBookMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(403, "permission_denied")
+	if err := s.requireBookAccess(r, u, "edit"); err != nil {
+		return err
 	}
 	_, title, _, _, _, _, err := s.bookRecord(r, u)
 	if err != nil {

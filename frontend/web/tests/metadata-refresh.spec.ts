@@ -89,6 +89,7 @@ test('歌曲、专辑、曲库手动更新先反馈再入队，保持当前音�
   const submitted: Record<string, unknown>[] = [];
   let release: (() => void) | undefined;
   await page.route('**/api/v1/manage/providers/refresh', async (route) => {
+    expect(route.request().headers()['x-wildstring-library']).toBe('main');
     const data = route.request().postDataJSON();
     submitted.push(data);
     await new Promise<void>((resolve) => {

@@ -40,7 +40,7 @@ func (s *server) agentPrepareReusedCover(r *http.Request, u user, title, sourceI
 			return nil, failure(422, "agent_invalid_input")
 		}
 		seen[target.TrackID] = true
-		track, err := findTrack(ctx, s.db, catalogArgs(r, u), target.TrackID)
+		track, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), target.TrackID)
 		if err != nil {
 			return nil, err
 		}

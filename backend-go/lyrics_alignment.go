@@ -207,11 +207,8 @@ func lyricsBase(doc object) alignmentBase {
 	return alignmentBase{doc["version"].(int), doc["file_version"].(string), doc["source_digest"].(string)}
 }
 func (s *server) alignmentState(r *http.Request, u user, db queryable) (trackRecord, object, error) {
-	if err := musicEditor(u); err != nil {
-		return trackRecord{}, nil, err
-	}
 	id := r.PathValue("track")
-	t, err := findTrack(r.Context(), db, catalogArgs(r, u), id)
+	t, err := findEditableTrack(r.Context(), db, catalogArgs(r, u), id)
 	if err != nil {
 		return t, nil, err
 	}

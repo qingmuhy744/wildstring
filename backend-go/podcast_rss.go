@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +93,7 @@ func optionalPositive(value string) any {
 }
 
 func rssDate(value string) time.Time {
-	for _, layout := range []string{time.RFC1123Z, time.RFC1123, time.RFC822Z, time.RFC822, time.RFC3339, "Mon, 2 Jan 2006 15:04:05 MST", "2 Jan 2006 15:04:05 -0700"} {
+	for _, layout := range []string{time.RFC1123Z, time.RFC1123, time.RFC822Z, time.RFC822, time.RFC3339, "Mon, 2 Jan 2006 15:04:05 MST", "2 Jan 2006 15:04:05 -0700", "2 Jan 2006 15:04:05 MST"} {
 		if result, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
 			return result.UTC()
 		}
@@ -230,7 +231,7 @@ func (s *server) registerRSS(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/podcasts/catalog-settings", s.protected(s.saveCatalogSettings))
 }
 
-func managesPodcasts(u user) bool { return u.Profile == "owner" || u.Profile == "librarian" }
+func managesPodcasts(u user) bool { return u.Profile == "owner" }
 
 func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
@@ -258,9 +259,9 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	var followed bool
 	err = s.db.QueryRow(r.Context(), `SELECT s.id,EXISTS(SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
 		FROM podcast_shows s WHERE (s.feed_url=ANY($2) OR EXISTS(SELECT 1 FROM podcast_feed_keys k
-		WHERE k.show_id=s.id AND k.key=ANY($4))) AND ($3 OR EXISTS(
-		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)) LIMIT 1`,
-		u.ID, []string{input.String(), feed.url}, managesPodcasts(u), []string{podcastFeedIdentity(input), feedIdentityOf(feed.url)}).Scan(&id, &followed)
+		WHERE k.show_id=s.id AND k.key=ANY($3))) AND EXISTS(
+		SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1) LIMIT 1`,
+		u.ID, []string{input.String(), feed.url}, []string{podcastFeedIdentity(input), feedIdentityOf(feed.url)}).Scan(&id, &followed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -307,7 +308,7 @@ func (s *server) canSubscribeRSS(ctx context.Context, u user, body feedInput) er
 		return nil
 	}
 	var allowed bool
-	if err := s.db.QueryRow(ctx, "SELECT allow_user_subscriptions FROM podcast_catalog_settings").Scan(&allowed); err != nil {
+	if err := s.db.QueryRow(ctx, "SELECT allow_user_subscriptions AND NOT ($1=ANY(blocked_user_ids)) FROM podcast_catalog_settings", u.ID).Scan(&allowed); err != nil {
 		return err
 	}
 	if !allowed {
@@ -557,8 +558,8 @@ func (s *server) refreshStoredRSS(ctx context.Context, id string) error {
 }
 
 func (s *server) refreshRSS(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	if err := s.podcastRole(r, u, r.PathValue("show"), true); err != nil {
+		return err
 	}
 	if err := s.refreshStoredRSS(r.Context(), r.PathValue("show")); err != nil {
 		return err
@@ -567,7 +568,9 @@ func (s *server) refreshRSS(w http.ResponseWriter, r *http.Request, u user) erro
 }
 
 func (s *server) readRefreshIDs(ctx context.Context, due bool) ([]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT id FROM podcast_shows WHERE feed_url<>'' AND (NOT $1 OR (refresh_at<=now() AND EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=podcast_shows.id)))
+	rows, err := s.db.Query(ctx, `SELECT id FROM podcast_shows s WHERE feed_url<>'' AND
+		CASE WHEN $1 THEN refresh_at<=now() AND EXISTS(SELECT FROM podcast_follows f WHERE f.show_id=s.id)
+		ELSE EXISTS(SELECT FROM podcast_publications p WHERE p.show_id=s.id AND p.library_id='family') END
 		ORDER BY refresh_at NULLS LAST,id`, due)
 	if err != nil {
 		return nil, err
@@ -576,8 +579,8 @@ func (s *server) readRefreshIDs(ctx context.Context, due bool) ([]string, error)
 }
 
 func (s *server) refreshAllRSS(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	if err := s.requirePodcastDirectoryManager(r, u); err != nil {
+		return err
 	}
 	ids, err := s.readRefreshIDs(r.Context(), false)
 	if err != nil {
@@ -594,9 +597,6 @@ func (s *server) refreshAllRSS(w http.ResponseWriter, r *http.Request, u user) e
 }
 
 func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
-	}
 	var body struct {
 		feedInput
 		Title *string `json:"title"`
@@ -607,6 +607,9 @@ func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u use
 	if !body.valid() || body.FeedURL != "" || body.ItunesID != nil {
 		return failure(422, "invalid_podcast_settings")
 	}
+	if err := s.podcastRole(r, u, r.PathValue("show"), body.advanced() || body.Title == nil); err != nil {
+		return err
+	}
 	patch := settingsDocument(body.feedInput)
 	if body.Title != nil {
 		title := trimText(*body.Title, 256)
@@ -615,16 +618,37 @@ func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u use
 		}
 		patch["title_override"] = title
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE podcast_shows SET title=coalesce($2::jsonb->>'title_override',title),
-		metadata=metadata||$2::jsonb,refresh_at=CASE WHEN feed_url<>'' AND
-		((metadata||$2::jsonb)->>'auto_update')::boolean THEN
-		now()+make_interval(mins=>((metadata||$2::jsonb)->>'update_interval_minutes')::int) END WHERE id=$1`,
-		r.PathValue("show"), patch)
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if result.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	id := r.PathValue("show")
+	var before string
+	if err = tx.QueryRow(ctx, "SELECT title FROM podcast_shows WHERE id=$1 FOR UPDATE", id).Scan(&before); errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_not_found")
+	} else if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE podcast_shows SET title=coalesce($2::jsonb->>'title_override',title),
+		metadata=metadata||$2::jsonb,refresh_at=CASE WHEN feed_url<>'' AND
+		((metadata||$2::jsonb)->>'auto_update')::boolean THEN
+		now()+make_interval(mins=>((metadata||$2::jsonb)->>'update_interval_minutes')::int) END WHERE id=$1`,
+		id, patch)
+	if err != nil {
+		return err
+	}
+	if title, ok := patch["title_override"].(string); ok && title != before {
+		if _, err = tx.Exec(ctx, "UPDATE podcast_publications SET title=$2 WHERE show_id=$1", id, title); err != nil {
+			return err
+		}
+		if err = auditSharing(ctx, tx, u, "podcast", "family", "title", id, object{"before": before, "after": title}); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
 	}
 	return s.podcast(w, r, u)
 }
@@ -632,10 +656,15 @@ func (s *server) updateRSSSettings(w http.ResponseWriter, r *http.Request, u use
 func (s *server) catalogSettings(w http.ResponseWriter, r *http.Request, u user) error {
 	var allowed bool
 	var version int
-	if err := s.db.QueryRow(r.Context(), "SELECT allow_user_subscriptions,version FROM podcast_catalog_settings").Scan(&allowed, &version); err != nil {
+	var blocked []string
+	if err := s.db.QueryRow(r.Context(), "SELECT allow_user_subscriptions,version,blocked_user_ids FROM podcast_catalog_settings").Scan(&allowed, &version, &blocked); err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"version": version, "allow_user_subscriptions": allowed, "can_add": allowed || managesPodcasts(u)})
+	policy := object{"version": version, "allow_user_subscriptions": allowed, "can_add": managesPodcasts(u) || (allowed && !slices.Contains(blocked, u.ID))}
+	if u.Profile == "owner" {
+		policy["blocked_user_ids"] = blocked
+	}
+	writeJSON(w, 200, policy)
 	return nil
 }
 
@@ -644,8 +673,9 @@ func (s *server) saveCatalogSettings(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	var body struct {
-		Version int   `json:"version"`
-		Allowed *bool `json:"allow_user_subscriptions"`
+		Version int      `json:"version"`
+		Allowed *bool    `json:"allow_user_subscriptions"`
+		Blocked []string `json:"blocked_user_ids"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -653,8 +683,17 @@ func (s *server) saveCatalogSettings(w http.ResponseWriter, r *http.Request, u u
 	if body.Version < 1 || body.Allowed == nil {
 		return failure(422, "invalid_podcast_settings")
 	}
+	if body.Blocked != nil {
+		var valid bool
+		if err := s.db.QueryRow(r.Context(), "SELECT count(*)=cardinality($1::text[]) FROM users WHERE id=ANY($1)", body.Blocked).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return failure(422, "invalid_podcast_settings")
+		}
+	}
 	result, err := s.db.Exec(r.Context(), `UPDATE podcast_catalog_settings SET allow_user_subscriptions=$1,
-		version=version+1 WHERE version=$2`, *body.Allowed, body.Version)
+		blocked_user_ids=COALESCE($3,blocked_user_ids),version=version+1 WHERE version=$2`, *body.Allowed, body.Version, body.Blocked)
 	if err != nil {
 		return err
 	}

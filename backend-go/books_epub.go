@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -196,9 +197,9 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 	}
 	return chapter, nil
 }
-func storeBookAssets(r *http.Request, tx pgx.Tx, bookID string, assets map[string][]byte) error {
+func storeBookAssets(ctx context.Context, tx pgx.Tx, bookID string, assets map[string][]byte) error {
 	for key, data := range assets {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO book_ebook_assets(book_id,asset_key,data) VALUES($1,$2,$3)`, bookID, key, data); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO book_ebook_assets(book_id,asset_key,data) VALUES($1,$2,$3)`, bookID, key, data); err != nil {
 			return err
 		}
 	}

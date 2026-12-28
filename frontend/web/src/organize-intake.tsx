@@ -39,7 +39,9 @@ export function OrganizeIntake({
     void api<{ items: BookLibrary[] }>('/book-libraries', { signal: request.signal })
       .then(({ items }) => {
         if (!request.signal.aborted)
-          setBooks(items.filter((item) => item.storage_backend !== 'gdrive'));
+          setBooks(
+            items.filter((item) => item.role === 'manager' && item.storage_backend !== 'gdrive'),
+          );
       })
       .catch(() => {
         if (!request.signal.aborted) setBookError(true);
@@ -51,7 +53,7 @@ export function OrganizeIntake({
     setMusicError(false);
     void api<MusicLibrary[]>('/libraries', { signal: request.signal })
       .then((items) => {
-        if (!request.signal.aborted) setMusic(items);
+        if (!request.signal.aborted) setMusic(items.filter((item) => item.role === 'manager'));
       })
       .catch(() => {
         if (!request.signal.aborted) setMusicError(true);
@@ -59,7 +61,10 @@ export function OrganizeIntake({
     return () => request.abort();
   }, [musicRevision]);
   useEffect(() => {
-    const refresh = () => setMusicRevision((value) => value + 1);
+    const refresh = () => {
+      setMusicRevision((value) => value + 1);
+      setBookRevision((value) => value + 1);
+    };
     window.addEventListener('wildstring:libraries-updated', refresh);
     window.addEventListener('wildstring:library-access-changed', refresh);
     return () => {

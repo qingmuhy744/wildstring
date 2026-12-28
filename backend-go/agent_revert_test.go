@@ -40,13 +40,15 @@ func TestPlaylistPatchApprovalAndRevert(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','listener')`, []any{userID}},
+		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','user')`, []any{userID}},
 		{`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')`, []any{tokenHash(prefix + "session"), userID}},
 		{`INSERT INTO libraries(id,name) VALUES($1,'Visible'),($2,'Hidden')`, []any{visible, hidden}},
 		{`INSERT INTO user_library_access VALUES($1,$2)`, []any{userID, visible}},
 		{`INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES($1,$2,'1',1,1,'1','1','{"status":"available"}'),($3,$2,'2',1,1,'2','2','{"status":"available"}'),($4,$2,'3',1,1,'3','3','{"status":"available"}'),($5,$6,'hidden',1,1,'h','h','{"status":"available"}')`, []any{prefix + "1", visible, prefix + "2", prefix + "3", prefix + "hidden-track", hidden}},
 		{`INSERT INTO playlists(id,user_id,name,kind) VALUES($1,$2,'Before','manual')`, []any{prefix + "playlist", userID}},
 		{`INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES($1,$2,1),($1,$3,2),($1,$4,3)`, []any{prefix + "playlist", prefix + "1", prefix + "hidden-track", prefix + "2"}},
+		{`WITH missing AS (INSERT INTO user_track_state(user_id,snapshot) VALUES($1,'{"title":"Lost"}') RETURNING entry_id)
+			INSERT INTO playlist_tracks(playlist_id,missing_id,position) SELECT $2,entry_id,4 FROM missing`, []any{userID, prefix + "playlist"}},
 	} {
 		if _, err = db.Exec(ctx, statement.sql, statement.args...); err != nil {
 			t.Fatal(err)
@@ -94,14 +96,14 @@ func TestPlaylistPatchApprovalAndRevert(t *testing.T) {
 	}
 	var ids []string
 	var version int
-	if err = db.QueryRow(ctx, `SELECT version,(SELECT array_agg(track_id ORDER BY position) FROM playlist_tracks WHERE playlist_id=$1) FROM playlists WHERE id=$1`, prefix+"playlist").Scan(&version, &ids); err != nil || version != 2 || strings.Join(ids, ",") != strings.Join([]string{prefix + "hidden-track", prefix + "2", prefix + "3"}, ",") {
+	if err = db.QueryRow(ctx, `SELECT version,(SELECT array_agg(coalesce(track_id,'lost') ORDER BY position) FROM playlist_tracks WHERE playlist_id=$1) FROM playlists WHERE id=$1`, prefix+"playlist").Scan(&version, &ids); err != nil || version != 2 || strings.Join(ids, ",") != strings.Join([]string{prefix + "hidden-track", prefix + "2", "lost", prefix + "3"}, ",") {
 		t.Fatalf("patch: %d %v %v", version, ids, err)
 	}
 	w = call("POST", base+draft+"/revert", `{"version":1}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"reverted"`) {
 		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
 	}
-	if err = db.QueryRow(ctx, `SELECT version,(SELECT array_agg(track_id ORDER BY position) FROM playlist_tracks WHERE playlist_id=$1) FROM playlists WHERE id=$1`, prefix+"playlist").Scan(&version, &ids); err != nil || version != 3 || strings.Join(ids, ",") != strings.Join([]string{prefix + "1", prefix + "hidden-track", prefix + "2"}, ",") {
+	if err = db.QueryRow(ctx, `SELECT version,(SELECT array_agg(coalesce(track_id,'lost') ORDER BY position) FROM playlist_tracks WHERE playlist_id=$1) FROM playlists WHERE id=$1`, prefix+"playlist").Scan(&version, &ids); err != nil || version != 3 || strings.Join(ids, ",") != strings.Join([]string{prefix + "1", prefix + "hidden-track", prefix + "2", "lost"}, ",") {
 		t.Fatalf("restored: %d %v %v", version, ids, err)
 	}
 	w = call("POST", base+draft+"/revert", `{"version":1}`)

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -278,7 +280,7 @@ func (s *server) appendPlaylistTracks(w http.ResponseWriter, r *http.Request, u 
 			}
 		}
 		var count int
-		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 UNION SELECT unnest($2::text[])) members`, id, body.TrackIDs).Scan(&count); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT track_id,missing_id FROM playlist_tracks WHERE playlist_id=$1 UNION SELECT unnest($2::text[]),NULL::bigint) members`, id, body.TrackIDs).Scan(&count); err != nil {
 			return err
 		}
 		if count > 5000 {
@@ -332,7 +334,12 @@ func (s *server) renamePlaylist(w http.ResponseWriter, r *http.Request, u user) 
 func (s *server) deletePlaylist(w http.ResponseWriter, r *http.Request, u user) error {
 	version, _ := strconv.Atoi(r.URL.Query().Get("version"))
 	return s.mutatePlaylist(w, r, u, version, func(tx pgx.Tx, id string) error {
-		_, err := tx.Exec(r.Context(), "DELETE FROM playlists WHERE id=$1", id)
+		if _, err := tx.Exec(r.Context(), "DELETE FROM playlists WHERE id=$1", id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `DELETE FROM user_track_state s
+			WHERE user_id=$1 AND track_id IS NULL AND NOT loved
+			AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.missing_id=s.entry_id)`, u.ID)
 		return err
 	}, true)
 }
@@ -358,19 +365,41 @@ type playlistSlot struct {
 	Visible, Available bool
 }
 
-func playlistSlots(r *http.Request, tx pgx.Tx, u user, id string) ([]playlistSlot, error) {
-	rows, err := tx.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
- SELECT p.track_id,v.id IS NOT NULL,coalesce(v.metadata->>'status'='available',false)
+func playlistSlots(ctx context.Context, db rowsQuerier, u user, id string) ([]playlistSlot, error) {
+	rows, err := db.Query(ctx, `WITH visible AS (`+visibleTracks+`)
+ SELECT coalesce(p.track_id,''),v.id IS NOT NULL,coalesce(v.metadata->>'status'='available',false)
  FROM playlist_tracks p LEFT JOIN visible v ON v.id=p.track_id
- WHERE p.playlist_id=$4 ORDER BY p.position,p.track_id`, u.ID, u.Profile, "", id)
+ WHERE p.playlist_id=$4 ORDER BY p.position,p.entry_id`, u.ID, u.Profile, "", id)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[playlistSlot])
 }
 
-func setPlaylistOrder(r *http.Request, tx pgx.Tx, id string, ids []string) error {
-	_, err := tx.Exec(r.Context(), `UPDATE playlist_tracks p SET position=input.position FROM unnest($2::text[]) WITH ORDINALITY input(track_id,position) WHERE p.playlist_id=$1 AND p.track_id=input.track_id`, id, ids)
+// Empty IDs only appear in server-side order lists. Missing slots stay in
+// relative order, including when a draft removes tracks before them.
+func setPlaylistOrder(ctx context.Context, tx pgx.Tx, id string, ids []string, replace bool) error {
+	if replace {
+		if _, err := tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id IS NOT NULL`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO playlist_tracks(playlist_id,track_id,position)
+			SELECT $1,id,ordinality FROM unnest($2::text[]) WITH ORDINALITY tracks(id,ordinality) WHERE id<>''`, id, ids); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec(ctx, `UPDATE playlist_tracks p SET position=input.position
+		FROM unnest($2::text[]) WITH ORDINALITY input(track_id,position)
+		WHERE p.playlist_id=$1 AND p.track_id=input.track_id`, id, ids); err != nil {
+		return err
+	}
+	if !slices.Contains(ids, "") {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `WITH missing AS (
+		SELECT entry_id,row_number() OVER (ORDER BY position,entry_id) AS n
+		FROM playlist_tracks WHERE playlist_id=$1 AND track_id IS NULL
+	) UPDATE playlist_tracks p SET position=positions[missing.n]
+	FROM missing, (SELECT array_positions($2::text[],'') AS positions) input WHERE p.entry_id=missing.entry_id`, id, ids)
 	return err
 }
 
@@ -389,7 +418,7 @@ func (s *server) orderPlaylist(w http.ResponseWriter, r *http.Request, u user) e
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
-		slots, err := playlistSlots(r, tx, u, id)
+		slots, err := playlistSlots(r.Context(), tx, u, id)
 		if err != nil {
 			return err
 		}
@@ -423,7 +452,7 @@ func (s *server) orderPlaylist(w http.ResponseWriter, r *http.Request, u user) e
 			}
 			delete(allowed, track)
 		}
-		return setPlaylistOrder(r, tx, id, ids)
+		return setPlaylistOrder(r.Context(), tx, id, ids, false)
 	}, false)
 }
 
@@ -443,7 +472,7 @@ func (s *server) movePlaylistTrack(w http.ResponseWriter, r *http.Request, u use
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
-		slots, err := playlistSlots(r, tx, u, id)
+		slots, err := playlistSlots(r.Context(), tx, u, id)
 		if err != nil {
 			return err
 		}
@@ -468,7 +497,7 @@ func (s *server) movePlaylistTrack(w http.ResponseWriter, r *http.Request, u use
 			from, to := positions[index], positions[target]
 			ids[from], ids[to] = ids[to], ids[from]
 		}
-		return setPlaylistOrder(r, tx, id, ids)
+		return setPlaylistOrder(r.Context(), tx, id, ids, false)
 	}, false)
 }
 

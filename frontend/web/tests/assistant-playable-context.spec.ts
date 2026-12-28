@@ -1,6 +1,5 @@
-import { mockAssistantModel, readingModel } from './helpers';
+import { openBookLibrary, mockAssistantModel, readingModel, test, login, section } from './helpers';
 import { expect, type Page } from '@playwright/test';
-import { test, login, section } from './helpers';
 import { evidence } from './alpha20-evidence';
 
 async function chat(page: Page, ids: string[]) {
@@ -39,6 +38,7 @@ for (const patch of [false, true])
       const ids = Array.from({ length: 6 }, (_, i) => tracks[i % tracks.length].id);
       const draft = {
         id: 'mix',
+        can_apply: true,
         kind: 'playlist',
         status: 'pending',
         title: '沿着海岸听到天亮',
@@ -143,7 +143,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
   ).json();
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,
@@ -219,7 +219,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
       }),
     );
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(library_id);
+    await openBookLibrary(page, library_id);
     await page
       .locator('.bookshelf-grid')
       .getByRole('button', { name: /海边来信/ })
@@ -301,6 +301,7 @@ test('草案失权与重试，纯移除不提供试听，切换会话取消在�
     return r.fulfill({
       json: {
         id: 'retry',
+        can_apply: true,
         kind: 'playlist',
         title: '修订歌单',
         status: 'pending',
@@ -355,7 +356,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
   ).json();
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,
@@ -494,7 +495,7 @@ test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', asyn
   ).json();
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,

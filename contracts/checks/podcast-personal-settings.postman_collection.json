@@ -1,7 +1,8 @@
 {
   "info": {
     "name": "WildString personal podcast policies and access",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run only on the isolated Storage Resource Fixture with synthetic RSS, owner access to the marker and no pre-existing user data."
   },
   "variable": [
     {
@@ -41,7 +42,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('owner_id',pm.response.json().id);"
             ]
           }
         }
@@ -203,7 +205,34 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('download_deadline',Date.now()+15000);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06a Wait for the automatic download window",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts/{{show}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const pending=pm.response.json().episodes.some(e=>['queued','downloading'].includes(e.download_status));",
+              "if(pending && Date.now()<pm.collectionVariables.get('download_deadline')){pm.execution.setNextRequest(pm.info.requestName);setTimeout(()=>{},500);}"
             ]
           }
         }
@@ -226,7 +255,7 @@
         "url": "{{base_url}}/api/v1/manage/users",
         "body": {
           "mode": "raw",
-          "raw": "{\"username\": \"policy-listener\", \"password\": \"disposable-policy-password\", \"library_ids\": []}",
+          "raw": "{\"username\": \"policy-member\", \"password\": \"disposable-policy-password\", \"library_ids\": [], \"profile\": \"user\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -240,7 +269,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('HTTP 201',()=>pm.response.to.have.status(201));"
+              "pm.test('HTTP 201',()=>pm.response.to.have.status(201));",
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
             ]
           }
         }
@@ -271,7 +301,7 @@
       ]
     },
     {
-      "name": "09 Login listener",
+      "name": "09 Login member",
       "request": {
         "method": "POST",
         "header": [
@@ -287,7 +317,7 @@
         "url": "{{base_url}}/api/v1/auth/login",
         "body": {
           "mode": "raw",
-          "raw": "{\"username\": \"policy-listener\", \"password\": \"disposable-policy-password\"}",
+          "raw": "{\"username\": \"policy-member\", \"password\": \"disposable-policy-password\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -418,7 +448,7 @@
       ]
     },
     {
-      "name": "14 Add shared feed through permitted operation",
+      "name": "14 Add the feed to the personal catalogue",
       "request": {
         "method": "POST",
         "header": [
@@ -449,7 +479,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.test('same shared programme',()=>pm.expect(pm.response.json().podcast.id).to.eql(pm.collectionVariables.get('show')));"
+              "pm.test('same source programme',()=>pm.expect(pm.response.json().podcast.id).to.eql(pm.collectionVariables.get('show')));"
             ]
           }
         }
@@ -481,7 +511,7 @@
       ]
     },
     {
-      "name": "16 Listener latest three",
+      "name": "16 Member latest three",
       "request": {
         "method": "PUT",
         "header": [
@@ -769,7 +799,7 @@
       ]
     },
     {
-      "name": "24 Logout listener",
+      "name": "24 Logout member",
       "request": {
         "method": "POST",
         "header": [
@@ -855,7 +885,92 @@
       ]
     },
     {
-      "name": "26a Reconcile unchanged RSS",
+      "name": "26a Join the shared directory as manager",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/podcast/family/members/{{owner_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"role\": \"manager\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26b Owner cannot manage a private RSS by ID",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts/{{show}}/refresh"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26c Publish before managing the programme",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts/{{show}}/share"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26d Reconcile unchanged shared RSS",
       "request": {
         "method": "POST",
         "header": [
@@ -880,7 +995,7 @@
       ]
     },
     {
-      "name": "26b Reconcile unchanged RSS again",
+      "name": "26e Reconcile unchanged shared RSS again",
       "request": {
         "method": "POST",
         "header": [
@@ -953,6 +1068,18 @@
           }
         }
       ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if(!/^http:\\/\\/(127\\.0\\.0\\.1|localhost):\\d+$/.test(pm.variables.get('base_url'))) throw new Error('Local isolated fixture required');",
+          "if(!pm.collectionVariables.get('run_id'))pm.collectionVariables.set('run_id',String(Date.now()));"
+        ]
+      }
     }
   ]
 }

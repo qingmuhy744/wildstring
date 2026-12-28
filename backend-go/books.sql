@@ -1,11 +1,14 @@
 CREATE TABLE IF NOT EXISTS book_libraries (
- id text PRIMARY KEY, name text NOT NULL, default_access text NOT NULL DEFAULT 'restricted',
+ id text PRIMARY KEY, name text NOT NULL,
  auto_pair boolean NOT NULL DEFAULT true, version integer NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS book_library_grants (
  library_id text REFERENCES book_libraries ON DELETE CASCADE, user_id text REFERENCES users ON DELETE CASCADE,
  PRIMARY KEY(library_id,user_id)
 );
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS require_confirmation boolean NOT NULL DEFAULT false;
+ALTER TABLE book_library_grants ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'viewer' CHECK(role IN ('viewer','contributor','editor','manager')),
+ ADD COLUMN IF NOT EXISTS displayed boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS books (
  id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
  title text NOT NULL, authors jsonb NOT NULL, path text NOT NULL, sha256 text NOT NULL,
@@ -122,3 +125,22 @@ CREATE TABLE IF NOT EXISTS book_listening_history (
  PRIMARY KEY(book_id,user_id,sha256,relative_name,start_file_ms,end_file_ms),
  FOREIGN KEY(book_id,user_id) REFERENCES book_listening_progress ON UPDATE CASCADE ON DELETE CASCADE
 );
+
+ALTER TABLE books
+ ADD COLUMN IF NOT EXISTS added_by text REFERENCES users ON DELETE SET NULL,
+ ADD COLUMN IF NOT EXISTS used_by_other boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS trashed_at timestamptz;
+
+-- Keep just one bit after a reader clears their progress or deletes a note.
+CREATE OR REPLACE FUNCTION mark_shared_book_used() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE books SET used_by_other=true WHERE id=NEW.book_id AND added_by<>NEW.user_id AND NOT used_by_other;
+ RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER shared_book_read AFTER INSERT ON book_reading_progress
+ FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
+CREATE OR REPLACE TRIGGER shared_book_listened AFTER INSERT ON book_listening_progress
+ FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
+CREATE OR REPLACE TRIGGER shared_book_noted AFTER INSERT ON book_personal_items
+ FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();

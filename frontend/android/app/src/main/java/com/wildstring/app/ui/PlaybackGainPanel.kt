@@ -74,8 +74,10 @@ import kotlinx.coroutines.launch
         }
         record?.let { data ->
             Text(stringResource(R.string.gain_panel_status_summary, data.get("requested_db").asFloat.toString(), data.get("applied_db").asFloat.toString()) + if (data.flag("limited")) stringResource(R.string.gain_panel_peak_limited_suffix) else "")
-            if (account.account?.isOwner == true) TextButton({ scope.launch { action.run {
-                vm.repository.feature("manage/tracks/${track.id}/analyze-loudness", "POST"); load(false); action.message = AppLanguage.string(R.string.gain_panel_analysis_enqueued)
+            val manager = account.libraries.any { it.id == track.libraryId && it.role == com.wildstring.app.data.LibraryRole.Manager }
+            if (manager) TextButton({ scope.launch { action.run {
+                vm.repository.feature("manage/tracks/${track.id}/analyze-loudness", "POST",
+                    query = mapOf("library_id" to requireNotNull(track.libraryId))); load(false); action.message = AppLanguage.string(R.string.gain_panel_analysis_enqueued)
             } } }, enabled = !action.busy && !scanning) { Text(if (scanning) stringResource(R.string.gain_panel_analyzing) else stringResource(R.string.gain_panel_analyze_loudness)) }
             data.getAsJsonObject("analysis").text("error").takeIf { it.isNotBlank() }?.let { Text(stringResource(R.string.gain_panel_analysis_incomplete, it)) }
         }

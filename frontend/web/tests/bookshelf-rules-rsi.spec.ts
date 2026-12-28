@@ -1,10 +1,10 @@
+import { openBookLibrary, grantRole, login, manageTab, section, test } from './helpers';
 import { expect, type Page, type Locator } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { login, manageTab, section, test } from './helpers';
 import type { AgentDraft } from '../src/agent-api';
 
 test.use({ serviceWorkers: 'block' });
@@ -75,7 +75,6 @@ async function seed(page: Page, source: string, name: string) {
     headers,
     data: {
       name,
-      default_access: 'restricted',
       auto_pair: false,
       source_roots: [source],
       paused_source_roots: [source],
@@ -246,19 +245,15 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
     const name = '海港分馆';
     const { url, id, managed_root } = await seed(page, source, name);
     libraryUrl = url;
-    for (const profile of ['librarian', 'editor']) {
-      const username = `rules-${profile}-${randomUUID().slice(0, 8)}`,
+    for (const role of ['manager', 'editor'] as const) {
+      const username = `rules-${role}-${randomUUID().slice(0, 8)}`,
         password = 'rules-test-password';
       const account = await page.request.post('/api/v1/manage/users', {
         headers,
-        data: { username, password, profile },
+        data: { username, password, profile: 'user', library_ids: [] },
       });
       expect(account.ok()).toBeTruthy();
-      const grant = await page.request.put(url + '/access/' + (await account.json()).id, {
-        headers,
-        data: { granted: true },
-      });
-      expect(grant.ok()).toBeTruthy();
+      await grantRole(page.request, 'book/' + id, (await account.json()).id, role);
       const ctx = await browser.newContext({
         baseURL: new URL(page.url()).origin,
         locale: 'zh-CN',
@@ -276,7 +271,7 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
         ).toBeTruthy();
         await member.goto('/');
         await expect(member.locator('.app-shell')).toBeVisible();
-        if (profile === 'librarian') {
+        if (role === 'manager') {
           const rules = await openRules(member, name);
           await edit(rules);
           await expect(member.locator('body')).not.toContainText(source);
@@ -290,7 +285,7 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
             .toEqual({ 北岸: '北岸来信' });
           await expect(rules.getByLabel('规范系列名')).toHaveValue('北岸来信');
           await section(member, '书架');
-          await member.getByLabel('书库', { exact: true }).selectOption(id);
+          await openBookLibrary(member, id);
           await member.getByLabel('全部系列').selectOption('北岸来信');
           await expect(member.locator('.bookshelf-grid')).toContainText('雾中的灯塔');
           await openRules(member, name);
@@ -331,9 +326,8 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
           await expect(rules.getByLabel('清洗词条')).toHaveValue('修订版');
           await expect(rules.getByText('没有需要变更的现有书目')).toBeVisible();
         } else {
-          await section(member, '管理中心');
           await expect(
-            member.locator('.management').getByRole('button', { name: /^书架/ }),
+            member.locator('.sidebar').getByRole('button', { name: '管理中心' }),
           ).toHaveCount(0);
           await section(member, '待确认');
           await expect(member.getByRole('button', { name: '接受并应用' })).toHaveCount(0);

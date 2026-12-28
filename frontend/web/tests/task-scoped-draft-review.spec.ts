@@ -9,6 +9,7 @@ function draft(id: string, status = 'pending') {
   return {
     id,
     title: '海岸来信 · ' + id,
+    can_apply: true,
     kind: 'playlist',
     payload: { track_ids: [], name: '夜航' },
     before: {},
@@ -117,13 +118,20 @@ test('任务中 403 和 404 独立提示，批整理结果直达本批', async (
     id: 'book' + i,
     title,
     library_id: 'shelf',
+    role: 'manager',
     has_ebook: true,
     authors: [],
     narrators: [],
     progress_status: 'unread',
   }));
   await page.route('**/api/v1/book-libraries', (r) =>
-    r.fulfill({ json: { items: [{ id: 'shelf', name: '阅读室' }] } }),
+    r.fulfill({
+      json: {
+        items: [
+          { id: 'shelf', name: '阅读室', role: 'manager', displayed: true, storage_mode: 'copy' },
+        ],
+      },
+    }),
   );
   await page.route('**/api/v1/books?*', (r) =>
     r.fulfill({

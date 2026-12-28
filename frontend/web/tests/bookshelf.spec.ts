@@ -1,11 +1,21 @@
-import { readingModel } from './helpers';
+import {
+  openBookLibrary,
+  grantRole,
+  newTestShelf,
+  readingModel,
+  captureExperience,
+  captureThemes,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { captureExperience, captureThemes, login, manageTab, section, test } from './helpers';
 
 function encodeVarint(value: number): number[] {
   const bytes: number[] = [];
@@ -87,7 +97,7 @@ async function uploadReaderFixture(
   });
   expect(library.status()).toBe(201);
   const { id: libraryId } = await library.json();
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers: bookClientHeaders,
     multipart: {
       library_id: libraryId,
@@ -121,7 +131,7 @@ test('从详情点阅读后返回书籍，迟到详情响应不会重开阅读�
   const title = `短篇返回 ${info.project.name} ${Date.now()}`;
   const { id, libraryId } = await uploadReaderFixture(page, title);
   await section(page, '书架');
-  await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+  await openBookLibrary(page, libraryId);
   const card = page.locator('.bookshelf-grid').getByRole('button', { name: new RegExp(title) });
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -436,7 +446,7 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
       ).ok(),
     ).toBe(true);
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+    await openBookLibrary(page, libraryId);
     await page
       .locator('.bookshelf-grid')
       .getByRole('button', { name: new RegExp(title) })
@@ -642,7 +652,7 @@ test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMob
     ).toBe(true);
 
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+    await openBookLibrary(page, libraryId);
     const card = page.locator('.bookshelf-grid').getByRole('button', { name: new RegExp(title) });
     await expect(card).toContainText('读至 第一章');
     await expect(card).toContainText('听至 第二章 · 0:00');
@@ -1158,7 +1168,7 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   const title = `退出阅读 ${info.project.name} ${Date.now()}`;
   const { id, libraryId } = await uploadReaderFixture(page, title);
   await section(page, '书架');
-  await page.getByRole('combobox', { name: '书库', exact: true }).selectOption(libraryId);
+  await openBookLibrary(page, libraryId);
   const card = page.locator('.bookshelf-grid').getByRole('button', { name: new RegExp(title) });
   await card.click();
   await page.getByRole('button', { name: '阅读', exact: true }).click();
@@ -1235,7 +1245,7 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
     data: { name: title },
   });
   expect(library.status()).toBe(201);
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: (await library.json()).id,
@@ -1437,7 +1447,7 @@ test('阅读位置在滚动、分页和视口重排之间保留到字符', async
     data: { name: title },
   });
   expect(library.status()).toBe(201);
-  const created = await page.request.post('/api/v1/books/upload', {
+  const created = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: (await library.json()).id,
@@ -1557,7 +1567,7 @@ test('服务端托管外部阅读字体上传、应用与删除', async ({ page 
   };
   try {
     const { id } = await (
-      await page.request.post('/api/v1/books/upload', {
+      await page.request.post('/api/v1/books', {
         headers,
         multipart: {
           library_id,
@@ -1638,12 +1648,14 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   await expect(page.getByText('正在加载…', { exact: true })).toBeVisible();
   await page.screenshot({ scale: 'css', path: info.outputPath('storage-loading.png') });
   release!();
-  await page.getByLabel('书库', { exact: true }).selectOption(id);
+  await openBookLibrary(page, id);
   await expect(page.getByText('没有匹配的书籍')).toBeVisible();
   await expect(page.getByRole('button', { name: '立即扫描' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '迁移书库存储' })).toHaveCount(0);
 
-  // Foreground bookshelf provides one-step direct ebook upload without any hardlink/library setup UI.
+  await expect(page.getByRole('button', { name: '上传电子书', exact: true })).toBeDisabled();
+  await page.getByLabel('上传目标').selectOption(id);
+  page.once('dialog', (entry) => entry.accept());
   const directTitle = `直传书目-${info.project.name}-${Date.now()}`;
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -1661,27 +1673,6 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   // Heavy library governance, storage migration and portable manifest export live in Management Center -> Bookshelf.
   await manageTab(page, '书库与存储');
   const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
-  let showMembers: () => void;
-  const waitForMembers = new Promise<void>((resolve) => {
-    showMembers = resolve;
-  });
-  await page.route(
-    '**/api/v1/manage/users',
-    async (route) => {
-      await waitForMembers;
-      await route.fulfill({
-        json: {
-          items: Array.from({ length: 16 }, (_, index) => ({
-            id: `storage-member-${index}`,
-            username: `存储测试成员 ${index}`,
-            profile: 'listener',
-            enabled: true,
-          })),
-        },
-      });
-    },
-    { times: 1 },
-  );
   await panel.getByRole('button', { name, exact: true }).click();
   await page.route(`**/api/v1/book-libraries/${id}/migrations`, async (route) => {
     if (route.request().method() !== 'POST') {
@@ -1691,17 +1682,12 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
     await route.fulfill({ status: 422, json: { detail: 'hardlink_cross_device' } });
   });
   const error = panel.getByRole('alert');
-  try {
-    await panel.getByLabel('目标存储模式').selectOption('hardlink');
-    await expect(panel.getByText('/audiobooks/source', { exact: false })).toBeVisible();
-    await panel.getByRole('button', { name: '迁移书库存储', exact: true }).click();
-    await expect(error).toContainText('同一挂载卷');
-    await expect(error).toContainText('两个独立 bind mount');
-    await expect(error).toBeInViewport();
-  } finally {
-    showMembers!();
-  }
-  await expect(panel.getByRole('checkbox', { name: '存储测试成员 15' })).toBeAttached();
+  await panel.getByLabel('目标存储模式').selectOption('hardlink');
+  await expect(panel.getByText('/audiobooks/source', { exact: false })).toBeVisible();
+  await panel.getByRole('button', { name: '迁移书库存储', exact: true }).click();
+  await expect(error).toContainText('同一挂载卷');
+  await expect(error).toContainText('两个独立 bind mount');
+  await expect(error).toBeInViewport();
   await expect(error).toBeFocused();
   await expect(error).toBeInViewport();
   await error.evaluate((element) => element.scrollIntoView({ block: 'center' }));
@@ -1806,7 +1792,7 @@ test('校对有声书章节标题后立即写入侧车', async ({ page }, info) 
     expect(book.has_audiobook).toBe(true);
     if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
-    await page.getByLabel('书库', { exact: true }).selectOption(id);
+    await openBookLibrary(page, id);
     await page.getByRole('button', { name: book.title, exact: false }).click();
     const chapters = page.locator('.book-detail-chapter-list');
     await page.getByRole('button', { name: '管理章节', exact: true }).click();
@@ -1839,14 +1825,14 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     );
     const library = await page.request.post('/api/v1/book-libraries', {
       headers,
-      data: { name: title, source_roots: [source], default_access: 'restricted' },
+      data: { name: title, source_roots: [source] },
     });
     expect(library.status()).toBe(201);
     const lib = await library.json();
     expect(
       (await page.request.post(`/api/v1/book-libraries/${lib.id}/scan`, { headers })).status(),
     ).toBe(200);
-    const uploaded = await page.request.post('/api/v1/books/upload', {
+    const uploaded = await page.request.post('/api/v1/books', {
       headers,
       multipart: {
         library_id: lib.id,
@@ -1905,7 +1891,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     const audioBook = (
       await (await page.request.get(`/api/v1/books?library_id=${lib.id}`)).json()
     ).items.find((item: { id: string; has_audiobook: boolean }) => item.has_audiobook);
-    await page.getByLabel('书库', { exact: true }).selectOption(lib.id);
+    await openBookLibrary(page, lib.id);
     await page.getByRole('button', { name: audioBook.title, exact: false }).click();
     const editToggle = page.getByRole('button', { name: '编辑书籍', exact: true });
     await expect(editToggle).toHaveAttribute('aria-haspopup', 'dialog');
@@ -1965,20 +1951,15 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
       data: { ...visitorCreds, library_ids: [] },
     });
     expect(userRes.status()).toBe(201);
-    await manageTab(page, '书库与存储');
-    const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
-    await panel.getByRole('button', { name: title, exact: true }).click();
-    const memberCheck = panel.getByLabel(visitorCreds.username);
-    await memberCheck.scrollIntoViewIfNeeded();
-    await Promise.all([
-      page.waitForResponse(
-        (res) =>
-          res.url().includes(`/book-libraries/${lib.id}/access/`) &&
-          res.request().method() === 'PUT' &&
-          res.status() === 200,
-      ),
-      memberCheck.check(),
-    ]);
+    await manageTab(page, '存储与成员');
+    const space = page.locator('.storage-space').filter({ hasText: title });
+    await space.getByRole('button', { name: '库成员' }).click();
+    await space
+      .locator('.sharing-row')
+      .filter({ hasText: visitorCreds.username })
+      .getByRole('button', { name: '添加为只读' })
+      .click();
+    await expect(space.getByLabel(visitorCreds.username + ' 的库角色')).toHaveValue('viewer');
 
     await page.request.post('/api/v1/auth/logout', { headers });
     expect(
@@ -2064,7 +2045,7 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
 
     if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
-    await page.getByLabel('书库', { exact: true }).selectOption(lib.id);
+    await openBookLibrary(page, lib.id);
     await page
       .locator('.bookshelf-grid')
       .getByRole('button', { name: audioBook.title, exact: false })
@@ -2276,10 +2257,12 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
   await login(page);
   const series = `风雪来信 ${info.project.name} ${Date.now()}`;
   const titles = [`${series} 第二卷`, `${series} 第一卷`];
+  const scopeId = await newTestShelf(page);
   for (const [offset, title] of titles.entries()) {
-    const response = await page.request.post('/api/v1/books/upload', {
+    const response = await page.request.post('/api/v1/books', {
       headers: bookClientHeaders,
       multipart: {
+        library_id: scopeId,
         file: {
           name: `${title}.txt`,
           mimeType: 'text/plain',
@@ -2370,7 +2353,7 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   const title = `管理回归 ${info.project.name} ${Date.now()}`;
   const { id, libraryId } = await uploadReaderFixture(page, title);
   await section(page, '书架');
-  await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+  await openBookLibrary(page, libraryId);
   const card = page
     .locator('.bookshelf-grid li')
     .filter({ has: page.locator(`[data-book-id="${id}"]`) });
@@ -2530,9 +2513,11 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     const listHold = new Promise<void>((resolve) => {
       allowList = resolve;
     });
-    const refreshed = page.waitForResponse((res) => res.url().endsWith('/api/v1/book-libraries'));
+    const refreshed = page.waitForResponse((res) =>
+      res.url().endsWith('/api/v1/book-libraries?include_disabled=true'),
+    );
     await page.route(
-      '**/api/v1/book-libraries',
+      '**/api/v1/book-libraries?include_disabled=true',
       async (route) => {
         const response = await route.fetch();
         await listHold;
@@ -2586,7 +2571,7 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     await expect(queue.locator('details')).toHaveCount(2);
 
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(id);
+    await openBookLibrary(page, id);
     await page
       .locator('.bookshelf-grid')
       .getByRole('button', { name: new RegExp(title) })
@@ -2628,24 +2613,17 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     };
     const visitor = await page.request.post('/api/v1/manage/users', {
       headers,
-      data: { ...credentials, profile: 'listener', library_ids: [] },
+      data: { ...credentials, profile: 'user', library_ids: [] },
     });
     expect(visitor.status(), await visitor.text()).toBe(201);
-    expect(
-      (
-        await page.request.put(`${base}/access/${(await visitor.json()).id}`, {
-          headers,
-          data: { granted: true },
-        })
-      ).status(),
-    ).toBe(200);
+    await grantRole(page.request, 'book/' + id, (await visitor.json()).id, 'viewer');
     await page.request.post('/api/v1/auth/logout', { headers });
     expect(
       (await page.request.post('/api/v1/auth/login', { headers, data: credentials })).status(),
     ).toBe(200);
     await page.reload();
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(id);
+    await openBookLibrary(page, id);
     await page
       .locator('.bookshelf-grid')
       .getByRole('button', { name: /北岸手记/ })
@@ -2822,13 +2800,16 @@ test('有声书章节批量编辑、音轨排序和隐藏章连播', async ({ pa
 
     if (isMobile) await page.getByLabel('浏览方式').selectOption('books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
-    await page.getByLabel('书库', { exact: true }).selectOption(id);
+    await openBookLibrary(page, id);
     await page.route(
       `**${base}/audiobook`,
       (route) => route.fulfill({ status: 503, json: { detail: 'temporarily unavailable' } }),
       { times: 1 },
     );
-    await page.getByRole('button', { name: title, exact: false }).click();
+    await page
+      .locator('.bookshelf-grid')
+      .getByRole('button', { name: title, exact: false })
+      .click();
     const details = page.locator('.book-chapters-section');
     await expect(details.getByRole('alert')).toContainText('无法加载有声书章节');
     await details.getByRole('button', { name: '重试', exact: true }).click();
@@ -3030,7 +3011,7 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     }
 
     await section(page, '书架');
-    await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+    await openBookLibrary(page, libraryId);
     const card = page.locator('.bookshelf-grid').getByRole('button', { name: new RegExp(title) });
     await card.click();
     const detail = page.locator('.book-detail');
@@ -3231,9 +3212,10 @@ test('混合返回历史依次恢复书架、设置、节目和出版方', async
 test('分组目录直达正文，保留续读锚点并在最后正文完成', async ({ page }) => {
   await login(page);
   const title = '夏日来信';
-  const uploaded = await page.request.post('/api/v1/books/upload', {
+  const uploaded = await page.request.post('/api/v1/books', {
     headers: bookClientHeaders,
     multipart: {
+      library_id: await newTestShelf(page),
       file: {
         name: title + '.txt',
         mimeType: 'text/plain',
@@ -3341,7 +3323,7 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     data: { name: 'PDF sample' },
   });
   const { id: libraryId } = await library.json();
-  const upload = await page.request.post('/api/v1/books/upload', {
+  const upload = await page.request.post('/api/v1/books', {
     headers: bookClientHeaders,
     multipart: {
       library_id: libraryId,
@@ -3402,7 +3384,7 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     if (r.url().endsWith('/ink') && r.method() === 'PUT') writes++;
   });
   await section(page, '书架');
-  await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+  await openBookLibrary(page, libraryId);
   await page
     .locator('.bookshelf-grid')
     .getByRole('button', { name: /Field Notes/ })

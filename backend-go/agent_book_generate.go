@@ -67,6 +67,9 @@ func (s *server) agentGenerateBookDraft(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	id := r.PathValue("book")
+	if err := s.requireBookAccess(r, u, "edit"); err != nil {
+		return err
+	}
 	state, digest, err := s.agentBookState(r, u, id)
 	if err != nil {
 		return err
@@ -101,10 +104,7 @@ func (s *server) agentGenerateBookRule(w http.ResponseWriter, r *http.Request, u
 	if input.Connection == "" || len([]rune(input.Instructions)) > 1000 || input.MaxCalls < 0 || input.MaxCalls > 8 || (input.Locale != "" && input.Locale != "zh" && input.Locale != "zh-CN" && input.Locale != "en") {
 		return failure(422, "agent_invalid_input")
 	}
-	if u.Profile != "owner" && u.Profile != "librarian" {
-		return failure(403, "permission_denied")
-	}
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookLibraryManager(r, u, library); err != nil {
 		return err
 	}
 	var rules object
@@ -112,7 +112,7 @@ func (s *server) agentGenerateBookRule(w http.ResponseWriter, r *http.Request, u
 	if err := s.db.QueryRow(r.Context(), `SELECT book_rules,version FROM book_libraries WHERE id=$1`, library).Scan(&rules, &version); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT id,title,extra_metadata FROM books WHERE library_id=$1 ORDER BY id LIMIT 200`, library)
+	rows, err := s.db.Query(r.Context(), `SELECT id,title,extra_metadata FROM books WHERE library_id=$1 AND trashed_at IS NULL ORDER BY id LIMIT 200`, library)
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (s *server) agentGenerateBookRule(w http.ResponseWriter, r *http.Request, u
 	accepted := []object{}
 	if input.SourceDraft != "" {
 		err := s.db.QueryRow(r.Context(), `SELECT coalesce(jsonb_agg(jsonb_build_object('book_id',item->>'book_id','series_name',item->'metadata'->'series_name','series_index',item->'metadata'->'series_index')),'[]'::jsonb)
-		FROM go_agent_book_drafts d CROSS JOIN LATERAL jsonb_array_elements(d.payload->'items') item JOIN books b ON b.id=item->>'book_id' AND b.library_id=$3
+		FROM go_agent_book_drafts d CROSS JOIN LATERAL jsonb_array_elements(d.payload->'items') item JOIN books b ON b.id=item->>'book_id' AND b.library_id=$3 AND b.trashed_at IS NULL
 		WHERE d.id=$1 AND d.user_id=$2 AND d.kind='book_curation_batch' AND d.status='applied' AND d.before_values->>'library_id'=$3`, input.SourceDraft, u.ID, library).Scan(&accepted)
 		if err != nil {
 			return err
@@ -199,13 +199,7 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 	if input.Mode != "scan" && input.Mode != "selection" || len(input.BookIDs) > 50 || input.Mode == "selection" && len(input.BookIDs) == 0 || len([]rune(input.Instructions)) > 1000 || input.MaxCalls < 0 || input.MaxCalls > 24 || (input.Locale != "" && input.Locale != "zh" && input.Locale != "zh-CN" && input.Locale != "en") {
 		return failure(422, "agent_invalid_input")
 	}
-	if u.Profile != "owner" && u.Profile != "librarian" && u.Profile != "editor" {
-		return failure(403, "permission_denied")
-	}
-	if input.Mode == "scan" && u.Profile == "editor" {
-		return failure(403, "permission_denied")
-	}
-	if err := s.allowedBookLibrary(r, u, library); err != nil {
+	if err := s.requireBookCuration(r, u, library, input.Mode == "scan"); err != nil {
 		return err
 	}
 	ids := input.BookIDs
@@ -280,6 +274,9 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 		status := "completed"
 		var errorCode any
 		actor, e := s.agentRunActor(ctx, u.ID)
+		if e == nil {
+			e = s.requireBookCuration(request, actor, library, input.Mode == "scan")
+		}
 		if e == nil {
 			var proposal object
 			proposal, e = s.agentBookModel(request, actor, input.Connection, "Return JSON with an items array of corrections. Each item must contain an observed book_id and optional metadata and chapters. Omit books with no justified change. Return {\"items\":[]} if none.", object{"books": states, "instructions": input.Instructions})

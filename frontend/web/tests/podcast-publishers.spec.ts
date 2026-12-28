@@ -187,7 +187,7 @@ test('听众可以查看聚合但没有修改入口', async ({ page }, info) => 
     (
       await page.request.post('/api/v1/manage/users', {
         headers,
-        data: { username, password: 'publisher-test-password', profile: 'listener' },
+        data: { username, password: 'publisher-test-password', profile: 'user' },
       })
     ).status(),
   ).toBe(201);

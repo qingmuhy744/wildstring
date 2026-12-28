@@ -43,6 +43,9 @@ func (s *server) deletePodcast(w http.ResponseWriter, r *http.Request, u user) e
 		return err
 	}
 	id := r.PathValue("show")
+	if err := s.podcastRole(r, u, id, true); err != nil {
+		return err
+	}
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

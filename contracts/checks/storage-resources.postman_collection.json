@@ -186,7 +186,7 @@
       ]
     },
     {
-      "name": "06 Create listener without music grants",
+      "name": "06 Create a user without music grants",
       "request": {
         "method": "POST",
         "header": [
@@ -202,7 +202,7 @@
         "url": "{{base_url}}/api/v1/manage/users",
         "body": {
           "mode": "raw",
-          "raw": "{\"username\": \"storage-saver-{{run_id}}\", \"password\": \"disposable-saver-password\", \"profile\": \"listener\", \"library_ids\": []}",
+          "raw": "{\"username\": \"storage-saver-{{run_id}}\", \"password\": \"disposable-saver-password\", \"profile\": \"user\", \"library_ids\": []}",
           "options": {
             "raw": {
               "language": "json"
@@ -217,7 +217,8 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "pm.collectionVariables.set('saver_username',pm.response.json().username);"
+              "pm.collectionVariables.set('saver_username',pm.response.json().username);",
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
             ]
           }
         }
@@ -391,7 +392,7 @@
       ]
     },
     {
-      "name": "09d Allow listener personal additions",
+      "name": "09d Allow member personal additions",
       "request": {
         "method": "PUT",
         "header": [
@@ -452,7 +453,7 @@
       ]
     },
     {
-      "name": "11 Listener login",
+      "name": "11 Member login",
       "request": {
         "method": "POST",
         "header": [
@@ -489,7 +490,7 @@
       ]
     },
     {
-      "name": "11a Listener cannot read unassociated episode",
+      "name": "11a Member cannot read unassociated episode",
       "request": {
         "method": "GET",
         "header": [
@@ -513,7 +514,7 @@
       ]
     },
     {
-      "name": "11b Listener adds existing feed to personal catalogue",
+      "name": "11b Member adds existing feed to personal catalogue",
       "request": {
         "method": "POST",
         "header": [
@@ -551,7 +552,7 @@
       ]
     },
     {
-      "name": "11c Playback reuses shared bytes for the listener",
+      "name": "11c Playback reuses shared bytes for the member",
       "request": {
         "method": "GET",
         "header": [
@@ -597,14 +598,14 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.test('listener owns playback cache without manual or automatic retention',()=>{const b=pm.response.json();pm.expect(b.resource_playback_cached).to.eql(true);pm.expect(b.resource_saved).to.eql(false);pm.expect(b.resource_automatic).to.eql(false);});"
+              "pm.test('member owns playback cache without manual or automatic retention',()=>{const b=pm.response.json();pm.expect(b.resource_playback_cached).to.eql(true);pm.expect(b.resource_saved).to.eql(false);pm.expect(b.resource_automatic).to.eql(false);});"
             ]
           }
         }
       ]
     },
     {
-      "name": "12 Listener can save same bytes",
+      "name": "12 Member can save same bytes",
       "request": {
         "method": "POST",
         "header": [
@@ -622,14 +623,14 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('listener reuses shared audio',()=>pm.expect(pm.response.json().reused).to.eql(true));"
+              "pm.test('member reuses shared audio',()=>pm.expect(pm.response.json().reused).to.eql(true));"
             ]
           }
         }
       ]
     },
     {
-      "name": "12a Listener playback cache preferences are independent",
+      "name": "12a Member playback cache preferences are independent",
       "request": {
         "method": "GET",
         "header": [
@@ -651,14 +652,14 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.test('Listener retains personal defaults',()=>{pm.expect(pm.response.json().auto_cache_current).to.eql(true);pm.expect(pm.response.json().network_policy).to.eql('wifi');});"
+              "pm.test('Member retains personal defaults',()=>{pm.expect(pm.response.json().auto_cache_current).to.eql(true);pm.expect(pm.response.json().network_policy).to.eql('wifi');});"
             ]
           }
         }
       ]
     },
     {
-      "name": "13 Source management denied to listener",
+      "name": "13 Source management denied to member",
       "request": {
         "method": "GET",
         "header": [
@@ -682,7 +683,7 @@
       ]
     },
     {
-      "name": "14 Cleanup denied to listener",
+      "name": "14 Cleanup denied to member",
       "request": {
         "method": "POST",
         "header": [
@@ -844,7 +845,7 @@
       ]
     },
     {
-      "name": "19 Listener logout",
+      "name": "19 Member logout",
       "request": {
         "method": "POST",
         "header": [
@@ -905,7 +906,7 @@
       ]
     },
     {
-      "name": "20a Listener playback cache does not enter owner downloads",
+      "name": "20a Member playback cache does not enter owner downloads",
       "request": {
         "method": "GET",
         "header": [
@@ -980,7 +981,7 @@
       ]
     },
     {
-      "name": "23 Remaining listener prevents cleanup",
+      "name": "23 Remaining member prevents cleanup",
       "request": {
         "method": "POST",
         "header": [
@@ -1042,7 +1043,7 @@
       ]
     },
     {
-      "name": "25 Listener login",
+      "name": "25 Member login",
       "request": {
         "method": "POST",
         "header": [
@@ -1079,7 +1080,7 @@
       ]
     },
     {
-      "name": "26 Release listener save",
+      "name": "26 Release member save",
       "request": {
         "method": "DELETE",
         "header": [
@@ -1127,7 +1128,7 @@
       ]
     },
     {
-      "name": "28 Listener logout",
+      "name": "28 Member logout",
       "request": {
         "method": "POST",
         "header": [

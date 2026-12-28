@@ -24,6 +24,9 @@ type agentScheduleInput struct {
 
 const agentScheduleJSON = `jsonb_build_object('id',id,'name',name,'enabled',enabled,'interval_hours',interval_hours,'timezone',timezone,'parameters',parameters,'next_run_at',next_run_at,'version',version,'created_at',created_at,'updated_at',updated_at)`
 
+const editableSchedule = `EXISTS(SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id
+ WHERE g.user_id=go_agent_schedules.user_id AND g.library_id=go_agent_schedules.library_id AND l.enabled AND g.role IN ('editor','manager'))`
+
 func (s *server) agentSchedules(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := agentTaskPermission(u); err != nil {
 		return err
@@ -34,7 +37,7 @@ func (s *server) agentSchedules(w http.ResponseWriter, r *http.Request, u user) 
 	}
 	var items []json.RawMessage
 	var total int
-	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT * FROM go_agent_schedules WHERE user_id=$1),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(`+agentScheduleJSON+` ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM listed`, u.ID, limit, offset).Scan(&total, &items)
+	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT * FROM go_agent_schedules WHERE user_id=$1 AND `+editableSchedule+`),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(`+agentScheduleJSON+` ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM listed`, u.ID, limit, offset).Scan(&total, &items)
 	if err != nil {
 		return err
 	}
@@ -57,7 +60,7 @@ func (s *server) agentSaveSchedule(w http.ResponseWriter, r *http.Request, u use
 	var oldVersion int
 	if id != "" {
 		var raw []byte
-		err = tx.QueryRow(ctx, `SELECT name,enabled,interval_hours,timezone,parameters,version,library_id FROM go_agent_schedules WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, u.ID).Scan(&body.Name, &body.Enabled, &body.IntervalHours, &body.Timezone, &raw, &oldVersion, &library)
+		err = tx.QueryRow(ctx, `SELECT name,enabled,interval_hours,timezone,parameters,version,library_id FROM go_agent_schedules WHERE id=$1 AND user_id=$2 AND `+editableSchedule+` FOR UPDATE`, id, u.ID).Scan(&body.Name, &body.Enabled, &body.IntervalHours, &body.Timezone, &raw, &oldVersion, &library)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return failure(404, "agent_schedule_not_found")
 		}
@@ -136,7 +139,7 @@ func (s *server) agentDeleteSchedule(w http.ResponseWriter, r *http.Request, u u
 	if err := agentTaskPermission(u); err != nil {
 		return err
 	}
-	result, err := s.db.Exec(r.Context(), `DELETE FROM go_agent_schedules WHERE id=$1 AND user_id=$2`, r.PathValue("schedule"), u.ID)
+	result, err := s.db.Exec(r.Context(), `DELETE FROM go_agent_schedules WHERE id=$1 AND user_id=$2 AND `+editableSchedule, r.PathValue("schedule"), u.ID)
 	if err != nil {
 		return err
 	}

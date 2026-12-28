@@ -78,7 +78,7 @@ func podcastPreferred(a, b podcastIdentity) bool {
 }
 
 func (s *server) duplicatePodcasts(ctx context.Context) ([]podcastDuplicate, int, int, error) {
-	values, err := podcastIdentities(ctx, s.db, " ORDER BY s.id")
+	values, err := podcastIdentities(ctx, s.db, " WHERE EXISTS(SELECT FROM podcast_publications p WHERE p.show_id=s.id AND p.library_id='family') ORDER BY s.id")
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -143,8 +143,8 @@ func (s *server) duplicatePodcasts(ctx context.Context) ([]podcastDuplicate, int
 }
 
 func (s *server) podcastDuplicates(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	if err := s.requirePodcastDirectoryManager(r, u); err != nil {
+		return err
 	}
 	duplicates, verified, possible, err := s.duplicatePodcasts(r.Context())
 	if err != nil {
@@ -155,9 +155,6 @@ func (s *server) podcastDuplicates(w http.ResponseWriter, r *http.Request, u use
 }
 
 func (s *server) podcastMerge(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
-	}
 	var body struct {
 		IDs []string `json:"podcast_ids"`
 	}
@@ -169,6 +166,11 @@ func (s *server) podcastMerge(w http.ResponseWriter, r *http.Request, u user) er
 	}
 	if body.IDs[0] == body.IDs[1] {
 		return failure(422, "podcast_merge_same")
+	}
+	for _, id := range body.IDs {
+		if err := s.podcastRole(r, u, id, true); err != nil {
+			return err
+		}
 	}
 	ctx := r.Context()
 	result, err := s.mergePodcasts(ctx, body.IDs)

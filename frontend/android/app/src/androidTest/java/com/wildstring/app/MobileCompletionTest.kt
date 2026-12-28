@@ -110,7 +110,7 @@ class MobileCompletionTest {
         var importSettings = """{"version":1,"enabled":false,"interval_seconds":60,"stable_seconds":120,"download_policy":{"wait_for_album":true,"partial_suffixes":[".part",".tmp"]}}"""
         var lyrics = "第一句\n第二句"
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
-        fun track(index: Int) = """{"id":"completion-$index","title":"手机测试歌曲 $index","artists":["测试艺人"],"album":"手机测试专辑","duration_ms":12000,"has_cover":false,"loved":false,"format":"mp3","status":"available","play_count":2,"listened_ms":6000,"last_played_at":"2026-10-17T00:00:00Z"}"""
+        fun track(index: Int) = """{"id":"completion-$index","library_id":"music","title":"手机测试歌曲 $index","artists":["测试艺人"],"album":"手机测试专辑","duration_ms":12000,"has_cover":false,"loved":false,"format":"mp3","status":"available","play_count":2,"listened_ms":6000,"last_played_at":"2026-10-17T00:00:00Z"}"""
         fun reviewPage(): String {
             val rows = com.google.gson.JsonArray()
             (0..1).forEach { n ->
@@ -139,6 +139,9 @@ class MobileCompletionTest {
                         return json(importSettings)
                     }
                     if (path.endsWith("/auth/logout")) return MockResponse().setResponseCode(204)
+                    if (path.endsWith("/libraries")) return json("""[{"kind":"music","id":"music","name":"合成曲库","role":"editor","displayed":true}]""")
+                    if (path.endsWith("/sharing")) return json("""{"spaces":[{"kind":"music","id":"music","name":"合成曲库","role":"editor","displayed":true,"storage_mode":"copy"}]}""")
+                    if (path.endsWith("/missing-tracks")) return json("""{"items":[],"total":0,"offset":0,"limit":50}""")
                     if (path.endsWith("/podcasts/queue")) return json("""{"version":2,"items":[{"episode_id":"ep"},{"episode_id":"next"}]}""")
                     if (path.endsWith("/podcasts/series") || path.endsWith("/episodes/ep") || path.endsWith("/episodes/next")) {
                         val show = PodcastSummary("series", "合成节目", feedUrl = "https://example.invalid/feed")
@@ -239,7 +242,7 @@ class MobileCompletionTest {
                         return response
                     }
                     if (path.endsWith("/lyrics")) return json("""{"kind":"none","lines":[]}""")
-                    if (path.endsWith("/albums")) return json("""{"items":[{"id":"completion-album","title":"手机测试专辑","artists":["测试艺人"],"track_count":$count,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
+                    if (path.endsWith("/albums")) return json("""{"items":[{"id":"completion-album","library_id":"music","title":"手机测试专辑","artists":["测试艺人"],"track_count":$count,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                     if (path.endsWith("/artists")) return json("""{"items":[{"id":"person","name":"测试艺人","track_count":$count,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                     if (path.endsWith("/tracks")) {
                         val offset = url.queryParameter("offset")?.toInt() ?: 0

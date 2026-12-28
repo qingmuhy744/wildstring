@@ -171,6 +171,7 @@ test('通知中心支持按运行分组撤销本组、单条撤销与 409 冲突
     return route.fulfill({
       json: {
         id: 'draft-s1',
+        can_apply: true,
         kind: 'metadata',
         title: '修正《晴天》演职员',
         payload: { track_id: 't1', metadata_version: 1, overrides: {} },
@@ -258,6 +259,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   const drafts: Record<string, Record<string, unknown>> = {
     'meta-applied': {
       id: 'meta-applied',
+      can_apply: true,
       kind: 'metadata',
       title: '补全《晴天》发行年份',
       payload: { track_id: 'track-meta-1', metadata_version: 2, overrides: { date: '2003-07-31' } },
@@ -275,6 +277,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
     'batch-applied': {
       id: 'batch-applied',
       kind: 'metadata_batch',
+      can_apply: true,
       title: '统一《叶惠美》专辑艺人',
       payload: {
         items: [
@@ -309,6 +312,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
     'intake-applied': {
       id: 'intake-applied',
       kind: 'intake',
+      can_apply: true,
       title: '导入测试曲目到托管目录',
       payload: { item_id: 'intake-1', version: 1, overrides: { title: '未命名' } },
       before: { title: '未命名', source_path: 'Inbox/test.flac' },
@@ -430,6 +434,7 @@ test('自动整理模式下进入整理页默认展示处理记录并提示剩�
   const now = '2026-10-19T10:00:00Z';
   const pendingDraft = {
     id: 'auto-pending-1',
+    can_apply: true,
     kind: 'playlist',
     title: '手动核对导入歌单',
     payload: { name: '手动核对导入歌单', track_ids: [] },
@@ -446,6 +451,7 @@ test('自动整理模式下进入整理页默认展示处理记录并提示剩�
   const historyDrafts = [
     {
       id: 'auto-applied-1',
+      can_apply: true,
       kind: 'metadata',
       title: '自动补全《夜航船》年份',
       payload: { track_id: 'track-auto-1', metadata_version: 2, overrides: { date: '2016-01-01' } },
@@ -462,6 +468,7 @@ test('自动整理模式下进入整理页默认展示处理记录并提示剩�
     },
     {
       id: 'auto-reverted-1',
+      can_apply: true,
       kind: 'playlist',
       title: '历史撤销歌单',
       payload: { name: '历史撤销歌单', track_ids: [] },
@@ -538,6 +545,7 @@ test('歌单增量 patch 草案仅加载变更曲目并支持应用与一键撤�
 
   let draft: Record<string, unknown> = {
     id: 'pl-patch-1',
+    can_apply: true,
     kind: 'playlist',
     title: '微调《深夜电台》歌单',
     payload: {
@@ -643,6 +651,7 @@ test('lyrics_batch 草案展示逐曲对比、校验 preview_digest 且支持二
 
   let draft: Record<string, unknown> = {
     id: 'lyr-batch-1',
+    can_apply: true,
     kind: 'lyrics_batch',
     title: '批量补全《夜航》专辑歌词',
     payload: {
@@ -767,6 +776,7 @@ test('同专辑封面复用 cover 草案展示来源曲目与目标列表并要�
 
   let draft: Record<string, unknown> = {
     id: 'cover-reuse-1',
+    can_apply: true,
     kind: 'cover',
     title: '复用同专辑封面至缺失曲目',
     payload: {

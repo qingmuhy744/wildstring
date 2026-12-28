@@ -1,10 +1,10 @@
+import { openBookLibrary, login, section, test } from './helpers';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentDraft } from '../src/agent-api';
-import { login, section, test } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -77,7 +77,7 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
 
     async function openBook(bookTitle: string) {
       await section(page, '书架');
-      await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+      await openBookLibrary(page, libraryId);
       await page
         .locator('.bookshelf-grid')
         .getByRole('button', { name: new RegExp(bookTitle) })

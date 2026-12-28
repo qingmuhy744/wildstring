@@ -63,6 +63,7 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     await page.getByRole('button', { name: /^已关注/ }).click();
     await page.getByRole('menuitem', { name: '自动下载', exact: true }).click();
     let dialog = page.getByRole('dialog', { name: '自动下载设置', exact: true });
+    await expect(dialog.getByRole('checkbox', { name: /平缓下载/ })).toBeVisible();
     await dialog.getByRole('radio', { name: '最新 5 集', exact: true }).check();
     await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -89,13 +90,18 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     await other.getByRole('menuitem', { name: '自动下载', exact: true }).click();
     dialog = other.getByRole('dialog', { name: '自动下载设置', exact: true });
     await expect(dialog.getByRole('radio', { name: '关闭自动下载', exact: true })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: /平缓下载/ })).toHaveCount(0);
     await dialog.getByRole('radio', { name: '最新 3 集', exact: true }).check();
     await dialog.getByRole('radio', { name: '释放我的自动保存', exact: true }).check();
     await other.screenshot({
       path: `../../artifacts/podcast-personal-${info.project.name}.png`,
       animations: 'disabled',
     });
+    const saving = other.waitForRequest(
+      (request) => request.method() === 'PUT' && request.url().endsWith('/download-settings'),
+    );
     await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
+    expect((await saving).postDataJSON()).not.toHaveProperty('slow_download');
     await expect(dialog).toHaveCount(0);
     expect(
       await (await page.request.get('/api/v1/podcasts/radio-test/download-settings')).json(),

@@ -134,8 +134,8 @@ func (s *server) parseOPML(w http.ResponseWriter, r *http.Request, u user) error
         LEFT JOIN podcast_feed_keys k ON k.key=input.key
         LEFT JOIN podcast_shows exact ON exact.feed_url=input.feed
         JOIN podcast_shows s ON s.id=coalesce(exact.id,k.show_id)
-        WHERE $4 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)`,
-		u.ID, feeds, keys, managesPodcasts(u))
+        WHERE EXISTS(SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)`,
+		u.ID, feeds, keys)
 	if err != nil {
 		return err
 	}

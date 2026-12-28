@@ -134,7 +134,7 @@ test('真实接口下所有者可见服务器物理路径，普通听众隐藏�
     data: {
       username,
       password,
-      profile: 'listener',
+      profile: 'user',
       library_ids: libraries.map((library: { id: string }) => library.id),
     },
   });

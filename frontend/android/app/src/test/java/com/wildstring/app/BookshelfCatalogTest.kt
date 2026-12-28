@@ -9,7 +9,7 @@ import com.wildstring.app.data.BookManifest
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.cacheRows
 import com.wildstring.app.data.cachedManifest
-import com.wildstring.app.data.canManageBooks
+import com.wildstring.app.data.LibraryRole
 import com.wildstring.app.data.ebookContents
 import com.wildstring.app.data.networkGson
 import org.junit.Assert.assertEquals
@@ -19,9 +19,10 @@ import org.junit.Test
 class BookshelfCatalogTest {
     private val gson = networkGson()
 
-    @Test fun onlyLibraryManagersCanManageBooks() {
-        assertEquals(listOf(true, true, false, false, false),
-            listOf("owner", "librarian", "editor", "listener", null).map(::canManageBooks))
+    @Test fun booksReturnIndependentRoleAndWithdrawalPermission() {
+        val book = gson.fromJson("""{"id":"b","title":"Story","library_id":"family","role":"viewer","can_withdraw":true}""", BookSummary::class.java)
+        assertEquals(LibraryRole.Viewer, book.role)
+        assertEquals(true, book.canWithdraw)
     }
 
     @Test fun catalogReadsCreditsAndSeriesFromServerAndOldCache() {

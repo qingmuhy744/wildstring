@@ -1,3 +1,5 @@
+import { InitialMember } from './sharing-access';
+import type { Role } from './sharing';
 import { visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
@@ -41,7 +43,8 @@ interface BookLibrary {
   storage_mode: 'copy' | 'hardlink';
   storage_backend?: 'local' | 'gdrive';
   remote?: DriveBinding;
-  default_access: 'restricted' | 'all';
+  role: Role | '';
+  displayed: boolean;
   auto_pair: boolean;
   external_metadata_mode: 'sanitized' | 'off';
   ignore_patterns: string[];
@@ -49,13 +52,6 @@ interface BookLibrary {
   managed_root?: string;
   sources?: BookLibrarySource[];
   source_count?: number;
-}
-
-interface MemberUser {
-  id: string;
-  username: string;
-  profile: string;
-  enabled: boolean;
 }
 
 interface MetadataSource {
@@ -90,10 +86,6 @@ interface ScanJob {
   error_message?: string | null;
 }
 
-async function readBookLibraries(signal: AbortSignal) {
-  return (await api<{ items: BookLibrary[] }>('/book-libraries', { signal })).items;
-}
-
 export function BookLibraryManager({
   canOwner,
   onOpenLibrary,
@@ -105,6 +97,16 @@ export function BookLibraryManager({
 }) {
   const { t } = useTranslation();
   const id = useId();
+  const readBookLibraries = useCallback(
+    async (signal: AbortSignal) => {
+      const { items } = await api<{ items: BookLibrary[] }>(
+        '/book-libraries' + (canOwner ? '?include_disabled=true' : ''),
+        { signal },
+      );
+      return canOwner ? items : items.filter((item) => item.role === 'manager');
+    },
+    [canOwner],
+  );
   const {
     libraries,
     load: loadLibraries,
@@ -126,7 +128,7 @@ export function BookLibraryManager({
   const sectionTitle = useRef<HTMLHeadingElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [defaultAccess, setDefaultAccess] = useState<'restricted' | 'all'>('restricted');
+  const [initialMember, setInitialMember] = useState('');
   const [autoPair, setAutoPair] = useState(true);
   const [metadataMode, setMetadataMode] =
     useState<BookLibrary['external_metadata_mode']>('sanitized');
@@ -157,8 +159,6 @@ export function BookLibraryManager({
   const scanLimit = parseBookCurationMaxCalls(scanMaxCalls);
   const scanConfigured = !scanAi || !connectionId || scanLimit !== null;
   const [jobs, setJobs] = useState<MigrationJob[]>([]);
-  const [members, setMembers] = useState<MemberUser[]>([]);
-  const [grantedIds, setGrantedIds] = useState<Set<string>>(new Set());
   const [exported, setExported] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -183,13 +183,6 @@ export function BookLibraryManager({
     alert?.scrollIntoView({ block: 'center', behavior: 'instant' });
   }, [migrationError]);
 
-  useEffect(() => {
-    const alert = migrationAlert.current;
-    if (alert && document.activeElement === alert) {
-      alert.scrollIntoView({ block: 'center', behavior: 'instant' });
-    }
-  }, [members.length]);
-
   const show = useCallback(
     (next: typeof view, library?: BookLibrary) => {
       resetRecovery();
@@ -204,8 +197,6 @@ export function BookLibraryManager({
       setScanJob(null);
       setScanFailures(null);
       setJobs([]);
-      setMembers([]);
-      setGrantedIds(new Set());
       setMigrateMode(library?.storage_mode ?? 'copy');
       setMigrateRoot('');
       setExported(null);
@@ -217,7 +208,7 @@ export function BookLibraryManager({
       setBackend(library?.storage_backend || 'local');
       setDrive(defaultDriveDraft);
       setName(library?.name || '');
-      setDefaultAccess(library?.default_access || 'restricted');
+      setInitialMember('');
       setAutoPair(library?.auto_pair ?? true);
       setMetadataMode(library?.external_metadata_mode ?? 'sanitized');
       setIgnoreRules(library?.ignore_patterns?.join('\n') ?? '');
@@ -273,20 +264,6 @@ export function BookLibraryManager({
         .catch((cause: Error) => {
           if (!controller.signal.aborted) setError(cause.message);
         });
-    void Promise.all([
-      api<{ items: MemberUser[] }>('/manage/users', { signal: controller.signal }),
-      api<{ user_ids: string[] }>(`/book-libraries/${detailId}/access`, {
-        signal: controller.signal,
-      }),
-    ])
-      .then(([userList, grants]) => {
-        if (controller.signal.aborted) return;
-        setMembers(userList.items.filter((member) => member.profile !== 'owner'));
-        setGrantedIds(new Set(grants.user_ids));
-      })
-      .catch((cause: Error) => {
-        if (!controller.signal.aborted) setError(cause.message);
-      });
     if (selected?.storage_backend !== 'gdrive') loadMigrations();
     const timer =
       selected?.storage_backend === 'gdrive' ? undefined : visibleInterval(loadMigrations, 2500);
@@ -297,7 +274,7 @@ export function BookLibraryManager({
   }, [canOwner, detailId, selected?.storage_backend, currentMode, currentRoot, loadLibraries]);
 
   useEffect(() => {
-    if (!detailId || selected?.storage_backend === 'gdrive') return;
+    if (!detailId || selected?.role !== 'manager' || selected.storage_backend === 'gdrive') return;
     const request = new AbortController();
     let timer: number | undefined;
     async function poll() {
@@ -318,7 +295,7 @@ export function BookLibraryManager({
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [detailId, selected?.storage_backend, scanPending]);
+  }, [detailId, selected?.role, selected?.storage_backend, scanPending]);
 
   const parsedSources = folders
     .split('\n')
@@ -342,7 +319,6 @@ export function BookLibraryManager({
     .filter(Boolean);
   const config = (current: BookLibrary) => [
     current.name,
-    current.default_access,
     current.auto_pair,
     ...(backend === 'local' ? [current.external_metadata_mode, current.ignore_patterns] : []),
     ...sourceLabels(sourceStates(current.sources ?? [])),
@@ -361,7 +337,6 @@ export function BookLibraryManager({
     };
     const desired = [
       name.trim(),
-      defaultAccess,
       autoPair,
       ...(backend === 'local' ? [metadataMode, rules] : []),
       ...sourceLabels(draftSources),
@@ -370,15 +345,13 @@ export function BookLibraryManager({
       const saved: BookLibrary =
         !base && backend === 'gdrive'
           ? {
-              ...(await createDriveLibrary(
-                drive,
-                name,
-                'books',
-                defaultAccess === 'all',
-                autoPair,
-              )),
+              ...(await createDriveLibrary(drive, name, 'books', {
+                auto_pair: autoPair,
+                initial_member_id: initialMember || undefined,
+              })),
               name: name.trim(),
-              default_access: defaultAccess,
+              role: '',
+              displayed: false,
               auto_pair: autoPair,
               storage_mode: 'copy',
               external_metadata_mode: 'sanitized',
@@ -389,7 +362,7 @@ export function BookLibraryManager({
               method: base ? 'PUT' : 'POST',
               body: JSON.stringify({
                 name,
-                default_access: defaultAccess,
+                ...(!base && initialMember ? { initial_member_id: initialMember } : {}),
                 auto_pair: autoPair,
                 ...(backend === 'local'
                   ? {
@@ -407,6 +380,7 @@ export function BookLibraryManager({
               }),
             });
       done(saved);
+      window.dispatchEvent(new Event('wildstring:libraries-updated'));
       if (!base) await loadLibraries();
     } catch (reason) {
       if (base && needsRecovery(reason, 'library_version_conflict', 'book_library_not_found')) {
@@ -438,6 +412,7 @@ export function BookLibraryManager({
       await api(`/book-libraries/${library.id}`, { method: 'DELETE' });
       updateLibraries((items) => items.filter((item) => item.id !== library.id));
       show('list');
+      window.dispatchEvent(new Event('wildstring:libraries-updated'));
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -509,34 +484,6 @@ export function BookLibraryManager({
     }
   }
 
-  async function toggleGrant(member: MemberUser, granted: boolean) {
-    if (!selected) return;
-    setBusy(true);
-    setGrantedIds((prev) => {
-      const next = new Set(prev);
-      if (granted) next.add(member.id);
-      else next.delete(member.id);
-      return next;
-    });
-    setError('');
-    try {
-      await api(`/book-libraries/${selected.id}/access/${member.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ granted }),
-      });
-    } catch (cause) {
-      setGrantedIds((prev) => {
-        const rollback = new Set(prev);
-        if (granted) rollback.delete(member.id);
-        else rollback.add(member.id);
-        return rollback;
-      });
-      setError(cause instanceof Error ? cause.message : t('common.actionError'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function startMigration(event: FormEvent) {
     event.preventDefault();
     if (!selected || !canOwner || !migrationChanged) return;
@@ -584,7 +531,7 @@ export function BookLibraryManager({
   const sourceCount = (library: BookLibrary) =>
     library.sources?.length ?? library.source_count ?? 0;
   const canScan = (library: BookLibrary) =>
-    library.storage_backend !== 'gdrive' && sourceCount(library) > 0;
+    library.role === 'manager' && library.storage_backend !== 'gdrive' && sourceCount(library) > 0;
 
   return (
     <section
@@ -641,7 +588,6 @@ export function BookLibraryManager({
                     ? 'Google Drive'
                     : t('libraryLifecycle.sources', { count: sourceCount(item) }),
                   item.storage_backend !== 'gdrive' && t(`bookshelf.${item.storage_mode}`),
-                  t(item.default_access === 'all' ? 'bookshelf.shared' : 'bookshelf.restricted'),
                 ].filter((label): label is string => typeof label === 'string')}
                 disabled={busy}
                 onOpen={() => show('detail', item)}
@@ -654,6 +600,7 @@ export function BookLibraryManager({
                   {
                     label: t('libraryLifecycle.openBooks'),
                     icon: 'book',
+                    disabled: !item.role || !item.displayed,
                     run: () => onOpenLibrary(item.id),
                   },
                   ...(canOwner
@@ -716,16 +663,13 @@ export function BookLibraryManager({
             maxLength={100}
             disabled={formLocked}
           />
-          <label htmlFor={`${id}-access`}>{t('bookshelf.access')}</label>
-          <select
-            id={`${id}-access`}
-            value={defaultAccess}
-            disabled={formLocked}
-            onChange={(event) => setDefaultAccess(event.target.value as 'restricted' | 'all')}
-          >
-            <option value="restricted">{t('bookshelf.restricted')}</option>
-            <option value="all">{t('bookshelf.shared')}</option>
-          </select>
+          {!editing && (
+            <InitialMember
+              value={initialMember}
+              onChange={setInitialMember}
+              disabled={formLocked}
+            />
+          )}
           <label className="music-library-grant-option">
             <input
               type="checkbox"
@@ -847,15 +791,6 @@ export function BookLibraryManager({
                   {[
                     [t('bookshelf.name'), name.trim(), latest.name],
                     [
-                      t('editRecovery.access'),
-                      t(defaultAccess === 'all' ? 'editRecovery.all' : 'editRecovery.restricted'),
-                      t(
-                        latest.default_access === 'all'
-                          ? 'editRecovery.all'
-                          : 'editRecovery.restricted',
-                      ),
-                    ],
-                    [
                       t('editRecovery.autoPair'),
                       t(autoPair ? 'editRecovery.on' : 'editRecovery.off'),
                       t(latest.auto_pair ? 'editRecovery.on' : 'editRecovery.off'),
@@ -954,7 +889,11 @@ export function BookLibraryManager({
                 {t('libraryLifecycle.scan')}
               </button>
             )}
-            <button type="button" onClick={() => onOpenLibrary(selected.id)}>
+            <button
+              type="button"
+              disabled={!selected.role || !selected.displayed}
+              onClick={() => onOpenLibrary(selected.id)}
+            >
               {t('libraryLifecycle.openBooks')}
             </button>
             {canOwner && (
@@ -1000,10 +939,6 @@ export function BookLibraryManager({
             <BookCurationBatchStatus batch={scanCuration} scan onOpenDrafts={onOpenDrafts} />
           )}
           <dl className="library-overview">
-            <dt>{t('bookshelf.access')}</dt>
-            <dd>
-              {t(selected.default_access === 'all' ? 'bookshelf.shared' : 'bookshelf.restricted')}
-            </dd>
             <dt>{t('libraryLifecycle.autoPair')}</dt>
             <dd>{t(selected.auto_pair ? 'libraryLifecycle.on' : 'libraryLifecycle.off')}</dd>
             {selected.storage_backend === 'gdrive' ? (
@@ -1046,23 +981,25 @@ export function BookLibraryManager({
               </>
             )}
           </dl>
-          <BookLibraryRules
-            key={selected.id}
-            id={selected.id}
-            libraryVersion={selected.version}
-            busy={scanPending || scanJob?.status === 'running' || !!activeJob}
-            onOpenDrafts={onOpenDrafts}
-            onSaved={(version, appliedCount) => {
-              updateLibraries((items) =>
-                items.map((l) => (l.id === selected.id ? { ...l, version } : l)),
-              );
-              setNotice(
-                appliedCount > 0
-                  ? t('bookRules.appliedNotice', { count: appliedCount })
-                  : t('bookshelf.savedNotice'),
-              );
-            }}
-          />
+          {selected.role === 'manager' && (
+            <BookLibraryRules
+              key={selected.id}
+              id={selected.id}
+              libraryVersion={selected.version}
+              busy={scanPending || scanJob?.status === 'running' || !!activeJob}
+              onOpenDrafts={onOpenDrafts}
+              onSaved={(version, appliedCount) => {
+                updateLibraries((items) =>
+                  items.map((l) => (l.id === selected.id ? { ...l, version } : l)),
+                );
+                setNotice(
+                  appliedCount > 0
+                    ? t('bookRules.appliedNotice', { count: appliedCount })
+                    : t('bookshelf.savedNotice'),
+                );
+              }}
+            />
+          )}
           <div
             className={
               selected.storage_backend === 'gdrive'
@@ -1080,7 +1017,7 @@ export function BookLibraryManager({
             {!canOwner && selected.storage_backend === 'gdrive' && (
               <p className="muted">{t('drive.ownerMaintenance')}</p>
             )}
-            {selected.storage_backend !== 'gdrive' && (
+            {selected.role === 'manager' && selected.storage_backend !== 'gdrive' && (
               <section className="book-library-section" aria-labelledby={`${id}-maintenance`}>
                 <h3 id={`${id}-maintenance`}>{t('bookshelf.maintenanceTitle')}</h3>
                 {scanJob && (
@@ -1128,39 +1065,6 @@ export function BookLibraryManager({
                     if (add_pattern && canOwner) void loadLibraries();
                   }}
                 />
-              </section>
-            )}
-            {canOwner && (
-              <section className="book-library-section" aria-labelledby={`${id}-access`}>
-                <h3 id={`${id}-access`}>{t('bookshelf.memberAccess')}</h3>
-                <p className="muted">
-                  {t(
-                    selected.default_access === 'all'
-                      ? 'bookshelf.memberAccessSharedHint'
-                      : 'bookshelf.memberAccessRestrictedHint',
-                  )}
-                </p>
-                {members.length ? (
-                  <ul className="book-admin-access-list">
-                    {members.map((member) => (
-                      <li key={member.id}>
-                        <label className="music-library-grant-option">
-                          <input
-                            type="checkbox"
-                            checked={grantedIds.has(member.id)}
-                            disabled={busy}
-                            onChange={(event) =>
-                              void toggleGrant(member, event.currentTarget.checked)
-                            }
-                          />
-                          <span>{member.username}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="muted">{t('bookshelf.noMembers')}</p>
-                )}
               </section>
             )}
             {canOwner && selected.storage_backend !== 'gdrive' && (

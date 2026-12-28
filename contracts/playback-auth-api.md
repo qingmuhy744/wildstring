@@ -1,6 +1,6 @@
 # 登录与播放 API
 
-当前支持多音乐库与所有者、曲库管理员、资料编辑员、听众四档角色，个人数据按用户隔离；曲目、封面、歌词与音频只读取当前账号获授权的曲库，详见 [多库与个人关注](multiple-libraries.md)及 [账号与访问](users-and-access.md)。网页、API 和音频使用同一个 HttpOnly / SameSite=Strict 会话 Cookie，不在音频 URL 放令牌。曲库和音频请求均需登录，扫描记录还要求 `library:inspect` 权限；健康检查、静态网页和认证状态可匿名访问。
+服务器设所有者和普通用户，内容权限按库分为只读、可添加、资料编辑和库管理员，个人数据按用户隔离；曲目、封面、歌词与音频只读取当前账号获授权的曲库，详见 [多库与个人关注](multiple-libraries.md)及 [账号与访问](users-and-access.md)。网页、API 和音频使用同一个 HttpOnly / SameSite=Strict 会话 Cookie，不在音频 URL 放令牌。曲库和音频请求均需登录，扫描记录还要求 `library:inspect` 权限；健康检查、静态网页和认证状态可匿名访问。
 
 ## 管理员
 

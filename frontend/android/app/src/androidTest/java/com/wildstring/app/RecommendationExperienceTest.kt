@@ -26,10 +26,10 @@ class RecommendationExperienceTest {
         val track = """{"id":"local-a","library_id":"mountain","title":"真实本库歌曲","artists":["合成艺人"],"album":"合成专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
         val concert = """{"id":"local-b","title":"真实本库歌曲","artists":["合成艺人"],"album":"现场专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
         @Volatile var dailyBusy = false
-        @Volatile var libraries: String? = null
+        @Volatile var libraries: String = """[{"id":"mountain","name":"Mountain","role":"editor","displayed":true}]"""
         @Volatile var dailyOffline = false
         @Volatile var album = Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a", "2024-06", "山野唱片",
-            listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2)
+            listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2, libraryId = "mountain")
         @Volatile var summaryStatus = 200
         @Volatile var noListening = false
         // Written on the MockWebServer thread after the request is recorded; read by the test.
@@ -48,7 +48,7 @@ class RecommendationExperienceTest {
         var wanted = false
         @Volatile var podcastAdded = false
         @Volatile var directoryThrottled = false
-        val podcast = """{"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
+        val podcast = """{"can_manage":${profile == "owner"},"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
         val episode = """{"id":"explore-episode","podcast_id":"explore-show","guid":"episode-1","title":"探索后的第一集","audio_url":"https://podcast.example/episode.mp3","duration_seconds":1800,"pub_date":"2026-11-01T00:00:00Z"}"""
         val warnings = """[{"source":"ai","code":"budget_exhausted"},{"source":"apple_music_charts","code":"source_unavailable","region":"hk"}]"""
         val sources = """[{"id":"personal","status":"ok","matched":1},{"id":"listenbrainz_artists","status":"ok","matched":1},{"id":"apple_music_charts","status":"unavailable","matched":0,"error_code":"source_unavailable"}]"""
@@ -93,9 +93,11 @@ class RecommendationExperienceTest {
                             add("source_capabilities", JsonParser.parseString(capabilities))
                         }.toString())
                     }
-                    if (path.endsWith("/libraries")) libraries?.let { return@synchronized json(it) }
+                    if (path.endsWith("/libraries")) return@synchronized json(libraries)
+                    if (path.endsWith("/sharing")) return@synchronized json("""{"spaces":[{"kind":"music","id":"mountain","role":"editor","name":"Mountain","displayed":true},{"id":"family","name":"电台","kind":"podcast","role":"manager","displayed":true}],"podcasts":[$podcast]}""")
                     if (path.endsWith("/albums/a")) return@synchronized json(com.google.gson.Gson().toJson(album))
                     if (path.endsWith("/manage/metadata/albums")) {
+                        if (request.requestUrl!!.queryParameter("library_id") != "mountain") return@synchronized json("{}").setResponseCode(422)
                         val edit = JsonParser.parseString(body).asJsonObject
                         if (album.metadataVersion == 2L) {
                             album = album.copy(description = "来自另一台设备", metadataVersion = 3)
@@ -206,7 +208,6 @@ class RecommendationExperienceTest {
 
     @Test fun revokedDailyCannotReturnFromCacheOrLateRefresh() {
         Fixture().use { fixture ->
-            fixture.libraries = """[{"id":"mountain","name":"Mountain"}]"""
             val vm = connect(fixture)
             try {
                 compose.waitUntil(10_000) { vm.state.value.libraries.isNotEmpty() }
@@ -611,7 +612,7 @@ class RecommendationExperienceTest {
     }
 
     @Test fun podcastExploreCanRetryThrottlingButCannotBypassAddPermissions() {
-        Fixture(canAddPodcasts = false, profile = "listener").use { fixture ->
+        Fixture(canAddPodcasts = false, profile = "user").use { fixture ->
             fixture.directoryThrottled = true
             val vm = connect(fixture)
             compose.runOnIdle { vm.repository.clearDiscoveryCache() }
@@ -631,6 +632,31 @@ class RecommendationExperienceTest {
             } finally { cleanup(vm) }
         }
     }
+    @Test fun followerOnlyWritesPersonalDownloadPreferences() {
+        Fixture(profile = "user").use { fixture ->
+            fixture.podcastAdded = true
+            val vm = connect(fixture)
+            try {
+                compose.onNodeWithTag("nav-podcast").performClick()
+                val more = hasContentDescription(uiString(R.string.pod_scr_more_options)) and hasAnyAncestor(hasTestTag("podcast-list"))
+                compose.waitUntil(10_000) { compose.onNode(more).isDisplayed() }
+                compose.onNode(more).performClick()
+                compose.onNodeWithText(uiString(R.string.pod_scr_menu_auto_download)).performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithTag("podcast-auto-download-policy").isDisplayed() }
+                compose.onNodeWithTag("podcast-slow-download-switch").assertDoesNotExist()
+                compose.onNodeWithTag("podcast-auto-download-policy").performClick()
+                compose.onNodeWithText(uiString(R.string.pod_dl_policy_latest_3)).performClick()
+                compose.onNodeWithText(uiString(R.string.pod_dl_save)).performClick()
+                compose.waitUntil(5_000) { !compose.onNodeWithTag("podcast-auto-download-policy").isDisplayed() }
+                val request = fixture.requests.single { it.first.startsWith("PUT /api/v1/podcasts/explore-show/") }
+                val body = JsonParser.parseString(request.second).asJsonObject
+                assertTrue(request.first.startsWith("PUT /api/v1/podcasts/explore-show/download-settings"))
+                assertEquals("latest_3", body.text("download_policy"))
+                assertFalse(body.has("slow_download"))
+            } finally { cleanup(vm) }
+        }
+    }
+
     @Test fun podcastDownloadSettingsUseFreshServerValueAndOnlyPatchTheChangedField() {
         Fixture().use { fixture ->
             fixture.podcastAdded = true

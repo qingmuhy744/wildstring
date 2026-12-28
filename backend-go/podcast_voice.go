@@ -149,12 +149,17 @@ type voiceRegistry struct {
 	Samples []voiceSample
 }
 
-func podcastVoices(ctx context.Context, db bookAudioQuery, show string) (voiceRegistry, error) {
+// Cross-show lookup can expand only inside the source show's directory.
+const voiceShowScope = `(e.show_id=$1 OR ($2 AND EXISTS(
+	SELECT FROM podcast_publications source JOIN podcast_publications target USING(library_id)
+	WHERE source.show_id=$1 AND target.show_id=e.show_id)))`
+
+func podcastVoices(ctx context.Context, db bookAudioQuery, show string, cross bool) (voiceRegistry, error) {
 	registry := voiceRegistry{People: []object{}}
 	rows, err := db.Query(ctx, `SELECT a.person_id,a.name,a.episode_id,e.show_id,coalesce(e.metadata->>'title',''),coalesce(a.sample_model,''),a.sample_json
  FROM podcast_episode_people a JOIN podcast_episodes e ON e.id=a.episode_id JOIN podcast_episode_transcripts t ON t.episode_id=e.id
- WHERE a.person_id IS NOT NULL AND ($1='' OR e.show_id=$1) AND t.speaker_map_json->>a.speaker_id=a.name
- ORDER BY a.name,a.person_id,a.episode_id,a.speaker_id`, show)
+ WHERE a.person_id IS NOT NULL AND `+voiceShowScope+` AND t.speaker_map_json->>a.speaker_id=a.name
+ ORDER BY a.name,a.person_id,a.episode_id,a.speaker_id`, show, cross)
 	if err != nil {
 		return registry, err
 	}
@@ -232,13 +237,9 @@ func episodeVoiceData(ctx context.Context, db mediaQuery, episode string, cross,
 	if err != nil {
 		return t, err
 	}
-	scope := t.Show
-	if cross {
-		scope = ""
-	}
 	if registry != nil {
 		t.Registry = *registry
-	} else if t.Registry, err = podcastVoices(ctx, db, scope); err != nil {
+	} else if t.Registry, err = podcastVoices(ctx, db, t.Show, cross); err != nil {
 		return t, err
 	}
 	for i, seg := range t.Segments {

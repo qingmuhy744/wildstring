@@ -1,4 +1,11 @@
-import { expect, test as base, type Locator, type Page, type TestInfo } from '@playwright/test';
+import {
+  expect,
+  test as base,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
 
 export const test = base.extend({
   page: async ({ page }, use) => {
@@ -117,6 +124,8 @@ export async function personalCategory(page: Page, category: string) {
     playback: '播放与歌词',
     downloads: '下载与接续',
     assistant: '助手与通知',
+    sharing: '投稿与共享',
+    display: '内容显示',
     about: '关于撒野',
   };
   const root = page.locator('.personal-settings');
@@ -148,6 +157,7 @@ export async function manageTab(page: Page, tab: string) {
     数据源: '数据源与模型',
     模型连接: '数据源与模型',
     用户: '用户与权限',
+    存储与成员: '用户与权限',
     任务记录: '任务与诊断',
     诊断: '任务与诊断',
     服务状态: '任务与诊断',
@@ -393,4 +403,46 @@ export async function readingModel(page: Page) {
   return async () => {
     await page.request.delete(path + '/' + id, { headers });
   };
+}
+
+export async function grantRole(
+  request: APIRequestContext,
+  space: string,
+  user: string,
+  role: import('../src/sharing').Role,
+) {
+  const response = await request.put('/api/v1/sharing/' + space + '/members/' + user, {
+    headers: { 'X-Wildstring-Client': 'web' },
+    data: { role },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+export async function openBookLibrary(page: Page, id: string) {
+  const { spaces } = (await page.evaluate(async () => (await fetch('/api/v1/sharing')).json())) as {
+    spaces: import('../src/sharing').Space[];
+  };
+  const books = spaces.filter((item) => item.kind === 'book' && item.displayed);
+  const library = books.find((item) => item.id === id);
+  expect(library).toBeDefined();
+  if (books.length === 1) {
+    await section(page, '书架');
+    return;
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
+  await section(page, '推荐');
+  await page
+    .getByRole('navigation', { name: '我的库' })
+    .getByRole('button', { name: library!.name, exact: true })
+    .click();
+  await expect(page.locator('.space-back')).toContainText(library!.name);
+}
+
+export async function newTestShelf(page: Page) {
+  const response = await page.request.post('/api/v1/book-libraries', {
+    headers: { 'X-Wildstring-Client': 'web' },
+    data: { name: '书目测试 ' + crypto.randomUUID() },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).id as string;
 }

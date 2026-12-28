@@ -42,6 +42,7 @@ type agentCoverTarget struct {
 	HadOverride     bool            `json:"had_override"`
 }
 type agentCoverDraft struct {
+	CanApply                                                                                                                     bool
 	ID, UserID, Title, SuggestionID, CandidateDigest, SourceTrack, Provider, Release, ImagePath, ImageSHA, PreviewDigest, Status string
 	SourceVersion, Version                                                                                                       int
 	Targets                                                                                                                      []agentCoverTarget
@@ -59,14 +60,21 @@ func (s *server) registerAgentCoverDrafts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/agent/metadata-review/cover", s.protected(s.agentPrepareCoverDraft))
 	mux.HandleFunc("GET /api/v1/agent/drafts/{draft}/cover-preview", s.protected(s.agentCoverPreview))
 }
+
+const coverDraftAccess = ` JOIN LATERAL (
+ SELECT g.role FROM tracks t JOIN libraries l ON l.id=t.library_id JOIN user_library_access g ON g.library_id=l.id
+ WHERE t.id=c.source_track_id AND l.enabled AND g.user_id=c.user_id
+) access ON true `
+
 func (s *server) agentCoverDraft(ctx context.Context, db queryable, u user, id string, lock bool) (agentCoverDraft, error) {
 	var c agentCoverDraft
 	var targets []byte
-	query := `SELECT id,user_id,title,suggestion_id,candidate_digest,source_track_id,source_version,provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,evidence,status,version,approved_version,result,revert_values,reverted_at,idempotency_key,created_at,updated_at FROM go_agent_cover_drafts WHERE id=$1 AND user_id=$2`
+	query := `SELECT id,user_id,title,suggestion_id,candidate_digest,source_track_id,source_version,provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,evidence,status,version,approved_version,result,revert_values,reverted_at,idempotency_key,created_at,updated_at,
+    access.role IN ('editor','manager') FROM go_agent_cover_drafts c` + coverDraftAccess + ` WHERE id=$1 AND user_id=$2`
 	if lock {
-		query += " FOR UPDATE"
+		query += " FOR UPDATE OF c"
 	}
-	err := db.QueryRow(ctx, query, id, u.ID).Scan(&c.ID, &c.UserID, &c.Title, &c.SuggestionID, &c.CandidateDigest, &c.SourceTrack, &c.SourceVersion, &c.Provider, &c.Release, &targets, &c.ImagePath, &c.ImageSHA, &c.PreviewDigest, &c.Before, &c.Evidence, &c.Status, &c.Version, &c.Approved, &c.Result, &c.RevertValues, &c.RevertedAt, &c.Idempotency, &c.Created, &c.Updated)
+	err := db.QueryRow(ctx, query, id, u.ID).Scan(&c.ID, &c.UserID, &c.Title, &c.SuggestionID, &c.CandidateDigest, &c.SourceTrack, &c.SourceVersion, &c.Provider, &c.Release, &targets, &c.ImagePath, &c.ImageSHA, &c.PreviewDigest, &c.Before, &c.Evidence, &c.Status, &c.Version, &c.Approved, &c.Result, &c.RevertValues, &c.RevertedAt, &c.Idempotency, &c.Created, &c.Updated, &c.CanApply)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, failure(404, "draft_not_found")
 	}
@@ -92,7 +100,7 @@ func coverDraftDoc(c agentCoverDraft) object {
 		payload["source_track_id"] = c.SourceTrack
 		payload["source_metadata_version"] = c.SourceVersion
 	}
-	return object{"id": c.ID, "kind": "cover", "title": c.Title, "payload": payload, "before": c.Before, "evidence": c.Evidence, "status": c.Status, "version": c.Version, "approved_version": c.Approved, "reverted_at": c.RevertedAt, "revertible": c.Status == "applied" && len(c.RevertValues) > 0 && string(c.RevertValues) != "null", "preview_digest": c.PreviewDigest, "result": result, "created_at": c.Created, "updated_at": c.Updated, "trace_id": c.ID}
+	return object{"id": c.ID, "can_apply": c.CanApply, "kind": "cover", "title": c.Title, "payload": payload, "before": c.Before, "evidence": c.Evidence, "status": c.Status, "version": c.Version, "approved_version": c.Approved, "reverted_at": c.RevertedAt, "revertible": c.Status == "applied" && len(c.RevertValues) > 0 && string(c.RevertValues) != "null", "preview_digest": c.PreviewDigest, "result": result, "created_at": c.Created, "updated_at": c.Updated, "trace_id": c.ID}
 }
 func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := agentReviewPermission(u); err != nil {
@@ -176,7 +184,7 @@ func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, 
 			return failure(422, "agent_invalid_input")
 		}
 		seen[target.TrackID] = true
-		track, err := findTrack(ctx, s.db, catalogArgs(r, u), target.TrackID)
+		track, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), target.TrackID)
 		if err != nil {
 			return err
 		}
@@ -184,7 +192,7 @@ func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, 
 		if err = json.Unmarshal(track.Metadata, &metadata); err != nil {
 			return err
 		}
-		if track.Status != "available" || metadata["library_id"] != sourceMetadata["library_id"] {
+		if track.Status != "available" || track.LibraryID != source.LibraryID {
 			return failure(409, "cover_candidate_changed")
 		}
 		version, _, _, err := loadMetadataEdit(ctx, s.db, target.TrackID)
@@ -301,6 +309,9 @@ func (s *server) agentCoverPreview(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, catalog []any, draft agentCoverDraft) (providerCoverSuggestion, error) {
+	return s.validateCoverTargets(ctx, tx, catalog, draft, findEditableTrack)
+}
+func (s *server) validateCoverTargets(ctx context.Context, tx pgx.Tx, catalog []any, draft agentCoverDraft, lookup lookupDraftTrack) (providerCoverSuggestion, error) {
 	if draft.Status != "pending" && draft.Status != "approved" {
 		return providerCoverSuggestion{}, failure(409, "cover_candidate_changed")
 	}
@@ -340,7 +351,7 @@ func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, catalog []an
 		}
 	}
 	for _, target := range draft.Targets {
-		track, err := findTrack(ctx, tx, catalog, target.TrackID)
+		track, err := lookup(ctx, tx, []any{catalog[0], catalog[1], source.LibraryID}, target.TrackID)
 		if err != nil {
 			return providerCoverSuggestion{}, err
 		}
@@ -568,7 +579,7 @@ func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Req
 		return failure(409, "draft_not_revertible")
 	}
 	for _, target := range snapshot.Targets {
-		track, findErr := findTrack(ctx, tx, catalogArgs(r, u), target.TrackID)
+		track, findErr := findEditableTrack(ctx, tx, catalogArgs(r, u), target.TrackID)
 		if findErr != nil {
 			return findErr
 		}

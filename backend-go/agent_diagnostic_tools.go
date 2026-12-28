@@ -99,9 +99,9 @@ func (s *server) agentExtendedTaskDiagnostics(r *http.Request, u user, raw json.
 	err := s.db.QueryRow(r.Context(), `SELECT doc FROM (
  SELECT `+agentTaskJSON+` doc,1 priority FROM go_agent_tasks WHERE id=$3 AND `+visibleAgentTask+`
  UNION ALL SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'created_at',created_at,'started_at',started_at,'finished_at',finished_at),2
- FROM music_jobs WHERE id=$3 AND ($4='' OR library_id=$4)
+ FROM music_jobs WHERE id=$3 AND ($4='' OR library_id=$4) AND EXISTS(SELECT FROM libraries l WHERE l.id=music_jobs.library_id AND `+allowedLibrary+` AND `+canManageMusic+`)
  UNION ALL SELECT jsonb_build_object('id',j.id,'kind','metadata_source_query','track_id',j.track_id,'status',j.status,'attempts',j.attempts,'created_at',j.created_at,'updated_at',j.updated_at),3
- FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id WHERE j.id=$3 AND ($4='' OR t.library_id=$4)
+ FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id WHERE j.id=$3 AND ($4='' OR t.library_id=$4) AND EXISTS(SELECT FROM libraries l WHERE l.id=t.library_id AND `+allowedLibrary+` AND `+canEditMusic+`)
  ) items ORDER BY priority LIMIT 1`, u.ID, u.Profile, args.ID, selectedLibrary(r)).Scan(&task)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, failure(404, "agent_task_not_found")

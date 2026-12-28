@@ -54,7 +54,7 @@ func agentID() (string, error) {
 // Use the same account and library rule for reading, editing and starting runs.
 const visibleConversation = `c.user_id=$1 AND (c.scope='assistant' OR EXISTS (
  SELECT FROM books b JOIN book_libraries l ON l.id=b.library_id
- WHERE b.id=c.book_id AND ` + visibleBookLibrary + `)) AND c.id=$3`
+ WHERE b.id=c.book_id AND ` + visibleBook + `)) AND c.id=$3`
 
 func (s *server) conversationScope(ctx context.Context, u user, scope, book string) (*string, error) {
 	if scope == "assistant" && book == "" {
@@ -64,7 +64,7 @@ func (s *server) conversationScope(ctx context.Context, u user, scope, book stri
 		return nil, failure(422, "invalid_conversation_scope")
 	}
 	var ok bool
-	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary+`)`, u.ID, u.Profile, book).Scan(&ok); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook+`)`, u.ID, u.Profile, book).Scan(&ok); err != nil {
 		return nil, err
 	}
 	if !ok {

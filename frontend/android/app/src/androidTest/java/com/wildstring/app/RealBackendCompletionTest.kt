@@ -41,6 +41,23 @@ class RealBackendCompletionTest {
             val tracks = runBlocking { repo.tracks(query = "测试曲").items }
             assertTrue(tracks.size >= 2)
             val track = tracks.first()
+            step = "content display"
+            runBlocking {
+                val owner = RequestOwner(repo.session.cacheScope())
+                val space = api.sharing(owner).spaces.single { it.kind == "music" && it.id == track.libraryId }
+                assertTrue(space.displayed)
+                assertEquals(LibraryRole.Manager, space.role)
+                assertTrue(api.libraryMembers(space.kind, space.id, owner).members.any { it.role == LibraryRole.Manager })
+                api.setDisplay(space.kind, space.id, obj("displayed" to false), owner)
+                try {
+                    assertFalse(api.libraries().single { it.id == space.id }.displayed)
+                    assertTrue(repo.tracks(query = "测试曲").items.none { it.libraryId == space.id })
+                    assertEquals(track.id, api.track(repo.url("api", "v1", "tracks", track.id)).id)
+                } finally {
+                    api.setDisplay(space.kind, space.id, obj("displayed" to true), owner)
+                }
+                assertTrue(repo.tracks(query = "测试曲").items.any { it.libraryId == space.id })
+            }
             step = "playlist"
             val playlist = runBlocking { api.createPlaylist(PlaylistRequest("Android 真实接口测试")) }
             step = "added"
@@ -59,7 +76,8 @@ class RealBackendCompletionTest {
             assertEquals("smart", updated.kind)
             assertEquals(204, runBlocking { api.deletePlaylist(repo.url("api", "v1", "playlists", smart.id), updated.version).code() })
 
-            val metadataUrl = repo.url("api", "v1", "manage", "tracks", track.id, "metadata")
+            val libraryId = checkNotNull(track.libraryId)
+            val metadataUrl = repo.managementUrl(libraryId, "tracks", track.id, "metadata")
             step = "original"
             val original = runBlocking { api.objectGet(metadataUrl) }
             val changed = original.getAsJsonObject("overrides").deepCopy().apply { addProperty("title", "Android 临时修正") }
@@ -67,12 +85,12 @@ class RealBackendCompletionTest {
             val saved = runBlocking { api.objectPut(metadataUrl, obj("version" to original["version"], "overrides" to changed)) }
             assertEquals("Android 临时修正", saved.getAsJsonObject("effective")["title"].asString)
             runBlocking { api.objectPut(metadataUrl, obj("version" to saved["version"], "overrides" to original["overrides"])) }
-            val lyricsUrl = repo.url("api", "v1", "manage", "tracks", track.id, "lyrics")
+            val lyricsUrl = repo.managementUrl(libraryId, "tracks", track.id, "lyrics")
             step = "beforeLyrics"
             val beforeLyrics = runBlocking { api.objectGet(lyricsUrl) }
             assertTrue(beforeLyrics["file_version"].asString.matches(Regex("[0-9a-f]{64}")))
             val body = obj("version" to beforeLyrics["version"], "file_version" to beforeLyrics["file_version"], "text" to "第一句\n第二句")
-            runBlocking { api.objectPost("$lyricsUrl/preview", obj("text" to "第一句\n第二句")) }
+            runBlocking { api.objectPost(repo.managementUrl(libraryId, "tracks", track.id, "lyrics", "preview"), obj("text" to "第一句\n第二句")) }
             step = "lyricSaved"
             val lyricSaved = runBlocking { api.objectPut(lyricsUrl, body) }
             assertEquals(2, runBlocking { repo.lyrics(track.id) }.lines.size)

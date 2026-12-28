@@ -43,10 +43,11 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		query string
 		args  []any
 	}{
-		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner'),($2,$2,'x','listener')`, []any{owner, listener}},
+		{`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','owner'),($2,$2,'x','user')`, []any{owner, listener}},
 		{`INSERT INTO sessions VALUES($1,$2,now()+interval '1 day'),($3,$4,now()+interval '1 day')`, []any{tokenHash(prefix + "owner-session"), owner, tokenHash(prefix + "listener-session"), listener}},
 		{`INSERT INTO libraries(id,name) VALUES($1,'Visible'),($2,'Hidden')`, []any{visible, hidden}},
 		{`INSERT INTO user_library_access VALUES($1,$2)`, []any{listener, visible}},
+		{`INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'manager'),($1,$3,'manager')`, []any{owner, visible, hidden}},
 		{`INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
  VALUES($1,$2,'visible.flac',1,1,'a','synthetic melody',jsonb_build_object('title','Visible Melody','artists',jsonb_build_array('Artist'),'status','available')),
  ($3,$4,'hidden.flac',1,1,'b','synthetic melody',jsonb_build_object('title','Hidden Melody','artists',jsonb_build_array('Artist'),'status','available'))`, []any{prefix + "visible-track", visible, prefix + "hidden-track", hidden}},
@@ -457,7 +458,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	}
 	forged := agentDraftInput{Kind: "playlist", Title: "Forged", Payload: agentPlaylistPayload{Name: "Forged", TrackIDs: []string{prefix + "visible-track"}}}
 	forgedRaw, _ := json.Marshal(forged)
-	if _, _, err = s.agentCreateModelDraft(httptest.NewRequest("POST", "/", nil), user{ID: listener, Profile: "listener"}, forgedRaw, map[string]bool{}); err == nil {
+	if _, _, err = s.agentCreateModelDraft(httptest.NewRequest("POST", "/", nil), user{ID: listener, Profile: "user"}, forgedRaw, map[string]bool{}); err == nil {
 		t.Fatal("model used a track not observed in its run")
 	}
 	invalid := fmt.Sprintf(`{"kind":"playlist","title":"Hidden","payload":{"name":"Hidden","track_ids":[%q]}}`, prefix+"hidden-track")

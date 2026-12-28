@@ -1,6 +1,6 @@
 import i18n from './i18n';
 import type { LanguagePreference } from './i18n';
-import { observeLibraryAccess, selectedLibrary, libraryUser } from './library-context';
+import { selectedLibrary, libraryUser } from './library-context';
 
 export interface Track {
   id: string;
@@ -120,6 +120,7 @@ export const errorCodeMessage = (code: string) =>
   (code && !isCodeLike(code) ? code : i18n.t('api.actionFailed'));
 
 export interface ApiOptions extends RequestInit {
+  libraryId?: string;
   timeoutMs?: number;
 }
 
@@ -129,6 +130,7 @@ export async function api<T>(
   readStream?: (body: ReadableStream<Uint8Array>, checkAccount: () => void) => Promise<T>,
 ): Promise<T> {
   const expectedOwner = libraryUser();
+  const libraryId = options.libraryId ?? selectedLibrary();
   const timeoutMs = options.timeoutMs ?? 20000;
   const controller = new AbortController();
   let timedOut = false;
@@ -163,7 +165,7 @@ export async function api<T>(
         ...(expectedOwner && !path.startsWith('/auth/')
           ? { 'X-Wildstring-Account': expectedOwner }
           : {}),
-        'X-Wildstring-Library': selectedLibrary(),
+        ...(libraryId ? { 'X-Wildstring-Library': libraryId } : {}),
         ...options.headers,
       },
     });
@@ -178,7 +180,6 @@ export async function api<T>(
           throw new DOMException('Account changed', 'AbortError');
       };
       checkAccount();
-      observeLibraryAccess(response.headers.get('X-Wildstring-Library-Access'), expectedOwner);
       return await readStream(response.body, checkAccount);
     }
     payload = response.status === 204 ? '' : await response.text();
@@ -209,7 +210,6 @@ export async function api<T>(
   }
 
   if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');
-  observeLibraryAccess(response.headers.get('X-Wildstring-Library-Access'), expectedOwner);
   if (!response.ok) {
     let body;
     try {
@@ -285,6 +285,7 @@ export const time = (seconds: number) => {
 };
 
 export interface Album {
+  library_id?: string;
   label?: string;
   release_date?: string | null;
   genres?: string[];
@@ -414,7 +415,7 @@ export interface User {
   display_name?: string;
   language?: LanguagePreference;
   email?: string;
-  profile: 'owner' | 'librarian' | 'editor' | 'listener';
+  profile: 'owner' | 'user';
   enabled: boolean;
   version: number;
 }

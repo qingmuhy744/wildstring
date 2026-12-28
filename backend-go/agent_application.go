@@ -18,16 +18,20 @@ type agentApplicationPolicy struct {
 type agentAutomaticContext struct{}
 
 func agentAllowedApplicationKinds(u user) []string {
-	if u.Profile == "owner" {
-		return []string{"playlist", albumDraftKind, "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation", reviewKindPodcastTranscript, reviewKindBookTranscript}
+	kinds := []string{"playlist"}
+	if u.editsMusic {
+		kinds = append(kinds, albumDraftKind, "metadata", "metadata_batch", "cover", "lyrics")
 	}
-	if u.Profile == "librarian" {
-		return []string{"playlist", albumDraftKind, reviewKindPodcastTranscript, reviewKindBookTranscript}
+	if u.managesMusic {
+		kinds = append(kinds, "intake")
 	}
-	if u.Profile == "editor" {
-		return []string{"playlist", reviewKindBookTranscript}
+	if u.editsBooks {
+		kinds = append(kinds, "book_curation", reviewKindBookTranscript)
 	}
-	return []string{"playlist"}
+	if u.editsPodcasts {
+		kinds = append(kinds, reviewKindPodcastTranscript)
+	}
+	return kinds
 }
 func agentApplicationPolicyFor(ctx context.Context, db queryable, u user, lock bool) (agentApplicationPolicy, error) {
 	allowed := agentAllowedApplicationKinds(u)

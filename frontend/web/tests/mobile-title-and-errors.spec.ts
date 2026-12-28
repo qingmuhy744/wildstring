@@ -1,6 +1,5 @@
-import { mockAssistantModel } from './helpers';
+import { openBookLibrary, mockAssistantModel, captureThemes, login, section } from './helpers';
 import { expect, test } from '@playwright/test';
-import { captureThemes, login, section } from './helpers';
 import { errorCodeMessage } from '../src/api';
 import i18n, { applyLanguagePreference } from '../src/i18n';
 
@@ -105,7 +104,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
   });
   expect(library.status()).toBe(201);
   const { id: libraryId } = await library.json();
-  const book = await page.request.post('/api/v1/books/upload', {
+  const book = await page.request.post('/api/v1/books', {
     headers,
     multipart: {
       library_id: libraryId,
@@ -121,13 +120,6 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
   await expect(bell.locator('.notification-corner-count')).toHaveText('1');
   const main = page.locator('main.library');
   const heading1 = main.locator('h1');
-  // The default fixture has one library, so expose a second choice to exercise the switcher's layout.
-  const libraries = await (await page.request.get('/api/v1/libraries')).json();
-  await page.route('**/api/v1/libraries', (route) =>
-    route.fulfill({
-      json: [...libraries, { ...libraries[0], id: 'header-fixture', name: '页头验收音乐库' }],
-    }),
-  );
   const popover = page.getByRole('region', { name: '通知中心', exact: true });
 
   for (const size of sizes) {
@@ -154,7 +146,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
       await test.step(`${key} at ${size.width}`, async () => {
         await section(page, view);
         if (key === 'book-detail') {
-          await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+          await openBookLibrary(page, libraryId);
           await page
             .locator('.bookshelf-grid')
             .getByRole('button', { name: new RegExp(title) })
@@ -168,7 +160,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           await expect(heading1).toHaveCount(1);
           await expect(heading1).toBeVisible();
         }
-        if (music) await expect(header.getByLabel('选择音乐库')).toBeVisible();
+        if (music) await expect(header.getByLabel('选择音乐库')).toHaveCount(0);
         const bellBox = (await bell.boundingBox())!;
         const headerBox = (await header.boundingBox())!;
         const center = bellBox.y + bellBox.height / 2;
@@ -189,9 +181,9 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           expect(Math.abs(titleBox.y + titleBox.height / 2 - center)).toBeLessThanOrEqual(2);
         }
         const actions = music
-          ? header.locator('.music-library-switcher-browse, form.search')
+          ? header.locator('form.search')
           : header.locator('button:visible, select:visible');
-        if (music) await expect(actions).toHaveCount(2);
+        if (music) await expect(actions).toHaveCount(1);
         const actionBoxes = await actions.evaluateAll((elements) =>
           elements.map((element) => element.getBoundingClientRect().toJSON()),
         );
@@ -204,9 +196,6 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
             expect(box.right).toBeLessThanOrEqual(bellBox.x - 10);
             if (titleBox) expect(box.left).toBeGreaterThan(titleBox.x + titleBox.width);
           }
-        }
-        if (actionBoxes.length === 2 && music) {
-          expect(actionBoxes[0].right).toBeLessThan(actionBoxes[1].left);
         }
         if (key === 'assistant' && size.width === 1360) {
           const messages = page.locator('.assistant-messages');

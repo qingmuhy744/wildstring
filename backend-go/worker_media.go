@@ -33,19 +33,19 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j *wor
 		return actor, nil, err
 	}
 	if j.Episode != "" {
-		if !managesPodcasts(actor) {
-			return actor, nil, failure(403, "transcription_forbidden")
+		if err := requirePodcastEpisodeEditor(ctx, db, actor, j.Episode); err != nil {
+			return actor, nil, err
 		}
 		return actor, nil, nil
 	}
 	var grant bool
 	if j.Track != "" {
-		if actor.Profile == "" || musicEditor(actor) != nil {
+		if actor.Profile == "" {
 			return actor, nil, failure(403, "lyrics_access_revoked")
 		}
-		t, err := findTrack(ctx, db, []any{actor.ID, actor.Profile, ""}, j.Track)
+		t, err := findEditableTrack(ctx, db, []any{actor.ID, actor.Profile, ""}, j.Track)
 		if err != nil {
-			if errors.Is(err, failure(404, "track_not_found")) {
+			if errors.Is(err, failure(404, "track_not_found")) || errors.Is(err, failure(403, "metadata_write_required")) {
 				return actor, nil, failure(403, "lyrics_access_revoked")
 			}
 			return actor, nil, err
@@ -69,13 +69,13 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j *wor
 		file, err := s.openTrack(t)
 		return actor, file, err
 	}
-	if actor.Profile == "" || actor.Profile == "listener" {
+	if actor.Profile == "" {
 		return actor, nil, failure(403, "book_access_revoked")
 	}
 	var library string
 	var remote bool
 	err = db.QueryRow(ctx, `SELECT l.id,EXISTS(SELECT 1 FROM worker_book_libraries WHERE library_id=l.id AND worker_id=$4),EXISTS(SELECT 1 FROM drive_book_libraries WHERE library_id=l.id)
- FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary, actor.ID, actor.Profile, j.Book, node).Scan(&library, &grant, &remote)
+ FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook+` AND `+canEditBook, actor.ID, actor.Profile, j.Book, node).Scan(&library, &grant, &remote)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return actor, nil, failure(403, "book_access_revoked")
 	}

@@ -14,8 +14,6 @@ import java.util.UUID
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 
-internal fun canManageBooks(profile: String?): Boolean = profile == "owner" || profile == "librarian"
-
 data class BookItems<T>(val items: List<T> = emptyList())
 data class BookSummary(
     val id: String,
@@ -43,6 +41,8 @@ data class BookSummary(
     @SerializedName("ebook_summary") val ebookSummary: BookEbookSummary? = null,
     @SerializedName("audiobook_summary") val audiobookSummary: BookAudioSummary? = null,
     @SerializedName("metadata_version") val metadataVersion: Int? = null,
+    val role: LibraryRole? = null,
+    @SerializedName("can_withdraw") val canWithdraw: Boolean = false,
 )
 data class BookCarrierProgress(
     @SerializedName("chapter_title") val chapterTitle: String?,
@@ -59,35 +59,13 @@ data class BookLibrary(
     @SerializedName("storage_mode") val storageMode: String = "copy",
     @SerializedName("storage_backend") val storageBackend: String? = null,
     @SerializedName("ebook_upload_enabled") val ebookUploadEnabled: Boolean? = null,
+    val role: LibraryRole? = null, val displayed: Boolean = false,
+    @SerializedName("require_confirmation") val requireConfirmation: Boolean = false,
 )
 
-internal fun BookLibrary.isUploadWritable(): Boolean =
-    if (storageBackend == "gdrive") ebookUploadEnabled == true else storageMode == "copy"
+internal fun BookLibrary.canAttachEbook(isOwner: Boolean) =
+    role.mayEdit && (storageBackend != "gdrive" || (isOwner && role == LibraryRole.Manager && ebookUploadEnabled == true))
 
-internal fun BookLibrary.canAttachEbook(): Boolean =
-    storageBackend != "gdrive" || ebookUploadEnabled == true
-
-internal sealed interface EbookUploadTarget {
-    data class Library(val library: BookLibrary) : EbookUploadTarget
-    // A data object generates equals() that checkcasts and discards the value.
-    // CodeQL reports that temporary as an unread local (alert 336).
-    object OwnerAutoCreate : EbookUploadTarget
-    object Unavailable : EbookUploadTarget
-}
-
-internal fun resolveEbookUploadTarget(
-    libraries: List<BookLibrary>,
-    selectedLibraryId: String?,
-    isOwner: Boolean,
-): EbookUploadTarget {
-    val library = libraries.firstOrNull { it.id == selectedLibraryId && it.isUploadWritable() }
-        ?: libraries.firstOrNull { it.storageBackend != "gdrive" && it.isUploadWritable() }
-    return when {
-        library != null -> EbookUploadTarget.Library(library)
-        isOwner -> EbookUploadTarget.OwnerAutoCreate
-        else -> EbookUploadTarget.Unavailable
-    }
-}
 data class BookMetadataSource(
     val id: String,
     val name: String,

@@ -73,6 +73,7 @@ func TestImportSQLiteAssistantAndInspections(t *testing.T) {
 	}
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
+	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	assistant := client.request("GET", "/agent/assistant-preferences", nil, 200)
@@ -87,7 +88,7 @@ func TestImportSQLiteAssistantAndInspections(t *testing.T) {
 	if policy["mode"] != "automatic" || policy["version"] != float64(6) || !reflect.DeepEqual(policy["kinds"], []any{"playlist"}) {
 		t.Errorf("application settings: %v", policy)
 	}
-	other, err := agentApplicationPolicyFor(ctx, s.db, user{ID: "listener1", Profile: "librarian"}, false)
+	other, err := agentApplicationPolicyFor(ctx, s.db, user{ID: "listener1", Profile: "user"}, false)
 	if err != nil || other.Version != 8 || len(other.Kinds) != 0 {
 		t.Errorf("unauthorized automatic kinds: %v, %v", other, err)
 	}

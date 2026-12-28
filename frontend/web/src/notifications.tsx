@@ -21,6 +21,10 @@ import {
 } from './workspace-ui';
 
 const notificationTitleKeys: Record<string, string> = {
+  投稿已发布: 'sharing.resultPublished',
+  投稿已退回: 'sharing.resultReturned',
+  有待整理的投稿: 'sharing.newConflict',
+  有新的投稿待审核: 'sharing.newReview',
   整理方式已更新: 'notificationsPage.eventTitlePolicyChanged',
   曲库巡检完成: 'notificationsPage.eventTitleInspectionCompleted',
   曲库巡检需要处理: 'notificationsPage.eventTitleInspectionAttention',
@@ -34,6 +38,8 @@ const notificationTitleKeys: Record<string, string> = {
 };
 
 const notificationSummaryKeys: Record<string, string> = {
+  查看投稿详情: 'sharing.resultHint',
+  请先查看原件和本版资料: 'sharing.reviewHint',
   自动应用: 'notificationsPage.eventSummaryAutoApply',
   审核后应用: 'notificationsPage.eventSummaryManualReview',
   '任务已完成，请到曲库管理查看逐项结果。': 'notificationsPage.eventSummaryLibrarySuccess',
@@ -43,6 +49,7 @@ const notificationSummaryKeys: Record<string, string> = {
 
 const notificationActionKeys: Record<string, string> = {
   查看扫描结果: 'notificationsPage.actionViewScanResults',
+  查看投稿: 'sharing.details',
   查看候选: 'notificationsPage.actionViewCandidates',
 };
 

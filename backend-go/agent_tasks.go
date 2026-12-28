@@ -50,7 +50,7 @@ func (s *server) registerAgentTasks(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/agent/schedules/{schedule}", s.protected(s.agentDeleteSchedule))
 }
 func agentTaskPermission(u user) error {
-	if u.Profile == "listener" {
+	if !u.editsMusic {
 		return failure(403, "permission_required")
 	}
 	return nil
@@ -89,7 +89,7 @@ type agentQueryer interface {
 }
 
 func agentTaskLibrary(ctx context.Context, db agentQueryer, u user, selected string) (string, error) {
-	rows, err := db.Query(ctx, `SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND ($3='' OR l.id=$3) ORDER BY l.id LIMIT 2`, u.ID, u.Profile, selected)
+	rows, err := db.Query(ctx, `SELECT l.id FROM libraries l WHERE `+allowedLibrary+` AND `+canEditMusic+` AND ($3='' OR l.id=$3) ORDER BY l.id LIMIT 2`, u.ID, u.Profile, selected)
 	if err != nil {
 		return "", err
 	}
@@ -205,15 +205,6 @@ func (s *server) agentSubmitTask(w http.ResponseWriter, r *http.Request, u user)
 	}
 	defer tx.Rollback(ctx)
 	selected := selectedLibrary(r)
-	if selected == "" && r.Pattern == "POST /api/v1/agent/tasks" {
-		err = tx.QueryRow(ctx, `SELECT l.id FROM libraries l WHERE `+allowedLibrary+` ORDER BY l.created_at,l.name,l.id LIMIT 1`, u.ID, u.Profile).Scan(&selected)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return failure(403, "library_access_required")
-		}
-		if err != nil {
-			return err
-		}
-	}
 	library, err := agentTaskLibrary(ctx, tx, u, selected)
 	if err != nil {
 		return err
@@ -233,12 +224,9 @@ const agentTaskJSON = `jsonb_build_object('id',id,'status',status,'stage',stage,
 	'parameters',parameters-ARRAY['_manual_ai_authorized','_connection_version','metadata_versions','track_ids'],
 	'error_code',error_code,'created_at',created_at,'updated_at',updated_at,'trace_id',id,'version',version,'analyses',analyses)`
 
-const visibleAgentTask = `user_id=$1 AND EXISTS (SELECT 1 FROM libraries l WHERE l.id=go_agent_tasks.library_id AND ` + allowedLibrary + `)`
+const visibleAgentTask = `user_id=$1 AND EXISTS (SELECT 1 FROM libraries l WHERE l.id=go_agent_tasks.library_id AND ` + allowedLibrary + ` AND ` + canEditMusic + `)`
 
 func (s *server) agentTasks(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentTaskPermission(u); err != nil {
-		return err
-	}
 	limit, offset, err := pageValues(r, 100)
 	if err != nil {
 		return err
@@ -256,9 +244,6 @@ func (s *server) agentGetTask(w http.ResponseWriter, r *http.Request, u user) er
 	return s.agentTaskResponse(w, r, u, r.PathValue("task"))
 }
 func (s *server) agentTaskResponse(w http.ResponseWriter, r *http.Request, u user, id string) error {
-	if err := agentTaskPermission(u); err != nil {
-		return err
-	}
 	var doc json.RawMessage
 	err := s.db.QueryRow(r.Context(), `SELECT `+agentTaskJSON+` FROM go_agent_tasks WHERE id=$3 AND `+visibleAgentTask, u.ID, u.Profile, id).Scan(&doc)
 	if errors.Is(err, pgx.ErrNoRows) {

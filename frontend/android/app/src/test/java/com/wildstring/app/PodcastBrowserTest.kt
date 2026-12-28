@@ -2,6 +2,9 @@ package com.wildstring.app
 
 import com.wildstring.app.data.*
 import java.io.IOException
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
+import retrofit2.Response
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -97,6 +100,19 @@ class PodcastBrowserTest {
             assertEquals(1, f.refreshes)
             f.refresh = { detail("重试成功") }; f.browser.refresh("show")
             assertEquals("重试成功", f.browser.state.value.details["show"]!!.episodes.single().title)
+        }
+    }
+
+    @Test fun losingDirectoryAccessHidesTheLoadedShowAndItsEpisodes() {
+        Fixture().use { f ->
+            f.read = { detail() }
+            f.browser.ensureDetail("show")
+            assertNotNull(f.browser.state.value.details["show"])
+            f.read = { throw HttpException(Response.error<Unit>(404, "{}".toResponseBody())) }
+            f.browser.refresh("show", synchronize = false)
+            assertTrue(f.browser.state.value.podcasts.isEmpty())
+            assertNull(f.browser.state.value.details["show"])
+            assertNotNull(f.browser.state.value.detailErrors["show"])
         }
     }
 

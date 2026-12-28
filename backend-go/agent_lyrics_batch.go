@@ -41,7 +41,7 @@ type agentLyricBatchSnapshot struct {
 }
 
 func (s *server) agentCreateLyricBatch(r *http.Request, u user, raw json.RawMessage) (json.RawMessage, string, error) {
-	if err := userOwner(u); err != nil {
+	if err := musicEditor(u); err != nil {
 		return nil, "", err
 	}
 	var input struct {
@@ -104,7 +104,8 @@ func (s *server) agentBuildLyricBatchPreview(r *http.Request, tx pgx.Tx, u user,
 	ctx := r.Context()
 	var err error
 	var library string
-	err = tx.QueryRow(ctx, `SELECT library_id FROM go_lyric_batches WHERE id=$1 AND user_id=$2`, payload.ScanID, u.ID).Scan(&library)
+	err = tx.QueryRow(ctx, `SELECT b.library_id FROM go_lyric_batches b JOIN user_library_access g USING(library_id,user_id)
+ WHERE b.id=$1 AND b.user_id=$2 AND g.role IN ('editor','manager')`, payload.ScanID, u.ID).Scan(&library)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return agentLyricBatchPreview{}, failure(404, "lyric_scan_not_found")
 	}
@@ -179,7 +180,7 @@ func (s *server) agentBuildLyricBatchPreview(r *http.Request, tx pgx.Tx, u user,
 	return preview, nil
 }
 func (s *server) agentApplyLyricBatch(ctx context.Context, tx pgx.Tx, r *http.Request, u user, raw, beforeRaw []byte) ([]string, []byte, error) {
-	if err := userOwner(u); err != nil {
+	if err := musicEditor(u); err != nil {
 		return nil, nil, err
 	}
 	var payload agentLyricBatchPayload
@@ -232,7 +233,7 @@ func (s *server) agentApplyLyricBatch(ctx context.Context, tx pgx.Tx, r *http.Re
 	return ids, encoded, err
 }
 func (s *server) agentRevertLyricBatch(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
-	if err := userOwner(u); err != nil {
+	if err := musicEditor(u); err != nil {
 		return err
 	}
 	var snapshot agentLyricBatchSnapshot

@@ -199,16 +199,18 @@ func (s *server) createLyricRevision(r *http.Request, u user, raw json.RawMessag
 }
 
 // Scope and library coverage apply to summaries, counters and notifications too.
-const visibleRevision = visibleMusicDraft + ` AND (d.kind IS DISTINCT FROM 'book_transcript_review' OR EXISTS(
- SELECT 1 FROM users bu JOIN book_libraries bl ON bl.id=d.before_values->>'library_id' WHERE bu.id=d.user_id
- AND bu.enabled AND bu.profile IN ('owner','librarian','editor') AND (bu.profile='owner' OR bl.default_access='all' OR
- EXISTS(SELECT 1 FROM book_library_grants g WHERE g.library_id=bl.id AND g.user_id=bu.id)))) AND (d.kind IS DISTINCT FROM 'album_metadata' OR EXISTS(
- SELECT 1 FROM users au JOIN libraries al ON al.id=d.before_values->>'library_id'
- WHERE au.id=d.user_id AND au.enabled AND al.enabled AND (au.profile='owner' OR
- (au.profile='librarian' AND EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=au.id AND a.library_id=al.id))))) AND (d.kind IS DISTINCT FROM 'podcast_transcript_review' OR EXISTS(SELECT 1 FROM users manager WHERE manager.id=d.user_id AND manager.enabled AND manager.profile IN ('owner','librarian'))) AND (d.kind IS DISTINCT FROM 'lyrics_revision' OR EXISTS(
- SELECT 1 FROM tracks rt JOIN libraries rl ON rl.id=rt.library_id JOIN users ru ON ru.id=d.user_id
- WHERE rt.id=d.payload->>'track_id' AND NOT rt.trashed AND rl.enabled AND ru.enabled AND ru.profile!='listener'
- AND (ru.profile='owner' OR EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=ru.id AND a.library_id=rl.id))))`
+const visibleRevision = visibleMusicDraft + `
+ AND (d.kind IS DISTINCT FROM 'book_transcript_review' OR EXISTS(
+    SELECT FROM book_library_grants g WHERE g.user_id=d.user_id AND g.library_id=d.before_values->>'library_id' AND g.role IN ('editor','manager')))
+ AND (d.kind IS DISTINCT FROM 'album_metadata' OR EXISTS(
+    SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id
+    WHERE g.user_id=d.user_id AND g.library_id=d.before_values->>'library_id' AND l.enabled AND g.role IN ('editor','manager')))
+ AND (d.kind IS DISTINCT FROM 'podcast_transcript_review' OR EXISTS(
+    SELECT FROM podcast_episodes e JOIN podcast_publications p ON p.show_id=e.show_id JOIN podcast_directory_members g USING(library_id)
+    WHERE e.id=d.payload->>'episode_id' AND g.user_id=d.user_id AND g.role IN ('editor','manager')))
+ AND (d.kind IS DISTINCT FROM 'lyrics_revision' OR EXISTS(
+    SELECT FROM tracks t JOIN libraries l ON l.id=t.library_id JOIN user_library_access g ON g.library_id=l.id
+    WHERE t.id=d.payload->>'track_id' AND NOT t.trashed AND l.enabled AND g.user_id=d.user_id AND g.role IN ('editor','manager')))`
 
 func (s *server) revisionClause(r *http.Request, u user) (string, error) {
 	scopes, err := s.agentAllowedScopes(r, u)

@@ -10,6 +10,7 @@ test('批扫持有来源时，单曲歌词查询等待后完成', async ({ page 
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
   const track = tracks.find((row: { title: string }) => row.title === '晴天测试曲');
   expect(track).toBeDefined();
+  const scope = { headers: { ...headers, 'X-Wildstring-Library': track.library_id } };
   const pluginId = `contention-${info.project.name}`;
   const zip = pluginZip(pluginId, '并行合成来源', { track, slow: true });
   const pluginUrl = `/api/v1/manage/source-plugins/${pluginId}`;
@@ -37,7 +38,7 @@ test('批扫持有来源时，单曲歌词查询等待后完成', async ({ page 
     const search = panel.getByRole('button', { name: '查找联网歌词', exact: true });
     await expect(search).toBeEnabled();
     const scan = await page.request.post('/api/v1/manage/lyric-scans', {
-      headers,
+      ...scope,
       data: { scope: 'album', scope_id: track.album_id, force: true },
     });
     expect(scan.ok()).toBe(true);
@@ -45,7 +46,7 @@ test('批扫持有来源时，单曲歌词查询等待后完成', async ({ page 
     await expect
       .poll(
         async () => {
-          const response = await page.request.get(`/api/v1/manage/lyric-scans/${batchId}`);
+          const response = await page.request.get(`/api/v1/manage/lyric-scans/${batchId}`, scope);
           const batch = await response.json();
           return batch.items.find((item: { track_id: string }) => item.track_id === track.id)
             ?.status;
@@ -55,7 +56,7 @@ test('批扫持有来源时，单曲歌词查询等待后完成', async ({ page 
       .toBe('running');
 
     const currentBatch = await (
-      await page.request.get(`/api/v1/manage/lyric-scans/${batchId}`)
+      await page.request.get(`/api/v1/manage/lyric-scans/${batchId}`, scope)
     ).json();
     expect(
       currentBatch.items.find((item: { track_id: string }) => item.track_id === track.id)?.status,
@@ -93,7 +94,7 @@ test('批扫持有来源时，单曲歌词查询等待后完成', async ({ page 
   } finally {
     if (batchId) {
       await page.request.post(`/api/v1/manage/lyric-scans/${batchId}/control`, {
-        headers,
+        ...scope,
         data: { action: 'cancel' },
       });
     }

@@ -195,7 +195,9 @@ func (s *server) processProviderJob(ctx context.Context, cfg providerSettings, c
 }
 
 func (s *server) lookupProviderCandidates(ctx context.Context, cfg providerSettings, creds providerCredentials, job providerJob) ([]providerCandidate, []string, bool, error) {
-	t, err := findTrack(ctx, s.db, []any{"", "owner", ""}, job.Track)
+	// Automatic enrichment works on the job's stored track, without a user session.
+	var t trackRecord
+	err := s.db.QueryRow(ctx, `SELECT t.metadata,t.relative_path,t.size_bytes,t.mtime_ns,t.cover_path,t.library_id,coalesce((t.metadata->>'duration_ms')::bigint,0) FROM tracks t JOIN libraries l ON l.id=t.library_id WHERE t.id=$1 AND NOT t.trashed AND l.enabled`, job.Track).Scan(&t.Metadata, &t.RelativePath, &t.Size, &t.Mtime, &t.CoverPath, &t.LibraryID, &t.Duration)
 	if err != nil {
 		return nil, nil, false, err
 	}

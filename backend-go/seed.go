@@ -70,12 +70,12 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile)
-		VALUES('admin','admin',$1,'owner'),('demo-listener','listener',$2,'listener') ON CONFLICT DO NOTHING`, adminHash, listenerHash); err != nil {
+		VALUES('admin','admin',$1,'owner'),('demo-listener','listener',$2,'user') ON CONFLICT DO NOTHING`, adminHash, listenerHash); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('demo-public','合成曲库'),('demo-private','所有者曲库')
 		ON CONFLICT DO NOTHING;
-		INSERT INTO user_library_access VALUES('demo-listener','demo-public') ON CONFLICT DO NOTHING`); err != nil {
+		INSERT INTO user_library_access(user_id,library_id,role) VALUES('demo-listener','demo-public','viewer'),('admin','demo-public','manager'),('admin','demo-private','manager') ON CONFLICT DO NOTHING`); err != nil {
 		return err
 	}
 	for _, track := range fixtures {

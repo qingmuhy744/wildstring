@@ -114,8 +114,15 @@ func (s *server) releasePodcastEpisode(w http.ResponseWriter, r *http.Request, u
 
 func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
 	all := strings.HasSuffix(r.URL.Path, "/queue")
-	if all && !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	show := r.URL.Query().Get("podcast_id")
+	if all {
+		if show != "" {
+			if err := s.podcastRole(r, u, show, true); err != nil {
+				return err
+			}
+		} else if !managesPodcasts(u) {
+			return failure(403, "podcast_catalog_management_required")
+		}
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object(
 		'episode_id',e.id,'podcast_id',s.id,'episode_title',e.metadata->>'title',
@@ -125,13 +132,13 @@ func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u 
 		FROM podcast_episodes e JOIN podcast_shows s ON s.id=e.show_id
 		LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id
 		LEFT JOIN podcast_download_history h ON h.episode_id=e.id
-		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL)
-		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))
+		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL) AND ($3='' OR e.show_id=$3)
+		AND EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1)
 		AND ($2 OR EXISTS (
 		SELECT 1 FROM podcast_saved_episodes a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_playback_cache a WHERE a.episode_id=e.id AND a.user_id=$1))
-		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all, managesPodcasts(u))
+		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all, show)
 	if err != nil {
 		return err
 	}

@@ -79,7 +79,7 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.dummyHash = hash
-	if _, err = s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('demo','test');
+	if _, err = s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('demo','test'); INSERT INTO user_library_access(user_id,library_id,role) VALUES('admin','demo','manager');
 	 INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
 	 VALUES('song','demo','song.mp3',1,1,'song','song','{"title":"Song","artists":["Tester"],"album_id":"album","duration_ms":60000,"status":"available","format":"mp3"}')`); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 			t.Fatalf("probe: %v", item)
 		}
 	}
-	queued := actor.request("POST", "/manage/providers/refresh", object{"scope": "track", "id": "song", "sources": []string{"musicbrainz"}, "mode": "all"}, 200)
+	queued := actor.request("POST", "/manage/providers/refresh?library_id=demo", object{"scope": "track", "id": "song", "sources": []string{"musicbrainz"}, "mode": "all"}, 200)
 	batch := queued["batch_id"].(string)
 	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
 	if err != nil {
@@ -165,11 +165,11 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 	if err = s.processProviderJob(ctx, cfg, creds); err != nil {
 		t.Fatal(err)
 	}
-	progress := actor.request("GET", "/manage/providers/refresh/"+batch, nil, 200)
+	progress := actor.request("GET", "/manage/providers/refresh/"+batch+"?library_id=demo", nil, 200)
 	if progress["completed"] != float64(1) {
 		t.Fatalf("refresh status %v", progress)
 	}
-	tasks := actor.request("GET", "/manage/providers/tasks", nil, 200)
+	tasks := actor.request("GET", "/manage/providers/tasks?library_id=demo", nil, 200)
 	if tasks["total"] != float64(1) {
 		t.Fatalf("tasks %v", tasks)
 	}
