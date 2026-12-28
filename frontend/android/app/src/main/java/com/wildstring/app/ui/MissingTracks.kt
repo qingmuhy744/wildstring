@@ -9,10 +9,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.delay
@@ -20,38 +23,52 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
 @Composable
-internal fun MissingTracks(vm: MusicViewModel, playlistId: String?) {
+internal fun MissingTracks(vm: MusicViewModel, playlist: Playlist?) {
+    val playlistId = playlist?.id
     val owner = RequestOwner(vm.repository.session.cacheScope())
     val action = remember(owner, playlistId) { FeatureAction() }
     val scope = rememberCoroutineScope()
     var missing by remember(owner, playlistId) { mutableStateOf<Page<MissingTrack>?>(null) }
     var open by remember(owner, playlistId) { mutableStateOf(false) }
-    var target by remember { mutableStateOf<MissingTrack?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
+    var target by remember(owner, playlistId) { mutableStateOf<MissingTrack?>(null) }
+    var removing by remember(owner, playlistId) { mutableStateOf<MissingTrack?>(null) }
     suspend fun load(offset: Int) {
-        action.run {
-            val page = vm.repository.api().missingTracks(playlistId, offset, owner)
-            missing = if (offset == 0) page else page.copy(items = missing?.items.orEmpty() + page.items)
-        }
+        val page = vm.repository.api().missingTracks(playlistId, offset, owner)
+        missing = if (offset == 0) page else page.copy(items = missing?.items.orEmpty() + page.items)
     }
-    LaunchedEffect(owner, playlistId, revision) { load(0) }
-    if (!open) {
-        val total = missing?.total ?: 0
-        val error = action.message
-        if (total > 0) {
-            TextButton({ open = true }, Modifier.padding(horizontal = 8.dp).testTag("missing-tracks")) {
-                Text(stringResource(R.string.missing_count, total), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-            }
-        } else if (error != null && error != DONE_STATUS && !action.busy) {
-            ErrorMessage(error) { revision++ }
+    LaunchedEffect(owner, playlistId) { action.run { load(0) } }
+    val total = missing?.total ?: 0
+    val error = action.message
+    if (total > 0) {
+        TextButton({ open = true }, Modifier.padding(horizontal = 8.dp).testTag("missing-tracks")) {
+            Text(stringResource(R.string.missing_count, total), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
         }
-        return
+    } else if (!open && error != null && error != DONE_STATUS && !action.busy) {
+        ErrorMessage(error) { scope.launch { action.run { load(0) } } }
+    }
+    if (!open) return
+
+    fun submit(item: MissingTrack, replacement: Track?) = scope.launch {
+        action.run {
+            val api = vm.repository.api()
+            val response = if (replacement == null) api.removeMissingTrack(item.id, playlistId, owner)
+                else api.replaceMissingTrack(item.id, jsonBody("track_id" to replacement.id), owner)
+            if (!response.isSuccessful && response.code() != 404) throw HttpException(response)
+            target = null
+            missing = null
+            vm.refreshPlaylistCatalog(playlistId, owner.profile)
+            load(0)
+            if (response.code() == 404) {
+                action.message = AppLanguage.string(
+                    if (replacement == null) R.string.missing_unavailable else R.string.replacement_unavailable)
+            }
+        }
     }
     val entry = target
     fun leave() {
         if (action.busy) return
         if (entry != null) target = null else open = false
-        action.message = null
+        if (missing != null) action.message = null
     }
     AlertDialog(onDismissRequest = ::leave,
         title = { Text(stringResource(if (entry == null) R.string.music_unavailable else R.string.missing_replace)) },
@@ -60,24 +77,31 @@ internal fun MissingTracks(vm: MusicViewModel, playlistId: String?) {
                 if (action.message != DONE_STATUS) ActionStatus(action)
                 if (entry == null) {
                     val page = missing
-                    if (page != null && page.total == 0) Text(stringResource(R.string.missing_none))
+                    if (page == null && !action.busy) {
+                        TextButton({ scope.launch { action.run { load(0) } } }) { Text(stringResource(R.string.retry)) }
+                    } else if (page?.total == 0) Text(stringResource(R.string.missing_none))
                     LazyColumn(Modifier.weight(1f, fill = false)) {
                         items(page?.items.orEmpty(), key = { it.id }) { item ->
-                            ListItem(
-                                headlineContent = { Text(item.title) },
-                                supportingContent = {
-                                    Text(listOfNotNull(item.artists.joinToString(" / "), item.album,
-                                        stringResource(R.string.missing_stats, formatTime(item.durationMs), item.playCount, formatTime(item.listenedMs)))
-                                        .filter(String::isNotBlank).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-                                },
-                                trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.missing_replace)) },
-                                modifier = Modifier.testTag("missing-${item.id}").clickable(enabled = !action.busy) { target = item },
-                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            )
+                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                Text(item.title, style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOfNotNull(item.artists.joinToString(" / "), item.album,
+                                    stringResource(R.string.missing_stats, formatTime(item.durationMs), item.playCount, formatTime(item.listenedMs)))
+                                    .filter(String::isNotBlank).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton({ action.message = null; target = item }, Modifier.testTag("missing-${item.id}"), enabled = !action.busy) {
+                                        Text(stringResource(R.string.replace_track))
+                                    }
+                                    TextButton({ removing = item }, Modifier.testTag("remove-missing-${item.id}"),
+                                        enabled = !action.busy, destructive = true) {
+                                        Text(stringResource(R.string.missing_remove))
+                                    }
+                                }
+                            }
                         }
                         if (page != null && page.items.size < page.total) item {
-                            TextButton({ scope.launch { load(page.items.size) } }, enabled = !action.busy) {
+                            TextButton({ scope.launch { action.run { load(page.items.size) } } }, enabled = !action.busy) {
                                 Text(stringResource(R.string.missing_more))
                             }
                         }
@@ -86,12 +110,13 @@ internal fun MissingTracks(vm: MusicViewModel, playlistId: String?) {
                     var query by remember(entry.id) { mutableStateOf(entry.title) }
                     var choice by remember(entry.id) { mutableStateOf<Track?>(null) }
                     Text(listOfNotNull(entry.title, entry.artists.joinToString(" / "), entry.album)
-                        .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.titleMedium)
+                        .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                     OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.search_replacement)) },
                         modifier = Modifier.fillMaxWidth().testTag("replacement-query"), singleLine = true)
                     val term = query.trim()
-                    var results by remember(term) { mutableStateOf<Page<Track>?>(null) }
-                    val search = remember(term) { FeatureAction() }
+                    var results by remember(entry.id, term) { mutableStateOf<Page<Track>?>(null) }
+                    val search = remember(entry.id, term) { FeatureAction() }
                     suspend fun find(offset: Int) {
                         search.run {
                             val page = vm.repository.api().tracks(vm.repository.url("api", "v1", "tracks"), term,
@@ -99,10 +124,17 @@ internal fun MissingTracks(vm: MusicViewModel, playlistId: String?) {
                             results = if (offset == 0) page else page.copy(items = results?.items.orEmpty() + page.items)
                         }
                     }
-                    LaunchedEffect(term) {
-                        if (term.isNotEmpty()) { delay(250); find(0) }
+                    LaunchedEffect(entry.id, term) {
+                        if (term.isEmpty()) return@LaunchedEffect
+                        if (term != entry.title.trim()) delay(250)
+                        find(0)
                     }
-                    if (search.message != DONE_STATUS) ActionStatus(search)
+                    if (search.message != DONE_STATUS) {
+                        ActionStatus(search)
+                        if (!search.busy && search.message != null && results == null) {
+                            TextButton({ scope.launch { find(0) } }) { Text(stringResource(R.string.retry)) }
+                        }
+                    }
                     val page = results
                     if (page?.total == 0) Text(stringResource(R.string.no_replacements))
                     LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -131,18 +163,7 @@ internal fun MissingTracks(vm: MusicViewModel, playlistId: String?) {
                             confirmButton = {
                                 TextButton({
                                     choice = null
-                                    scope.launch {
-                                        action.run {
-                                            val response = vm.repository.api().replaceMissingTrack(entry.id, jsonBody("track_id" to song.id), owner)
-                                            when {
-                                                response.code() == 404 -> vm.notify(com.wildstring.app.AppLanguage.string(R.string.replacement_unavailable))
-                                                !response.isSuccessful -> throw HttpException(response)
-                                            }
-                                            target = null
-                                            revision++
-                                            vm.load()
-                                        }
-                                    }
+                                    submit(entry, song)
                                 }, Modifier.testTag("confirm-replacement")) { Text(stringResource(R.string.replace_track)) }
                             },
                             dismissButton = { TextButton({ choice = null }) { Text(stringResource(R.string.cancel)) } })
@@ -155,4 +176,23 @@ internal fun MissingTracks(vm: MusicViewModel, playlistId: String?) {
             Text(stringResource(if (entry != null) R.string.back else R.string.close))
         } },
     )
+    removing?.let { item ->
+        AlertDialog(onDismissRequest = { removing = null },
+            text = {
+                Text(when {
+                    playlist == null -> stringResource(R.string.missing_remove_all, item.title)
+                    playlist.kind == "favorites" -> stringResource(R.string.missing_remove_favorites, item.title)
+                    else -> stringResource(R.string.missing_remove_playlist, item.title, playlist.name)
+                })
+            },
+            confirmButton = {
+                TextButton({
+                    removing = null
+                    submit(item, null)
+                }, Modifier.testTag("confirm-missing-removal"), destructive = true) {
+                    Text(stringResource(R.string.missing_remove))
+                }
+            },
+            dismissButton = { TextButton({ removing = null }) { Text(stringResource(R.string.cancel)) } })
+    }
 }

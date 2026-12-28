@@ -263,10 +263,13 @@ func (s *server) purgeMusicTrash(w http.ResponseWriter, r *http.Request, u user)
 	for _, entry := range entries {
 		ids = append(ids, entry.TrackID)
 	}
-	if _, err = tx.Exec(ctx, "DELETE FROM music_source_files WHERE track_id=ANY($1)", ids); err != nil {
+	if err = transferRemovedTracks(ctx, tx, library, ids); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "DELETE FROM tracks WHERE id=ANY($1) AND trashed", ids); err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM music_source_files f USING tracks t WHERE f.track_id=t.id AND `+removedTrackScope, library, ids); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM tracks t WHERE `+removedTrackScope, library, ids); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "UPDATE music_trash SET status='purged' WHERE id=$1", id); err != nil {

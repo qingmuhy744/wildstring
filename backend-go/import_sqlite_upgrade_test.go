@@ -108,8 +108,7 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
 		t.Fatalf("expired transcript job: %v", state)
 	}
 	client.request("DELETE", "/podcasts/episodes/ep-1/transcribe", nil, 403)
-	if _, err := pool.Exec(ctx, `INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','admin','manager');
-    INSERT INTO podcast_publications(library_id,show_id,title) SELECT 'family',id,title FROM podcast_shows WHERE id=(SELECT show_id FROM podcast_episodes WHERE id='ep-1')`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO podcast_publications(library_id,show_id,title) SELECT 'family',id,title FROM podcast_shows WHERE id=(SELECT show_id FROM podcast_episodes WHERE id='ep-1')`); err != nil {
 		t.Fatal(err)
 	}
 	state = client.request("DELETE", "/podcasts/episodes/ep-1/transcribe", nil, 200)

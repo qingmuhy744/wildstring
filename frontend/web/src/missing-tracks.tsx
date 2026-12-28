@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, time, listeningTime, type Track, type TrackPage } from './api';
+import { toast } from 'sonner';
+import { api, ApiError, time, listeningTime, type Track, type TrackPage } from './api';
 import { SharingDialog, useSharingResource } from './sharing';
 
 interface MissingTrack {
@@ -23,22 +24,57 @@ export function MissingTracks({
   onChanged,
   revision,
 }: {
-  playlistId: string;
+  playlistId?: string;
   onChanged: () => void;
   revision: number;
 }) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState<MissingTrack>();
-  const { data, feedback } = useSharingResource<MissingPage>(
-    '/missing-tracks?' +
-      new URLSearchParams({ playlist_id: playlistId, offset: String(offset), limit: '50' }),
+  const [removing, setRemoving] = useState(false);
+  const scope: Record<string, string> = playlistId ? { playlist_id: playlistId } : {};
+  const { data, feedback, loading } = useSharingResource<MissingPage>(
+    '/missing-tracks?' + new URLSearchParams({ ...scope, offset: String(offset), limit: '50' }),
     revision,
   );
   if (!data) return feedback;
   if (!data.total) return null;
+
+  function changed() {
+    if (data?.items.length === 1 && offset > 0) setOffset(offset - 50);
+    onChanged();
+  }
+
+  async function remove(item: MissingTrack) {
+    const message = !playlistId
+      ? 'sharing.removeMissingEverywhere'
+      : playlistId.startsWith('favorites-')
+        ? 'sharing.removeMissingFavorite'
+        : 'sharing.removeMissingPlaylist';
+    if (!window.confirm(t(message, { title: item.title }))) return;
+    setRemoving(true);
+    try {
+      const query = playlistId ? '?' + new URLSearchParams(scope) : '';
+      await api('/missing-tracks/' + encodeURIComponent(item.id) + query, { method: 'DELETE' });
+      changed();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) {
+        toast.error(t('sharing.missingGone'));
+        changed();
+      } else {
+        toast.error((cause as Error).message);
+      }
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  const busy = removing || loading;
   return (
-    <section className="management-card sharing-stack" aria-label={t('sharing.missing')}>
+    <section
+      className="management-card sharing-stack"
+      aria-label={t('sharing.missing')}
+      aria-busy={busy}
+    >
       <h3 className="tnum">
         {t('sharing.missing')} · {data.total}
       </h3>
@@ -60,29 +96,26 @@ export function MissingTracks({
                 .join(' · ')}
             </p>
           </div>
-          <button onClick={() => setSelected(item)}>{t('sharing.replace')}</button>
+          <div className="sharing-line">
+            <Replacement item={item} disabled={busy} onReplaced={changed} />
+            <button className="danger" disabled={busy} onClick={() => void remove(item)}>
+              {t('sharing.removeMissing')}
+            </button>
+          </div>
         </div>
       ))}
       {(offset > 0 || offset + 50 < data.total) && (
         <div className="sharing-line">
-          <button disabled={!offset} onClick={() => setOffset(offset - 50)}>
+          <button disabled={busy || !offset} onClick={() => setOffset(offset - 50)}>
             {t('sharing.previous')}
           </button>
-          <button disabled={offset + 50 >= data.total} onClick={() => setOffset(offset + 50)}>
+          <button
+            disabled={busy || offset + 50 >= data.total}
+            onClick={() => setOffset(offset + 50)}
+          >
             {t('sharing.next')}
           </button>
         </div>
-      )}
-      {selected && (
-        <Replacement
-          item={selected}
-          close={() => setSelected(undefined)}
-          onReplaced={() => {
-            setSelected(undefined);
-            if (data.items.length === 1 && offset > 0) setOffset(offset - 50);
-            onChanged();
-          }}
-        />
       )}
     </section>
   );
@@ -90,34 +123,51 @@ export function MissingTracks({
 
 function Replacement({
   item,
-  close,
+  disabled,
   onReplaced,
 }: {
   item: MissingTrack;
-  close: () => void;
+  disabled: boolean;
   onReplaced: () => void;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState<string>();
   const [result, setResult] = useState<TrackPage>();
-  const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  async function search(offset: number) {
-    setBusy(true);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  function resetSearch(value?: string) {
+    request.current?.abort();
+    setQuery(value);
+    setResult(undefined);
+    setError('');
+    setSearching(false);
+  }
+
+  async function search(value: string, offset: number) {
+    const q = value.trim();
+    if (!q || searching) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setSearching(true);
+    setResult(undefined);
     setError('');
     try {
-      setResult(
-        await api<TrackPage>(
-          '/tracks?' +
-            new URLSearchParams({ q: query.trim(), limit: '20', offset: String(offset) }),
-        ),
+      const page = await api<TrackPage>(
+        '/tracks?' + new URLSearchParams({ q, limit: '20', offset: String(offset) }),
+        { signal: controller.signal },
       );
+      if (!controller.signal.aborted) setResult(page);
     } catch (cause) {
-      setError((cause as Error).message);
+      if (!controller.signal.aborted) setError((cause as Error).message);
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setSearching(false);
     }
   }
+
   async function replace(track: Track) {
     if (
       !window.confirm(
@@ -129,83 +179,101 @@ function Replacement({
       )
     )
       return;
-    setBusy(true);
+    setSaving(true);
     setError('');
     try {
       await api('/missing-tracks/' + encodeURIComponent(item.id), {
         method: 'PUT',
         body: JSON.stringify({ track_id: track.id }),
       });
+      resetSearch();
       onReplaced();
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
+
   return (
-    <SharingDialog title={t('sharing.replace')} busy={busy} onClose={close}>
-      <div>
-        <strong>{item.title}</strong>
-        <p className="muted">{item.artists.join(' / ')}</p>
-      </div>
-      <form
-        className="sharing-line"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (query.trim()) void search(0);
+    <>
+      <button
+        disabled={disabled}
+        onClick={() => {
+          setQuery(item.title);
+          void search(item.title, 0);
         }}
       >
-        <input
-          value={query}
-          type="search"
-          disabled={busy}
-          aria-label={t('sharing.searchTrack')}
-          placeholder={t('sharing.searchTrack')}
-          data-initial-focus
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setResult(undefined);
-          }}
-        />
-        <button className="primary" disabled={busy || !query.trim()}>
-          {t('sharing.search')}
-        </button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-      {busy && <p role="status">{t('common.loading')}</p>}
-      {result && !result.total && <p>{t('sharing.noMatches')}</p>}
-      {result?.items.map((track) => (
-        <div className="sharing-line sharing-row" key={track.id}>
+        {t('sharing.replace')}
+      </button>
+      {query !== undefined && (
+        <SharingDialog title={t('sharing.replace')} busy={saving} onClose={() => resetSearch()}>
           <div>
-            <strong>{track.title}</strong>
-            <p className="muted tnum">
-              {[track.artists.join(' / '), track.album, time(track.duration_ms / 1000)]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
+            <strong>{item.title}</strong>
+            <p className="muted">{item.artists.join(' / ')}</p>
           </div>
-          <button disabled={busy} onClick={() => void replace(track)}>
-            {t('sharing.useTrack')}
-          </button>
-        </div>
-      ))}
-      {result && result.total > result.limit && (
-        <div className="sharing-line">
-          <button
-            disabled={busy || !result.offset}
-            onClick={() => void search(result.offset - result.limit)}
+          <form
+            className="sharing-line"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void search(query, 0);
+            }}
           >
-            {t('sharing.previous')}
-          </button>
-          <button
-            disabled={busy || result.offset + result.limit >= result.total}
-            onClick={() => void search(result.offset + result.limit)}
-          >
-            {t('sharing.next')}
-          </button>
-        </div>
+            <input
+              value={query}
+              type="search"
+              disabled={saving}
+              aria-label={t('sharing.searchTrack')}
+              placeholder={t('sharing.searchTrack')}
+              data-initial-focus
+              onChange={(e) => resetSearch(e.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  resetSearch();
+                }
+              }}
+            />
+            <button className="primary" disabled={saving || searching || !query.trim()}>
+              {t('sharing.search')}
+            </button>
+          </form>
+          {error && <p role="alert">{error}</p>}
+          {(searching || saving) && <p role="status">{t('common.loading')}</p>}
+          {result && !result.total && <p>{t('sharing.noMatches')}</p>}
+          {result?.items.map((track) => (
+            <div className="sharing-line sharing-row" key={track.id}>
+              <div>
+                <strong>{track.title}</strong>
+                <p className="muted tnum">
+                  {[track.artists.join(' / '), track.album, time(track.duration_ms / 1000)]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <button disabled={saving} onClick={() => void replace(track)}>
+                {t('sharing.useTrack')}
+              </button>
+            </div>
+          ))}
+          {result && result.total > result.limit && (
+            <div className="sharing-line">
+              <button
+                disabled={saving || !result.offset}
+                onClick={() => void search(query, result.offset - result.limit)}
+              >
+                {t('sharing.previous')}
+              </button>
+              <button
+                disabled={saving || result.offset + result.limit >= result.total}
+                onClick={() => void search(query, result.offset + result.limit)}
+              >
+                {t('sharing.next')}
+              </button>
+            </div>
+          )}
+        </SharingDialog>
       )}
-    </SharingDialog>
+    </>
   );
 }

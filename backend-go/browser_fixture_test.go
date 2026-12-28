@@ -46,7 +46,7 @@ func TestBrowserFixture(t *testing.T) {
 	on := func(name string) bool { return os.Getenv("WILDSTRING_TEST_"+name) == "1" }
 	if !on("ZERO_MUSIC") {
 		seedMusic := func(id, name, folder, source string) {
-			sql("INSERT INTO libraries(id,name,default_access) VALUES($1,$2,true)", id, name)
+			sql("INSERT INTO libraries(id,name) VALUES($1,$2)", id, name)
 			sql("INSERT INTO user_library_access(user_id,library_id,role) VALUES('admin',$1,'manager')", id)
 			sql("INSERT INTO music_sources(id,library_id,root,watch_enabled) VALUES($1,$2,$3,false)", importID(id, filepath.Join(root, source)), id, filepath.Join(root, source))
 			must(importMusic(ctx, s.db, s.media.Name(), id, filepath.Join(root, folder)))

@@ -2061,9 +2061,16 @@ class MusicViewModel @Inject constructor(
     suspend fun removePlaylistTrack(track: Track, playlist: Playlist) {
         val owner = repository.session.cacheScope(); requireOwner(owner)
         repository.api().removeTrack(repository.url("api", "v1", "playlists", playlist.id, "tracks", track.id), playlist.version).close()
+        refreshPlaylistCatalog(playlist.id, owner)
+        notify(AppLanguage.string(R.string.vm_removed_from_playlist))
+    }
+    internal suspend fun refreshPlaylistCatalog(playlistId: String?, owner: String?) {
+        invalidateCatalog(owner)
+        load()
+        if (playlistId == null) return
+        val fresh = repository.api().playlist(repository.url("api", "v1", "playlists", playlistId))
         requireOwner(owner)
-        val fresh = repository.api().playlist(repository.url("api", "v1", "playlists", playlist.id))
-        requireOwner(owner); mutable.update { if (it.collectionId == playlist.id) it.copy(activePlaylist = fresh) else it }; invalidateCatalog(owner); load(); notify(AppLanguage.string(R.string.vm_removed_from_playlist))
+        mutable.update { if (it.activePlaylist?.id == playlistId) it.copy(activePlaylist = fresh) else it }
     }
     suspend fun playlistTracks(playlist: Playlist) = repository.collectionTracks(CatalogQuery(collection = "playlists", collectionId = playlist.id))
     suspend fun reorderPlaylist(playlist: Playlist, ids: List<String>) {

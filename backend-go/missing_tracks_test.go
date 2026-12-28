@@ -14,18 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestPlaylistLibraryTransfer(t *testing.T) {
+func trackTransferFixture(t *testing.T, digest string) (*server, func(string, string, string, string, int) string, func(string, ...any)) {
+	t.Helper()
 	ctx, s := isolatedContractServer(t)
-	source := t.TempDir()
-	data, err := os.ReadFile(filepath.Join("..", "tests", "fixtures", "audio", "silence.flac"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(source, "song.flac"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(data))
-	_, err = s.db.Exec(ctx, `
+	_, err := s.db.Exec(ctx, `
 		INSERT INTO users(id,username,password_hash,profile) VALUES
 			('owner','owner','x','owner'),('one','one','x','user'),('two','two','x','user');
 		INSERT INTO sessions(token_hash,user_id,expires_at) VALUES
@@ -67,6 +59,7 @@ func TestPlaylistLibraryTransfer(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	s.registerPersonal(mux)
+	s.registerMusicTrash(mux)
 	s.registerMusicManagement(mux)
 	call := func(who, method, path, body string, want int) string {
 		t.Helper()
@@ -87,6 +80,21 @@ func TestPlaylistLibraryTransfer(t *testing.T) {
 			t.Fatalf("expected %s %v: %v", query, args, err)
 		}
 	}
+	return s, call, check
+}
+
+func TestPlaylistLibraryTransfer(t *testing.T) {
+	ctx := t.Context()
+	source := t.TempDir()
+	data, err := os.ReadFile(filepath.Join("..", "tests", "fixtures", "audio", "silence.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "song.flac"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	s, call, check := trackTransferFixture(t, digest)
 	call("owner", "DELETE", "libraries/old", "", 204)
 	check(`SELECT count(*)=2 AND bool_and(version=2 AND ids='{match,next}') FROM (
 		SELECT p.id,p.version,array_agg(pt.track_id ORDER BY pt.position) ids FROM playlists p JOIN playlist_tracks pt ON p.id=pt.playlist_id
@@ -139,6 +147,69 @@ func TestPlaylistLibraryTransfer(t *testing.T) {
 		(SELECT count(*)=2 FROM playlist_tracks WHERE track_id=t.id AND playlist_id IN ('t','u'))
 		FROM user_track_state s JOIN tracks t ON t.id=s.track_id WHERE s.user_id='two' AND t.library_id='later' AND t.source_sha256=$1`, digest)
 	check(`SELECT count(*)=1 AND bool_and(loved AND play_count=1) FROM user_track_state WHERE user_id='two' AND track_id IS NULL`)
+}
+
+func TestPlaylistTrashTransfer(t *testing.T) {
+	s, call, check := trackTransferFixture(t, "hash")
+	_, err := s.db.Exec(t.Context(), `
+		UPDATE user_library_access SET role='manager' WHERE user_id='owner' AND library_id='old';
+		UPDATE tracks SET trashed=true WHERE id IN ('old1','history');
+		INSERT INTO music_trash(id,library_id,album_id,created_by,entries)
+		VALUES('batch','old','album','owner','[{"track_id":"old1"}]')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("owner", "DELETE", "manage/library/trash/batch?library_id=old", "", 200)
+	check(`SELECT array_agg(id ORDER BY id)='{history,nohash,old2}' FROM tracks WHERE library_id='old'`)
+	// The other copy in the source library and the other trash entry are outside the purge.
+	check(`SELECT count(*)=2 FROM user_track_state WHERE user_id='one' AND track_id IN ('old2','history')`)
+	check(`SELECT array_agg(track_id ORDER BY position)='{match,next,old2}' FROM playlist_tracks WHERE playlist_id='p'`)
+	check(`SELECT loved AND play_count=3 AND listened_ms=1900 FROM user_track_state WHERE user_id='one' AND track_id='match'`)
+	check(`SELECT count(*)=1 AND bool_and(user_id='one' AND track_id='match') FROM listening_sessions`)
+	// Neither of these users belongs to the library containing the matching file.
+	check(`SELECT count(*)=2 AND bool_and(loved AND snapshot->>'source_sha256'='hash' AND snapshot->>'title'='Song')
+		FROM user_track_state WHERE user_id IN ('owner','two') AND track_id IS NULL`)
+	check(`SELECT position=2 AND missing_id IS NOT NULL FROM playlist_tracks WHERE playlist_id='r' AND track_id IS NULL`)
+}
+
+func TestPlaylistRemoveMissingTrack(t *testing.T) {
+	s, call, check := trackTransferFixture(t, "hash")
+	call("owner", "DELETE", "libraries/old", "", 204)
+	entryPath := func(who, condition string) string {
+		t.Helper()
+		var id int64
+		if err := s.db.QueryRow(t.Context(), `SELECT entry_id FROM user_track_state WHERE user_id=$1 AND `+condition, who).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("missing-tracks/%d", id)
+	}
+	active := entryPath("one", "track_id='match'")
+	call("one", "DELETE", active, "", 404)
+	first := entryPath("owner", "track_id IS NULL AND loved")
+	call("one", "DELETE", first, "", 404)
+	call("one", "DELETE", first+"?playlist_id=r", "", 404)
+	call("owner", "DELETE", first+"?playlist_id=favorites-two", "", 404)
+	call("owner", "DELETE", first+"?playlist_id=", "", 422)
+	call("owner", "DELETE", first+"?playlist_id=r", "", 204)
+	call("owner", "DELETE", first+"?playlist_id=r", "", 404)
+	check(`SELECT version=3 AND NOT EXISTS(SELECT FROM playlist_tracks WHERE playlist_id='r' AND missing_id IS NOT NULL)
+		FROM playlists WHERE id='r'`)
+	check(`SELECT loved AND version=2 FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id
+		JOIN user_track_state s ON s.entry_id=pt.missing_id WHERE p.id='s' AND pt.position=1`)
+	call("owner", "DELETE", first+"?playlist_id=favorites-owner", "", 204)
+	check(`SELECT NOT loved AND loved_at IS NULL AND play_count=5 FROM playlist_tracks pt JOIN user_track_state s ON s.entry_id=pt.missing_id
+		WHERE pt.playlist_id='s' AND pt.position=1`)
+	call("owner", "DELETE", first+"?playlist_id=s", "", 204)
+	check(`SELECT count(*)=1 AND bool_and(snapshot->>'source_sha256' IS NULL) FROM user_track_state WHERE user_id='owner' AND track_id IS NULL`)
+	onlyLoved := entryPath("two", "track_id IS NULL AND play_count=1")
+	call("two", "DELETE", onlyLoved+"?playlist_id=favorites-two", "", 204)
+	check(`SELECT count(*)=1 FROM user_track_state WHERE user_id='two'`)
+	all := entryPath("two", "track_id IS NULL AND play_count=7")
+	call("two", "DELETE", all, "", 204)
+	call("two", "DELETE", all, "", 404)
+	check(`SELECT count(*)=0 FROM user_track_state WHERE user_id='two'`)
+	check(`SELECT count(*)=2 AND bool_and(version=3 AND NOT EXISTS(SELECT FROM playlist_tracks WHERE playlist_id=p.id))
+		FROM playlists p WHERE user_id='two'`)
 }
 
 func TestPlaylistEntryUpgrade(t *testing.T) {

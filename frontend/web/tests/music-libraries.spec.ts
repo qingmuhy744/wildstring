@@ -1,4 +1,11 @@
-import { grantRole, section, podcastCatalog, manageTab, leaveSettings } from './helpers';
+import {
+  captureThemes,
+  grantRole,
+  section,
+  podcastCatalog,
+  manageTab,
+  leaveSettings,
+} from './helpers';
 import { expect, test, type Page } from '@playwright/test';
 
 test.skip(process.env.WILDSTRING_TEST_LIBRARIES !== '1', 'Run make test-libraries-web.');
@@ -456,8 +463,7 @@ test('个人保存复用共享音频，管理员预览后清理零引用', async
   await leaveSettings(page);
 });
 
-test('默认授权、服务器目录选择和账号授权行保持清晰', async ({ page, isMobile }, info) => {
-  if (isMobile) await page.setViewportSize({ width: 390, height: 900 });
+test('选择只读来源，新账号只加入勾选的音乐库，创建后清空授权', async ({ page }, info) => {
   const libraries = await owner(page);
   const panel = await manage(page);
   const primary = libraries.find((library) => library.name !== '古典测试库')!;
@@ -471,33 +477,32 @@ test('默认授权、服务器目录选择和账号授权行保持清晰', async
   await expect(picker.getByRole('button', { name: '新建文件夹', exact: true })).toBeDisabled();
   await expect(picker).toContainText('导入来源保持只读');
   await expect(picker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((value) => {
-      localStorage.setItem('wildstring-theme', value);
-      window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
-    }, theme);
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await page.screenshot({
-      animations: 'disabled',
-      path: `../../artifacts/catalog-folders-${theme}-${info.project.name}.png`,
-    });
-  }
+  await captureThemes(page, picker, info, 'catalog-folders', { viewport: true });
 
   await picker.getByRole('button', { name: '选择此文件夹', exact: true }).click();
   await expect(panel.getByLabel('源文件夹，每行一个', { exact: true })).toHaveValue(
     primary.sources[0].root,
   );
   const second = libraries.find((library) => library.name === '古典测试库')!;
+  await captureThemes(page, panel.getByLabel('首位库管理员'), info, 'library-create', {
+    viewport: true,
+  });
   await panel.getByRole('button', { name: '取消', exact: true }).click();
   await panel.getByRole('button', { name: second.name, exact: true }).click();
-  await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
-  await panel.getByRole('checkbox', { name: '新用户默认可访问此库', exact: true }).check();
-  await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
+  const edit = panel.getByRole('button', { name: '编辑配置', exact: true });
+  await captureThemes(page, edit, info, 'library-detail', { viewport: true });
+  await edit.click();
+  const save = panel.getByRole('button', { name: '保存音乐库', exact: true });
+  await save.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await captureThemes(page, save, info, 'library-edit', { viewport: true });
+  await save.click();
   await expect(panel.getByRole('status')).toContainText('音乐库已保存');
   await manageTab(page, '用户');
-  const accounts = page.getByRole('region', { name: '用户管理', exact: true });
-  await expect(accounts.getByRole('checkbox', { name: second.name, exact: true })).toBeChecked();
-  const label = accounts.getByRole('checkbox', { name: second.name, exact: true }).locator('..');
+  const form = page.getByRole('form', { name: '创建账号' });
+  const grant = form.getByRole('checkbox', { name: second.name, exact: true });
+  await expect(grant).not.toBeChecked();
+  await expect(form.getByRole('checkbox', { name: primary.name, exact: true })).not.toBeChecked();
+  const label = grant.locator('..');
   const geometry = await label.evaluate((element) => {
     const checkbox = element.querySelector('input')!.getBoundingClientRect();
     const name = element.querySelector('span')!.getBoundingClientRect();
@@ -511,19 +516,25 @@ test('默认授权、服务器目录选择和账号授权行保持清晰', async
   expect(geometry.gap).toBeGreaterThanOrEqual(4);
   expect(geometry.gap).toBeLessThanOrEqual(16);
   expect(geometry.overlap).toBeGreaterThan(0);
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((value) => {
-      localStorage.setItem('wildstring-theme', value);
-      window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
-    }, theme);
-    await accounts
-      .getByRole('checkbox', { name: second.name, exact: true })
-      .scrollIntoViewIfNeeded();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await page.screenshot({
-      animations: 'disabled',
-      path: `../../artifacts/catalog-accounts-${theme}-${info.project.name}.png`,
-    });
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, label, info, 'catalog-accounts-' + width, { viewport: true });
+  }
+  for (const selected of [true, false]) {
+    await expect(grant).not.toBeChecked();
+    if (selected) await grant.check();
+    const username = 'catalog-' + Date.now();
+    await form.getByLabel('用户名', { exact: true }).fill(username);
+    await form.getByLabel('初始密码', { exact: true }).fill('disposable-catalog-password');
+    await form.getByLabel('确认初始密码', { exact: true }).fill('disposable-catalog-password');
+    const created = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/manage/users'),
+    );
+    await form.getByRole('button', { name: '创建账号' }).click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON().library_ids).toEqual(selected ? [second.id] : []);
+    await expect(form.getByLabel('用户名', { exact: true })).toHaveValue('');
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,

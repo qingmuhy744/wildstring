@@ -912,7 +912,7 @@ func (s *server) deleteMusicLibrary(w http.ResponseWriter, r *http.Request, u us
 	if err != nil {
 		return err
 	}
-	if err = transferLibraryTracks(ctx, tx, id); err != nil {
+	if err = transferRemovedTracks(ctx, tx, id, nil); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "DELETE FROM libraries WHERE id=$1", id); err != nil {

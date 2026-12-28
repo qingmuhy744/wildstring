@@ -70,6 +70,11 @@
     <string name="missing_replace">选择替代歌曲</string>
     <string name="missing_prompt">用「%1$s」替代「%2$s」？这会同时更新你的收藏、歌单和收听记录。</string>
     <string name="replace_track">替代</string>
+    <string name="missing_remove">移除</string>
+    <string name="missing_remove_all">从所有歌单和「我喜欢」移除「%1$s」？这首失效歌曲的收听记录也会删除，无法恢复。</string>
+    <string name="missing_remove_playlist">仅从歌单「%2$s」移除「%1$s」？其他歌单和「我喜欢」不受影响。</string>
+    <string name="missing_remove_favorites">仅从「我喜欢」移除「%1$s」？歌单不受影响。</string>
+    <string name="missing_unavailable">条目已恢复、已移除或无法访问，请查看更新后的列表。</string>
     <string name="missing_none">没有失效歌曲</string>
     <string name="missing_more">加载更多</string>
     <string name="replacement_unavailable">该条目已恢复或歌曲不可访问，请刷新后重试。</string>

@@ -30,7 +30,6 @@ export interface MusicLibrary {
   name: string;
   enabled: boolean;
   version: number;
-  default_access?: boolean;
   sources?: { id: string; root: string; watch_enabled?: number }[];
   managed_root?: string;
   storage_mode?: 'copy' | 'hardlink';
@@ -211,7 +210,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   const [backend, setBackend] = useState<'local' | 'gdrive'>('local');
   const [drive, setDrive] = useState(defaultDriveDraft);
   const [storageMode, setStorageMode] = useState<'copy' | 'hardlink'>('copy');
-  const [defaultAccess, setDefaultAccess] = useState(false);
   const [picker, setPicker] = useState<'source' | 'managed' | null>(null);
   const [busy, setBusy] = useState(false);
   const formLocked = busy || checking || recovery?.kind === 'unchecked';
@@ -252,7 +250,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       setDrive(defaultDriveDraft);
       setName(item?.name || '');
       setInitialMember('');
-      setDefaultAccess(item?.default_access ?? false);
       setFolders(item?.sources?.map((s) => s.root).join('\n') || '');
       setPaused(item?.sources?.filter((s) => s.watch_enabled === 0).map((s) => s.root) || []);
       setManagedRoot('');
@@ -292,7 +289,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
     );
   const config = (current: MusicLibrary) => [
     current.name,
-    Boolean(current.default_access),
     current.enabled,
     ...sourceLabels(sourceStates(current.sources ?? [])),
   ];
@@ -304,13 +300,12 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       show('detail', saved);
       setNotice(base ? t('musicLibraries.savedNotice') : t('musicLibraries.createdNotice'));
     };
-    const desired = [name.trim(), defaultAccess, editedEnabled, ...sourceLabels(draftSources)];
+    const desired = [name.trim(), editedEnabled, ...sourceLabels(draftSources)];
     try {
       const saved: MusicLibrary =
         !base && backend === 'gdrive'
           ? {
               ...(await createDriveLibrary(drive, name, 'music', {
-                default_access: defaultAccess,
                 initial_member_id: initialMember || undefined,
               })),
               name: name.trim(),
@@ -318,14 +313,12 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               displayed: false,
               require_confirmation: false,
               enabled: true,
-              default_access: defaultAccess,
               version: 1,
             }
           : await api<MusicLibrary>(`/libraries${base ? `/${base.id}` : ''}`, {
               method: base ? 'PUT' : 'POST',
               body: JSON.stringify({
                 name,
-                default_access: defaultAccess,
                 ...(!base && initialMember ? { initial_member_id: initialMember } : {}),
                 source_roots: parsedSources,
                 paused_source_roots: paused.filter((root) => parsedSources.includes(root)),
@@ -557,16 +550,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               disabled={formLocked}
             />
           )}
-          <label className="music-library-grant-option">
-            <input
-              type="checkbox"
-              checked={defaultAccess}
-              disabled={formLocked}
-              onChange={(event) => setDefaultAccess(event.target.checked)}
-            />
-            <span>{t('musicLibraries.defaultAccessCheckbox')}</span>
-          </label>
-          <p className="muted">{t('musicLibraries.defaultAccessHint')}</p>
           {!editing && (
             <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
           )}
@@ -650,15 +633,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                 <>
                   {[
                     [t('musicLibraries.libraryName'), name.trim(), latest.name],
-                    [
-                      t('editRecovery.access'),
-                      t(defaultAccess ? 'editRecovery.all' : 'editRecovery.restricted'),
-                      t(
-                        Boolean(latest.default_access)
-                          ? 'editRecovery.all'
-                          : 'editRecovery.restricted',
-                      ),
-                    ],
                     [
                       t('editRecovery.status'),
                       t(editedEnabled ? 'editRecovery.enabled' : 'editRecovery.disabled'),
@@ -793,8 +767,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                 selected.enabled ? 'musicLibraries.statusEnabled' : 'musicLibraries.statusDisabled',
               )}
             </dd>
-            <dt>{t('libraryLifecycle.defaultMusicAccess')}</dt>
-            <dd>{t(selected.default_access ? 'libraryLifecycle.on' : 'libraryLifecycle.off')}</dd>
             {selected.remote ? (
               <>
                 <dt>Google Drive</dt>

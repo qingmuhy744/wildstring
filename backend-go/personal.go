@@ -13,6 +13,7 @@ import (
 
 func (s *server) registerPersonal(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/missing-tracks", s.protected(s.missingTracks))
+	mux.HandleFunc("DELETE /api/v1/missing-tracks/{entry}", s.protected(s.removeMissingTrack))
 	mux.HandleFunc("PUT /api/v1/missing-tracks/{entry}", s.protected(s.replaceMissingTrack))
 	mux.HandleFunc("GET /api/v1/favorites/ids", s.protected(s.favoriteIDs))
 	mux.HandleFunc("PUT /api/v1/tracks/{track}/favorite", s.protected(s.favorite))

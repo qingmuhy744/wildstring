@@ -74,6 +74,7 @@ class ClientAuditNetworkTest {
             fixture.respond { request ->
                 when {
                     request.method == "POST" -> json("""{"status":"pending","submission_id":"item"}""").setResponseCode(202)
+                    request.method == "DELETE" -> MockResponse().setResponseCode(204)
                     request.requestUrl!!.encodedPath.endsWith("/tracks/queued") -> json("""{"id":"queued","title":"Q","library_id":"family","artists":[]}""")
                     else -> json(empty)
                 }
@@ -92,6 +93,13 @@ class ClientAuditNetworkTest {
             val favorites = fixture.server.takeRequest()
             assertNull(favorites.getHeader("X-Wildstring-Library"))
             assertEquals("favorites-audit", favorites.requestUrl!!.queryParameter("playlist_id"))
+            for (playlistId in listOf(null, "playlist", "favorites-audit")) {
+                assertEquals(204, api.removeMissingTrack("73", playlistId, owner).code())
+                val removal = fixture.server.takeRequest()
+                assertEquals("DELETE", removal.method)
+                assertEquals("/api/v1/missing-tracks/73" + (playlistId?.let { "?playlist_id=$it" } ?: ""), removal.path)
+                assertNull(removal.getHeader("X-Wildstring-Library"))
+            }
             assertEquals("pending", api.uploadMusic("family", part, owner).text("status"))
             val music = fixture.server.takeRequest()
             assertEquals("/api/v1/manage/library/upload", music.requestUrl!!.encodedPath)

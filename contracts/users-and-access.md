@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | POST | `/api/v1/auth/password` | 已登录用户提交 `{current_password,new_password}`；成功 204，清 Cookie，撤销该用户所有设备会话 |
 | GET | `/api/v1/manage/users` | 所有者读取 `{items:[User]}`，不返回凭据 |
-| POST | `/api/v1/manage/users` | `{username,password,profile,library_ids?:[id]}`，默认 `user`，成功 201 |
+| POST | `/api/v1/manage/users` | `{username,password,profile,library_ids?:[id]}`，默认 `user`，只为明确指定的音乐库添加只读成员，成功 201 |
 | PUT | `/api/v1/manage/users/{id}` | `{version,profile,enabled}`；更新后撤销目标用户全部会话 |
 | POST | `/api/v1/manage/users/{id}/password` | `{version,new_password}`；管理员重置其他用户密码，成功 204 并撤销目标用户全部会话 |
 
@@ -51,13 +51,13 @@
 
 ### 误配置恢复
 
-如果当前访问主机被排除，管理页面也无法访问，**只能直接修改数据库关闭白名单**。先在服务器对数据库做 SQLite 在线备份，再执行：
+如果当前访问主机被排除且无法通过其他允许的主机名进入管理页面，请先备份应用使用的 PostgreSQL 数据库，再在该库执行以下语句。
 
 ```sql
-UPDATE site_access SET enabled=0, version=version+1 WHERE id=1;
+UPDATE site_access_settings SET enabled=false, version=version+1 WHERE singleton;
 ```
 
-数据库位于运行目录的 `wildstring.sqlite3`，Docker 默认 `/data/wildstring.sqlite3`。正常运行时每个请求读取生效设置，修改后无需重启。不要通过删除数据库恢复，以免丢失账号和曲库信息。
+服务端在每次请求时读取设置，无需重启。恢复访问后请重新检查允许的主机名。
 
 ## 客户端对接
 

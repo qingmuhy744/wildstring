@@ -23,7 +23,6 @@ type localLibraryInput struct {
 	InitialMemberID   string   `json:"initial_member_id"`
 	Name              string   `json:"name"`
 	Enabled           *bool    `json:"enabled"`
-	DefaultAccess     *bool    `json:"default_access"`
 	SourceRoots       []string `json:"source_roots"`
 	PausedSourceRoots []string `json:"paused_source_roots"`
 	ManagedRoot       string   `json:"managed_root"`
@@ -31,7 +30,7 @@ type localLibraryInput struct {
 	Version           int      `json:"version"`
 }
 
-func localLibraryDocument(id, name string, enabled, defaultAccess bool, version int, root, mode string, roots, paused []string) object {
+func localLibraryDocument(id, name string, enabled bool, version int, root, mode string, roots, paused []string) object {
 	sources := []object{}
 	for _, source := range roots {
 		watch := 1
@@ -42,7 +41,7 @@ func localLibraryDocument(id, name string, enabled, defaultAccess bool, version 
 		}
 		sources = append(sources, object{"id": importID(id, source), "root": source, "watch_enabled": watch})
 	}
-	return object{"id": id, "name": name, "enabled": enabled, "version": version, "storage_backend": "local", "default_access": defaultAccess, "sources": sources, "storage_mode": mode, "managed_root": root}
+	return object{"id": id, "name": name, "enabled": enabled, "version": version, "storage_backend": "local", "sources": sources, "storage_mode": mode, "managed_root": root}
 }
 
 func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u user) error {
@@ -147,9 +146,9 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var enabled, defaults bool
+	var enabled bool
 	var version int
-	err = tx.QueryRow(ctx, `UPDATE libraries SET name=$2,enabled=coalesce($3,enabled),default_access=coalesce($4,default_access),version=version+1 WHERE id=$1 AND version=$5 RETURNING enabled,default_access,version`, id, input.Name, input.Enabled, input.DefaultAccess, input.Version).Scan(&enabled, &defaults, &version)
+	err = tx.QueryRow(ctx, `UPDATE libraries SET name=$2,enabled=coalesce($3,enabled),version=version+1 WHERE id=$1 AND version=$4 RETURNING enabled,version`, id, input.Name, input.Enabled, input.Version).Scan(&enabled, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(409, "library_version_conflict")
 	}
@@ -165,7 +164,7 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	writeJSON(w, 200, localLibraryDocument(id, input.Name, enabled, defaults, version, target, mode, roots, input.PausedSourceRoots))
+	writeJSON(w, 200, localLibraryDocument(id, input.Name, enabled, version, target, mode, roots, input.PausedSourceRoots))
 	return nil
 }
 

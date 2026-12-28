@@ -555,8 +555,6 @@ def _sync_music_libraries(
             }
             if paused is not None:
                 payload["paused_source_roots"] = paused
-            if "default_access" in entry:
-                payload["default_access"] = bool(entry["default_access"])
             saved = client.put(f"/api/v1/libraries/{target['id']}", json_body=payload)
         else:
             payload = {"name": name, "source_roots": source_roots}
@@ -566,8 +564,6 @@ def _sync_music_libraries(
                 payload["managed_root"] = managed_root
             if entry.get("storage_mode") is not None:
                 payload["storage_mode"] = str(entry["storage_mode"])
-            if "default_access" in entry:
-                payload["default_access"] = bool(entry["default_access"])
             saved = client.post("/api/v1/libraries", json_body=payload)
 
         lib_id = str(saved["id"])

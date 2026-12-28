@@ -55,7 +55,6 @@ func TestImportSQLiteMusicDrafts(t *testing.T) {
 	}
 	app := httptest.NewServer(s.handler(t.TempDir()))
 	defer app.Close()
-	grantImportedMusic(t, s.db)
 	client := newRSSFixtureClient(t, app.URL)
 	client.request("POST", "/auth/login", object{"username": fx.AdminUser, "password": fx.AdminPass}, 200)
 	retry := object{"kind": "metadata_batch", "title": "旧提案", "payload": change, "idempotency_key": "original-request"}

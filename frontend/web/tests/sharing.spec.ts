@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, type Page } from '@playwright/test';
 import {
   captureThemes,
@@ -161,22 +162,25 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
   }
 });
 
-test('在我喜欢中手动选择替代歌曲，取消确认不会发起替换', async ({ page }, info) => {
+const missingTrack = {
+  id: 'unavailable',
+  title: '海面下的钟声',
+  artists: ['高原'],
+  album: '晨雾',
+  duration_ms: 208000,
+  play_count: 8,
+  listened_ms: 923000,
+};
+
+test('按失效歌名自动搜索一次，手动换词后确认替换所有引用', async ({ page }, info) => {
   await login(page);
   const [target] = (await (await page.request.get('/api/v1/tracks')).json()).items;
   let replaced = false;
-  const missing = {
-    id: 'unavailable',
-    title: '海面下的钟声',
-    artists: ['高原'],
-    album: '晨雾',
-    duration_ms: 208000,
-    play_count: 8,
-    listened_ms: 923000,
-  };
   await page.route('**/api/v1/missing-tracks?*', (route) => {
     expect(new URL(route.request().url()).searchParams.get('playlist_id')).toMatch(/^favorites-/);
-    return route.fulfill({ json: { items: replaced ? [] : [missing], total: replaced ? 0 : 1 } });
+    return route.fulfill({
+      json: { items: replaced ? [] : [missingTrack], total: replaced ? 0 : 1 },
+    });
   });
   await page.route('**/api/v1/missing-tracks/unavailable', (route) => {
     expect(route.request().method()).toBe('PUT');
@@ -184,15 +188,27 @@ test('在我喜欢中手动选择替代歌曲，取消确认不会发起替换',
     replaced = true;
     return route.fulfill({ status: 204 });
   });
+  const searches: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/v1/tracks' && url.searchParams.has('q'))
+      searches.push(url.searchParams.get('q')!);
+  });
   await section(page, '我喜欢');
-  await page.getByRole('button', { name: '选择替代歌曲' }).click();
+  const trigger = page.getByRole('button', { name: '选择替代歌曲' });
+  await trigger.click();
   const dialog = page.getByRole('dialog', { name: '选择替代歌曲' });
   const query = dialog.getByRole('searchbox');
-  await expect(query).toHaveValue('');
+  await expect(query).toHaveValue(missingTrack.title);
+  await expect(query).toBeFocused();
+  await expect(dialog.getByText(/未找到可播放的歌曲/)).toBeVisible();
+  expect(searches).toEqual([missingTrack.title]);
   await query.fill(target.title);
+  await expect(dialog.getByText(/未找到可播放的歌曲/)).toHaveCount(0);
   await query.press('Enter');
   const confirm = dialog.getByRole('button', { name: '使用这首' }).first();
   await expect(confirm).toBeVisible();
+  expect(searches).toEqual([missingTrack.title, target.title]);
   await captureWindows(page, info, 'replace');
   page.once('dialog', (dialog) => dialog.dismiss());
   await confirm.click();
@@ -201,6 +217,147 @@ test('在我喜欢中手动选择替代歌曲，取消确认不会发起替换',
   await confirm.click();
   await expect(page.getByRole('region', { name: '失效歌曲' })).toHaveCount(0);
   expect(replaced).toBeTruthy();
+});
+
+test('编辑搜索词取消未完成的查询，失效项已被移除时重新读取列表', async ({ page }, info) => {
+  await login(page);
+  await page.setViewportSize({ width: 900, height: 720 });
+  const entry = {
+    ...missingTrack,
+    id: '8426175',
+    title: '海面下的钟声（音乐会现场录音）'.repeat(4),
+  };
+  await page.route(
+    '**/api/v1/missing-tracks?*',
+    (route) => route.fulfill({ json: { items: [entry], total: 1 } }),
+    { times: 1 },
+  );
+  await section(page, '我喜欢');
+  const list = page.getByRole('region', { name: '失效歌曲' });
+  await captureThemes(page, list, info, 'missing-long', { viewport: true });
+  const canceled = page.waitForEvent(
+    'requestfailed',
+    (r) => new URL(r.url()).searchParams.get('q') === entry.title,
+  );
+  await page.route(
+    '**/api/v1/tracks?*',
+    async () => {
+      await canceled;
+    },
+    { times: 1 },
+  );
+  const open = list.getByRole('button', { name: '选择替代歌曲' });
+  const initial = page.waitForRequest(
+    (r) => new URL(r.url()).searchParams.get('q') === entry.title,
+  );
+  await open.click();
+  await initial;
+  const dialog = page.getByRole('dialog', { name: '选择替代歌曲' });
+  const query = dialog.getByRole('searchbox');
+  await expect(dialog.getByRole('status')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '搜索' })).toBeDisabled();
+  await captureThemes(page, dialog, info, 'search-pending');
+  await query.fill('晴天测试曲');
+  await page.route('**/api/v1/tracks?*', (route) => route.fulfill({ status: 403 }), { times: 1 });
+  await query.press('Enter');
+  await expect(dialog.getByRole('alert')).toContainText('没有操作权限');
+  await captureThemes(page, dialog, info, 'search-denied');
+  await query.press('Enter');
+  await expect(dialog.getByRole('button', { name: '使用这首' })).toBeVisible();
+  await canceled;
+  await expect(dialog.getByText('晴天测试曲', { exact: true })).toBeVisible();
+  await query.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+  page.once('dialog', (dialog) => dialog.accept());
+  await list.getByRole('button', { name: '移除' }).click();
+  await expect(page.getByText(/这条失效记录已不可用/)).toBeVisible();
+  await expect(list).toHaveCount(0);
+});
+
+test('移除只影响当前歌单或我喜欢，最后一处移除后清理失效记录', async ({ page }, info) => {
+  await login(page);
+  const name = '海边散步 ' + Date.now();
+  const library = await page.request.post('/api/v1/libraries', {
+    headers,
+    data: { name, source_roots: [] },
+  });
+  expect(library.status()).toBe(201);
+  const { id } = await library.json();
+  const playlist = await (
+    await page.request.post('/api/v1/playlists', { headers, data: { name } })
+  ).json();
+  const path = '/api/v1/playlists/' + playlist.id;
+  try {
+    const uploaded = await page.request.post('/api/v1/manage/library/upload?library_id=' + id, {
+      headers: { ...headers, 'X-Wildstring-Library': id },
+      multipart: {
+        file: {
+          name: '海边散步.mp3',
+          mimeType: 'audio/mpeg',
+          buffer: await readFile(
+            new URL('../../../tests/fixtures/audio/silence.mp3', import.meta.url),
+          ),
+        },
+      },
+    });
+    await expect(uploaded).toBeOK();
+    const track = await uploaded.json();
+    await expect(
+      page.request.post(path + '/tracks', {
+        headers,
+        data: { version: playlist.version, track_ids: [track.id] },
+      }),
+    ).resolves.toBeOK();
+    await expect(
+      page.request.put('/api/v1/tracks/' + track.id + '/favorite', {
+        headers,
+        data: { loved: true },
+      }),
+    ).resolves.toBeOK();
+    await expect(page.request.delete('/api/v1/libraries/' + id, { headers })).resolves.toBeOK();
+    const [entry] = (
+      await (await page.request.get('/api/v1/missing-tracks?playlist_id=' + playlist.id)).json()
+    ).items;
+    expect(entry).toMatchObject({ loved: true });
+    await section(page, '歌单');
+    await page.getByRole('button', { name: '打开歌单 ' + name }).click();
+    const missing = page.getByRole('region', { name: '失效歌曲' });
+    const remove = missing.getByRole('button', { name: '移除', exact: true });
+    await expect(missing).toContainText(entry.title);
+    await captureThemes(page, missing, info, 'missing-playlist', { viewport: true });
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await remove.click();
+    await expect(remove).toBeEnabled();
+    for (const scope of [playlist.id, 'favorites-admin']) {
+      if (scope !== playlist.id) {
+        await section(page, '我喜欢');
+        await expect(missing).toContainText(entry.title);
+      }
+      const response = page.waitForResponse(
+        (r) => r.request().method() === 'DELETE' && r.url().includes('/missing-tracks/'),
+      );
+      page.once('dialog', async (dialog) => {
+        const message = dialog.message();
+        await dialog.accept();
+        expect(message).toContain(scope === playlist.id ? '当前歌单' : '「我喜欢」');
+        expect(message).toContain(entry.title);
+      });
+      await remove.click();
+      const deleted = await response;
+      expect(deleted.status()).toBe(204);
+      const url = new URL(deleted.url());
+      expect(url.pathname).toBe('/api/v1/missing-tracks/' + entry.id);
+      expect(url.searchParams.get('playlist_id')).toBe(scope);
+      await expect(missing).toHaveCount(0);
+    }
+    const all = await (await page.request.get('/api/v1/missing-tracks')).json();
+    expect(all.items).not.toContainEqual(expect.objectContaining({ id: entry.id }));
+  } finally {
+    const { version } = await (await page.request.get(path)).json();
+    await page.request.delete(path + '?version=' + version, { headers });
+    await page.request.delete('/api/v1/libraries/' + id, { headers });
+  }
 });
 
 test('推荐页临时浏览音乐库，浏览器返回后恢复合并；内容显示按账号保存', async ({ page }, info) => {

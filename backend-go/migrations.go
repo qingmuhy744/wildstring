@@ -17,6 +17,19 @@ type schemaMigration struct {
 	apply   func(context.Context, pgx.Tx) error
 }
 
+// Only the one-time upgrade and the offline SQLite import seed owner memberships.
+const grantExistingOwners = `
+INSERT INTO user_library_access(user_id,library_id,role)
+ SELECT u.id,l.id,'manager' FROM users u CROSS JOIN libraries l WHERE u.profile='owner'
+ ON CONFLICT(user_id,library_id) DO UPDATE SET role='manager';
+INSERT INTO book_library_grants(library_id,user_id,role)
+ SELECT l.id,u.id,'manager' FROM book_libraries l CROSS JOIN users u WHERE u.profile='owner'
+ ON CONFLICT(library_id,user_id) DO UPDATE SET role='manager';
+INSERT INTO podcast_directory_members(library_id,user_id,role)
+ SELECT 'family',id,'manager' FROM users WHERE profile='owner'
+ ON CONFLICT(library_id,user_id) DO UPDATE SET role='manager';
+`
+
 var schemaMigrations = []schemaMigration{
 	{
 		version: 1,
@@ -111,11 +124,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(li
 		sql: `ALTER TABLE users DROP CONSTRAINT users_profile_check;
 UPDATE users SET profile='user' WHERE profile<>'owner';
 ALTER TABLE users ADD CONSTRAINT users_profile_check CHECK(profile IN ('owner','user'));
-INSERT INTO user_library_access(user_id,library_id)
- SELECT u.id,l.id FROM users u CROSS JOIN libraries l WHERE u.profile='owner' ON CONFLICT DO NOTHING;
-INSERT INTO book_library_grants(library_id,user_id)
- SELECT l.id,u.id FROM book_libraries l CROSS JOIN users u
- WHERE u.profile='owner' OR to_jsonb(l)->>'default_access' IN ('all','public') ON CONFLICT DO NOTHING;
+UPDATE user_library_access g SET role='viewer' FROM users u WHERE u.id=g.user_id AND u.profile='user' AND g.role<>'viewer';
+UPDATE book_library_grants g SET role='viewer' FROM users u WHERE u.id=g.user_id AND u.profile='user' AND g.role<>'viewer';
+INSERT INTO book_library_grants(library_id,user_id,role)
+ SELECT l.id,u.id,'viewer' FROM book_libraries l CROSS JOIN users u
+ WHERE u.profile='user' AND to_jsonb(l)->>'default_access' IN ('all','public') ON CONFLICT DO NOTHING;
+` + grantExistingOwners + `
+ALTER TABLE libraries DROP COLUMN IF EXISTS default_access;
 ALTER TABLE book_libraries DROP COLUMN IF EXISTS default_access;` + missingTrackMigration,
 	},
 }

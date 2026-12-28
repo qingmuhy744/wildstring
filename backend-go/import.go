@@ -971,13 +971,12 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 		}
 	}
 	enabled := input.Enabled == nil || *input.Enabled
-	defaultAccess := input.DefaultAccess != nil && *input.DefaultAccess
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), "INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,$3,$4)", id, input.Name, enabled, defaultAccess); err != nil {
+	if _, err := tx.Exec(r.Context(), "INSERT INTO libraries(id,name,enabled) VALUES($1,$2,$3)", id, input.Name, enabled); err != nil {
 		return err
 	}
 	if err = grantInitialManager(r.Context(), tx, "music", id, input.InitialMemberID, u); err != nil {
@@ -992,6 +991,6 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	writeJSON(w, 201, localLibraryDocument(id, input.Name, enabled, defaultAccess, 1, managedRoot, mode, roots, input.PausedSourceRoots))
+	writeJSON(w, 201, localLibraryDocument(id, input.Name, enabled, 1, managedRoot, mode, roots, input.PausedSourceRoots))
 	return nil
 }

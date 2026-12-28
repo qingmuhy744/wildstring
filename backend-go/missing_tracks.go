@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -21,7 +22,7 @@ const replacementTracks = `
 
 // moveTrackRecords accepts a server-side query yielding one row per source:
 // user, original track (nil for a missing item), personal state ID, replacement.
-// A nil replacement detaches a slot for the library deletion snapshot.
+// A nil replacement detaches a slot for a permanent deletion snapshot.
 // Group both upserts: multiple originals can resolve to one copy, and a
 // single personal entry may belong to several playlists.
 func moveTrackRecords(ctx context.Context, db queryable, pairs string, args ...any) (bool, error) {
@@ -65,32 +66,36 @@ func moveTrackRecords(ctx context.Context, db queryable, pairs string, args ...a
 	return moved, err
 }
 
-func transferLibraryTracks(ctx context.Context, tx pgx.Tx, library string) error {
+// A nil set means the entire library. A trash purge targets only the listed
+// tracks that are still in the trash, even if the list is empty.
+const removedTrackScope = `t.library_id=$1 AND ($2::text[] IS NULL OR (t.trashed AND t.id=ANY($2)))`
+
+func transferRemovedTracks(ctx context.Context, tx pgx.Tx, library string, ids []string) error {
 	// A playlist item may never have been played or liked.
 	if _, err := tx.Exec(ctx, `INSERT INTO user_track_state(user_id,track_id)
 		SELECT p.user_id,t.id FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id
-		JOIN tracks t ON t.id=pt.track_id WHERE t.library_id=$1
+		JOIN tracks t ON t.id=pt.track_id WHERE `+removedTrackScope+`
 		UNION
-		SELECT l.user_id,t.id FROM listening_sessions l JOIN tracks t ON t.id=l.track_id WHERE t.library_id=$1
-		ON CONFLICT DO NOTHING`, library); err != nil {
+		SELECT l.user_id,t.id FROM listening_sessions l JOIN tracks t ON t.id=l.track_id WHERE `+removedTrackScope+`
+		ON CONFLICT DO NOTHING`, library, ids); err != nil {
 		return err
 	}
 	if _, err := moveTrackRecords(ctx, tx, `
 		SELECT s.user_id,s.track_id,s.entry_id,min(candidate.id)
-		FROM user_track_state s JOIN tracks old ON old.id=s.track_id
+		FROM user_track_state s JOIN tracks t ON t.id=s.track_id
 		LEFT JOIN (SELECT a.user_id,t.id,t.source_sha256`+replacementTracks+` WHERE t.library_id<>$1) candidate
-			ON candidate.user_id=s.user_id AND candidate.source_sha256=nullif(old.source_sha256,'')
-		WHERE old.library_id=$1 GROUP BY s.entry_id`, library); err != nil {
+			ON candidate.user_id=s.user_id AND candidate.source_sha256=nullif(t.source_sha256,'')
+		WHERE `+removedTrackScope+` GROUP BY s.entry_id`, library, ids); err != nil {
 		return err
 	}
-	// Unreferenced history and unresolved sessions still cascade with the library.
+	// Unreferenced history and unresolved sessions still cascade with the track.
 	_, err := tx.Exec(ctx, `UPDATE user_track_state s SET track_id=NULL,
 		snapshot=jsonb_build_object('title',coalesce(t.metadata->>'title',''),
 			'artists',coalesce(nullif(t.metadata->'artists','null'),'[]'::jsonb),
 			'album',coalesce(t.metadata->>'album',''),'duration_ms',coalesce((t.metadata->>'duration_ms')::bigint,0),
 			'source_sha256',nullif(t.source_sha256,''))
-		FROM tracks t WHERE t.id=s.track_id AND t.library_id=$1
-		AND (s.loved OR EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.missing_id=s.entry_id))`, library)
+		FROM tracks t WHERE t.id=s.track_id AND `+removedTrackScope+`
+		AND (s.loved OR EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.missing_id=s.entry_id))`, library, ids)
 	return err
 }
 
@@ -144,6 +149,66 @@ func (s *server) replaceMissingTrack(w http.ResponseWriter, r *http.Request, u u
 	}
 	if !moved {
 		return failure(404, "track_not_found")
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func removeOrphanedSnapshots(ctx context.Context, tx pgx.Tx, userID string, entry *int64) error {
+	_, err := tx.Exec(ctx, `DELETE FROM user_track_state s
+		WHERE user_id=$1 AND track_id IS NULL AND NOT loved AND ($2::bigint IS NULL OR entry_id=$2)
+		AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.missing_id=s.entry_id)`, userID, entry)
+	return err
+}
+
+func (s *server) removeMissingTrack(w http.ResponseWriter, r *http.Request, u user) error {
+	entry, err := strconv.ParseInt(r.PathValue("entry"), 10, 64)
+	if err != nil {
+		return failure(422, "invalid_request")
+	}
+	// An omitted playlist removes every reference. Never widen a malformed scope.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	playlist := query.Get("playlist_id")
+	if err != nil || (query.Has("playlist_id") && (playlist == "" || len(query["playlist_id"]) != 1)) {
+		return failure(422, "invalid_request")
+	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	favorites := playlist == "favorites-"+u.ID
+	if favorites || playlist == "" {
+		tag, err := tx.Exec(ctx, `UPDATE user_track_state SET loved=false,loved_at=NULL
+			WHERE user_id=$1 AND entry_id=$2 AND track_id IS NULL AND (loved OR $3)`, u.ID, entry, !favorites)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return failure(404, "track_not_found")
+		}
+	}
+	if !favorites {
+		tag, err := tx.Exec(ctx, `WITH removed AS (
+			DELETE FROM playlist_tracks pt USING playlists p,user_track_state s
+			WHERE pt.playlist_id=p.id AND p.user_id=$1 AND ($3='' OR p.id=$3)
+			AND pt.missing_id=s.entry_id AND s.entry_id=$2 AND s.user_id=$1 AND s.track_id IS NULL
+			RETURNING pt.playlist_id
+		) UPDATE playlists SET version=version+1,updated_at=now() WHERE id IN (SELECT playlist_id FROM removed)`,
+			u.ID, entry, playlist)
+		if err != nil {
+			return err
+		}
+		if playlist != "" && tag.RowsAffected() == 0 {
+			return failure(404, "track_not_found")
+		}
+	}
+	if err = removeOrphanedSnapshots(ctx, tx, u.ID, &entry); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

@@ -1,5 +1,6 @@
 package com.wildstring.app
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -33,6 +34,10 @@ class SharingWorkflowTest {
     @Volatile private var familyVisible = true
     @Volatile private var missing = true
     private val scopes = LinkedBlockingQueue<String>()
+    private val searches = LinkedBlockingQueue<String>()
+    private val removals = LinkedBlockingQueue<String>()
+    private val favorites = """{"id":"favorites-alice","name":"♥ 我喜欢","kind":"favorites","version":1,"track_count":0}"""
+    private fun playlist() = """{"id":"road","name":"在路上","kind":"manual","version":${if ("road" in removals) 2 else 1},"track_count":0}"""
     private val book = """{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction",
         "has_ebook":true,"role":"contributor","tags":["旅行"]}"""
     private val books = """{"kind":"book","id":"fiction","name":"家庭文集","storage_mode":"copy","role":"contributor","displayed":true,"require_confirmation":true}"""
@@ -103,14 +108,28 @@ class SharingWorkflowTest {
                     scopes += request.getHeader("X-Wildstring-Library") ?: "union"
                     json("""{"items":[],"total":0,"offset":0,"limit":50}""")
                 }
-                "tracks" -> if (request.requestUrl!!.queryParameter("q") == "小河") json(
-                    """{"items":[{"id":"new","title":"小河","artists":["林川"],"album":"风声","library_id":"family","duration_ms":91000}],"total":1,"offset":0,"limit":50}""")
+                "tracks" -> {
+                    val query = request.requestUrl!!.queryParameter("q").orEmpty()
+                    if (query.isNotBlank()) searches += query
+                    if (query == "小河") json(
+                        """{"items":[{"id":"new","title":"小河","artists":["林川"],"album":"风声","library_id":"family","duration_ms":91000}],"total":1,"offset":0,"limit":50}""")
                     else json("""{"items":[],"total":0,"offset":0,"limit":50}""")
-                "missing-tracks" -> if (missing) json("""{"items":[{"id":"lost","title":"小河","artists":["林川"],"album":"旧专辑",
+                }
+                "missing-tracks" -> if (missing && request.requestUrl!!.queryParameter("playlist_id") !in removals) json("""{"items":[{"id":"lost","title":"小河","artists":["林川"],"album":"旧专辑",
                     "duration_ms":90000,"loved":true,"play_count":15,"listened_ms":280000}],"total":1,"offset":0,"limit":50}""")
                     else json("""{"items":[],"total":0,"offset":0,"limit":50}""")
-                "missing-tracks/lost" -> { missing = false; MockResponse().setResponseCode(204) }
-                "playlists","agent/connections" -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                "missing-tracks/lost" -> {
+                    if (!missing) return MockResponse().setResponseCode(404)
+                    val playlistId = request.requestUrl!!.queryParameter("playlist_id")
+                    if (request.method == "DELETE") removals += playlistId ?: "all"
+                    if (playlistId == null) missing = false
+                    MockResponse().setResponseCode(204)
+                }
+                "playlists" -> json("""{"items":[$favorites,${playlist()},
+                    {"id":"home","name":"回家","kind":"manual","version":1,"track_count":0}],"total":3,"offset":0,"limit":50}""")
+                "playlists/road" -> json(playlist())
+                "playlists/favorites-alice" -> json(favorites)
+                "playlists/road/tracks","playlists/favorites-alice/tracks","agent/connections" -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
                 "libraries" -> json(libraries())
                 else -> json("{}").setResponseCode(404)
             }
@@ -329,14 +348,62 @@ class SharingWorkflowTest {
         capture("missing-track")
         await("missing-lost").performClick()
         await("replacement-new")
+        val query = await("replacement-query").assertTextContains("小河")
         capture("replacement-search")
+        query.performTextReplacement("别的版本")
+        compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.no_replacements)).isDisplayed() }
+        compose.onNodeWithTag("replacement-new").assertDoesNotExist()
+        query.performTextReplacement("小河")
         await("replacement-new").performClick()
+        assertEquals(listOf("小河", "别的版本", "小河"), searches.toList())
         assertTrue(writes.isEmpty())
         capture("confirm-replacement")
         await("confirm-replacement").performClick()
         compose.waitUntil(10_000) { !missing && compose.onNodeWithText(uiString(R.string.missing_none)).isDisplayed() }
         assertEquals("missing-tracks/lost", writes.single().first)
         assertEquals(JsonParser.parseString("""{"track_id":"new"}"""), writes.single().second)
+    }
+
+    @Test fun removingMissingTracksRespectsTheOpenPlaylistAndRefreshesItsVersion() = connected { vm ->
+        await("nav-mine").performClick()
+        fun remove(scope: String, prompt: String) {
+            compose.waitUntil(10_000) { !vm.state.value.loading && (vm.state.value.activePlaylist?.id ?: "all") == scope }
+            await("missing-tracks").performSemanticsAction(SemanticsActions.OnClick) { it() }
+            await("remove-missing-lost").performClick()
+            compose.onNodeWithText(prompt).assertIsDisplayed()
+            capture("remove-$scope")
+            if (scope == "all") {
+                compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                await("remove-missing-lost").performClick()
+                assertTrue("all" !in removals)
+            }
+            await("confirm-missing-removal").performClick()
+            compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.missing_none)).isDisplayed() }
+            assertEquals(scope, removals.last())
+            compose.onNodeWithText(uiString(R.string.close)).performClick()
+            compose.onNodeWithTag("missing-tracks").assertDoesNotExist()
+        }
+
+        await("catalog-item-1").performClick()
+        remove("road", uiString(R.string.missing_remove_playlist, "小河", "在路上"))
+        assertEquals(2, vm.state.value.activePlaylist?.version)
+        compose.runOnIdle { vm.back() }
+        await("catalog-item-0").performClick()
+        remove("favorites-alice", uiString(R.string.missing_remove_favorites, "小河"))
+        compose.runOnIdle { vm.back() }
+        remove("all", uiString(R.string.missing_remove_all, "小河"))
+        assertEquals(listOf("road", "favorites-alice", "all"), removals.toList())
+    }
+
+    @Test fun removingAlreadyRestoredEntryRefreshesTheStaleList() = connected {
+        await("nav-mine").performClick()
+        await("missing-tracks").performClick()
+        await("remove-missing-lost").performClick()
+        missing = false
+        await("confirm-missing-removal").performClick()
+        compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.missing_none)).isDisplayed() }
+        compose.onNodeWithText(uiString(R.string.missing_unavailable)).assertIsDisplayed()
+        capture("missing-stale")
     }
 
     @Test fun directoryIsIndependentOfNewSubscriptionsAndSharingRequiresConfirmation() = connected { vm ->

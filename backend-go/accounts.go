@@ -158,11 +158,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request, u user) erro
 	if err != nil {
 		return duplicateUsername(err)
 	}
-	if value.LibraryIDs == nil {
-		if _, err = tx.Exec(ctx, `INSERT INTO user_library_access SELECT $1,id FROM libraries WHERE default_access AND enabled`, id); err != nil {
-			return err
-		}
-	} else if err = grantInitialMusicLibraries(r, tx, id, value.LibraryIDs); err != nil {
+	if err = grantInitialMusicLibraries(r, tx, id, value.LibraryIDs); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -257,6 +253,9 @@ func (s *server) resetUserPassword(w http.ResponseWriter, r *http.Request, u use
 }
 
 func grantInitialMusicLibraries(r *http.Request, tx pgx.Tx, id string, libraries []string) error {
+	if len(libraries) == 0 {
+		return nil
+	}
 	ctx := r.Context()
 	var available bool
 	err := tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM unnest($1::text[]) input(id)
