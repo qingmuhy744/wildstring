@@ -11,6 +11,20 @@ export const test = base.extend({
   },
 });
 
+export async function expectSidebarAligned(page: Page) {
+  // The viewport changes before ResizeObserver updates the sidebar inset.
+  // Compare both edges in one layout pass, retaining the one-pixel limit.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const nav = document.querySelector('.sidebar')!.getBoundingClientRect();
+        const bar = document.querySelector('.player')!.getBoundingClientRect();
+        return Math.abs(nav.bottom - bar.top);
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+}
+
 export async function section(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
   if (name === '助手设置') {

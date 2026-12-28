@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { captureExperience, expectContrast, login, podcastCatalog } from './helpers';
+import {
+  captureExperience,
+  expectContrast,
+  expectSidebarAligned,
+  login,
+  podcastCatalog,
+} from './helpers';
 
 test('登录卡片直接进入表单并保留品牌区', async ({ page }) => {
   await page.goto('/');
@@ -194,6 +200,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     });
     const themeToggle = page.locator('.sidebar-bottom .theme-toggle-compact');
     const logoutLink = page.locator('.sidebar-bottom .logout-link');
+    await expectSidebarAligned(page);
     const start = (await themeToggle.boundingBox())!;
     const logout = (await logoutLink.boundingBox())!;
     expect(Math.abs(start.y + start.height / 2 - logout.y - logout.height / 2)).toBeLessThanOrEqual(

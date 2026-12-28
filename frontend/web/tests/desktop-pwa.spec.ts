@@ -1,5 +1,5 @@
 import { chromium, expect } from '@playwright/test';
-import { login, personalSettings, section, test } from './helpers';
+import { expectSidebarAligned, login, personalSettings, section, test } from './helpers';
 
 test('桌面应用清单和本机图标完整，缓存仅包含页面资源', async ({ page }) => {
   // Simulate a previous install without starting this build's service worker.
@@ -260,17 +260,7 @@ test('独立窗口保留系统安全区域，并隐藏重复安装入口', async
         await page.setViewportSize({ width, height });
         await expect(sidebar).toHaveCSS('padding-top', top + 'px');
         await expect(player).toHaveCSS('padding-bottom', bottom + 'px');
-        // The viewport changes before ResizeObserver updates the sidebar inset.
-        // Compare both edges in one layout pass, retaining the one-pixel limit.
-        await expect
-          .poll(() =>
-            page.evaluate(() => {
-              const nav = document.querySelector('.sidebar')!.getBoundingClientRect();
-              const bar = document.querySelector('.player')!.getBoundingClientRect();
-              return Math.abs(nav.bottom - bar.top);
-            }),
-          )
-          .toBeLessThanOrEqual(1);
+        await expectSidebarAligned(page);
         await page.screenshot({
           path: info.outputPath(`standalone-${width}.png`),
           animations: 'disabled',
