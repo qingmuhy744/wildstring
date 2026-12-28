@@ -626,8 +626,13 @@ class ContinuousCatalogTest {
                 val density = compose.activity.resources.displayMetrics.density
                 val pad = compose.onNodeWithTag("bottom-navigation").isDisplayed().not()
                 val header = compose.onNodeWithTag("album-detail").fetchSemanticsNode().boundsInRoot
-                val headerLimit = (if (pad) 136 else 104) * density
-                assertTrue("Unexpected album header height: $header", header.height <= headerLimit + 1)
+                val split = pad && compose.activity.resources.configuration.screenWidthDp >= 840
+                val headerLimit = (if (split) 0 else if (pad) 136 else 104) * density
+                if (split) {
+                    val list = compose.onNodeWithTag("catalog-list").fetchSemanticsNode().boundsInRoot
+                    assertTrue("Album must sit beside songs", header.right <= list.left)
+                    assertTrue(compose.onNodeWithTag("album-artwork").fetchSemanticsNode().boundsInRoot.width > 120 * density)
+                } else assertTrue("Unexpected album header height: $header", header.height <= headerLimit + 1)
                 val available = mini.top - listTop - headerLimit - (if (pad) 88 else 48) * density
                 val expected = (available / rowHeight).toInt().coerceAtMost(6)
                 assertTrue("Expected $expected full rows; actual=$fullyVisible", fullyVisible >= expected)
@@ -637,7 +642,6 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("catalog-global-more").assertDoesNotExist()
                 compose.onNodeWithTag("album-info").performClick()
                 compose.onNodeWithTag("catalog-ask-assistant").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText(uiString(R.string.album_refresh)).assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.lyrics_scan)).assertDoesNotExist()
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 compose.onNodeWithTag("album-info-sheet").assertDoesNotExist()

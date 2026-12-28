@@ -14,19 +14,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -36,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +51,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -136,11 +144,16 @@ internal fun BookAudioPlayerScreen(
     var moreMenu by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
-    val hasAI = LocalAssistantModels.current.isNotEmpty()
-    val lastTab = if (hasAI) 2 else 1
+    val labels = listOfNotNull(
+        stringResource(if (wide) R.string.books_chapters else R.string.pod_player_tab_cover),
+        stringResource(R.string.pod_player_tab_transcript),
+        if (LocalAssistantModels.current.isNotEmpty()) stringResource(R.string.book_ask_ai) else null,
+    )
+    val lastTab = labels.lastIndex
     var selectedTab by rememberSaveable(book.id) { mutableIntStateOf(0) }
     val tab = selectedTab.coerceAtMost(lastTab)
     val reading = !wide && tab != 0
+    val chapterSearch = remember(book.id, chaptersSheetOpen, tab) { mutableStateOf<TextFieldState?>(null) }
     val switchTab: (Int) -> Unit = { selectedTab = it; feedback(TactileKind.Tap) }
     val canDismiss = !chaptersSheetOpen || wide
     val thresholdTick = { feedback(TactileKind.Tap) }
@@ -169,7 +182,13 @@ internal fun BookAudioPlayerScreen(
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                val inlineTabs = !wide && maxWidth >= 344.dp && LocalDensity.current.fontScale <= 1f
+                // Reserve both pairs of header actions and keep the row stable as models load.
+                val centerWidth = minOf(maxWidth, 400.dp) - 48.dp * 4 - 8.dp
+                val measurer = rememberTextMeasurer()
+                val labelWidth = with(LocalDensity.current) {
+                    labels.maxOf { measurer.measure(it, BookTabStyle, softWrap = false).size.width }.toDp()
+                }
+                val inlineTabs = !wide && centerWidth >= maxOf(48.dp, labelWidth + 12.dp) * 3
                 Column(Modifier.widthIn(max = if (wide) Dp.Infinity else 400.dp).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     PlayerColumnHeader(
                         modifier = Modifier.testTag("book-player-header")
@@ -180,7 +199,7 @@ internal fun BookAudioPlayerScreen(
                             }
                             CastHeaderButton(vm, onCast)
                         },
-                        center = if (inlineTabs) ({ BookTabs(false, tab, switchTab) }) else null,
+                        center = if (inlineTabs) ({ BookTabs(labels, tab, switchTab, Modifier.width(centerWidth)) }) else null,
                         actions = {
                             IconButton(
                                 tactile { sleepDialog = true },
@@ -206,7 +225,7 @@ internal fun BookAudioPlayerScreen(
                             }
                         },
                     )
-                    if (!wide && !inlineTabs) BookTabs(false, tab, switchTab, Modifier.align(Alignment.CenterHorizontally))
+                    if (!wide && !inlineTabs) BookTabs(labels, tab, switchTab)
                     BoxWithConstraints(Modifier.weight(1f).widthIn(max = if (wide) PlayerColumnMaxWidth else 400.dp).fillMaxWidth()
                         .playerTabSwipe(!wide, tab, lastTab, switchTab)
                         .then(if (reading) Modifier else Modifier.nestedScroll(dismissScroll))) {
@@ -223,7 +242,7 @@ internal fun BookAudioPlayerScreen(
                             if (reading) {
                                 BookReadingPane(vm, bookState, tab, Modifier.weight(1f).fillMaxWidth()) { selectedTab = 1 }
                             } else BookPlayerCover(vm, book, bookState, coverHeight, onOpenBook)
-                            if (!reading || !WindowInsets.isImeVisible) {
+                            if (!reading || WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
                                 BookPlayerTransport(
                                     vm, bookState, onCast,
                                     onOpenChapters = if (wide) null else ({ onChaptersSheetChange(true) }),
@@ -241,9 +260,12 @@ internal fun BookAudioPlayerScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(Modifier.fillMaxSize().padding(16.dp)) {
-                        BookTabs(true, tab, switchTab)
+                        Row(Modifier.fillMaxWidth().testTag("book-player-chapter-tools"), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { BookTabs(labels, tab, switchTab) }
+                            if (tab == 0) ChapterSearchButton(bookState.chapters.size, chapterSearch)
+                        }
                         HorizontalDivider()
-                        if (tab == 0) BookPlayerChapters(vm, bookState, Modifier.fillMaxSize()) {}
+                        if (tab == 0) BookPlayerChapters(vm, bookState, chapterSearch, Modifier.fillMaxSize()) {}
                         else BookReadingPane(vm, bookState, tab, Modifier.fillMaxSize()) { selectedTab = 1 }
                     }
                 }
@@ -262,9 +284,12 @@ internal fun BookAudioPlayerScreen(
                     .fillMaxHeight(.72f)
                     .padding(horizontal = 16.dp),
             ) {
-                Text(stringResource(R.string.books_chapter_count, bookState.chapters.size),
-                    Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.titleMedium)
-                BookPlayerChapters(vm, bookState, Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("book-player-chapter-tools"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.books_chapter_count, bookState.chapters.size),
+                        Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    ChapterSearchButton(bookState.chapters.size, chapterSearch)
+                }
+                BookPlayerChapters(vm, bookState, chapterSearch, Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     onChaptersSheetChange(false)
                 }
                 Spacer(Modifier.height(16.dp))
@@ -711,13 +736,44 @@ internal fun BookAudioRemaining(remainingMs: Long) {
     )
 }
 
+private val BookTabStyle = TextStyle(
+    fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+)
+
 @Composable
-private fun BookTabs(wide: Boolean, tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val first = if (wide) R.string.books_chapters else R.string.pod_player_tab_cover
-    Row(modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        val ai = R.string.book_ask_ai.takeIf { LocalAssistantModels.current.isNotEmpty() }
-        listOfNotNull(first, R.string.pod_player_tab_transcript, ai).forEachIndexed { i, label ->
-            PlayerModeTab(tab == i, stringResource(label), "book-tab-$i") { onSelect(i) }
+internal fun BookTabs(labels: List<String>, tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val highlight = if (LocalDarkAppearance.current) colors.onSurface.copy(alpha = .14f) else colors.surface
+    val segmentWidth = 88.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(modifier.width(segmentWidth * labels.size)) {
+        // Allow for the segment padding and rounding across equal-width cells.
+        val labelSpace = maxWidth / labels.size - 16.dp
+        val measurer = rememberTextMeasurer()
+        val style = with(LocalDensity.current) {
+            val longest = labels.maxOf { measurer.measure(it, BookTabStyle, softWrap = false).size.width }
+            if (longest <= labelSpace.toPx()) BookTabStyle else {
+                val scale = (labelSpace.toPx() / longest).coerceAtLeast(.6f)
+                BookTabStyle.copy(fontSize = (BookTabStyle.fontSize.toPx() * scale).toSp())
+            }
+        }
+        Spacer(Modifier.matchParentSize().padding(vertical = 4.dp)
+            .background(colors.onSurface.copy(alpha = .08f), RoundedCornerShape(20.dp)))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min).selectableGroup()) {
+            labels.forEachIndexed { i, label ->
+                val active = tab == i
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp))
+                        .selectable(active, role = Role.Tab) { onSelect(i) }
+                        .testTag("book-tab-$i")
+                        .padding(horizontal = 3.dp, vertical = 7.dp)
+                        .background(if (active) highlight else Color.Transparent, RoundedCornerShape(17.dp))
+                        .padding(horizontal = 3.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, Modifier.fillMaxWidth(), style = style,
+                        color = if (active) colors.onPrimaryContainer else colors.onSurface.copy(alpha = .76f))
+                }
+            }
         }
     }
 }
@@ -736,13 +792,27 @@ private fun BookReadingPane(
     }
 }
 
+private const val CHAPTER_SEARCH_MIN = 20
+
 @Composable
-private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState, modifier: Modifier, onSelected: () -> Unit) {
+internal fun ChapterSearchButton(count: Int, search: MutableState<TextFieldState?>) {
+    if (count < CHAPTER_SEARCH_MIN) return
+    val open = search.value != null
+    IconButton(onClick = { search.value = if (open) null else TextFieldState() }) {
+        Icon(if (open) Icons.Default.Close else Icons.Default.Search,
+            stringResource(if (open) R.string.books_close_search else R.string.books_search_chapters))
+    }
+}
+
+@Composable
+private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState, search: MutableState<TextFieldState?>,
+    modifier: Modifier, onSelected: () -> Unit) {
     val book = bookState.book ?: return
     val visits = rememberChapterVisits(vm, book.id, audio = true)
     val position = vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
     BookPlayerChapterList(
         chapters = bookState.chapters,
+        search = search,
         activeIndex = bookState.index,
         playing = bookState.playing,
         modifier = modifier.testTag("book-player-chapter-list"),
@@ -760,6 +830,7 @@ private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState,
 @Composable
 internal fun BookPlayerChapterList(
     chapters: List<BookAudioChapter>,
+    search: MutableState<TextFieldState?>,
     activeIndex: Int,
     playing: Boolean,
     modifier: Modifier = Modifier,
@@ -771,7 +842,9 @@ internal fun BookPlayerChapterList(
     val listState = rememberLazyListState()
     val focus = LocalFocusManager.current
     var section by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
+    // Null means collapsed. Opening an empty search must not reset the scroll position.
+    val field = search.value
+    val query = field?.committedQuery().orEmpty()
     var showHidden by remember { mutableStateOf(false) }
     var locate by remember { mutableIntStateOf(0) }
     val groups = remember(chapters) { chapters.audioSections() }
@@ -783,11 +856,39 @@ internal fun BookPlayerChapterList(
     val numberWidth = chapterNumberWidth((chapters.lastOrNull()?.index ?: 0) + 1, numberStyle)
     LaunchedEffect(query, section, showHidden, locate) {
         if (visible.isNotEmpty()) {
-            val row = if (locate > 0) visible.indexOfFirst { it.index == activeIndex } else 0
+            val row = if (locate > 0 && field == null) visible.indexOfFirst { it.index == activeIndex } else 0
             listState.scrollToItem(row.coerceAtLeast(0))
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (field != null) {
+            val requester = remember { FocusRequester() }
+            BackHandler { search.value = null }
+            LaunchedEffect(Unit) { requester.requestFocus() }
+            OutlinedTextField(
+                state = field,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                placeholder = { Text(stringResource(R.string.books_search_chapters)) },
+                leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
+                trailingIcon = if (field.text.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { field.clearText(); locate = 0 }) {
+                            Icon(Icons.Default.Close, stringResource(R.string.clear_search), Modifier.size(18.dp))
+                        }
+                    }
+                } else null,
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                onKeyboardAction = { focus.clearFocus() },
+                modifier = Modifier.fillMaxWidth().focusRequester(requester),
+            )
+        }
         if (groups.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -818,45 +919,16 @@ internal fun BookPlayerChapterList(
                 }
             }
         }
-        if (chapters.size >= 20) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = {
-                    query = it
-                    locate = 0
-                },
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.books_search_chapters)) },
-                leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = ""; locate = 0 }) {
-                            Icon(Icons.Default.Close, stringResource(R.string.clear_search), Modifier.size(18.dp))
-                        }
-                    }
-                } else null,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (chapters.size >= 20 || hidden > 0) {
+        if (chapters.size >= CHAPTER_SEARCH_MIN || hidden > 0) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (chapters.size >= 20) {
+                if (chapters.size >= CHAPTER_SEARCH_MIN) {
                     TextButton(
                         enabled = activeIndex >= 0,
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = tactile(TactileKind.Select) {
                             focus.clearFocus()
-                            query = ""
+                            search.value = null
                             section = null
                             if (chapters.firstOrNull { it.index == activeIndex }?.hidden == true) showHidden = true
                             locate++

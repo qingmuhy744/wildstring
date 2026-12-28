@@ -392,7 +392,8 @@
 }
 .lyric-candidate {
   display: grid;
-  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface);
   gap: 8px;
   font-variant-numeric: tabular-nums;
 }
@@ -404,9 +405,57 @@
   gap: 8px 12px;
   flex-wrap: wrap;
 }
+.lyric-candidate-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding-block: 6px;
+  margin-block: -6px;
+}
+/* Account for the padded scrollport so preview text cannot peek above the pinned controls. */
+.metadata-editor .scroll-dialog-body .lyric-candidate-toolbar {
+  top: -16px;
+}
 .lyric-candidate-heading {
-  width: 100%;
+  align-items: center;
   justify-content: space-between;
+}
+.lyric-candidate-title {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.lyric-candidate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lyric-candidate-actions button {
+  white-space: nowrap;
+}
+.lyric-candidate-actions button:last-child {
+  min-inline-size: 7.5em;
+}
+.lyric-candidate-actions .lyric-use {
+  color: var(--accent-text);
+  font-weight: 600;
+  border-color: transparent;
+  background: var(--workspace-selected);
+}
+.lyric-candidate-actions .lyric-use:hover:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.lyric-candidate-actions button[aria-busy='true'] {
+  opacity: 1;
+  cursor: progress;
+}
+.lyric-candidate-actions .lyric-applied:disabled {
+  opacity: 1;
+  color: var(--accent-text);
+  background: var(--workspace-selected);
+  border-color: transparent;
 }
 .lyric-candidate-heading h4,
 .lyric-candidate p {
@@ -434,18 +483,20 @@
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
-.lyric-candidate-mismatch {
+.lyric-candidate-feedback {
   color: var(--accent-text);
+  font-size: 0.875rem;
+  padding-top: 8px;
 }
-.lyric-candidate > [role='status'] {
-  color: var(--muted);
+.lyric-candidate-feedback[data-kind='error'] {
+  color: var(--danger);
 }
 
 /* Candidate lyrics audition */
 .candidate-audition-container {
   display: grid;
-  gap: 8px;
-  margin-block: 8px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 .status-playing-pill,
 .audition-offset-controls,
@@ -473,16 +524,17 @@
   gap: 4px;
 }
 .audition-offset-controls {
-  align-items: end;
+  align-items: center;
 }
 .nudge-btn-group button {
   min-inline-size: 32px;
   padding-inline: 6px;
 }
 .audition-offset-controls .manual-offset-input {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .manual-offset-value {
   display: inline-flex;
@@ -494,9 +546,8 @@
   text-align: right;
 }
 .candidate-lyric-list {
-  max-height: 280px;
+  max-height: min(32dvh, 280px);
   overflow: auto;
-  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--workspace-bg);

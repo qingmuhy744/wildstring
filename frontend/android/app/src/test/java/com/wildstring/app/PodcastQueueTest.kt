@@ -67,12 +67,6 @@ class PodcastQueueTest {
         assertEquals(listOf("now", "later", "fresh"), again.items.map { it.episodeId })
     }
 
-    @Test fun autoContinueWritesNoQueueEntry() {
-        val result = podcastQueueAutoContinue("ep-3")
-        assertEquals(1, result.size)                  // only the derived current episode
-        assertEquals(listOf("ep-3"), result)          // never queue + episode
-    }
-
     @Test fun nextEpisodeFollowsTheListAndSkipsCompletedByDefault() {
         val e1 = episode("1", pubDate = "2024-01-01T00:00:00Z")
         val e2 = episode("2", pubDate = "2024-02-01T00:00:00Z", completed = true)
@@ -111,36 +105,6 @@ class PodcastQueueTest {
         assertNull(nextEpisode(e1, PodcastDetail(PodcastSummary(id = "other-show", title = "Other", feedUrl = "x"), listOf(e1, other))))
     }
 
-    @Test fun aNonEmptyManualQueueAlwaysWinsOverAutoContinue() {
-        val e1 = episode("1"); val e2 = episode("2")
-        val plan = podcastEndPlan(true, e1, detail(e1, e2))
-        assertEquals(PodcastEndAction.ADVANCE_QUEUE, plan.action)
-        assertNull(plan.episode)
-    }
-
-    @Test fun anEmptyQueueContinuesToTheNextEpisodeOnEnd() {
-        val e1 = episode("1"); val e2 = episode("2")
-        val plan = podcastEndPlan(false, e1, detail(e1, e2))
-        assertEquals(PodcastEndAction.CONTINUE, plan.action)
-        assertEquals(e2, plan.episode)
-    }
-
-    @Test fun disablingAutoContinueStopsPlaybackButKeepsTheManualQueue() {
-        val e1 = episode("1"); val e2 = episode("2")
-        val off = PodcastContinuePreference(autoContinue = false)
-        assertEquals(PodcastEndAction.STOP, podcastEndPlan(false, e1, detail(e1, e2), preference = off).action)
-        assertEquals(PodcastEndAction.ADVANCE_QUEUE, podcastEndPlan(true, e1, detail(e1, e2), preference = off).action)
-    }
-
-    @Test fun adjacentEpisodesStayWithinTheSameShow() {
-        val e1 = episode("1"); val e2 = episode("2"); val e3 = episode("3")
-        val (previous, next) = podcastAdjacentEpisodes(e2, detail(e1, e2, e3))
-        assertEquals(e1, previous)
-        assertEquals(e3, next)
-        assertNull(podcastAdjacentEpisodes(e1, detail(e1, e2, e3)).first)
-        assertNull(podcastAdjacentEpisodes(e3, detail(e1, e2, e3)).second)
-    }
-
     @Test fun onDemandKeepsExistingOriginAndMarksNewEntriesManual() {
         val items = listOf(PodcastQueueItem("a", "rule"), PodcastQueueItem("b", "manual"))
         val moved = podcastQueuePlace(items, "b", 0).items
@@ -162,12 +126,10 @@ class PodcastQueueTest {
         assertFalse(placed.items.any { it.episodeId == "extra" })
     }
 
-    @Test fun playedEpisodeLeavesTheQueueAndAutoContinueIsNotAppended() {
+    @Test fun removingPlayedEpisodePreservesNextOrigin() {
         val left = podcastQueueRemoveEpisode(listOf(PodcastQueueItem("done", "manual"), PodcastQueueItem("next", "rule")), "done")
         assertEquals(listOf("next"), left.map { it.episodeId })
         assertEquals("rule", left.single().origin)
-        assertEquals(listOf("derived"), podcastQueueAutoContinue("derived"))
-        assertFalse(left.any { it.episodeId == "derived" })
     }
 
     @Test fun conflictKeepsLocalUntilTheUserChooses() {
@@ -305,15 +267,11 @@ class PodcastQueueTest {
         assertFalse(podcastAdvanceBlocked(repeatOne = false, repeatAll = false, shuffle = false))
     }
 
-    @Test fun crossShowQueueTransitionContinuesWithSecondShowPolicyWithoutWritingQueue() {
-        val showA = PodcastSummary(id = "show-a", title = "Show A", feedUrl = "https://example.test/a.xml")
+    @Test fun continuationUsesCurrentShowOrderAndSkipsCompletedEpisodes() {
         val showB = PodcastSummary(id = "show-b", title = "Show B", feedUrl = "https://example.test/b.xml")
-        val a1 = episode("a1", podcastId = "show-a", pubDate = "2024-01-01T00:00:00Z")
-        val a2 = episode("a2", podcastId = "show-a", pubDate = "2024-01-02T00:00:00Z")
         val b1 = episode("b1", podcastId = "show-b", pubDate = "2024-02-01T00:00:00Z")
         val b2 = episode("b2", podcastId = "show-b", pubDate = "2024-02-02T00:00:00Z", completed = true)
         val b3 = episode("b3", podcastId = "show-b", pubDate = "2024-02-03T00:00:00Z")
-        val detailA = PodcastDetail(showA, listOf(a2, a1))
         val detailB = PodcastDetail(showB, listOf(b3, b2, b1))
 
         val prefs = PodcastQueuePreferences(
@@ -325,53 +283,9 @@ class PodcastQueueTest {
         )
         val cached = PodcastContinuePreference(autoContinue = false)
 
-        // Initial explicit queue has [a2, b1].
-        var queue = listOf(PodcastQueueItem("a2", "manual"), PodcastQueueItem("b1", "manual"))
-
-        // 1. a2 finishes -> remaining queue has [b1], so ADVANCE_QUEUE wins over Show A's continuation (a1).
-        queue = podcastQueueRemoveEpisode(queue, "a2")
-        val afterA2 = podcastEndPlan(
-            hasQueuedNext = queue.isNotEmpty(),
-            current = a2,
-            detail = detailA,
-            preference = podcastContinuePreferenceFor(prefs, "show-a", cached),
-        )
-        assertEquals(PodcastEndAction.ADVANCE_QUEUE, afterA2.action)
-        assertEquals(listOf("b1"), queue.map { it.episodeId })
-
-        // 2. b1 finishes -> queue becomes empty; continuation switches to Show B (asc, skipping completed b2 -> b3).
-        queue = podcastQueueRemoveEpisode(queue, "b1")
-        assertTrue(queue.isEmpty())
-        val afterB1 = podcastEndPlan(
-            hasQueuedNext = queue.isNotEmpty(),
-            current = b1,
-            detail = detailB,
-            preference = podcastContinuePreferenceFor(prefs, "show-b", cached),
-        )
-        assertEquals(PodcastEndAction.CONTINUE, afterB1.action)
-        assertEquals(b3, afterB1.episode)
-        // Auto-continue never writes back to the cloud queue.
-        assertTrue(queue.isEmpty())
-
-        // 3. b3 finishes at the end of Show B -> stops cleanly without wrapping around or crossing shows.
-        val afterB3 = podcastEndPlan(
-            hasQueuedNext = false,
-            current = b3,
-            detail = detailB,
-            preference = podcastContinuePreferenceFor(prefs, "show-b", cached),
-        )
-        assertEquals(PodcastEndAction.STOP, afterB3.action)
-        assertNull(afterB3.episode)
-    }
-
-    @Test fun normalizeDeliveryActionNormalizesLegacyInboxToQueueLast() {
-        assertEquals("queue_last", normalizeDeliveryAction("inbox"))
-        assertEquals("queue_last", normalizeDeliveryAction(""))
-        assertEquals("queue_last", normalizeDeliveryAction(null))
-        assertEquals("queue_last", normalizeDeliveryAction("unknown"))
-        assertEquals("queue_last", normalizeDeliveryAction("queue_last"))
-        assertEquals("queue_next", normalizeDeliveryAction("queue_next"))
-        assertEquals("ignore", normalizeDeliveryAction("ignore"))
+        val preference = podcastContinuePreferenceFor(prefs, "show-b", cached)
+        assertEquals(b3, nextEpisode(b1, detailB, preference = preference))
+        assertNull(nextEpisode(b3, detailB, preference = preference))
     }
 
     @Test fun effectiveShowPreferenceNormalizesDeliveryAction() {
@@ -390,28 +304,6 @@ class PodcastQueueTest {
 
         val defaultPref = effectiveShowPreference(prefs, "unconfigured-show")
         assertEquals("queue_last", defaultPref.action)
-    }
-
-    @Test fun podcastEpisodeFavoriteFlagsReflectLovedAndFavorite() {
-        val defaultEp = episode("ep1")
-        assertFalse(defaultEp.loved)
-        assertFalse(defaultEp.favorite)
-        assertFalse(defaultEp.isFavorite)
-
-        val lovedEp = defaultEp.copy(loved = true)
-        assertTrue(lovedEp.loved)
-        assertTrue(lovedEp.isFavorite)
-
-        val favEp = defaultEp.copy(favorite = true)
-        assertTrue(favEp.favorite)
-        assertTrue(favEp.isFavorite)
-
-        val bothEp = defaultEp.copy(loved = true, favorite = true)
-        assertTrue(bothEp.isFavorite)
-    }
-
-    @Test fun discoveryCacheTTLIsOneHour() {
-        assertEquals(3600_000L, DISCOVERY_CACHE_TTL)
     }
 
     @Test fun normalizeDeliveryActionAdversarialInputs() {
@@ -441,28 +333,6 @@ class PodcastQueueTest {
             val ep = episode("test").copy(loved = loved, favorite = favorite)
             assertEquals("isFavorite mismatch for loved=$loved, favorite=$favorite", expected, ep.isFavorite)
         }
-    }
-
-    @Test fun discoveryCacheTTLBoundarySimulation() {
-        val t0 = 1_000_000_000L
-        val ttl = DISCOVERY_CACHE_TTL
-
-        val isHit = { now: Long -> (now - t0) < ttl }
-
-        // Immediately after fetch (t0) -> Hit
-        assertTrue(isHit(t0))
-
-        // 3599 seconds later (t0 + 3599_000ms) -> Hit
-        assertTrue(isHit(t0 + 3599_000L))
-
-        // Exactly 3600 seconds later (t0 + 3600_000ms) -> Miss (expired)
-        assertFalse(isHit(t0 + 3600_000L))
-
-        // 3601 seconds later (t0 + 3601_000ms) -> Miss
-        assertFalse(isHit(t0 + 3601_000L))
-
-        // 2 hours later -> Miss
-        assertFalse(isHit(t0 + 7200_000L))
     }
 
     @Test fun downloadQueueAcceptsFractionalProgress() {

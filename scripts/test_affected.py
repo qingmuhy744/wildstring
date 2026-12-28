@@ -32,6 +32,105 @@ SPECIAL_WEB_ENVS = {spec: env for env, specs in SUITES.values() for spec in spec
 
 # Mapping from Web source file stems to primary Playwright specs
 WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
+    "accounts": ["music-libraries.spec.ts", "workbenches.spec.ts"],
+    "action-label": ["command-search-shortcuts.spec.ts"],
+    "agent-settings": ["assistant-research.spec.ts", "agent-platform.spec.ts"],
+    "agent-stream": ["assistant-stream.spec.ts"],
+    "album-link": ["song-album.spec.ts"],
+    "album-menu": ["album-editor.spec.ts", "song-album.spec.ts"],
+    "api": ["login-devices.spec.ts", "playback.spec.ts", "agent-real.spec.ts"],
+    "application-policy": ["agent-platform.spec.ts"],
+    "book-batch-dialog": ["bookshelf-batch.spec.ts"],
+    "book-chapter-list": ["bookshelf.spec.ts", "bookshelf-series-ai.spec.ts"],
+    "book-chapters-editor": ["bookshelf.spec.ts", "bookshelf-series-ai.spec.ts"],
+    "book-curation-dialog": ["book-curation.spec.ts"],
+    "book-intake": ["bookshelf-rules-rsi.spec.ts", "organize-inbox-and-web-fixes.spec.ts"],
+    "book-listening-recap": ["bookshelf.spec.ts"],
+    "book-stage": ["bookshelf.spec.ts", "playback-sync.spec.ts"],
+    "book-timeline": ["bookshelf.spec.ts"],
+    "brand": ["ui-refinements.spec.ts"],
+    "cast-settings": ["cast-output.spec.ts"],
+    "clipboard": ["workbenches.spec.ts"],
+    "context-menu": ["playlist-offline.spec.ts", "collections.spec.ts"],
+    "continuous-browse": ["browse-real.spec.ts", "multipage-real.spec.ts"],
+    "curation-drafts": ["curation.spec.ts", "draft-revert.spec.ts"],
+    "default-artwork": ["song-album.spec.ts", "ui-design-standards.spec.ts"],
+    "dialog-close": ["player-focus.spec.ts", "ui-refinements.spec.ts"],
+    "edit-recovery": ["manual-edit-conflict.spec.ts"],
+    "event-stream": ["agent-platform.spec.ts"],
+    "external-recommendations": ["recommendations-unified.spec.ts"],
+    "favorites": ["collections.spec.ts", "optimistic.spec.ts"],
+    "folder-metadata": ["metadata-review.spec.ts"],
+    "help-content": ["desktop-help.spec.ts"],
+    "host-settings": ["management.spec.ts"],
+    "icons": ["ui-design-standards.spec.ts"],
+    "intake-panel": ["organize-inbox-and-web-fixes.spec.ts", "import-folder.spec.ts"],
+    "listening": ["collections.spec.ts", "playback.spec.ts"],
+    "listening-rankings": ["recommendations-unified.spec.ts"],
+    "lyric-preferences": ["bilingual-lyrics.spec.ts", "playback-styles.spec.ts"],
+    "lyrics-editor": ["lyrics-alignment.spec.ts", "lyrics-revision.spec.ts"],
+    "main": [
+        "login-devices.spec.ts",
+        "song-album.spec.ts",
+        "settings-navigation.spec.ts",
+        "ui-design-standards.spec.ts",
+    ],
+    "mcp-onboarding": ["mcp-oauth.spec.ts", "mcp-drafts.spec.ts"],
+    "mcp-setup": ["mcp-oauth.spec.ts", "mcp-drafts.spec.ts"],
+    "metadata-parser": ["metadata-review.spec.ts"],
+    "modal-dialog": ["player-focus.spec.ts", "ui-refinements.spec.ts"],
+    "model-connection": ["assistant-research.spec.ts", "agent-platform.spec.ts"],
+    "music-uploader": ["management.spec.ts"],
+    "now-playing": ["playback.spec.ts", "player-focus.spec.ts"],
+    "offline-playlists": ["playlist-offline.spec.ts"],
+    "online-metadata-matcher": ["metadata-review.spec.ts"],
+    "organize-intake": ["organize-inbox-and-web-fixes.spec.ts", "import-folder.spec.ts"],
+    "overlay-motion": ["player-focus.spec.ts", "ui-refinements.spec.ts"],
+    "playback-gain": ["source-plugins-gain.spec.ts"],
+    "playback-state": ["playback.spec.ts", "playback-sync.spec.ts"],
+    "playlist-editor": ["collections.spec.ts", "playlist-offline.spec.ts"],
+    "playlist-menu": ["playlist-offline.spec.ts", "collections.spec.ts"],
+    "plugin-zip-upload": ["source-plugins-gain.spec.ts"],
+    "podcast-batches": ["podcast-compute.spec.ts"],
+    "podcast-cover": ["podcast-presentation.spec.ts", "podcast-episode.spec.ts"],
+    "podcast-description": ["podcast-presentation.spec.ts", "podcast-episode.spec.ts"],
+    "podcast-download-settings": ["podcast-player.spec.ts", "personal-settings.spec.ts"],
+    "podcast-episode-batch": ["podcast-compute.spec.ts"],
+    "podcast-favorites": ["podcast-favorite-challenge.spec.ts", "podcast-player.spec.ts"],
+    "podcast-progress-dialog": ["podcast-progress.spec.ts"],
+    "podcast-resources": ["ui-refinements.spec.ts"],
+    "podcast-show-people": ["podcast-people.spec.ts"],
+    "podcast-transcription": ["podcast-compute.spec.ts"],
+    "providers": ["provider-diagnostics.spec.ts", "source-selection.spec.ts"],
+    "reader-fonts": ["bookshelf.spec.ts"],
+    "recommendation-dialogs": ["recommendations-unified.spec.ts"],
+    "recommendation-preferences": ["recommendations-unified.spec.ts"],
+    "recommendation-types": ["recommendations-unified.spec.ts"],
+    "seek-preview": ["playback.spec.ts", "lyric-gestures.spec.ts"],
+    "server-settings": ["management.spec.ts", "settings-navigation.spec.ts"],
+    "sidebar-preferences": ["personal-settings.spec.ts"],
+    "sync-mode": ["playback-sync.spec.ts"],
+    "telegram-settings": ["provider-diagnostics.spec.ts", "workbenches.spec.ts"],
+    "theme": ["ui-design-standards.spec.ts", "personal-settings.spec.ts"],
+    "track-info-dialog": ["track-file-info.spec.ts", "rich-metadata.spec.ts"],
+    "track-window": ["browse-real.spec.ts", "multipage-real.spec.ts"],
+    "transcoding-settings": ["transcoding.spec.ts"],
+    "transcription-mode": ["podcast-compute.spec.ts", "management.spec.ts"],
+    "transcription-worker-settings": ["podcast-compute.spec.ts", "management.spec.ts"],
+    "use-library-list": ["browse-real.spec.ts", "multipage-real.spec.ts"],
+    "user-preferences": ["personal-settings.spec.ts"],
+    "visible-interval": ["playback-sync.spec.ts", "agent-platform.spec.ts"],
+    "worker-load": ["podcast-compute.spec.ts", "management.spec.ts"],
+    "workspace-history": ["bookshelf.spec.ts", "podcast-episode.spec.ts"],
+    "qr-login": ["login-devices.spec.ts"],
+    "oauth-authorize": ["mcp-oauth.spec.ts"],
+    "pdf": ["bookshelf.spec.ts"],
+    "desktop-install": ["desktop-pwa.spec.ts"],
+    "podcast-inbox": ["podcast-player.spec.ts"],
+    "podcast-remote": ["podcast-player.spec.ts", "podcast-continuation.spec.ts"],
+    "podcast-track": ["podcast-continuation.spec.ts", "podcast-favorite-challenge.spec.ts"],
+    "podcast-catalog-settings": ["music-libraries.spec.ts"],
+    "podcast-downloads": ["ui-refinements.spec.ts"],
     "queue-panel": [
         "queue-playlist-reorder.spec.ts",
         "collections.spec.ts",
@@ -343,6 +442,7 @@ def resolve_affected_tests(
             "test_release_verify_scope.py",
         ],
     }
+    spec_files = list(WEB_TESTS_DIR.glob("*.spec.ts"))
     for path in files:
         backend_tests.update(f"scripts/tests/{name}" for name in release_tests.get(path, []))
         if path in {
@@ -351,10 +451,12 @@ def resolve_affected_tests(
             "backend-go/main.go",
         }:
             web_specs.add("about-version.spec.ts")
+        if path == "frontend/web/vite.config.ts":
+            web_specs.add("desktop-pwa.spec.ts")
         if path == "frontend/web/tests/helpers.ts":
             web_specs.update(
                 spec.name
-                for spec in WEB_TESTS_DIR.glob("*.spec.ts")
+                for spec in spec_files
                 if "from './helpers'" in spec.read_text(encoding="utf-8")
             )
         elif path.startswith("frontend/web/tests/") and path.endswith(".spec.ts"):
@@ -367,8 +469,8 @@ def resolve_affected_tests(
             for key, specs in WEB_COMPONENT_TO_SPECS.items():
                 if stem == key or stem.startswith(f"{key}-"):
                     web_specs.update(specs)
-            # Also grep for the component stem or imported symbols in specs
-            for spec in WEB_TESTS_DIR.glob("*.spec.ts"):
+            # Match specs named after the source module.
+            for spec in spec_files:
                 if stem in spec.stem or stem.replace("-", "_") in spec.stem:
                     web_specs.add(spec.name)
         elif path.startswith("scripts/tests/") and path.endswith(".py"):

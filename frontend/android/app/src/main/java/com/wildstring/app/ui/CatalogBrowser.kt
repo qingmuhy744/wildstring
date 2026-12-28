@@ -50,6 +50,10 @@ import kotlin.math.exp
 internal val ALPHABET_RAIL_WIDTH = 28.dp
 internal val ALPHABET_RAIL_GAP = 4.dp
 internal val CATALOG_TOOLBAR_HEIGHT = 48.dp
+
+internal val MusicState.isMusicRoot: Boolean
+    get() = tab == "library" && collection == null && !canGoBack
+
 // Include the catalog's trailing inset in the hit area. No part of a result is underneath it.
 internal val ALPHABET_RAIL_TOUCH_WIDTH = 16.dp + ALPHABET_RAIL_GAP + ALPHABET_RAIL_WIDTH
 
@@ -94,7 +98,7 @@ internal data class TrackSelection(
     val playlistsById = remember(state.playlists) { state.playlists.associateBy { it.id } }
     val groups = state.browseIndex?.groups.orEmpty()
     // The keyboard leaves too little height for 28 readable letter targets.
-    val indexed = groups.isNotEmpty() && !WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    val indexed = state.total > 5 && groups.isNotEmpty() && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val albumGrid = state.kind == "albums"
     var jumpJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(tabReselections, state.tab) {
@@ -137,12 +141,16 @@ internal data class TrackSelection(
         val trackColumns = pad && maxWidth >= 760.dp
         val cardGrid = pad && state.kind in listOf("artists", "playlists")
         val gutter = alphabetGutter(indexed)
+        // On phones the song sort control uses the same trailing edge with or without an index.
+        val phoneSongs = !pad && state.isMusicRoot && state.kind == "tracks"
+        val density = LocalDensity.current
+        var songHeaderHeight by remember { mutableStateOf(CATALOG_TOOLBAR_HEIGHT) }
         // One grid and one absolute item index in every mode retain the viewport on resize.
         LazyVerticalGrid(
             columns = when { albumGrid -> if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2); cardGrid -> GridCells.Adaptive(260.dp); else -> GridCells.Fixed(1) },
             state = grid,
             // Same 1180dp reading width as the Web shell, so ultra-wide windows do not stretch rows apart.
-            modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize().padding(end = gutter).testTag(if (albumGrid) "album-grid" else "catalog-list"),
+            modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize().padding(end = if (phoneSongs) 0.dp else gutter).testTag(if (albumGrid) "album-grid" else "catalog-list"),
             horizontalArrangement = Arrangement.spacedBy(if (albumGrid || cardGrid) 16.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (albumGrid) 16.dp else if (cardGrid) 8.dp else 0.dp),
             contentPadding = when {
@@ -152,9 +160,11 @@ internal data class TrackSelection(
             },
         ) {
             item(key = "catalog-header", span = { GridItemSpan(maxLineSpan) }) {
-                Column {
+                Column(if (phoneSongs) Modifier.onSizeChanged {
+                    songHeaderHeight = with(density) { it.height.toDp() }
+                } else Modifier) {
                     header()
-                    if (trackColumns && !albumGrid && !cardGrid) {
+                    if (trackColumns && !albumGrid && !cardGrid && state.total > 0 && !state.catalogAccessDenied) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.width(if (state.collection == "albums" || state.albumFilter != null) 30.dp else LocalSongListSize.current.coverDp.dp))
                             Text(stringResource(R.string.sort_track_name), Modifier.weight(2.4f).padding(start = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -186,6 +196,7 @@ internal data class TrackSelection(
                     when (state.kind) {
                         "artists" -> state.window.artistAt(index)?.let { artist ->
                             ListItem(headlineContent = { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                colors = ListItemDefaults.colors(containerColor = if (pad) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background),
                                 supportingContent = { Text(stringResource(R.string.track_count, artist.trackCount)) },
                                 leadingContent = { Cover(vm, artist.coverTrackId, artist.name, Modifier.size(44.dp).testTag("artist-cover-$index")) },
                                 modifier = Modifier.testTag("catalog-item-$index").clickable { vm.openArtist(artist) })
@@ -201,9 +212,12 @@ internal data class TrackSelection(
                                     onLongClickLabel = stringResource(R.string.playlist_actions),
                                     onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) })))
                         } ?: CatalogPlaceholder(vm, state, index)
-                        else -> state.window.trackAt(index)?.let { track ->
-                            val display = tracksById[track.id] ?: track
-                            Column {
+                        else -> Column(if (phoneSongs) Modifier.padding(end = gutter) else Modifier) {
+                            val track = state.window.trackAt(index)
+                            if (track == null) {
+                                CatalogPlaceholder(vm, state, index)
+                            } else {
+                                val display = tracksById[track.id] ?: track
                                 if (state.discs.size > 1 && state.sort in listOf("title", "track_number")) {
                                     state.discs.firstOrNull { it.offset == index }?.let { disc ->
                                         DiscHeading(disc)
@@ -212,14 +226,19 @@ internal data class TrackSelection(
                                 TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, albumArtist = albumArtist, select = { select(display) },
                                     checked = selection?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
                             }
-                        } ?: CatalogPlaceholder(vm, state, index)
+                        }
                     }
                 }
             }
         }
         if (indexed) {
             val motion = preferences.interfaceAnimations && playbackMotionAllowed()
-            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = CATALOG_TOOLBAR_HEIGHT).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
+            val railTop = when {
+                state.kind == "artists" -> 0.dp
+                phoneSongs -> songHeaderHeight
+                else -> CATALOG_TOOLBAR_HEIGHT
+            }
+            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = railTop).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
                 jump = { offset ->
                     vm.ensureRange(offset, retry = true)
                     jumpJob?.cancel()
@@ -231,12 +250,14 @@ internal data class TrackSelection(
         }
         if (!state.loading && state.total == 0 && state.error == null) Text(
             stringResource(when {
+                state.kind == "artists" && state.query.isNotBlank() -> R.string.artist_no_matches
                 state.query.isNotBlank() || state.tagFilter != null || state.genreFilter != null || state.labelFilter != null -> R.string.catalog_no_matches
+                state.kind == "artists" -> R.string.artist_role_empty
                 state.kind == "playlists" -> R.string.catalog_no_playlists
                 else -> R.string.catalog_empty
             }),
             Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.loading && !state.hasContent) CatalogSkeleton(state.kind, tab = state.tab)
+        if (state.loading && !state.hasContent) CatalogSkeleton(state.kind, tab = state.tab, musicRoot = state.isMusicRoot)
     }
 }
 

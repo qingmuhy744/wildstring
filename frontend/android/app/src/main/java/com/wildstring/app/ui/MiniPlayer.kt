@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -37,6 +38,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +85,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
     }
     val remotePosition = if (casting) castState.activeState?.positionMs else null
     val colors = MaterialTheme.colorScheme
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val currentQueueIndex = remember(state.entryId, state.queue) {
         state.queue.indexOfFirst { it.entryId == state.entryId }
     }
@@ -122,7 +129,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
             ),
         includeBottomInset = includeBottomInset,
         underRail = underRail,
-        coverWidth = 44.dp,
+        book = false,
         positionMs = vm.position,
         remotePositionMs = remotePosition,
         durationMs = effectiveDuration,
@@ -141,13 +148,32 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(coverGap),
                 ) {
-                    Surface(
-                        modifier = Modifier.playerElement("cover").testTag("mini-player-cover"),
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.surfaceContainerHighest,
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                    ) {
-                        Cover(vm, currentTrack?.coverId, title, Modifier.size(44.dp))
+                    val cover = Modifier.playerElement("cover").testTag("mini-player-cover")
+                    if (phone) {
+                        val position = vm.position.collectAsStateWithLifecycle()
+                        Box(cover.drawBehind {
+                            val stroke = 2.dp.toPx()
+                            val arc = if (effectiveDuration > 0L) {
+                                ((remotePosition ?: position.value).toFloat() / effectiveDuration).coerceIn(0f, 1f) * 360f
+                            } else 0f
+                            inset(stroke / 2) {
+                                drawCircle(colors.outlineVariant, style = Stroke(stroke))
+                                if (arc > 0f) drawArc(colors.primary, -90f, arc, false, style = Stroke(stroke, cap = StrokeCap.Round))
+                            }
+                        }.padding(3.dp)) {
+                            Surface(shape = CircleShape, color = colors.surfaceContainerHighest) {
+                                Cover(vm, currentTrack?.coverId, title, Modifier.size(36.dp))
+                            }
+                        }
+                    } else {
+                        Surface(
+                            modifier = cover,
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Cover(vm, currentTrack?.coverId, title, Modifier.size(44.dp))
+                        }
                     }
                     Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                         Text(title, Modifier.playerElement("title").testTag("mini-player-title"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -205,6 +231,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                 waiting = castState.waitingForDirectStart,
                 buffering = podcast && (if (casting) castState.activeState?.state == "buffering" else state.buffering),
                 onToggle = vm::toggle,
+                flat = phone,
                 modifier = Modifier.testTag("mini-player-toggle"),
             )
             if (expanded && podcast) {
@@ -247,7 +274,7 @@ private fun MiniPlayerBar(
     modifier: Modifier,
     includeBottomInset: Boolean,
     underRail: Boolean,
-    coverWidth: Dp,
+    book: Boolean,
     positionMs: StateFlow<Long>,
     durationMs: Long,
     remotePositionMs: Long? = null,
@@ -257,22 +284,29 @@ private fun MiniPlayerBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-    val start = if (underRail) (CatalogRailWidth - coverWidth) / 2 else 16.dp
-    Surface(modifier = modifier, color = colors.surfaceContainer, tonalElevation = 0.dp) {
+    val coverWidth = if (book) 32.dp else 44.dp
+    val start = if (underRail) (CatalogRailWidth - coverWidth) / 2 else if (pad) 16.dp else 7.dp
+    val bottomInset = if (includeBottomInset) {
+        Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+    } else Modifier
+    Surface(
+        modifier = if (pad) modifier else modifier.then(bottomInset).padding(horizontal = 10.dp),
+        color = if (pad) colors.surfaceContainer else colors.surfaceContainerHigh,
+        shape = if (pad) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(26.dp),
+        shadowElevation = if (pad) 0.dp else 3.dp,
+    ) {
         Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.35f))
+            if (pad) HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val expanded = pad && maxWidth >= 840.dp
-                val bottomInset = if (includeBottomInset) {
-                    Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                } else Modifier
                 Row(
-                    Modifier.fillMaxWidth().then(bottomInset).padding(vertical = 6.dp),
+                    Modifier.fillMaxWidth().then(if (pad) bottomInset else Modifier)
+                        .padding(vertical = if (pad) 6.dp else 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Keep both insets inside the weighted sides so the play button stays centred.
                     Box(Modifier.weight(1f).padding(start = start, end = 4.dp)) {
-                        metadata(if (underRail) start + 16.dp else 12.dp)
+                        metadata(if (underRail) start + 16.dp else if (pad) 12.dp else 8.dp)
                     }
                     Row(
                         Modifier.miniPlayerActions(),
@@ -287,9 +321,10 @@ private fun MiniPlayerBar(
                         horizontalArrangement = Arrangement.spacedBy(if (pad) 8.dp else 0.dp, Alignment.End),
                     ) { actions(expanded) }
                 }
-                MiniPlayerProgress(
+                if (pad || book) MiniPlayerProgress(
                     positionMs, durationMs, remotePositionMs, includeBottomInset,
-                    Modifier.align(if (includeBottomInset) Alignment.TopCenter else Alignment.BottomCenter),
+                    Modifier.align(if (pad && includeBottomInset) Alignment.TopCenter else Alignment.BottomCenter)
+                        .padding(horizontal = if (pad) 0.dp else 24.dp),
                 )
             }
         }
@@ -309,25 +344,26 @@ private fun MiniPlayerProgress(
     val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val colors = MaterialTheme.colorScheme
     if (fraction > 0f) {
-        Box(modifier.fillMaxWidth().height(2.dp).background(colors.outlineVariant.copy(alpha = 0.35f))) {
+        Box(modifier.fillMaxWidth().height(2.dp).background(colors.outlineVariant)) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary.copy(alpha = 0.9f)))
         }
     } else if (!includeBottomInset) {
         HorizontalDivider(
             modifier = modifier,
             thickness = 0.5.dp,
-            color = colors.outlineVariant.copy(alpha = 0.35f),
+            color = colors.outlineVariant,
         )
     }
 }
 
 @Composable
-private fun MiniPlaybackButton(
+internal fun MiniPlaybackButton(
     playing: Boolean,
     waiting: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier,
     buffering: Boolean = false,
+    flat: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val action = stringResource(if (playing) R.string.pause else R.string.play)
@@ -345,8 +381,10 @@ private fun MiniPlaybackButton(
         },
         enabled = !waiting,
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
-            disabledContainerColor = colors.primaryContainer, disabledContentColor = colors.onPrimaryContainer,
+            containerColor = if (flat) Color.Transparent else colors.primary,
+            contentColor = if (flat) colors.onSurface else colors.onPrimary,
+            disabledContainerColor = if (flat) Color.Transparent else colors.primaryContainer,
+            disabledContentColor = if (flat) colors.onSurfaceVariant else colors.onPrimaryContainer,
         ),
     ) {
         if (waiting || delayed(buffering, 300)) {
@@ -438,7 +476,7 @@ internal fun BookMiniPlayer(
             ),
         includeBottomInset = includeBottomInset,
         underRail = underRail,
-        coverWidth = 32.dp,
+        book = true,
         positionMs = vm.bookPlayback.positionMs,
         durationMs = bookState.durationMs.takeIf { it > 0L } ?: bookState.activeChapter?.resolvedDurationMs ?: 0L,
         metadata = { coverGap ->
@@ -520,6 +558,7 @@ internal fun BookMiniPlayer(
                 waiting = waiting,
                 buffering = bookState.buffering,
                 onToggle = vm.bookPlayback::togglePlay,
+                flat = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone,
                 modifier = Modifier.testTag("book-mini-player-toggle"),
             )
             if (expanded) {

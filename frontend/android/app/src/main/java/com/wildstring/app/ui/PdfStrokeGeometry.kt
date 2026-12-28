@@ -141,3 +141,21 @@ internal fun selectInk(sampleGroups: List<List<InkSample>>, polygon: List<Offset
     }
     return ids.takeIf { it.isNotEmpty() }?.let { InkSelection(it, sampleGroups) }
 }
+
+internal fun List<InkSample>.touchesEraser(
+    pageX: Float, pageY: Float, radius: Float, width: Float, height: Float,
+): Boolean {
+    if (isEmpty()) return false
+    var last = first()
+    return any { point ->
+        val dx = (point.x - last.x) * width
+        val dy = (point.y - last.y) * height
+        val ax = pageX - (last.x * width)
+        val ay = pageY - (last.y * height)
+        last = point
+        val squaredLength = (dx * dx) + (dy * dy)
+        val projection = (ax * dx) + (ay * dy)
+        val t = (projection / squaredLength.coerceAtLeast(.01f)).coerceIn(0f, 1f)
+        kotlin.math.hypot(ax - (t * dx), ay - (t * dy)) <= radius
+    }
+}

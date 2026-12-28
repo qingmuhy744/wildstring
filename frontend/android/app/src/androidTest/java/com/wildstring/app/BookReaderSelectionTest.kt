@@ -1,10 +1,13 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.content.ClipboardManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -16,9 +19,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.ui.ModelPackState
 import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.ui.NoteIndex
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -31,6 +37,7 @@ import org.junit.Test
 class BookReaderSelectionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private val pairedTitle = "河岸来信：从故乡到入海口的四季行旅"
     private val line = "River light crossed the old bridge and fell upon the water."
     private val saved = LinkedBlockingQueue<JsonObject>()
     private val firstChapterReads = java.util.concurrent.atomic.AtomicInteger()
@@ -38,6 +45,15 @@ class BookReaderSelectionTest {
     private val next = "旧桥的另一边，灯火映在水面上。"
     private val following = compose.onNodeWithText(next)
     private val toolbar = compose.onNodeWithTag("book-selection-toolbar")
+
+    private fun findInBooks(tag: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            instrumentation.sendKeySync(KeyEvent(now, now, action, KeyEvent.KEYCODE_F, 0, KeyEvent.META_CTRL_ON))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
 
     private fun SemanticsNodeInteraction.layout(): TextLayoutResult {
         val result = mutableListOf<TextLayoutResult>()
@@ -84,6 +100,29 @@ class BookReaderSelectionTest {
         compose.waitUntil(5_000) { toolbar.isDisplayed() }
     }
 
+    @Test fun ctrlFindStaysInsideTheBook() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(withProgress = true)
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.onNodeWithTag("nav-books").performClick()
+                val resume = compose.onNodeWithTag("book-card-resume-paired-secondary")
+                compose.waitUntil(10_000) { resume.isDisplayed() }
+                resume.performClick()
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                findInBooks("ebook-search-input")
+                compose.onNodeWithTag("ebook-search-input").performTextInput("river")
+                compose.onNodeWithTag("catalog-search").assertDoesNotExist()
+                auditShot("ebook-ctrl-find")
+            } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } }
+        }
+    }
+
     @Test fun bookQuestionsUseTheDetailMenuAndKeepTheBookContext() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         MockWebServer().use { server ->
@@ -97,6 +136,13 @@ class BookReaderSelectionTest {
                 val more = compose.onNodeWithTag("book-progress-actions")
                 val search = compose.onNodeWithTag("books-search")
                 compose.waitUntil(10_000) { resume.isDisplayed() }
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
+                    compose.onNodeWithTag("books-more").performClick()
+                    compose.onNodeWithTag("open-notifications").assertIsDisplayed()
+                    compose.onNodeWithTag("books-upload-button").assertDoesNotExist()
+                    androidx.test.espresso.Espresso.pressBack()
+                    compose.onNodeWithTag("books-open-search").performClick()
+                }
                 search.performTextReplacement("林川")
                 resume.performTouchInput { click() }
                 compose.waitUntil(10_000) { body.isDisplayed() }
@@ -118,6 +164,8 @@ class BookReaderSelectionTest {
                 card.performClick()
                 val read = compose.onNodeWithText(uiString(R.string.books_continue_reading_action))
                 compose.waitUntil(10_000) { read.isDisplayed() }
+                DiagnosticLog.enable(true)
+                DiagnosticLog.detail(true)
                 read.performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
                 // A physical Back can reach the focus tree before Activity.onKeyDown. A
@@ -129,14 +177,26 @@ class BookReaderSelectionTest {
                     consumed
                 }
                 assertTrue("The focused reader consumed Back before it reached the activity", !consumedByView)
-                androidx.test.espresso.Espresso.pressBack()
-                compose.waitUntil(10_000) { !body.isDisplayed() && more.isDisplayed() }
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
+                compose.waitUntil(5_000) { !body.isDisplayed() && more.isDisplayed() }
+                val log = DiagnosticLog.report()
+                assertTrue(log.contains("navigation text_back_down"))
+                assertTrue(log.contains("navigation text_escape_down"))
+                assertEquals(1, log.lineSequence().count { it.endsWith("reader.back system_exit") })
                 compose.onNodeWithTag("books-grid").assertDoesNotExist()
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
+                    compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
+                    val title = compose.onNodeWithText(uiString(R.string.books_detail_title)).assertIsDisplayed()
+                    val back = compose.onNodeWithContentDescription(uiString(R.string.books_back)).assertIsDisplayed()
+                    val middle = title.fetchSemanticsNode().boundsInRoot.center.y
+                    assertEquals(middle, back.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+                    assertEquals(middle, more.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+                }
                 val ask = compose.onNodeWithText(uiString(R.string.ask_assistant))
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }
                     compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(uiString(R.string.books_continue_reading_action)).assertIsDisplayed()
+                    read.assertIsDisplayed()
                     compose.onAllNodesWithText(uiString(R.string.chapter_unread)).assertCountEquals(0)
                     compose.waitForIdle()
                     InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
@@ -156,6 +216,116 @@ class BookReaderSelectionTest {
                 topic.assertTextContains("沿河而行", substring = true)
                 compose.onNodeWithText(uiString(R.string.ask_outline)).assertIsDisplayed()
             } finally {
+                DiagnosticLog.enable(false)
+                compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
+    @Test fun shelfTagsAndHandwritingSearch() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val appearance = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        fun capture(name: String) {
+            if (InstrumentationRegistry.getArguments().getString("auditTheme") == null) return
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 3_000)
+            auditShot(name)
+        }
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(shelf = """{"items":[
+                {"id":"essays","title":"沿河而行","authors":["林川"],"library_id":"fiction","has_ebook":true,"tags":["散文","旅行"]},
+                {"id":"photos","title":"山川影集","authors":["江月"],"library_id":"fiction","has_ebook":true,"tags":["旅行摄影"],
+                    "ebook_summary":{"format":"pdf","chapter_count":12,"total_chars":0}}
+            ],"total":2}""")
+            server.start()
+            var indexDir: java.io.File? = null
+            try {
+                val login = compose.runOnIdle {
+                    vm.repository.session.invalidate()
+                    vm.connect(server.url("/").toString(), "reader", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.settings.appearance(appearance) }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$appearance").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("nav-books").performClick()
+                val photos = compose.onNodeWithTag("book-card-photos")
+                val essays = compose.onNodeWithTag("book-card-essays")
+                compose.waitUntil(10_000) { photos.isDisplayed() }
+                val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
+                if (phone) compose.onNodeWithTag("books-open-filters").performClick()
+                compose.onNodeWithTag("books-tag-filter").performScrollTo().performClick()
+                compose.onNodeWithText("散文").assertIsDisplayed()
+                compose.onNodeWithText("旅行摄影").assertIsDisplayed()
+                capture("shelf-tag-menu")
+                compose.onNodeWithText("旅行").performClick()
+                if (phone) compose.onNodeWithTag("books-apply-filters").performClick()
+                essays.assertIsDisplayed()
+                photos.assertDoesNotExist()
+                capture("shelf-tag-results")
+
+                compose.onNodeWithTag("books-search-mode-notes").performClick()
+                findInBooks("books-search")
+                compose.onNodeWithText(uiString(R.string.shelf_find_notes), useUnmergedTree = true).assertIsDisplayed()
+                capture("shelf-note-search")
+                val search = compose.onNodeWithTag("books-search")
+                search.performTextReplacement("非常轻柔")
+                search.performImeAction()
+                val models = compose.onNodeWithTag("books-note-models")
+                val noMatch = compose.onNodeWithText(uiString(R.string.search_notes_no_matches))
+                compose.waitUntil(5_000) { noMatch.isDisplayed() }
+                val installed = compose.onNodeWithText(uiString(R.string.shelf_ink_check))
+                compose.waitUntil(10_000) { models.isDisplayed() || installed.isDisplayed() }
+                capture("shelf-note-empty")
+                if (vm.handwritingModels.state("zh-Hans") == ModelPackState.Downloaded) {
+                    installed.assertIsDisplayed()
+                    models.assertDoesNotExist()
+                } else {
+                    models.assertIsDisplayed().performClick()
+                    val language = compose.onNodeWithTag("ink-model-row-zh-Hans")
+                    compose.waitUntil(5_000) { language.isDisplayed() }
+                    capture("shelf-note-model")
+                    compose.onNodeWithTag("settings-back").performClick()
+                    compose.onNodeWithTag("settings-page").assertDoesNotExist()
+                }
+
+                // The PDF is excluded by the book tag. A new local note should still appear without typing again.
+                indexDir = checkNotNull(NoteIndex.directoryFor(compose.activity, vm.repository.session.storageScope(), "photos", "edition"))
+                compose.runOnIdle {
+                    vm.inkRecognition.saveCorrection("photos", "山川影集", "edition", 2, 1, "zh-Hans", "山间的风非常轻柔")
+                }
+                val hit = compose.onNodeWithTag("books-local-note-hit-photos-2")
+                compose.waitUntil(5_000) { hit.isDisplayed() }
+                hit.assertTextContains("山间的风非常轻柔").assertHasClickAction()
+                search.assertTextContains("非常轻柔")
+                noMatch.assertDoesNotExist()
+                capture("shelf-note-hit")
+
+                // A failed server request must leave the local result usable. A retry merges the same page.
+                search.performTextReplacement("山间")
+                val retry = compose.onNodeWithText(uiString(R.string.books_retry))
+                compose.waitUntil(5_000) { retry.isDisplayed() && hit.isDisplayed() }
+                noMatch.assertDoesNotExist()
+                retry.performClick()
+                val synced = compose.onNodeWithTag("books-note-hit-synced")
+                compose.waitUntil(5_000) { synced.isDisplayed() }
+                hit.assertDoesNotExist()
+
+                if (phone) compose.onNodeWithTag("books-close-search").performClick() else search.performTextClearance()
+                compose.onNodeWithTag("books-search-mode-books").performClick()
+                essays.assertIsDisplayed()
+                photos.assertDoesNotExist()
+                if (phone) {
+                    compose.onNodeWithTag("books-clear-active-filters").performClick()
+                    compose.onNodeWithTag("books-open-search").performClick()
+                } else {
+                    compose.onNodeWithTag("books-tag-filter").performClick()
+                    compose.onNodeWithText(uiString(R.string.books_all_tags)).performClick()
+                }
+                photos.assertIsDisplayed()
+                search.performTextReplacement("摄影")
+                photos.assertIsDisplayed()
+                essays.assertDoesNotExist()
+            } finally {
+                indexDir?.deleteRecursively()
                 compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
             }
         }
@@ -178,16 +348,64 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$appearance").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("nav-books").performClick()
                 val book = compose.onNodeWithTag("book-card-river")
-                compose.waitUntil(10_000) { compose.onNodeWithTag("book-card-paired").isDisplayed() }
-                compose.onNodeWithText(uiString(R.string.books_read_to, "第一章 旧桥"), useUnmergedTree = true).assertIsDisplayed()
-                compose.onNodeWithText(uiString(R.string.books_listened_to, "第二章 · 12:36"), useUnmergedTree = true).assertIsDisplayed()
-                compose.onNodeWithTag("book-card-resume-paired").assertTextEquals(uiString(R.string.books_continue_listening_action))
-                    .assertHeightIsAtLeast(48.dp)
-                compose.onNodeWithTag("book-card-resume-paired-secondary").assertTextEquals(uiString(R.string.books_continue_reading_action))
-                    .assertHeightIsAtLeast(48.dp)
+                val paired = compose.onNodeWithTag("book-card-paired")
+                compose.waitUntil(10_000) { paired.isDisplayed() }
+                for (label in listOf(
+                    uiString(R.string.books_read_to, "第一章 旧桥"),
+                    uiString(R.string.books_listened_to, "第二章 · 12:36"),
+                )) {
+                    val progress = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                    assertTrue("Clipped progress: $label", !progress.layout().didOverflowHeight)
+                }
+                val phone = compose.onNodeWithTag("bottom-navigation").isDisplayed()
+                val listen = compose.onNodeWithTag("book-card-resume-paired")
+                val read = compose.onNodeWithTag("book-card-resume-paired-secondary")
+                val minimumTouch = with(compose.density) { 48.dp.toPx() } - 1f
+                val (left, right) = listOf(read, listen).map { action ->
+                    val touch = action.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+                        .fetchSemanticsNode().touchBoundsInRoot
+                    assertTrue("Resume target $touch", touch.width >= minimumTouch && touch.height >= minimumTouch)
+                    touch
+                }
+                read.assertContentDescriptionEquals(uiString(R.string.books_continue_reading, pairedTitle))
+                listen.assertContentDescriptionEquals(uiString(R.string.books_continue_listening, pairedTitle))
+                val title = compose.onNodeWithText(pairedTitle, useUnmergedTree = true)
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Title $title, read $left, listen $right", title.right <= left.left && left.right <= right.left)
+                assertTrue(title.top < left.bottom && title.bottom > left.top)
+                assertEquals(left.center.y, right.center.y, 1f)
+                val first = paired.fetchSemanticsNode()
+                val pairedHeight = first.size.height
+                if (!phone) {
+                    val cards = compose.onAllNodes(
+                        hasTestTag("book-card-river") or hasText("河边随笔", substring = true),
+                    ).fetchSemanticsNodes()
+                    assertTrue("Expected a second shelf row", cards.any { it.boundsInRoot.top >= first.boundsInRoot.bottom })
+                    // A row at the viewport edge can be partially clipped.
+                    cards.forEach { assertEquals("Shelf card ${it.boundsInRoot}", pairedHeight, it.size.height) }
+                }
                 auditShot("bookshelf")
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("series-card-resume-河畔故事"))
-                compose.onNodeWithTag("books-upload-button").assertIsDisplayed()
+                val upload = compose.onNodeWithTag("books-upload-button")
+                if (phone) {
+                    upload.assertDoesNotExist()
+                    val more = compose.onNodeWithTag("books-more")
+                    compose.waitUntil(5_000) { vm.agent.inbox.value.unread == 3 }
+                    more.assert(hasStateDescription(uiString(R.string.settings_unread, 3))).performClick()
+                    upload.assertIsDisplayed().assertIsEnabled().assertTextEquals(uiString(R.string.books_upload))
+                    compose.onNodeWithTag("open-notifications").assertTextContains("3")
+                    for (tag in listOf("nav-assistant", "nav-mine", "books-settings")) {
+                        compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction()
+                    }
+                    compose.waitForIdle()
+                    auditShot("bookshelf-more")
+                    androidx.test.espresso.Espresso.pressBack()
+                } else {
+                    val series = compose.onNodeWithTag("series-card-河畔故事").assertIsDisplayed()
+                    assertEquals(pairedHeight, series.fetchSemanticsNode().size.height)
+                    upload.assertIsDisplayed()
+                    compose.onNodeWithTag("books-more").assertDoesNotExist()
+                }
                 compose.onNodeWithTag("series-card-resume-河畔故事").assertIsDisplayed()
                     .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
                 val status = mutableListOf<TextLayoutResult>()
@@ -195,31 +413,88 @@ class BookReaderSelectionTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(status) }
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
-                compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
-                val statusChipBounds = compose.onNodeWithText(uiString(R.string.books_all_statuses)).getBoundsInRoot()
-                val seriesChipBounds = compose.onNodeWithTag("books-series-filter").getBoundsInRoot()
-                val groupChipBounds = compose.onNodeWithTag("books-group-series-toggle").getBoundsInRoot()
-                val statusChipHeight = (statusChipBounds.bottom - statusChipBounds.top).value
-                val seriesChipHeight = (seriesChipBounds.bottom - seriesChipBounds.top).value
-                val groupChipHeight = (groupChipBounds.bottom - groupChipBounds.top).value
-                assertTrue(statusChipHeight >= 48f)
-                assertTrue(seriesChipHeight >= 48f)
-                assertTrue(groupChipHeight >= 48f)
-                assertEquals(statusChipHeight, seriesChipHeight, 1f)
-                assertEquals(statusChipHeight, groupChipHeight, 1f)
-                assertEquals(statusChipBounds.top.value, seriesChipBounds.top.value, 1f)
-                assertEquals(statusChipBounds.top.value, groupChipBounds.top.value, 1f)
-                assertEquals(statusChipBounds.bottom.value, seriesChipBounds.bottom.value, 1f)
-                assertEquals(statusChipBounds.bottom.value, groupChipBounds.bottom.value, 1f)
-                fun chipFontSize(labelRes: Int): Float {
-                    val result = mutableListOf<TextLayoutResult>()
-                    compose.onNodeWithText(uiString(labelRes), useUnmergedTree = true)
-                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
-                    return result.single().layoutInput.style.fontSize.value
+                val controls = if (phone) {
+                    listOf("books-search-mode-books", "books-search-mode-notes", "books-open-search", "books-open-filters", "books-more")
+                } else {
+                    listOf("books-status-filter", "books-series-filter", "books-group-series-toggle")
                 }
-                val expectedChipFontSize = chipFontSize(R.string.books_all_statuses)
-                assertEquals(expectedChipFontSize, chipFontSize(R.string.books_all_series), 0.1f)
-                assertEquals(expectedChipFontSize, chipFontSize(R.string.books_group_series_toggle), 0.1f)
+                val chips = controls.map { tag ->
+                    val chip = compose.onNodeWithTag(tag)
+                    if (!phone) chip.performScrollTo()
+                    val node = chip.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
+                    val touch = node.touchBoundsInRoot
+                    assertTrue("$tag touch $touch", touch.width >= minimumTouch && touch.height >= minimumTouch)
+                    if (phone) touch else node.boundsInRoot
+                }
+                chips.drop(1).forEach {
+                    assertEquals(chips.first().top, it.top, 1f)
+                    assertEquals(chips.first().bottom, it.bottom, 1f)
+                }
+                if (phone) {
+                    assertTrue("Overlapping shelf controls: $chips", chips.zipWithNext().all { (a, b) -> a.right <= b.left + 1f })
+                    val bar = compose.onNodeWithTag("books-filters").assertHeightIsEqualTo(64.dp)
+                    val grid = compose.onNodeWithTag("books-grid")
+                    val listTop = grid.getBoundsInRoot().top
+                    assertEquals(bar.getBoundsInRoot().bottom, listTop)
+                    val open = compose.onNodeWithTag("books-open-search")
+                    val input = compose.onNodeWithTag("books-search")
+                    input.assertDoesNotExist()
+                    grid.performScrollToNode(hasTestTag("book-card-extra-6"))
+                    val anchor = compose.onNodeWithTag("book-card-extra-6")
+                    val origin = anchor.getBoundsInRoot().top
+                    open.performClick()
+                    input.assertIsFocused().performTextReplacement("沿河")
+                    assertEquals(listTop, grid.getBoundsInRoot().top)
+                    book.assertIsDisplayed()
+                    anchor.assertDoesNotExist()
+                    auditShot("bookshelf-search")
+                    compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
+                    input.assertTextContains("")
+                    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                    input.assertDoesNotExist()
+                    assertEquals(origin, anchor.getBoundsInRoot().top)
+                    val filters = compose.onNodeWithTag("books-open-filters")
+                    filters.assertIsDisplayed().performClick()
+                    compose.onNodeWithTag("books-apply-filters").assertIsDisplayed()
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 5_000)
+                    auditShot("books-filter-dialog")
+                    compose.onNodeWithTag("books-status-filter").performClick()
+                    compose.onNodeWithText(uiString(R.string.books_status_finished)).performClick()
+                    compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                    compose.onNodeWithTag("books-grid").assertIsDisplayed()
+                    filters.performClick()
+                    compose.onNodeWithText(uiString(R.string.books_all_statuses)).assertIsDisplayed().performClick()
+                    compose.onNodeWithText(uiString(R.string.books_status_finished)).performClick()
+                    compose.onNodeWithTag("books-apply-filters").performClick()
+                    compose.onNodeWithText(uiString(R.string.books_empty)).assertDoesNotExist()
+                    val reset = compose.onNodeWithTag("books-clear-filters")
+                    reset.assertIsDisplayed()
+                    compose.onNodeWithText(uiString(R.string.books_no_matches)).assertIsDisplayed()
+                    auditShot("books-filter-empty")
+                    compose.onNodeWithTag("books-search-mode-notes").performClick()
+                    filters.assertDoesNotExist()
+                    open.performClick()
+                    input.assertIsFocused().performTextReplacement("旧桥")
+                    compose.waitUntil(5_000) { compose.onNodeWithTag("books-note-hit-river-hit").isDisplayed() }
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
+                    auditShot("bookshelf-notes")
+                    compose.onNodeWithTag("books-close-search").performClick()
+                    compose.onNodeWithTag("books-search-mode-notes").assertIsSelected()
+                    compose.onNodeWithTag("books-search-mode-books").performClick()
+                    filters.assertContentDescriptionEquals(uiString(R.string.books_filters) + " · " + uiString(R.string.books_status_finished))
+                    reset.performClick()
+                    compose.onNodeWithTag("books-grid").assertIsDisplayed()
+                } else {
+                    fun chipFontSize(labelRes: Int): Float {
+                        val result = mutableListOf<TextLayoutResult>()
+                        compose.onNodeWithText(uiString(labelRes), useUnmergedTree = true)
+                            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+                        return result.single().layoutInput.style.fontSize.value
+                    }
+                    val expectedChipFontSize = chipFontSize(R.string.books_all_statuses)
+                    assertEquals(expectedChipFontSize, chipFontSize(R.string.books_all_series), 0.1f)
+                    assertEquals(expectedChipFontSize, chipFontSize(R.string.books_group_series_toggle), 0.1f)
+                }
                 auditShot("bookshelf-filters")
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("book-card-river"))
                 book.performClick()
@@ -234,21 +509,71 @@ class BookReaderSelectionTest {
                 compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("第一卷"))).performScrollTo()
                 volume.performScrollTo().assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
-                fun checkInset() {
-                    val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
-                    val top = compose.onNodeWithTag("book-reader-top-bar").getBoundsInRoot().top
-                    assertEquals(72f, (heading.getBoundsInRoot().top - top).value, 1f)
+                val stage = compose.onNodeWithTag("book-reader-stage")
+                val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
+                fun inset() = (heading.getBoundsInRoot().top - stage.getBoundsInRoot().top).value
+                fun checkFullscreen(mode: String, animate: Boolean) {
+                    assertEquals(72f, inset(), 1f)
+                    compose.runOnIdle { vm.settings.interfaceAnimations(animate) }
+                    compose.waitForIdle()
+                    auditShot("reader-$mode-normal")
+                    compose.mainClock.autoAdvance = false
+                    try {
+                        for (fullscreen in listOf(true, false)) {
+                            stage.performTouchInput {
+                                advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
+                                click(center)
+                            }
+                            val motion = animate && android.animation.ValueAnimator.areAnimatorsEnabled()
+                            val samples = List(if (motion) 25 else 1) {
+                                compose.mainClock.advanceTimeByFrame()
+                                inset()
+                            }
+                            if (fullscreen) auditShot("reader-$mode-full")
+                            assertEquals("Reader heading $mode $samples", if (fullscreen) 16f else 72f, samples.last(), 1f)
+                            if (motion) {
+                                val issues = MotionAssertions.continuousCurve("reader heading", samples) +
+                                    MotionAssertions.staysPut("settled heading", samples.takeLast(5), 0.5f)
+                                assertTrue("$issues $samples", issues.isEmpty())
+                            }
+                        }
+                    } finally {
+                        compose.mainClock.autoAdvance = true
+                        compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+                    }
+                    compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
                 }
-                checkInset()
+                checkFullscreen("scroll", animate = true)
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
-                compose.onNodeWithText(uiString(R.string.books_indent_value, 2)).assertIsDisplayed()
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("book-reader-tools").fetchSemanticsNodes().isEmpty() }
                 auditShot("reader-settings")
+                val custom = compose.onNodeWithText(uiString(R.string.reader_paper_custom))
+                custom.performClick().assertIsSelected()
+                for (channel in listOf(R.string.reader_paper_red, R.string.reader_paper_green, R.string.reader_paper_blue)) {
+                    compose.onNodeWithContentDescription(uiString(channel))
+                        .performSemanticsAction(SemanticsActions.SetProgress) { it(64f) }
+                }
+                auditShot("reader-custom-paper")
+                assertTrue(body.layout().layoutInput.style.color.luminance() > .8f)
+                val warm = compose.onNodeWithText(uiString(R.string.reader_paper_warm))
+                warm.performClick().assertIsSelected()
+                assertTrue(body.layout().layoutInput.style.color.luminance() < .1f)
+                compose.onNodeWithText(uiString(R.string.books_indent_value, 2)).performScrollTo().assertIsDisplayed()
                 val decreaseIndent = uiString(R.string.books_decrease, uiString(R.string.books_indent))
                 compose.onNodeWithContentDescription(decreaseIndent).performClick()
                 compose.onNodeWithText(uiString(R.string.books_indent_value, 1)).assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.books_type_reset)).performScrollTo().performClick()
+                warm.performScrollTo().assertIsSelected()
+                androidx.test.espresso.Espresso.pressBack()
+                assertEquals(72f, inset(), 1f)
+                auditShot("reader-warm-paper")
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                val darkMode = compose.onNodeWithText(uiString(R.string.books_dark))
+                darkMode.assertIsNotSelected().performClick().assertIsSelected()
+                compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
+                custom.assertIsSelected()
+                compose.onNodeWithText(uiString(if (appearance == "dark") R.string.reader_paper_night else R.string.reader_paper_white)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_close)).performClick()
                 compose.waitForIdle()
                 val footer = compose.onNodeWithTag("book-reader-chapter-footer")
@@ -308,9 +633,9 @@ class BookReaderSelectionTest {
                 body.performTouchInput { longClick(lastLetter) }
                 compose.waitUntil(5_000) { toolbar.isDisplayed() }
                 auditShot("reader-selection-end")
-                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                androidx.test.espresso.Espresso.pressBack()
                 toolbar.assertDoesNotExist()
-                checkInset()
+                assertEquals(72f, inset(), 1f)
 
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
@@ -321,7 +646,7 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onNodeWithText("After the river").isDisplayed() }
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
                 compose.waitUntil(5_000) { body.isDisplayed() }
-                checkInset()
+                checkFullscreen("pages", animate = false)
                 selectWord()
                 dragEndHandle(across = true)
                 compose.onNodeWithContentDescription(uiString(R.string.books_amber)).performClick()
@@ -351,7 +676,19 @@ class BookReaderSelectionTest {
                     swipeLeft()
                 }
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("After the river").fetchSemanticsNodes().isNotEmpty() }
+                DiagnosticLog.enable(true)
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithTag("book-reader-tools").assertDoesNotExist()
+                stage.assertIsDisplayed()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5_000) { !stage.isDisplayed() && compose.onNodeWithTag("book-progress-actions").isDisplayed() }
+                val log = DiagnosticLog.report()
+                assertEquals(listOf("reader.back system_tools", "reader.back system_exit", "reader exit"),
+                    log.lineSequence().map { it.substringAfter("  ") }.filter { it.startsWith("reader") }.toList())
+                assertTrue(!log.contains("After the river"))
             } finally {
+                DiagnosticLog.enable(false)
                 compose.runOnIdle {
                     vm.settings.appearance("system")
                     vm.repository.session.invalidate()
@@ -360,10 +697,11 @@ class BookReaderSelectionTest {
         }
     }
 
-    private fun fixture(withProgress: Boolean = false) = object : Dispatcher() {
+    private fun fixture(withProgress: Boolean = false, shelf: String? = null) = object : Dispatcher() {
         val firstContents = java.util.concurrent.atomic.AtomicBoolean(!withProgress)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
-        val paired = """{"id":"paired","title":"河岸来信","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
+        val firstInkSearch = java.util.concurrent.atomic.AtomicBoolean(true)
+        val paired = """{"id":"paired","title":"$pairedTitle","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
             "progress_status":"in_progress","resume_kind":"listening",
             "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
             "listening_progress":{"chapter_index":4,"chapter_title":"第二章","chapter_position_ms":756000,"overall_ratio":0.56,"updated_at":200}}"""
@@ -372,15 +710,27 @@ class BookReaderSelectionTest {
             else """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true}"""
         val series = """{"id":"dawn","title":"河畔故事 · 清晨","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_ebook":true,"progress_status":"in_progress","resume_kind":"reading"}"""
         val audio = """{"id":"night","title":"河畔故事 · 夜","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_audiobook":true}"""
+        val extraBooks = (1..8).joinToString(",") { i ->
+            """{"id":"extra-$i","title":"河边随笔 $i","library_id":"fiction","authors":["江月"],"has_ebook":true}"""
+        }
         override fun dispatch(request: RecordedRequest): MockResponse {
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             val path = request.requestUrl!!.encodedPath
             return when {
+                path.endsWith("/ink-note") && request.method == "PUT" -> json("{}")
                 path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "user" else "owner"}"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
-                path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio],"total":4}""")
+                path.endsWith("/notifications") -> json("""{"items":[],"total":0,"unread_count":3}""")
+                path.endsWith("/books") -> json(shelf ?: """{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
+                path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "旧桥" ->
+                    json("""{"items":[{"id":"river-hit","book_id":"river","book_title":"沿河而行","kind":"annotation_note",
+                        "chapter_title":"第一章","spine_index":3,"excerpt":"旧桥的另一边"}],"total":1}""")
+                path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "山间" ->
+                    if (firstInkSearch.getAndSet(false)) json("{}").setResponseCode(503)
+                    else json("""{"items":[{"id":"synced","book_id":"photos","book_title":"山川影集","kind":"pdf_ink",
+                        "page":2,"sha256":"edition","excerpt":"山间的风非常轻柔"}],"total":1}""")
                 path.endsWith("/books/river") -> json(book)
                 // A generic success response from a server without chapter history must leave the reader usable.
                 path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")

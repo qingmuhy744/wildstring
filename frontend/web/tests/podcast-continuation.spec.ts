@@ -7,7 +7,7 @@ import {
   savePodcastPreference,
   syncPodcastPreferenceCache,
 } from '../src/podcast-continuation';
-import { podcastEpisodeToTrack } from '../src/podcast-track';
+import { isEpisodeFavorited, podcastEpisodeToTrack } from '../src/podcast-track';
 import { placeQueuedEpisode, type RemoteQueueItem } from '../src/podcast-remote';
 import type { PodcastDetail } from '../src/podcasts';
 
@@ -218,4 +218,11 @@ test('加入待播不挪动已在列表中的单集，下一集播放只改位�
   expect(inserted[0].origin).toBe('manual');
   expect(inserted[0].added_at).toBe('t2');
   expect(inserted[1].origin).toBe('manual');
+});
+
+test('单集收藏兼容三种标记，并区分未收藏', () => {
+  for (const marked of [{ favorite: true }, { favorited: true }, { loved: true }]) {
+    expect(isEpisodeFavorited(marked)).toBe(true);
+  }
+  expect(isEpisodeFavorited({ favorite: false, favorited: false, loved: false })).toBe(false);
 });

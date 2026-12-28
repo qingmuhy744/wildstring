@@ -22,6 +22,8 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -29,12 +31,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +65,8 @@ internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
         before.text("album_id").ifBlank { payload.text("album_id") }).filter { it.isNotBlank() }.joinToString(" · ")
 
 /** Same authenticated business API as Web and MCP; approval always previews a concrete version. */
+private const val CHAT_LIMIT = 8_000
+
 @Composable internal fun AgentWorkspace(vm: MusicViewModel, initialTab: String = "chat", onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }) {
     val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
     key(owner) {
@@ -132,26 +140,49 @@ internal fun SimpleNotificationsSheet(
     val visible = if (!valid) emptyList() else state.items.filter { notice ->
         when (filter) { "unread" -> notice.text("read_at").isBlank(); "read" -> notice.text("read_at").isNotBlank(); else -> true }
     }
-    val initialLoading = state.loading && !action.busy &&
-        (!valid || (state.supported == null && state.items.isEmpty()))
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val pull = rememberPullToRefreshState()
+    var refreshing by remember(owner) { mutableStateOf(false) }
+    val refreshLabel = stringResource(R.string.agent_ws_refresh_notifications)
+    val initialLoading = state.loading && !action.busy && (!valid || (state.supported == null && state.items.isEmpty()))
+    val showSkeleton = if (phone) delayed(initialLoading && !refreshing, 320) else initialLoading
+    val canAct = !action.busy && !refreshing && (!state.loading || (phone && state.supported == true))
+
+    LaunchedEffect(owner) {
+        vm.refreshSharing()
+        if (!valid || !state.loading) vm.agent.refreshInbox()
+    }
+    fun refresh(): Boolean {
+        if (refreshing || state.loading || action.busy) return false
+        refreshing = true
+        vm.refreshSharing()
+        scope.launch {
+            try { vm.agent.refreshInbox(force = true) }
+            finally { refreshing = false }
+        }
+        return true
+    }
+
     var selectedSubmission by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     val app by vm.state.collectAsStateWithLifecycle()
     val sharing = app.sharing
-    fun refresh() {
-        vm.refreshSharing()
-        scope.launch { vm.agent.refreshInbox(force = true) }
-    }
     selectedSubmission?.let { initial ->
-        SubmissionDialog(vm, sharing, initial, ::refresh) { selectedSubmission = null }
+        SubmissionDialog(vm, sharing, initial, { refresh() }) { selectedSubmission = null }
     }
-    LaunchedEffect(owner) { vm.refreshSharing(); vm.agent.refreshInbox() }
-    Box(Modifier.fillMaxWidth()) {
-    LazyColumn(Modifier.fillMaxWidth().testTag("agent-notifications"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+    val list = if (phone) Modifier.fillMaxSize()
+        .pullToRefresh(
+            isRefreshing = refreshing, state = pull, enabled = !action.busy && !state.loading,
+            onRefresh = { refresh() },
+        )
+        .semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel, ::refresh)) }
+    else Modifier.fillMaxWidth()
+    LazyColumn(list.testTag("agent-notifications"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (valid && state.unread > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.agent_ws_unread_count, state.unread), Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                    TextButton({ scope.launch { action.run { vm.agent.readSnapshot() } } }, enabled = !action.busy && !state.loading) { Text(stringResource(R.string.agent_ws_mark_all_read)) }
+                    TextButton({ scope.launch { action.run { vm.agent.readSnapshot() } } }, enabled = canAct) { Text(stringResource(R.string.agent_ws_mark_all_read)) }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -160,9 +191,16 @@ internal fun SimpleNotificationsSheet(
                         FilterChip(filter == key, { filter = key }, { Text(label) }, modifier = Modifier.testTag("notice-filter-$key"))
                     }
                 }
-                IconButton(::refresh, enabled = !state.loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_notifications)) }
+                if (phone) {
+                    // Keep feedback beside the filters without covering a chip or changing the row height.
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        WildRefreshIndicator(refreshing, pull, Modifier.size(36.dp), topPadding = 0.dp)
+                    }
+                } else {
+                    IconButton({ refresh() }, enabled = canAct) { Icon(Icons.Default.Refresh, refreshLabel) }
+                }
             }
-            if (!initialLoading && (action.busy || state.loading)) {
+            if (action.busy || (!phone && state.loading && !initialLoading)) {
                 Row(
                     Modifier.testTag("notice-progress").semantics(mergeDescendants = true) {
                         progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
@@ -183,6 +221,7 @@ internal fun SimpleNotificationsSheet(
             state.diagnostic?.let { DiagnosticCopy(it) }
             if (!action.busy && action.message != stringResource(R.string.completed)) ActionStatus(action)
         }
+        if (showSkeleton) item { AgentSkeleton() }
         items(visible, key = { it.text("id") }) { notice ->
             val draftStatus = notice.text("draft_status").takeIf { notice.text("draft_id").isNotBlank() && it.isNotBlank() }
             AgentCard {
@@ -234,16 +273,16 @@ internal fun SimpleNotificationsSheet(
                     if (isRevertibleAppliedNotice(notice)) {
                         TextButton(
                             { action.message = null; confirmRevert = notice },
-                            enabled = !action.busy && !state.loading,
+                            enabled = canAct,
                             modifier = Modifier.testTag("notice-revert-${notice.text("id")}"),
                         ) { Text(stringResource(R.string.agent_ws_revert)) }
                     }
-                    if (notice.text("read_at").isBlank()) TextButton({ scope.launch { action.run { vm.agent.readNotification(notice.text("id")) } } }, enabled = !action.busy && !state.loading,
+                    if (notice.text("read_at").isBlank()) TextButton({ scope.launch { action.run { vm.agent.readNotification(notice.text("id")) } } }, enabled = canAct,
                         modifier = Modifier.testTag("notice-read-${notice.text("id")}")) { Text(stringResource(R.string.agent_ws_mark_read)) }
                 }
             }
         }
-        if (valid && visible.isEmpty() && !state.loading && state.error == null) item { AgentEmpty(when (filter) { "unread" -> stringResource(R.string.agent_ws_empty_notifications_unread); "read" -> stringResource(R.string.agent_ws_empty_notifications_read); else -> stringResource(R.string.agent_ws_empty_notifications_all) }) }
+        if (valid && state.supported == true && visible.isEmpty() && state.error == null) item { AgentEmpty(when (filter) { "unread" -> stringResource(R.string.agent_ws_empty_notifications_unread); "read" -> stringResource(R.string.agent_ws_empty_notifications_read); else -> stringResource(R.string.agent_ws_empty_notifications_all) }) }
         item { Spacer(Modifier.height(16.dp)) }
     }
     confirmRevert?.let { target ->
@@ -262,8 +301,6 @@ internal fun SimpleNotificationsSheet(
                 }
             },
         )
-    }
-    if (initialLoading) AgentSkeleton()
     }
 }
 
@@ -943,7 +980,9 @@ internal fun catalogGapArtist(content: String): String? {
     if (connections.isEmpty()) return
     var selectedModel by rememberSaveable { mutableStateOf<String?>(null) }
     val connection = (connections.firstOrNull { it.text("id") == selectedModel } ?: connections.first()).text("id")
-    var input by rememberSaveable { mutableStateOf("") }; var history by remember { mutableStateOf(false) }
+    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    fun fillPrompt(prompt: String) { input = TextFieldValue(prompt, TextRange(prompt.length)) }
+    var history by remember { mutableStateOf(false) }
     var selectedConversationId by rememberSaveable { mutableStateOf<String?>(null) }
     var topic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
     LaunchedEffect(incoming) {
@@ -1013,7 +1052,7 @@ internal fun catalogGapArtist(content: String): String? {
             item {
                 if (action.busy || (!action.message.isNullOrBlank() && action.message != AppLanguage.string(R.string.completed) && action.message != "\u5df2\u5b8c\u6210")) ActionStatus(action)
             }
-            if (conversations.isEmpty() && !action.busy) item { AgentEmpty(stringResource(R.string.agent_ws_empty_history)) }
+            if (conversations.isEmpty() && !action.busy) item { Box(Modifier.padding(horizontal = 16.dp)) { AgentEmpty(stringResource(R.string.agent_ws_empty_history)) } }
             items(conversations, key = { it.text("id") }) { item ->
                 ListItem(headlineContent = { Text(item.text("title"), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = ListItemDefaults.colors(containerColor = if (conversation?.text("id") == item.text("id")) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
@@ -1057,7 +1096,7 @@ internal fun catalogGapArtist(content: String): String? {
                     ) {
                         if (showBack) {
                             IconButton(
-                                onClick = { if (playback.canGoBack) vm.back() else onBack?.invoke() },
+                                onClick = onBack ?: vm::back,
                                 modifier = Modifier.testTag("assistant-back"),
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.agent_ws_back))
@@ -1074,7 +1113,7 @@ internal fun catalogGapArtist(content: String): String? {
                             ::openHistory,
                             enabled = !action.busy,
                         ) { Icon(Icons.Default.History, stringResource(R.string.agent_ws_history)) }
-                        IconButton({ topic = null; selectConversation(null); input = "" }, enabled = !action.busy) {
+                        IconButton({ topic = null; selectConversation(null); input = TextFieldValue() }, enabled = !action.busy) {
                             Icon(Icons.Default.Add, stringResource(R.string.agent_ws_new_chat))
                         }
                         onPlayer?.let { open ->
@@ -1176,9 +1215,15 @@ internal fun catalogGapArtist(content: String): String? {
                         }
                     }
 
-                    fun sendMessage(text: String) {
-                        if (text.isBlank() || action.busy || running) return
-                        val content = topic?.let { it.prefix(AppLanguage.string(it.kind.label)) + "\n\n" }.orEmpty() + text.trim()
+                    val prefix = topic?.let { it.prefix(AppLanguage.string(it.kind.label)) + "\n\n" }.orEmpty()
+                    val limit = (CHAT_LIMIT - prefix.codePointCount(0, prefix.length)).coerceAtLeast(0)
+                    val draft = input.text.trim()
+                    val tooLong = draft.codePointCount(0, draft.length) > limit
+                    fun canSend() = !action.busy && !running && !tooLong && draft.isNotEmpty()
+                    fun sendMessage() {
+                        if (!canSend()) return
+                        val text = input.text
+                        val content = prefix + draft
                         gapArtist = null
                         activeGapData = null
                         gapError = null
@@ -1191,7 +1236,7 @@ internal fun catalogGapArtist(content: String): String? {
                                 current = vm.agent.request("conversations/$id/messages", "POST", jsonBody("content" to content, "connection_id" to connection))
                                 selectConversation(current)
                                 conversations = listOf(current) + conversations.filterNot { it.text("id") == id }
-                                input = ""
+                                input = TextFieldValue()
                                 topic = null
                                 action.message = null
                                 vm.agent.refreshInbox()
@@ -1227,8 +1272,8 @@ internal fun catalogGapArtist(content: String): String? {
                                     stringResource(R.string.agent_ws_prompt_example_3),
                                 ).forEach { prompt ->
                                     Surface(
-                                        onClick = { input = prompt },
-                                        enabled = !running && !action.busy && input.isBlank(),
+                                        onClick = { fillPrompt(prompt) },
+                                        enabled = !running && !action.busy && input.text.isBlank(),
                                         shape = MaterialTheme.shapes.medium,
                                         color = MaterialTheme.colorScheme.surface,
                                     ) {
@@ -1312,7 +1357,7 @@ internal fun catalogGapArtist(content: String): String? {
                                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 suggestions.forEach { (label, prompt) ->
                                                     SuggestionChip(
-                                                        onClick = { input = prompt }, enabled = !action.busy && input.isEmpty(),
+                                                        onClick = { fillPrompt(prompt) }, enabled = !action.busy && input.text.isEmpty(),
                                                         label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                                                         shape = RoundedCornerShape(12.dp),
                                                         colors = SuggestionChipDefaults.suggestionChipColors(
@@ -1360,7 +1405,7 @@ internal fun catalogGapArtist(content: String): String? {
                         Text(when (run.text("stage")) { "search" -> stringResource(R.string.agent_ws_stage_search); "tools" -> stringResource(R.string.agent_ws_stage_tools); "writing" -> stringResource(R.string.agent_ws_stage_writing); else -> stringResource(R.string.agent_ws_stage_analyzing) }, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     CompanionPrompts(topic, playback.current?.takeIf { playback.playing }, !action.busy && !running,
-                        input.isEmpty(), { topic = it }, { input = it })
+                        input.text.isEmpty(), { topic = it }, ::fillPrompt)
                     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
                         TextField(
                             input,
@@ -1372,11 +1417,14 @@ internal fun catalogGapArtist(content: String): String? {
                             enabled = !action.busy && !running,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { sendMessage(input) }),
+                            isError = tooLong,
+                            supportingText = if (tooLong) { { DraftLengthError(limit) } } else null,
+                            // Candidate confirmation can arrive as an IME action. A button tap is explicit.
+                            keyboardActions = KeyboardActions(onSend = { if (input.composition == null) sendMessage() }),
                             trailingIcon = {
                                 IconButton(
-                                    onClick = { sendMessage(input) },
-                                    enabled = !action.busy && !running && input.isNotBlank(),
+                                    onClick = ::sendMessage,
+                                    enabled = canSend(),
                                     modifier = Modifier.testTag("agent-chat-send"),
                                 ) {
                                     if (action.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

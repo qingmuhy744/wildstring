@@ -25,6 +25,8 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+internal const val PDF_SCROLL_IDLE_MS = 160L
+
 internal data class PdfRegion(val edge: Int, val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val query get() = "edge=$edge&left=$left&top=$top&right=$right&bottom=$bottom"
 }
@@ -94,7 +96,7 @@ internal class PdfPageView(
     }
 
     var onPaper: ((Rect) -> Unit)? = null
-    var placeSticky: ((Float, Float) -> Unit)? = null
+    var placeSticky: ((Float, Float, Boolean) -> Unit)? = null
     var selectExcerpt: ((Rect) -> Unit)? = null
     private val excerptBox = RectF()
     private var draggingExcerpt = false
@@ -140,9 +142,13 @@ internal class PdfPageView(
     private var writable = false
     private var brush: PdfBrush? = null
     private var straight: List<InkSample>? = null
-    private var finger = false
+    var browsing = false
+        private set
     private var moved = false
-    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val config = ViewConfiguration.get(context)
+    private val slop = config.scaledTouchSlop
+    private var wheelEdge = 0f
+    private var wheelTime = 0L
     private var downX = 0f
     private var downY = 0f
     private var holdX = 0f
@@ -181,7 +187,7 @@ internal class PdfPageView(
     private val widthZoom: Float get() = width / (bitmap.width * fit)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val paper = RectF()
+    val paper = RectF()
     private val detailBounds = RectF()
     private val rectScratch = RectF()
     private var zoom = 1f
@@ -205,7 +211,7 @@ internal class PdfPageView(
     var motion: ValueAnimator? = null
         private set
     private var lastPen = -1000L
-    private val tapSlop = ViewConfiguration.get(context).scaledDoubleTapSlop
+    private val tapSlop = config.scaledDoubleTapSlop
     private var tapX = 0f
     private var tapY = 0f
     private var tapTime = 0L
@@ -304,6 +310,7 @@ internal class PdfPageView(
         scale: Float,
         textLines: List<List<Float>>,
         tile: Pair<PdfRegion, Bitmap>?,
+        active: Boolean = true,
     ) {
         writable = canWrite
         val group = if (pens.selecting) ink.selection else null
@@ -316,8 +323,9 @@ internal class PdfPageView(
             detail = tile
             invalidate()
         }
+        val resized = !active && mode != scale
         mode = scale
-        if (reset != resetId) {
+        if (reset != resetId || resized) {
             resetId = reset
             if (width > 0 && height > 0) resetPage()
         }
@@ -331,16 +339,46 @@ internal class PdfPageView(
         invalidate()
     }
 
-    private fun place(x: Float, y: Float) {
+    val canScrollByWheel get() = !paper.isEmpty && window == null && selectExcerpt == null && placeSticky == null
+
+    fun cancelPageMotion() {
+        motion?.cancel()
+        cancelTap()
+    }
+
+    fun scrollSinglePage(delta: Float, time: Long) {
+        val canPan = if (delta < 0f) paper.bottom > height else paper.top < 0f
+        if (canPan) {
+            wheelEdge = 0f
+            place(paper.left, paper.top + delta)
+            return
+        }
+        // A small touchpad delta at a fitted page edge must not turn a whole page.
+        if (wheelEdge * delta < 0f || time - wheelTime > PDF_SCROLL_IDLE_MS) wheelEdge = 0f
+        wheelTime = time
+        wheelEdge += delta
+        if (abs(wheelEdge) < config.scaledVerticalScrollFactor) return
+        wheelEdge = 0f
+        if (delta < 0f) navigate(1) else previousScreen()
+    }
+
+    fun scrollToTop(top: Float) {
+        place(paper.left, top, scrolling = true)
+    }
+
+    private fun place(x: Float, y: Float, scrolling: Boolean = false) {
         val scale = fit * zoom
         val w = bitmap.width * scale
         val h = bitmap.height * scale
         val left = if (w <= width) (width - w) / 2 else x.coerceIn(width - w, 0f)
-        val top = if (h <= height) (height - h) / 2 else y.coerceIn(height - h, 0f)
+        val top = if (scrolling) y else if (h <= height) (height - h) / 2 else y.coerceIn(height - h, 0f)
+        val wasVisible = paper.bottom > 0 && paper.top < height
         paper.set(left, top, left + w, top + h)
         onPaper?.invoke(Rect(left, top, left + w, top + h))
         removeCallbacks(refine)
-        postDelayed(refine, 160)
+        if (paper.bottom > 0 && paper.top < height) postDelayed(refine, PDF_SCROLL_IDLE_MS)
+        else if (wasVisible) onRegion(null)
+        if (!scrolling) (parent as? PdfPageStrip)?.alignNeighbours(this)
         invalidate()
     }
 
@@ -396,6 +434,7 @@ internal class PdfPageView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (paper.bottom <= 0 || paper.top >= height) return
         canvas.withClip(0, 0, width, height) {
             canvas.clipRect(paper)
             canvas.drawBitmap(bitmap, null, paper, imagePaint)
@@ -587,19 +626,7 @@ internal class PdfPageView(
         val hit = strokes.indices.lastOrNull { index ->
             if (index in erased) return@lastOrNull false
             val samples = InkCodec.samples(strokes[index], aspect)
-            if (samples.isEmpty()) return@lastOrNull false
-            var last = samples.first()
-            samples.any { point ->
-                val dx = (point.x - last.x) * paper.width()
-                val dy = (point.y - last.y) * paper.height()
-                val ax = pageX - (last.x * paper.width())
-                val ay = pageY - (last.y * paper.height())
-                last = point
-                val squaredLength = (dx * dx) + (dy * dy)
-                val projection = (ax * dx) + (ay * dy)
-                val t = (projection / squaredLength.coerceAtLeast(.01f)).coerceIn(0f, 1f)
-                hypot(ax - (t * dx), ay - (t * dy)) <= radius
-            }
+            samples.touchesEraser(pageX, pageY, radius, paper.width(), paper.height())
         }
         if (hit != null) erased.add(hit)
     }
@@ -666,20 +693,17 @@ internal class PdfPageView(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         placeSticky?.let { place ->
-            if (action == MotionEvent.ACTION_DOWN) {
-                motion?.cancel()
-                cancelTap()
-            }
+            if (action == MotionEvent.ACTION_DOWN) cancelPageMotion()
             if (action == MotionEvent.ACTION_UP && paper.contains(event.x, event.y)) {
-                place((event.x - paper.left) / paper.width(), (event.y - paper.top) / paper.height())
+                place((event.x - paper.left) / paper.width(), (event.y - paper.top) / paper.height(),
+                    event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS)
             }
             return true
         }
         selectExcerpt?.let { selected ->
             when (action) {
                 MotionEvent.ACTION_DOWN -> {
-                    motion?.cancel()
-                    cancelTap()
+                    cancelPageMotion()
                     parent.requestDisallowInterceptTouchEvent(true)
                     downX = event.x.coerceIn(paper.left, paper.right)
                     downY = event.y.coerceIn(paper.top, paper.bottom)
@@ -711,7 +735,8 @@ internal class PdfPageView(
             motion?.cancel()
             if (pending && hypot(tapX - event.x, tapY - event.y) <= tapSlop) removeCallbacks(confirmTap)
             val palm = event.eventTime - lastPen in 0L..150L && event.touchMajor > 32f * density
-            finger = tool == MotionEvent.TOOL_TYPE_FINGER && !palm
+            browsing = if (event.pdfMouse) event.buttonState == MotionEvent.BUTTON_PRIMARY
+                else tool == MotionEvent.TOOL_TYPE_FINGER && !palm
             if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) pens.settings = false
             moved = false
             downX = event.x
@@ -722,8 +747,8 @@ internal class PdfPageView(
         }
         val cancelled = action == MotionEvent.ACTION_CANCEL || (Build.VERSION.SDK_INT >= 33 &&
             ((event.flags and MotionEvent.FLAG_CANCELED) != 0))
-        if (action == MotionEvent.ACTION_POINTER_DOWN) finger = false
-        if (!finger || cancelled) cancelTap()
+        if (action == MotionEvent.ACTION_POINTER_DOWN) browsing = false
+        if (!browsing || cancelled) cancelTap()
         if (down && writable && paper.contains(event.getX(index), event.getY(index)) &&
             (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)
         ) {
@@ -895,7 +920,7 @@ internal class PdfPageView(
                 cancelTap()
             }
             val target = window
-            if (finger && target != null && !cancelled) {
+            if (browsing && target != null && !cancelled) {
                 val point = Offset((event.x - paper.left) / paper.width(), (event.y - paper.top) / paper.height())
                 if (down) movingWindow = magnified || zoom == 1f || target.bounds.contains(point)
                 if (magnified || movingWindow || !moved) {
@@ -914,10 +939,10 @@ internal class PdfPageView(
                     return true
                 }
             }
-            if (finger && moved && action == MotionEvent.ACTION_MOVE && zoom > 1f) {
+            if (browsing && moved && action == MotionEvent.ACTION_MOVE && zoom > 1f) {
                 place(paper.left + event.x - lastX, paper.top + event.y - lastY)
             }
-            if (target == null && finger && !cancelled && action == MotionEvent.ACTION_UP) {
+            if (target == null && browsing && !cancelled && action == MotionEvent.ACTION_UP) {
                 val densityScale = resources.displayMetrics.density
                 if (moved) {
                     pens.gestures.swipe(dx / densityScale, dy / densityScale, paper.width() > width + 1f)?.let(navigate)

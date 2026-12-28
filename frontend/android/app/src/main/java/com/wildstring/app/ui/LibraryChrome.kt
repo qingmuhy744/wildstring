@@ -84,7 +84,12 @@ import androidx.compose.ui.unit.dp
     val feedback = LocalTactileFeedback.current
     val tabRow: @Composable (Modifier) -> Unit = { modifier ->
         CompositionLocalProvider(LocalRippleConfiguration provides null) {
-            PrimaryTabRow(tabs.indexOfFirst { it.first == kind }.coerceAtLeast(0), modifier = modifier) {
+            PrimaryTabRow(
+                selectedTabIndex = tabs.indexOfFirst { it.first == kind }.coerceAtLeast(0),
+                modifier = modifier,
+                containerColor = if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone)
+                    MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+            ) {
                 tabs.forEach { (id, label) ->
                     Tab(
                         selected = kind == id,

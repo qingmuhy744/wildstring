@@ -1,5 +1,7 @@
 package com.wildstring.app
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -12,6 +14,7 @@ import com.wildstring.app.data.BookRun
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.ui.BookSelection
 import com.wildstring.app.ui.PagePiece
+import com.wildstring.app.ui.ReaderPaper
 import com.wildstring.app.ui.ReaderTypography
 import com.wildstring.app.ui.bookSelection
 import com.wildstring.app.ui.markBookPositions
@@ -21,12 +24,23 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
 
 class BookReaderTextTest {
     private val block = BookBlock(4, "p", "河灯📚河灯", imageKey = null)
+
+    @Test fun customPaperKeepsBodyContrastAcrossMidTonesAndSaturatedColors() {
+        val greys = (0..255).map { Color(it, it, it) }
+        for (paper in greys + listOf(Color.Red, Color.Green, Color.Blue)) {
+            val a = paper.luminance()
+            val b = ReaderPaper(paper, custom = true).ink.luminance()
+            val contrast = (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
+            assertTrue("Contrast on $paper was $contrast", contrast >= 4.5f)
+        }
+    }
 
     @Test fun onlyTheFirstLineOfAnOrdinaryParagraphIsIndented() {
         val type = ReaderTypography()

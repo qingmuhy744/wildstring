@@ -1,5 +1,6 @@
 import { SharingAccess } from './sharing-access';
 import { useSpaces, hasRole } from './sharing';
+import { writePreference } from './user-preferences';
 import { selectedLibrary } from './library-context';
 import { visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
@@ -285,7 +286,6 @@ function JobDetail({ job, open }: { job: Job; open?: boolean }) {
 }
 
 export type ManagementTab =
-  | 'home'
   | 'overview'
   | 'tracks'
   | 'jobs'
@@ -310,26 +310,8 @@ export type ManagementTab =
   | 'access'
   | 'status';
 
-export function Management({
-  revision,
-  onBack,
-  onEdit,
-  onChanged,
-  onRefresh,
-  onOpenConnections,
-  onViewPodcast,
-  onOpenMusicLibrary,
-  onOpenBookLibrary,
-  onOpenDrafts,
-  profile,
-  canEditTrack,
-  canManageMusic,
-  initialAction,
-  initialTab = 'home',
-  onTabChanged,
-}: {
+type ManagementActions = {
   revision: number;
-  onBack: () => void;
   onEdit: (track: Track) => void;
   onChanged: () => void;
   onRefresh: () => void;
@@ -338,12 +320,23 @@ export function Management({
   onOpenMusicLibrary: (id: string) => void;
   onOpenBookLibrary: (id: string) => void;
   onOpenDrafts?: OpenDrafts;
-  profile: User['profile'];
   canEditTrack: (track: Track) => boolean;
   canManageMusic: boolean;
   initialAction?: { type: 'metadata-center'; batchId?: string } | null;
-  initialTab?: ManagementTab;
-  onTabChanged?: (tab: ManagementTab) => void;
+  onTabChanged: (tab: ManagementTab) => void;
+};
+
+const musicTabs: ManagementTab[] = ['overview', 'tracks', 'intake', 'jobs', 'library-settings'];
+
+export function Management({
+  profile,
+  requestedTab,
+  onBack,
+  ...actions
+}: ManagementActions & {
+  profile: User['profile'];
+  requestedTab: string;
+  onBack: () => void;
 }) {
   const canOwner = profile === 'owner';
   const spaces = useSpaces();
@@ -353,7 +346,6 @@ export function Management({
   );
   const canManageBooks = spaces.some((space) => space.kind === 'book' && space.role === 'manager');
   const canPodcastAdmin = canOwner;
-  const [tab, updateTab] = useState<ManagementTab>(initialTab);
   const { t } = useTranslation();
   const [downloadQueue, setDownloadQueue] = useState<{
     total_pending: number;
@@ -376,138 +368,6 @@ export function Management({
       timer?.();
     };
   }, [canPodcastAdmin, downloadPending]);
-  function setTab(value: ManagementTab) {
-    updateTab(value);
-    if (value !== 'jobs') setFocusedJobId(null);
-    onTabChanged?.(value);
-  }
-  useEffect(() => {
-    updateTab(initialTab);
-  }, [initialTab]);
-  const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
-  const focusedJob = useWorkspaceResource<Job>(
-    tab === 'jobs' && focusedJobId ? `/manage/jobs/${encodeURIComponent(focusedJobId)}` : null,
-    2000,
-  );
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const [metadataBatchId, setMetadataBatchId] = useState<string | undefined>(
-    initialAction?.batchId,
-  );
-  const finished = useRef<string | null>(null);
-  const [overview, setOverview] = useState<Overview | null>(null),
-    [jobs, setJobs] = useState<Jobs | null>(null),
-    [tracks, setTracks] = useState<TrackPage | null>(null),
-    [trackError, setTrackError] = useState<'failed' | 'denied' | null>(null),
-    [trackAttempt, setTrackAttempt] = useState(0);
-  const [jobOffset, setJobOffset] = useState(0),
-    [offset, setOffset] = useState(0),
-    [draft, setDraft] = useState(''),
-    [query, setQuery] = useState('');
-  const [name, setName] = useState(''),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    [loading, setLoading] = useState(true),
-    [tick, setTick] = useState(0),
-    [full, setFull] = useState(false);
-  useEffect(() => {
-    if (initialAction?.type === 'metadata-center') {
-      setTab('jobs');
-      setMetadataBatchId(initialAction.batchId);
-    }
-  }, [initialAction]);
-  useEffect(() => {
-    setError('');
-    if (!['overview', 'intake', 'library-settings', 'status', 'jobs'].includes(tab)) return;
-    if (canImport && !canManageMusic && tab !== 'status') return;
-    const controller = new AbortController();
-    const request =
-      tab === 'jobs'
-        ? api<Jobs>(`/manage/jobs?limit=10&offset=${jobOffset}`, {
-            signal: controller.signal,
-          }).then(setJobs)
-        : api<Overview>('/manage/overview', { signal: controller.signal }).then(setOverview);
-    request
-      .catch((reason) => {
-        if (!controller.signal.aborted) setError(reason.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [tick, revision, jobOffset, tab, canImport, canManageMusic]);
-  useEffect(() => {
-    const refresh = () => setTick((v) => v + 1);
-    window.addEventListener('wildstring:libraries-updated', refresh);
-    return () => window.removeEventListener('wildstring:libraries-updated', refresh);
-  }, []);
-  useEffect(() => {
-    if (!jobs) return;
-    const signature = jobs.items
-      .filter((job) => job.finished_at)
-      .map((job) => job.id)
-      .join(',');
-    if (finished.current !== null && finished.current !== signature) onChanged();
-    finished.current = signature;
-  }, [jobs, onChanged]);
-  useEffect(() => {
-    if (overview) setName(overview.preferences.name);
-  }, [overview?.preferences.name]);
-  useEffect(() => {
-    if (!['overview', 'jobs', 'intake'].includes(tab)) return;
-    return visibleInterval(() => setTick((v) => v + 1), 2000);
-  }, [tab]);
-  useEffect(() => {
-    const controller = new AbortController();
-    if (tab === 'tracks') {
-      setTracks(null);
-      setTrackError(null);
-      api<TrackPage>(`/tracks?q=${encodeURIComponent(query)}&limit=25&offset=${offset}`, {
-        signal: controller.signal,
-      })
-        .then(setTracks)
-        .catch((reason) => {
-          if (!controller.signal.aborted)
-            setTrackError(
-              reason instanceof ApiError && reason.status === 403 ? 'denied' : 'failed',
-            );
-        });
-    }
-    return () => controller.abort();
-  }, [tab, query, offset, revision, trackAttempt]);
-  async function start(kind: 'import' | 'scan') {
-    setBusy(true);
-    setError('');
-    try {
-      await api<Job>('/manage/jobs', {
-        method: 'POST',
-        body: JSON.stringify({ kind, full: kind === 'scan' && full }),
-      });
-      setJobOffset(0);
-      setTab('jobs');
-      setTick((v) => v + 1);
-      onChanged();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('management.taskSubmitFailed'));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function saveName() {
-    if (!overview) return;
-    setBusy(true);
-    setError('');
-    try {
-      const preferences = await api<Overview['preferences']>('/manage/preferences', {
-        method: 'PUT',
-        body: JSON.stringify({ name, version: overview.preferences.version }),
-      });
-      setOverview({ ...overview, preferences });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('management.settingsSaveFailed'));
-    } finally {
-      setBusy(false);
-    }
-  }
   const groups: (SettingsCategory & { tabs: { id: ManagementTab; label: string }[] })[] = [
     ...(canOwner || canEditMusic
       ? [
@@ -643,532 +503,701 @@ export function Management({
         ]
       : []),
   ];
-  const group = groups.find((item) => item.tabs.some((item) => item.id === tab));
-  const active = !!overview?.active_job;
-  const musicTabs: ManagementTab[] = ['overview', 'tracks', 'intake', 'jobs', 'library-settings'];
-  const needsOverview = !!group && (musicTabs.includes(tab) || tab === 'status');
-  const independent = tab === 'tracks' || tab === 'jobs';
+  const group =
+    groups.find((group) => group.tabs.some((item) => item.id === requestedTab)) ?? groups[0];
+  const tab = group.tabs.find((item) => item.id === requestedTab)?.id ?? group.tabs[0].id;
+  useEffect(() => {
+    writePreference('wildstring:management-tab', tab);
+  }, [tab]);
   return (
     <main className="library management">
-      {reviewOpen && (
-        <MetadataReviewDialog onClose={() => setReviewOpen(false)} onApplied={onChanged} />
-      )}
       <SettingsLayout
         title={t('management.title')}
         categories={groups}
-        selected={group?.id ?? null}
-        showCategoryHeading={false}
-        onSelect={(id) => setTab(id ? groups.find((item) => item.id === id)!.tabs[0].id : 'home')}
+        selected={group.id}
+        direct
+        onSelect={(id) => {
+          const next = groups.find((item) => item.id === id);
+          if (next && next !== group) actions.onTabChanged(next.tabs[0].id);
+        }}
         onBack={onBack}
       >
-        {group && group.id !== 'workers' && (
+        {group.id !== 'workers' && (
           <nav className="settings-tabs" aria-label={t('management.categoryNav')}>
             {group.tabs.map((item) => (
-              <button key={item.id} aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>
+              <button
+                key={item.id}
+                aria-pressed={tab === item.id}
+                onClick={() => actions.onTabChanged(item.id)}
+              >
                 {item.label}
               </button>
             ))}
           </nav>
         )}
-        {['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(tab) && (
-          <LibrarySwitcher managerOnly={tab !== 'tracks'} />
-        )}
-        {tab === 'libraries' && canOwner && (
-          <>
-            <MusicLibraryManager onOpenLibrary={onOpenMusicLibrary} />
-            <DriveAccounts />
-          </>
-        )}
-        {tab === 'programmes' && canPodcastAdmin && (
-          <PodcastProgrammesAdmin
-            canManageDirectory={spaces.some(
-              (space) => space.kind === 'podcast' && space.role === 'manager',
-            )}
-            onView={onViewPodcast}
-          />
-        )}
-        {tab === 'catalog' && canOwner && <PodcastCatalogSettings />}
-        {tab === 'search' && canPodcastAdmin && <PodcastSearchSettings />}
-        {tab === 'identity' && canPodcastAdmin && <PodcastIdentityAdmin />}
-        {tab === 'resources' && canOwner && <PodcastResourceManager />}
-        {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
-        {tab === 'downloads' && canPodcastAdmin && <PodcastDownloadManager />}
-        {tab === 'book-libraries' && (canOwner || canManageBooks) && (
-          <>
-            <BookLibraryManager
-              canOwner={canOwner}
-              onOpenLibrary={onOpenBookLibrary}
-              onOpenDrafts={onOpenDrafts}
-            />
-            {canOwner && <ReaderFontsManager />}
-          </>
-        )}
-        {tab === 'book-metadata' && canOwner && <BookMetadataSourcesAdmin />}
-        {tab === 'providers' && canOwner && <ProviderSettings />}
-        {tab === 'models' && canOwner && (
-          <section className="management-card">
-            <h2>{t('management.modelsTitle')}</h2>
-            <p className="muted">{t('management.modelsDescription')}</p>
-            <button onClick={onOpenConnections}>{t('management.manageConnections')}</button>
-          </section>
-        )}
-        {tab === 'transcoding' && canOwner && <TranscodingSettings />}
-        {tab === 'access' && canOwner && (
-          <>
-            <ServerSettings />
-            <HostSettings />
-          </>
-        )}
-        {tab === 'users' && canOwner && <UsersPanel />}
-        {tab === 'sharing' && canOwner && <SharingAccess />}
-        {tab === 'diagnostics' && canOwner && <SystemDiagnostics />}
-        {needsOverview && error && (
-          <p role="alert" className="error">
-            {error}
-            <button className="text-button" onClick={() => setTick((v) => v + 1)}>
-              {t('management.reload')}
-            </button>
-          </p>
-        )}
-        {needsOverview &&
-          (loading && !independent ? (
-            <p role="status">{t('management.loadingOverview')}</p>
-          ) : (
-            (overview || independent) && (
-              <>
-                {!independent && tab !== 'status' && overview?.library_configured === false ? (
-                  <section
-                    className="management-card management-empty-state"
-                    aria-label={t('management.libraryOverviewAria')}
-                  >
-                    <p className="muted">{t('management.noMusicLibraryConfigured')}</p>
-                    {canOwner && (
-                      <button type="button" className="primary" onClick={() => setTab('libraries')}>
-                        {t('management.goCreateMusicLibrary')}
-                      </button>
-                    )}
-                  </section>
-                ) : (
-                  <>
-                    {tab === 'intake' &&
-                      overview &&
-                      canManageMusic &&
-                      canOwner &&
-                      overview.storage_backend === 'gdrive' &&
-                      (overview.remote?.scope_mode === 'drive_file' &&
-                      overview.remote.account_status === 'connected' ? (
-                        <MusicUploader canImport={canOwner} cloud onUploaded={onChanged} />
-                      ) : (
-                        <p className="muted">
-                          {t(
-                            overview.remote?.scope_mode === 'drive_readonly'
-                              ? 'drive.readonlyLibrary'
-                              : 'drive.authRequired',
-                          )}
-                        </p>
-                      ))}
-                    {tab === 'intake' &&
-                      overview &&
-                      canManageMusic &&
-                      overview.storage_backend !== 'gdrive' && (
-                        <>
-                          <LibrarySources
-                            canUpload={spaces.some(
-                              (space) =>
-                                space.kind === 'music' &&
-                                space.id === selectedLibrary() &&
-                                space.storage_mode === 'copy',
-                            )}
-                            canImport={canManageMusic}
-                            canDelete={canManageMusic}
-                            canPurge={canOwner}
-                            onChanged={onChanged}
-                            onViewJob={(id) => {
-                              setFocusedJobId(id);
-                              setJobOffset(0);
-                              setTab('jobs');
-                            }}
-                          />
-                          <IntakePanel />
-                        </>
-                      )}
-                    {tab === 'overview' && overview && (
-                      <>
-                        <section
-                          className="management-metrics"
-                          aria-label={t('management.libraryOverviewAria')}
-                        >
-                          {[
-                            [overview.counts.tracks, t('management.metricTracks')],
-                            [overview.albums, t('management.metricAlbums')],
-                            [overview.artists, t('management.metricArtists')],
-                            [t(bytes(overview.counts.size_bytes)), t('management.metricMusicSize')],
-                          ].map(([n, label]) => (
-                            <div key={label}>
-                              <strong>{n}</strong>
-                              <span>{label}</span>
-                            </div>
-                          ))}
-                        </section>
-                        <section className="management-card">
-                          <h2>{overview.preferences.name}</h2>
-                          {canManageMusic && (
-                            <div className="button-row">
-                              <button onClick={onRefresh}>
-                                {t('management.refreshLibraryMetadata')}
-                              </button>
-                              <button onClick={() => setReviewOpen(true)}>
-                                {t('management.batchMetadataReview')}
-                              </button>
-                            </div>
-                          )}
-                          {overview.storage_backend === 'gdrive' ? (
-                            <p className="muted">
-                              Google Drive
-                              {overview.remote ? ` · ${overview.remote.root_folder_name}` : ''}
-                            </p>
-                          ) : (
-                            <div className="library-locations">
-                              {(
-                                [
-                                  [t('management.importSource'), overview.source],
-                                  [t('management.managedLibrary'), overview.library],
-                                ] as const
-                              ).map(([label, item]) => (
-                                <div key={label}>
-                                  <strong>
-                                    {label}
-                                    <span
-                                      className={`availability ${item.available ? '' : 'unavailable'}`}
-                                    >
-                                      {item.available
-                                        ? t('management.available')
-                                        : t('management.unavailable')}
-                                    </span>
-                                  </strong>
-                                  <code>{item.path}</code>
-                                  <small>
-                                    {t('management.freeSpace')} {t(bytes(item.free_bytes))}
-                                  </small>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {canManageMusic &&
-                            (overview.storage_backend !== 'gdrive' || canOwner) && (
-                              <div className="management-task-actions">
-                                {overview.storage_backend !== 'gdrive' && (
-                                  <div>
-                                    <h3>{t('management.importNewMusic')}</h3>
-                                    <p className="muted">{t('management.importDescription')}</p>
-                                    <button
-                                      className="primary"
-                                      disabled={busy || active || !overview.source.available}
-                                      onClick={() => void start('import')}
-                                    >
-                                      {t('management.importMusic')}
-                                    </button>
-                                  </div>
-                                )}
-                                <div>
-                                  <h3>
-                                    {t(
-                                      overview.storage_backend === 'gdrive'
-                                        ? 'drive.sync'
-                                        : 'management.scanLibraryTitle',
-                                    )}
-                                  </h3>
-                                  {overview.storage_backend !== 'gdrive' && (
-                                    <p className="muted">{t('management.scanDescription')}</p>
-                                  )}
-                                  <label className="management-checkbox">
-                                    <input
-                                      type="checkbox"
-                                      checked={full}
-                                      onChange={(e) => setFull(e.target.checked)}
-                                    />
-                                    {t('management.rereadAllTags')}
-                                  </label>
-                                  <button
-                                    disabled={busy || active || !overview.library.available}
-                                    onClick={() => void start('scan')}
-                                  >
-                                    {t(
-                                      overview.storage_backend === 'gdrive'
-                                        ? 'drive.sync'
-                                        : 'management.scanLibrary',
-                                    )}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          {active && (
-                            <p role="status" className="muted">
-                              {t('management.jobActiveNotice')}
-                            </p>
-                          )}
-                          {!!overview.counts.unavailable && (
-                            <p className="muted">
-                              {t('management.unavailableTracks', {
-                                count: overview.counts.unavailable,
-                              })}
-                            </p>
-                          )}
-                        </section>
-                        <section className="management-card">
-                          <h2>{t('management.lastScanTitle')}</h2>
-                          {overview.last_scan ? (
-                            <RunDetail title={t('management.runScan')} run={overview.last_scan} />
-                          ) : (
-                            <p className="muted">{t('management.noScanRecords')}</p>
-                          )}
-                        </section>
-                        {canManageMusic && <FolderMetadataEditor onChanged={onChanged} />}
-                      </>
-                    )}
-                    {tab === 'tracks' && (
-                      <section className="management-card">
-                        <div className="management-section-heading">
-                          <div>
-                            <h2>{t('management.editTracksTitle')}</h2>
-                            <p className="muted">{t('management.editTracksDescription')}</p>
-                          </div>
-                          <form
-                            className="manage-search"
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              setQuery(draft);
-                              setOffset(0);
-                            }}
-                          >
-                            <input
-                              aria-label={t('management.searchTracksAria')}
-                              value={draft}
-                              onChange={(e) => setDraft(e.target.value)}
-                              placeholder={t('management.searchTracksPlaceholder')}
-                              maxLength={256}
-                            />
-                            <button>{t('management.searchTracks')}</button>
-                          </form>
-                        </div>
-                        {tracks ? (
-                          <>
-                            {canManageMusic && (
-                              <button
-                                disabled={busy || !tracks.items.length}
-                                onClick={() => {
-                                  setBusy(true);
-                                  setError(t('management.querySubmitting'));
-                                  void api('/manage/providers/query', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                      track_ids: tracks.items.map((t) => t.id),
-                                    }),
-                                  })
-                                    .then(() => setError(t('management.querySubmitted')))
-                                    .catch(() => setError(t('management.queryNotSubmitted')))
-                                    .finally(() => setBusy(false));
-                                }}
-                              >
-                                {t('management.queryPageMetadata')}
-                              </button>
-                            )}
-                            <ul className="manage-track-list">
-                              {tracks.items.map((track) => (
-                                <li key={track.id}>
-                                  <div>
-                                    <strong>{track.title}</strong>
-                                    <span>
-                                      {track.artists.join(' / ') || t('management.unknownArtists')}{' '}
-                                      · {track.album || t('management.unknownAlbum')}
-                                    </span>
-                                  </div>
-                                  {canEditTrack(track) && (
-                                    <button
-                                      aria-label={t('management.editTrackAria', {
-                                        title: track.title,
-                                      })}
-                                      onClick={() => onEdit(track)}
-                                    >
-                                      {t('management.editInfo')}
-                                    </button>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                            {!tracks.total && (
-                              <p className="muted">{t('management.noTracksFound')}</p>
-                            )}
-                            <Pagination
-                              page={tracks}
-                              onOffset={setOffset}
-                              unit={t('management.unitTracks')}
-                            />
-                          </>
-                        ) : trackError ? (
-                          <p role="alert" className="error">
-                            {t(
-                              trackError === 'denied'
-                                ? 'errors.permission_required'
-                                : 'management.tracksLoadFailed',
-                            )}
-                            {trackError !== 'denied' && (
-                              <button
-                                className="text-button"
-                                onClick={() => setTrackAttempt((n) => n + 1)}
-                              >
-                                {t('management.reload')}
-                              </button>
-                            )}
-                          </p>
-                        ) : (
-                          <p role="status">{t('management.loadingTracks')}</p>
-                        )}
-                      </section>
-                    )}
-                    {tab === 'jobs' && focusedJobId && (
-                      <section
-                        className="management-card"
-                        aria-label={t('librarySources.importProgressTitle')}
-                      >
-                        <h2>{t('librarySources.importProgressTitle')}</h2>
-                        {focusedJob.value ? (
-                          <JobDetail key={focusedJob.value.id} job={focusedJob.value} open />
-                        ) : focusedJob.error || focusedJob.unsupported ? (
-                          <p className="error" role="alert">
-                            {focusedJob.error || t('librarySources.importProgressUnavailable')}
-                            <button
-                              className="text-button"
-                              onClick={() => void focusedJob.reload()}
-                            >
-                              {t('management.refreshJobs')}
-                            </button>
-                          </p>
-                        ) : (
-                          <p role="status">{t('librarySources.loadingImportProgress')}</p>
-                        )}
-                      </section>
-                    )}
-                    {tab === 'jobs' && (
-                      <section className="management-card">
-                        {canManageMusic && (
-                          <MetadataJobs
-                            batchId={metadataBatchId}
-                            onInspect={(id) => {
-                              void api<Track>(`/tracks/${id}`)
-                                .then(onEdit)
-                                .catch(() => setError(t('management.trackLoadFailed')));
-                            }}
-                          />
-                        )}
-                        <div className="management-section-heading">
-                          <h2>{t('management.jobsTitle')}</h2>
-                          <button onClick={() => setTick((v) => v + 1)}>
-                            {t('management.refreshJobs')}
-                          </button>
-                        </div>
-                        <p className="muted">{t('management.jobsServerNote')}</p>
-                        {!jobs?.total && (
-                          <p className="management-empty">
-                            {canImport
-                              ? t('management.noJobsImporter')
-                              : t('management.noJobsViewer')}
-                          </p>
-                        )}
-                        {jobs?.items
-                          .filter((job) => !focusedJobId || job.id !== focusedJob.value?.id)
-                          .map((job) => (
-                            <JobDetail key={job.id} job={job} />
-                          ))}
-                        {jobs && jobs.total > 10 && (
-                          <Pagination
-                            page={jobs}
-                            onOffset={setJobOffset}
-                            unit={t('management.unitItems')}
-                          />
-                        )}
-                      </section>
-                    )}
-                    {tab === 'library-settings' && canOwner && overview && (
-                      <>
-                        <section
-                          className="management-library-settings"
-                          aria-label={t('management.librarySettingsAria')}
-                        >
-                          {canManageMusic && <LyricScanEntry />}
-                          <section className="management-card">
-                            <h2>{t('management.librarySettingsTitle')}</h2>
-                            <form
-                              className="library-settings-form"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void saveName();
-                              }}
-                            >
-                              <label>
-                                {t('management.libraryName')}
-                                <input
-                                  required
-                                  maxLength={100}
-                                  value={name}
-                                  onChange={(e) => setName(e.target.value)}
-                                />
-                              </label>
-                              <button
-                                className="primary"
-                                disabled={busy || name.trim() === overview.preferences.name}
-                              >
-                                {busy ? t('management.saving') : t('management.saveSettings')}
-                              </button>
-                            </form>
-                          </section>
-                        </section>
-                      </>
-                    )}
-                  </>
-                )}
-                {tab === 'status' && canOwner && overview && (
-                  <>
-                    <section className="management-card">
-                      <h2>{t('management.serverStatusTitle')}</h2>
-                      <dl className="management-settings">
-                        {[
-                          [t('management.statusVersion'), overview.version],
-                          [t('management.statusSchemaVersion'), String(overview.schema_version)],
-                          [t('management.statusDataDir'), overview.data.path],
-                          [
-                            t('management.statusServerAddress'),
-                            `${overview.deployment.host}:${overview.deployment.port}`,
-                          ],
-                          [
-                            t('management.statusSecureCookie'),
-                            overview.deployment.connection_policy &&
-                            overview.deployment.connection_policy !== 'legacy'
-                              ? t('management.cookieAuto')
-                              : overview.deployment.cookie_secure
-                                ? t('management.enabled')
-                                : t('management.notEnabled'),
-                          ],
-                          [t('management.statusTagWriteback'), t('management.notEnabled')],
-                        ].map(([key, value]) => (
-                          <div key={key}>
-                            <dt>{key}</dt>
-                            <dd>{value}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                      <p className="muted">
-                        {t('management.deployNote')} <code>make docker-admin</code>
-                        {t('management.deployNotePeriod')}
-                      </p>
-                    </section>
-                    <HistoryCleanup />
-                  </>
-                )}
-              </>
-            )
-          ))}
+        <ManagementContent
+          key={musicTabs.includes(tab) ? selectedLibrary() : 'instance-management'}
+          {...actions}
+          tab={tab}
+          canOwner={canOwner}
+          canImport={canImport}
+        />
       </SettingsLayout>
     </main>
+  );
+}
+
+function ManagementContent({
+  revision,
+  onEdit,
+  onChanged,
+  onRefresh,
+  onOpenConnections,
+  onViewPodcast,
+  onOpenMusicLibrary,
+  onOpenBookLibrary,
+  onOpenDrafts,
+  canEditTrack,
+  canManageMusic,
+  initialAction,
+  onTabChanged: setTab,
+  tab,
+  canOwner,
+  canImport,
+}: ManagementActions & {
+  tab: ManagementTab;
+  canOwner: boolean;
+  canImport: boolean;
+}) {
+  const { t } = useTranslation();
+  const spaces = useSpaces();
+  const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab !== 'jobs') setFocusedJobId(null);
+  }, [tab]);
+  const focusedJob = useWorkspaceResource<Job>(
+    tab === 'jobs' && focusedJobId ? `/manage/jobs/${encodeURIComponent(focusedJobId)}` : null,
+    2000,
+  );
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [metadataBatchId, setMetadataBatchId] = useState<string | undefined>(
+    initialAction?.batchId,
+  );
+  const finished = useRef<string | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(null),
+    [jobs, setJobs] = useState<Jobs | null>(null),
+    [tracks, setTracks] = useState<TrackPage | null>(null),
+    [trackError, setTrackError] = useState<'failed' | 'denied' | null>(null),
+    [trackAttempt, setTrackAttempt] = useState(0);
+  const [jobOffset, setJobOffset] = useState(0),
+    [offset, setOffset] = useState(0),
+    [draft, setDraft] = useState(''),
+    [query, setQuery] = useState('');
+  const [name, setName] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [loading, setLoading] = useState(true),
+    [tick, setTick] = useState(0),
+    [full, setFull] = useState(false);
+  useEffect(() => {
+    if (initialAction?.type === 'metadata-center') {
+      setTab('jobs');
+      setMetadataBatchId(initialAction.batchId);
+    }
+  }, [initialAction]);
+  useEffect(() => {
+    setError('');
+    if (!['overview', 'intake', 'library-settings', 'status', 'jobs'].includes(tab)) return;
+    if (canImport && !canManageMusic && tab !== 'status') return;
+    const controller = new AbortController();
+    const request =
+      tab === 'jobs'
+        ? api<Jobs>(`/manage/jobs?limit=10&offset=${jobOffset}`, {
+            signal: controller.signal,
+          }).then(setJobs)
+        : api<Overview>('/manage/overview', { signal: controller.signal }).then(setOverview);
+    request
+      .catch((reason) => {
+        if (!controller.signal.aborted) setError(reason.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [tick, revision, jobOffset, tab, canImport, canManageMusic]);
+  useEffect(() => {
+    const refresh = () => setTick((v) => v + 1);
+    window.addEventListener('wildstring:libraries-updated', refresh);
+    return () => window.removeEventListener('wildstring:libraries-updated', refresh);
+  }, []);
+  useEffect(() => {
+    if (!jobs) return;
+    const signature = jobs.items
+      .filter((job) => job.finished_at)
+      .map((job) => job.id)
+      .join(',');
+    if (finished.current !== null && finished.current !== signature) onChanged();
+    finished.current = signature;
+  }, [jobs, onChanged]);
+  useEffect(() => {
+    if (overview) setName(overview.preferences.name);
+  }, [overview?.preferences.name]);
+  useEffect(() => {
+    if (!['overview', 'jobs', 'intake'].includes(tab)) return;
+    return visibleInterval(() => setTick((v) => v + 1), 2000);
+  }, [tab]);
+  useEffect(() => {
+    const controller = new AbortController();
+    if (tab === 'tracks') {
+      setTracks(null);
+      setTrackError(null);
+      api<TrackPage>(`/tracks?q=${encodeURIComponent(query)}&limit=25&offset=${offset}`, {
+        signal: controller.signal,
+      })
+        .then(setTracks)
+        .catch((reason) => {
+          if (!controller.signal.aborted)
+            setTrackError(
+              reason instanceof ApiError && reason.status === 403 ? 'denied' : 'failed',
+            );
+        });
+    }
+    return () => controller.abort();
+  }, [tab, query, offset, revision, trackAttempt]);
+  async function start(kind: 'import' | 'scan') {
+    setBusy(true);
+    setError('');
+    try {
+      await api<Job>('/manage/jobs', {
+        method: 'POST',
+        body: JSON.stringify({ kind, full: kind === 'scan' && full }),
+      });
+      setJobOffset(0);
+      setTab('jobs');
+      setTick((v) => v + 1);
+      onChanged();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('management.taskSubmitFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveName() {
+    if (!overview) return;
+    setBusy(true);
+    setError('');
+    try {
+      const preferences = await api<Overview['preferences']>('/manage/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ name, version: overview.preferences.version }),
+      });
+      setOverview({ ...overview, preferences });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('management.settingsSaveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const active = !!overview?.active_job;
+  const needsOverview = musicTabs.includes(tab) || tab === 'status';
+  const independent = tab === 'tracks' || tab === 'jobs';
+  return (
+    <>
+      {reviewOpen && (
+        <MetadataReviewDialog onClose={() => setReviewOpen(false)} onApplied={onChanged} />
+      )}
+      {musicTabs.includes(tab) && <LibrarySwitcher managerOnly={tab !== 'tracks'} />}
+      {tab === 'libraries' && canOwner && (
+        <>
+          <MusicLibraryManager onOpenLibrary={onOpenMusicLibrary} />
+          <DriveAccounts />
+        </>
+      )}
+      {tab === 'programmes' && canOwner && (
+        <PodcastProgrammesAdmin
+          canManageDirectory={spaces.some(
+            (space) => space.kind === 'podcast' && space.role === 'manager',
+          )}
+          onView={onViewPodcast}
+        />
+      )}
+      {tab === 'catalog' && canOwner && <PodcastCatalogSettings />}
+      {tab === 'search' && canOwner && <PodcastSearchSettings />}
+      {tab === 'identity' && canOwner && <PodcastIdentityAdmin />}
+      {tab === 'resources' && canOwner && <PodcastResourceManager />}
+      {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
+      {tab === 'downloads' && canOwner && <PodcastDownloadManager />}
+      {tab === 'book-libraries' && (
+        <>
+          <BookLibraryManager
+            canOwner={canOwner}
+            onOpenLibrary={onOpenBookLibrary}
+            onOpenDrafts={onOpenDrafts}
+          />
+          {canOwner && <ReaderFontsManager />}
+        </>
+      )}
+      {tab === 'book-metadata' && canOwner && <BookMetadataSourcesAdmin />}
+      {tab === 'providers' && canOwner && <ProviderSettings />}
+      {tab === 'models' && canOwner && (
+        <section className="management-card">
+          <h2>{t('management.modelsTitle')}</h2>
+          <p className="muted">{t('management.modelsDescription')}</p>
+          <button onClick={onOpenConnections}>{t('management.manageConnections')}</button>
+        </section>
+      )}
+      {tab === 'transcoding' && canOwner && <TranscodingSettings />}
+      {tab === 'access' && canOwner && (
+        <>
+          <ServerSettings />
+          <HostSettings />
+        </>
+      )}
+      {tab === 'users' && canOwner && <UsersPanel />}
+      {tab === 'sharing' && canOwner && <SharingAccess />}
+      {tab === 'diagnostics' && canOwner && <SystemDiagnostics />}
+      {needsOverview && error && (
+        <p role="alert" className="error">
+          {error}
+          <button className="text-button" onClick={() => setTick((v) => v + 1)}>
+            {t('management.reload')}
+          </button>
+        </p>
+      )}
+      {needsOverview &&
+        (loading && !independent ? (
+          <p role="status">{t('management.loadingOverview')}</p>
+        ) : (
+          (overview || independent) && (
+            <>
+              {!independent && tab !== 'status' && overview?.library_configured === false ? (
+                <section
+                  className="management-card management-empty-state"
+                  aria-label={t('management.libraryOverviewAria')}
+                >
+                  <p className="muted">{t('management.noMusicLibraryConfigured')}</p>
+                  {canOwner && (
+                    <button type="button" className="primary" onClick={() => setTab('libraries')}>
+                      {t('management.goCreateMusicLibrary')}
+                    </button>
+                  )}
+                </section>
+              ) : (
+                <>
+                  {tab === 'intake' &&
+                    overview &&
+                    canManageMusic &&
+                    canOwner &&
+                    overview.storage_backend === 'gdrive' &&
+                    (overview.remote?.scope_mode === 'drive_file' &&
+                    overview.remote.account_status === 'connected' ? (
+                      <MusicUploader canImport={canOwner} cloud onUploaded={onChanged} />
+                    ) : (
+                      <p className="muted">
+                        {t(
+                          overview.remote?.scope_mode === 'drive_readonly'
+                            ? 'drive.readonlyLibrary'
+                            : 'drive.authRequired',
+                        )}
+                      </p>
+                    ))}
+                  {tab === 'intake' &&
+                    overview &&
+                    canManageMusic &&
+                    overview.storage_backend !== 'gdrive' && (
+                      <>
+                        <LibrarySources
+                          canUpload={spaces.some(
+                            (space) =>
+                              space.kind === 'music' &&
+                              space.id === selectedLibrary() &&
+                              space.storage_mode === 'copy',
+                          )}
+                          canImport={canManageMusic}
+                          canDelete={canManageMusic}
+                          canPurge={canOwner}
+                          onChanged={onChanged}
+                          onViewJob={(id) => {
+                            setFocusedJobId(id);
+                            setJobOffset(0);
+                            setTab('jobs');
+                          }}
+                        />
+                        <IntakePanel />
+                      </>
+                    )}
+                  {tab === 'overview' && overview && (
+                    <>
+                      <section
+                        className="management-metrics"
+                        aria-label={t('management.libraryOverviewAria')}
+                      >
+                        {[
+                          [overview.counts.tracks, t('management.metricTracks')],
+                          [overview.albums, t('management.metricAlbums')],
+                          [overview.artists, t('management.metricArtists')],
+                          [t(bytes(overview.counts.size_bytes)), t('management.metricMusicSize')],
+                        ].map(([n, label]) => (
+                          <div key={label}>
+                            <strong>{n}</strong>
+                            <span>{label}</span>
+                          </div>
+                        ))}
+                      </section>
+                      <section className="management-card">
+                        <h2>{overview.preferences.name}</h2>
+                        {canManageMusic && (
+                          <div className="button-row">
+                            <button onClick={onRefresh}>
+                              {t('management.refreshLibraryMetadata')}
+                            </button>
+                            <button onClick={() => setReviewOpen(true)}>
+                              {t('management.batchMetadataReview')}
+                            </button>
+                          </div>
+                        )}
+                        {overview.storage_backend === 'gdrive' ? (
+                          <p className="muted">
+                            Google Drive
+                            {overview.remote ? ` · ${overview.remote.root_folder_name}` : ''}
+                          </p>
+                        ) : (
+                          <div className="library-locations">
+                            {(
+                              [
+                                [t('management.importSource'), overview.source],
+                                [t('management.managedLibrary'), overview.library],
+                              ] as const
+                            ).map(([label, item]) => (
+                              <div key={label}>
+                                <strong>
+                                  {label}
+                                  <span
+                                    className={`availability ${item.available ? '' : 'unavailable'}`}
+                                  >
+                                    {item.available
+                                      ? t('management.available')
+                                      : t('management.unavailable')}
+                                  </span>
+                                </strong>
+                                <code>{item.path}</code>
+                                <small>
+                                  {t('management.freeSpace')} {t(bytes(item.free_bytes))}
+                                </small>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {canManageMusic && (overview.storage_backend !== 'gdrive' || canOwner) && (
+                          <div className="management-task-actions">
+                            {overview.storage_backend !== 'gdrive' && (
+                              <div>
+                                <h3>{t('management.importNewMusic')}</h3>
+                                <p className="muted">{t('management.importDescription')}</p>
+                                <button
+                                  className="primary"
+                                  disabled={busy || active || !overview.source.available}
+                                  onClick={() => void start('import')}
+                                >
+                                  {t('management.importMusic')}
+                                </button>
+                              </div>
+                            )}
+                            <div>
+                              <h3>
+                                {t(
+                                  overview.storage_backend === 'gdrive'
+                                    ? 'drive.sync'
+                                    : 'management.scanLibraryTitle',
+                                )}
+                              </h3>
+                              {overview.storage_backend !== 'gdrive' && (
+                                <p className="muted">{t('management.scanDescription')}</p>
+                              )}
+                              <label className="management-checkbox">
+                                <input
+                                  type="checkbox"
+                                  checked={full}
+                                  onChange={(e) => setFull(e.target.checked)}
+                                />
+                                {t('management.rereadAllTags')}
+                              </label>
+                              <button
+                                disabled={busy || active || !overview.library.available}
+                                onClick={() => void start('scan')}
+                              >
+                                {t(
+                                  overview.storage_backend === 'gdrive'
+                                    ? 'drive.sync'
+                                    : 'management.scanLibrary',
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {active && (
+                          <p role="status" className="muted">
+                            {t('management.jobActiveNotice')}
+                          </p>
+                        )}
+                        {!!overview.counts.unavailable && (
+                          <p className="muted">
+                            {t('management.unavailableTracks', {
+                              count: overview.counts.unavailable,
+                            })}
+                          </p>
+                        )}
+                      </section>
+                      <section className="management-card">
+                        <h2>{t('management.lastScanTitle')}</h2>
+                        {overview.last_scan ? (
+                          <RunDetail title={t('management.runScan')} run={overview.last_scan} />
+                        ) : (
+                          <p className="muted">{t('management.noScanRecords')}</p>
+                        )}
+                      </section>
+                      {canManageMusic && <FolderMetadataEditor onChanged={onChanged} />}
+                    </>
+                  )}
+                  {tab === 'tracks' && (
+                    <section className="management-card">
+                      <div className="management-section-heading">
+                        <div>
+                          <h2>{t('management.editTracksTitle')}</h2>
+                          <p className="muted">{t('management.editTracksDescription')}</p>
+                        </div>
+                        <form
+                          className="manage-search"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            setQuery(draft);
+                            setOffset(0);
+                          }}
+                        >
+                          <input
+                            aria-label={t('management.searchTracksAria')}
+                            value={draft}
+                            onChange={(e) => setDraft(e.target.value)}
+                            placeholder={t('management.searchTracksPlaceholder')}
+                            maxLength={256}
+                          />
+                          <button>{t('management.searchTracks')}</button>
+                        </form>
+                      </div>
+                      {tracks ? (
+                        <>
+                          {canManageMusic && (
+                            <button
+                              disabled={busy || !tracks.items.length}
+                              onClick={() => {
+                                setBusy(true);
+                                setError(t('management.querySubmitting'));
+                                void api('/manage/providers/query', {
+                                  method: 'POST',
+                                  body: JSON.stringify({
+                                    track_ids: tracks.items.map((t) => t.id),
+                                  }),
+                                })
+                                  .then(() => setError(t('management.querySubmitted')))
+                                  .catch(() => setError(t('management.queryNotSubmitted')))
+                                  .finally(() => setBusy(false));
+                              }}
+                            >
+                              {t('management.queryPageMetadata')}
+                            </button>
+                          )}
+                          <ul className="manage-track-list">
+                            {tracks.items.map((track) => (
+                              <li key={track.id}>
+                                <div>
+                                  <strong>{track.title}</strong>
+                                  <span>
+                                    {track.artists.join(' / ') || t('management.unknownArtists')} ·{' '}
+                                    {track.album || t('management.unknownAlbum')}
+                                  </span>
+                                </div>
+                                {canEditTrack(track) && (
+                                  <button
+                                    aria-label={t('management.editTrackAria', {
+                                      title: track.title,
+                                    })}
+                                    onClick={() => onEdit(track)}
+                                  >
+                                    {t('management.editInfo')}
+                                  </button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                          {!tracks.total && (
+                            <p className="muted">{t('management.noTracksFound')}</p>
+                          )}
+                          <Pagination
+                            page={tracks}
+                            onOffset={setOffset}
+                            unit={t('management.unitTracks')}
+                          />
+                        </>
+                      ) : trackError ? (
+                        <p role="alert" className="error">
+                          {t(
+                            trackError === 'denied'
+                              ? 'errors.permission_required'
+                              : 'management.tracksLoadFailed',
+                          )}
+                          {trackError !== 'denied' && (
+                            <button
+                              className="text-button"
+                              onClick={() => setTrackAttempt((n) => n + 1)}
+                            >
+                              {t('management.reload')}
+                            </button>
+                          )}
+                        </p>
+                      ) : (
+                        <p role="status">{t('management.loadingTracks')}</p>
+                      )}
+                    </section>
+                  )}
+                  {tab === 'jobs' && focusedJobId && (
+                    <section
+                      className="management-card"
+                      aria-label={t('librarySources.importProgressTitle')}
+                    >
+                      <h2>{t('librarySources.importProgressTitle')}</h2>
+                      {focusedJob.value ? (
+                        <JobDetail key={focusedJob.value.id} job={focusedJob.value} open />
+                      ) : focusedJob.error || focusedJob.unsupported ? (
+                        <p className="error" role="alert">
+                          {focusedJob.error || t('librarySources.importProgressUnavailable')}
+                          <button className="text-button" onClick={() => void focusedJob.reload()}>
+                            {t('management.refreshJobs')}
+                          </button>
+                        </p>
+                      ) : (
+                        <p role="status">{t('librarySources.loadingImportProgress')}</p>
+                      )}
+                    </section>
+                  )}
+                  {tab === 'jobs' && (
+                    <section className="management-card">
+                      {canManageMusic && (
+                        <MetadataJobs
+                          batchId={metadataBatchId}
+                          onInspect={(id) => {
+                            void api<Track>(`/tracks/${id}`)
+                              .then(onEdit)
+                              .catch(() => setError(t('management.trackLoadFailed')));
+                          }}
+                        />
+                      )}
+                      <div className="management-section-heading">
+                        <h2>{t('management.jobsTitle')}</h2>
+                        <button onClick={() => setTick((v) => v + 1)}>
+                          {t('management.refreshJobs')}
+                        </button>
+                      </div>
+                      <p className="muted">{t('management.jobsServerNote')}</p>
+                      {!jobs?.total && (
+                        <p className="management-empty">
+                          {canImport
+                            ? t('management.noJobsImporter')
+                            : t('management.noJobsViewer')}
+                        </p>
+                      )}
+                      {jobs?.items
+                        .filter((job) => !focusedJobId || job.id !== focusedJob.value?.id)
+                        .map((job) => (
+                          <JobDetail key={job.id} job={job} />
+                        ))}
+                      {jobs && jobs.total > 10 && (
+                        <Pagination
+                          page={jobs}
+                          onOffset={setJobOffset}
+                          unit={t('management.unitItems')}
+                        />
+                      )}
+                    </section>
+                  )}
+                  {tab === 'library-settings' && canOwner && overview && (
+                    <>
+                      <section
+                        className="management-library-settings"
+                        aria-label={t('management.librarySettingsAria')}
+                      >
+                        {canManageMusic && <LyricScanEntry />}
+                        <section className="management-card">
+                          <h2>{t('management.librarySettingsTitle')}</h2>
+                          <form
+                            className="library-settings-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void saveName();
+                            }}
+                          >
+                            <label>
+                              {t('management.libraryName')}
+                              <input
+                                required
+                                maxLength={100}
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                              />
+                            </label>
+                            <button
+                              className="primary"
+                              disabled={busy || name.trim() === overview.preferences.name}
+                            >
+                              {busy ? t('management.saving') : t('management.saveSettings')}
+                            </button>
+                          </form>
+                        </section>
+                      </section>
+                    </>
+                  )}
+                </>
+              )}
+              {tab === 'status' && canOwner && overview && (
+                <>
+                  <section className="management-card">
+                    <h2>{t('management.serverStatusTitle')}</h2>
+                    <dl className="management-settings">
+                      {[
+                        [t('management.statusVersion'), overview.version],
+                        [t('management.statusSchemaVersion'), String(overview.schema_version)],
+                        [t('management.statusDataDir'), overview.data.path],
+                        [
+                          t('management.statusServerAddress'),
+                          `${overview.deployment.host}:${overview.deployment.port}`,
+                        ],
+                        [
+                          t('management.statusSecureCookie'),
+                          overview.deployment.connection_policy &&
+                          overview.deployment.connection_policy !== 'legacy'
+                            ? t('management.cookieAuto')
+                            : overview.deployment.cookie_secure
+                              ? t('management.enabled')
+                              : t('management.notEnabled'),
+                        ],
+                        [t('management.statusTagWriteback'), t('management.notEnabled')],
+                      ].map(([key, value]) => (
+                        <div key={key}>
+                          <dt>{key}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="muted">
+                      {t('management.deployNote')} <code>make docker-admin</code>
+                      {t('management.deployNotePeriod')}
+                    </p>
+                  </section>
+                  <HistoryCleanup />
+                </>
+              )}
+            </>
+          )
+        ))}
+    </>
   );
 }

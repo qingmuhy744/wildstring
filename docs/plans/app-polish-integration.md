@@ -1,4 +1,4 @@
-状态：已确认
+状态：已实施
 
 # 多端体验与统一库集成
 
@@ -18,3 +18,15 @@
 按 L3 执行。反查 Android 的 NativeNavigation、NativePlayback、Catalog、Player、Playlist、Podcast、Bookshelf、BookReader、Pdf、LoginDevices、Sharing 和 Web 的管理、设置、播放、离线、PWA、登录、授权断言。通过 Git 比对功能清单和旧权限回流，运行 Go 和 PostgreSQL、工具、受影响测试、本地及远端 CI。桌面和窄窗复查浅深色与布局、返回、动效和键盘焦点。手机及平板模拟器分开检查，真机镜头、实体笔、键盘和输入法单列。
 
 测试服务使用独立的 PostgreSQL 与媒体卷，更新前保留隔离服务镜像和数据备份。保留原 Dev 下载供回退。验收确认前不合入收尾 PR，不关旧草稿，不清理原工作树。
+
+## 合入前核对
+
+| 来源 | 集成取舍 | 验证入口 |
+| --- | --- | --- |
+| 8097c9f9 至 fb6785fb | 按最终交互核对阅读、音乐、播客、通知与诊断，保留当前登录和按库授权 | Android 设备测试、Web 分组用例及截图矩阵 |
+| a4b548f9、14ac4f8c、f50322f8、540dc590、62eda36d | 主线已含扫码、会话与稳定布局，补回设备入口周边的导航和播放交互 | LoginDevicesTest、RealBackendCompletionTest、login-devices.spec.ts |
+| 79678cb4 | 只取输入、焦点与快捷键，上传和成员管理继续走现有接口 | LongTextInputTest、BookReaderSelectionTest、BookshelfRealBackendTest |
+| 7fa08f7e、1970e014、46f25cd8、0b9813c0、dbac49be、ced81176 | 保留转写与待播修复、截图、排序靠右、缩放顺序和 PWA 对齐判据 | 受影响用例、双语 README、手写和 PWA 回归 |
+| 推荐、导入与权限 | 复用已合入的服务端、明确的来源能力和实时授权。共同使用同一文件不改变成员资格 | PostgreSQL 竞态回归、SharingWorkflowTest、sharing.spec.ts |
+
+历史决策、演练草稿及已结束的分批审计只在 Git 历史保留。

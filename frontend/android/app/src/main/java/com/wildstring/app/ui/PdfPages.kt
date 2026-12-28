@@ -72,6 +72,7 @@ internal class PdfPages(
 
     val textIndex = NoteIndex.directoryFor(context, repository.session.storageScope(), id, sha)
 
+    suspend fun lines(index: Int) = repository.api().pdfLines("api/v1/books/$id/ebook/pdf/$sha/$index/lines", owner)
     suspend fun annotations(): List<InkPageSummary> = repository.api().inkPages(id, sha, owner)
     suspend fun annotation(index: Int): PdfInk = repository.api().pdfInk("api/v1/books/$id/ebook/pdf/$sha/$index/ink", owner)
 

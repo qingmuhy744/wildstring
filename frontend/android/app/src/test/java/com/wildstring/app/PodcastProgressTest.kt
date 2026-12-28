@@ -53,12 +53,12 @@ class PodcastProgressTest {
         val replacement = accepted.copy(update = accepted.update.copy(sessionId = "session-two"))
         assertEquals(replacement, replacement.acknowledged(old.update, EpisodeProgress("episode", version = 7)))
     }
-    @Test fun offlineCheckpointSurvivesSerializationAndCannotReclaim() {
+    @Test fun offlineCheckpointPreservesSessionAndBaseVersion() {
         val gson = Gson()
         val pending = gson.fromJson(gson.toJson(checkpoint().checkpoint(1500_000, 3600_000, "progress")), EpisodeCheckpoint::class.java)
-        assertTrue(pending.conflictsWith(EpisodeProgress("episode", version = 6, sessionId = "other-session")))
-        assertFalse(pending.conflictsWith(EpisodeProgress("episode", version = 6, sessionId = "session-one")))
-        assertTrue(pending.copy(conflict = true).conflictsWith(pending.remote))
+        assertTrue(pending.dirty)
+        assertEquals("session-one", pending.update.sessionId)
+        assertEquals(5L, pending.update.baseVersion)
         assertEquals(1500L, pending.update.positionSeconds)
     }
     @Test fun endedCannotBeLostToTheFollowingPauseOrStop() {
@@ -77,7 +77,7 @@ class PodcastProgressTest {
         assertEquals(1500L, later.update.positionSeconds)
         assertEquals(conflict.update.sessionId, later.update.sessionId)
         assertEquals(conflict.update.baseVersion, later.update.baseVersion)
-        assertTrue(later.conflictsWith(EpisodeProgress("episode", version = 10, sessionId = "new-device")))
+
     }
 
     @Test fun resumeUsesLatestOperationRatherThanMaximumPosition() {

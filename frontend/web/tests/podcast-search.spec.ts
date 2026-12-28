@@ -75,7 +75,10 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   const discoveries = Array.from({ length: 24 }, (_, index) => ({
     ...fireside,
     itunes_id: String(1183662640 + index),
-    title: index ? `探索节目 ${index + 1}` : fireside.title,
+    title:
+      index === 1 ? '长标题与成人标志'.repeat(8) : index ? `探索节目 ${index + 1}` : fireside.title,
+    explicit: index === 1,
+    in_catalog: index === 6,
     feed_url: `https://podcast.example.com/feed/${index}.xml`,
   }));
   await page.route('**/api/v1/podcasts/discover**', (route) => {
@@ -91,15 +94,28 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   await podcastCatalog(page);
   await page.getByRole('button', { name: '探索播客', exact: true }).click();
   const panel = page.getByRole('region', { name: '探索播客', exact: true });
-  await expect(panel.locator('.podcast-search-card')).toHaveCount(24);
+  const cards = panel.locator('.podcast-search-card');
+  await expect(cards).toHaveCount(24);
+  const searchInput = panel.getByLabel('节目名称或 RSS 地址');
+  await expect(searchInput).not.toBeFocused();
+  const originalWidth = (await searchInput.boundingBox())!.width;
+  await searchInput.fill('探索');
+  await expect(panel.getByLabel('探索区域')).toBeDisabled();
+  expect((await searchInput.boundingBox())!.width).toBe(originalWidth);
+  await searchInput.clear();
+  await expect(panel.getByLabel('探索区域')).toBeEnabled();
+  await expect(cards).toHaveCount(24);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(panel.getByLabel('节目名称或 RSS 地址')).not.toBeFocused();
   const widths = info.project.name === 'desktop' ? [1360, 820] : [393, 320];
   for (const width of widths) {
     await page.setViewportSize({ width, height: 820 });
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       const input = (await panel.getByLabel('节目名称或 RSS 地址').boundingBox())!;
+      expect(
+        await cards.evaluateAll((nodes) => new Set(nodes.map((node) => node.clientHeight)).size),
+      ).toBe(1);
+      await expect(cards.nth(1).locator('.podcast-search-explicit')).toBeVisible();
       const filters = (await panel.locator('.podcast-search-filters').boundingBox())!;
       expect(
         input.y + input.height + 8 <= filters.y || input.x + input.width + 8 <= filters.x,
@@ -122,7 +138,7 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   await expect(panel.locator('.podcast-search-card').last()).toBeFocused();
   await expect(panel.getByLabel('探索区域')).toHaveValue('tw');
   expect(additions).toBe(0);
-  await panel.getByRole('button', { name: '返回我的关注', exact: false }).click();
+  await page.getByRole('button', { name: '我的关注', exact: true }).click();
   await expect(panel).toHaveCount(0);
 });
 

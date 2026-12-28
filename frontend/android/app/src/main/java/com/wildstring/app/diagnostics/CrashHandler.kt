@@ -7,8 +7,6 @@ import android.os.Process
 import android.util.Log
 import com.wildstring.app.BuildConfig
 import java.io.File
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,7 +104,7 @@ object CrashHandler {
             .sortedByDescending { it.lastModified() }
             .mapNotNull { file ->
                 runCatching {
-                    val content = file.readText()
+                    val content = displayReport(file.readText())
                     val summary = extractSummary(content)
                     CrashReport(file, file.lastModified(), summary, content)
                 }.getOrNull()
@@ -137,6 +135,20 @@ object CrashHandler {
     private fun prefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
+
+    // Older local reports included arbitrary exception text. Never preview or share it.
+    internal fun displayReport(raw: String): String {
+        if (!raw.contains("\nMessage: ")) return raw
+        val header = raw.substringBefore("\nMessage: ").lineSequence()
+            .filterNot { it.startsWith("Thread:") }.joinToString("\n")
+        val frames = raw.substringAfter("=== Stacktrace ===", "").lineSequence()
+            .map(String::trim)
+            .filter { it.matches(legacyFrame) }
+            .take(320)
+        return header + "\n\n=== Stacktrace ===\n" + frames.joinToString("\n") + "\n=== End of Report ===\n"
+    }
+
+    private val legacyFrame = Regex("""at [\w.$<>-]+\([\w.$: -]*\)""")
 
     internal fun extractSummary(content: String): String {
         for (line in content.lineSequence()) {
@@ -205,11 +217,6 @@ object CrashHandler {
         throwable: Throwable,
         timestamp: Date,
     ): String {
-        val sw = StringWriter()
-        val pw = PrintWriter(sw)
-        throwable.printStackTrace(pw)
-        val stackTrace = sw.toString()
-
         val displayTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.getDefault()).format(timestamp)
 
         return buildString {
@@ -224,15 +231,20 @@ object CrashHandler {
             appendLine("Device: $device")
             appendLine("Android: $os")
             appendLine("ABIs: $abis")
-            appendLine("Thread: $threadName (tid: $threadTid, priority: $threadPriority)")
+            val thread = if (threadName == "main") "main" else "worker"
+            appendLine("Thread: $thread (tid: $threadTid, priority: $threadPriority)")
             appendLine("Heap Memory: Free ${freeMb}MB / Total ${totalMb}MB / Max ${maxMb}MB")
             appendLine()
             appendLine("=== Exception ===")
             appendLine("Type: ${throwable.javaClass.name}")
-            appendLine("Message: ${throwable.message ?: "(none)"}")
             appendLine()
             appendLine("=== Stacktrace ===")
-            appendLine(stackTrace.trimEnd())
+            generateSequence(throwable) { it.cause }.take(5).forEachIndexed { index, error ->
+                if (index > 0) appendLine("Caused by: ${error.javaClass.name}")
+                error.stackTrace.take(64).forEach { frame ->
+                    appendLine("    at ${frame.className}.${frame.methodName}(:${frame.lineNumber})")
+                }
+            }
             appendLine()
             appendLine("=== End of Report ===")
         }

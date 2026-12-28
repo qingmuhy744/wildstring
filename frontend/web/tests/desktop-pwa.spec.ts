@@ -1,5 +1,5 @@
 import { chromium, expect } from '@playwright/test';
-import { login, personalSettings, section, test } from './helpers';
+import { expectSidebarAligned, login, personalSettings, section, test } from './helpers';
 
 test('桌面应用清单和本机图标完整，缓存仅包含页面资源', async ({ page }) => {
   // Simulate a previous install without starting this build's service worker.
@@ -126,14 +126,13 @@ test('深色与浅色主题同步更新所有 theme-color 标签', async ({ page
   ]);
   await login(page);
   const appearance = await personalSettings(page, 'appearance');
-  const themeSelect = appearance.getByRole('combobox', { name: '外观模式' });
-  await themeSelect.selectOption('light');
+  await appearance.getByRole('radio', { name: '浅色' }).check();
   await expect.poll(colors).toEqual([
     { media: '(prefers-color-scheme: light)', content: '#fafafa' },
     { media: '(prefers-color-scheme: dark)', content: '#fafafa' },
   ]);
   await page.emulateMedia({ colorScheme: 'light' });
-  await themeSelect.selectOption('dark');
+  await appearance.getByRole('radio', { name: '深色' }).check();
   await expect.poll(colors).toEqual([
     { media: '(prefers-color-scheme: light)', content: '#121212' },
     { media: '(prefers-color-scheme: dark)', content: '#121212' },
@@ -255,14 +254,13 @@ test('独立窗口保留系统安全区域，并隐藏重复安装入口', async
       const sidebar = page.locator('.sidebar');
       const player = page.locator('.player');
       for (const [width, height, top, bottom] of [
-        [1360, 900, 34, 44],
+        [1360, 900, 34, 38],
         [900, 720, 28, 38],
       ]) {
         await page.setViewportSize({ width, height });
         await expect(sidebar).toHaveCSS('padding-top', top + 'px');
         await expect(player).toHaveCSS('padding-bottom', bottom + 'px');
-        const [nav, bar] = await Promise.all([sidebar.boundingBox(), player.boundingBox()]);
-        expect(nav!.y + nav!.height).toBeLessThanOrEqual(bar!.y + 1);
+        await expectSidebarAligned(page);
         await page.screenshot({
           path: info.outputPath(`standalone-${width}.png`),
           animations: 'disabled',

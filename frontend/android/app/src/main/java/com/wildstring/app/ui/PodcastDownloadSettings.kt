@@ -141,7 +141,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                         )
                     }
                 }
-                if (current != null) {
+                if (current != null || canManageServer) {
                     TextButton(
                         onClick = { showQueueDialog = true },
                         contentPadding = PaddingValues(0.dp),

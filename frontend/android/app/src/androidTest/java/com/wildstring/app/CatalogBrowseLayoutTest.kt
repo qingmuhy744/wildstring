@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -87,6 +88,96 @@ class CatalogBrowseLayoutTest {
         compose.onNodeWithTag("nav-library").performClick()
     }
 
+    @Test fun phoneAssistantRevealsTheSameScrolledAlbumWithoutReloading() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        val clock = compose.mainClock
+        val scale = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+        val original = android.provider.Settings.Global.getFloat(compose.activity.contentResolver, scale, 1f)
+        Fixture().use { fixture -> try {
+            shell("settings put global $scale 1")
+            compose.waitUntil(5000) { android.animation.ValueAnimator.areAnimatorsEnabled() }
+            connect(vm, fixture)
+            compose.runOnIdle {
+                vm.settings.interfaceAnimations(true)
+                vm.navigate("search")
+                vm.openAlbum(fixture.detail)
+            }
+            loaded(vm, "tracks")
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-meta", true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("catalog-list").performScrollToIndex(4)
+            val song = compose.onNodeWithTag("catalog-item-5", true)
+            val anchor = song.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val reads = fixture.detailReads.get()
+            fun edge(tag: String) = compose.onAllNodesWithTag(tag, true).fetchSemanticsNodes().singleOrNull()?.positionInRoot?.x
+            fun sample(open: Boolean) {
+                val page = mutableListOf<Float>()
+                val button = mutableListOf<Float>()
+                val rows = mutableListOf(anchor.top)
+                repeat(24) {
+                    clock.advanceTimeByFrame()
+                    edge("assistant-toolbar")?.let { page += it }
+                    edge("assistant-back")?.let { button += it }
+                    compose.onAllNodesWithTag("catalog-item-5", true).fetchSemanticsNodes().singleOrNull()?.let { rows += it.positionInRoot.y }
+                }
+                val travel = if (page.isEmpty()) 0f else (page.first() - page.last()) * (if (open) 1 else -1)
+                assertTrue("Assistant switched without a continuous transition: $page", travel > MotionAssertions.MIN_TRAVEL_PX)
+                val problems = MotionAssertions.continuousCurve("assistant", page) +
+                    MotionAssertions.movesTogether("assistant toolbar and back", page, button) +
+                    MotionAssertions.staysPut("album row", rows, 0f)
+                assertTrue("$problems, page=$page, rows=$rows", problems.isEmpty())
+                if (open) assertEquals(0f, page.last(), 0f)
+                else compose.onNodeWithTag("assistant-toolbar").assertDoesNotExist()
+                println("assistant opening=$open edges=$page rowTop=${rows.min()}..${rows.max()}")
+            }
+            val star = compose.onNodeWithTag("nav-assistant")
+            val back = compose.onNodeWithTag("assistant-back")
+            clock.autoAdvance = false
+            star.performClick()
+            sample(true)
+            star.assertDoesNotExist()
+            compose.onNodeWithTag("bottom-navigation").assertDoesNotExist()
+            back.performClick()
+            sample(false)
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            assertEquals(reads, fixture.detailReads.get())
+            val dispatcher = compose.runOnIdle { activity().onBackPressedDispatcher }
+            // Back can arrive before the assistant's own arrow is even in the viewport.
+            star.performClick()
+            repeat(5) { clock.advanceTimeByFrame() }
+            compose.runOnIdle { dispatcher.onBackPressed() }
+            repeat(22) { clock.advanceTimeByFrame() }
+            back.assertDoesNotExist()
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            clock.autoAdvance = true
+            star.performClick()
+            fun event(progress: Float) = androidx.activity.BackEventCompat(0f, 300f, progress, androidx.activity.BackEventCompat.EDGE_LEFT)
+            compose.runOnIdle { dispatcher.dispatchOnBackStarted(event(0f)) }
+            compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.45f)) }
+            compose.waitUntil(5000) { (edge("assistant-toolbar") ?: 0f) > 1f }
+            compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            compose.waitUntil(5000) { edge("assistant-toolbar") == 0f }
+            back.assertIsDisplayed()
+            compose.runOnIdle { dispatcher.onBackPressed() }
+            compose.waitUntil(5000) { edge("assistant-toolbar") == null }
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            compose.runOnIdle { vm.settings.interfaceAnimations(false) }
+            compose.waitForIdle()
+            clock.autoAdvance = false
+            star.performClick()
+            clock.advanceTimeByFrame()
+            assertEquals(0f, checkNotNull(edge("assistant-toolbar")), 0f)
+            back.performClick()
+            clock.advanceTimeByFrame()
+            back.assertDoesNotExist()
+            assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
+            assertEquals(reads, fixture.detailReads.get())
+        } finally {
+            clock.autoAdvance = true
+            shell("settings put global $scale $original")
+            compose.runOnIdle { vm.settings.interfaceAnimations(true); vm.repository.session.invalidate() }
+        } }
+    }
+
     @Test fun indexedCatalogKeepsGridMenusRolesAndNavigationUsable() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
         Fixture().use { fixture -> try {
@@ -116,7 +207,13 @@ class CatalogBrowseLayoutTest {
                     val grid = compose.onNodeWithTag("album-grid").fetchSemanticsNode().boundsInRoot
                     assertEquals(48f, toolbar.height, 1f)
                     assertEquals(grid.left + 16f, first.left, 1f)
-                    assertEquals(first.left, compose.onNodeWithTag("catalog-sort").fetchSemanticsNode().boundsInRoot.left, 1f)
+                    val albumSort = compose.onNodeWithTag("catalog-sort").fetchSemanticsNode().boundsInRoot
+                    assertEquals(first.left, albumSort.left, 1f)
+                    fun assertAligned(tag: String) {
+                        val control = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                        assertEquals("Leading edge of $tag", albumSort.left, control.left, 1f)
+                        assertEquals("Center of $tag", albumSort.center.y, control.center.y, 1f)
+                    }
                     assertEquals(48f, rail.width, 1f)
                     assertEquals(toolbar.bottom, rail.top, 1f)
                     assertTrue(second.right <= rail.left + 1f)
@@ -138,7 +235,30 @@ class CatalogBrowseLayoutTest {
                     assertEquals(toolbar.top, artistToolbar.top, 1f)
                     assertEquals(toolbar.bottom, artistToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("artist-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
-                    compose.onNodeWithText(uiString(R.string.lyricists)).performClick()
+                    assertAligned("artist-role-strip")
+                    val menu = compose.onNodeWithTag("artist-role-menu")
+                    if (profile == "phone") {
+                        val arrow = menu.assertIsDisplayed().getBoundsInRoot()
+                        val strip = compose.onNodeWithTag("artist-role-strip")
+                        assertTrue(strip.getBoundsInRoot().right <= arrow.left)
+                        capture("catalog-phone-strip-$mode")
+                        strip.performTouchInput { swipeLeft() }
+                        compose.onNodeWithTag("artist-role-arranger").assertIsDisplayed()
+                        assertEquals(arrow, menu.getBoundsInRoot())
+                        menu.performClick()
+                        capture("catalog-phone-roles-$mode")
+                        compose.onNodeWithTag("artist-role-option-arranger").performScrollTo().performClick()
+                        loaded(vm, "artists")
+                        compose.onNodeWithTag("artist-role-arranger").assertIsDisplayed().assertIsSelected()
+                        compose.onNodeWithText(uiString(R.string.artist_role_empty)).assertIsDisplayed()
+                        compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
+                        assertEquals(arrow, menu.getBoundsInRoot())
+                        menu.performClick()
+                        androidx.test.espresso.Espresso.pressBack()
+                        compose.onNodeWithTag("artist-role-option-arranger").assertDoesNotExist()
+                        assertEquals("arranger", vm.state.value.role)
+                    } else menu.assertDoesNotExist()
+                    compose.onNodeWithTag("artist-role-lyricist").performScrollTo().performClick()
                     loaded(vm, "artists")
                     assertEquals("lyricist", vm.state.value.role)
                     capture("catalog-$profile-artists-$mode")
@@ -151,11 +271,38 @@ class CatalogBrowseLayoutTest {
                     assertEquals(action.right, nextAction.right, 1f)
                     assertTrue(action.width >= with(compose.density) { 48f * density } - 1f)
                     val trackToolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+                    assertAligned(if (profile == "phone") "catalog-play-all" else "catalog-sort")
                     assertEquals(toolbar.top, trackToolbar.top, 1f)
                     assertEquals(toolbar.bottom, trackToolbar.bottom, 1f)
                     assertEquals(first.left, compose.onNodeWithTag("track-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
                     assertTrue(action.right <= compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot.left + 1f)
+                    compose.onNodeWithTag("catalog-count", true).assertTextEquals(uiString(if (profile == "phone") R.string.song_total_grouped else R.string.track_count, fixture.tracks.size))
+                    val play = compose.onNodeWithTag("catalog-play-all")
+                    if (profile == "phone") play.assertIsDisplayed().assertTextContains(uiString(R.string.play_from_start))
+                    else play.assertIsDisplayed().assertTextEquals(uiString(R.string.play_all))
                     capture("catalog-$profile-tracks-$mode")
+                    if (profile == "phone") {
+                        val previousQueue = vm.state.value.queue
+                        val sort = compose.onNodeWithTag("catalog-sort")
+                        val bounds = sort.fetchSemanticsNode().boundsInRoot
+                        val trackRail = compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot
+                        assertEquals("Song controls share the outer insets", first.left - grid.left, trackRail.right - bounds.right, 1f)
+                        assertTrue("The index must start below the sort button", trackRail.top >= bounds.bottom - 1f)
+                        sort.performTouchInput { click(centerRight - Offset(8f, 0f)) }
+                        compose.onNodeWithTag("catalog-sort-order-desc").assertIsDisplayed()
+                        compose.onAllNodesWithTag("catalog-play-all").assertCountEquals(1)
+                        capture("catalog-phone-tracks-menu-$mode")
+                        androidx.test.espresso.Espresso.pressBack()
+                        play.assertIsDisplayed()
+                        assertEquals(previousQueue, vm.state.value.queue)
+                        assertEquals(trackToolbar, compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot)
+                        compose.runOnIdle { vm.sort("play_count") }
+                        loaded(vm, "tracks")
+                        compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
+                        assertEquals("Hiding the index must not move the arrow", bounds.right, sort.fetchSemanticsNode().boundsInRoot.right, 1f)
+                        compose.runOnIdle { vm.sort("title") }
+                        loaded(vm, "tracks")
+                    }
                     compose.onNodeWithTag("track-action-0").performClick()
                     compose.onNodeWithTag("song-actions-sheet").assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.queue_add)).performScrollTo().performClick()
@@ -165,6 +312,39 @@ class CatalogBrowseLayoutTest {
             }
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.interfaceAnimations(true) }
+        } }
+    }
+
+    @Test fun phoneSongButtonRebuildsQueueInDisplayedOrder() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            if (InstrumentationRegistry.getArguments().getString("nativePhone") != "true") window(390, 844)
+            connect(vm, fixture)
+            compose.onNodeWithTag("catalog-tracks").performClick()
+            loaded(vm, "tracks")
+            assertEquals(fixture.tracks.first().id, vm.state.value.tracks.first().id)
+            compose.waitUntil(15_000) { vm.controller != null }
+            compose.runOnIdle { vm.play(fixture.tracks.take(2), index = 1, autoplay = false) }
+            compose.waitUntil(10_000) { vm.state.value.current?.id == "track-1" }
+            val sort = compose.onNodeWithTag("catalog-sort")
+            sort.performClick()
+            compose.onNodeWithTag("catalog-sort-order-desc").performScrollTo().performClick()
+            loaded(vm, "tracks")
+            val expected = fixture.tracks.reversed().map { it.id }
+            assertEquals(expected, vm.state.value.tracks.map { it.id })
+            compose.onNodeWithTag("catalog-play-all").assertIsEnabled().performTouchInput { click() }
+            compose.waitUntil(15_000) { vm.state.value.current?.id == expected.first() && vm.state.value.playing }
+            assertEquals(expected, vm.state.value.queue.map { it.trackId })
+            compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+            compose.onNodeWithTag("catalog-play-all").assertIsDisplayed()
+            assertEquals("desc", vm.state.value.order)
+        } finally {
+            compose.runOnIdle {
+                vm.controller?.stop()
+                vm.controller?.clearMediaItems()
+                vm.repository.session.invalidate()
+                vm.settings.interfaceAnimations(true)
+            }
         } }
     }
 
@@ -224,7 +404,8 @@ class CatalogBrowseLayoutTest {
                 compose.onNodeWithTag("offline-settings").performClick()
                 compose.onNodeWithText(uiString(R.string.download_wifi_only)).assertIsDisplayed()
                 offlineShot("offline-$profile-settings")
-                compose.onNodeWithTag("offline-settings").performClick()
+                if (profile == "phone") compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
+                else compose.onNodeWithTag("offline-settings").performClick()
                 val downloads = vm.repository.downloads
                 val songs = fixture.tracks.take(2)
                 downloads.enqueue(songs)
@@ -273,10 +454,8 @@ class CatalogBrowseLayoutTest {
             compose.onNodeWithTag("offline-empty").assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.download_pause_all)).assertDoesNotExist()
             compose.onNodeWithText(uiString(R.string.download_resume_all)).assertDoesNotExist()
-            compose.onNodeWithContentDescription(uiString(R.string.increase)).performClick()
-            compose.onNodeWithTag("offline-capacity").assertTextEquals("8 GiB")
-            compose.onNodeWithContentDescription(uiString(R.string.decrease)).performClick()
-            assertEquals(4, downloads.capacityGb)
+            compose.onNodeWithText(uiString(R.string.download_capacity)).assertDoesNotExist()
+            compose.onNodeWithTag("offline-settings").assertContentDescriptionEquals(uiString(R.string.download_settings_expand))
             auditShot("offline-empty")
             compose.onNodeWithText(uiString(R.string.download_browse)).performClick()
             compose.waitUntil(10_000) { vm.state.value.tab == "library" }
@@ -285,17 +464,41 @@ class CatalogBrowseLayoutTest {
             compose.onNodeWithTag("offline-settings").performClick()
             compose.onNodeWithText(uiString(R.string.download_wifi_only)).assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.download_quality)).assertIsDisplayed()
+            compose.onNodeWithTag("offline-list").assertDoesNotExist()
             auditShot("offline-settings")
-            compose.onNodeWithTag("offline-settings").performClick()
+            compose.onNodeWithTag("setting-offline-capacity").performClick()
+            compose.onNodeWithTag("setting-option-offline-capacity-8").performScrollTo().performClick()
+            assertEquals(8, downloads.capacityGb)
+            compose.onNodeWithTag("setting-offline-quality").performClick()
+            compose.onNodeWithTag("setting-option-offline-quality-192").performScrollTo().performClick()
+            assertEquals(192, downloads.bitrate)
+            compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
+            compose.onNodeWithText(uiString(R.string.offline_usage, "0 MiB", 8)).assertIsDisplayed()
             downloads.enqueue(listOf(Track("sample", "示例歌曲", listOf("合成艺人"), "合成专辑", 10000, format = "mp3")))
-            compose.onNodeWithText(uiString(R.string.download_pause_all)).performClick()
+            compose.onNodeWithText(uiString(R.string.download_pause_all)).assertDoesNotExist()
+            compose.onNode(hasContentDescription(uiString(R.string.pause)) and hasAnyAncestor(hasTestTag("offline-track-sample"))).performClick()
             compose.waitUntil(10_000) { downloads.entries.value.singleOrNull()?.state == "paused" }
-            compose.onNodeWithText(uiString(R.string.download_resume_all)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.download_resume_all)).assertDoesNotExist()
             compose.onNodeWithTag("offline-track-sample").assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.download_paused_count, 1)).assertIsDisplayed()
             compose.onNodeWithContentDescription(uiString(R.string.download_continue)).assertIsDisplayed()
             auditShot("offline-paused")
             downloads.remove("sample")
+            downloads.enqueue(fixture.tracks)
+            compose.onNodeWithText(uiString(R.string.download_pause_all)).performClick()
+            compose.waitUntil(10_000) { downloads.entries.value.all { it.state == "paused" } }
+            compose.onNodeWithText(uiString(R.string.download_resume_all)).assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("offline-track-track-0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("offline-list").performScrollToIndex(6)
+            val row = compose.onNodeWithTag("offline-track-track-5")
+            val position = row.assertIsDisplayed().getBoundsInRoot()
+            compose.onNodeWithTag("offline-settings").performClick()
+            compose.onNodeWithTag("offline-preferences").assertIsDisplayed()
+            androidx.test.espresso.Espresso.pressBack()
+            assertEquals(position, row.assertIsDisplayed().getBoundsInRoot())
+            fixture.tracks.forEach { downloads.remove(it.id) }
+            downloads.capacityGb = 4
+            downloads.bitrate = 0
             compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
             compose.onNodeWithTag("nav-assistant").performClick()
             compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -332,7 +535,12 @@ class CatalogBrowseLayoutTest {
                     compose.onNodeWithTag("catalog-result-count").assertTextEquals(uiString(R.string.album_count, 12))
                     compose.runOnIdle { vm.kind("artists") }
                     loaded(vm, "artists")
-                    compose.onNodeWithTag("catalog-result-count").assertTextEquals(uiString(R.string.artist_count, 12))
+                    val count = compose.onNodeWithTag("catalog-result-count").assertTextEquals(uiString(R.string.artist_count, 12))
+                    val strip = compose.onNodeWithTag("artist-role-strip").getBoundsInRoot()
+                    val countBounds = count.assertIsDisplayed().getBoundsInRoot()
+                    assertTrue(countBounds.top >= strip.bottom && countBounds.bottom > countBounds.top)
+                    assertEquals(strip.left, countBounds.left)
+                    capture("catalog-$profile-artist-search-$mode")
                     fixture.loading = CountDownLatch(1)
                     compose.runOnIdle { vm.search("loading-$profile-$mode"); vm.kind("albums") }
                     compose.waitUntil(15_000) { compose.onAllNodesWithTag("album-skeleton-1").fetchSemanticsNodes().isNotEmpty() }
@@ -342,6 +550,13 @@ class CatalogBrowseLayoutTest {
                     capture("catalog-$profile-loading-$mode")
                     fixture.loading.countDown()
                     loaded(vm, "albums")
+                    fixture.loading = CountDownLatch(1)
+                    compose.runOnIdle { vm.kind("artists") }
+                    compose.waitUntil(15_000) { compose.onAllNodesWithTag("artist-role-strip").fetchSemanticsNodes().isNotEmpty() }
+                    assertEquals(strip, compose.onNodeWithTag("artist-role-strip").getBoundsInRoot())
+                    capture("catalog-$profile-artist-loading-$mode")
+                    fixture.loading.countDown()
+                    loaded(vm, "artists")
                     for (query in listOf("empty", "error", "denied")) {
                         compose.runOnIdle { vm.search("$query-$profile-$mode"); vm.kind("albums") }
                         compose.waitUntil(15_000) { !vm.state.value.loading }
@@ -353,6 +568,17 @@ class CatalogBrowseLayoutTest {
                             compose.onNodeWithTag("catalog-result-count").assertDoesNotExist()
                         }
                         capture("catalog-$profile-$query-$mode")
+                        compose.runOnIdle { vm.kind("artists") }
+                        compose.waitUntil(15_000) { !vm.state.value.loading }
+                        compose.onNodeWithTag("catalog-result-count").assertDoesNotExist()
+                        val roles = compose.onNodeWithTag("artist-role-strip")
+                        if (query == "denied") roles.assertDoesNotExist() else assertEquals(strip, roles.getBoundsInRoot())
+                        if (query == "empty") compose.onNodeWithText(uiString(R.string.artist_no_matches)).assertIsDisplayed()
+                        else {
+                            val error = compose.onNodeWithText(checkNotNull(vm.state.value.error)).assertIsDisplayed()
+                            assertEquals(strip.left, error.getBoundsInRoot().left)
+                        }
+                        capture("catalog-$profile-artist-$query-$mode")
                     }
                 }
             }
@@ -367,6 +593,8 @@ class CatalogBrowseLayoutTest {
         @Volatile var loading = CountDownLatch(1)
         private val gson = Gson()
         private val audio by lazy { InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() } }
+        val detailReads = java.util.concurrent.atomic.AtomicInteger()
+        val detail = Album("album-0", "合成专辑", listOf("合成艺人和很长的名字"), 12, null, releaseDate = "2017")
         val tracks = (0..11).map { Track("track-$it", if (it == 0) "男二号和一段很长很长的合成歌曲标题用于验证截断" else "合成歌曲 $it", listOf("合成艺人和很长的名字"), "合成专辑", 195000, format = "mp3", albumId = "album-0") }
         private val albums = (0..11).map { Album("album-$it", if (it == 0) "十一月的肖邦和一段很长的合成专辑标题用于验证两行截断" else "合成专辑 $it", listOf("合成艺人与很长很长的名字"), 12, null) }
         private val artists = (0..11).map { Artist("artist-$it", "合成艺人 $it", 12, null) }
@@ -396,9 +624,12 @@ class CatalogBrowseLayoutTest {
                         path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"catalog-v1\"")
                         path.endsWith("/lyrics") -> json(Lyrics())
                         path.matches(Regex("/api/v1/tracks/track-[0-9]+")) -> json(tracks.first { path.endsWith("/" + it.id) })
-                        path.endsWith("/tracks") -> page(tracks)
+                        path.endsWith("/tracks") -> page(if (url.queryParameter("order") == "desc") tracks.asReversed() else tracks)
+                        path.endsWith("/albums/album-0") -> { detailReads.incrementAndGet(); json(detail) }
                         path.endsWith("/albums") -> page(albums)
-                        path.endsWith("/artists") -> page(artists)
+                        path.endsWith("/artists") -> page(if (url.queryParameter("role") == "arranger") emptyList() else artists)
+                        path.endsWith("/browse-index") && url.queryParameter("kind") == "artists" &&
+                            url.queryParameter("role") == "arranger" -> json(BrowseIndex("artists", 0, emptyList()))
                         path.endsWith("/browse-index") -> json(BrowseIndex(url.queryParameter("kind")!!, 12,
                             (listOf("0–9") + ('A'..'Z').map { it.toString() } + "#").map { BrowseGroup(it, if (it == "H") 0 else null, if (it == "H") 12 else 0) }))
                         path.endsWith("/favorites/ids") -> json(mapOf("ids" to emptyList<String>()))

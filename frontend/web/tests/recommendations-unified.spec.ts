@@ -146,7 +146,7 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   await expect(selector.locator('option')).toHaveCount(3);
   await selector.selectOption('shared');
   await expect(panel.locator('.model-budget').first()).toContainText('今日剩余 16 次');
-  await panel.getByText('推荐偏好', { exact: true }).click();
+  await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await expect(panel.getByLabel('找歌与推荐模型连接', { exact: true })).toHaveValue('shared');
   await panel.getByLabel('我常听', { exact: true }).uncheck();
   const online = panel.getByRole('group', { name: '本库推荐的可选联网来源' });
@@ -475,7 +475,7 @@ test('库外推荐未开启时保留设置入口', async ({ page }, info) => {
   await expectInstantFormFocus(
     page.getByRole('button', { name: '设置收歌建议' }),
     preferences,
-    preferences.locator('summary'),
+    page.getByRole('button', { name: '推荐偏好', exact: true }),
   );
   await captureThemes(page, preferences, info, 'preferences', { viewport: true });
 });
@@ -670,7 +670,7 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
 
 test('助手设置提供统一连接管理入口', async ({ page }) => {
   await fixture(page);
-  await page.getByText('推荐偏好', { exact: true }).click();
+  await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await page
     .getByRole('region', { name: '音乐发现' })
     .getByRole('button', { name: '管理模型连接 ↗', exact: true })
@@ -702,7 +702,7 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
   await panel.locator('.ai-discover > summary').click();
   await expect(panel.getByLabel('这次找歌使用的连接', { exact: true })).toHaveValue('local');
-  await panel.getByText('推荐偏好', { exact: true }).click();
+  await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await panel.getByLabel('每日首数', { exact: true }).fill('8');
   await panel.getByRole('button', { name: '保存推荐偏好', exact: true }).click();
   await expect(panel.getByRole('status').first()).toContainText('偏好已保存');
@@ -730,7 +730,7 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
     },
   });
   expect(listen.ok()).toBe(true);
-  await panel.getByText('推荐偏好', { exact: true }).click();
+  await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await panel.getByRole('button', { name: '收听排行', exact: true }).click();
   const ranking = page.getByRole('region', { name: '收听排行', exact: true });
   await expect(ranking.locator('.ranking-track')).not.toHaveCount(0);
@@ -765,8 +765,8 @@ test('失去来源权限保留原偏好，仍可取消最后一项且不能重�
   });
   await section(page, '全部歌曲');
   await section(page, '推荐');
-  await page.getByText('推荐偏好', { exact: true }).click();
-  const form = page.locator('#recommendation-preferences');
+  await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
+  const form = page.getByRole('form', { name: '推荐偏好' });
   const similar = form.getByRole('checkbox', { name: /ListenBrainz.*不可用/ });
   const charts = form.getByRole('checkbox', { name: /Apple Music.*不可用/ });
   await expect(similar).toBeChecked();
@@ -806,7 +806,7 @@ test('偏好读取失败时只用本地检索，不会默用付费模型', async
   await section(page, '推荐');
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
   await expect(panel.getByRole('alert')).toBeVisible();
-  await expect(panel.getByText('推荐偏好', { exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: '推荐偏好', exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: '换一批', exact: true }).click();
   await expect(panel.getByRole('button', { name: '播放推荐', exact: true })).toBeEnabled();
   await panel.locator('.ai-discover > summary').click();
@@ -856,7 +856,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   ).toBe(true);
   await section(page, '推荐');
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
-  await panel.getByText('推荐偏好', { exact: true }).click();
+  await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('11');
   await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveValue(
     'private-admin-preference',
@@ -875,7 +875,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '进入曲库' }).click();
   await section(page, '推荐');
-  await page.getByText('推荐偏好', { exact: true }).click();
+  await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('20');
   expect(
     (await (await page.request.get('/api/v1/recommendations/preferences')).json()).lastfm_tags,

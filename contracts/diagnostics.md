@@ -1,13 +1,19 @@
 # 日志等级与诊断调用栈
 
-诊断存储与业务数据库独立，位于运行数据目录的 `diagnostics/`。现有事件查询、trace 关联、七天保留及有界队列继续使用。
+服务端将诊断事件写入 PostgreSQL 的 `go_diagnostic_events` 表，使用有界队列异步写入，按 trace 关联并保留七天。
+
+## Android 本机诊断
+
+「设置 → 关于 → 开发者选项」默认关闭，不自动上传。开启调试日志后，在当前进程内保留最近五分钟、最多 500 条事件。仅记录固定的页面类别、操作结果、返回处理分支、播放错误码和会话恢复结果。详细记录单独开启，额外采集耗时至少 50 毫秒的帧，十分钟后自动结束。关闭调试日志、退出账号、切换服务器或进程结束时清空。预览后由用户选择复制或分享。
+
+不采集书名、阅读正文、输入内容、账号、地址、凭据、触点坐标或请求响应正文。未观察到应用回调时不能反推系统是否发出了返回。原有播放诊断由用户按需查看，闪退报告单独保存。新的闪退报告仅保留异常类型、调用位置和设备构建上下文，旧报告的异常原文不进入预览、复制或分享。
 
 ## 设置与权限
 
 - `GET /api/v1/manage/diagnostics/status` 和诊断包保留 `version` 与可选构建信息 `build`（同认证状态接口）。状态接口的 `logging` 返回 `level`、`capture_stack`、`debug_until`、`debug_module` 及存储状态。
 - `PUT /api/v1/manage/diagnostics/settings` 接受 `{level:"INFO"|"WARNING"|"ERROR",capture_stack:boolean}`，返回完整 logging 状态。默认为 INFO、开启调用栈。请求为完整替换，省略字段使用默认值；未知字段、非法等级和非布尔值返回 422。
 - 读取与写入均要求所有者会话；写入另要求客户端请求头。非所有者返回 403，未登录返回 401。持久化失败返回 503 `diagnostic_settings_unavailable`，保留当前生效设置。
-- 设置写入诊断 SQLite，保存成功立即作用于新事件和控制台日志，重启后恢复。关闭调用栈不会删除历史记录。
+- 设置写入 PostgreSQL 的 `go_diagnostic_settings` 表，保存成功立即作用于新事件和控制台日志，重启后恢复。关闭调用栈不会删除历史记录。
 - DEBUG 不能作为常驻等级。现有 `POST /api/v1/manage/diagnostics/debug {minutes:0..15,module:"outbound"|"agent"|"all"}` 临时开启所选模块的 DEBUG，覆盖常规最低等级；到期、主动关闭或重启后结束。其他等级仍遵循常规阈值。
 
 ## 等级与错误定位

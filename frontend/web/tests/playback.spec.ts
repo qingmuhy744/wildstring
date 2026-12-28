@@ -396,6 +396,16 @@ test('纯文本和缺失歌词不阻断播放', async ({ page }) => {
   );
   await panel.getByRole('button', { name: '重新读取歌词' }).click();
   await expect(panel).toContainText('暂无本地歌词');
+  await expect(panel.getByRole('button', { name: '跟随播放' })).toHaveCount(0);
+  const reload = panel.getByRole('button', { name: '重新读取歌词' });
+  for (const status of [500, 403]) {
+    await page.route('**/tracks/*/lyrics', (route) => route.fulfill({ status, json: {} }), {
+      times: 1,
+    });
+    await reload.click();
+    await expect(panel.getByRole('alert')).toContainText(status === 403 ? '权限' : '读取失败');
+  }
+  await expect(reload).toHaveCount(0);
   expect((await audio(page)).paused).toBe(false);
 });
 
@@ -438,6 +448,14 @@ test('全屏展开收起连续播放、切歌、焦点边界与 Esc 返回', asy
   await expect(lyricsToggle).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.locator('.fullscreen-content')).not.toHaveClass(/is-cover-only/);
   const fullQueue = dialog.getByRole('complementary', { name: '播放队列', exact: true });
+  await expect(fullQueue.getByRole('button', { name: '关闭队列' })).toBeFocused();
+  await expect
+    .poll(async () => {
+      const queue = (await fullQueue.boundingBox())!;
+      const controls = (await dialog.locator('.fullscreen-controls').boundingBox())!;
+      return queue.y + queue.height - controls.y;
+    })
+    .toBeLessThanOrEqual(1);
   await expect(fullQueue.getByRole('listitem')).toHaveCount(2);
   const titles = fullQueue.locator('.track-title');
   await titles.first().press('ArrowDown');

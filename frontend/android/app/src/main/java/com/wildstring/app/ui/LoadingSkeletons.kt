@@ -15,12 +15,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 /** Static, low-motion placeholders. They keep the final layout stable without a shimmer animation. */
 @Composable
-internal fun SkeletonBlock(modifier: Modifier, shape: RoundedCornerShape = RoundedCornerShape(10.dp)) {
+internal fun SkeletonBlock(modifier: Modifier, shape: Shape = RoundedCornerShape(10.dp)) {
     Box(modifier.clip(shape).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
@@ -30,7 +31,7 @@ internal fun SkeletonLine(modifier: Modifier = Modifier, widthFraction: Float = 
 }
 
 @Composable
-internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: String = "") {
+internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: String = "", musicRoot: Boolean = false) {
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val rowSize = LocalSongListSize.current
     Surface(modifier.fillMaxSize().testTag("catalog-skeleton"), color = MaterialTheme.colorScheme.background) {
@@ -70,7 +71,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     userScrollEnabled = false,
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (kind != "artists") item(span = { GridItemSpan(maxLineSpan) }) {
                         if (tab == "mine") PadPersonalSkeletonHeader()
                         else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             repeat(5) {
@@ -99,7 +100,8 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     userScrollEnabled = false,
                 ) {
                     item {
-                        Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (musicRoot && kind == "tracks") MusicToolbarSkeleton(Modifier.padding(horizontal = 16.dp))
+                        else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             SkeletonBlock(Modifier.width(96.dp).height(36.dp), RoundedCornerShape(18.dp))
                             Spacer(Modifier.width(10.dp))
                             SkeletonLine(Modifier.width(68.dp))
@@ -143,7 +145,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                 }
                 else -> LazyColumn(
                     Modifier.widthIn(max = 1180.dp).fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (musicRoot) 0.dp else 12.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     userScrollEnabled = false,
                 ) {
@@ -157,7 +159,9 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                             }
                             SkeletonLine(Modifier.width(110.dp), 1f)
                         }
-                    } else if (tab.isNotBlank()) item {
+                    } else if (musicRoot && kind == "tracks") item {
+                        MusicToolbarSkeleton()
+                    } else if (tab.isNotBlank() && kind != "artists") item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SkeletonLine(Modifier.width(150.dp), .55f)
                             SkeletonLine(Modifier.width(230.dp), .78f)
@@ -179,6 +183,25 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MusicToolbarSkeleton(modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+        if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone) {
+            SkeletonBlock(Modifier.size(36.dp), CircleShape)
+            Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SkeletonLine(Modifier.width(68.dp))
+                SkeletonLine(Modifier.width(43.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            SkeletonLine(Modifier.width(88.dp))
+        } else {
+            SkeletonLine(Modifier.width(100.dp))
+            Spacer(Modifier.weight(1f))
+            SkeletonBlock(Modifier.width(96.dp).height(40.dp), MaterialTheme.shapes.small)
         }
     }
 }

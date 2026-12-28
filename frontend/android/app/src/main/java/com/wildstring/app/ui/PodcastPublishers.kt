@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,47 +26,44 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PublisherAffiliation(vm: MusicViewModel, podcast: PodcastSummary, canEdit: Boolean,
-    onOpen: (PodcastPublisher) -> Unit, onSaved: (PodcastDetail) -> Unit) {
-    var editing by remember(podcast.id) { mutableStateOf(false) }
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.Center,
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.pod_pub_label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val publisher = podcast.publisher
-        if (publisher == null) {
-            Text(stringResource(R.string.pod_pub_unconfirmed), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
+internal fun PodcastByline(podcast: PodcastSummary, onOpen: (PodcastPublisher) -> Unit) {
+    val publisher = podcast.publisher
+    val author = podcast.author.trim()
+    val separateAuthor = author.isNotEmpty() && !author.equals(publisher?.name, ignoreCase = true)
+    if (separateAuthor) {
+        Text(
+            text = author,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (publisher != null) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = stringResource(R.string.pod_pub_browse)) { onOpen(publisher) }
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (separateAuthor) {
+                Text(stringResource(R.string.pod_pub_label), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(
                 text = publisher.name,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.tertiary,
-                maxLines = 1,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onOpen(publisher) }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.weight(1f, fill = false),
             )
-        }
-        if (canEdit) {
-            Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-            Text(
-                text = if (podcast.publisher == null) stringResource(R.string.pod_pub_confirm) else stringResource(R.string.pod_pub_edit),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { editing = true }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            )
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary)
         }
     }
-    if (editing) PublisherAssignmentDialog(vm, podcast, { editing = false }) { detail -> onSaved(detail); editing = false }
 }
 
 @Composable
@@ -111,7 +109,7 @@ internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublishe
 }
 
 @Composable
-private fun PublisherAssignmentDialog(vm: MusicViewModel, podcast: PodcastSummary,
+internal fun PublisherAssignmentDialog(vm: MusicViewModel, podcast: PodcastSummary,
     onClose: () -> Unit, onSaved: (PodcastDetail) -> Unit) {
     val scope = rememberCoroutineScope()
     var current by remember { mutableStateOf(podcast) }

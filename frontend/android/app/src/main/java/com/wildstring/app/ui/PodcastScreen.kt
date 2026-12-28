@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
@@ -135,7 +136,7 @@ fun PodcastChannelPage(
     var exploring by remember(owner) { mutableStateOf(false) }
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
-    var canAddPodcast by remember(owner) { mutableStateOf(false) }
+    var canAddPodcast by key(owner) { rememberSaveable { mutableStateOf(false) } }
     val sharing = state.sharing
     val directory = sharing.data?.directory?.takeIf { it.displayed }
     var directoryOpen by rememberSaveable(owner) { mutableStateOf(false) }
@@ -147,7 +148,8 @@ fun PodcastChannelPage(
         close = { directoryOpen = false; if (state.focusedSpace?.kind == "podcast") vm.navigate("search") },
         select = { id -> directoryOpen = false; vm.openPodcast(id) },
     )
-    val pendingCount = cloud.queue.size
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val currentPending = currentEpisode?.takeIf { it in queuedEpisodes && vm.followsPodcastQueue }
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
     LaunchedEffect(owner, browser.listLoading) {
         try {
@@ -198,9 +200,12 @@ fun PodcastChannelPage(
                                 queueHeader = {
                                     PodcastUnifiedQueueBanner(
                                         cloud = cloud,
-                                        pendingCount = pendingCount,
+                                        currentPending = currentPending,
+                                        playing = playing,
                                         onOpenQueue = { showQueueSheet = true },
-                                        onPlayAll = { vm.playPodcastPendingQueue() },
+                                        onPlayAll = {
+                                            if (phone && currentPending != null) vm.toggle() else vm.playPodcastPendingQueue()
+                                        },
                                         onRetry = vm::retryPodcastQueueSync,
                                     )
                                 },
@@ -263,18 +268,12 @@ fun PodcastChannelPage(
                                             } catch (e: CancellationException) { throw e }
                                             catch (e: Exception) { vm.notify(friendlyError(e)) }
                                         } },
-                                        publisher = {
-                                            PublisherAffiliation(vm, selectedPodcast, selectedPodcast.canEdit,
-                                                onOpen = {
-                                                    publisherOriginPodcastId = selectedPodcast.id
-                                                    selectedPublisherId = it.id
-                                                    selectedPublisherName = it.name
-                                                    vm.back()
-                                                },
-                                                onSaved = { detail ->
-                                                    vm.podcastBrowser.remember(detail)
-                                                    vm.notify(AppLanguage.string(R.string.pod_scr_publisher_saved))
-                                                })
+                                        canEditPublisher = selectedPodcast.canEdit,
+                                        onOpenPublisher = {
+                                            publisherOriginPodcastId = selectedPodcast.id
+                                            selectedPublisherId = it.id
+                                            selectedPublisherName = it.name
+                                            vm.back()
                                         },
                                     )
                                 }
@@ -326,7 +325,7 @@ fun PodcastChannelPage(
                 onDismiss = { showQueueSheet = false },
                 onPlayAll = {
                     vm.playPodcastPendingQueue()
-                    showQueueSheet = false
+                    if (!phone) showQueueSheet = false
                 },
                 onUpdateShowDelivery = { podcastId, action -> vm.updatePodcastShowPreference(podcastId, action, 3) },
                 onBrowse = { showQueueSheet = false; exploring = true },
@@ -368,26 +367,70 @@ fun PodcastChannelPage(
 @Composable
 private fun PodcastUnifiedQueueBanner(
     cloud: PodcastCloudState,
-    pendingCount: Int,
+    currentPending: String?,
+    playing: Boolean,
     onOpenQueue: () -> Unit,
     onPlayAll: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val pendingCount = cloud.queue.size
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = if (phone) 0.dp else 6.dp)) {
         if (cloud.queueFull) PodcastQueueFullNote()
         cloud.syncError?.let { message ->
             PodcastStatusCard(message, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
         }
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (phone) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(onClickLabel = stringResource(R.string.pod_scr_open_queue), onClick = onOpenQueue)
                 .testTag("podcast-queue-banner"),
         ) {
-            Row(
+            if (phone) {
+                val preview = cloud.queueRows.firstOrNull { it.episodeId == currentPending } ?: cloud.queueRows.firstOrNull()
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                stringResource(R.string.podcast_queue_unified_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (pendingCount > 0) Text(
+                                pendingCount.toString(), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (preview != null) Text(
+                            preview.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (pendingCount > 0) {
+                        val pause = playing && currentPending != null
+                        IconButton(tactile(onPlayAll), Modifier.size(48.dp).testTag("podcast-banner-play-all")) {
+                            Icon(
+                                if (pause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                stringResource(if (pause) R.string.pause else R.string.play),
+                                Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(8.dp),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    } else {
+                        Text(stringResource(R.string.pod_queue_pick_action), Modifier.padding(horizontal = 6.dp),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -422,7 +465,6 @@ private fun PodcastUnifiedQueueBanner(
                             }
                         }
                     }
-                    // The badge already carries the count; only the empty queue needs a next-step hint.
                     if (pendingCount == 0) {
                         Text(
                             stringResource(R.string.pod_scr_pending_empty_prompt),
@@ -460,6 +502,45 @@ private fun PodcastUnifiedQueueBanner(
 }
 
 @Composable
+private fun PodcastQueueWindow(
+    phone: Boolean,
+    showRules: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (close: () -> Unit) -> Unit,
+) {
+    if (phone) {
+        val dark = LocalDarkAppearance.current
+        val motion = LocalWaveformMotion.current && playbackMotionAllowed()
+        val sheet = rememberBottomSheetState(
+            initialValue = if (motion) SheetValue.Hidden else SheetValue.Expanded,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        val scope = rememberCoroutineScope()
+        // Recreate the dialog window on a theme switch, keeping the open position and list.
+        key(dark) {
+            ModalBottomSheet(
+                onDismissRequest = onDismiss,
+                sheetState = sheet,
+                containerColor = MaterialTheme.colorScheme.surface,
+                dragHandle = null,
+                properties = ModalBottomSheetProperties(
+                    isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark,
+                    shouldDismissOnBackPress = !showRules,
+                ),
+            ) {
+                content {
+                    if (motion) scope.launch { sheet.hide(); onDismiss() } else onDismiss()
+                }
+            }
+        }
+        return
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        content(onDismiss)
+    }
+}
+
+@Composable
 private fun PodcastUnifiedQueueSheet(
     vm: MusicViewModel,
     cloud: PodcastCloudState,
@@ -474,7 +555,8 @@ private fun PodcastUnifiedQueueSheet(
     onRetry: () -> Unit,
 ) {
     val pendingRows = cloud.queueRows
-    var sheetTab by rememberSaveable { mutableStateOf("episodes") }
+    var showRules by rememberSaveable { mutableStateOf(false) }
+    var chosenShowId by rememberSaveable { mutableStateOf<String?>(null) }
     val sortedShows = remember(followedShows, cloud.preferences) {
         followedShows.sortedBy { show ->
             val pref = cloud.preferences?.let { effectiveShowPreference(it, show.id) }
@@ -486,12 +568,15 @@ private fun PodcastUnifiedQueueSheet(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val episodesList = rememberLazyListState()
+    PodcastQueueWindow(phone, showRules, onDismiss) { close ->
+        // The sheet owns its own window. Keep system icons readable if the theme changes while open.
         val view = androidx.compose.ui.platform.LocalView.current
         val darkBars = LocalDarkAppearance.current
         LaunchedEffect(view, darkBars) {
             (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
+                if (!phone) androidx.core.view.WindowCompat.enableEdgeToEdge(window)
                 if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
                 androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
                     isAppearanceLightStatusBars = !darkBars
@@ -499,7 +584,18 @@ private fun PodcastUnifiedQueueSheet(
                 }
             }
         }
+        val playAllButton: @Composable () -> Unit = {
+            FilledTonalButton(
+                onClick = onPlayAll,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-play-all-pending"),
+            ) {
+                Text("▶ " + stringResource(R.string.podcast_play_all), fontSize = 13.sp, maxLines = 1, softWrap = false)
+            }
+        }
         val headerRow: @Composable (Boolean) -> Unit = { widePad ->
+            val rulesPage = !widePad && showRules
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(
@@ -507,38 +603,53 @@ private fun PodcastUnifiedQueueSheet(
                     vertical = if (widePad) 10.dp else 0.dp,
                 ),
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pod_scr_close))
+                if (rulesPage) {
+                    IconButton(onClick = { showRules = false }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.pod_scr_back))
+                    }
+                } else if (!phone) {
+                    IconButton(onClick = close) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pod_scr_close))
+                    }
                 }
                 Text(
-                    text = stringResource(R.string.podcast_queue_unified_title),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = FontFamily.Default,
-                    ),
+                    text = stringResource(if (rulesPage) R.string.podcast_rules_tab else R.string.podcast_queue_unified_title),
+                    style = if (phone) MaterialTheme.typography.titleMedium else
+                        MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Default),
                     fontWeight = if (widePad) FontWeight.Medium else FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                if ((widePad || sheetTab == "episodes") && pendingRows.isNotEmpty()) {
-                    FilledTonalButton(
-                        onClick = onPlayAll,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-play-all-pending"),
-                    ) {
-                        Text("▶ " + stringResource(R.string.podcast_play_all), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                if (widePad && pendingRows.isNotEmpty()) playAllButton()
+                if (phone && !showRules && pendingRows.size > 1) {
+                    val label = stringResource(R.string.podcast_play_all)
+                    IconButton(onPlayAll, Modifier.testTag("podcast-play-all-pending")) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistPlay, label, tint = MaterialTheme.colorScheme.primary)
                     }
+                }
+                if (!widePad && !showRules) {
+                    TextButton(onClick = { showRules = true }, modifier = Modifier.testTag("podcast-queue-rules")) {
+                        Text(stringResource(R.string.podcast_rules_tab),
+                            color = if (phone) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current)
+                    }
+                }
+                if (phone) IconButton(onClick = close) {
+                    Icon(Icons.Default.Close, stringResource(R.string.pod_scr_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-        val episodesPane: @Composable (Modifier, Boolean) -> Unit = { paneModifier, showRulesShortcut ->
+        val episodesPane: @Composable (Modifier, Boolean) -> Unit = { paneModifier, compact ->
             PodcastQueueRows(
                 rows = pendingRows,
                 currentEpisodeId = playingEpisodeId,
+                list = episodesList,
+                phoneSheet = phone,
+                followingQueue = vm.followsPodcastQueue,
                 playing = playing,
                 buffering = buffering,
                 onPlay = { row ->
-                    vm.playPodcastPendingQueue(row.episodeId)
-                    onDismiss()
+                    if (phone && row.episodeId == playingEpisodeId && vm.followsPodcastQueue) vm.toggle()
+                    else vm.playPodcastPendingQueue(row.episodeId)
+                    if (!phone) close()
                 },
                 onRemove = { vm.removePodcastQueueEpisode(it.episodeId) },
                 onRestore = vm::restorePodcastQueueRow,
@@ -546,7 +657,12 @@ private fun PodcastUnifiedQueueSheet(
                 modifier = paneModifier,
                 horizontalContentPadding = 0.dp,
                 empty = {
-                    Surface(
+                    if (compact) {
+                        PodcastQueuePicker(
+                            vm, cloud, followedShows, playingEpisodeId, playing, chosenShowId,
+                            onChoose = { chosenShowId = it }, onBrowse = onBrowse,
+                        )
+                    } else Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth(),
@@ -561,12 +677,7 @@ private fun PodcastUnifiedQueueSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
-                                if (showRulesShortcut && followedShows.isNotEmpty()) {
-                                    TextButton(onClick = { sheetTab = "rules" }) { Text(stringResource(R.string.pod_scr_configure_rules)) }
-                                }
-                            }
+                            TextButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
                         }
                     }
                 },
@@ -698,9 +809,27 @@ private fun PodcastUnifiedQueueSheet(
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val widePad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 840.dp
-            if (widePad) {
+        BoxWithConstraints(if (phone) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
+            val widePad = !phone && maxWidth >= 840.dp
+            if (phone) {
+                CatalogSheetEscape { if (showRules) showRules = false else close() }
+                BackHandler(showRules) { showRules = false }
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight * .88f)
+                        .testTag("podcast-unified-queue-dialog").padding(horizontal = 16.dp),
+                ) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 6.dp)
+                        .size(36.dp, 4.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                    headerRow(false)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+                    cloud.syncError?.let {
+                        PodcastStatusCard(it, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
+                    }
+                    if (cloud.queueFull) PodcastQueueFullNote()
+                    val body = Modifier.fillMaxWidth().weight(1f, fill = false).padding(vertical = 8.dp)
+                    if (showRules) rulesPane(body) else episodesPane(body, true)
+                }
+            } else if (widePad) {
                 Box(
                     Modifier.fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.28f))
@@ -777,32 +906,115 @@ private fun PodcastUnifiedQueueSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             headerRow(false)
-                            val tabs = listOf(
-                                Triple("episodes", "${stringResource(R.string.podcast_pending_episodes_title)} (${pendingRows.size})", "podcast-queue-tab-episodes"),
-                                Triple("rules", "${stringResource(R.string.podcast_rules_tab)} (${followedShows.size})", "podcast-queue-tab-rules"),
-                            )
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                tabs.forEachIndexed { index, (key, label, tag) ->
-                                    SegmentedButton(
-                                        selected = sheetTab == key,
-                                        onClick = { sheetTab = key },
-                                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
-                                        label = { Text(label, maxLines = 1, softWrap = false) },
-                                        modifier = Modifier.testTag(tag),
-                                    )
-                                }
-                            }
+                            BackHandler(enabled = showRules) { showRules = false }
                             cloud.syncError?.let {
                                 PodcastStatusCard(it, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
                             }
                             if (cloud.queueFull) PodcastQueueFullNote()
-                            if (sheetTab == "episodes") {
-                                episodesPane(Modifier.fillMaxWidth().weight(1f), true)
-                            } else {
+                            if (showRules) {
                                 rulesPane(Modifier.fillMaxWidth().weight(1f))
+                            } else {
+                                if (pendingRows.isNotEmpty()) playAllButton()
+                                episodesPane(Modifier.fillMaxWidth().weight(1f), true)
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodcastQueuePicker(
+    vm: MusicViewModel,
+    cloud: PodcastCloudState,
+    shows: List<PodcastSummary>,
+    currentEpisode: String?,
+    playing: Boolean,
+    chosenShowId: String?,
+    onChoose: (String) -> Unit,
+    onBrowse: () -> Unit,
+) {
+    val browser by vm.podcastBrowser.state.collectAsStateWithLifecycle()
+    val show = shows.singleOrNull() ?: shows.find { it.id == chosenShowId }
+    val listError = browser.listError
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (cloud.queueLoading || cloud.queue.isNotEmpty() || (shows.isEmpty() && browser.listLoading)) {
+            repeat(2) { SkeletonLine(widthFraction = .75f) }
+            return@Column
+        }
+        if (cloud.queueError != null) {
+            PodcastStatusCard(cloud.queueError, { vm.refreshPodcastCloud() }, stringResource(R.string.retry), "podcast-queue-error")
+            return@Column
+        }
+        if (listError != null) {
+            PodcastStatusCard(listError, { vm.podcastBrowser.reloadList() }, stringResource(R.string.retry), "podcast-queue-shows-error")
+        }
+        if (shows.isEmpty()) {
+            if (listError == null) {
+                Text(stringResource(R.string.pod_scr_no_followed_shows_yet), style = MaterialTheme.typography.bodyMedium)
+                FilledTonalButton(onClick = onBrowse) { Text(stringResource(R.string.pod_exp_title)) }
+            }
+            return@Column
+        }
+
+        Text(stringResource(R.string.pod_queue_pick), style = MaterialTheme.typography.titleMedium)
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .then(if (shows.size > 1) Modifier.clickable { expanded = true } else Modifier)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (show != null) PodcastArtworkImage(vm, show, Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+                Text(show?.title ?: stringResource(R.string.podcast_select_show), Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (shows.size > 1) Icon(Icons.Default.ArrowDropDown, null)
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                shows.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        onClick = { expanded = false; onChoose(option.id) },
+                    )
+                }
+            }
+        }
+        if (show == null) return@Column
+
+        val id = show.id
+        val loaded = id in browser.loadedDetails
+        LaunchedEffect(id, loaded) { vm.podcastBrowser.ensureDetail(id) }
+        val episodes = browser.details[id]?.episodes
+        val recent = remember(episodes) { sortedPodcastEpisodes(episodes.orEmpty(), descending = true).take(2) }
+        browser.detailErrors[id]?.let {
+            PodcastStatusCard(it, { vm.podcastBrowser.refresh(id, synchronize = false) }, stringResource(R.string.retry), "podcast-queue-episodes-error")
+        }
+        if (recent.isEmpty()) {
+            if (!loaded || id in browser.loadingDetails) {
+                repeat(2) { SkeletonLine(widthFraction = .75f) }
+            } else if (id !in browser.detailErrors) {
+                Text(stringResource(R.string.pod_scr_no_episodes), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onBrowse) { Text(stringResource(R.string.pod_exp_title)) }
+            }
+        }
+        val queueButton = rememberEpisodeQueueButton()
+        recent.forEach { episode ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(episode.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val meta = listOf(formatShortPubDate(episode.pubDate), formatDuration(episode.durationSeconds))
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val active = episode.id == currentEpisode
+                EpisodeQueueAction(queueButton, false, active, active && playing) {
+                    vm.addPodcastEpisodeToQueue(episode, show)
                 }
             }
         }
@@ -919,11 +1131,12 @@ private fun PodcastListView(
     queueHeader: @Composable () -> Unit = {},
     selectedId: String? = null,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val followsHeader: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = if (phone) 4.dp else 16.dp, vertical = if (phone) 0.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -947,6 +1160,9 @@ private fun PodcastListView(
                 )
             }
         }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (!phone) followsHeader()
         PodcastRefreshBox(loading, onRefreshAll, "podcast-list-refresh", stringResource(R.string.pod_scr_refresh_subscriptions)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().testTag("podcast-list"),
@@ -955,6 +1171,7 @@ private fun PodcastListView(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item { queueHeader() }
+                if (phone) item { followsHeader() }
                 if (podcasts.isEmpty() && loading) items(4) {
                     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1007,7 +1224,7 @@ private fun PodcastCardItem(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         modifier = modifier.testTag("podcast-show-${podcast.id}").semantics { this.selected = selected }.clickable(onClick = onClick),
     ) {
         Row(
@@ -1114,6 +1331,21 @@ private fun PodcastCardItem(
     }
 }
 
+private fun sortedPodcastEpisodes(list: List<PodcastEpisode>, descending: Boolean): List<PodcastEpisode> {
+    val parseNum = { ep: PodcastEpisode ->
+        if (ep.episodeNumber != null) ep.episodeNumber
+        else {
+            val match = Regex("""#(\d+)|第\s*(\d+)\s*期""").find(ep.title)
+            match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: match?.groupValues?.getOrNull(2)?.toIntOrNull()
+                ?: 0
+        }
+    }
+    val keys = list.associate { it.id to (podcastPublishedMillis(it.pubDate) to parseNum(it)) }
+    val comparator = compareBy<PodcastEpisode> { keys.getValue(it.id).first }.thenBy { keys.getValue(it.id).second }
+    return list.sortedWith(if (descending) comparator.reversed() else comparator)
+}
+
 @Composable
 private fun PodcastDetailView(
     vm: MusicViewModel,
@@ -1145,7 +1377,8 @@ private fun PodcastDetailView(
     onFollow: () -> Unit,
     onAutoDownload: () -> Unit,
     onReadDownloads: () -> Unit,
-    publisher: @Composable () -> Unit,
+    canEditPublisher: Boolean,
+    onOpenPublisher: (PodcastPublisher) -> Unit,
 ) {
     var episodeScope by rememberSaveable(podcast.id) { mutableStateOf("all") }
     var sortDescending by rememberSaveable(podcast.id) { mutableStateOf(true) }
@@ -1160,18 +1393,7 @@ private fun PodcastDetailView(
                 else -> true
             }
         }
-        val parseNum = { ep: PodcastEpisode ->
-            if (ep.episodeNumber != null) ep.episodeNumber
-            else {
-                val match = Regex("""#(\d+)|第\s*(\d+)\s*期""").find(ep.title)
-                match?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: match?.groupValues?.getOrNull(2)?.toIntOrNull()
-                    ?: 0
-            }
-        }
-        val keys = list.associate { it.id to (podcastPublishedMillis(it.pubDate) to parseNum(it)) }
-        val comparator = compareBy<PodcastEpisode> { keys.getValue(it.id).first }.thenBy { keys.getValue(it.id).second }
-        list.sortedWith(if (sortDescending) comparator.reversed() else comparator)
+        sortedPodcastEpisodes(list, sortDescending)
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -1184,6 +1406,15 @@ private fun PodcastDetailView(
     if (publishing && canShare) ShareShowDialog(vm, podcast, directory, listed,
         close = { publishing = false }, changed = { vm.refreshSharing() })
     var headerActionsExpanded by rememberSaveable(podcast.id) { mutableStateOf(false) }
+    var editingPublisher by remember(podcast.id) { mutableStateOf(false) }
+
+    if (canEditPublisher && editingPublisher) {
+        PublisherAssignmentDialog(vm, podcast, onClose = { editingPublisher = false }) {
+            vm.podcastBrowser.remember(it)
+            vm.notify(AppLanguage.string(R.string.pod_scr_publisher_saved))
+            editingPublisher = false
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -1230,6 +1461,11 @@ private fun PodcastDetailView(
                         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, podcast.title + " · " + podcast.feedUrl)
                         context.startActivity(android.content.Intent.createChooser(intent, shareTitle))
                     }, leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) })
+                    if (canEditPublisher) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.pod_pub_set)) },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                        onClick = { headerActionsExpanded = false; editingPublisher = true },
+                    )
                     if (podcast.followed) DropdownMenuItem(text = { Text(stringResource(R.string.pod_scr_unfollow_show), color = MaterialTheme.colorScheme.error) }, onClick = {
                         headerActionsExpanded = false
                         onFollow()
@@ -1278,14 +1514,7 @@ private fun PodcastDetailView(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
-                                Text(
-                                    text = podcast.author.ifBlank { stringResource(R.string.pod_scr_unknown_creator) },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                publisher()
+                                PodcastByline(podcast, onOpenPublisher)
                                 val episodeTotal = podcast.totalEpisodes.coerceAtLeast(detail?.episodes?.size ?: 0)
                                 if (episodeTotal > 0 || podcast.unplayedEpisodes > 0) {
                                     Text(
@@ -1367,23 +1596,17 @@ private fun PodcastDetailView(
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showDescription = true },
-                        ) {
+                        val summary = remember(podcast.description) { podcastDescription(podcast.description) }
+                        if (summary.isNotBlank()) {
                             Text(
-                                text = podcastDescription(podcast.description).ifBlank { stringResource(R.string.pod_scr_no_description) },
+                                text = summary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                                 lineHeight = 18.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clickable { showDescription = true }.padding(vertical = 12.dp),
                             )
                         }
                     }
@@ -1475,6 +1698,7 @@ private fun PodcastDetailView(
                         val fav = ep.loved || ep.favorite || isEpisodeFavorite(ep.id)
                         val queued = isEpisodeQueued(ep.id)
                         val active = isEpisodeActive(ep.id)
+                        HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         EpisodeRowItem(
                             episode = ep,
                             queueButton = queueButton,
@@ -1522,6 +1746,31 @@ private fun rememberEpisodeQueueButton(): EpisodeQueueButton {
     return remember(queueLabels, queueStyle, queueWidth) { EpisodeQueueButton(queueLabels, queueStyle, queueWidth) }
 }
 
+@Composable
+private fun EpisodeQueueAction(
+    queueButton: EpisodeQueueButton,
+    isQueued: Boolean,
+    isActive: Boolean,
+    playing: Boolean,
+    onClick: () -> Unit,
+) {
+    FilledTonalButton(
+        onClick = tactile(onClick),
+        enabled = !isActive,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = if (isQueued) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = if (isQueued) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
+    ) {
+        Text(queueButton.labels[when { playing -> 2; isActive -> 3; isQueued -> 1; else -> 0 }], style = queueButton.style, maxLines = 1, softWrap = false)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EpisodeRowItem(
@@ -1545,30 +1794,122 @@ internal fun EpisodeRowItem(
     val feedback = LocalTactileFeedback.current
     val durationText = formatDuration(episode.durationSeconds)
     val shortDate = formatShortPubDate(episode.pubDate)
+    val wide = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val metadata: @Composable (Modifier) -> Unit = { modifier ->
+        FlowRow(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            val emphasis = if (isActive) MaterialTheme.colorScheme.primary else muted
+            val separator = if (wide) "·  " else ""
+            val statusPrefix = if (shortDate.isBlank() && durationText.isBlank()) "" else separator
+            if (shortDate.isNotBlank()) {
+                Text(
+                    text = shortDate,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (durationText.isNotBlank()) {
+                Text(
+                    text = if (shortDate.isBlank()) durationText else separator + durationText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = emphasis,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (episode.completed) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (statusPrefix.isNotEmpty()) {
+                        Text(statusPrefix, style = MaterialTheme.typography.bodySmall, color = muted)
+                    }
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = stringResource(R.string.pod_scr_completed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            if (!episode.completed && episode.positionSeconds > 0) {
+                Text(
+                    text = statusPrefix + stringResource(
+                        R.string.pod_scr_remaining_minutes,
+                        ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1),
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (isFavorite) {
+                Icon(
+                    Icons.Default.Favorite,
+                    contentDescription = stringResource(R.string.pod_scr_favorite_desc),
+                    modifier = Modifier.size(13.dp),
+                    tint = if (episode.completed) muted else MaterialTheme.colorScheme.error,
+                )
+            }
+            if (episode.resourceSaved || episode.resourceAutomatic) {
+                Text(
+                    text = if (episode.resourceSaved) stringResource(R.string.pod_scr_saved) else stringResource(R.string.pod_scr_auto_saved),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = emphasis,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else if (episode.resourcePlaybackCached) {
+                Text(
+                    text = stringResource(R.string.pod_scr_playback_cached),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+    val queueAction: @Composable () -> Unit = {
+        EpisodeQueueAction(queueButton, isQueued, isActive, playing, if (isQueued) onRemoveFromQueue else onAddToQueue)
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("podcast-episode-${episode.id}")
             .combinedClickable(onClick = { details = true }, onLongClick = { showMenu = true }, onLongClickLabel = stringResource(R.string.pod_scr_episode_actions))
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
         shape = RoundedCornerShape(12.dp),
-        color = if (isActive) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (isActive) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledIconButton(
                     onClick = tactile(onPlay),
                     modifier = Modifier.size(48.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (episode.completed) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (episode.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+                        containerColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 ) {
                     Icon(
@@ -1580,16 +1921,22 @@ internal fun EpisodeRowItem(
 
                 Spacer(Modifier.width(6.dp))
 
-                Text(
-                    text = episode.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (episode.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).padding(top = 2.dp),
-                )
-
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = episode.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (episode.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (wide) metadata(Modifier.fillMaxWidth())
+                }
+                if (wide) {
+                    Spacer(Modifier.width(8.dp))
+                    queueAction()
+                }
                 Spacer(Modifier.width(4.dp))
 
                 Box {
@@ -1654,117 +2001,11 @@ internal fun EpisodeRowItem(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 54.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                    val emphasis = if (episode.completed) muted else MaterialTheme.colorScheme.tertiary
-                    val separator = if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad) "·  " else ""
-                    val statusPrefix = if (shortDate.isBlank() && durationText.isBlank()) "" else separator
-                    if (shortDate.isNotBlank()) {
-                        Text(
-                            text = shortDate,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (durationText.isNotBlank()) {
-                        Text(
-                            text = if (shortDate.isBlank()) durationText else separator + durationText,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = emphasis,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (episode.completed) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (statusPrefix.isNotEmpty()) {
-                                Text(statusPrefix, style = MaterialTheme.typography.bodySmall, color = muted)
-                            }
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(2.dp))
-                            Text(
-                                text = stringResource(R.string.pod_scr_completed),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                    if (!episode.completed && episode.positionSeconds > 0) {
-                        Text(
-                            text = statusPrefix + stringResource(
-                                R.string.pod_scr_remaining_minutes,
-                                ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1),
-                            ),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (isFavorite) {
-                        Icon(
-                            Icons.Default.Favorite,
-                            contentDescription = stringResource(R.string.pod_scr_favorite_desc),
-                            modifier = Modifier.size(13.dp),
-                            tint = if (episode.completed) muted else MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (episode.resourceSaved || episode.resourceAutomatic) {
-                        Text(
-                            text = if (episode.resourceSaved) stringResource(R.string.pod_scr_saved) else stringResource(R.string.pod_scr_auto_saved),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = emphasis,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    } else if (episode.resourcePlaybackCached) {
-                        Text(
-                            text = stringResource(R.string.pod_scr_playback_cached),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                FilledTonalButton(
-                    onClick = { feedback(TactileKind.Tap); if (isQueued) onRemoveFromQueue() else onAddToQueue() },
-                    enabled = !isActive,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (isQueued) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = if (isQueued) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                        disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
-                ) {
-                    Text(queueButton.labels[when { playing -> 2; isActive -> 3; isQueued -> 1; else -> 0 }], style = queueButton.style, maxLines = 1, softWrap = false)
+            if (!wide) {
+                Row(Modifier.fillMaxWidth().padding(start = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+                    metadata(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    queueAction()
                 }
             }
             // Full-width under the metadata: an unsized LinearProgressIndicator defaults to 240dp and
@@ -1808,14 +2049,14 @@ internal fun formatShortPubDate(raw: String): String {
     return java.time.format.DateTimeFormatter.ofLocalizedDate(style).withLocale(java.util.Locale.getDefault()).format(date)
 }
 
-private fun formatDuration(seconds: Int): String {
+internal fun formatDuration(seconds: Int): String {
     if (seconds <= 0) return ""
     val h = seconds / 3600
     val m = (seconds % 3600) / 60
     val s = seconds % 60
     return if (h > 0) {
-        String.format("%d:%02d:%02d", h, m, s)
+        String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
     } else {
-        String.format("%02d:%02d", m, s)
+        String.format(java.util.Locale.ROOT, "%02d:%02d", m, s)
     }
 }

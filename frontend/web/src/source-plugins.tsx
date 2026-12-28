@@ -639,48 +639,6 @@ function InteractiveCandidateAudition({
       ) : null}
 
       <div
-        ref={listRef}
-        className="candidate-lyric-list"
-        role="list"
-        aria-label={t('sourcePlugins.previewLyrics')}
-        tabIndex={0}
-      >
-        {candidate.normalized.lines.slice(0, 300).map((line, idx) => {
-          const isActive = idx === activeIndex;
-          const seekable = player && line.time_ms !== null;
-          const RowContent = seekable ? 'button' : 'div';
-          return (
-            <div
-              key={idx}
-              ref={isActive ? activeRowRef : null}
-              role="listitem"
-              aria-current={isActive ? 'true' : undefined}
-              className={`candidate-lyric-row ${isActive ? 'active' : ''}`}
-            >
-              <RowContent
-                className="candidate-lyric-content"
-                type={seekable ? 'button' : undefined}
-                onClick={seekable ? () => handleSeek(line.time_ms) : undefined}
-                title={seekable ? t('sourcePlugins.seekLineTitle') : undefined}
-              >
-                <span className="candidate-lyric-time">{formatCandidateMs(line.time_ms)}</span>
-                <span className="candidate-lyric-body">
-                  <span className="candidate-lyric-text">
-                    {line.text || t('sourcePlugins.interlude')}
-                  </span>
-                  {line.translation && (
-                    <span className="candidate-lyric-trans">{line.translation}</span>
-                  )}
-                  {line.romanization && (
-                    <span className="candidate-lyric-roman">{line.romanization}</span>
-                  )}
-                </span>
-              </RowContent>
-            </div>
-          );
-        })}
-      </div>
-      <div
         className="audition-offset-controls"
         role="group"
         aria-label={t('sourcePlugins.fineTune')}
@@ -739,6 +697,48 @@ function InteractiveCandidateAudition({
           </button>
         </div>
       </div>
+      <div
+        ref={listRef}
+        className="candidate-lyric-list"
+        role="list"
+        aria-label={t('sourcePlugins.previewLyrics')}
+        tabIndex={0}
+      >
+        {candidate.normalized.lines.slice(0, 300).map((line, idx) => {
+          const isActive = idx === activeIndex;
+          const seekable = player && line.time_ms !== null;
+          const RowContent = seekable ? 'button' : 'div';
+          return (
+            <div
+              key={idx}
+              ref={isActive ? activeRowRef : null}
+              role="listitem"
+              aria-current={isActive ? 'true' : undefined}
+              className={`candidate-lyric-row ${isActive ? 'active' : ''}`}
+            >
+              <RowContent
+                className="candidate-lyric-content"
+                type={seekable ? 'button' : undefined}
+                onClick={seekable ? () => handleSeek(line.time_ms) : undefined}
+                title={seekable ? t('sourcePlugins.seekLineTitle') : undefined}
+              >
+                <span className="candidate-lyric-time">{formatCandidateMs(line.time_ms)}</span>
+                <span className="candidate-lyric-body">
+                  <span className="candidate-lyric-text">
+                    {line.text || t('sourcePlugins.interlude')}
+                  </span>
+                  {line.translation && (
+                    <span className="candidate-lyric-trans">{line.translation}</span>
+                  )}
+                  {line.romanization && (
+                    <span className="candidate-lyric-roman">{line.romanization}</span>
+                  )}
+                </span>
+              </RowContent>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -768,7 +768,7 @@ export function OnlineLyrics({
   const [filterMode, setFilterMode] = useState<'all' | 'word' | 'bilingual'>('all');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [candidateMessageId, setCandidateMessageId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Feedback & { id: string }>();
   const candidates = (result?.items ?? []).map((candidate) => ({
     candidate,
     quality: inferCandidateQuality(candidate),
@@ -788,9 +788,19 @@ export function OnlineLyrics({
   async function load() {
     setResult(await api(`/manage/tracks/${trackId}/online-lyrics`));
   }
-  useEffect(() => {
-    void load().catch(() => setMessage(t('sourcePlugins.loadLyricsError')));
-  }, [trackId, t]);
+  function readCandidates() {
+    setMessage('');
+    void load().catch((error) =>
+      setMessage(
+        t(
+          error instanceof ApiError && error.status === 403
+            ? 'errors.permission_required'
+            : 'sourcePlugins.loadLyricsError',
+        ),
+      ),
+    );
+  }
+  useEffect(readCandidates, [trackId, t]);
   const running = result?.jobs.some((job) => ['queued', 'running'].includes(job.status));
   const { activeSelection, sourceSelector } = useSingleTrackSources(result?.sources ?? [], {
     disabled: busy || running,
@@ -821,12 +831,15 @@ export function OnlineLyrics({
       clearTimeout(timer);
     };
   }, [running, trackId]);
-  async function run(work: () => Promise<unknown>, candidateId: string | null = null) {
-    setCandidateMessageId(candidateId);
+  async function search() {
     setBusy(true);
     setMessage('');
+    setNotice(undefined);
     try {
-      await work();
+      await api(`/manage/tracks/${trackId}/online-lyrics`, {
+        method: 'POST',
+        body: activeSelection ? JSON.stringify({ plugin_ids: activeSelection }) : undefined,
+      });
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : t('sourcePlugins.lyricsActionFailed'));
@@ -834,36 +847,77 @@ export function OnlineLyrics({
       setBusy(false);
     }
   }
+
+  async function applyCandidate(candidate: LyricCandidate) {
+    const { id } = candidate;
+    setBusy(true);
+    setMessage('');
+    setNotice({ id, kind: 'pending', text: t('sourcePlugins.applyingLyrics') });
+    try {
+      await api(`/manage/lyric-candidates/${id}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({
+          version: candidate.lyrics_version,
+          file_version: candidate.file_version,
+          offset_ms: selectedId === id ? offset : 0,
+        }),
+      });
+    } catch (error) {
+      setNotice({
+        id,
+        kind: 'error',
+        text:
+          error instanceof ApiError &&
+          ['lyrics_version_conflict', 'track_changed', 'lyric_candidate_not_found'].includes(
+            error.code ?? '',
+          )
+            ? t('sourcePlugins.lyricsNeedSearch')
+            : error instanceof Error
+              ? error.message
+              : t('sourcePlugins.lyricsActionFailed'),
+      });
+      setBusy(false);
+      return;
+    }
+
+    // The write has committed. A subsequent refresh failure must not invite a second write.
+    setNotice({ id, kind: 'success', text: t('sourcePlugins.lyricsSavedNotice') });
+    setSelectedId(null);
+    setOffset(0);
+    applied();
+    window.dispatchEvent(new CustomEvent('wildstring:lyrics-updated', { detail: trackId }));
+    try {
+      await load();
+    } catch {
+      setNotice({ id, kind: 'success', text: t('sourcePlugins.lyricsSavedRefreshFailed') });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const detachedNotice =
+    notice && !visibleCandidates.some(({ candidate }) => candidate.id === notice.id);
   return (
     <section className="online-lyrics">
       {showHeading && <h3>{t('sourcePlugins.onlineLyricsTitle')}</h3>}
       {sourceSelector}
-      <button
-        type="button"
-        disabled={busy || running}
-        onClick={() =>
-          void run(() =>
-            api(
-              `/manage/tracks/${trackId}/online-lyrics`,
-              activeSelection
-                ? { method: 'POST', body: JSON.stringify({ plugin_ids: activeSelection }) }
-                : { method: 'POST' },
-            ),
-          )
-        }
-      >
-        {t('sourcePlugins.searchOnlineLyrics')}
-      </button>
+      {result ? (
+        <button type="button" disabled={busy || running} onClick={() => void search()}>
+          {t('sourcePlugins.searchOnlineLyrics')}
+        </button>
+      ) : message ? (
+        <button type="button" onClick={readCandidates}>
+          {t('sourcePlugins.retry')}
+        </button>
+      ) : null}
       {running && <progress className="query-progress" />}
-      {!candidateMessageId &&
-        (message || !result || running || result.jobs[0]?.status === 'no_match') && (
-          <p role="status">
-            {message ||
-              (running || !result
-                ? t('sourcePlugins.queryingLyrics')
-                : t('sourcePlugins.noLyricsFound'))}
-          </p>
-        )}
+      {(message || !result || running || (!notice && result.jobs[0]?.status === 'no_match')) && (
+        <p role="status">
+          {message ||
+            (running || !result
+              ? t('sourcePlugins.queryingLyrics')
+              : t('sourcePlugins.noLyricsFound'))}
+        </p>
+      )}
       {result?.jobs[0]?.warnings?.map((value) => (
         <p className="muted" key={value}>
           {value}
@@ -874,6 +928,7 @@ export function OnlineLyrics({
           <button
             type="button"
             aria-pressed={filterMode === 'all'}
+            disabled={busy}
             onClick={() => changeFilter('all')}
           >
             {t('sourcePlugins.filterAll', { count: candidates.length })}
@@ -881,6 +936,7 @@ export function OnlineLyrics({
           <button
             type="button"
             aria-pressed={filterMode === 'word'}
+            disabled={busy}
             onClick={() => changeFilter('word')}
           >
             {t('sourcePlugins.filterWord', { count: words.length })}
@@ -888,6 +944,7 @@ export function OnlineLyrics({
           <button
             type="button"
             aria-pressed={filterMode === 'bilingual'}
+            disabled={busy}
             onClick={() => changeFilter('bilingual')}
           >
             {t('sourcePlugins.filterBilingual', { count: bilingual.length })}
@@ -897,7 +954,15 @@ export function OnlineLyrics({
       {candidates.length > 0 && visibleCandidates.length === 0 && (
         <p className="muted">{t('sourcePlugins.noFilteredCandidates')}</p>
       )}
+      {detachedNotice && (
+        <p role="status" className="lyric-candidate-feedback" data-kind={notice.kind}>
+          {notice.text}
+        </p>
+      )}
       {visibleCandidates.map(({ candidate, quality }) => {
+        const feedback = notice?.id === candidate.id ? notice : undefined;
+        const saving = feedback?.kind === 'pending';
+        const saved = feedback?.kind === 'success';
         const expanded = selectedId === candidate.id;
         const match = candidate.match;
         // Use the same match criteria as the automatic lyric scan.
@@ -910,24 +975,64 @@ export function OnlineLyrics({
 
         return (
           <article className="suggestion-card lyric-candidate" key={candidate.id}>
-            <div className="lyric-candidate-heading">
-              <div>
-                <h4>
-                  <a href={candidate.source_url} target="_blank" rel="noreferrer">
-                    {match.title}
-                  </a>
-                </h4>
-                <p className="lyric-candidate-identity muted">
-                  {match.artists.join(' / ')} · {candidate.plugin_id}
-                </p>
+            <div className="lyric-candidate-toolbar">
+              <div className="lyric-candidate-heading">
+                <div className="lyric-candidate-title">
+                  <h4>
+                    <a href={candidate.source_url} target="_blank" rel="noreferrer">
+                      {match.title}
+                    </a>
+                  </h4>
+                  <p className="lyric-candidate-identity muted">
+                    {match.artists.join(' / ')} · {candidate.plugin_id}
+                  </p>
+                </div>
+                <div className="lyric-candidate-actions">
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={busy}
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? panelId : undefined}
+                    onClick={() => {
+                      setSelectedId(expanded ? null : candidate.id);
+                      setOffset(0);
+                    }}
+                  >
+                    {t(expanded ? 'sourcePlugins.collapsePreview' : 'sourcePlugins.previewLyrics')}
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      saved ? 'lyric-applied' : expanded || saving ? 'primary' : 'lyric-use'
+                    }
+                    disabled={busy || saved}
+                    aria-busy={saving}
+                    aria-live="polite"
+                    onClick={() => void applyCandidate(candidate)}
+                  >
+                    {saving
+                      ? feedback.text
+                      : t(saved ? 'sourcePlugins.lyricsApplied' : 'sourcePlugins.confirmLyrics')}
+                  </button>
+                </div>
               </div>
-              {verifyVersion && (
-                <span className="lyric-candidate-badge lyric-candidate-warning">
-                  {t('sourcePlugins.verifyVersion')}
-                </span>
+              {feedback && !saving && (
+                <p role="status" data-kind={feedback.kind} className="lyric-candidate-feedback">
+                  {feedback.text}
+                </p>
               )}
             </div>
             <div className="lyric-candidate-match">
+              {verifyVersion && (
+                <span className="lyric-candidate-badge lyric-candidate-warning">
+                  {t(
+                    match.version_mismatch
+                      ? 'sourcePlugins.versionMismatchNotice'
+                      : 'sourcePlugins.verifyVersion',
+                  )}
+                </span>
+              )}
               <strong>
                 {t('sourcePlugins.candidateMatch', { score: Math.round(match.score * 100) })}
               </strong>
@@ -959,25 +1064,8 @@ export function OnlineLyrics({
               {quality.romanized && <span>{t('sourcePlugins.badgeRomanized')}</span>}
               <span>{candidate.normalized.format.toUpperCase()}</span>
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              aria-expanded={expanded}
-              aria-controls={expanded ? panelId : undefined}
-              onClick={() => {
-                setSelectedId(expanded ? null : candidate.id);
-                setOffset(0);
-              }}
-            >
-              {t(expanded ? 'sourcePlugins.collapsePreview' : 'sourcePlugins.previewLyrics')}
-            </button>
             {expanded && (
-              <div className="lyric-candidate-preview" id={panelId}>
-                {match.version_mismatch && (
-                  <p className="lyric-candidate-mismatch">
-                    {t('sourcePlugins.versionMismatchNotice')}
-                  </p>
-                )}
+              <div className="lyric-candidate-preview" id={panelId} inert={saving}>
                 <InteractiveCandidateAudition
                   candidate={candidate}
                   offset={offset}
@@ -986,34 +1074,8 @@ export function OnlineLyrics({
                   track={track}
                   player={player}
                 />
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api(`/manage/lyric-candidates/${candidate.id}/apply`, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          version: candidate.lyrics_version,
-                          file_version: candidate.file_version,
-                          offset_ms: offset,
-                        }),
-                      });
-                      setSelectedId(null);
-                      applied();
-                      window.dispatchEvent(
-                        new CustomEvent('wildstring:lyrics-updated', { detail: trackId }),
-                      );
-                      setMessage(t('sourcePlugins.lyricsSavedNotice'));
-                    }, candidate.id)
-                  }
-                >
-                  {t('sourcePlugins.confirmLyrics')}
-                </button>
               </div>
             )}
-            {candidateMessageId === candidate.id && message && <p role="status">{message}</p>}
           </article>
         );
       })}

@@ -1,11 +1,16 @@
 package com.wildstring.app
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
@@ -39,9 +44,9 @@ class AgentWorkspaceTest {
         @Volatile var draftActionResponseDelayMs = 0L
         @Volatile var history = "[]"
         @Volatile var rejectHistoryDelete = false
+        @Volatile var rejectMessage = false
         @Volatile var memoryContent = ""
         var memoryVersion = 1; var searchEnabled = false
-        var applicationMode = "manual"; var applicationVersion = 1; var applicationKinds = setOf("playlist", "cover")
         var replacementDraft: JsonObject? = null
         var noticeEventType = "draft.pending"; var noticeTitle = "新草案待确认"; var noticeSummary = "已生成 1 份草案，尚未应用。"
         var noticeDraftStatus: String? = null; var noticeDraftRevertible = false
@@ -68,10 +73,6 @@ class AgentWorkspaceTest {
                 if (path == "/api/v1/ai/catalog-gaps") {
                     if (requests.count { it.first.endsWith("/catalog-gaps") } == 1) return@synchronized json("{}").setResponseCode(503)
                     return@synchronized json("""{"artist":"许嵩","total_target":0,"matched":[],"missing":[]}""")
-                }
-                if (path == "/api/v1/agent/application-policy") {
-                    if (request.method == "PUT") { assertEquals(applicationVersion.toLong(), body.number("version")); applicationMode = body.text("mode"); applicationKinds = body.getAsJsonArray("kinds").map { it.asString }.toSet(); applicationVersion++ }
-                    return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover", "book_curation"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
                 if (path == "/api/v1/agent/search-settings") {
                     if (request.method == "PUT") searchEnabled = body.flag("enabled")
@@ -111,7 +112,10 @@ class AgentWorkspaceTest {
                     return@synchronized json(item.toString())
                 }
                 if (path == "/api/v1/agent/conversations" && request.method == "POST") return@synchronized json("""{"id":"conversation-one","title":"新对话","messages":[],"runs":[]}""")
-                if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":"${body.text("content")}"},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
+                if (rejectMessage && (path.endsWith("/conversation-one/messages") || path.endsWith("/conversation-one"))) {
+                    return@synchronized json("{}").setResponseCode(503)
+                }
+                if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":${body.get("content")}},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
                 if (path == "/api/v1/agent/drafts") return@synchronized json("""{"items":[${draft()}],"total":1,"limit":100,"offset":0}""")
                 if (path.endsWith("/draft-one/approve") || path.endsWith("/draft-one/apply")) {
                     status = if (path.endsWith("/approve")) "approved" else "applied"
@@ -174,11 +178,10 @@ class AgentWorkspaceTest {
             openPreferences()
             compose.onNodeWithTag("setting-models").performScrollTo().assertHasClickAction()
             compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
-            compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
             compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
             compose.onNodeWithTag("agent-tab-connections").assertDoesNotExist()
             compose.onNodeWithText("整理方式", substring = false).assertDoesNotExist()
-            assertFalse(fixture.requests.any { it.first.contains("/application-settings") })
+            assertFalse(fixture.requests.any { it.first.contains("/application-policy") })
             compose.onNodeWithTag("setting-models").performClick()
             compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
@@ -315,6 +318,82 @@ class AgentWorkspaceTest {
             assertFalse(fixture.requests.any { it.first.endsWith("/agent/tasks") || it.first.endsWith("/agent/schedules") })
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
+    @Test fun coldInboxShowsOnlyOnePlaceholderAndAllowsAccessibleRefresh() {
+        val config = compose.activity.resources.configuration
+        if (minOf(config.screenWidthDp, config.screenHeightDp) >= 600) return
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.read = true
+            connect(vm, fixture)
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            vm.agent.reset()
+            val first = CountDownLatch(1)
+            fixture.inboxRefreshGate = first
+            compose.onNodeWithTag("open-notifications").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("agent-skeleton").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("notice-progress").assertDoesNotExist()
+            val empty = compose.onNodeWithText(uiString(R.string.agent_ws_empty_notifications_unread))
+            empty.assertDoesNotExist()
+            capture("phone-notifications-cold.png")
+            first.countDown()
+            compose.waitUntil(10_000) { vm.agent.inbox.value.supported == true && !vm.agent.inbox.value.loading }
+            empty.assertIsDisplayed()
+            val retry = CountDownLatch(1)
+            fixture.inboxRefreshGate = retry
+            val label = uiString(R.string.agent_ws_refresh_notifications)
+            val actions = compose.onNodeWithTag("agent-notifications").fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+            compose.runOnIdle { assertTrue(actions.single { it.label == label }.action()) }
+            compose.waitUntil(10_000) { vm.agent.inbox.value.loading }
+            compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
+            empty.assertIsDisplayed()
+            retry.countDown()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("wildstring-refresh").fetchSemanticsNodes().isEmpty() }
+            assertEquals(0, fixture.writes.get())
+        } finally {
+            fixture.inboxRefreshGate?.countDown()
+            compose.runOnIdle { vm.repository.session.invalidate() }
+        } }
+    }
+
+    @Test fun openingPhoneNotificationsKeepsTheEmptyFilterDuringSyncAndSupportsPull() {
+        val config = compose.activity.resources.configuration
+        if (minOf(config.screenWidthDp, config.screenHeightDp) >= 600) return
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.read = true
+            connect(vm, fixture)
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            val empty = compose.onNodeWithText(uiString(R.string.agent_ws_empty_notifications_unread))
+            val opening = CountDownLatch(1)
+            fixture.inboxRefreshGate = opening
+            compose.onNodeWithTag("open-notifications").performClick()
+            compose.waitUntil(10_000) { vm.agent.inbox.value.loading }
+            compose.onNodeWithTag("notice-progress").assertDoesNotExist()
+            compose.onNodeWithTag("agent-skeleton").assertDoesNotExist()
+            compose.onNodeWithTag("wildstring-refresh").assertDoesNotExist()
+            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_refresh_notifications)).assertDoesNotExist()
+            val list = compose.onNodeWithTag("agent-notifications")
+            val original = empty.assertIsDisplayed().getBoundsInRoot()
+            opening.countDown()
+            compose.waitUntil(10_000) { !vm.agent.inbox.value.loading }
+            assertEquals(original, empty.getBoundsInRoot())
+
+            val pull = CountDownLatch(1)
+            fixture.inboxRefreshGate = pull
+            list.performTouchInput { swipeDown() }
+            compose.waitUntil(10_000) { vm.agent.inbox.value.loading }
+            compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
+            assertEquals(original, empty.getBoundsInRoot())
+            pull.countDown()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("wildstring-refresh").fetchSemanticsNodes().isEmpty() }
+            assertEquals(0, fixture.writes.get())
+        } finally {
+            fixture.inboxRefreshGate?.countDown()
+            compose.runOnIdle { vm.repository.session.invalidate() }
+        } }
+    }
+
     @Test fun markAllReadShowsOneProgressUntilRefreshAndKeepsRowsOnFailure() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -366,14 +445,32 @@ class AgentWorkspaceTest {
 
             val manualRefreshGate = CountDownLatch(1)
             fixture.inboxRefreshGate = manualRefreshGate
-            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_refresh_notifications)).performClick()
+            val phone = minOf(config.screenWidthDp, config.screenHeightDp) < 600
+            val title = compose.onNodeWithText("新草案待确认")
+            val original = title.getBoundsInRoot()
+            if (phone) {
+                compose.onNodeWithTag("agent-notifications").performTouchInput { swipeDown() }
+            } else {
+                compose.onNodeWithContentDescription(uiString(R.string.agent_ws_refresh_notifications)).performClick()
+            }
             compose.waitUntil(15_000) { vm.agent.inbox.value.loading }
-            compose.onAllNodes(progress).assertCountEquals(1)
-            compose.onAllNodesWithTag("notice-progress").assertCountEquals(1)
-            compose.onNodeWithText(uiString(R.string.refreshing)).assertExists()
-            compose.onNodeWithText("新草案待确认").assertExists()
+            if (phone) {
+                val indicator = compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed().getBoundsInRoot()
+                assertTrue(indicator.left >= compose.onNodeWithTag("notice-filter-all").getBoundsInRoot().right)
+                compose.onNodeWithTag("notice-progress").assertDoesNotExist()
+                assertEquals(original, title.getBoundsInRoot())
+                capture("notifications-pull.png")
+            } else {
+                compose.onAllNodes(progress).assertCountEquals(1)
+                compose.onAllNodesWithTag("notice-progress").assertCountEquals(1)
+                compose.onNodeWithText(uiString(R.string.refreshing)).assertExists()
+            }
+            title.assertIsDisplayed()
             manualRefreshGate.countDown()
-            compose.waitUntil(15_000) { compose.onAllNodesWithTag("notice-progress").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasTestTag("notice-progress") or hasTestTag("wildstring-refresh")).fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(original, title.getBoundsInRoot())
         } finally {
             fixture.readAllGate?.countDown(); fixture.inboxRefreshGate?.countDown()
             compose.runOnIdle { vm.repository.session.invalidate() }
@@ -429,6 +526,65 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("assistant-context").assertDoesNotExist()
             assertFalse(fixture.requests.any { it.first.endsWith("/messages") })
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun composingRewritingAndNewlinesWaitForExplicitSendAndFailureKeepsDraft() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            compose.runOnIdle { vm.settings.appearance(theme) }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            val ready = hasTestTag("agent-chat-input") and isEnabled()
+            compose.waitUntil(15_000) { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+            val input = compose.onNodeWithTag("agent-chat-input")
+            val send = compose.onNodeWithTag("agent-chat-send")
+            input.performClick().assertIsFocused()
+            // Let the system IME finish attaching before taking over its connection.
+            val view = compose.runOnIdle { requireNotNull(compose.activity.currentFocus) }
+            val ime = WindowInsetsCompat.Type.ime()
+            compose.runOnIdle { ViewCompat.getWindowInsetsController(view)?.hide(ime) }
+            compose.waitUntil(10_000) {
+                compose.runOnIdle { ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == false }
+            }
+            val connection = compose.runOnIdle { requireNotNull(view.onCreateInputConnection(EditorInfo())) }
+            compose.runOnIdle {
+                connection.commitText("海边的风", 1)
+                connection.setComposingText("hen", 1)
+            }
+            input.assertTextContains("海边的风hen").performImeAction()
+            send.assertIsEnabled()
+            compose.runOnIdle { connection.commitText("很轻", 1) }
+            input.assertTextContains("海边的风很轻")
+            compose.runOnIdle {
+                connection.setSelection(4, 6)
+                connection.setComposingText("非常", 1)
+                connection.setComposingText("非常轻柔", 1)
+                connection.commitText("非常轻柔。", 1)
+            }
+            input.performKeyInput { pressKey(Key.Enter) }
+            input.performTextInput("再推荐一首歌")
+            val finalText = "海边的风非常轻柔。\n再推荐一首歌"
+            input.assertTextContains(finalText)
+            auditShot("assistant-rewritten-draft")
+            fun messages() = fixture.requests.filter { it.first.endsWith("/messages") }.map { it.second.text("content") }
+            assertTrue(messages().isEmpty())
+
+            input.performTextReplacement("海".repeat(8001))
+            send.assertIsNotEnabled()
+            input.performImeAction()
+            assertTrue(messages().isEmpty())
+            input.performTextReplacement(finalText)
+            fixture.rejectMessage = true
+            input.performImeAction()
+            compose.waitUntil(15_000) { messages().isNotEmpty() && compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf(finalText), messages())
+            input.assertTextContains(finalText)
+            fixture.rejectMessage = false
+            send.assertIsEnabled().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf(finalText, finalText), messages())
+            input.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
     }
     @Test fun gapLookupUsesOnlyNamedArtistsAndOffersRetry() {
         val vm = vm()

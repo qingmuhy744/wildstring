@@ -21,7 +21,6 @@
     <string name="ink_re_recognize">重新识别</string>
     <string name="ink_copy_text">复制文字</string>
     <string name="ink_no_text">没认出文字，请换个选区或语言重试。</string>
-    <string name="ink_preparing">正在准备识别…</string>
     <string name="ink_progress">正在识别 %1$d / %2$d 页</string>
     <string name="ink_progress_selection">正在识别所选笔迹…</string>
     <string name="ink_model_missing">需要先下载%1$s手写识别语言包</string>
@@ -62,8 +61,11 @@
     <string name="search_notes_partial_failed">%1$d 页识别失败</string>
     <string name="search_mode_books">书目</string>
     <string name="search_mode_notes">笔记</string>
-    <string name="search_notes_placeholder">搜索所有书的笔记与划线</string>
     <string name="search_notes_empty">输入关键词以检索个人笔记</string>
+    <string name="shelf_ink_hint">PDF 手写笔迹识别成文字后才能搜到。</string>
+    <string name="shelf_ink_get_model">去下载%1$s手写识别包</string>
+    <string name="shelf_ink_downloading">正在下载%1$s识别包，完成后可在本书「批注」里识别笔迹。</string>
+    <string name="shelf_ink_check">打开 PDF 的「批注」，识别手写笔迹或校正文字。</string>
     <string name="search_notes_no_matches">没有匹配的笔记</string>
     <string name="search_kind_ink">手写</string>
     <string name="search_kind_note">笔记</string>

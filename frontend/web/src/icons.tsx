@@ -1,6 +1,26 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  light: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+    </>
+  ),
+  dark: <path d="M20.7 14.4a9 9 0 0 1-11.1-11.1 9 9 0 1 0 11.1 11.1Z" />,
+  system: (
+    <>
+      <rect x="2.5" y="4" width="19" height="13" rx="2" />
+      <path d="M12 17v3m-4 0h8" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M3 7h4m5 0h9M3 17h9m5 0h4" />
+      <circle cx="9.5" cy="7" r="2.5" />
+      <circle cx="14.5" cy="17" r="2.5" />
+    </>
+  ),
   pin: (
     <>
       <path d="M15 3l6 6-3 1-4 5v3l-8-8h3l5-4z" />
@@ -142,6 +162,11 @@ const paths = {
       <path d="m9 11 5 4-5 4ZM18 11v8M4 5h16M4 8h8" />
     </>
   ),
+  transcript: (
+    <path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8M8 12h8M8 16h4" />
+  ),
+  saved: <path d="M5 10l4 4L19 4M4 16v4h16v-4" />,
+  queued: <path d="M4 5h16M4 10h11M4 15h5M12 17l3 3 6-7" />,
   queue: (
     <>
       <path d="M4 5h16M4 10h11M4 15h7M18 12v8m-4-4h8" />

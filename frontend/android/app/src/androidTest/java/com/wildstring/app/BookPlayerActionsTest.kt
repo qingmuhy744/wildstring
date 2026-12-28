@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -25,11 +27,14 @@ import com.wildstring.app.data.ChapterVisit
 import com.wildstring.app.ui.ChapterVisits
 import com.wildstring.app.ui.EbookContentsRow
 import com.wildstring.app.ui.HapticSettings
+import com.wildstring.app.ui.LocalDarkAppearance
 import com.wildstring.app.ui.LocalTactileFeedback
 import com.wildstring.app.ui.TactileKind
 import com.wildstring.app.ui.BookPlaybackState
 import com.wildstring.app.ui.BookPlayerActions
 import com.wildstring.app.ui.BookPlayerChapterList
+import com.wildstring.app.ui.BookTabs
+import com.wildstring.app.ui.ChapterSearchButton
 import com.wildstring.app.ui.darkColors
 import com.wildstring.app.ui.lightColors
 import java.util.Locale
@@ -41,6 +46,71 @@ import org.junit.Test
 class BookPlayerActionsTest {
     @get:Rule val compose = createComposeRule()
     private val dark = InstrumentationRegistry.getArguments().getString("auditTheme") == "dark"
+
+    @Test fun bookTabsKeepEqualTouchTargetsAcrossSelectionsAndLargeText() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var selected by mutableIntStateOf(0)
+        var large by mutableStateOf(false)
+        var ai by mutableStateOf(true)
+        compose.setContent {
+            val strings = remember(large) {
+                context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+                    setLocale(if (large) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE)
+                }).resources
+            }
+            CompositionLocalProvider(
+                LocalDarkAppearance provides dark,
+                LocalDensity provides Density(LocalDensity.current.density, if (large) 2f else 1f),
+            ) {
+                MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
+                            val labels = listOfNotNull(
+                                strings.getString(R.string.pod_player_tab_cover),
+                                strings.getString(R.string.pod_player_tab_transcript),
+                                if (ai) strings.getString(R.string.book_ask_ai) else null,
+                            )
+                            BookTabs(labels, selected, { selected = it }, Modifier.width(280.dp))
+                        }
+                    }
+                }
+            }
+        }
+        val tabs = List(3) { compose.onNodeWithTag("book-tab-$it") }
+        fun checkTabs(count: Int) = tabs.take(count).map { node ->
+            node.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertFalse("Tab ${layout.layoutInput.text.text} overflows ${layout.size}", layout.hasVisualOverflow)
+            assertEquals("Keep ${layout.layoutInput.text.text} on one line", 1, layout.lineCount)
+            node.fetchSemanticsNode().boundsInRoot
+        }.also { bounds ->
+            bounds.zipWithNext { left, right ->
+                assertEquals(left.width, right.width, 1f)
+                assertEquals(left.right, right.left, 1f)
+                assertEquals(left.center.y, right.center.y, 1f)
+            }
+        }
+        for (largeText in listOf(false, true)) {
+            compose.runOnIdle { large = largeText }
+            val before = checkTabs(3)
+            tabs[0].assertIsSelected()
+            tabs[1].performClick().assertIsSelected()
+            tabs[0].assertIsNotSelected()
+            assertEquals(before, checkTabs(3))
+            compose.mainClock.advanceTimeBy(320)
+            auditShot(if (largeText) "book-tabs-large" else "book-tabs")
+            tabs[2].performClick().assertIsSelected()
+            tabs[0].performClick()
+        }
+        compose.runOnIdle { ai = false }
+        tabs[2].assertDoesNotExist()
+        checkTabs(2)
+        compose.mainClock.advanceTimeBy(320)
+        auditShot("book-tabs-no-ai")
+    }
 
     @Test fun actionsStayAlignedAcrossRatesLanguagesAndFontScales() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -196,14 +266,18 @@ class BookPlayerActionsTest {
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
-                            BookPlayerChapterList(
-                                chapters, activeIndex = played, playing = played >= 0,
-                                positionMs = { 432_000L },
-                                visits = ChapterVisits(mapOf(1 to ChapterVisit(completed = true), 3 to ChapterVisit(positionMs = 50_000))),
-                                modifier = Modifier.padding(16.dp).heightIn(max = 480.dp),
-                                onEdit = if (editable) ({ edited = it }) else null,
-                                onSelect = { played = it },
-                            )
+                            val search = remember { mutableStateOf<TextFieldState?>(null) }
+                            Column {
+                                ChapterSearchButton(chapters.size, search)
+                                BookPlayerChapterList(
+                                    chapters, search, activeIndex = played, playing = played >= 0,
+                                    positionMs = { 432_000L },
+                                    visits = ChapterVisits(mapOf(1 to ChapterVisit(completed = true), 3 to ChapterVisit(positionMs = 50_000))),
+                                    modifier = Modifier.padding(16.dp).heightIn(max = 480.dp),
+                                    onEdit = if (editable) ({ edited = it }) else null,
+                                    onSelect = { played = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -236,7 +310,15 @@ class BookPlayerActionsTest {
 
         val hidden = chapters[20]
         val search = compose.onNode(hasSetTextAction())
-        search.performTextReplacement("21")
+        search.assertDoesNotExist()
+        val openSearch = compose.onNodeWithContentDescription(uiString(R.string.books_search_chapters))
+        openSearch.performClick()
+        search.assertIsFocused().performTextReplacement("21")
+        compose.onNodeWithContentDescription(uiString(R.string.books_close_search)).performClick()
+        search.assertDoesNotExist()
+        row.assertIsDisplayed()
+        openSearch.performClick()
+        search.assertIsFocused().performTextReplacement("21")
         search.performImeAction()
         compose.onNodeWithText(uiString(R.string.books_no_matching_chapters)).assertIsDisplayed()
         compose.onNodeWithText(uiString(R.string.books_show_hidden_chapters, 1)).performClick()

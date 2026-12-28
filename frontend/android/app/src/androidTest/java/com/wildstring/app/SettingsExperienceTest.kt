@@ -1,5 +1,7 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
@@ -50,6 +52,7 @@ class SettingsExperienceTest {
                             queuePolls.incrementAndGet()
                             json("{}")
                         }
+                        path.endsWith("/playback/state") -> json("""{"version":1,"device_id":"peer","track_ids":["one","two"],"index":0,"position_ms":1000,"mode":"sequential","playback_state":"paused"}""")
                         path.endsWith("/auth/logout") -> MockResponse().setResponseCode(204)
                         path.endsWith("/albums") -> json("""{"items":[{"id":"settings-album","title":"中文专辑名","artists":["测试艺人"],"track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") || path.endsWith("/playlists") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
@@ -68,7 +71,8 @@ class SettingsExperienceTest {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         runBlocking { vm.connect(fixture.server.url("/").toString(), "settings-test", "public-test-password", true).join() }
         compose.waitUntil(15_000) { vm.state.value.connected && !vm.state.value.loading && vm.state.value.albums.isNotEmpty() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Discover").fetchSemanticsNodes().isNotEmpty() }
+        val discover = if (fixture.language == "zh") "发现" else "Discover"
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(discover).fetchSemanticsNodes().isNotEmpty() }
         return vm
     }
 
@@ -100,6 +104,126 @@ class SettingsExperienceTest {
         screenshot.recycle()
     }
 
+    @Test fun backRevealsStationaryNavigationAndKeepsTheSettingsBarInPlace() {
+        Fixture().use { fixture ->
+            val clock = compose.mainClock
+            fun x(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().singleOrNull()?.positionInRoot?.x
+            val scale = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+            val original = android.provider.Settings.Global.getFloat(compose.activity.contentResolver, scale, 1f)
+            fun systemMotion(value: Float) {
+                val command = "settings put global $scale $value"
+                ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+                compose.waitUntil(5_000) { android.animation.ValueAnimator.areAnimatorsEnabled() == (value > 0f) }
+            }
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+            try {
+                systemMotion(0f)
+                connect(fixture)
+                systemMotion(1f)
+                compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+                val nav = if (x("navigation-rail") != null) "rail-settings" else "nav-library"
+                val home = checkNotNull(x(nav))
+                settings()
+                val split = x("settings-two-pane") != null
+                category("playback")
+                capture("settings-playback.png")
+                val problems = mutableListOf<String>()
+                if (!split) {
+                    clock.autoAdvance = false
+                    compose.onNodeWithTag("settings-back").performClick()
+                    val back = mutableListOf<Float>()
+                    val detail = mutableListOf<Float>()
+                    repeat(22) {
+                        clock.advanceTimeByFrame()
+                        back += checkNotNull(x("settings-back"))
+                        x("setting-quality")?.let { detail += it }
+                    }
+                    problems += MotionAssertions.staysPut("settings back button", back)
+                    if (detail.size < 4 || detail.last() - detail.first() < MotionAssertions.MIN_TRAVEL_PX) {
+                        problems += "Detail disappeared without transitioning: $detail"
+                    }
+                    problems += MotionAssertions.continuousCurve("return to categories", detail)
+                    clock.autoAdvance = true
+                    compose.onNodeWithTag("setting-category-playback").assertIsDisplayed()
+                }
+                clock.autoAdvance = false
+                compose.onNodeWithTag("settings-back").performClick()
+                val page = mutableListOf<Float>()
+                val button = mutableListOf<Float>()
+                val navigation = mutableListOf<Float>()
+                repeat(22) {
+                    clock.advanceTimeByFrame()
+                    x("settings-page")?.let { page += it }
+                    x("settings-back")?.let { button += it }
+                    x(nav)?.let { navigation += it }
+                }
+                val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+                if (output != null) File(output, "settings-frames.txt").writeText(
+                    "Page $page\nBack $button\nNavigation $navigation\n",
+                )
+                if (page.size < 4 || page.last() - page.first() < MotionAssertions.MIN_TRAVEL_PX) {
+                    problems += "Settings disappeared without transitioning: $page"
+                }
+                problems += MotionAssertions.continuousCurve("settings exit", page)
+                problems += MotionAssertions.movesTogether("settings and its back button", page, button)
+                assertEquals("Navigation should be available throughout Back", 22, navigation.size)
+                problems += MotionAssertions.staysPut("catalog navigation", listOf(home) + navigation)
+                assertTrue("Page $page, button $button, navigation $navigation: $problems", problems.isEmpty())
+                compose.onNodeWithTag("settings-page").assertDoesNotExist()
+                assertEquals(home, checkNotNull(x(nav)), 1f)
+                clock.autoAdvance = true
+                capture("catalog-return.png")
+
+                for (system in listOf(false, true)) {
+                    systemMotion(if (system) 0f else 1f)
+                    compose.runOnIdle { vm.settings.interfaceAnimations(system) }
+                    settings()
+                    clock.autoAdvance = false
+                    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                    clock.advanceTimeByFrame()
+                    compose.onNodeWithTag("settings-page").assertDoesNotExist()
+                    assertEquals(home, checkNotNull(x(nav)), 1f)
+                    clock.autoAdvance = true
+                }
+            } finally {
+                clock.autoAdvance = true
+                systemMotion(original)
+                compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+                runBlocking { vm.logout().join() }
+            }
+        }
+    }
+
+    @Test fun handoffChoiceRevealsManualQueueAndKeepsBothActionsReachable() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.settings.appearance("light"); vm.syncMode("ask") }
+                settings()
+                category("playback")
+                compose.onNodeWithText(compose.activity.getString(R.string.handoff_ask_option)).performScrollTo().assertIsDisplayed()
+                capture("handoff-settings.png")
+                compose.onNodeWithText(compose.activity.getString(R.string.settings_music_handoff)).performScrollTo().performClick()
+                compose.onNodeWithTag("handoff-ask").assertIsSelected()
+                compose.onNodeWithTag("handoff-load").assertDoesNotExist()
+                capture("handoff-choices.png")
+                compose.onNodeWithTag("handoff-off").performClick()
+                compose.onNodeWithTag("handoff-off").assertIsSelected()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("handoff-load").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("handoff-upload").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithTag("handoff-load").assertIsDisplayed().assertIsEnabled()
+                capture("handoff-manual.png")
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                capture("handoff-manual-dark.png")
+                compose.onNodeWithTag("handoff-manual").performClick()
+                compose.onNodeWithTag("handoff-load").assertDoesNotExist()
+            } finally {
+                compose.runOnIdle { vm.syncMode("ask"); vm.settings.appearance("system") }
+                runBlocking { vm.logout().join() }
+            }
+        }
+    }
+
     @Test fun downloadPollingStopsAndResumesWithTheScreen() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
@@ -117,6 +241,55 @@ class SettingsExperienceTest {
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
                 compose.waitUntil(10_000) { fixture.queuePolls.get() > stoppedAt }
             } finally { runBlocking { vm.logout().join() } }
+        }
+    }
+
+    @Test fun developerLogRequiresOptInAndDiscardsWhenDisabled() {
+        Fixture().use { fixture ->
+            fixture.language = "zh"
+            val vm = connect(fixture)
+            try {
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
+                settings()
+                capture("settings-landing.png")
+                category("about")
+                val options = compose.onNodeWithTag("setting-developer-options")
+                options.performScrollTo().assertTextContains(uiString(R.string.diagnostics_idle))
+                capture("developer-entry.png")
+                options.performClick()
+                val logging = compose.onNodeWithTag("debug-log")
+                logging.assertIsOff()
+                compose.onNodeWithTag("preview-log").assertDoesNotExist()
+                capture("diagnostics-off.png")
+                logging.performClick()
+                compose.onNodeWithTag("debug-detail").assertIsOff().performClick().assertIsOn()
+                capture("diagnostics-on.png")
+                compose.onNodeWithTag("preview-log").performScrollTo().performClick()
+                val report = compose.onNodeWithTag("diagnostics-report")
+                report.assertTextContains("diagnostics started", substring = true)
+                report.assertTextContains("diagnostics detail_on", substring = true)
+                assertFalse(DiagnosticLog.report().contains("settings-test"))
+                capture("diagnostics-preview.png")
+                compose.onNodeWithTag("copy-log").performClick()
+                compose.onNodeWithText(uiString(R.string.copied)).assertExists()
+                androidx.test.espresso.Espresso.pressBack()
+                logging.assertIsOn()
+                androidx.test.espresso.Espresso.pressBack()
+                options.assertTextContains(uiString(R.string.diagnostics_active)).performClick()
+                logging.performClick().assertIsOff()
+                assertTrue(DiagnosticLog.report().isEmpty())
+                assertEquals(0L, DiagnosticLog.detailUntil.value)
+                logging.performClick()
+                compose.onNodeWithTag("clear-log").performScrollTo().performClick()
+                assertTrue(DiagnosticLog.report().isEmpty())
+                logging.performClick().assertIsOff()
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system") }
+                DiagnosticLog.enable(false)
+                runBlocking { vm.logout().join() }
+            }
         }
     }
 
@@ -157,7 +330,6 @@ class SettingsExperienceTest {
                 compose.onNodeWithTag("setting-inbox").assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.settings_research)).assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.settings_notifications)).assertIsDisplayed()
-                compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
                 compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
                 compose.onNodeWithTag("agent-tab-drafts").assertDoesNotExist()
                 for (theme in listOf("light", "dark")) {
@@ -226,6 +398,14 @@ class SettingsExperienceTest {
                 compose.waitUntil(20_000) { compose.onAllNodesWithTag("settings-two-pane").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("setting-category-playback").assertIsSelected()
                 compose.onNodeWithTag("setting-quality").assertIsDisplayed()
+                category("appearance")
+                compose.onNodeWithTag("setting-theme-light").performClick()
+                compose.onNodeWithTag("setting-theme-light").assertIsSelected()
+                capture("settings-tablet-appearance-light.png")
+                compose.onNodeWithTag("setting-theme-dark").performClick()
+                compose.onNodeWithTag("setting-theme-dark").assertIsSelected()
+                capture("settings-tablet-appearance-dark.png")
+                compose.onNodeWithTag("setting-theme-light").performClick()
                 category("storage")
                 compose.onNodeWithTag("setting-category-storage").assertIsSelected()
                 capture("settings-tablet-landscape-light.png")

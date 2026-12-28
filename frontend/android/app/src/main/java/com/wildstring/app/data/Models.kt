@@ -15,12 +15,6 @@ data class Account(val id: String, val username: String,
     /** Interface language stored on the account: "auto" | "zh" | "en". */
     val language: String? = null) {
     val isOwner: Boolean get() = profile == "owner"
-    @get:StringRes
-    val profileLabelRes: Int get() = when (profile) {
-        "owner" -> R.string.model_profile_owner
-        else -> R.string.model_profile_user
-    }
-    val profileLabel: String get() = AppLanguage.string(profileLabelRes)
 }
 data class ProfileUpdate(
     val version: Int,

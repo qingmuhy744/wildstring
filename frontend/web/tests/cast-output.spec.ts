@@ -2774,6 +2774,8 @@ test.describe('播客投放书签', () => {
       duration_ms: 1800000,
     });
     await expect.poll(() => writes.at(-1)).toMatchObject({ event: 'pause', position_seconds: 910 });
+    // A subsequent progress tick can arrive before the next poll. Check the first resume write.
+    const resumeAt = writes.length;
     await compact.getByRole('button', { name: '播放', exact: true }).click();
     await expect.poll(() => commands.at(-1)?.action).toBe('resume');
     await sendCastState(page, {
@@ -2784,7 +2786,9 @@ test.describe('播客投放书签', () => {
       position_ms: 910000,
       duration_ms: 1800000,
     });
-    await expect.poll(() => writes.at(-1)).toMatchObject({ event: 'play', position_seconds: 910 });
+    await expect
+      .poll(() => writes[resumeAt])
+      .toMatchObject({ id: 'radio-5', event: 'play', position_seconds: 910, intent: 'resume' });
 
     // Switch back to Music M and verify manual next -> Podcast B under ask mode
     await queuePanel.getByRole('listitem').first().locator('.track-title').click();

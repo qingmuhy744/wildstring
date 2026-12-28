@@ -941,6 +941,20 @@ test('续听界面桌面与手机浅深主题视觉证据', async ({ page }, inf
   const shot = async (name: string) => {
     for (const width of [1360, 390]) {
       await page.setViewportSize({ width, height: 900 });
+      if (name === 'show') {
+        const badge = page
+          .locator('.podcast-episode-row')
+          .first()
+          .getByText('已听至 0:07', { exact: true });
+        await badge.evaluate((element) =>
+          element.scrollIntoView({ block: 'center', behavior: 'instant' }),
+        );
+        await expect(badge).toBeInViewport({ ratio: 1 });
+        const bounds = (await badge.boundingBox())!;
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(
+          (await page.locator('.player').boundingBox())!.y,
+        );
+      }
       if (name === 'menu') {
         const trigger = page
           .locator('.podcast-episode-row')

@@ -16,17 +16,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
 
 /** Three strings respond to the pull, then gently oscillate while the real request runs. */
-@Composable internal fun WildRefreshIndicator(refreshing: Boolean, state: PullToRefreshState, modifier: Modifier = Modifier) {
+@Composable internal fun WildRefreshIndicator(
+    refreshing: Boolean, state: PullToRefreshState, modifier: Modifier = Modifier, topPadding: Dp = 12.dp,
+) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val pull = state.distanceFraction.coerceIn(0f, 1f)
     if (!refreshing && pull <= 0f) return
     val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
     val phase = if (refreshing && motionAllowed) rememberWildStringPhase().value else 0f
-    Surface(modifier.padding(top = 12.dp).size(48.dp).graphicsLayer {
+    Surface(modifier.padding(top = topPadding).size(48.dp).graphicsLayer {
         alpha = if (refreshing) 1f else pull
         scaleX = .75f + .25f * pull; scaleY = scaleX
     }.testTag("wildstring-refresh").semantics { contentDescription = if (refreshing) resources.getString(R.string.refreshing) else resources.getString(R.string.release_to_refresh) },

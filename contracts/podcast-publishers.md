@@ -20,6 +20,10 @@
   `{publisher:{id,name,podcast_count},podcasts:[PodcastSummary]}`。
   只含个人节目及已勾选的授权目录节目，数量及未听统计按该范围计算。未知或没有可见节目的出品方 ID 返回 404。
 
+## 节目详情
+
+Web 和 Android 保留来源作者。没有关联时隐藏出品方一栏。有关联时可点出品方查看[当前浏览范围](multiple-libraries.md#播客)内的其他节目。作者和出品方同名时只显示一个可点击的署名。只有可编辑节目资料的账号才能从详情页右上角「更多操作」进入「设置出品方」。
+
 ## 手动确认、修改和解除
 
 `PUT /api/v1/podcasts/{podcast_id}/publisher` 要求客户端标头和

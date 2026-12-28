@@ -44,7 +44,7 @@ make android-locks              # 修改依赖后刷新锁与 SHA-256 校验元�
 
 `ANDROID_HOME` 指向本机 SDK，`JAVA_HOME` 指向 JDK；`local.properties` 只用于本机且不跟踪。Gradle Wrapper、版本目录与依赖校验资料入库，构建缓存、APK 和签名私钥不提交。
 
-`make android-ci` 的安装包位于 `artifacts/android/`，包含 `wildstring-<version>-debug.apk`与 `SHA256SUMS`。GitHub 的 **Android APK** 工作流通过后，在该次运行的 **Artifacts → wildstring-android-debug** 下载并解压 ZIP 后安装 APK。原有 Python/Web/Docker CI 继续独立运行。
+`make android-ci` 的安装包位于 `artifacts/android/`，包含 `wildstring-<version>-debug.apk`与 `SHA256SUMS`。GitHub 的 **Android APK** 工作流通过后，在该次运行的 **Artifacts → wildstring-android-debug** 下载并解压 ZIP 后安装 APK。
 
 日常交互与手动验证可直接执行 `make android-emu`（启动/复用手机模拟器 `emulator-5566` 并安装 Dev APK）、`make android-emu-pad`（平板 `emulator-5568`）与 `make android-emu-stop`；从 macOS 等远端开发机轻量操作无头模拟器（`SSH 转发 + scrcpy`）、接入 Android Studio 调试以及 SD-WAN 实体真机无线装包方法，见 [开发与本地部署](../../docs/development.md#android-本地与远程设备调试)。
 
@@ -52,7 +52,7 @@ make android-locks              # 修改依赖后刷新锁与 SHA-256 校验元�
 
 手动模拟器 CI 另启动一次性合成曲库，并通过 `ANDROID_TEST_ARGS=-Pandroid.testInstrumentationRunnerArguments.realBackend=http://10.0.2.2:19882/` 运行真实 API 集成。该参数只允许指向临时测试实例，使用固定的公开测试账号，会创建／删除测试歌单及修改测试曲目。不要指向个人服务器。
 
-设备测试用 `UiAutomation.takeScreenshot()` 生成手机和平板 PNG，写入 AGP 传入的 `additionalTestOutputDir`，在测试卸载应用前自动取回到 `frontend/android/app/build/outputs/connected_android_test_additional_output/`。Actions 的 `android-test-reports` 同时保存这些截图及失败截图。手工查看本地已连接设备时，也可用 `adb exec-out screencap -p > screenshot.png` 保存当前屏幕。
+设备测试用 Compose 或 `UiAutomation.takeScreenshot()` 生成手机和平板 PNG。运行 `make android-instrumented-test` 时在 `artifacts/android-instrumented/` 按轮次和尝试次数查看截图。使用 Gradle 连接设备运行时，AGP 将额外输出取回到 `frontend/android/app/build/outputs/connected_android_test_additional_output/`。Actions 模拟器回归将实际采集到的截图随 `android-test-reports-shard-*` 上传。常规构建的 `android-test-reports` 只收集构建报告。手工查看本地已连接设备时，也可用 `adb exec-out screencap -p > screenshot.png` 保存当前屏幕。
 
 本地 debug 包 ID 为 `com.wildstring.app.dev`。本地默认使用本机 debug 签名，CI Dev 包使用固定签名。签名不同的包互换安装时需先卸载旧包，卸载会清空本机连接和队列。签名与安装说明见 [CI/CD 与发布](../../docs/releasing.md)。
 

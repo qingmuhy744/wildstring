@@ -49,54 +49,7 @@ fun nextEpisode(
     preference: PodcastContinuePreference = PodcastContinuePreference(),
 ): PodcastEpisode? {
     if (!preference.enabled) return null
-    // §5: the current show is the boundary; never merge episodes from another show.
-    if (detail.podcast.id != current.podcastId) return null
-    val episodes = detail.episodes.filter { it.podcastId == current.podcastId }
-    val ordered = when (preference.order) {
-        PodcastContinueOrder.FOLLOW -> episodes
-        PodcastContinueOrder.OLDEST_FIRST -> episodes.sortedBy { podcastPublishedMillis(it.pubDate) }
-        PodcastContinueOrder.NEWEST_FIRST -> episodes.sortedByDescending { podcastPublishedMillis(it.pubDate) }
-        PodcastContinueOrder.OFF -> return null
-    }
-    val index = ordered.indexOfFirst { it.id == current.id }
-    if (index < 0) return null
-    return ordered.drop(index + 1).firstOrNull { episode ->
-        !preference.skipCompleted || !episode.isCompleted(progress)
-    }
-}
-
-/**
- * Auto-continue writes no queue entry. The derived episode is local playback only.
- */
-fun podcastQueueAutoContinue(episode: String): List<String> = listOf(episode)
-
-/** What show continuation should do after the current episode when the queue context is not advancing. */
-enum class PodcastEndAction { ADVANCE_QUEUE, CONTINUE, STOP }
-data class PodcastEndPlan(val action: PodcastEndAction, val episode: PodcastEpisode? = null)
-
-/**
- * Show continuation. [hasQueuedNext] is only for a queue-context playlist that still has a successor.
- * Show playback passes false so a non-empty queue cannot take over the show.
- */
-fun podcastEndPlan(
-    hasQueuedNext: Boolean,
-    current: PodcastEpisode,
-    detail: PodcastDetail,
-    progress: Map<String, EpisodeProgress> = emptyMap(),
-    preference: PodcastContinuePreference = PodcastContinuePreference(),
-): PodcastEndPlan {
-    if (hasQueuedNext) return PodcastEndPlan(PodcastEndAction.ADVANCE_QUEUE)
-    val next = nextEpisode(current, detail, progress, preference) ?: return PodcastEndPlan(PodcastEndAction.STOP)
-    return PodcastEndPlan(PodcastEndAction.CONTINUE, next)
-}
-
-/** Contract §5: adjacent episodes of the same show, following the list order (FOLLOW). */
-fun podcastAdjacentEpisodes(current: PodcastEpisode, detail: PodcastDetail): Pair<PodcastEpisode?, PodcastEpisode?> {
-    if (detail.podcast.id != current.podcastId) return null to null
-    val episodes = detail.episodes.filter { it.podcastId == current.podcastId }
-    val index = episodes.indexOfFirst { it.id == current.id }
-    if (index < 0) return null to null
-    return episodes.getOrNull(index - 1) to episodes.getOrNull(index + 1)
+    return podcastManualNeighbor(current, detail, preference, offset = 1, progress = progress)
 }
 
 /** Contract §5: podcasts never inherit music shuffle/repeat; any of them blocks auto-advance. */

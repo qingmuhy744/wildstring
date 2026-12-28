@@ -20,6 +20,25 @@ test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及
   await expect(page.locator('.pagination')).toHaveCount(0);
   const rail = page.getByRole('navigation', { name: '首字母定位' });
   await expect(rail.getByRole('button')).toHaveCount(28);
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (theme) =>
+        window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: theme })),
+      theme,
+    );
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const color = await page.getByRole('navigation', { name: '首字母定位' }).evaluate((rail) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = getComputedStyle(rail).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    });
+    expect(color[3]).toBeGreaterThan(200);
+    if (theme === 'light') expect(Math.min(...color.slice(0, 3))).toBeGreaterThan(200);
+    else expect(Math.max(...color.slice(0, 3))).toBeLessThan(60);
+  }
   await expect(rail.getByRole('button', { name: '定位到 C', exact: true })).toBeDisabled();
   const index = await (await page.request.get('/api/v1/browse-index?kind=tracks')).json();
   const last = index.groups.find((group: { key: string }) => group.key === 'Z');
@@ -93,6 +112,24 @@ test('字母拖动只预览，松手定位；增量失败保留列表并支持�
   await page.getByRole('button', { name: '重试加载', exact: true }).click();
   await expect(page.getByRole('button', { name: '重试加载', exact: true })).toHaveCount(0);
   await expect(page.locator('.browse-boundary').last()).toContainText('已到底');
+});
+
+test('从长列表进入管理中心后一次返回原位置和入口焦点', async ({ page }) => {
+  await login(page);
+  await tab(page, '专辑');
+  await expect(page.locator('.album-card').first()).toBeVisible();
+  const previous = await page.evaluate(() => {
+    window.scrollTo(0, 680);
+    return scrollY;
+  });
+  expect(previous).toBeGreaterThan(0);
+  const entry = page.getByRole('button', { name: '管理中心', exact: true });
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: '曲库概览' })).toBeVisible();
+  await page.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(entry).toBeFocused();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(previous);
 });
 
 test('专辑紧凑曲目、管理收进菜单，返回列表保留位置', async ({ page }, info) => {
