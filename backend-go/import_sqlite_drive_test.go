@@ -169,6 +169,12 @@ func TestImportSQLiteMusicDrive(t *testing.T) {
 		t.Fatal("account could not be reauthorized")
 	}
 	sync := object{"collection": "music", "library_id": lib}
+	data, _ := json.Marshal(sync)
+	req := httptest.NewRequest("POST", "/", bytes.NewReader(data))
+	if err := d.syncMusicLibrary(httptest.NewRecorder(), req, owner); err != failure(403, "library_access_required") {
+		t.Fatalf("a read-only member could rescan a restored Drive library: %v", err)
+	}
+	grantImportedMusic(t, s.db)
 	changed := post(d.syncMusicLibrary, sync)
 	again := post(d.syncMusicLibrary, sync)
 	if changed["updated"] != float64(1) || changed["added"] != float64(0) || again["visited"] != float64(0) || downloads != 1 {
