@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -200,15 +201,39 @@ type previewWriter struct {
 	opened func() error
 }
 
-func (p *previewWriter) WriteHeader(code int) { p.status = code; p.ResponseWriter.WriteHeader(code) }
+// A preview may come from a remote feed or an uploaded original. Never let the
+// browser infer a document type from the first bytes of an unknown stream.
+func (p *previewWriter) WriteHeader(code int) {
+	if p.status != 0 {
+		return
+	}
+	p.status = code
+	kind, _, _ := mime.ParseMediaType(p.Header().Get("Content-Type"))
+	switch kind {
+	case "application/octet-stream", "video/mp4", "text/plain", "application/pdf", "application/epub+zip", "multipart/byteranges":
+	default:
+		if !strings.HasPrefix(kind, "audio/") {
+			p.Header().Set("Content-Type", "application/octet-stream")
+		}
+	}
+	p.ResponseWriter.WriteHeader(code)
+}
+
 func (p *previewWriter) Write(data []byte) (int, error) {
+	if p.status == 0 {
+		if p.Header().Get("Content-Type") == "" {
+			p.Header().Set("Content-Type", "application/octet-stream")
+		}
+		p.WriteHeader(http.StatusOK)
+	}
 	n, err := p.ResponseWriter.Write(data)
-	if p.opened != nil && n > 0 && err == nil && (p.status == 0 || p.status == 200 || p.status == 206) {
+	if p.opened != nil && n > 0 && err == nil && (p.status == http.StatusOK || p.status == http.StatusPartialContent) {
 		err = p.opened()
 		p.opened = nil
 	}
 	return n, err
 }
+
 func (s *server) submissionPreview(w http.ResponseWriter, r *http.Request, u user) error {
 	v, _, err := s.reviewAccess(r, u, s.db, false)
 	if err != nil {

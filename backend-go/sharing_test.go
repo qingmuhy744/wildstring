@@ -13,6 +13,35 @@ import (
 	"testing"
 )
 
+func TestSubmissionPreviewResponseTypes(t *testing.T) {
+	for _, tc := range []struct {
+		code        int
+		media, want string
+	}{
+		{0, "", "application/octet-stream"},
+		{200, "text/html; charset=utf-8", "application/octet-stream"},
+		{206, "audio/mpeg", "audio/mpeg"},
+		{206, "multipart/byteranges; boundary=test", "multipart/byteranges; boundary=test"},
+		{200, "text/plain", "text/plain"},
+		{200, "application/pdf", "application/pdf"},
+	} {
+		out := httptest.NewRecorder()
+		w := previewWriter{ResponseWriter: out}
+		if tc.media != "" {
+			w.Header().Set("Content-Type", tc.media)
+		}
+		if tc.code != 0 {
+			w.WriteHeader(tc.code)
+		}
+		if _, err := w.Write([]byte("<title>Notes</title>")); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Result().Header.Get("Content-Type"); got != tc.want {
+			t.Errorf("preview %d %q: got %q, want %q", tc.code, tc.media, got, tc.want)
+		}
+	}
+}
+
 func TestSharingRolesAndPublication(t *testing.T) {
 	s, _ := readerTestServer(t)
 	ctx := t.Context()
