@@ -21,41 +21,6 @@ ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS choice_version intege
 ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS source_url text;
 `
 
-func (imp *sqliteImporter) importTrackCover(ctx context.Context, path, managed, format string, size int64) (string, string, error) {
-	source, err := os.OpenRoot(musicAlbumFolder(path))
-	if err != nil {
-		return "", "", err
-	}
-	defer source.Close()
-	name, err := filepath.Rel(source.Name(), path)
-	if err != nil {
-		return "", "", err
-	}
-	audio, err := source.Open(name)
-	if err != nil {
-		return "", "", err
-	}
-	info, probe, native, probeErr := probeAudioWithFallback(ctx, audio, size, format, path)
-	audio.Close()
-	media := imp.opts.mediaDir
-	if len(info.CoverData) > 0 {
-		rel, err := saveNativeCoverBytes(managed, media, info.CoverData, info.CoverExt)
-		return rel, "embedded", err
-	}
-	// A broken track can still have a valid sidecar.
-	if !native && probeErr == nil {
-		if data := readEmbeddedMusicCover(ctx, path, probe); len(data) > 0 {
-			rel, err := saveNativeCoverBytes(managed, media, data, coverExt(data))
-			return rel, "embedded", err
-		}
-	}
-	rel, origin, err := importSidecarCover(source, managed, media, name)
-	if err == nil && rel == "" && filepath.Dir(name) != "." {
-		return importSidecarCover(source, managed, media, filepath.Base(name))
-	}
-	return rel, origin, err
-}
-
 func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) error {
 	if err := imp.transferTables(ctx, tx, []sqliteTable{
 		{"provider_seen", "music_provider_seen", "track_id"},
@@ -79,6 +44,8 @@ func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) er
 		name    string
 		migrate func(context.Context, pgx.Tx) error
 	}{
+		{"intake_settings", imp.migrateIntakeSettings},
+		{"intake_items", imp.migrateIntakeItems},
 		{"artwork_choices", imp.migrateMusicArtwork},
 		{"loudness_analysis", imp.migrateMusicLoudness},
 		{"lastfm_users", imp.migrateLastfmUsers},
@@ -178,9 +145,8 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 	return nil
 }
 
-// Python hashes json.dumps([path, size, mtime_ns]). SQLite's json_quote escapes
-// controls and quotes, but Python also escapes non-ASCII UTF-16 code units.
-func sqliteLoudnessVersion(quoted string, size, mtime int64) string {
+// Python json.dumps escapes non-ASCII UTF-16 code units by default.
+func sqliteASCIIJSON(quoted string) string {
 	var path strings.Builder
 	for _, unit := range utf16.Encode([]rune(quoted)) {
 		if unit >= 127 {
@@ -189,7 +155,12 @@ func sqliteLoudnessVersion(quoted string, size, mtime int64) string {
 			path.WriteByte(byte(unit))
 		}
 	}
-	data := fmt.Sprintf("[%s, %d, %d]", path.String(), size, mtime)
+	return path.String()
+}
+
+// Python hashes json.dumps([path, size, mtime_ns]).
+func sqliteLoudnessVersion(quoted string, size, mtime int64) string {
+	data := fmt.Sprintf("[%s, %d, %d]", sqliteASCIIJSON(quoted), size, mtime)
 	sum := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(sum[:])
 }

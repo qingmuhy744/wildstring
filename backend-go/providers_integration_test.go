@@ -195,6 +195,15 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 	if remoteObject(record["effective"])["album"] != "Fixture album" {
 		t.Fatalf("effective metadata %v", record)
 	}
+	again := actor.request("GET", "/manage/tracks/song/metadata", nil, 200)
+	if !strings.HasPrefix(remoteText(remoteObject(again["origins"])["album"]), "musicbrainz:") {
+		t.Fatal("album source was not retained", again["origins"])
+	}
+	mdHistory := actor.request("GET", "/manage/tracks/song/history?kind=track_metadata", nil, 200)
+	entries := remoteItems(mdHistory["items"])
+	if len(entries) != 1 || remoteObject(entries[0])["source_ref"] != suggestion {
+		t.Fatal("missing online metadata history", mdHistory)
+	}
 	binding := actor.request("POST", "/lastfm/authorize", nil, 200)
 	consent, err := url.Parse(binding["url"].(string))
 	if err != nil {

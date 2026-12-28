@@ -286,9 +286,14 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
-	var p agentInspection
+	var p struct {
+		agentInspection
+		ManualAI          bool           `json:"_manual_ai_authorized"`
+		ConnectionVersion int            `json:"_connection_version"`
+		Versions          map[string]int `json:"metadata_versions"`
+	}
 	var counts map[string]int
-	if json.Unmarshal(pRaw, &p) != nil || json.Unmarshal(countsRaw, &counts) != nil {
+	if json.Unmarshal(pRaw, &p) != nil || json.Unmarshal(countsRaw, &counts) != nil || p.UseAI && p.ConnectionID == nil {
 		s.agentFinishTask(id, "failed", "agent_task_data_invalid", nil)
 		return
 	}
@@ -355,6 +360,11 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 			record = agentInspectTrack(track, index, p.Rules)
 		}
 		issues, _ := record["issues"].([]string)
+		if version, present := p.Versions[ids[i]]; present && record["metadata_version"] != nil && record["metadata_version"] != version {
+			issues = append(issues, "object_version_changed")
+			record["issues"] = issues
+			counts["skipped"]++
+		}
 		counts["issues"] += len(issues)
 		counts["processed"]++
 		rawCounts, _ := json.Marshal(counts)
@@ -389,13 +399,18 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 			s.agentFinishTask(id, "paused_authorization", "permission_required", nil)
 			return
 		}
-		if err = agentCheckTaskConnection(ctx, s.db, u, p, schedule != nil); err != nil {
-			s.agentFinishTask(id, "paused_authorization", "background_authorization_required", nil)
+		if counts["calls"] >= p.MaxCalls {
+			s.agentFinishTask(id, "paused_budget", "agent_task_budget_exhausted", nil)
 			return
 		}
 		c, err := s.agentConnection(ctx, u, *p.ConnectionID)
 		if err != nil {
 			s.agentFinishTask(id, "paused_authorization", "ai_connection_not_found", nil)
+			return
+		}
+		manual := p.ManualAI && schedule == nil && p.ConnectionVersion > 0
+		if !c.Enabled || !manual && !c.BackgroundAllowed || p.ConnectionVersion > 0 && p.ConnectionVersion != c.Version {
+			s.agentFinishTask(id, "paused_authorization", "background_authorization_changed", nil)
 			return
 		}
 		sample := []json.RawMessage{}

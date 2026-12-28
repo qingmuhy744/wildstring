@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS go_agent_drafts (
 ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'playlist';
 ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS preview_digest text;
 ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS creation_fingerprint text;
+ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS creation_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS go_agent_draft_creation_key ON go_agent_drafts(user_id,creation_key) WHERE creation_key IS NOT NULL;
 ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS before_values jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS revert_values jsonb;
 ALTER TABLE go_agent_drafts ADD COLUMN IF NOT EXISTS reverted_at timestamptz;
@@ -69,9 +71,11 @@ func (s *server) registerAgentDrafts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/agent/drafts/{draft}/accept", s.protected(s.agentAcceptDraft))
 }
 
+const mcpRevertibleKinds = `('playlist','metadata','metadata_batch','album_metadata','lyrics','podcast_transcript_review','book_transcript_review')`
 const agentDraftJSON = `jsonb_build_object('id',id,'kind',kind,'title',title,'payload',payload,'evidence',evidence,
  'before',before_values,'preview_digest',preview_digest,'status',status,'version',version,'approved_version',approved_version,'result',result,'reverted_at',reverted_at,'revertible',(status='applied' AND revert_values IS NOT NULL),
- 'created_at',created_at,'updated_at',updated_at,'trace_id',id)||CASE WHEN kind='album_metadata' THEN jsonb_build_object('mcp_revertible',status='applied' AND revert_values IS NOT NULL AND updated_at>=now()-interval '7 days') WHEN kind='podcast_transcript_review' THEN jsonb_build_object('alias_count',coalesce(jsonb_array_length(nullif(payload->'speaker_aliases','null')),0),'patch_count',jsonb_array_length(payload->'patches'),'mcp_revertible',status='applied' AND revert_values IS NOT NULL AND updated_at>=now()-interval '7 days') WHEN kind='lyrics_revision' THEN jsonb_build_object('patch_count',jsonb_array_length(payload->'patches'),'mcp_revertible',false) ELSE '{}'::jsonb END`
+ 'created_at',created_at,'updated_at',updated_at,'trace_id',id)||jsonb_build_object('mcp_revertible',kind IN ` + mcpRevertibleKinds + ` AND status='applied' AND revert_values IS NOT NULL AND updated_at>=now()-interval '7 days')
+ ||CASE WHEN kind='podcast_transcript_review' THEN jsonb_build_object('alias_count',coalesce(jsonb_array_length(nullif(payload->'speaker_aliases','null')),0),'patch_count',jsonb_array_length(payload->'patches')) WHEN kind IN ('lyrics_revision','book_transcript_review') THEN jsonb_build_object('patch_count',jsonb_array_length(payload->'patches')) ELSE '{}'::jsonb END`
 
 func (s *server) agentDraft(ctx context.Context, u user, id string) (json.RawMessage, error) {
 	var doc json.RawMessage
@@ -257,55 +261,6 @@ func visibleDraftTracks(ctx context.Context, db queryable, u user, ids []string,
 	}
 	return nil
 }
-func (s *server) agentCreateDraft(ctx context.Context, u user, input agentDraftInput, observed map[string]bool) (json.RawMessage, string, error) {
-	if err := validateDraftInput(&input); err != nil {
-		return nil, "", err
-	}
-	if observed != nil {
-		for _, id := range append(append([]string{}, input.Payload.TrackIDs...), input.Payload.AddTrackIDs...) {
-			if !observed[id] {
-				return nil, "", failure(422, "agent_track_not_observed")
-			}
-		}
-	}
-	id, err := agentID()
-	if err != nil {
-		return nil, "", err
-	}
-	payload, err := json.Marshal(input.Payload)
-	if err != nil {
-		return nil, "", err
-	}
-	evidence, err := json.Marshal(input.Evidence)
-	if err != nil {
-		return nil, "", err
-	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	defer tx.Rollback(ctx)
-	before, err := agentPlaylistBefore(ctx, tx, u, input.Payload, input.LibraryID)
-	if err != nil {
-		return nil, "", err
-	}
-	beforeRaw, err := json.Marshal(before)
-	if err != nil {
-		return nil, "", err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO go_agent_drafts(id,user_id,title,payload,evidence,before_values) VALUES($1,$2,$3,$4,$5,$6)`, id, u.ID, input.Title, payload, evidence, beforeRaw)
-	if err != nil {
-		return nil, "", err
-	}
-	if err = agentNotify(ctx, tx, u.ID, "draft.pending", "草案待确认", input.Title, &id, false); err != nil {
-		return nil, "", err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, "", err
-	}
-	doc, err := s.agentDraft(ctx, u, id)
-	return doc, id, err
-}
 func (s *server) agentCreateDraftHTTP(w http.ResponseWriter, r *http.Request, u user) error {
 	var raw json.RawMessage
 	if err := readJSON(w, r, &raw); err != nil {
@@ -317,8 +272,8 @@ func (s *server) agentCreateDraftHTTP(w http.ResponseWriter, r *http.Request, u 
 	if err := json.Unmarshal(raw, &kind); err != nil {
 		return failure(422, "agent_invalid_input")
 	}
-	if kind.Kind == albumDraftKind {
-		doc, err := s.createAlbumDraft(r, u, raw, false)
+	if kind.Kind == reviewKindBookTranscript || kind.Kind == albumDraftKind || kind.Kind == "playlist" || kind.Kind == "metadata" || kind.Kind == "metadata_batch" {
+		doc, _, err := s.createAgentProposal(r, u, raw, false, nil)
 		if err != nil {
 			return err
 		}
@@ -357,14 +312,6 @@ func (s *server) agentCreateDraftHTTP(w http.ResponseWriter, r *http.Request, u 
 		writeJSON(w, 200, doc)
 		return nil
 	}
-	if kind.Kind == "metadata" || kind.Kind == "metadata_batch" {
-		doc, _, err := s.agentCreateMetadataDraft(r, u, raw)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, doc)
-		return nil
-	}
 	if kind.Kind == "cover" {
 		doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/metadata-review/cover", string(raw), nil, nil)
 		if err != nil {
@@ -389,16 +336,7 @@ func (s *server) agentCreateDraftHTTP(w http.ResponseWriter, r *http.Request, u 
 		writeJSON(w, 200, doc)
 		return nil
 	}
-	var input agentDraftInput
-	if err := decodeScopedArgs(raw, &input); err != nil {
-		return err
-	}
-	doc, _, err := s.agentCreateDraft(r.Context(), u, input, nil)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, doc)
-	return nil
+	return failure(422, "agent_invalid_input")
 }
 func (s *server) agentPatchDraft(w http.ResponseWriter, r *http.Request, u user) error {
 	isBook, err := s.agentHasBookDraft(r, u)
@@ -423,7 +361,7 @@ func (s *server) agentPatchDraft(w http.ResponseWriter, r *http.Request, u user)
 	if err != nil {
 		return err
 	}
-	if draftKind == reviewKindLyricsRevision || draftKind == reviewKindPodcastTranscript {
+	if draftKind == reviewKindLyricsRevision || draftKind == reviewKindPodcastTranscript || draftKind == reviewKindBookTranscript {
 		return failure(422, "draft_not_editable")
 	}
 	if draftKind != "playlist" {
@@ -635,7 +573,7 @@ func (s *server) agentAcceptDraft(w http.ResponseWriter, r *http.Request, u user
 	} else if status != "pending" && status != "approved" {
 		return failure(409, "draft_version_conflict")
 	}
-	if (kind == albumDraftKind || kind == "metadata_batch" || kind == "lyrics_batch" || kind == reviewKindLyricsRevision || kind == reviewKindPodcastTranscript) && (body.PreviewDigest == nil || previewDigest == nil || *body.PreviewDigest != *previewDigest) {
+	if (kind == albumDraftKind || kind == "metadata_batch" || kind == "lyrics_batch" || kind == reviewKindLyricsRevision || kind == reviewKindPodcastTranscript || kind == reviewKindBookTranscript) && (body.PreviewDigest == nil || previewDigest == nil || *body.PreviewDigest != *previewDigest) {
 		return failure(409, "draft_preview_required")
 	}
 	applicationMode := "manual"
@@ -661,8 +599,15 @@ func (s *server) agentAcceptDraft(w http.ResponseWriter, r *http.Request, u user
 	var revertData []byte
 	var revision lyricRevision
 	var review podcastReview
+	var bookReview bookTranscriptReview
 	var albumChange albumDraftChange
-	if kind == reviewKindPodcastTranscript {
+	if kind == reviewKindBookTranscript {
+		if err = decodeScopedArgs(payload, &bookReview); err != nil {
+			return err
+		}
+		objectID = bookReview.Book
+		revertData, err = bookReview.apply(s, r, tx, u)
+	} else if kind == reviewKindPodcastTranscript {
 		if err := s.agentRequireScope(r, u, "library:manage"); err != nil {
 			return err
 		}
@@ -757,7 +702,9 @@ func (s *server) agentAcceptDraft(w http.ResponseWriter, r *http.Request, u user
 	}
 
 	resultFields := object{"application_mode": applicationMode}
-	if kind == reviewKindPodcastTranscript {
+	if kind == reviewKindBookTranscript {
+		resultFields["book_id"], resultFields["chapter_index"], resultFields["patch_count"], resultFields["transcript_version"] = objectID, *bookReview.Chapter, len(bookReview.Patches), bookReview.Version+1
+	} else if kind == reviewKindPodcastTranscript {
 		resultFields["episode_id"], resultFields["transcript_version"], resultFields["review_scope"] = objectID, review.Version+1, review.Scope
 		resultFields["alias_count"], resultFields["patch_count"] = len(review.Aliases), len(review.Patches)
 	} else if kind == reviewKindLyricsRevision {

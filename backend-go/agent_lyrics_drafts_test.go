@@ -96,7 +96,7 @@ func TestLyricDraftApprovalApplyAndRevert(t *testing.T) {
 		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
 	}
 	w = call("POST", "/api/v1/agent/drafts/"+draft.ID+"/apply", `{"version":1,"idempotency_key":"lyrics-123"}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"applied"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"applied"`) || !strings.Contains(w.Body.String(), `"mcp_revertible":true`) {
 		t.Fatalf("apply: %d %s", w.Code, w.Body.String())
 	}
 	var lyrics []byte
@@ -120,7 +120,27 @@ func TestLyricDraftApprovalApplyAndRevert(t *testing.T) {
 	if err = os.Chtimes(filepath.Join(dir, "song.flac"), info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	w = call("POST", "/api/v1/agent/drafts/"+draft.ID+"/revert", `{"version":1}`)
+	credential := "ws_" + id
+	if _, err = db.Exec(ctx, `INSERT INTO go_agent_credentials(id,user_id,name,token_hash,expires_at,scopes) VALUES($1,$2,'lyrics',$3,now()+interval '1 day',ARRAY['drafts:apply'])`, id, owner, tokenHash(credential)); err != nil {
+		t.Fatal(err)
+	}
+	undo := func(draftID string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("POST", "/mcp", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"revert_draft","arguments":{"draft_id":%q,"version":1}}}`, draftID)))
+		request.Header.Set("Authorization", "Bearer "+credential)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		return response
+	}
+	if _, err = db.Exec(ctx, `UPDATE go_agent_drafts SET updated_at=now()-interval '8 days' WHERE id=$1`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w = undo(draft.ID); !strings.Contains(w.Body.String(), "draft_revert_window_expired") {
+		t.Fatal(w.Body.String())
+	}
+	if _, err = db.Exec(ctx, `UPDATE go_agent_drafts SET updated_at=now() WHERE id=$1`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	w = undo(draft.ID)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"reverted"`) {
 		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
 	}
@@ -198,6 +218,9 @@ func TestLyricDraftApprovalApplyAndRevert(t *testing.T) {
 	var count int
 	if err = db.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE id=ANY($1::text[]) AND lyrics::text LIKE '%batch after%'`, []string{track, second}).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("batch applied: %d %v", count, err)
+	}
+	if w = undo(batch.ID); !strings.Contains(w.Body.String(), "draft_not_found") {
+		t.Fatal(w.Body.String())
 	}
 	w = call("POST", "/api/v1/agent/drafts/"+batch.ID+"/revert", `{"version":1}`)
 	if w.Code != 200 {

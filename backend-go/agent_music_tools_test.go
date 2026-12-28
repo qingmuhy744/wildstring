@@ -130,7 +130,24 @@ func TestAgentMusicTools(t *testing.T) {
 	if got := call("list_lyric_scans", lib, owner); got["total"] != float64(1) {
 		t.Fatal(got)
 	}
-	if got := call("get_lyrics_quality", object{"library_id": "library", "track_id": "song"}, listener); len(got["lines"].([]any)) != 1 {
+	qualityArgs := object{"library_id": "library", "track_id": "song"}
+	if got := call("get_lyrics_quality", qualityArgs, listener); len(got["lines"].([]any)) != 1 || got["truncated"] != false || got["omitted_middle_lines"] != float64(0) || got["quality"].(map[string]any)["timeline_monotonic"] != nil {
+		t.Fatal(got)
+	}
+	// A missing timestamp and an out-of-order timestamp only in the omitted
+	// middle must affect whole-song metrics without exposing the middle text.
+	if _, err = s.db.Exec(ctx, `UPDATE tracks SET lyrics=(SELECT jsonb_build_object('kind','synced','lines',
+        jsonb_agg(jsonb_build_object('time_ms',case i when 12 then 1 when 13 then null else i end,
+         'text',case i when 14 then ' ' else i::text end,'words',jsonb_build_array(jsonb_build_object('text','hidden'))) ORDER BY i))
+        FROM generate_series(1,25) i) WHERE id='song'`); err != nil {
+		t.Fatal(err)
+	}
+	got := call("get_lyrics_quality", qualityArgs, listener)
+	lines := got["lines"].([]any)
+	quality := got["quality"].(map[string]any)
+	if len(lines) != 10 || lines[4].(map[string]any)["text"] != "5" || lines[5].(map[string]any)["text"] != "21" || lines[9].(map[string]any)["text"] != "25" ||
+		lines[0].(map[string]any)["word_count"] != float64(1) || lines[0].(map[string]any)["words"] != nil || got["omitted_middle_lines"] != float64(15) || got["truncated"] != true ||
+		quality["lines"] != float64(24) || quality["timeline_monotonic"] != false || quality["timed_coverage"] != 23.0/24 {
 		t.Fatal(got)
 	}
 	if got := call("get_loudness", object{"library_id": "library", "track_id": "song"}, listener); got["track_id"] != "song" {

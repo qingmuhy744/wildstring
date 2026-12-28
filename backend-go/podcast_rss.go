@@ -361,7 +361,17 @@ func addPodcastSubscription(ctx context.Context, tx pgx.Tx, actor, show string) 
 	if _, err := tx.Exec(ctx, "INSERT INTO podcast_catalog_access VALUES($1,$2) ON CONFLICT DO NOTHING", actor, show); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO podcast_follows VALUES($1,$2) ON CONFLICT DO NOTHING", actor, show)
+	if _, err := tx.Exec(ctx, "INSERT INTO podcast_follows VALUES($1,$2) ON CONFLICT DO NOTHING", actor, show); err != nil {
+		return err
+	}
+	// Serial is an initial choice. Refreshes use the saved preferences, even
+	// if the publisher later changes the feed type.
+	prefs := defaultQueuePreferences()
+	prefs.Shows[show] = showPreference{Action: "ignore", AutoLimit: new(3), Order: "asc", SkipCompleted: new(true), AutoContinue: new(true)}
+	_, err := tx.Exec(ctx, `INSERT INTO podcast_queue_prefs AS p(user_id,preferences)
+		SELECT $1,$3 FROM podcast_shows WHERE id=$2 AND metadata->>'serial'='true'
+		ON CONFLICT(user_id) DO UPDATE SET preferences=jsonb_set(p.preferences,ARRAY['shows',$2],excluded.preferences->'shows'->$2)
+		WHERE NOT (p.preferences->'shows' ? $2)`, actor, show, prefs)
 	return err
 }
 
@@ -492,7 +502,7 @@ func (s *server) storeRSS(ctx context.Context, feed loadedFeed, id, subscriber s
 		}
 	}
 	if !initial && len(fresh) > 0 {
-		if err := deliverNewEpisodes(ctx, tx, id, feed.serial, fresh); err != nil {
+		if err := deliverNewEpisodes(ctx, tx, id, fresh); err != nil {
 			return "", err
 		}
 	}
@@ -670,11 +680,11 @@ func (s *server) saveCatalogSettings(w http.ResponseWriter, r *http.Request, u u
 	return s.catalogSettings(w, r, u)
 }
 
-func deliverNewEpisodes(ctx context.Context, tx pgx.Tx, show string, serial bool, fresh []string) error {
+func deliverNewEpisodes(ctx context.Context, tx pgx.Tx, show string, fresh []string) error {
 	rows, err := tx.Query(ctx, `SELECT f.user_id,coalesce(
-		p.preferences->'shows'->$1->>'action',CASE WHEN $2 THEN 'ignore' END,
-		p.preferences->>'default_action','queue_last') FROM podcast_follows f
-		LEFT JOIN podcast_queue_prefs p ON p.user_id=f.user_id WHERE f.show_id=$1 ORDER BY f.user_id`, show, serial)
+		p.preferences->'shows'->$1::text->>'action',p.preferences->>'default_action','queue_last')
+		FROM podcast_follows f LEFT JOIN podcast_queue_prefs p ON p.user_id=f.user_id
+		WHERE f.show_id=$1 ORDER BY f.user_id`, show)
 	if err != nil {
 		return err
 	}

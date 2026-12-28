@@ -386,11 +386,12 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 	sort.Slice(files, func(i, j int) bool { return files[i].ID < files[j].ID })
 	added, updated, skipped, failed := 0, 0, 0, 0
 	for _, file := range files {
-		id := importID("gdrive", b.LibraryID, file.ID)
-		var oldVersion string
-		var oldStatus, oldLyric, oldPath string
-		err = d.s.db.QueryRow(r.Context(), `SELECT f.remote_version,t.metadata->>'status',f.lyric_version,t.metadata->>'relative_path'
-		 FROM drive_music_files f JOIN tracks t ON t.id=f.track_id WHERE f.track_id=$1`, id).Scan(&oldVersion, &oldStatus, &oldLyric, &oldPath)
+		// Imported libraries retain their original track IDs, including when
+		// Drive changes the filename or the recording's version.
+		var id, oldVersion, oldStatus, oldLyric, oldPath string
+		err = d.s.db.QueryRow(r.Context(), `SELECT f.track_id,f.remote_version,t.metadata->>'status',f.lyric_version,t.metadata->>'relative_path'
+			FROM drive_music_files f JOIN tracks t ON t.id=f.track_id WHERE f.library_id=$1 AND f.remote_file_id=$2`,
+			b.LibraryID, file.ID).Scan(&id, &oldVersion, &oldStatus, &oldLyric, &oldPath)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -432,7 +433,7 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 				metadata["_embedded_lyrics"] = parsed
 			}
 		}
-		if _, err := d.saveDriveMusicTrack(r, b.LibraryID, file, version, metadata); err != nil {
+		if _, err := d.saveDriveMusicTrack(r, b.LibraryID, id, file, version, metadata); err != nil {
 			return err
 		}
 		if exists {
@@ -466,9 +467,11 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 func drivePathStem(name string) string {
 	return normalize(strings.TrimSuffix(name, filepath.Ext(name)))
 }
-func (d *driveService) saveDriveMusicTrack(r *http.Request, library string, file driveFile, version string, metadata object) (string, error) {
+func (d *driveService) saveDriveMusicTrack(r *http.Request, library, id string, file driveFile, version string, metadata object) (string, error) {
 	ctx := r.Context()
-	id := importID("gdrive", library, file.ID)
+	if id == "" {
+		id = importID("gdrive", library, file.ID)
+	}
 	metadata["id"], metadata["library_id"] = id, library
 	lyrics, hasLyrics := metadata["_embedded_lyrics"].(lyricsValue)
 	delete(metadata, "_embedded_lyrics")
@@ -499,8 +502,9 @@ func (d *driveService) saveDriveMusicTrack(r *http.Request, library string, file
 		return "", err
 	}
 	defer tx.Rollback(ctx)
-	var overrides object
-	if err = tx.QueryRow(ctx, "SELECT overrides FROM music_metadata WHERE track_id=$1 FOR UPDATE", id).Scan(&overrides); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	var overrides, previous object
+	if err = tx.QueryRow(ctx, `SELECT m.overrides,t.metadata FROM music_metadata m JOIN tracks t ON t.id=m.track_id
+		WHERE m.track_id=$1 FOR UPDATE OF m`, id).Scan(&overrides, &previous); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
 	if overrides == nil {
@@ -516,6 +520,8 @@ func (d *driveService) saveDriveMusicTrack(r *http.Request, library string, file
 	album := remoteText(effective["album"])
 	if album == "" {
 		effective["album_id"] = ""
+	} else if old := stringField(previous, "album_id"); old != "" && sameMusicAlbum(previous, effective) {
+		effective["album_id"] = old
 	} else {
 		effective["album_id"] = importID(library, normalize(album), normalize(remoteText(effective["album_artist_credit"])))
 	}

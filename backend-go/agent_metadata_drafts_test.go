@@ -25,7 +25,7 @@ func TestMetadataDraftAtomicApplyAndRevert(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, ddl := range []string{schema, serverSettingsSchema, booksSchema, musicSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, agentDraftSchema, agentNotificationSchema, agentDeliverySchema, agentCoverDraftSchema} {
+	for _, ddl := range []string{schema, serverSettingsSchema, booksSchema, musicSchema, providerReleaseSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, agentDraftSchema, agentNotificationSchema, agentDeliverySchema, agentCoverDraftSchema} {
 		if _, err = db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}

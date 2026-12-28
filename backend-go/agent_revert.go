@@ -90,7 +90,7 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 		return s.agentGetDraft(w, r, u)
 	}
 	var preview *string
-	err := s.db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND kind IN ('lyrics_revision','podcast_transcript_review','album_metadata') AND `+visibleRevision, id, u.ID).Scan(&preview)
+	err := s.db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND kind IN ('lyrics_revision','podcast_transcript_review','album_metadata','metadata_batch','book_transcript_review') AND `+visibleRevision, id, u.ID).Scan(&preview)
 	if err == nil {
 		if r.Header.Get("Authorization") != "" {
 			return failure(403, "draft_session_required")
@@ -132,6 +132,9 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 	}
 	if snapshot.Kind == albumDraftKind {
 		return revertDraftAlbum(ctx, tx, u, row, alias)
+	}
+	if snapshot.Kind == reviewKindBookTranscript {
+		return restoreBookReview(ctx, tx, u, row, alias)
 	}
 	if snapshot.Kind == reviewKindPodcastTranscript {
 		return restorePodcastReview(ctx, tx, u, row)

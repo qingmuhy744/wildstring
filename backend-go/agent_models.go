@@ -387,10 +387,14 @@ func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, 
 			}
 			definitions = append(definitions, object{"type": "function", "function": object{"name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}})
 		}
+		kinds := []string{"playlist", "metadata", "metadata_batch", "lyrics", "cover", "book_curation"}
+		if agentRoleAllows(u, "books:review") {
+			kinds = append(kinds, reviewKindBookTranscript)
+		}
 		definitions = append(definitions, object{"type": "function", "function": object{
-			"name": "create_draft", "description": "Create a playlist, metadata, metadata_batch, lyrics, cover or book_curation draft. Use only track and candidate IDs returned by earlier tools. The user's application policy determines whether it remains pending or is applied; report its returned status.",
+			"name": "create_draft", "description": "Create a draft of an allowed kind. Use only track and candidate IDs returned by earlier tools. The user's application policy determines whether it remains pending or is applied; report its returned status.",
 			"parameters": object{"type": "object", "properties": object{
-				"kind": object{"type": "string", "enum": []string{"playlist", "metadata", "metadata_batch", "lyrics", "cover", "book_curation"}}, "title": object{"type": "string"},
+				"kind": object{"type": "string", "enum": kinds}, "title": object{"type": "string"},
 				"payload":  object{"type": "object"},
 				"evidence": object{"type": "array", "items": object{"type": "object", "properties": object{"source": object{"type": "string"}, "summary": object{"type": "string"}, "url": object{"type": "string"}}, "required": []string{"source", "summary"}, "additionalProperties": false}},
 			}, "required": []string{"kind", "title", "payload"}, "additionalProperties": false},

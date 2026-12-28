@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
-	"strings"
-	"unicode/utf8"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -14,13 +17,14 @@ type agentMetadataItem struct {
 	TrackID         string         `json:"track_id"`
 	MetadataVersion int            `json:"metadata_version"`
 	Overrides       map[string]any `json:"overrides"`
+	SourceID        string         `json:"source_suggestion_id,omitempty"`
+	SourceDigest    string         `json:"source_digest,omitempty"`
 }
-type agentMetadataInput struct {
-	Kind      string          `json:"kind"`
-	Title     string          `json:"title"`
-	Payload   json.RawMessage `json:"payload"`
-	Evidence  []agentEvidence `json:"evidence"`
-	LibraryID string          `json:"library_id"`
+type agentMetadataBatch struct {
+	Items        []agentMetadataItem `json:"items"`
+	AlbumIDs     []string            `json:"album_ids,omitempty"`
+	CoverDraftID string              `json:"cover_draft_id,omitempty"`
+	Shared       map[string]any      `json:"shared_overrides,omitempty"`
 }
 type agentMetadataSnapshotItem struct {
 	TrackID        string         `json:"track_id"`
@@ -41,152 +45,209 @@ type agentMetadataCoverSnapshot struct {
 	HadOverride map[string]bool    `json:"had_override"`
 }
 
-func metadataCoverID(kind string, raw []byte) string {
-	if kind != "metadata_batch" {
-		return ""
-	}
-	var payload struct {
-		CoverDraftID string `json:"cover_draft_id"`
-	}
-	_ = json.Unmarshal(raw, &payload)
-	return payload.CoverDraftID
-}
-
-func parseAgentMetadataItems(kind string, raw json.RawMessage) ([]agentMetadataItem, error) {
-	var items []agentMetadataItem
+func parseAgentMetadata(kind string, raw json.RawMessage) (agentMetadataBatch, error) {
+	var batch agentMetadataBatch
 	if kind == "metadata" {
 		var item agentMetadataItem
 		if err := decodeScopedArgs(raw, &item); err != nil {
-			return nil, err
+			return batch, err
 		}
-		items = []agentMetadataItem{item}
-	} else {
-		var batch struct {
-			Items        []agentMetadataItem `json:"items"`
-			CoverDraftID string              `json:"cover_draft_id"`
+		if item.SourceID != "" || item.SourceDigest != "" {
+			return batch, failure(422, "agent_invalid_input")
 		}
-		if err := decodeScopedArgs(raw, &batch); err != nil {
-			return nil, err
-		}
-		items = batch.Items
+		batch.Items = []agentMetadataItem{item}
+	} else if err := decodeScopedArgs(raw, &batch); err != nil {
+		return batch, err
 	}
-	if len(items) == 0 || len(items) > 500 {
-		return nil, failure(422, "agent_invalid_input")
+	if len(batch.Items) == 0 || len(batch.Items) > 500 || len(batch.AlbumIDs) > 20 || len(batch.CoverDraftID) > 128 || batch.Shared != nil && len(batch.Shared) == 0 {
+		return batch, failure(422, "agent_invalid_input")
+	}
+	albums := map[string]bool{}
+	for _, id := range batch.AlbumIDs {
+		if id == "" || len(id) > 128 || albums[id] {
+			return batch, failure(422, "agent_invalid_input")
+		}
+		albums[id] = true
 	}
 	seen := map[string]bool{}
-	for _, item := range items {
-		if item.TrackID == "" || item.MetadataVersion < 1 || len(item.Overrides) == 0 || seen[item.TrackID] {
-			return nil, failure(422, "agent_invalid_input")
+	for i := range batch.Items {
+		item := &batch.Items[i]
+		if item.TrackID == "" || len(item.TrackID) > 128 || item.MetadataVersion < 1 || seen[item.TrackID] {
+			return batch, failure(422, "agent_invalid_input")
 		}
 		seen[item.TrackID] = true
-		if err := validateMusicOverrides(item.Overrides); err != nil {
-			return nil, err
+		if item.SourceID != "" || item.SourceDigest != "" {
+			if _, err := hex.DecodeString(item.SourceDigest); err != nil || len(item.SourceDigest) != 64 || item.SourceID == "" || len(item.SourceID) > 128 {
+				return batch, failure(422, "agent_invalid_input")
+			}
+		}
+		if batch.Shared != nil {
+			merged := maps.Clone(batch.Shared)
+			maps.Copy(merged, item.Overrides)
+			item.Overrides = merged
+		}
+		if len(item.Overrides) == 0 || validateMusicOverrides(item.Overrides) != nil {
+			return batch, failure(422, "agent_invalid_input")
 		}
 	}
-	return items, nil
+	batch.Shared = nil
+	return batch, nil
 }
-func (s *server) agentCreateMetadataDraft(r *http.Request, u user, raw json.RawMessage) (json.RawMessage, string, error) {
-	if err := agentReviewPermission(u); err != nil {
-		return nil, "", err
+
+// Check the original candidate, including the selected field values, each time
+// a proposal is previewed or applied. An ID alone cannot satisfy a release lock.
+func (item agentMetadataItem) checkSource(ctx context.Context, tx pgx.Tx, metadata map[string]any, apply bool) (object, error) {
+	keys := slices.Collect(maps.Keys(item.Overrides))
+	if item.SourceID == "" {
+		err := providerReleaseConflict(ctx, tx, item.TrackID, "", "", keys)
+		var api apiError
+		if errors.As(err, &api) && api.code == "album_release_lock_conflict" {
+			return nil, failure(409, "album_release_lock_requires_source")
+		}
+		return nil, err
 	}
-	var input agentMetadataInput
-	if err := decodeScopedArgs(raw, &input); err != nil {
-		return nil, "", err
+	candidate, err := agentReviewCandidate(ctx, tx, item.SourceID, item.TrackID, apply)
+	if err != nil {
+		var api apiError
+		if errors.As(err, &api) && api.status == 404 {
+			return nil, failure(409, "metadata_candidate_changed")
+		}
+		return nil, err
 	}
-	input.Title = strings.TrimSpace(input.Title)
-	if input.Title == "" || utf8.RuneCountInString(input.Title) > 200 || len(input.Evidence) > 20 {
-		return nil, "", failure(422, "agent_invalid_input")
+	if candidate.Status != "pending" || candidate.MetadataVersion != item.MetadataVersion || candidate.Digest != item.SourceDigest || !agentCandidateMatches(candidate, metadata) {
+		return nil, failure(409, "metadata_candidate_changed")
 	}
-	for _, evidence := range input.Evidence {
-		test := agentDraftInput{Kind: "playlist", Title: "validation", Payload: agentPlaylistPayload{Name: "validation", TrackIDs: []string{}}, Evidence: []agentEvidence{evidence}}
-		if err := validateDraftInput(&test); err != nil {
-			return nil, "", err
+	fields, err := agentDecodeObject(candidate.Fields)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range item.Overrides {
+		original, ok := fields[key]
+		want, _ := json.Marshal(original)
+		got, _ := json.Marshal(value)
+		if !ok || !bytes.Equal(want, got) {
+			return nil, failure(409, "metadata_candidate_changed")
 		}
 	}
-	items, err := parseAgentMetadataItems(input.Kind, input.Payload)
-	if err != nil {
-		return nil, "", err
+	var match struct {
+		ReleaseID string `json:"release_id"`
 	}
-	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return nil, "", err
+	if err = json.Unmarshal(candidate.Match, &match); err != nil {
+		return nil, err
 	}
-	defer tx.Rollback(ctx)
-	library := selectedLibrary(r)
-	if input.LibraryID != "" {
-		library = input.LibraryID
+	if err = providerReleaseConflict(ctx, tx, item.TrackID, candidate.Provider, match.ReleaseID, keys); err != nil {
+		return nil, err
 	}
-	before := []object{}
-	for _, item := range items {
+	source := object{"suggestion_id": candidate.ID, "provider": candidate.Provider}
+	if candidate.SourceURL != nil {
+		if _, err = providerCoverURL(*candidate.SourceURL); err == nil {
+			source["url"] = *candidate.SourceURL
+		}
+	}
+	return source, nil
+}
+
+type agentMetadataTarget struct {
+	track     trackRecord
+	overrides map[string]any
+	before    object
+}
+
+func (batch agentMetadataBatch) targets(ctx context.Context, tx pgx.Tx, u user, library string, apply bool) ([]agentMetadataTarget, error) {
+	targets := make([]agentMetadataTarget, 0, len(batch.Items))
+	for _, item := range batch.Items {
 		track, err := findTrack(ctx, tx, []any{u.ID, u.Profile, library}, item.TrackID)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
+		if track.Status != "available" {
+			return nil, failure(404, "track_not_found")
+		}
+		library = track.LibraryID
 		version, observed, overrides, err := loadMetadataEdit(ctx, tx, item.TrackID)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if version != item.MetadataVersion {
-			return nil, "", failure(409, "metadata_version_conflict")
+			return nil, failure(409, "metadata_version_conflict")
 		}
-		effective := agentEditableFields(observed)
-		for key, value := range agentEditableFields(overrides) {
-			effective[key] = value
+		var metadata map[string]any
+		if err = json.Unmarshal(track.Metadata, &metadata); err != nil {
+			return nil, err
 		}
-		var trackData struct {
-			Title string `json:"title"`
+		album, _ := metadata["album_id"].(string)
+		if len(batch.AlbumIDs) > 0 && !slices.Contains(batch.AlbumIDs, album) {
+			return nil, failure(409, "album_membership_changed")
 		}
-		_ = json.Unmarshal(track.Metadata, &trackData)
-		before = append(before, object{"track_id": item.TrackID, "title": trackData.Title, "metadata_version": version, "effective": effective, "overrides": agentEditableFields(overrides)})
-	}
-	var beforeDocument any = object{"count": len(before), "items": before}
-	if input.Kind == "metadata" {
-		beforeDocument = before[0]["effective"]
-	}
-	if coverID := metadataCoverID(input.Kind, input.Payload); coverID != "" {
-		cover, coverErr := s.agentCoverDraft(ctx, tx, u, coverID, true)
-		if coverErr != nil {
-			return nil, "", coverErr
+		source, err := item.checkSource(ctx, tx, metadata, apply)
+		if err != nil {
+			return nil, err
 		}
-		if _, coverErr = s.agentValidateCover(ctx, tx, r, u, cover); coverErr != nil {
-			return nil, "", coverErr
+		target := agentMetadataTarget{track: track, overrides: overrides}
+		if !apply {
+			effective := agentEditableFields(observed)
+			editable := agentEditableFields(overrides)
+			maps.Copy(effective, editable)
+			target.before = object{"track_id": item.TrackID, "title": metadata["title"], "album_id": album, "metadata_version": version, "effective": effective, "overrides": editable, "source": source}
 		}
-		beforeDocument.(object)["cover"] = coverDraftDoc(cover)
+		targets = append(targets, target)
 	}
-	preview, _ := json.Marshal(beforeDocument)
-	digest := tokenHash(string(preview))
-	id, err := agentID()
-	if err != nil {
-		return nil, "", err
+	if len(batch.AlbumIDs) > 0 {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE library_id=$1 AND NOT trashed AND metadata->>'status'='available' AND metadata->>'album_id'=ANY($2::text[])`, library, batch.AlbumIDs).Scan(&count); err != nil {
+			return nil, err
+		}
+		if count != len(targets) {
+			return nil, failure(409, "album_membership_changed")
+		}
 	}
-	evidence, _ := json.Marshal(input.Evidence)
-	if input.Evidence == nil {
-		evidence = []byte(`[]`)
-	}
-	if _, err = tx.Exec(ctx, `INSERT INTO go_agent_drafts(id,user_id,kind,title,payload,evidence,before_values,preview_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, u.ID, input.Kind, input.Title, input.Payload, evidence, preview, digest); err != nil {
-		return nil, "", err
-	}
-	if err = agentNotify(ctx, tx, u.ID, "draft.pending", "草案待确认", input.Title, &id, false); err != nil {
-		return nil, "", err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, "", err
-	}
-	doc, err := s.agentDraft(ctx, u, id)
-	return doc, id, err
+	return targets, nil
 }
+
+func (batch agentMetadataBatch) preview(ctx context.Context, tx pgx.Tx, u user, library, kind string) (any, object, error) {
+	targets, err := batch.targets(ctx, tx, u, library, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if kind == "metadata" {
+		return batch.Items[0], object(targets[0].before["effective"].(map[string]any)), nil
+	}
+	entries := make([]object, 0, len(targets))
+	for _, target := range targets {
+		entries = append(entries, target.before)
+	}
+	return batch, object{"count": len(entries), "items": entries}, nil
+}
+
+func (s *server) previewAgentMetadata(r *http.Request, tx pgx.Tx, u user, kind string, batch agentMetadataBatch) (any, any, string, error) {
+	payload, before, err := batch.preview(r.Context(), tx, u, selectedLibrary(r), kind)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if batch.CoverDraftID != "" {
+		cover, err := s.agentCoverDraft(r.Context(), tx, u, batch.CoverDraftID, true)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if _, err = s.agentValidateCover(r.Context(), tx, r, u, cover); err != nil {
+			return nil, nil, "", err
+		}
+		before["cover"] = coverDraftDoc(cover)
+	}
+	return payload, before, alignmentDigest([]any{before, payload}), nil
+}
+
 func (s *server) agentApplyMetadataDraft(ctx context.Context, tx pgx.Tx, r *http.Request, u user, kind string, raw, beforeRaw []byte) ([]string, []byte, error) {
 	if err := agentReviewPermission(u); err != nil {
 		return nil, nil, err
 	}
-	items, err := parseAgentMetadataItems(kind, raw)
+	batch, err := parseAgentMetadata(kind, raw)
 	if err != nil {
 		return nil, nil, err
 	}
 	var cover *agentCoverDraft
 	var coverCandidate providerCoverSuggestion
-	if coverID := metadataCoverID(kind, raw); coverID != "" {
+	if coverID := batch.CoverDraftID; coverID != "" {
 		draft, coverErr := s.agentCoverDraft(ctx, tx, u, coverID, true)
 		if coverErr != nil {
 			return nil, nil, coverErr
@@ -210,28 +271,23 @@ func (s *server) agentApplyMetadataDraft(ctx context.Context, tx pgx.Tx, r *http
 	}
 	snapshots := agentMetadataSnapshot{Kind: kind, Items: []agentMetadataSnapshotItem{}}
 	ids := []string{}
-	for _, item := range items {
-		track, err := findTrack(ctx, tx, catalogArgs(r, u), item.TrackID)
-		if err != nil {
-			return nil, nil, err
-		}
-		version, _, overrides, err := loadMetadataEdit(ctx, tx, item.TrackID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if version != item.MetadataVersion {
-			return nil, nil, failure(409, "metadata_version_conflict")
-		}
+	targets, err := batch.targets(ctx, tx, u, selectedLibrary(r), true)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, item := range batch.Items {
+		target := targets[i]
+		version, overrides := item.MetadataVersion, target.overrides
 		snapshot := agentMetadataSnapshotItem{TrackID: item.TrackID, BeforeVersion: version, AppliedVersion: version + 1, Overrides: overrides}
-		merged := map[string]any{}
-		for key, value := range overrides {
-			merged[key] = value
-		}
-		for key, value := range item.Overrides {
-			merged[key] = value
-		}
-		if _, err = saveMetadataEdit(ctx, tx, item.TrackID, version, merged, track); err != nil {
+		merged := maps.Clone(overrides)
+		maps.Copy(merged, item.Overrides)
+		if _, err = saveMetadataWithHistory(ctx, tx, item.TrackID, version, merged, target.track, u.ID, "agent_draft", r.PathValue("draft")); err != nil {
 			return nil, nil, err
+		}
+		if item.SourceID != "" {
+			if _, err = tx.Exec(ctx, `UPDATE music_provider_suggestions SET status='applied' WHERE id=$1`, item.SourceID); err != nil {
+				return nil, nil, err
+			}
 		}
 		if snapshot.AppliedVersion > snapshots.AppliedVersion {
 			snapshots.AppliedVersion = snapshot.AppliedVersion
@@ -273,8 +329,14 @@ func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row
 	if err := json.Unmarshal(row.Raw, &snapshot); err != nil {
 		return err
 	}
+	if len(snapshot.Items) == 0 {
+		return failure(409, "draft_not_revertible")
+	}
 	metadataTracks := map[string]bool{}
 	for _, item := range snapshot.Items {
+		if item.Overrides == nil {
+			return failure(409, "draft_not_revertible")
+		}
 		metadataTracks[item.TrackID] = true
 	}
 	if snapshot.Cover != nil {
@@ -355,7 +417,7 @@ func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row
 		if logical != item.AppliedVersion {
 			return agentRevertConflict{ObjectID: item.TrackID, Reason: "version_conflict", Expected: item.AppliedVersion, Current: &logical}
 		}
-		if _, err = saveMetadataEdit(ctx, tx, item.TrackID, current, item.Overrides, track); err != nil {
+		if _, err = saveMetadataWithHistory(ctx, tx, item.TrackID, current, item.Overrides, track, u.ID, "agent_revert", row.ID); err != nil {
 			return err
 		}
 		alias[key] = agentRevertAlias{logical: item.BeforeVersion, physical: current + 1}

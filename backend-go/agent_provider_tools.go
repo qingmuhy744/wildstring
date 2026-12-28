@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 func init() {
@@ -43,7 +44,7 @@ func agentToolLibrary(r *http.Request, library string) *http.Request {
 }
 
 func (s *server) agentProviderSuggestions(r *http.Request, u user, raw json.RawMessage, cover bool) (any, error) {
-	if err := musicEditor(u); err != nil {
+	if err := agentReviewPermission(u); err != nil {
 		return nil, err
 	}
 	var args struct {
@@ -58,12 +59,16 @@ func (s *server) agentProviderSuggestions(r *http.Request, u user, raw json.RawM
 	}
 	r = agentToolLibrary(r, args.Library)
 	ctx := r.Context()
-	if _, err := findTrack(ctx, s.db, catalogArgs(r, u), args.Track); err != nil {
+	track, err := findTrack(ctx, s.db, catalogArgs(r, u), args.Track)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT jsonb_build_object('id',s.id,'track_id',s.track_id,'provider',s.provider,'source_url',s.source_url,
- 'fields',s.fields,'match',s.match,'metadata_version',s.metadata_version,'current_metadata_version',coalesce(m.version,1),
- 'stale',s.metadata_version<>coalesce(m.version,1),'status',s.status,'created_at',s.created_at)
+	var metadata map[string]any
+	if err = json.Unmarshal(track.Metadata, &metadata); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT s.id,s.track_id,s.metadata_version,s.provider,s.source_url,s.cover_url,
+ s.fields,s.match,s.status,s.created_at,coalesce(m.version,1)
  FROM music_provider_suggestions s LEFT JOIN music_metadata m ON m.track_id=s.track_id WHERE s.track_id=$1
  AND (NOT $2 OR (s.cover_url IS NOT NULL AND s.status<>'ignored')) ORDER BY s.created_at DESC,s.id LIMIT 30`, args.Track, cover)
 	if err != nil {
@@ -72,16 +77,27 @@ func (s *server) agentProviderSuggestions(r *http.Request, u user, raw json.RawM
 	items := []object{}
 	defer rows.Close()
 	for rows.Next() {
-		var item object
-		if err = rows.Scan(&item); err != nil {
+		var c agentCandidate
+		var created time.Time
+		var version int
+		if err = rows.Scan(&c.ID, &c.TrackID, &c.MetadataVersion, &c.Provider, &c.SourceURL, &c.CoverURL, &c.Fields, &c.Match, &c.Status, &created, &version); err != nil {
 			return nil, err
 		}
-		if _, err = providerCoverURL(remoteText(item["source_url"])); err != nil {
-			item["source_url"] = nil
+		digest := c.fingerprint()
+		if c.SourceURL != nil {
+			if _, err = providerCoverURL(*c.SourceURL); err != nil {
+				c.SourceURL = nil
+			}
 		}
-		items = append(items, item)
+		fields, err := agentDecodeObject(c.Fields)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, object{"id": c.ID, "track_id": c.TrackID, "provider": c.Provider, "source_url": c.SourceURL, "fields": agentEditableFields(fields), "match": c.Match,
+			"metadata_version": c.MetadataVersion, "current_metadata_version": version, "stale": c.MetadataVersion != version || !agentCandidateMatches(c, metadata),
+			"status": c.Status, "created_at": created, "candidate_digest": digest})
 	}
-	return object{"track_id": args.Track, "items": items}, rows.Err()
+	return object{"track_id": args.Track, "items": items, "total": len(items)}, rows.Err()
 }
 
 func (s *server) agentProviderRefresh(r *http.Request, u user, raw json.RawMessage) (any, error) {

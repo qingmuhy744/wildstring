@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -22,8 +25,32 @@ type queuePreferences struct {
 	Shows         map[string]showPreference `json:"shows"`
 }
 
+type queuePreferencesView struct {
+	queuePreferences
+	Dropped []string `json:"dropped_podcast_ids,omitempty"`
+}
+
 func defaultQueuePreferences() queuePreferences {
 	return queuePreferences{DefaultAction: "queue_last", AutoLimit: 3, AutoContinue: true, Shows: map[string]showPreference{}}
+}
+
+func (s *server) visibleQueuePreferences(ctx context.Context, u user, prefs queuePreferences) (queuePreferencesView, error) {
+	view := queuePreferencesView{queuePreferences: prefs}
+	if len(view.Shows) == 0 {
+		view.Shows = map[string]showPreference{}
+		return view, nil
+	}
+	err := s.db.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM unnest($1::text[]) ids(id)
+		WHERE NOT EXISTS (SELECT 1 FROM podcast_shows p WHERE p.id=ids.id AND
+			($2 OR EXISTS (SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=p.id AND a.user_id=$3)))`,
+		slices.Collect(maps.Keys(prefs.Shows)), managesPodcasts(u), u.ID).Scan(&view.Dropped)
+	if err != nil {
+		return view, err
+	}
+	for _, id := range view.Dropped {
+		delete(view.Shows, id)
+	}
+	return view, nil
 }
 
 func (s *server) getQueuePreferences(w http.ResponseWriter, r *http.Request, u user) error {
@@ -32,7 +59,11 @@ func (s *server) getQueuePreferences(w http.ResponseWriter, r *http.Request, u u
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	writeJSON(w, 200, result)
+	view, err := s.visibleQueuePreferences(r.Context(), u, result)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, view)
 	return nil
 }
 
@@ -41,7 +72,8 @@ func queueActionValid(action string) bool {
 }
 
 func (s *server) saveQueuePreferences(w http.ResponseWriter, r *http.Request, u user) error {
-	prefs := defaultQueuePreferences()
+	// Web may send back a previous response. Recompute its dropped IDs below.
+	prefs := queuePreferencesView{queuePreferences: defaultQueuePreferences()}
 	if err := readJSON(w, r, &prefs); err != nil {
 		return err
 	}
@@ -49,7 +81,6 @@ func (s *server) saveQueuePreferences(w http.ResponseWriter, r *http.Request, u 
 		return failure(422, "invalid_podcast_queue_preferences")
 	}
 	three, yes := 3, true
-	ids := make([]string, 0, len(prefs.Shows))
 	for id, show := range prefs.Shows {
 		if show.Action == "" {
 			show.Action = "queue_last"
@@ -75,29 +106,16 @@ func (s *server) saveQueuePreferences(w http.ResponseWriter, r *http.Request, u 
 			return failure(422, "invalid_podcast_queue_preferences")
 		}
 		prefs.Shows[id] = show
-		ids = append(ids, id)
 	}
 	ctx := r.Context()
-	var dropped []string
-	if err := s.db.QueryRow(ctx, `SELECT coalesce(array_agg(id ORDER BY id),'{}') FROM unnest($1::text[]) ids(id)
-		WHERE NOT EXISTS (SELECT 1 FROM podcast_shows p WHERE p.id=ids.id)`, ids).Scan(&dropped); err != nil {
+	view, err := s.visibleQueuePreferences(ctx, u, prefs.queuePreferences)
+	if err != nil {
 		return err
-	}
-	for _, id := range dropped {
-		delete(prefs.Shows, id)
-	}
-	if prefs.Shows == nil {
-		prefs.Shows = map[string]showPreference{}
 	}
 	if _, err := s.db.Exec(ctx, `INSERT INTO podcast_queue_prefs VALUES($1,$2)
-		ON CONFLICT(user_id) DO UPDATE SET preferences=excluded.preferences`, u.ID, prefs); err != nil {
+		ON CONFLICT(user_id) DO UPDATE SET preferences=excluded.preferences`, u.ID, view.queuePreferences); err != nil {
 		return err
 	}
-	if len(dropped) > 0 {
-		writeJSON(w, 200, object{"default_action": prefs.DefaultAction, "auto_limit": prefs.AutoLimit,
-			"auto_continue": prefs.AutoContinue, "shows": prefs.Shows, "dropped_podcast_ids": dropped})
-	} else {
-		writeJSON(w, 200, prefs)
-	}
+	writeJSON(w, 200, view)
 	return nil
 }

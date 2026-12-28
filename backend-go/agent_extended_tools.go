@@ -12,7 +12,7 @@ var extendedAgentTools = map[string]extendedAgentTool{}
 func agentModelReadableTool(u user, tool object) bool {
 	name, _ := tool["name"].(string)
 	return tool["read_only"] == true &&
-		((tool["scope"] == "library:read" && (name != "get_metadata_suggestions" || musicEditor(u) == nil)) ||
+		((tool["scope"] == "library:read" && (name != "get_metadata_suggestions" || agentReviewPermission(u) == nil)) ||
 			((name == "get_lyric_candidates" || name == "get_cover_candidates" || name == "list_podcast_transcripts" || name == "get_podcast_transcript") && agentRoleAllows(u, "library:manage")))
 }
 

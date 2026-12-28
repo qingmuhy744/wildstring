@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +172,62 @@ func TestRecommendationsHTTP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"wanted":true`) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	// Five eligible tracks remain. The listener heard b for 800 ms without
+	// a counted play, and the other four have no listening history.
+	_, err = db.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES
+ ('d','lib','d',1,1,'d','d','{"title":"海岸","artists":["甲乐团"],"album":"春季","status":"available"}'),
+ ('e','lib','e',1,1,'e','e','{"title":"白昼","artists":["乙乐团"],"composers":["甲乐团"],"lyricists":["丙乐团"],"arrangers":["丁乐团"],"genres":["民谣"],"album":"春季","release_date":"1994-05-01","status":"available"}'),
+ ('f','lib','f',1,1,'f','f','{"title":"星光","artists":["丙乐团"],"album":"寒冬","genres":["民谣"],"release_date":"2004","status":"available","format":"mp3","duration_ms":100000}'),
+ ('g','lib','g',1,1,'g','g','{"title":"雨后","artists":["丁乐团"],"album":"寒冬","status":"available"}');
+ INSERT INTO user_track_state(user_id,track_id,loved) VALUES('listener','g',true)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prompt = "两首没听过的，排除甲乐团"
+	discover := func(prompt, connection string, limit int) object {
+		t.Helper()
+		body, _ := json.Marshal(object{"prompt": prompt, "connection_id": connection, "limit": limit})
+		w := call("POST", "/api/v1/ai/discover", string(body), "listener")
+		var response object
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return response
+	}
+	checkSelection := func(response object, mode string) {
+		t.Helper()
+		items := recList(response["items"])
+		if response["mode"] != mode || len(items) != 2 {
+			t.Fatalf("%s: expected two tracks in %s mode, got %v", prompt, mode, items)
+		}
+		for _, item := range items {
+			id := stringField(recMap(recMap(item)["track"]), "id")
+			if !slices.Contains([]string{"e", "f", "g"}, id) {
+				t.Fatalf("ineligible track %s in %s selection", id, mode)
+			}
+		}
+	}
+	checkSelection(discover(prompt, "local", 10), "local")
+	for _, tc := range []struct{ query, ids string }{
+		{"播放星光", "f"}, {"春季的歌", "de"}, {"民谣", "ef"}, {"我喜欢的歌", "g"},
+		{"不要收藏里的歌曲", "bdef"}, {"甲乐团作曲的歌", "e"}, {"丙乐团作词的歌", "e"}, {"丁乐团编曲", "e"},
+		{"甲乐团和乙乐团", "de"}, {"不要甲乐团但想听乙乐团", "e"}, {"排除甲乐团，民谣", "ef"}, {"甲乐团的民谣", ""},
+		{"找90年代的歌", "e"}, {"2004年的歌", "f"}, {"找1980年的歌", ""},
+		{"最近没听的歌", "defg"}, {"三首没听过的，排除甲乐团", "efg"},
+	} {
+		got := discover(tc.query, "local", 10)
+		var ids []string
+		for _, item := range recList(got["items"]) {
+			ids = append(ids, stringField(recMap(recMap(item)["track"]), "id"))
+		}
+		slices.Sort(ids)
+		if strings.Join(ids, "") != tc.ids || tc.ids == "" && got["warning"] != "no_local_matches" {
+			t.Errorf("%s: got %v (%v), want %s", tc.query, ids, got["warning"], tc.ids)
+		}
+	}
+	if got := discover("3 songs", "local", 1); len(recList(got["items"])) != 1 {
+		t.Fatal("prompt increased the API limit", got)
+	}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Messages []struct {
@@ -183,12 +240,33 @@ func TestRecommendationsHTTP(t *testing.T) {
 		}
 		if len(request.Messages) < 2 || strings.Contains(request.Messages[1].Content, "Hidden") {
 			t.Error("invalid model candidates")
+			return
+		}
+		var input struct {
+			Prompt     string
+			Limit      int
+			Candidates []object
+		}
+		if err := json.Unmarshal([]byte(request.Messages[1].Content), &input); err != nil {
+			t.Error(err)
+			return
 		}
 		content := `{"title":"Synthetic","items":[{"track_id":"b"},{"track_id":"fake"}]}`
+		if input.Prompt == prompt {
+			var ids []string
+			for _, candidate := range input.Candidates {
+				ids = append(ids, stringField(candidate, "track_id"))
+			}
+			slices.Sort(ids)
+			if input.Limit != 2 || strings.Join(ids, "") != "efg" {
+				t.Errorf("model received limit %d and candidates %v", input.Limit, ids)
+			}
+			content = `{"items":[{"track_id":"d"},{"track_id":"b"},{"track_id":"e"},{"track_id":"f"},{"track_id":"g"}]}`
+		}
 		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"role": "assistant", "content": content}}}})
 	}))
 	defer model.Close()
-	_, err = db.Exec(ctx, `UPDATE go_agent_endpoint_policy SET allowed_hosts=ARRAY['127.0.0.1'],allow_private=true; INSERT INTO go_agent_connections(id,user_id,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES('model','listener','test',$1,'mock',5,1,true,'{"protocol":"chat_completions","provider":"generic","max_output_tokens":256}')`, pgx.QueryExecModeSimpleProtocol, model.URL+"/v1")
+	_, err = db.Exec(ctx, `UPDATE go_agent_endpoint_policy SET allowed_hosts=ARRAY['127.0.0.1'],allow_private=true; INSERT INTO go_agent_connections(id,user_id,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES('model','listener','test',$1,'mock',5,2,true,'{"protocol":"chat_completions","provider":"generic","max_output_tokens":256}')`, pgx.QueryExecModeSimpleProtocol, model.URL+"/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,9 +274,27 @@ func TestRecommendationsHTTP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"mode":"ai"`) || !strings.Contains(w.Body.String(), "Second") || strings.Contains(w.Body.String(), "fake") {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	w = call("POST", "/api/v1/ai/discover", `{"prompt":"Second","connection_id":"model"}`, "listener")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"mode":"local"`) || !strings.Contains(w.Body.String(), "ai_daily_budget_exhausted") {
-		t.Fatal(w.Code, w.Body.String())
+	checkSelection(discover(prompt, "model", 10), "ai")
+	fallback := discover(prompt, "model", 10)
+	checkSelection(fallback, "local")
+	if fallback["degraded"] != true || fallback["warning"] != "ai_unavailable_local_fallback" || len(recList(fallback["warnings"])) != 1 || recMap(recList(fallback["warnings"])[0])["code"] != "ai_daily_budget_exhausted" {
+		t.Fatal("missing model degradation", fallback)
+	}
+	// The same prompt keeps the sampling seed fixed. The two folk tracks
+	// start close enough for one feedback event to change the winner.
+	for i, tc := range []struct{ action, first string }{
+		{"", "e"}, {"accept", "f"}, {"skip", "e"}, {"complete", "f"},
+	} {
+		if tc.action != "" {
+			body := fmt.Sprintf(`{"event_id":"55555555-5555-4555-8555-%012d","track_id":"f","action":%q}`, i, tc.action)
+			if w := call("POST", "/api/v1/recommendations/feedback", body, "listener"); w.Code != 200 {
+				t.Fatal(w.Body.String())
+			}
+		}
+		items := recList(discover("给我民谣", "local", 1)["items"])
+		if len(items) != 1 || recMap(recMap(items[0])["track"])["id"] != tc.first {
+			t.Errorf("after %q: expected %s, got %v", tc.action, tc.first, items)
+		}
 	}
 	w = call("PUT", "/api/v1/recommendations/preferences", `{"version":2,"connection_id":"model"}`, "listener")
 	if w.Code != 200 {
@@ -216,6 +312,8 @@ func TestRecommendationsHTTP(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	settings := defaultRecommendationPreferences()
+	settings.Sources = []string{"discovery"}
+	settings.Count = 1
 	settings.DailyEnabled = true
 	settings.DailyTime = "00:00"
 	if _, err := db.Exec(ctx, "INSERT INTO music_recommendation_preferences(user_id,scope,settings) VALUES('owner','lib',$1)", settings); err != nil {
@@ -224,9 +322,18 @@ func TestRecommendationsHTTP(t *testing.T) {
 	if err := s.stepScheduledRecommendations(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var exists bool
-	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM music_recommendation_daily WHERE user_id='owner' AND scope='lib')").Scan(&exists); err != nil || !exists {
+	var previous string
+	if err := db.QueryRow(ctx, "SELECT batch#>>'{items,0,track,id}' FROM music_recommendation_daily WHERE user_id='owner' AND scope='lib'").Scan(&previous); err != nil {
 		t.Fatal("scheduled recommendation missing", err)
+	}
+	w = call("POST", "/api/v1/recommendations/daily/refresh", "{}", "owner")
+	var refreshed object
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &refreshed) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	ownersItems := recList(refreshed["items"])
+	if len(ownersItems) != 1 || recMap(recMap(ownersItems[0])["track"])["id"] == previous {
+		t.Fatal("previous batch repeated despite alternatives", previous, refreshed)
 	}
 	less := `{"event_id":"88888888-8888-4888-8888-888888888888","track_id":"b","action":"less_artist"}`
 	w = call("POST", "/api/v1/recommendations/feedback", less, "listener")
@@ -236,5 +343,59 @@ func TestRecommendationsHTTP(t *testing.T) {
 	w = call("GET", "/api/v1/recommendations/daily/cached", "", "listener")
 	if w.Code != 200 || strings.Contains(w.Body.String(), "Second") {
 		t.Fatal(w.Code, w.Body.String())
+	}
+	// "Fewer" hides the clicked track in this batch, but it can still be
+	// selected in a new batch if it's the only match.
+	w = call("POST", "/api/v1/recommendations/daily/refresh", `{"connection_id":"local","sources":["community"]}`, "listener")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Second") {
+		t.Fatal("artist was permanently blocked", w.Body.String())
+	}
+	w = call("GET", "/api/v1/recommendations/daily/cached", "", "listener")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Second") {
+		t.Fatal("new batch lost selected artist", w.Body.String())
+	}
+	// Over 80 highly ranked favorites would displace the 1994 track if
+	// the model's candidate cap were applied before the prompt filters.
+	_, err = db.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+		SELECT n::text,'lib',n::text,1,1,n::text,'',jsonb_build_object('title','曲目'||n,'status','available')
+		FROM generate_series(1,100) n;
+		INSERT INTO user_track_state(user_id,track_id,loved,play_count,last_played_at)
+		SELECT 'listener',n::text,true,16,now()-interval '40 days' FROM generate_series(1,100) n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		count int
+	}{{"1994年的歌", 1}, {"十一首歌", 11}, {"21 TRACKS", 21}, {"没听过的", 4}, {"最近没听的", 50}} {
+		if got := len(recList(discover(tc.query, "local", 50)["items"])); got != tc.count {
+			t.Errorf("%s: got %d, expected %d", tc.query, got, tc.count)
+		}
+	}
+}
+
+func TestDailyRanking(t *testing.T) {
+	// The second and third highest scores repeat the first artist and
+	// album respectively. A separate edition shares its recording ID.
+	recording := object{"recording": "11111111-1111-4111-8111-111111111111"}
+	items := []recommendationCandidate{
+		{score: 8, artists: []string{"a"}, Track: object{"id": "first", "album_id": "A", "external_ids": recording}},
+		{score: 7.9, artists: []string{"a"}, Track: object{"id": "same-artist", "album_id": "B"}},
+		{score: 7.8, artists: []string{"b"}, Track: object{"id": "same-album", "album_id": "A"}},
+		{score: 7.7, artists: []string{"c"}, Track: object{"id": "other", "album_id": "C"}},
+		{score: 7.6, artists: []string{"a"}, Track: object{"id": "edition", "album_id": "D", "external_ids": recording}},
+	}
+	for _, daily := range []bool{true, false} {
+		var ids []string
+		for _, item := range rankRecommendations(items, daily) {
+			ids = append(ids, stringField(item.Track, "id"))
+		}
+		want := []string{"first", "other", "same-album", "same-artist"}
+		if !daily {
+			want = append(want, "edition")
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("daily=%t: %v, expected %v", daily, ids, want)
+		}
 	}
 }

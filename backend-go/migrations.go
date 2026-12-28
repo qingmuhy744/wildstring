@@ -88,6 +88,14 @@ CREATE INDEX IF NOT EXISTS music_jobs_library_status_idx ON music_jobs(library_i
 		sql: `ALTER TABLE music_sources DROP CONSTRAINT IF EXISTS music_sources_root_key;
 CREATE UNIQUE INDEX IF NOT EXISTS music_sources_library_root ON music_sources(library_id, root);`,
 	},
+	{
+		version: 5, name: "podcast_follow_and_import_preferences",
+		sql: normalizeImportedPodcasts + backfillSerialPreferences,
+	},
+	{
+		version: 6, name: "restore_imported_inspection_snapshots",
+		sql: normalizeImportedInspections,
+	},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

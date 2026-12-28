@@ -126,7 +126,7 @@ Web 从「添加节目」进入搜索页，能添加节目的账号可在这里�
 - 修改立即生效；各区域的缓存仍按区域分别保存 10 分钟。
 - 网页：管理 → 设置 →「播客目录搜索」（所有者与曲库管理员可见），可添加、移除、调整区域顺序，勾选隐藏成人内容，或「恢复默认区域」。
 
-表 `podcast_search_settings`：单行（`id=1`），`regions TEXT`（逗号分隔，`NULL`=默认）、`filter_explicit INTEGER`、`version INTEGER`、`updated_at TEXT`。
+[SQLite 导入](../backend-go/import_sqlite.go)保留地区顺序、过滤开关和设置版本。旧库的逗号分隔地区转为 [PostgreSQL 数组](../backend-go/rss_schema.sql)，未自选地区时仍沿用服务器默认值。若旧版本导入时漏掉了目录设置，升级后请对照原备份到管理中心核对，现有 PostgreSQL 中的选择保持不变。
 
 ## 已有节目回填与去重（schema 46）
 

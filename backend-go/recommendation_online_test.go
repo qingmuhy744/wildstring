@@ -86,6 +86,15 @@ func TestOnlineRecommendationSources(t *testing.T) {
 	if len(items) != 1 || recMap(recMap(items[0])["track"])["id"] != "m" || batch["engine"] != "local+apple_music+listenbrainz" || batch["degraded"] != true || len(recList(batch["warnings"])) != 1 || len(recList(recMap(items[0])["signals"])) != 2 || calls.Load() != 5 {
 		t.Fatalf("batch (%d requests): %v", calls.Load(), batch)
 	}
+	excluded := client.request("POST", "/ai/discover", object{"prompt": "排除Neighbor"}, 200)
+	if len(recList(excluded["items"])) != 0 || calls.Load() != 5 {
+		t.Fatal("excluded artist returned by online sources", excluded)
+	}
+	for _, status := range recList(excluded["source_status"]) {
+		if recMap(status)["matched"] != float64(0) {
+			t.Fatal("excluded match counted", status)
+		}
+	}
 	outside := client.request("POST", external+"/refresh", object{}, 200)
 	rows := recList(outside["items"])
 	if len(rows) != 1 || calls.Load() != 5 {

@@ -85,7 +85,7 @@ func (d *driveService) uploadDriveMusic(w http.ResponseWriter, r *http.Request, 
 		}
 	} else if !lyrics {
 		file.ID = upload.id
-		trackID, err = d.saveDriveMusicTrack(r, library, file, upload.version, tags)
+		trackID, err = d.saveDriveMusicTrack(r, library, "", file, upload.version, tags)
 	}
 	if err != nil {
 		d.discardUploadedBook(r, upload)

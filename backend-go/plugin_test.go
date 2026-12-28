@@ -333,6 +333,8 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	mux := http.NewServeMux()
 	s.registerPlugins(mux)
 	s.registerPluginLyrics(mux)
+	s.registerMusicEdits(mux)
+	s.registerEditHistory(mux)
 	s.registerLyricScans(mux)
 	s.registerMusicUpload(mux)
 	mux.HandleFunc("GET /api/v1/tracks/{track}/lyrics", s.protected(s.lyrics))
@@ -434,7 +436,7 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	}
 	trackID := uploaded["id"].(string)
 	// Align track duration with mock song duration (60000 ms) so duration filter passes.
-	if _, err := db.Exec(ctx, `UPDATE tracks SET metadata=jsonb_set(metadata,'{duration_ms}','60000') WHERE id=$1`, trackID); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE tracks SET metadata=jsonb_set(metadata,'{duration_ms}','60000'), lyrics='{"kind":"plain","source":"embedded","lines":[{"text":"fixture file line"}]}' WHERE id=$1`, trackID); err != nil {
 		t.Fatal(err)
 	}
 	lyricsPath := "/api/v1/manage/tracks/" + trackID + "/online-lyrics"
@@ -474,6 +476,26 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 		len(line.Words) != 2 || line.Words[0].Start != 1100 ||
 		len(applied.Layers["translation"]) != 1 || len(applied.Layers["romanization"]) != 1 {
 		t.Fatalf("applied lyrics missing or offset mismatch: %s", lyrics.Body.String())
+	}
+
+	editor := "/api/v1/manage/tracks/" + trackID + "/lyrics"
+	var state struct {
+		Observed  string `json:"observed_text"`
+		File      string `json:"file_version"`
+		Version   int    `json:"version"`
+		Selection string `json:"selected_candidate"`
+	}
+	if err := json.Unmarshal(request("GET", editor, "owner", nil, 200).Body.Bytes(), &state); err != nil || state.Observed != "fixture file line" || !strings.Contains(state.Selection, candidate.ID) {
+		t.Fatal("candidate lost original lyrics or selection", state, err)
+	}
+	history := request("GET", "/api/v1/manage/tracks/"+trackID+"/history?kind=track_lyrics", "owner", nil, 200)
+	if !strings.Contains(history.Body.String(), candidate.ID) {
+		t.Fatal("missing lyric selection history", history.Body.String())
+	}
+	reset, _ := json.Marshal(object{"text": nil, "version": state.Version, "file_version": state.File})
+	request("PUT", editor, "owner", reset, 200)
+	if !strings.Contains(request("GET", "/api/v1/tracks/"+trackID+"/lyrics", "owner", nil, 200).Body.String(), "fixture file line") {
+		t.Fatal("failed to restore original lyrics")
 	}
 
 	// Disable and delete

@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS music_metadata (
  track_id text PRIMARY KEY REFERENCES tracks ON DELETE CASCADE, version integer NOT NULL DEFAULT 1,
  observed jsonb NOT NULL, overrides jsonb NOT NULL DEFAULT '{}'::jsonb
 );
+ALTER TABLE music_metadata ADD COLUMN IF NOT EXISTS origins jsonb NOT NULL DEFAULT '{}'::jsonb;
 CREATE TABLE IF NOT EXISTS music_lyric_overrides (
  track_id text PRIMARY KEY REFERENCES tracks ON DELETE CASCADE, observed jsonb NOT NULL,
  text text NOT NULL, lyrics_version integer NOT NULL DEFAULT 1

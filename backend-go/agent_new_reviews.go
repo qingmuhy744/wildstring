@@ -1,12 +1,9 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,15 +30,6 @@ type podcastTranscriptReviewPatch struct {
 	Index   *int    `json:"index"`
 	Text    *string `json:"text,omitempty"`
 	Speaker *string `json:"speaker,omitempty"`
-}
-
-// bookTranscriptReviewSegment represents one bounded audiobook transcript segment.
-type bookTranscriptReviewSegment struct {
-	Index         int     `json:"index"`
-	Start         float64 `json:"start"`
-	End           float64 `json:"end"`
-	Text          string  `json:"text"`
-	TextTruncated bool    `json:"text_truncated"`
 }
 
 // truncateReviewText clips text to maxRunes and reports whether truncation occurred.
@@ -362,120 +350,61 @@ func agentGetPodcastTranscript(s *server, r *http.Request, u user, raw json.RawM
 	}, nil
 }
 
+type bookTranscriptPage struct {
+	BookID            string `json:"book_id"`
+	TranscriptChapter *int   `json:"transcript_chapter"`
+	JobID             string `json:"job_id"`
+	TranscriptVersion *int   `json:"transcript_version"`
+	TranscriptOffset  int    `json:"transcript_offset"`
+	ReferenceBookID   string `json:"reference_book_id"`
+	ReferenceRevision string `json:"reference_revision"`
+	ReferenceSpine    *int   `json:"reference_spine"`
+	ReferenceOffset   int    `json:"reference_offset"`
+}
+
 func agentGetBookTranscriptForReview(s *server, r *http.Request, u user, raw json.RawMessage) (any, error) {
-	var args struct {
-		BookID            string `json:"book_id"`
-		TranscriptChapter *int   `json:"transcript_chapter"`
-		JobID             string `json:"job_id"`
-		TranscriptVersion *int   `json:"transcript_version"`
-		TranscriptOffset  int    `json:"transcript_offset"`
-		ReferenceBookID   string `json:"reference_book_id"`
-		ReferenceRevision string `json:"reference_revision"`
-		ReferenceSpine    *int   `json:"reference_spine"`
-		ReferenceOffset   int    `json:"reference_offset"`
-	}
+	var args bookTranscriptPage
 	if err := decodeScopedArgs(raw, &args); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(args.BookID) == "" || args.TranscriptChapter == nil || *args.TranscriptChapter < 0 || args.TranscriptOffset < 0 || args.ReferenceOffset < 0 {
-		return nil, failure(http.StatusUnprocessableEntity, "agent_invalid_input")
+	if err := s.agentRequireScope(r, u, "library:read"); err != nil {
+		return nil, err
+	}
+	return args.read(s, r, u)
+}
+
+func (args bookTranscriptPage) read(s *server, r *http.Request, u user) (any, error) {
+	if strings.TrimSpace(args.BookID) == "" || len(args.BookID) > 128 || args.TranscriptChapter == nil || *args.TranscriptChapter < 0 ||
+		args.TranscriptOffset < 0 || args.TranscriptOffset > 1000000 || args.ReferenceOffset < 0 || args.TranscriptVersion != nil && *args.TranscriptVersion < 1 ||
+		args.ReferenceOffset > 0 && args.ReferenceSpine == nil || args.ReferenceSpine != nil && (args.ReferenceBookID == "" || *args.ReferenceSpine < 0 || args.ReferenceRevision == "") ||
+		(args.TranscriptOffset > 0 || args.ReferenceSpine != nil) && (args.TranscriptVersion == nil || args.JobID == "") {
+		return nil, failure(422, "agent_invalid_input")
 	}
 	if args.ReferenceBookID != "" {
 		if err := s.agentRequireScope(r, u, "books:text"); err != nil {
 			return nil, err
 		}
 	}
-	if args.TranscriptOffset > 0 && (args.TranscriptVersion == nil || args.JobID == "") {
-		return nil, failure(http.StatusUnprocessableEntity, "agent_invalid_input")
-	}
-	var libID string
-	err := s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, args.BookID).Scan(&libID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, failure(http.StatusNotFound, "book_not_found")
-	}
+	state, err := loadBookTranscript(r.Context(), s.db, u, args.BookID, *args.TranscriptChapter, false)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.allowedBookLibrary(r, u, libID); err != nil {
-		return nil, err
+	if args.JobID != "" && args.JobID != state.Job || args.TranscriptVersion != nil && *args.TranscriptVersion != state.Version {
+		return nil, failure(409, "book_transcript_conflict")
 	}
-	var jobID string
-	var version int
-	var resultRaw []byte
-	err = s.db.QueryRow(r.Context(), `SELECT id, version, result_json FROM compute_jobs
-		WHERE book_id=$1 AND chapter_index=$2 AND status='completed'
-		ORDER BY created_at DESC LIMIT 1`, args.BookID, *args.TranscriptChapter).
-		Scan(&jobID, &version, &resultRaw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, failure(http.StatusNotFound, "book_transcript_not_found")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if (args.JobID != "" && args.JobID != jobID) || (args.TranscriptVersion != nil && *args.TranscriptVersion != version) {
-		return nil, failure(http.StatusConflict, "book_transcript_conflict")
-	}
-	var parsed struct {
-		Polished []transcriptSegment `json:"polished"`
-		Raw      []transcriptSegment `json:"raw"`
-	}
-	_ = json.Unmarshal(resultRaw, &parsed)
-	segments := parsed.Polished
-	if len(segments) == 0 {
-		segments = parsed.Raw
-	}
-	total := len(segments)
-	start := args.TranscriptOffset
-	if start > total {
-		start = total
-	}
-	end := start + 30
-	if end > total {
-		end = total
-	}
-	items := make([]bookTranscriptReviewSegment, 0, end-start)
+	total := len(state.Segments)
+	start := min(total, args.TranscriptOffset)
+	end := min(start+30, total)
+	items := make([]object, 0, end-start)
 	for i := start; i < end; i++ {
-		seg := segments[i]
-		clipped, truncated := truncateReviewText(seg.Text, 2000)
-		items = append(items, bookTranscriptReviewSegment{
-			Index:         i,
-			Start:         seg.Start,
-			End:           seg.End,
-			Text:          clipped,
-			TextTruncated: truncated,
-		})
+		items = append(items, bookTranscriptExcerpt(i, state.Segments[i]))
 	}
-	resp := object{
-		"book_id":            args.BookID,
-		"chapter_index":      *args.TranscriptChapter,
-		"job_id":             jobID,
-		"transcript_version": version,
-		"total":              total,
-		"offset":             args.TranscriptOffset,
-		"items":              items,
-		"has_more":           args.TranscriptOffset+len(items) < total,
-	}
+	resp := object{"book_id": args.BookID, "chapter_index": *args.TranscriptChapter, "job_id": state.Job, "transcript_version": state.Version,
+		"total": total, "offset": args.TranscriptOffset, "items": items, "has_more": end < total}
 	if args.ReferenceBookID != "" {
-		var refLibID, refPath, refSHA string
-		var refChapters []bookChapter
-		err = s.db.QueryRow(r.Context(), `SELECT library_id, path, sha256, chapters FROM books WHERE id=$1`, args.ReferenceBookID).
-			Scan(&refLibID, &refPath, &refSHA, &refChapters)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, failure(http.StatusNotFound, "book_not_found")
-		}
+		refChapters, revision, err := loadBookReference(r.Context(), s.db, u, args.ReferenceBookID, args.ReferenceRevision)
 		if err != nil {
 			return nil, err
-		}
-		if err := s.allowedBookLibrary(r, u, refLibID); err != nil {
-			return nil, err
-		}
-		if refPath == "" || len(refChapters) == 0 || strings.ToLower(filepath.Ext(refPath)) == ".pdf" {
-			return nil, failure(http.StatusNotFound, "ebook_not_found")
-		}
-		revSum := sha256.Sum256([]byte(refSHA + ":" + refPath))
-		revision := hex.EncodeToString(revSum[:])
-		if args.ReferenceRevision != "" && args.ReferenceRevision != revision {
-			return nil, failure(http.StatusConflict, "reader_edition_changed")
 		}
 		refObj := object{
 			"reference_book_id":  args.ReferenceBookID,
@@ -490,6 +419,12 @@ func agentGetBookTranscriptForReview(s *server, r *http.Request, u user, raw jso
 					rc.Blocks = append(rc.Blocks, refBlock{BlockIndex: blk.BlockIndex, Text: blk.Text})
 				}
 				alignChapters = append(alignChapters, rc)
+			}
+			segments := make([]transcriptSegment, len(state.Segments))
+			for i, line := range state.Segments {
+				segments[i].Text, _ = line["text"].(string)
+				segments[i].Start, _ = line["start"].(float64)
+				segments[i].End, _ = line["end"].(float64)
 			}
 			matched := locateTranscriptReference(segments, alignChapters)
 			refObj["status"] = matched.Status

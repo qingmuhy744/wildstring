@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,10 +79,13 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		case "/cover.png":
 			hits.Add(1)
 			w.Write(artwork)
-		case "/feed.xml":
+		case "/feed.xml", "/serial.xml":
 			w.Header().Set("Content-Type", "application/rss+xml")
 			fmt.Fprint(w, `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel>
 				<title>合成 RSS 电台</title><itunes:image href="http://broadcast.example.com/cover.png"/><itunes:author>本地夹具</itunes:author><description>合成音频</description>`)
+			if r.URL.Path == "/serial.xml" {
+				fmt.Fprint(w, `<itunes:type>serial</itunes:type>`)
+			}
 			fmt.Fprint(w, `<item><guid>one</guid><title>第一期</title><pubDate>Thu, 10 Dec 2026 10:00:00 GMT</pubDate>
 				<itunes:duration>00:06</itunes:duration><enclosure url="/voice.wav" type="audio/wav"/></item>`)
 			if newer.Load() {
@@ -247,6 +251,62 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 			t.Logf("%s", output)
 		}
 	}
+
+	t.Run("serial defaults and explicit overrides", func(t *testing.T) {
+		const path = "/podcasts/queue/preferences"
+		newer.Store(false)
+		serial := object{"feed_url": "http://broadcast.example.com/serial.xml"}
+		detail := reader.request("POST", "/podcasts", serial, 200)
+		id := detail["podcast"].(map[string]any)["id"].(string)
+		follow := "/podcasts/" + id + "/follow"
+		owner.request("PUT", path, object{"default_action": "ignore", "auto_continue": false}, 200)
+		owner.request("PUT", follow, object{"followed": true}, 200)
+		denied := browser.request("PUT", path, object{"shows": object{id: object{"action": "queue_next"}}}, 200)
+		if !reflect.DeepEqual(denied["dropped_podcast_ids"], []any{id}) || len(denied["shows"].(map[string]any)) != 0 {
+			t.Errorf("saved rule for inaccessible show: %v", denied)
+		}
+		browser.request("POST", "/podcasts/opml/import", object{"feeds": []object{serial}}, 200)
+		want := map[string]any{"action": "ignore", "order": "asc", "auto_limit": float64(3), "skip_completed": true, "auto_continue": true}
+		for _, client := range []rssFixtureClient{reader, owner, browser} {
+			result := client.request("GET", path, nil, 200)
+			shows := result["shows"].(map[string]any)
+			if len(shows) != 1 || !reflect.DeepEqual(shows[id], want) {
+				t.Fatalf("expected only a serial override: %v", result)
+			}
+		}
+		settings := owner.request("GET", path, nil, 200)
+		if settings["default_action"] != "ignore" || settings["auto_continue"] != false {
+			t.Fatalf("replaced account settings: %v", settings)
+		}
+		settings["shows"] = object{id: object{"action": "queue_next", "order": "desc", "auto_limit": 0, "skip_completed": false, "auto_continue": false}}
+		saved := owner.request("PUT", path, settings, 200)
+		owner.request("PUT", follow, object{"followed": false}, 200)
+		owner.request("PUT", follow, object{"followed": true}, 200)
+		if got := owner.request("GET", path, nil, 200); !reflect.DeepEqual(got, saved) {
+			t.Fatalf("lost custom rule on refollow: %v", got)
+		}
+		reader.request("PUT", path, object{"default_action": "queue_last", "shows": object{}}, 200)
+		newer.Store(true)
+		refreshed := owner.request("POST", "/podcasts/"+id+"/refresh", nil, 200)
+		fresh := refreshed["episodes"].([]any)[0].(map[string]any)["id"]
+		if items := browser.request("GET", "/podcasts/queue", nil, 200)["items"].([]any); len(items) != 0 {
+			t.Fatalf("serial default queued new episode: %v", items)
+		}
+		if items := owner.request("GET", "/podcasts/queue", nil, 200)["items"].([]any); len(items) == 0 || items[0].(map[string]any)["episode_id"] != fresh {
+			t.Fatalf("serial override did not queue new episode first: %v", items)
+		}
+		if items := reader.request("GET", "/podcasts/queue", nil, 200)["items"].([]any); len(items) == 0 || items[len(items)-1].(map[string]any)["episode_id"] != fresh {
+			t.Fatalf("account rule did not resume after clearing override: %v", items)
+		}
+		owner.request("DELETE", "/podcasts/"+id, nil, 200)
+		result := owner.request("GET", path, nil, 200)
+		if !reflect.DeepEqual(result["dropped_podcast_ids"], []any{id}) || len(result["shows"].(map[string]any)) != 0 {
+			t.Fatalf("returned rule for deleted show: %v", result)
+		}
+		if updated := owner.request("PUT", path, result, 200); updated["dropped_podcast_ids"] != nil || updated["default_action"] != "ignore" {
+			t.Fatalf("stale filtering result after saving: %v", updated)
+		}
+	})
 }
 
 type rssFixtureClient struct {
