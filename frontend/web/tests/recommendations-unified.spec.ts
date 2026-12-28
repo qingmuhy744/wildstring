@@ -820,9 +820,10 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   await login(page);
   const username = `recommend-user-${info.project.name}`,
     password = 'synthetic-private-password';
+  const [library] = await (await page.request.get('/api/v1/libraries')).json();
   const created = await page.request.post('/api/v1/manage/users', {
     headers,
-    data: { username, password, profile: 'user' },
+    data: { username, password, profile: 'user', library_ids: [library.id] },
   });
   expect(created.ok()).toBe(true);
   const model = await page.request.post('/api/v1/agent/connections', {
