@@ -47,6 +47,9 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
     external_refresh_days: 7,
     external_sources: ['lastfm_charts', 'lastfm_tags', 'lastfm_artists'],
     external_use_ai: false,
+    external_call_limit: 6,
+    daily_enabled: false,
+    daily_time: '00:00',
   };
   const daily: any = {
     id: 'daily-synthetic',

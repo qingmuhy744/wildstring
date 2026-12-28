@@ -215,18 +215,21 @@ export function PodcastInboxDialog({
   } | null>(null);
   const [conflictBusy, setConflictBusy] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [queueProblem, setQueueProblem] = useState('');
-  const [ruleProblem, setRuleProblem] = useState('');
-  const problem = tab === 'episodes' ? queueProblem : ruleProblem;
+  const [problems, setProblems] = useState({ episodes: '', rules: '' });
+  const problem = problems[tab];
   const [queueFull, setQueueFull] = useState(false);
   const pointerDrag = useRef<number | null>(null);
   const loadGeneration = useRef(0);
 
+  // The play-all button is shared. Keep feedback on the tab that started the request.
+  function setProblem(message: string) {
+    setProblems((current) => ({ ...current, [tab]: message }));
+  }
+
   async function load(savedQueue?: RemoteQueue | QueueWriteResult) {
     const generation = ++loadGeneration.current;
     if (!savedQueue) setStatus('loading');
-    setQueueProblem('');
-    setRuleProblem('');
+    setProblems({ episodes: '', rules: '' });
     try {
       const [remoteQueue, prefsResult, followedResult] = await Promise.all([
         savedQueue ?? getPodcastQueue(),
@@ -296,16 +299,14 @@ export function PodcastInboxDialog({
   const [starting, setStarting] = useState<string | null>(null);
   async function playPending(episodeId?: string) {
     setStarting(episodeId ?? 'all');
-    setQueueProblem('');
+    setProblem('');
     try {
       const result = await onPlayQueue(episodeId);
       if (result === 'started') onClose();
-      if (result === 'empty') setQueueProblem(t('podcastInbox.noPlayableEpisodes'));
-      if (result === 'failed') setQueueProblem(t('podcastInbox.queueReadFailed'));
+      if (result === 'empty') setProblem(t('podcastInbox.noPlayableEpisodes'));
+      if (result === 'failed') setProblem(t('podcastInbox.queueReadFailed'));
     } catch {
-      setQueueProblem(
-        t(episodeId ? 'podcastInbox.playEpisodeFailed' : 'podcastInbox.playQueueFailed'),
-      );
+      setProblem(t(episodeId ? 'podcastInbox.playEpisodeFailed' : 'podcastInbox.playQueueFailed'));
     } finally {
       setStarting(null);
     }
@@ -322,7 +323,7 @@ export function PodcastInboxDialog({
   async function removeRow(item: UnifiedPendingRow) {
     if (conflict || conflictBusy) return;
     const remaining = rows.filter((entry) => entry.episode_id !== item.episode_id);
-    setQueueProblem('');
+    setProblem('');
     try {
       const saved = await putPodcastQueue(queueVersion, serializeQueueRows(remaining));
       setQueueVersion(saved.version);
@@ -338,7 +339,7 @@ export function PodcastInboxDialog({
         });
         return;
       }
-      setQueueProblem(t('podcastInbox.removeFailed'));
+      setProblem(t('podcastInbox.removeFailed'));
     }
   }
 
@@ -349,7 +350,7 @@ export function PodcastInboxDialog({
     const [moved] = next.splice(from, 1);
     next.splice(to, 0, { ...moved, origin: 'manual' });
     setRows(next);
-    setQueueProblem('');
+    setProblem('');
     try {
       const saved = await putPodcastQueue(queueVersion, serializeQueueRows(next));
       setQueueVersion(saved.version);
@@ -363,21 +364,21 @@ export function PodcastInboxDialog({
         return;
       }
       setRows(previous);
-      setQueueProblem(t('podcastInbox.reorderFailed'));
+      setProblem(t('podcastInbox.reorderFailed'));
     }
   }
 
   async function useServerQueue() {
     if (!conflict || conflictBusy) return;
     setConflictBusy(true);
-    setQueueProblem('');
+    setProblem('');
     try {
       const fresh = await getPodcastQueue();
       window.dispatchEvent(new CustomEvent('wildstring:podcast-queue-updated', { detail: fresh }));
       await load(fresh);
       setConflict(null);
     } catch {
-      setQueueProblem(t('podcastInbox.readInboxFailed'));
+      setProblem(t('podcastInbox.readInboxFailed'));
     } finally {
       setConflictBusy(false);
     }
@@ -386,7 +387,7 @@ export function PodcastInboxDialog({
   async function overwriteWithLocalQueue() {
     if (!conflict || conflictBusy) return;
     setConflictBusy(true);
-    setQueueProblem('');
+    setProblem('');
     try {
       const targetVersion = conflict.serverVersion ?? (await getPodcastQueue()).version;
       const saved = await putPodcastQueue(targetVersion, serializeQueueRows(conflict.localRows));
@@ -403,7 +404,7 @@ export function PodcastInboxDialog({
         });
         return;
       }
-      setQueueProblem(t('podcastInbox.reorderFailed'));
+      setProblem(t('podcastInbox.reorderFailed'));
     } finally {
       setConflictBusy(false);
     }
@@ -413,17 +414,17 @@ export function PodcastInboxDialog({
     if (!conflict || conflictBusy) return;
     setRows(conflict.localRows);
     setConflict(null);
-    setQueueProblem(t('podcastInbox.localOrderRetained'));
+    setProblem(t('podcastInbox.localOrderRetained'));
   }
 
   async function updateDefaultDelivery(nextAction: NewEpisodeAction) {
     setSavingShow(true);
-    setRuleProblem('');
+    setProblem('');
     try {
       await saveQueueDefaults(nextAction, followedShows);
       setDefaultAction(nextAction);
     } catch {
-      setRuleProblem(t('podcastInbox.saveDefaultFailed'));
+      setProblem(t('podcastInbox.saveDefaultFailed'));
     } finally {
       setSavingShow(false);
     }
@@ -433,13 +434,13 @@ export function PodcastInboxDialog({
     if (savingShow || bulkBusy) return;
     const previous = showActions[showId] ?? defaultAction;
     setSavingShow(true);
-    setRuleProblem('');
+    setProblem('');
     setShowActions((current) => ({ ...current, [showId]: nextAction }));
     try {
       await saveShowDelivery(showId, nextAction);
     } catch {
       setShowActions((current) => ({ ...current, [showId]: previous }));
-      setRuleProblem(t('podcastInbox.saveShowDeliveryFailed'));
+      setProblem(t('podcastInbox.saveShowDeliveryFailed'));
     } finally {
       setSavingShow(false);
     }
@@ -451,7 +452,7 @@ export function PodcastInboxDialog({
     const targets = [...selectedShows];
     const previous = { ...showActions };
     setBulkBusy(true);
-    setRuleProblem('');
+    setProblem('');
     setShowActions((current) => {
       const next = { ...current };
       for (const id of targets) next[id] = nextAction;
@@ -468,8 +469,7 @@ export function PodcastInboxDialog({
       return next;
     });
     setBulkBusy(false);
-    if (failed.length)
-      setRuleProblem(t('podcastInbox.bulkDeliveryFailed', { count: failed.length }));
+    if (failed.length) setProblem(t('podcastInbox.bulkDeliveryFailed', { count: failed.length }));
     setSelectedShows(failed);
   }
 
