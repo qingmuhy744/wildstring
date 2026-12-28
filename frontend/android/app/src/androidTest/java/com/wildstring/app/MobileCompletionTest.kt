@@ -190,7 +190,13 @@ class MobileCompletionTest {
                         if (request.method == "GET") resumeAfterSnapshot?.let { snapshot = it; resumeAfterSnapshot = null }
                         return response
                     }
-                    if (path.endsWith("/recommendations/preferences")) return json("""{"version":1,"use_ai":false,"use_lastfm":false,"count":20}""")
+                    if (path.endsWith("/recommendations/preferences")) return json("""{
+                        "version":1,"use_ai":false,"use_lastfm":false,"count":20,
+                        "source_capabilities":{
+                            "sources":["personal","community","discovery","revisit","lastfm_similar","lastfm_charts","lastfm_tags"],
+                            "external_sources":["lastfm_charts","lastfm_tags","lastfm_artists","lastfm_similar"]
+                        }
+                    }""")
                     if (path.endsWith("/recommendations/daily/cached") && cachedDailyStatus != 200) return MockResponse().setResponseCode(cachedDailyStatus)
                     if (path.contains("/recommendations/daily")) {
                         val items = dailyTracks.joinToString(",") { """{"track":${track(it)},"reason":"久未重听"}""" }
@@ -592,7 +598,7 @@ class MobileCompletionTest {
                 compose.onNodeWithText(uiString(R.string.daily_recommendations), substring = false).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("daily-track-completion-0").fetchSemanticsNodes().isNotEmpty() }
                 capture("mobile-daily.png")
-                // The older Go server in this fixture does not advertise source_capabilities.
+                // This server enables Last.fm as its only online recommendation provider.
                 compose.onNodeWithTag("daily-more-actions").performClick()
                 compose.onNodeWithTag("recommendation-settings").performClick()
                 compose.onNodeWithTag("recommendation-source-lastfm_charts").performScrollTo().assertIsOff()
