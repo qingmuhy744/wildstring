@@ -121,16 +121,17 @@ class CatalogToolbarLayoutTest {
         compose.onNodeWithTag("catalog-more").assertDoesNotExist()
     }
 
-    @Test fun indexedPhoneUsesOne48dpRowWith16dpLeadingInset() {
+    @Test fun phoneSongsUseOneFullWidthRowWithEqualInsets() {
         state.value = state.value.copy(tab = "library")
-        show(390 - 48)
+        show(390)
         assertCountIsComplete(null)
         assertControlsInsideToolbar()
         val preview = compose.onNodeWithTag("toolbar-preview").fetchSemanticsNode().boundsInRoot
         val toolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
-        val unit = preview.width / (390 - 48)
+        val unit = preview.width / 390
         assertEquals(48 * unit, preview.height, 1f)
         assertEquals(16 * unit, toolbar.left - preview.left, 1f)
+        assertEquals(16 * unit, preview.right - toolbar.right, 1f)
     }
 
     @Test fun musicSortKeepsItsAnchorAcrossLabelsCountsAndLoading() {

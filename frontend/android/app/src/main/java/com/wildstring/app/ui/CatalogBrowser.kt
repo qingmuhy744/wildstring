@@ -141,12 +141,16 @@ internal data class TrackSelection(
         val trackColumns = pad && maxWidth >= 760.dp
         val cardGrid = pad && state.kind in listOf("artists", "playlists")
         val gutter = alphabetGutter(indexed)
+        // On phones the song sort control uses the same trailing edge with or without an index.
+        val phoneSongs = !pad && state.isMusicRoot && state.kind == "tracks"
+        val density = LocalDensity.current
+        var songHeaderHeight by remember { mutableStateOf(CATALOG_TOOLBAR_HEIGHT) }
         // One grid and one absolute item index in every mode retain the viewport on resize.
         LazyVerticalGrid(
             columns = when { albumGrid -> if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2); cardGrid -> GridCells.Adaptive(260.dp); else -> GridCells.Fixed(1) },
             state = grid,
             // Same 1180dp reading width as the Web shell, so ultra-wide windows do not stretch rows apart.
-            modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize().padding(end = gutter).testTag(if (albumGrid) "album-grid" else "catalog-list"),
+            modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize().padding(end = if (phoneSongs) 0.dp else gutter).testTag(if (albumGrid) "album-grid" else "catalog-list"),
             horizontalArrangement = Arrangement.spacedBy(if (albumGrid || cardGrid) 16.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (albumGrid) 16.dp else if (cardGrid) 8.dp else 0.dp),
             contentPadding = when {
@@ -156,7 +160,9 @@ internal data class TrackSelection(
             },
         ) {
             item(key = "catalog-header", span = { GridItemSpan(maxLineSpan) }) {
-                Column {
+                Column(if (phoneSongs) Modifier.onSizeChanged {
+                    songHeaderHeight = with(density) { it.height.toDp() }
+                } else Modifier) {
                     header()
                     if (trackColumns && !albumGrid && !cardGrid && state.total > 0 && !state.catalogAccessDenied) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -206,9 +212,12 @@ internal data class TrackSelection(
                                     onLongClickLabel = stringResource(R.string.playlist_actions),
                                     onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) })))
                         } ?: CatalogPlaceholder(vm, state, index)
-                        else -> state.window.trackAt(index)?.let { track ->
-                            val display = tracksById[track.id] ?: track
-                            Column {
+                        else -> Column(if (phoneSongs) Modifier.padding(end = gutter) else Modifier) {
+                            val track = state.window.trackAt(index)
+                            if (track == null) {
+                                CatalogPlaceholder(vm, state, index)
+                            } else {
+                                val display = tracksById[track.id] ?: track
                                 if (state.discs.size > 1 && state.sort in listOf("title", "track_number")) {
                                     state.discs.firstOrNull { it.offset == index }?.let { disc ->
                                         DiscHeading(disc)
@@ -217,14 +226,19 @@ internal data class TrackSelection(
                                 TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, albumArtist = albumArtist, select = { select(display) },
                                     checked = selection?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
                             }
-                        } ?: CatalogPlaceholder(vm, state, index)
+                        }
                     }
                 }
             }
         }
         if (indexed) {
             val motion = preferences.interfaceAnimations && playbackMotionAllowed()
-            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = if (state.kind == "artists") 0.dp else CATALOG_TOOLBAR_HEIGHT).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
+            val railTop = when {
+                state.kind == "artists" -> 0.dp
+                phoneSongs -> songHeaderHeight
+                else -> CATALOG_TOOLBAR_HEIGHT
+            }
+            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = railTop).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
                 jump = { offset ->
                     vm.ensureRange(offset, retry = true)
                     jumpJob?.cancel()

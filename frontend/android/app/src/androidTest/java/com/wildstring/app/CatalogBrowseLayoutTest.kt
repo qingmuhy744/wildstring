@@ -283,7 +283,12 @@ class CatalogBrowseLayoutTest {
                     capture("catalog-$profile-tracks-$mode")
                     if (profile == "phone") {
                         val previousQueue = vm.state.value.queue
-                        compose.onNodeWithTag("catalog-sort").performTouchInput { click() }
+                        val sort = compose.onNodeWithTag("catalog-sort")
+                        val bounds = sort.fetchSemanticsNode().boundsInRoot
+                        val trackRail = compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot
+                        assertEquals("Song controls share the outer insets", first.left - grid.left, trackRail.right - bounds.right, 1f)
+                        assertTrue("The index must start below the sort button", trackRail.top >= bounds.bottom - 1f)
+                        sort.performTouchInput { click(centerRight - Offset(8f, 0f)) }
                         compose.onNodeWithTag("catalog-sort-order-desc").assertIsDisplayed()
                         compose.onAllNodesWithTag("catalog-play-all").assertCountEquals(1)
                         capture("catalog-phone-tracks-menu-$mode")
@@ -291,6 +296,12 @@ class CatalogBrowseLayoutTest {
                         play.assertIsDisplayed()
                         assertEquals(previousQueue, vm.state.value.queue)
                         assertEquals(trackToolbar, compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot)
+                        compose.runOnIdle { vm.sort("play_count") }
+                        loaded(vm, "tracks")
+                        compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
+                        assertEquals("Hiding the index must not move the arrow", bounds.right, sort.fetchSemanticsNode().boundsInRoot.right, 1f)
+                        compose.runOnIdle { vm.sort("title") }
+                        loaded(vm, "tracks")
                     }
                     compose.onNodeWithTag("track-action-0").performClick()
                     compose.onNodeWithTag("song-actions-sheet").assertIsDisplayed()
