@@ -165,7 +165,11 @@ func (s *server) localRecommendationCandidates(r *http.Request, u user, scope, s
 			count(*) FILTER(WHERE action='skip') AS skipped
 		FROM music_recommendation_feedback WHERE user_id=$1 AND scope=$3 GROUP BY track_id
 	)
-	SELECT `+recTrackJSON+`,c.plays,v.last_played_at,coalesce(f.positive,0),coalesce(f.skipped,0)
+	SELECT jsonb_build_object('id',v.id,'title',v.metadata->'title','artists',v.metadata->'artists',
+        'album',v.metadata->'album','album_id',v.metadata->'album_id','external_ids',v.metadata->'external_ids',
+        'genres',v.metadata->'genres','release_date',v.metadata->'release_date','composers',v.metadata->'composers',
+        'lyricists',v.metadata->'lyricists','arrangers',v.metadata->'arrangers','loved',v.loved,'play_count',v.play_count),
+        c.plays,v.last_played_at,coalesce(f.positive,0),coalesce(f.skipped,0)
 	FROM visible v LEFT JOIN community c ON c.track_id=v.id LEFT JOIN feedback f ON f.track_id=v.id
 	WHERE v.metadata->>'status'='available' AND f.dismissed IS NOT TRUE`, u.ID, u.Profile, scope)
 	if err != nil {
@@ -662,6 +666,54 @@ func (s *server) effectiveRecOptions(r *http.Request, u user, opts recommendatio
 	}
 	return p, warnings, nil
 }
+
+// Fetch the full playable documents only for the final selection or a cached list.
+func (s *server) recommendationTracks(r *http.Request, u user, ids []string, cached bool) (map[string]map[string]any, error) {
+	docs := make(map[string]map[string]any, len(ids))
+	if len(ids) == 0 {
+		return docs, nil
+	}
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
+        SELECT `+recTrackJSON+` FROM visible v WHERE v.id=ANY($4) AND v.metadata->>'status'='available'
+        AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f
+            WHERE f.user_id=$1 AND f.scope=$3 AND f.track_id=v.id
+            AND (f.action='dismiss_track' OR ($5 AND f.action='less_artist' AND f.created_at>
+                (SELECT updated_at FROM music_recommendation_daily WHERE user_id=$1 AND scope=$3))))`,
+		u.ID, u.Profile, selectedLibrary(r), ids, cached)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc map[string]any
+		if err = rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		docs[doc["id"].(string)] = doc
+	}
+	return docs, rows.Err()
+}
+
+func (s *server) playableSelection(r *http.Request, u user, items []recommendationCandidate, limit int) ([]recommendationCandidate, error) {
+	items = items[:min(len(items), limit)]
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.Track["id"].(string)
+	}
+	docs, err := s.recommendationTracks(r, u, ids, false)
+	if err != nil {
+		return nil, err
+	}
+	kept := items[:0]
+	for i, item := range items {
+		if doc := docs[ids[i]]; doc != nil {
+			item.Track = doc
+			kept = append(kept, item)
+		}
+	}
+	return kept, nil
+}
+
 func (s *server) materializeDaily(r *http.Request, u user, batch object) (object, error) {
 	rawItems := recList(batch["items"])
 	ids := []string{}
@@ -671,36 +723,9 @@ func (s *server) materializeDaily(r *http.Request, u user, batch object) (object
 			ids = append(ids, id)
 		}
 	}
-	docs := map[string]map[string]any{}
-	if len(ids) > 0 {
-		rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
-			SELECT `+recTrackJSON+` FROM visible v WHERE v.id=ANY($4) AND v.metadata->>'status'='available'
-			AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f
-				WHERE f.user_id=$1 AND f.scope=$3 AND f.track_id=v.id
-				AND (f.action='dismiss_track' OR (f.action='less_artist' AND f.created_at>
-					(SELECT updated_at FROM music_recommendation_daily WHERE user_id=$1 AND scope=$3))))`, u.ID, u.Profile, selectedLibrary(r), ids)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			var doc map[string]any
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			id, _ := doc["id"].(string)
-			docs[id] = doc
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
+	docs, err := s.recommendationTracks(r, u, ids, true)
+	if err != nil {
+		return nil, err
 	}
 	filtered := []object{}
 	for _, entry := range rawItems {
@@ -837,8 +862,9 @@ func (s *server) generateDaily(w http.ResponseWriter, r *http.Request, u user, r
 			engine = "ai"
 		}
 	}
-	if len(items) > p.Count {
-		items = items[:p.Count]
+	items, err = s.playableSelection(r, u, items, p.Count)
+	if err != nil {
+		return err
 	}
 	for _, provider := range []string{"apple_music", "listenbrainz", "lastfm"} {
 		for _, status := range statuses {
@@ -913,8 +939,9 @@ func (s *server) discoverRecommendations(w http.ResponseWriter, r *http.Request,
 			}
 		}
 	}
-	if len(items) > limit {
-		items = items[:limit]
+	items, err = s.playableSelection(r, u, items, limit)
+	if err != nil {
+		return err
 	}
 	result := object{"title": title, "mode": mode, "items": items, "connection_id": p.ConnectionID, "source_status": statuses, "warnings": warnings, "degraded": len(warnings) > 0}
 	if warning != "" {

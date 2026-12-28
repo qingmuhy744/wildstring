@@ -328,7 +328,22 @@ func (s *server) bookRecord(r *http.Request, u user) (string, string, string, st
 	}
 	return id, title, sha, filename, chapters, total, err
 }
-func bookDocument(id, library, title, filename string, authors []string, chapters []bookChapter, total int, progress object) object {
+
+const bookSummaryQuery = `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.spine_count,b.heading_count,
+    b.total_chars,p.state,b.extra_metadata,b.metadata_version,b.cover_path IS NOT NULL
+ FROM books b JOIN book_libraries l ON l.id=b.library_id
+ LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1
+ WHERE ` + visibleBookLibrary
+
+func scanBookSummary(row pgx.Row) (object, error) {
+	var id, library, title, filename string
+	var authors []string
+	var spineCount, chapterCount, total, version int
+	var progress, extra object
+	var hasCover bool
+	if err := row.Scan(&id, &library, &title, &filename, &authors, &spineCount, &chapterCount, &total, &progress, &extra, &version, &hasCover); err != nil {
+		return nil, err
+	}
 	status := "unread"
 	var summary any
 	var resume any
@@ -342,22 +357,32 @@ func bookDocument(id, library, title, filename string, authors []string, chapter
 		}
 		summary = object{"spine_index": progress["spine_index"], "chapter_title": progress["chapter_title"], "overall_ratio": progress["overall_ratio"], "completed": completed, "updated_at": progress["updated_at"]}
 	}
-	chapterCount := 0
-	for _, c := range chapters {
-		if c.Level > 0 {
-			chapterCount++
-		}
-	}
 	if chapterCount == 0 {
-		chapterCount = len(chapters)
+		chapterCount = spineCount
 	}
-	item := object{"id": id, "library_id": library, "title": title, "subtitle": nil, "authors": authors, "narrators": []string{}, "series_name": nil, "series_index": nil, "description": nil, "metadata_version": 1, "has_cover": false, "has_ebook": true, "has_audiobook": false, "ebook_summary": object{"format": strings.TrimPrefix(filepath.Ext(filename), "."), "spine_count": len(chapters), "chapter_count": chapterCount, "total_chars": total}, "audiobook_summary": nil, "reading_progress": summary, "listening_progress": nil, "progress_status": status, "resume_kind": resume, "publisher": nil, "published_year": nil, "language": nil, "isbn10": nil, "isbn13": nil, "tags": []string{}, "locked_fields": []string{}, "overrides": object{}}
+	item := object{"id": id, "library_id": library, "title": title, "subtitle": nil, "authors": authors, "narrators": []string{}, "series_name": nil, "series_index": nil, "description": nil, "has_ebook": true, "has_audiobook": false, "ebook_summary": object{"format": strings.TrimPrefix(filepath.Ext(filename), "."), "spine_count": spineCount, "chapter_count": chapterCount, "total_chars": total}, "audiobook_summary": nil, "reading_progress": summary, "listening_progress": nil, "progress_status": status, "resume_kind": resume, "publisher": nil, "published_year": nil, "language": nil, "isbn10": nil, "isbn13": nil, "tags": []string{}, "locked_fields": []string{}, "overrides": object{}}
 	if filename == "" {
 		item["has_ebook"] = false
 		item["ebook_summary"] = nil
 	}
-	return item
+	applyBookMetadata(item, extra, version, hasCover)
+	return item, nil
 }
+
+func (s *server) bookSummary(r *http.Request, u user, id string) (object, error) {
+	item, err := scanBookSummary(s.db.QueryRow(r.Context(), bookSummaryQuery+` AND b.id=$3`, u.ID, u.Profile, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, failure(404, "book_not_found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = s.enrichAudioBook(r, u, id, item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
 func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 	q := r.URL.Query()
 	library := q.Get("library_id")
@@ -390,26 +415,17 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			return failure(422, "invalid_request")
 		}
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.chapters,b.total_chars,p.state FROM books b JOIN book_libraries l ON l.id=b.library_id LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1 WHERE `+visibleBookLibrary+` AND ($3='' OR b.library_id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0) ORDER BY COALESCE((p.state->>'updated_at')::float,0) DESC,lower(b.title),b.id`, u.ID, u.Profile, library, strings.TrimSpace(q.Get("q")))
+	rows, err := s.db.Query(r.Context(), bookSummaryQuery+` AND ($3='' OR b.library_id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0) ORDER BY COALESCE((p.state->>'updated_at')::float,0) DESC,lower(b.title),b.id`, u.ID, u.Profile, library, strings.TrimSpace(q.Get("q")))
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	summaries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (object, error) { return scanBookSummary(row) })
+	if err != nil {
+		return err
+	}
 	items := []object{}
-	for rows.Next() {
-		var id, lib, title, filename string
-		var authors []string
-		var chapters []bookChapter
-		var total int
-		var progress object
-		if err := rows.Scan(&id, &lib, &title, &filename, &authors, &chapters, &total, &progress); err != nil {
-			return err
-		}
-		v := bookDocument(id, lib, title, filename, authors, chapters, total, progress)
-		if err := s.enrichBookMetadata(r, id, v); err != nil {
-			return err
-		}
-		if err := s.enrichAudioBook(r, u, id, v); err != nil {
+	for _, v := range summaries {
+		if err := s.enrichAudioBook(r, u, v["id"].(string), v); err != nil {
 			return err
 		}
 		if series := q.Get("series_name"); series != "" {
@@ -422,9 +438,6 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			continue
 		}
 		items = append(items, v)
-	}
-	if rows.Err() != nil {
-		return rows.Err()
 	}
 	sortBookItems(items, q.Get("series_name") != "")
 	if strings.HasSuffix(r.URL.Path, "/books/series") {
@@ -448,24 +461,8 @@ func (s *server) bookSeries(w http.ResponseWriter, r *http.Request, u user) erro
 	return s.books(w, r, u)
 }
 func (s *server) bookDetail(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	item, err := s.bookSummary(r, u, r.PathValue("book"))
 	if err != nil {
-		return err
-	}
-	var lib, title, filename string
-	var authors []string
-	var chapters []bookChapter
-	var total int
-	var progress object
-	err = s.db.QueryRow(r.Context(), `SELECT b.library_id,b.title,b.path,b.authors,b.chapters,b.total_chars,p.state FROM books b LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1 WHERE b.id=$2`, u.ID, id).Scan(&lib, &title, &filename, &authors, &chapters, &total, &progress)
-	if err != nil {
-		return err
-	}
-	item := bookDocument(id, lib, title, filename, authors, chapters, total, progress)
-	if err := s.enrichBookMetadata(r, id, item); err != nil {
-		return err
-	}
-	if err := s.enrichAudioBook(r, u, id, item); err != nil {
 		return err
 	}
 	writeJSON(w, 200, item)

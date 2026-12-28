@@ -100,10 +100,16 @@ func TestRecommendationsHTTP(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	var batch struct {
-		ID string `json:"id"`
+		ID    string                    `json:"id"`
+		Items []recommendationCandidate `json:"items"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &batch); err != nil || batch.ID == "" {
 		t.Fatal(w.Body.String(), err)
+	}
+	for _, item := range batch.Items {
+		if item.Track["library_id"] != "lib" || item.Track["duration_ms"] != float64(100000) || item.Track["path"] != item.Track["id"] {
+			t.Fatal("daily item is missing playback metadata")
+		}
 	}
 	event := `{"event_id":"77777777-7777-4777-8777-777777777777","track_id":"a","action":"dismiss_track"}`
 	w = call("POST", "/api/v1/recommendations/feedback", event, "listener")

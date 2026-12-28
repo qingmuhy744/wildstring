@@ -63,18 +63,8 @@ func agentBookPage(limit, offset int) (int, int, error) {
 	return limit, offset, nil
 }
 func agentBookPublic(s *server, r *http.Request, u user, id string) (object, error) {
-	var library, title, path string
-	var authors []string
-	var chapters []bookChapter
-	var total int
-	if err := s.db.QueryRow(r.Context(), `SELECT library_id,title,path,authors,chapters,total_chars FROM books WHERE id=$1`, id).Scan(&library, &title, &path, &authors, &chapters, &total); err != nil {
-		return nil, err
-	}
-	item := bookDocument(id, library, title, path, authors, chapters, total, nil)
-	if err := s.enrichBookMetadata(r, id, item); err != nil {
-		return nil, err
-	}
-	if err := s.enrichAudioBook(r, u, id, item); err != nil {
+	item, err := s.bookSummary(r, u, id)
+	if err != nil {
 		return nil, err
 	}
 	delete(item, "reading_progress")

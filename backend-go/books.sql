@@ -12,6 +12,13 @@ CREATE TABLE IF NOT EXISTS books (
  title text NOT NULL, authors jsonb NOT NULL, path text NOT NULL, sha256 text NOT NULL,
  chapters jsonb NOT NULL, total_chars integer NOT NULL
 );
+-- Scanning a shelf should not decompress every book's text. Keep these counts
+-- in sync across uploads, rescans, pairing, splitting and carrier removal.
+ALTER TABLE books
+ ADD COLUMN IF NOT EXISTS spine_count integer GENERATED ALWAYS AS
+   (coalesce(jsonb_array_length(nullif(chapters,'null'::jsonb)),0)) STORED,
+ ADD COLUMN IF NOT EXISTS heading_count integer GENERATED ALWAYS AS
+   (jsonb_array_length(jsonb_path_query_array(chapters,'$[*].level ? (@ > 0)'))) STORED;
 CREATE TABLE IF NOT EXISTS book_reading_progress (
  book_id text REFERENCES books ON DELETE CASCADE, user_id text REFERENCES users ON DELETE CASCADE,
  state jsonb NOT NULL, version integer NOT NULL, session_id text NOT NULL, device_id text NOT NULL,
