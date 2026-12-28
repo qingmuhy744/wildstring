@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -72,14 +74,15 @@ internal fun localizeRecommendationReason(reason: String): String = when (reason
     "探索曲库中尚未听过的歌曲", "探索本曲库中你尚未听过的歌曲" -> AppLanguage.string(R.string.rec_panel_reason_unplayed)
     "来自曲库用户近30天的实际收听热度" -> AppLanguage.string(R.string.rec_panel_reason_community_30d)
     "你已超过30天没有重听这首歌" -> AppLanguage.string(R.string.rec_panel_reason_revisit_30d)
-    "这首歌登上了 Apple Music 地区榜单" -> AppLanguage.string(R.string.rec_panel_reason_apple_music)
-    "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人" -> AppLanguage.string(R.string.rec_panel_reason_listenbrainz)
+    "这首歌登上了 Apple Music 地区榜单", "On the Apple Music regional charts" -> AppLanguage.string(R.string.rec_panel_reason_apple_music)
+    "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人", "ListenBrainz found an artist similar to one you play or like" -> AppLanguage.string(R.string.rec_panel_reason_listenbrainz)
     "Last.fm 公共来源中找到与本库标题、艺人一致的歌曲" -> AppLanguage.string(R.string.rec_panel_reason_lastfm_public)
     "根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到" -> AppLanguage.string(R.string.rec_panel_reason_lastfm_similar)
     "从本地曲库中选取" -> AppLanguage.string(R.string.rec_panel_reason_local_pick)
     else -> reason
 }
-@Composable internal fun recommendationSource(id: String): String = recommendationSourceLabels[id]?.let { stringResource(it) } ?: if (id == "ai") "AI" else id
+@Composable internal fun recommendationSource(id: String, labels: Map<String, Int> = recommendationSourceLabels): String =
+    labels[id]?.let { stringResource(it) } ?: if (id == "ai") "AI" else id
 internal fun recommendationIssue(code: String): String = when {
     code == "provider_disabled" -> AppLanguage.string(R.string.rec_provider_disabled)
     code == "musicbrainz_disabled" -> AppLanguage.string(R.string.rec_musicbrainz_disabled)
@@ -94,6 +97,17 @@ internal fun recommendationIssue(code: String): String = when {
     else -> AppLanguage.string(R.string.rec_panel_issue_default)
 }
 
+@Composable internal fun RecommendationWarning.description(labels: Map<String, Int>): String {
+    val name = when (if (source == "apple_music_charts") region else null) {
+        "cn" -> stringResource(R.string.rec_apple_cn)
+        "hk" -> stringResource(R.string.rec_apple_hk)
+        "tw" -> stringResource(R.string.rec_apple_tw)
+        else -> recommendationSource(source, labels)
+    }
+    val issue = recommendationIssue(code)
+    return if (source == "ai" && code.contains("budget")) issue else "$name：$issue"
+}
+
 @Composable private fun RecommendationEvidence(statuses: List<RecommendationSourceStatus>, warnings: List<RecommendationWarning>, degraded: Boolean, engine: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(if (engine.startsWith("ai")) stringResource(R.string.rec_panel_evidence_engine_ai) else stringResource(R.string.rec_panel_evidence_engine_local), style = MaterialTheme.typography.labelMedium)
@@ -102,7 +116,7 @@ internal fun recommendationIssue(code: String): String = when {
             Text("${recommendationSource(source.id)} · $status${if (source.cached) stringResource(R.string.rec_panel_evidence_cached_suffix) else ""}", style = MaterialTheme.typography.bodySmall)
         }
         if (degraded && warnings.isEmpty()) Text(stringResource(R.string.rec_panel_evidence_degraded_hint), style = MaterialTheme.typography.bodySmall)
-        warnings.distinct().forEach { Text("${recommendationSource(it.source)}：${recommendationIssue(it.code)}", style = MaterialTheme.typography.bodySmall) }
+        warnings.distinct().forEach { Text(it.description(recommendationSourceLabels), style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -249,6 +263,10 @@ internal fun recommendationIssue(code: String): String = when {
                     val subtitle = if (columns) source else listOfNotNull(track.artist, source ?: track.album?.takeIf(String::isNotBlank)).joinToString(" · ")
                     if (!subtitle.isNullOrBlank()) Text(subtitle,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!columns && item.reason.isNotBlank()) {
+                        Text(localizeRecommendationReason(item.reason), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    }
                 }
                 if (columns) {
                     Text(track.artist, Modifier.weight(1.4f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -297,7 +315,7 @@ internal fun recommendationIssue(code: String): String = when {
     } }
     lyricTrack?.let { track -> RecommendationLyricsDialog(vm, track) { lyricTrack = null } }
     if (settings) preferences?.let { original -> RecommendationSettings(original, connections, connectionsError, action.busy, action.message, { settings = false }) { updated ->
-        scope.launch { action.run { preferences = vm.repository.api().saveRecommendationPreferences(updated); settings = false; action.message = AppLanguage.string(R.string.rec_panel_prefs_saved) } }
+        scope.launch { action.run { preferences = vm.repository.api().saveRecommendationPreferences(updated.writeBody()); settings = false; action.message = AppLanguage.string(R.string.rec_panel_prefs_saved) } }
     } }
 }
 
@@ -376,6 +394,44 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
     }
 }
 
+@Composable internal fun RecommendationSources(
+    labels: Map<String, Int>,
+    available: List<String>,
+    selected: List<String>,
+    tagPrefix: String,
+    onChange: (List<String>) -> Unit,
+) {
+    if (labels.keys.none { it in available }) {
+        Text(stringResource(R.string.rec_no_sources), style = MaterialTheme.typography.bodySmall)
+    }
+    for ((id, name) in labels) {
+        val checked = id in selected
+        val enabled = id in available
+        if (!checked && !enabled) continue
+        val hint = when {
+            !enabled -> R.string.rec_source_unavailable
+            id == "apple_music_charts" -> R.string.rec_apple_hint
+            id == "listenbrainz_artists" -> R.string.rec_listenbrainz_hint
+            else -> null
+        }
+        Row(
+            Modifier.fillMaxWidth().testTag("$tagPrefix-$id")
+                .toggleable(checked, role = Role.Checkbox) { onChange(if (it) selected + id else selected - id) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked, onCheckedChange = null, modifier = Modifier.size(48.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(name))
+                if (hint != null) Text(stringResource(hint), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+internal fun RecommendationPreferences.withLastfmTags(text: String): RecommendationPreferences =
+    if (text == lastfmTags.joinToString(", ")) this
+    else copy(lastfmTags = text.split(',', '，').map(String::trim).filter(String::isNotBlank).distinct().take(3))
+
 @Composable private fun RecommendationSettings(original: RecommendationPreferences, connections: List<JsonObject>, error: String?, busy: Boolean, message: String?, dismiss: () -> Unit, save: (RecommendationPreferences) -> Unit) {
     var value by remember { mutableStateOf(original) }; var tags by remember { mutableStateOf(original.lastfmTags.joinToString(", ")) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.rec_panel_settings_title)) }, text = {
@@ -389,18 +445,11 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
                 IconButton({ value = value.copy(count = (value.count + 5).coerceAtMost(50)) }) { Icon(Icons.Default.Add, stringResource(R.string.rec_panel_increase_count)) }
             }
             Text(stringResource(R.string.rec_panel_sources_title), style = MaterialTheme.typography.titleSmall)
-            recommendationSourceLabels.forEach { (id, name) ->
-                if (id == "apple_music_charts") {
-                    Text(stringResource(R.string.rec_online_hint), style = MaterialTheme.typography.bodySmall)
-                }
-                val checked = id in value.sources
-                val toggle = { next: Boolean -> value = value.copy(sources = if (next) (value.sources + id).distinct() else value.sources - id) }
-                Row(Modifier.fillMaxWidth().clickable { toggle(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, toggle, modifier = Modifier.testTag("recommendation-source-$id"))
-                    Text(stringResource(name), Modifier.weight(1f))
-                }
+            val available = value.sourceCapabilities.sources
+            RecommendationSources(recommendationSourceLabels, available, value.sources, "recommendation-source") {
+                value = value.copy(sources = it)
             }
-            if ("lastfm_tags" in value.sources) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.rec_panel_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
+            if ("lastfm_tags" in value.sources && "lastfm_tags" in available) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.rec_panel_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
             Text(stringResource(R.string.rec_panel_daily_schedule_title), style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth().clickable { value = value.copy(dailyEnabled = !value.dailyEnabled) }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(value.dailyEnabled, { checked -> value = value.copy(dailyEnabled = checked) })
@@ -420,10 +469,13 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
                 )
             }
             Text(stringResource(R.string.rec_panel_ai_curation_title), style = MaterialTheme.typography.titleSmall)
-            AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }) { selected -> value = value.copy(connectionId = selected ?: "local", useAi = selected != null) }
+            AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, allowLocal = true) { selected -> value = value.copy(connectionId = selected ?: "local") }
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
-    }, confirmButton = { TextButton({ save(value.copy(useAi = value.connectionId != "local", useLastfm = value.sources.any { it.startsWith("lastfm_") }, lastfmTags = tags.split(',', '，').map(String::trim).filter(String::isNotBlank).distinct().take(3))) }, enabled = !busy && value.sources.isNotEmpty()) { Text(stringResource(R.string.rec_panel_save_preferences)) } }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.rec_panel_cancel)) } })
+    }, confirmButton = {
+        val draft = value.withLastfmTags(tags)
+        TextButton({ save(draft) }, enabled = !busy && draft != original) { Text(stringResource(R.string.rec_panel_save_preferences)) }
+    }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.rec_panel_cancel)) } })
 }
 
 @Composable internal fun AiPanel(vm: MusicViewModel) {
@@ -435,7 +487,7 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { try { connections = vm.agent.all("connections") } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { connectionError = friendlyError(error) } }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        AgentConnectionChoice(connections, connection, !action.busy) { connection = it }
+        AgentConnectionChoice(connections, connection, !action.busy, allowLocal = true) { connection = it }
         connectionError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         OutlinedTextField(prompt, { prompt = it.take(2000) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rec_panel_ai_prompt_label)) }, placeholder = { Text(stringResource(R.string.rec_panel_ai_prompt_placeholder)) }, minLines = 2)
         Button({ keyboard?.hide(); scope.launch { action.run { result = vm.repository.agentApi().discover(DiscoveryRequest(prompt, connectionId = connection ?: "local")); draftName = localizeDiscoveryTitle(result!!.title); excluded = emptySet(); action.message = if (result?.mode == "local") AppLanguage.string(R.string.rec_panel_ai_local_search) else AppLanguage.string(R.string.rec_panel_ai_candidates_ready) } } }, enabled = !action.busy && prompt.isNotBlank()) { Text(if (action.busy) stringResource(R.string.rec_panel_ai_finding_music) else stringResource(R.string.rec_panel_ai_generate_candidates)) }

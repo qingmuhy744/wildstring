@@ -39,7 +39,7 @@ interface Api {
     @GET("api/v1/recommendations/daily") suspend fun daily(@Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): DailyRecommendations
     @POST("api/v1/recommendations/daily/refresh") suspend fun refreshDaily(@Body body: JsonObject = JsonObject(), @Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): DailyRecommendations
     @GET("api/v1/recommendations/preferences") suspend fun recommendationPreferences(): RecommendationPreferences
-    @PUT("api/v1/recommendations/preferences") suspend fun saveRecommendationPreferences(@Body body: RecommendationPreferences): RecommendationPreferences
+    @PUT("api/v1/recommendations/preferences") suspend fun saveRecommendationPreferences(@Body body: JsonObject): RecommendationPreferences
     @POST("api/v1/recommendations/feedback") suspend fun recommendationFeedback(@Body body: RecommendationFeedback, @Tag owner: RequestOwner? = null): ResponseBody
     @GET("api/v1/recommendations/external") suspend fun externalMusic(@Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): ExternalMusicResult
     @POST("api/v1/recommendations/external/refresh") suspend fun refreshExternalMusic(@Body body: JsonObject = JsonObject(), @Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): ExternalMusicResult

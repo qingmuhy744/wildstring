@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,8 +70,13 @@ func recError(err error) string {
 		return problem.code
 	}
 	var remote providerRemoteError
-	if errors.As(err, &remote) && remote.Code == "lastfm_error_33" {
-		return remote.Code
+	if errors.As(err, &remote) {
+		if remote.Code == "lastfm_error_33" {
+			return remote.Code
+		}
+		if remote.Status == http.StatusTooManyRequests {
+			return "source_rate_limited"
+		}
 	}
 	return "source_unavailable"
 }
@@ -93,6 +98,16 @@ func recReason(u user, source string) string {
 			return "You haven't revisited this track in over 30 days"
 		}
 		return "你已超过30天没有重听这首歌"
+	case appleCharts:
+		if en {
+			return "On the Apple Music regional charts"
+		}
+		return "这首歌登上了 Apple Music 地区榜单"
+	case similarArtists:
+		if en {
+			return "ListenBrainz found an artist similar to one you play or like"
+		}
+		return "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人"
 	case "lastfm_similar":
 		if en {
 			return "Matched in your library via Last.fm similar tracks"
@@ -209,8 +224,6 @@ func (s *server) localRecommendationCandidates(r *http.Request, u user, scope, s
 	return candidates, rows.Err()
 }
 
-type lastFMCandidate struct{ ID, Name, Artist, Album, URL, Source string }
-
 func lastFMURL(raw string) string {
 	v, err := url.Parse(raw)
 	if err != nil || v.User != nil || (v.Scheme != "http" && v.Scheme != "https") || (v.Hostname() != "last.fm" && v.Hostname() != "www.last.fm") || (v.Port() != "" && v.Port() != "80" && v.Port() != "443") {
@@ -218,21 +231,18 @@ func lastFMURL(raw string) string {
 	}
 	return "https://www.last.fm" + v.EscapedPath()
 }
-func parseLastFMTrack(raw any, source string) (lastFMCandidate, bool) {
+func parseLastFMTrack(raw any, source string) (suggestedSong, bool) {
 	v := recMap(raw)
 	name, _ := v["name"].(string)
 	artist, _ := v["artist"].(string)
 	if artist == "" {
 		artist, _ = recMap(v["artist"])["name"].(string)
 	}
-	name = strings.TrimSpace(name)
-	artist = strings.TrimSpace(artist)
+	name, artist = trimText(name, 300), trimText(artist, 200)
 	if name == "" || artist == "" {
-		return lastFMCandidate{}, false
+		return suggestedSong{}, false
 	}
-	name = string([]rune(name)[:min(len([]rune(name)), 300)])
-	artist = string([]rune(artist)[:min(len([]rune(artist)), 200)])
-	digest := sha256.Sum256([]byte(normalize(artist) + "\n" + normalize(name)))
+
 	album, _ := v["album"].(string)
 	if album == "" {
 		a := recMap(v["album"])
@@ -242,7 +252,7 @@ func parseLastFMTrack(raw any, source string) (lastFMCandidate, bool) {
 		}
 	}
 	rawURL, _ := v["url"].(string)
-	return lastFMCandidate{ID: "lastfm:" + hex.EncodeToString(digest[:]), Name: name, Artist: artist, Album: album, URL: lastFMURL(rawURL), Source: source}, true
+	return suggestedSong{ID: "lastfm:" + recordingDigest(artist, name), Name: name, Artist: artist, Album: trimText(album, 300), URL: lastFMURL(rawURL), Source: source}, true
 }
 
 type recommendationBudget struct{ remaining int }
@@ -252,17 +262,13 @@ func (s *server) recLastFMRequest(ctx context.Context, parameters url.Values, bu
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.Enabled || !cfg.LastFM || creds.APIKey == "" {
+	if !cfg.recommendationEnabled("lastfm_charts", creds) {
 		return nil, failure(409, "lastfm_not_configured")
 	}
 	parameters.Set("format", "json")
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return s.cachedProvider(requestCtx, cfg, creds, lastfmAPI, parameters, false, budget)
+	return s.recommendationRequest(ctx, cfg, creds, lastfmAPI, parameters, budget)
 }
-func (s *server) collectLastFM(ctx context.Context, source string, tags []string, seeds []recommendationCandidate, budget *recommendationBudget) ([]lastFMCandidate, error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
+func (s *server) collectLastFM(ctx context.Context, source string, tags []string, seeds []recommendationCandidate, budget *recommendationBudget) ([]suggestedSong, error) {
 	requests := []url.Values{}
 	var firstErr error
 	switch source {
@@ -307,7 +313,7 @@ func (s *server) collectLastFM(ctx context.Context, source string, tags []string
 			}
 		}
 	}
-	items := []lastFMCandidate{}
+	items := []suggestedSong{}
 	seen := map[string]bool{}
 	lastErr := firstErr
 	success := false
@@ -343,7 +349,7 @@ func (s *server) collectLastFM(ctx context.Context, source string, tags []string
 	return items, nil
 }
 
-func (s *server) recommendationSelection(r *http.Request, u user, p recommendationPreferences, seed, prompt string, limit int) ([]recommendationCandidate, []object, []object, bool, error) {
+func (s *server) recommendationSelection(r *http.Request, u user, p recommendationPreferences, seed, prompt string) ([]recommendationCandidate, []object, []object, bool, error) {
 	candidates, err := s.localRecommendationCandidates(r, u, selectedLibrary(r), seed)
 	if err != nil {
 		return nil, nil, nil, false, err
@@ -354,65 +360,92 @@ func (s *server) recommendationSelection(r *http.Request, u user, p recommendati
 	}
 	statuses := []object{}
 	warnings := []object{}
-	degraded := false
 	budget := &recommendationBudget{remaining: 6}
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score > candidates[j].score })
-	for _, source := range []string{"personal", "community", "discovery", "revisit", "lastfm_similar", "lastfm_charts", "lastfm_tags"} {
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	failedSources := 0
+	var index recordingIndex
+	for _, source := range dailySources {
 		status := object{"id": source, "status": "disabled", "matched": 0}
-		if !enabled[source] {
-			statuses = append(statuses, status)
+		statuses = append(statuses, status)
+		if !enabled[source] || slices.Contains(localRecSources, source) {
 			continue
 		}
-		matched := 0
-		if strings.HasPrefix(source, "lastfm_") {
-			external, err := s.collectLastFM(r.Context(), source, p.LastFMTags, candidates, budget)
-			if err != nil {
-				status["status"] = "unavailable"
-				status["error_code"] = recError(err)
-				warnings = append(warnings, object{"source": source, "code": recError(err)})
-				degraded = true
-				statuses = append(statuses, status)
-				continue
-			}
-			status["candidate_count"] = len(external)
-			for _, item := range external {
-				for i := range candidates {
-					title, _ := candidates[i].Track["title"].(string)
-					if normalize(title) != normalize(item.Name) || (item.Album != "" && normalize(fmt.Sprint(candidates[i].Track["album"])) != normalize(item.Album)) {
-						continue
+		before := budget.remaining
+		var matches []int
+		var err error
+		if source == similarArtists {
+			matches, err = s.similarArtistMatches(ctx, candidates, budget)
+		} else {
+			var songs []suggestedSong
+			var partial []object
+			songs, partial, err = s.collectSuggestedSongs(ctx, source, p.LastFMTags, candidates, budget)
+			warnings = append(warnings, partial...)
+			if err == nil {
+				if index == nil {
+					index = recordingIndex{}
+					for i, candidate := range candidates {
+						index.add(i, candidate.Track)
 					}
-					found := false
-					for _, artist := range recArtists(candidates[i].Track) {
-						if normalize(artist) == normalize(item.Artist) {
-							found = true
+				}
+				hitCount := 0
+				unique := map[int]bool{}
+				for _, song := range songs {
+					hits := index.match(externalCandidate(song))
+					if len(hits) == 1 {
+						hitCount++
+						if !unique[hits[0]] {
+							matches = append(matches, hits[0])
+							unique[hits[0]] = true
 						}
 					}
-					if found {
-						matched++
-						candidates[i].SourceIDs = append(candidates[i].SourceIDs, source)
-						candidates[i].Signals = append(candidates[i].Signals, object{"source": source, "reason": recReason(u, source)})
-						candidates[i].score += .7
-					}
 				}
-			}
-			status["unmatched"] = max(0, len(external)-matched)
-		} else {
-			for _, item := range candidates {
-				for _, id := range item.SourceIDs {
-					if id == source {
-						matched++
-						break
-					}
-				}
+				status["candidate_count"] = len(songs)
+				status["unmatched"] = len(songs) - hitCount
 			}
 		}
-		status["matched"] = matched
-		if matched > 0 {
+		if err != nil {
+			failedSources++
+			status["status"] = "unavailable"
+			status["error_code"] = recError(err)
+			warnings = append(warnings, object{"source": source, "code": recError(err)})
+			continue
+		}
+		status["cached"] = budget.remaining == before
+		for _, i := range matches {
+			candidates[i].SourceIDs = append(candidates[i].SourceIDs, source)
+			candidates[i].Signals = append(candidates[i].Signals, object{"source": source, "reason": recReason(u, source)})
+			candidates[i].score += .7
+		}
+		status["matched"] = len(matches)
+		status["status"] = "empty"
+		if len(matches) > 0 {
 			status["status"] = "ok"
-		} else {
-			status["status"] = "empty"
 		}
-		statuses = append(statuses, status)
+	}
+	// A failed online-only selection can still play local tracks. An explicit
+	// empty selection or a successful search with no matches stays empty.
+	if failedSources > 0 && failedSources == len(p.Sources) {
+		for _, id := range localRecSources {
+			enabled[id] = true
+		}
+	}
+	for _, status := range statuses {
+		id := status["id"].(string)
+		if enabled[id] && slices.Contains(localRecSources, id) {
+			matched := 0
+			for _, item := range candidates {
+				if slices.Contains(item.SourceIDs, id) {
+					matched++
+				}
+			}
+			status["status"] = "empty"
+			if matched > 0 {
+				status["status"] = "ok"
+			}
+			status["matched"] = matched
+		}
 	}
 	selected := []recommendationCandidate{}
 	for _, item := range candidates {
@@ -444,7 +477,7 @@ func (s *server) recommendationSelection(r *http.Request, u user, p recommendati
 	if len(selected) > 80 {
 		selected = selected[:80]
 	}
-	return selected, statuses, warnings, degraded, nil
+	return selected, statuses, warnings, len(warnings) > 0, nil
 }
 func (s *server) selectRecommendationsAI(r *http.Request, u user, connection string, items []recommendationCandidate, prompt string, limit int) ([]recommendationCandidate, string, error) {
 	c, err := s.agentConnection(r.Context(), u, connection)
@@ -515,7 +548,7 @@ func readRecOptions(w http.ResponseWriter, r *http.Request) (recommendationOptio
 		return options, failure(422, "invalid_request")
 	}
 	for _, source := range options.Sources {
-		if !validRecSources[source] {
+		if !slices.Contains(dailySources, source) {
 			return options, failure(422, "invalid_recommendation_preferences")
 		}
 	}
@@ -707,7 +740,7 @@ func (s *server) generateDaily(w http.ResponseWriter, r *http.Request, u user, r
 	if refresh {
 		seed += ":" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
-	items, statuses, sourceWarnings, degraded, err := s.recommendationSelection(r, u, p, seed, "", p.Count)
+	items, statuses, sourceWarnings, degraded, err := s.recommendationSelection(r, u, p, seed, "")
 	if err != nil {
 		return err
 	}
@@ -725,6 +758,14 @@ func (s *server) generateDaily(w http.ResponseWriter, r *http.Request, u user, r
 	}
 	if len(items) > p.Count {
 		items = items[:p.Count]
+	}
+	for _, provider := range []string{"apple_music", "listenbrainz", "lastfm"} {
+		for _, status := range statuses {
+			if status["status"] == "ok" && strings.HasPrefix(status["id"].(string), provider+"_") {
+				engine += "+" + provider
+				break
+			}
+		}
 	}
 	id := importID(seed)
 	batch := object{"id": id, "date": day, "items": items, "engine": engine, "connection_id": p.ConnectionID, "source_status": statuses, "warnings": warnings, "degraded": degraded || len(warnings) > 0, "generated_at": time.Now().UTC()}
@@ -757,7 +798,7 @@ func (s *server) discoverRecommendations(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	items, statuses, sourceWarnings, degraded, err := s.recommendationSelection(r, u, p, u.ID+body.Prompt, body.Prompt, limit)
+	items, statuses, sourceWarnings, degraded, err := s.recommendationSelection(r, u, p, u.ID+body.Prompt, body.Prompt)
 	if err != nil {
 		return err
 	}

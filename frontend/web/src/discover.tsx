@@ -87,7 +87,7 @@ function dailySummary(daily: Daily, t: TFunction): string {
     .filter((source) => source.status === 'ok' && source.matched > 0)
     .slice(0, 2)
     .map((source) => recommendationSourceName(t, source.id));
-  const engine = daily.engine.includes('ai')
+  const engine = daily.engine.split('+').includes('ai')
     ? t('discover.daily.engineAi')
     : sources.length
       ? ''
@@ -876,16 +876,17 @@ function DiscoveryPage({
             onConnections={onConnections}
             onSave={() =>
               void action('discover.messages.savingPreferences', async () => {
-                const body = Array.isArray(draftPreferences.sources)
+                const { source_capabilities: _capabilities, ...writable } = draftPreferences;
+                const body = Array.isArray(writable.sources)
                   ? {
-                      ...draftPreferences,
-                      use_ai: (draftPreferences.connection_id || 'local') !== 'local',
+                      ...writable,
+                      use_ai: (writable.connection_id || 'local') !== 'local',
                     }
                   : {
-                      version: draftPreferences.version,
+                      version: writable.version,
                       use_ai: false,
-                      use_lastfm: draftPreferences.use_lastfm,
-                      count: draftPreferences.count,
+                      use_lastfm: writable.use_lastfm,
+                      count: writable.count,
                     };
                 const settings = await api<Preferences>('/recommendations/preferences', {
                   method: 'PUT',

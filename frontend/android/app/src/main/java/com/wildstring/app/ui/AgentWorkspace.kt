@@ -1448,14 +1448,15 @@ internal fun catalogGapArtist(content: String): String? {
 }
 
 /** Every AI entry point uses the same permission-filtered connection list. */
-@Composable internal fun AgentConnectionChoice(connections: List<JsonObject>, selected: String?, enabled: Boolean = true, emptyLabel: String? = null, compact: Boolean = false, choose: (String?) -> Unit) {
+@Composable internal fun AgentConnectionChoice(connections: List<JsonObject>, selected: String?, enabled: Boolean = true, emptyLabel: String? = null, compact: Boolean = false, allowLocal: Boolean = false, choose: (String?) -> Unit) {
     val resolvedEmptyLabel = emptyLabel ?: stringResource(R.string.agent_ws_empty_ai_model)
     var open by remember { mutableStateOf(false) }
     val enabledConnections = connections.filter { it.flag("enabled") }
-    val chosen = enabledConnections.firstOrNull { it.text("id") == selected } ?: enabledConnections.firstOrNull()
+    val chosen = enabledConnections.firstOrNull { it.text("id") == selected }
+        ?: if (allowLocal) null else enabledConnections.firstOrNull()
 
-    // Auto-select if selected is null but enabled connections exist
-    LaunchedEffect(enabledConnections) {
+    // Recommendations can run locally. Only model-only tasks select a default connection.
+    if (!allowLocal) LaunchedEffect(enabledConnections) {
         if (selected == null && enabledConnections.isNotEmpty()) {
             choose(enabledConnections.first().text("id"))
         }
@@ -1463,7 +1464,7 @@ internal fun catalogGapArtist(content: String): String? {
 
     Column {
         Box {
-            if (enabledConnections.isEmpty()) {
+            if (!allowLocal && enabledConnections.isEmpty()) {
                 Text(
                     text = if (compact) resolvedEmptyLabel else stringResource(R.string.agent_ws_no_channel_configured),
                     style = MaterialTheme.typography.labelMedium,
@@ -1472,7 +1473,7 @@ internal fun catalogGapArtist(content: String): String? {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = if (compact) 0.dp else 10.dp, vertical = if (compact) 0.dp else 6.dp),
                 )
-            } else if (enabledConnections.size == 1) {
+            } else if (!allowLocal && enabledConnections.size == 1) {
                 Surface(
                     shape = RoundedCornerShape(if (compact) 14.dp else 8.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -1507,7 +1508,8 @@ internal fun catalogGapArtist(content: String): String? {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            chosen?.let { "${it.text("name")} · ${it.text("model")}" } ?: resolvedEmptyLabel,
+                            chosen?.let { "${it.text("name")} · ${it.text("model")}" }
+                                ?: stringResource(if (selected == null) R.string.rec_local_rules else R.string.rec_panel_issue_connection),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
@@ -1516,6 +1518,13 @@ internal fun catalogGapArtist(content: String): String? {
                     }
                 }
                 DropdownMenu(open, { open = false }) {
+                    if (allowLocal) {
+                        DropdownMenuItem(
+                            modifier = Modifier.testTag("ai-connection-local"),
+                            text = { Text(stringResource(R.string.rec_local_rules)) },
+                            onClick = { choose(null); open = false },
+                        )
+                    }
                     enabledConnections.forEach { item ->
                         DropdownMenuItem(
                             modifier = Modifier.testTag("ai-connection-${item.text("id")}"),
@@ -1534,7 +1543,7 @@ internal fun catalogGapArtist(content: String): String? {
                 }
             }
         }
-        if (!compact && chosen != null && enabledConnections.size > 1) {
+        if (!compact && chosen != null && (allowLocal || enabledConnections.size > 1)) {
             Text(connectionBudget(chosen), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
         }
     }

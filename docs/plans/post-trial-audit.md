@@ -61,9 +61,9 @@
 
 真机首次打开时，选有 PDF 的书库，在「笔记」搜索一个不存在的中文词。若只有空结果、没有语言包入口或校正提示，记录出现时间、网络状态和设置页的语言包状态，返回再试一次。
 
-## 需要产品核对的发现
+## 后续核对结果
 
-- [Web 推荐设置](../../frontend/web/src/recommendation-preferences.tsx)和 Android 仍提供 Apple Music 榜单、ListenBrainz 相似艺人。[Go 校验](../../backend-go/recommendations.go)未接收这两个来源。在 v0.10.0 合成实例分别提交两项库内来源及 Apple Music 库外来源，三次都返回 422。未删除用户入口，也未放宽服务端校验。建议先让两端只提供服务器实际支持的来源，若保留入口则需要补齐实际推荐和失败反馈。
+- 在 v0.10.0 合成实例分别提交 Apple Music 本库和库外来源及 ListenBrainz 本库来源，三次均返回 422。已按[推荐来源恢复方案](recommendation-parity.md)补齐 Go 生成、权限检查、偏好回读及两端状态，后续迁移对照见[审计报告](migration-coverage.md)。
 - [多人权限方案](media-rbac.md)中的私人书架、分享副本和协作审核仍属于后续工作。本次清理没有扩大成员授权。
 
 ## 公开资料

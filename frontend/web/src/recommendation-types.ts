@@ -13,6 +13,7 @@ export interface SourceStatus {
 }
 export interface RecommendationWarning {
   source: string;
+  region?: string;
   code: string;
 }
 export interface DailyRecommendation {
@@ -31,12 +32,14 @@ export interface RecommendationPreferences {
   use_lastfm: boolean;
   count: number;
   connection_id?: string;
+  readonly source_capabilities?: { sources: string[]; external_sources: string[] };
   sources?: string[];
   lastfm_tags?: string[];
   external_enabled?: boolean;
   external_refresh_days?: number;
   external_sources?: string[];
   external_use_ai?: boolean;
+  external_call_limit?: number;
   daily_enabled?: boolean;
   daily_time?: string;
 }
@@ -78,8 +81,15 @@ export const recommendationSources: Record<string, string> = {
     return i18n.t('recommendationTypes.sources.lastfm_artists');
   },
 };
-/** Source ids are stable API values; Chinese labels remain the fallback for unknown ids. */
-export function recommendationSourceName(t: TFunction, id: string): string {
+const appleChartLabels: Record<string, string> = {
+  cn: 'external.appleCn',
+  hk: 'external.appleHk',
+  tw: 'external.appleTw',
+};
+export function recommendationSourceName(t: TFunction, id: string, region?: string): string {
+  if (id === 'apple_music_charts' && region && appleChartLabels[region]) {
+    return t(appleChartLabels[region]);
+  }
   return t(`recommendationTypes.sources.${id}`, {
     defaultValue: t(`recommendations.sources.${id}`, {
       defaultValue: recommendationSources[id] || id,

@@ -11,6 +11,16 @@ import {
   type RecommendationWarning,
 } from './recommendation-types';
 
+const localSources = ['personal', 'community', 'discovery', 'revisit'];
+const lastfmSources = ['lastfm_similar', 'lastfm_charts', 'lastfm_tags'];
+const externalDefaults = ['lastfm_charts', 'lastfm_tags', 'lastfm_artists'];
+const externalLastfm = [...externalDefaults, 'lastfm_similar'];
+// Go 0.10.0 supports local and Last.fm sources but does not advertise capabilities.
+const legacyCapabilities = {
+  sources: [...localSources, ...lastfmSources],
+  external_sources: externalLastfm,
+};
+
 export function RecommendationPreferencesForm({
   value,
   saved,
@@ -35,21 +45,59 @@ export function RecommendationPreferencesForm({
   useEffect(() => {
     setTagsInput((value.lastfm_tags || []).join(', '));
   }, [value.version]);
-  const unified = Array.isArray(value.sources),
-    sources = value.sources || ['personal', 'community', 'discovery', 'revisit'];
-  function toggle(id: string, checked: boolean, external = false) {
-    const key = external ? 'external_sources' : 'sources',
-      prior =
-        value[key] || (external ? ['lastfm_charts', 'lastfm_tags', 'lastfm_artists'] : sources);
-    const next = checked
-      ? [...prior.filter((item) => item !== id), id]
-      : prior.filter((item) => item !== id);
-    onChange({
-      ...value,
-      [key]: next,
-      ...(!external ? { use_lastfm: next.some((source) => source.startsWith('lastfm_')) } : {}),
-    });
+  const capabilities = value.source_capabilities ?? legacyCapabilities;
+  function sourceChoices(ids: string[], key: 'sources' | 'external_sources' = 'sources') {
+    const selected = value[key] ?? (key === 'sources' ? localSources : externalDefaults);
+    const available = capabilities[key];
+    const visible = ids.filter((id) => available.includes(id) || saved?.[key]?.includes(id));
+    if (!visible.length) return null;
+    return (
+      <div className="workspace-check-grid">
+        {visible.map((id) => {
+          const checked = selected.includes(id);
+          const allowed = available.includes(id);
+          const name = recommendationSourceName(t, id);
+          return (
+            <label className="workspace-check" key={id}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={!allowed && !checked}
+                onChange={(event) => {
+                  const next = event.target.checked
+                    ? [...selected, id]
+                    : selected.filter((item) => item !== id);
+                  onChange({
+                    ...value,
+                    [key]: next,
+                    ...(key === 'sources'
+                      ? { use_lastfm: next.some((source) => source.startsWith('lastfm_')) }
+                      : {}),
+                  });
+                }}
+              />
+              {allowed ? name : t('recommendations.preferences.unavailable', { name })}
+            </label>
+          );
+        })}
+      </div>
+    );
   }
+  const local = sourceChoices(localSources);
+  const online = sourceChoices(['apple_music_charts', 'listenbrainz_artists']);
+  const onlineHint = [
+    capabilities.sources.includes('apple_music_charts') &&
+      t('recommendations.preferences.appleHint'),
+    capabilities.sources.includes('listenbrainz_artists') &&
+      t('recommendations.preferences.listenbrainzHint'),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const lastfm = sourceChoices(lastfmSources);
+  const showTags =
+    capabilities.sources.includes('lastfm_tags') ||
+    capabilities.external_sources.includes('lastfm_tags') ||
+    !!saved?.lastfm_tags?.length;
   return (
     <form
       className="recommendation-preferences"
@@ -60,7 +108,7 @@ export function RecommendationPreferencesForm({
       }}
     >
       <p className="muted">{t('recommendations.preferences.intro')}</p>
-      {unified ? (
+      {Array.isArray(value.sources) ? (
         <>
           <ModelConnectionChoice
             items={connections}
@@ -77,26 +125,17 @@ export function RecommendationPreferencesForm({
             disabled={busy || connectionsBusy}
             onManage={onConnections}
           />
-          <fieldset className="recommendation-source-group">
-            <legend>
-              <HelpLabel text={t('recommendations.preferences.help')}>
-                {t('recommendations.preferences.sourcesLegend')}
-              </HelpLabel>
-            </legend>
-            <p className="muted">{t('recommendations.preferences.sourcesHint')}</p>
-            <div className="workspace-check-grid">
-              {['personal', 'community', 'discovery', 'revisit'].map((id) => (
-                <label className="workspace-check" key={id}>
-                  <input
-                    type="checkbox"
-                    checked={sources.includes(id)}
-                    onChange={(event) => toggle(id, event.target.checked)}
-                  />
-                  {recommendationSourceName(t, id)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          {local && (
+            <fieldset className="recommendation-source-group">
+              <legend>
+                <HelpLabel text={t('recommendations.preferences.help')}>
+                  {t('recommendations.preferences.sourcesLegend')}
+                </HelpLabel>
+              </legend>
+              <p className="muted">{t('recommendations.preferences.sourcesHint')}</p>
+              {local}
+            </fieldset>
+          )}
           <fieldset className="recommendation-source-group">
             <legend>{t('recommendations.preferences.dailyLegend')}</legend>
             <div className="recommendation-settings-grid">
@@ -120,57 +159,41 @@ export function RecommendationPreferencesForm({
             </div>
             <p className="muted">{t('recommendations.preferences.timeHint')}</p>
           </fieldset>
-          <fieldset className="recommendation-source-group">
-            <legend>{t('recommendations.preferences.onlineLegend')}</legend>
-            <p className="muted">{t('recommendations.preferences.onlineHint')}</p>
-            <div className="workspace-check-grid">
-              {['apple_music_charts', 'listenbrainz_artists'].map((id) => (
-                <label className="workspace-check" key={id}>
+          {online && (
+            <fieldset className="recommendation-source-group">
+              <legend>{t('recommendations.preferences.onlineLegend')}</legend>
+              {onlineHint && <p className="muted">{onlineHint}</p>}
+              {online}
+            </fieldset>
+          )}
+          {(lastfm || showTags) && (
+            <fieldset className="recommendation-source-group">
+              <legend>{t('recommendations.preferences.lastfmLegend')}</legend>
+              {lastfm}
+              {lastfm && <p className="muted">{t('recommendations.preferences.lastfmHint')}</p>}
+              {showTags && (
+                <label>
+                  {t('recommendations.preferences.tagsLabel')}
                   <input
-                    type="checkbox"
-                    checked={sources.includes(id)}
-                    onChange={(event) => toggle(id, event.target.checked)}
+                    aria-label={t('recommendations.preferences.tagsAria')}
+                    maxLength={200}
+                    value={tagsInput}
+                    onChange={(event) => {
+                      setTagsInput(event.target.value);
+                      onChange({
+                        ...value,
+                        lastfm_tags: event.target.value
+                          .split(/[,，]/)
+                          .map((tag) => tag.trim())
+                          .filter(Boolean)
+                          .slice(0, 3),
+                      });
+                    }}
                   />
-                  {recommendationSourceName(t, id)}
                 </label>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset className="recommendation-source-group">
-            <legend>{t('recommendations.preferences.lastfmLegend')}</legend>
-            <div className="workspace-check-grid">
-              {['lastfm_similar', 'lastfm_charts', 'lastfm_tags'].map((id) => (
-                <label className="workspace-check" key={id}>
-                  <input
-                    type="checkbox"
-                    checked={sources.includes(id)}
-                    onChange={(event) => toggle(id, event.target.checked)}
-                  />
-                  {recommendationSourceName(t, id)}
-                </label>
-              ))}
-            </div>
-            <p className="muted">{t('recommendations.preferences.lastfmHint')}</p>
-            <label>
-              {t('recommendations.preferences.tagsLabel')}
-              <input
-                aria-label={t('recommendations.preferences.tagsAria')}
-                maxLength={200}
-                value={tagsInput}
-                onChange={(event) => {
-                  setTagsInput(event.target.value);
-                  onChange({
-                    ...value,
-                    lastfm_tags: event.target.value
-                      .split(/[,，]/)
-                      .map((tag) => tag.trim())
-                      .filter(Boolean)
-                      .slice(0, 3),
-                  });
-                }}
-              />
-            </label>
-          </fieldset>
+              )}
+            </fieldset>
+          )}
           <fieldset className="recommendation-source-group">
             <legend>{t('recommendations.preferences.externalLegend')}</legend>
             <label className="workspace-check">
@@ -184,30 +207,10 @@ export function RecommendationPreferencesForm({
             <p className="muted">{t('recommendations.preferences.externalHint')}</p>
             {value.external_enabled && (
               <>
-                <div className="workspace-check-grid">
-                  {[
-                    'apple_music_charts',
-                    'lastfm_charts',
-                    'lastfm_tags',
-                    'lastfm_artists',
-                    'lastfm_similar',
-                  ].map((id) => (
-                    <label className="workspace-check" key={id}>
-                      <input
-                        type="checkbox"
-                        checked={(
-                          value.external_sources || [
-                            'lastfm_charts',
-                            'lastfm_tags',
-                            'lastfm_artists',
-                          ]
-                        ).includes(id)}
-                        onChange={(event) => toggle(id, event.target.checked, true)}
-                      />
-                      {recommendationSourceName(t, id)}
-                    </label>
-                  ))}
-                </div>
+                {!capabilities.external_sources.length && (
+                  <p className="muted">{t('recommendations.preferences.externalUnavailable')}</p>
+                )}
+                {sourceChoices(['apple_music_charts', ...externalLastfm], 'external_sources')}
                 <div className="recommendation-settings-grid">
                   <label>
                     {t('recommendations.preferences.refreshLabel')}
@@ -272,7 +275,7 @@ export function RecommendationPreferencesForm({
         </label>
         <div className="workspace-actions">
           <button
-            disabled={busy || !sources.length || JSON.stringify(value) === JSON.stringify(saved)}
+            disabled={busy || JSON.stringify(value) === JSON.stringify(saved)}
             className="primary"
           >
             <ActionLabel
@@ -339,7 +342,7 @@ export function RecommendationSources({
         .map((warning, index) => (
           <p className="muted" key={index}>
             {t('recommendations.provenance.warning', {
-              source: recommendationSourceName(t, warning.source),
+              source: recommendationSourceName(t, warning.source, warning.region),
               message: t(`recommendations.warnings.${recommendationWarningKey(warning.code)}`),
             })}
           </p>

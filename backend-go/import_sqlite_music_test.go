@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -42,7 +44,7 @@ func TestSQLiteMusicExtras(t *testing.T) {
         CREATE TABLE provider_seen(track_id TEXT PRIMARY KEY);
         INSERT INTO provider_seen VALUES('a');
         CREATE TABLE recommendation_preferences(user_id,library_id,version,use_ai,use_lastfm,count,connection_id,sources,lastfm_tags,external_enabled,external_refresh_days,external_sources,external_use_ai,external_call_limit,daily_enabled,daily_time);
-        INSERT INTO recommendation_preferences VALUES('owner','library',9,0,1,15,'local','["discovery","revisit"]','["Jazz"]',1,3,'["lastfm_charts"]',0,6,1,'16:15');
+        INSERT INTO recommendation_preferences VALUES('owner','library',9,0,1,15,'local','["discovery","revisit","apple_music_charts","listenbrainz_artists"]','["Jazz"]',1,3,'["lastfm_charts","apple_music_charts"]',0,6,1,'16:15');
         CREATE TABLE recommendation_feedback(user_id,event_id,library_id,track_id,action,artists,created_at);
         INSERT INTO recommendation_feedback VALUES('owner','8ab9d546-3b6d-45d9-9e5d-9fbe51b72682','library','a','less_artist','["Artist"]','2026-11-11T10:00:00Z');
         CREATE TABLE recommendation_external_feedback(user_id,library_id,external_id,action,updated_at,item);
@@ -147,8 +149,17 @@ func TestSQLiteMusicExtras(t *testing.T) {
 		t.Fatal("missing historical artwork", err)
 	}
 	prefs, err := loadRecommendations(ctx, s.db, owner, "library")
-	if err != nil || prefs.Version != 9 || !prefs.UseLastFM || len(prefs.Sources) != 2 || !prefs.DailyEnabled || prefs.DailyTime != "16:15" {
+	if err != nil || prefs.Version != 9 || !prefs.UseLastFM || len(prefs.Sources) != 4 || !prefs.DailyEnabled || prefs.DailyTime != "16:15" {
 		t.Fatal("preferences", err)
+	}
+	update := httptest.NewRequest("PUT", "/api/v1/recommendations/preferences", strings.NewReader(`{"version":9,"count":12}`))
+	update.Header.Set("X-Wildstring-Library", "library")
+	if err := s.saveRecommendationPreferences(httptest.NewRecorder(), update, owner); err != nil {
+		t.Fatal("editing imported settings", err)
+	}
+	saved, err := loadRecommendations(ctx, s.db, owner, "library")
+	if err != nil || saved.Count != 12 || !slices.Equal(saved.Sources, prefs.Sources) || !slices.Equal(saved.ExternalSources, []string{"lastfm_charts", "apple_music_charts"}) {
+		t.Fatal("imported sources changed", saved, err)
 	}
 	var ok bool
 	if err = s.db.QueryRow(ctx, `SELECT

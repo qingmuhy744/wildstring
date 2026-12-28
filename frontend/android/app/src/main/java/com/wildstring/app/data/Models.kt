@@ -189,11 +189,22 @@ data class RecommendationItem(val track: Track, val reason: String = "",
 data class RecommendationSourceStatus(val id: String = "", val status: String = "", val matched: Int = 0,
     val cached: Boolean = false, @SerializedName("error_code") val errorCode: String? = null,
     @SerializedName("candidate_count") val candidateCount: Int = 0, val unmatched: Int = 0)
-data class RecommendationWarning(val source: String = "", val code: String = "")
+data class RecommendationWarning(val source: String = "", val code: String = "", val region: String? = null)
 data class DailyRecommendations(val id: String = "", val date: String = "", val items: List<RecommendationItem> = emptyList(), val engine: String = "local",
     @SerializedName("connection_id") val connectionId: String = "local",
     @SerializedName("source_status") val sourceStatus: List<RecommendationSourceStatus> = emptyList(),
     val warnings: List<RecommendationWarning> = emptyList(), val degraded: Boolean = false)
+data class RecommendationSourceCapabilities(
+    val sources: List<String> = emptyList(),
+    @SerializedName("external_sources") val externalSources: List<String> = emptyList(),
+)
+
+// Go 0.10.0 omits source_capabilities. An explicit empty list must stay empty.
+private val legacyRecommendationSources = RecommendationSourceCapabilities(
+    sources = listOf("personal", "community", "discovery", "revisit", "lastfm_similar", "lastfm_charts", "lastfm_tags"),
+    externalSources = listOf("lastfm_similar", "lastfm_charts", "lastfm_tags", "lastfm_artists"),
+)
+
 data class RecommendationPreferences(val version: Int = 1, @SerializedName("use_ai") val useAi: Boolean = false,
     @SerializedName("use_lastfm") val useLastfm: Boolean = false, val count: Int = 20,
     @SerializedName("connection_id") val connectionId: String = "local",
@@ -205,7 +216,16 @@ data class RecommendationPreferences(val version: Int = 1, @SerializedName("use_
     @SerializedName("external_refresh_days") val externalRefreshDays: Int = 7,
     @SerializedName("external_sources") val externalSources: List<String> = listOf("lastfm_charts", "lastfm_tags", "lastfm_artists"),
     @SerializedName("external_use_ai") val externalUseAi: Boolean = false,
-    @SerializedName("external_call_limit") val externalCallLimit: Int = 6)
+    @SerializedName("external_call_limit") val externalCallLimit: Int = 6,
+    @SerializedName("source_capabilities") val sourceCapabilities: RecommendationSourceCapabilities = legacyRecommendationSources)
+
+fun RecommendationPreferences.writeBody(): com.google.gson.JsonObject =
+    networkGson().toJsonTree(this).asJsonObject.apply {
+        remove("source_capabilities")
+        remove("use_ai")
+        remove("use_lastfm")
+    }
+
 data class RecommendationFeedback(@SerializedName("event_id") val eventId: String = java.util.UUID.randomUUID().toString(),
     @SerializedName("track_id") val trackId: String, val action: String)
 data class DiscoveryRequest(val prompt: String, val limit: Int = 20,

@@ -36,6 +36,10 @@ class RecommendationExperienceTest {
         @Volatile var noListening = false
         // Written on the MockWebServer thread after the request is recorded; read by the test.
         @Volatile var preferences = """{"version":1,"use_ai":false,"use_lastfm":false,"count":20,"connection_id":"local","sources":["personal","community","discovery","revisit"],"lastfm_tags":[],"external_enabled":true,"external_refresh_days":7,"external_sources":["lastfm_charts"],"external_use_ai":false,"external_call_limit":6}"""
+        var capabilities = """{
+            "sources":["personal","community","discovery","revisit","apple_music_charts","listenbrainz_artists","lastfm_tags"],
+            "external_sources":["apple_music_charts","lastfm_charts","lastfm_artists"]
+        }"""
         private val directoryCover = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).let { bitmap ->
             val canvas = android.graphics.Canvas(bitmap)
             canvas.drawColor(android.graphics.Color.rgb(143, 91, 57))
@@ -49,10 +53,10 @@ class RecommendationExperienceTest {
         @Volatile var directoryThrottled = false
         val podcast = """{"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
         val episode = """{"id":"explore-episode","podcast_id":"explore-show","guid":"episode-1","title":"探索后的第一集","audio_url":"https://podcast.example/episode.mp3","duration_seconds":1800,"pub_date":"2026-11-01T00:00:00Z"}"""
-        val warnings = """[{"source":"ai","code":"budget_exhausted"}]"""
-        val sources = """[{"id":"personal","status":"ok","matched":1},{"id":"lastfm_charts","status":"unavailable","matched":0,"error_code":"source_unavailable"}]"""
-        fun daily() = """{"id":"daily","date":"2026-10-17","engine":"local","connection_id":"local","source_status":$sources,"warnings":$warnings,"degraded":true,"items":[{"track":$track,"reason":"很久没听的收藏","source_ids":["revisit"]}]}"""
-        fun external() = """{"id":"external-batch","status":"ready","connection_id":"local","generated_at":"2026-10-17T00:00:00Z","next_refresh_at":"2026-10-24T00:00:00Z","cached":true,"stale":false,"warnings":[],"source_status":[{"id":"lastfm_charts","status":"ok","matched":1,"candidate_count":2,"unmatched":1}],"items":[{"external_id":"outside","name":"想去寻找的新声音","artists":["库外艺人"],"album":null,"source_url":"https://www.last.fm/music/Synthetic/song","reason":"公共榜单中的真实候选","evidence":[{"source":"lastfm_charts","summary":"公共榜单资料"}],"local_track":null,"wanted":$wanted},{"external_id":"inside","name":"真实本库歌曲","artists":["合成艺人"],"source_url":"https://www.last.fm/music/Local/song","reason":"本地匹配","evidence":[],"local_track":null,"local_versions":[$track,$concert],"wanted":true}]}"""
+        val warnings = """[{"source":"ai","code":"budget_exhausted"},{"source":"apple_music_charts","code":"source_unavailable","region":"hk"}]"""
+        val sources = """[{"id":"personal","status":"ok","matched":1},{"id":"listenbrainz_artists","status":"ok","matched":1},{"id":"apple_music_charts","status":"unavailable","matched":0,"error_code":"source_unavailable"}]"""
+        fun daily() = """{"id":"daily","date":"2026-10-17","engine":"local+listenbrainz","connection_id":"local","source_status":$sources,"warnings":$warnings,"degraded":true,"items":[{"track":$track,"reason":"ListenBrainz 找到了与你常听或收藏的艺人相似的艺人","source_ids":["listenbrainz_artists","personal"]}]}"""
+        fun external() = """{"id":"external-batch","status":"ready","connection_id":"local","generated_at":"2026-10-17T00:00:00Z","next_refresh_at":"2026-10-24T00:00:00Z","cached":true,"stale":false,"warnings":[],"source_status":[{"id":"apple_music_charts","status":"ok","matched":1,"candidate_count":2,"unmatched":1}],"items":[{"external_id":"outside","name":"想去寻找的新声音","artists":["库外艺人"],"album":null,"source_url":"https://music.apple.com/cn/album/synthetic/5?i=1","reason":"Apple Music 中国大陆榜 / Apple Music 台湾榜；尚未与本库精确匹配","evidence":[{"source":"apple_music_charts","summary":"Apple Music 中国大陆榜"},{"source":"apple_music_charts","summary":"Apple Music 台湾榜"}],"local_track":null,"wanted":$wanted},{"external_id":"inside","name":"真实本库歌曲","artists":["合成艺人"],"source_url":"https://www.last.fm/music/Local/song","reason":"本地匹配","evidence":[],"local_track":null,"local_versions":[$track,$concert],"wanted":true}]}"""
         init {
             val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
             server.dispatcher = object : Dispatcher() {
@@ -91,7 +95,9 @@ class RecommendationExperienceTest {
                     if (path.endsWith("/agent/notifications")) return@synchronized json("""{"items":[],"total":0,"unread_count":0,"high_watermark":0,"next_cursor":"test-cursor"}""")
                     if (path.endsWith("/recommendations/preferences")) {
                         if (request.method == "PUT") preferences = JsonParser.parseString(body).asJsonObject.apply { addProperty("version", 2) }.toString()
-                        return@synchronized json(preferences)
+                        return@synchronized json(JsonParser.parseString(preferences).asJsonObject.apply {
+                            add("source_capabilities", JsonParser.parseString(capabilities))
+                        }.toString())
                     }
                     if (path.endsWith("/libraries")) libraries?.let { return@synchronized json(it) }
                     if (path.endsWith("/albums/a")) return@synchronized json(com.google.gson.Gson().toJson(album))
@@ -335,7 +341,8 @@ class RecommendationExperienceTest {
                 open(uiString(R.string.daily_recommendations))
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("daily-summary") and hasText(uiString(R.string.daily_summary, 1), substring = true)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("daily-summary").assertTextContains(uiString(R.string.recommendation_source_personal), substring = true)
-                compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.recommendation_source_revisit), substring = true)).assertExists()
+                compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.recommendation_source_listenbrainz), substring = true)).assertExists()
+                compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.rec_panel_reason_listenbrainz))).assertExists()
                 compose.onNodeWithTag("daily-recommendations").performScrollToNode(hasTestTag("daily-track-local-a"))
                 val more = hasTestTag("daily-more-local-a") and hasClickAction()
                 // The clickable row merges descendants; target the actual nested button.
@@ -347,10 +354,14 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("daily-recommendations").performScrollToIndex(0)
                 compose.onNodeWithTag("daily-more-actions").performClick()
                 compose.onNodeWithTag("recommendation-evidence").performClick()
-                compose.onNodeWithText("AI：AI 预算不足，保留本地结果").assertExists()
+                compose.onNodeWithText(uiString(R.string.rec_panel_issue_budget)).assertExists()
+                compose.onNodeWithText(uiString(R.string.rec_panel_evidence_engine_local)).assertExists()
+                compose.onNodeWithText("${uiString(R.string.rec_apple_hk)}：${uiString(R.string.rec_panel_issue_unavailable)}").assertExists()
                 compose.onNodeWithTag("daily-more-actions").performClick()
                 compose.onNodeWithTag("recommendation-settings").performClick()
+                compose.onNodeWithText(uiString(R.string.rec_panel_save_preferences)).assertIsNotEnabled()
                 compose.onNodeWithTag("recommendation-source-community").performScrollTo().assertIsOn().performClick().assertIsOff()
+                compose.onNodeWithTag("recommendation-source-lastfm_charts").assertDoesNotExist()
                 for (source in listOf("apple_music_charts", "listenbrainz_artists")) {
                     compose.onNodeWithTag("recommendation-source-$source").performScrollTo().assertIsOff().performClick().assertIsOn()
                 }
@@ -360,7 +371,9 @@ class RecommendationExperienceTest {
                     capture("recommendation-sources-$theme.png")
                 }
                 compose.runOnIdle { vm.settings.appearance("light") }
-                compose.onNodeWithTag("ai-connection-choice").performScrollTo().performClick()
+                compose.onNodeWithTag("ai-connection-choice").performScrollTo().assertTextContains(uiString(R.string.rec_local_rules)).performClick()
+                compose.onNodeWithTag("ai-connection-local").assertExists()
+                capture("recommendation-model-choice.png")
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-connection-personal-one").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("ai-connection-personal-one").performClick()
                 compose.onNodeWithTag("ai-connection-choice").assertTextContains("我的模型 · synthetic-one")
@@ -369,6 +382,8 @@ class RecommendationExperienceTest {
                 // The request is recorded before the fixture stores its body; wait for the stored copy.
                 compose.waitUntil(10_000) { JsonParser.parseString(fixture.preferences).asJsonObject.number("version") == 2L }
                 val saved = JsonParser.parseString(fixture.preferences).asJsonObject
+                assertFalse(saved.has("source_capabilities"))
+                assertEquals("lastfm_charts", saved["external_sources"].asJsonArray.single().asString)
                 assertEquals("personal-one", saved.text("connection_id")); assertFalse(saved["sources"].asJsonArray.any { it.asString == "community" })
                 assertTrue(saved["sources"].asJsonArray.map { it.asString }.containsAll(listOf("apple_music_charts", "listenbrainz_artists")))
                 capture("recommendation-daily-phone.png")
@@ -695,6 +710,46 @@ class RecommendationExperienceTest {
             } finally { cleanup(vm) }
         }
     }
+    @Test fun disabledSourcesCanBeRemovedWithoutLosingOtherPreferences() {
+        Fixture().use { fixture ->
+            fixture.capabilities = """{"sources":["personal","community","discovery","revisit"],"external_sources":[]}"""
+            fixture.preferences = """{
+                "version":1,"sources":["personal","listenbrainz_artists"],"daily_enabled":true,"daily_time":"08:30",
+                "lastfm_tags":["soul, funk"],"external_enabled":true,"external_sources":["apple_music_charts"],
+                "external_use_ai":true,"connection_id":"local"
+            }"""
+            val vm = connect(fixture)
+            try {
+                open(uiString(R.string.discover_new_music))
+                compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("external-music-settings") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("external-music-settings").performClick()
+                compose.onNodeWithTag("external-source-lastfm_charts").assertDoesNotExist()
+                val apple = compose.onNodeWithTag("external-source-apple_music_charts")
+                apple.performScrollTo().assertIsOn().assertTextContains(uiString(R.string.rec_source_unavailable))
+                capture("recommendation-disabled.png")
+                apple.performClick().assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.rec_no_sources)).assertExists()
+                compose.onNodeWithTag("ai-connection-choice").performScrollTo().assertTextContains(uiString(R.string.rec_local_rules)).performClick()
+                compose.onNodeWithTag("ai-connection-personal-one").performClick()
+                compose.onNodeWithTag("ai-connection-choice").performScrollTo().performClick()
+                compose.onNodeWithTag("ai-connection-local").performClick()
+                compose.onNodeWithText(uiString(R.string.ext_music_save_settings)).assertIsEnabled().performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.ext_music_settings_saved)).fetchSemanticsNodes().isNotEmpty() }
+                val saved = JsonParser.parseString(fixture.requests.single { it.first.startsWith("PUT /api/v1/recommendations/preferences") }.second).asJsonObject
+                assertFalse(saved.has("source_capabilities"))
+                assertEquals(0, saved["external_sources"].asJsonArray.size())
+                assertTrue(saved.flag("external_use_ai"))
+                assertEquals("local", saved.text("connection_id"))
+                assertEquals(listOf("personal", "listenbrainz_artists"), saved["sources"].asJsonArray.map { it.asString })
+                assertEquals("08:30", saved.text("daily_time"))
+                assertEquals("soul, funk", saved["lastfm_tags"].asJsonArray.single().asString)
+                compose.onNodeWithTag("external-music-settings").performClick()
+                compose.onNodeWithTag("external-source-apple_music_charts").assertDoesNotExist()
+                compose.onNodeWithTag("external-source-lastfm_charts").assertDoesNotExist()
+            } finally { cleanup(vm) }
+        }
+    }
+
     @Test fun externalMusicHasNoFakePlaybackSupportsWantAndManualRefreshFrequency() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
@@ -702,6 +757,8 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("想去寻找的新声音").fetchSemanticsNodes().isNotEmpty() }
                 compose.onAllNodes(hasText(uiString(R.string.play), substring = false) and hasAnyAncestor(hasTestTag("external-item-outside"))).assertCountEquals(0)
                 compose.onNodeWithText("库外音乐 · 需自行获取后导入").assertExists()
+                compose.onNodeWithText(uiString(R.string.rec_apple_cn)).assertExists()
+                compose.onNodeWithText(uiString(R.string.rec_apple_tw)).assertExists()
                 compose.onNodeWithText(" · ${uiString(R.string.ext_music_cached_suffix)}", substring = true).assertIsDisplayed()
                 compose.onNodeWithTag("external-item-inside").assertDoesNotExist()
                 for (theme in listOf("light", "dark")) {
@@ -714,6 +771,8 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("已想听").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("external-music").performScrollToNode(hasTestTag("external-music-settings"))
                 compose.onNodeWithTag("external-music-settings").performClick()
+                compose.onNodeWithTag("external-source-listenbrainz_artists").assertDoesNotExist()
+                compose.onNodeWithTag("external-source-lastfm_tags").assertDoesNotExist()
                 compose.onNodeWithText("每 7 天（推荐）").performClick(); compose.onNodeWithText("仅手动").performClick()
                 compose.onNodeWithTag("external-source-apple_music_charts").performScrollTo().assertIsOff().performClick().assertIsOn()
                 compose.onNodeWithTag("external-source-lastfm_artists").performScrollTo()
@@ -725,10 +784,12 @@ class RecommendationExperienceTest {
                 compose.onNodeWithText("保存设置").performClick()
                 compose.waitUntil(10_000) { JsonParser.parseString(fixture.preferences).asJsonObject.number("external_refresh_days") == 0L }
                 val prefs = JsonParser.parseString(fixture.preferences).asJsonObject
+                assertFalse(prefs.has("source_capabilities"))
                 assertTrue(prefs["external_sources"].asJsonArray.any { it.asString == "apple_music_charts" })
                 assertFalse(prefs.flag("external_use_ai")); assertEquals("local", prefs.text("connection_id"))
                 compose.onAllNodesWithText("复制歌名").onFirst().performClick()
                 compose.onNodeWithText("已复制艺人和歌名").assertExists()
+                assertEquals(2, fixture.requests.count { it.first.startsWith("GET /api/v1/recommendations/external?") })
                 compose.onNodeWithTag("external-music").performScrollToIndex(0)
                 compose.onNode(hasText(uiString(R.string.ext_music_want_to_listen), substring = false) and hasClickAction())
                     .performClick()

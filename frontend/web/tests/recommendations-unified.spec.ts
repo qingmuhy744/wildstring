@@ -38,6 +38,10 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
     count: 20,
     connection_id: 'local',
     sources: localSources,
+    source_capabilities: {
+      sources: [...localSources, 'apple_music_charts', 'listenbrainz_artists', 'lastfm_tags'],
+      external_sources: ['apple_music_charts', 'lastfm_charts', 'lastfm_tags', 'lastfm_artists'],
+    },
     lastfm_tags: [],
     external_enabled: false,
     external_refresh_days: 7,
@@ -68,11 +72,14 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
     external: 0,
     rank: [] as string[],
   };
+  page.on('request', (request) => {
+    if (request.url().includes('/recommendations/external')) calls.external++;
+  });
   await page.route('**/api/v1/recommendations/preferences', (route) => {
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON();
       calls.save.push(body);
-      preferences = { ...body, version: preferences.version + 1 };
+      preferences = { ...preferences, ...body, version: preferences.version + 1 };
     }
     return route.fulfill({ json: preferences });
   });
@@ -144,6 +151,7 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   const similar = online.getByLabel('ListenBrainz 相似艺人');
   await expect(apple).not.toBeChecked();
   await expect(similar).not.toBeChecked();
+  await expect(panel.getByLabel('Last.fm 相似关系')).toHaveCount(0);
   await apple.check();
   await similar.check();
   await online.evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -169,6 +177,7 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   expect(calls.discover).toHaveLength(0);
   expect(calls.daily).toHaveLength(0);
   expect(calls.external).toBe(0);
+  expect(calls.save[0]).not.toHaveProperty('source_capabilities');
   expect(getPreferences()).toMatchObject({
     connection_id: 'shared',
     use_ai: true,
@@ -675,7 +684,7 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
   const saved = await page.request.put('/api/v1/recommendations/preferences', {
     headers,
     data: {
-      ...existing,
+      version: existing.version,
       connection_id: 'local',
       use_ai: false,
       count: 6,
@@ -736,6 +745,57 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
   await expect.poll(async () => (await audio(page)).source).toContain(firstTrack.id);
 });
 
+test('缺少来源能力的 Go 服务只提供本地和 Last.fm 选项', async ({ page }) => {
+  const { getPreferences, setPreferences } = await fixture(page);
+  setPreferences({ ...getPreferences(), source_capabilities: undefined, external_enabled: true });
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await page.getByRole('button', { name: '推荐偏好' }).click();
+  const form = page.getByRole('form', { name: '推荐偏好' });
+  await expect(form.getByLabel('我常听')).toBeChecked();
+  await expect(form.getByLabel('Last.fm 公共榜单')).toHaveCount(2);
+  await expect(form.getByLabel(/Apple Music|ListenBrainz/)).toHaveCount(0);
+});
+
+test('失去来源权限保留原偏好，仍可取消最后一项且不能重新选中', async ({ page }) => {
+  const { calls, getPreferences, setPreferences } = await fixture(page);
+  setPreferences({
+    ...getPreferences(),
+    sources: ['listenbrainz_artists'],
+    external_enabled: true,
+    external_sources: ['apple_music_charts'],
+    external_call_limit: 3,
+    source_capabilities: { sources: localSources, external_sources: [] },
+  });
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await page.getByRole('button', { name: '推荐偏好' }).click();
+  const form = page.getByRole('form', { name: '推荐偏好' });
+  const similar = form.getByRole('checkbox', { name: /ListenBrainz.*不可用/ });
+  const charts = form.getByRole('checkbox', { name: /Apple Music.*不可用/ });
+  await expect(similar).toBeChecked();
+  await expect(charts).toBeChecked();
+  await form.getByLabel('每日首数').fill('8');
+  const save = form.getByRole('button', { name: '保存推荐偏好' });
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(calls.save[0]).toMatchObject({
+    sources: ['listenbrainz_artists'],
+    external_sources: ['apple_music_charts'],
+    external_call_limit: 3,
+  });
+  await charts.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-revoked');
+  await similar.press('Space');
+  await expect(similar).toBeDisabled();
+  await charts.uncheck();
+  await expect(charts).toBeDisabled();
+  await save.click();
+  await expect(similar).toHaveCount(0);
+  await expect(charts).toHaveCount(0);
+  expect(calls.save[1]).toMatchObject({ sources: [], external_sources: [] });
+});
+
 test('旧服务端只本地回退，不会默用全局付费模型', async ({ page }) => {
   const { setPreferences } = await fixture(page);
   setPreferences({ version: 1, use_ai: true, use_lastfm: false, count: 5 });
@@ -788,7 +848,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
       await page.request.put('/api/v1/recommendations/preferences', {
         headers,
         data: {
-          ...preferences,
+          version: preferences.version,
           count: 11,
           connection_id: 'local',
           use_ai: false,
@@ -802,6 +862,9 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
   await panel.getByText('推荐偏好', { exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('11');
+  await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveValue(
+    'private-admin-preference',
+  );
   await expect(
     panel
       .getByLabel('找歌与推荐模型连接')
@@ -818,7 +881,10 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   await section(page, '推荐');
   await page.getByText('推荐偏好', { exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('20');
-  await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveValue('');
+  expect(
+    (await (await page.request.get('/api/v1/recommendations/preferences')).json()).lastfm_tags,
+  ).toEqual([]);
+  await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveCount(0);
   await expect(
     panel
       .getByLabel('找歌与推荐模型连接')

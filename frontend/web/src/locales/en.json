@@ -5172,6 +5172,8 @@
     "disconnectError": "Disconnect failed, please try again.",
     "disconnectLastfm": "Disconnect Last.fm",
     "enableOnlineMetadata": "Enable online metadata",
+    "appleMusicRecommendations": "Allow users to choose Apple Music regional charts for recommendations",
+    "listenbrainzRecommendations": "Allow users to choose ListenBrainz similar artists for recommendations",
     "lastfmData": "Last.fm metadata",
     "lastfmKeyLabel": "Last.fm API Key",
     "lastfmKeyPlaceholder": "32-character API Key",
@@ -5286,7 +5288,7 @@
   "recommendations": {
     "preferences": {
       "summary": "Recommendation preferences",
-      "intro": "These settings belong to your account. Saving only updates preferences; new results appear after you use New batch or Get suggestions.",
+      "intro": "Preferences are saved for this account and library. Saving does not contact external sources or run a model.",
       "connection": "Model connection for search and picks",
       "sourcesLegend": "Library pick sources",
       "sourcesHint": "Mix your listening, community-wide popularity, and liked tracks you haven't played much. Community charts never show another account's history.",
@@ -5296,7 +5298,10 @@
       "timeAria": "Daily picks generation time",
       "timeHint": "The server checks in Asia/Shanghai time; a missed run is generated on the next background check, at most once per day.",
       "onlineLegend": "Optional online sources for library picks",
-      "onlineHint": "Apple Music combines charts from mainland China, Hong Kong and Taiwan. ListenBrainz looks up similar artists by ID. Missing IDs are looked up by artist name on MusicBrainz. Neither source requires a key or receives listening history.",
+      "appleHint": "Apple Music combines public charts from mainland China, Hong Kong and Taiwan.",
+      "listenbrainzHint": "ListenBrainz receives artist IDs to find similar artists. Listening history stays private. If an ID is missing, the server looks up the artist by name on MusicBrainz when enabled.",
+      "unavailable": "{{name}} (unavailable)",
+      "externalUnavailable": "No sources are available. Ask the administrator to enable online recommendation sources.",
       "lastfmLegend": "Optional Last.fm data",
       "lastfmHint": "Public charts and tags offer popularity hints, not your personal taste. Daily picks still play only tracks imported into this library.",
       "tagsLabel": "Last.fm tags (up to 3, comma-separated)",
@@ -5353,7 +5358,7 @@
       "unavailable": "Unavailable"
     },
     "warnings": {
-      "providerDisabled": "Ask the administrator to enable online metadata, then refresh.",
+      "providerDisabled": "Ask the administrator to enable online metadata and allow this source, then refresh.",
       "musicbrainzDisabled": "This track has no artist ID. Ask the administrator to enable MusicBrainz or add an artist ID to the track.",
       "artistUnknown": "MusicBrainz could not identify a single artist. Check the artist name or add an artist ID.",
       "noArtist": "Play or favorite a track with a credited artist first.",
@@ -5363,7 +5368,7 @@
       "noMatch": "The source has data, but none of these candidates matched this library.",
       "rate": "The source is rate-limited. Try again later.",
       "model": "A model step didn't finish. Check the connection and try again.",
-      "other": "This source query didn't finish; other available results were kept."
+      "other": "This source did not respond. Other results are available. Try again later."
     }
   },
   "serverSettings": {

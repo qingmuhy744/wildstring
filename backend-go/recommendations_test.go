@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -53,8 +53,8 @@ func TestRecommendationsHTTP(t *testing.T) {
  ('a','lib','a',1,1,'a','first one','{"title":"First","artists":["One"],"album":"Album","status":"available","format":"mp3","duration_ms":100000}'),
  ('b','lib','b',1,1,'b','second two','{"title":"Second","artists":["Two"],"album":"Album","status":"available","format":"mp3","duration_ms":100000}'),
  ('c','hidden','c',1,1,'c','hidden','{"title":"Hidden","artists":["Three"],"album":"Hidden","status":"available","format":"mp3","duration_ms":100000}');
- INSERT INTO user_track_state(user_id,track_id,loved,play_count,listened_ms,last_played_at) VALUES('listener','a',true,1,60000,now()),('owner','b',false,2,90000,now());
- INSERT INTO listening_sessions(id,track_id,user_id,started_at,reported_ms,counted) VALUES('11111111-1111-1111-1111-111111111111','a','listener',now()-interval '2 days',60000,true),('22222222-2222-2222-2222-222222222222','b','owner',now()-interval '2 days',90000,true),('33333333-3333-3333-3333-333333333333','a','listener',now()-interval '40 days',1000,false)`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
+ INSERT INTO user_track_state(user_id,track_id,loved,play_count,listened_ms,last_played_at) VALUES('listener','a',true,1,60000,now()),('owner','b',false,2,90000,now()),('listener','b',false,0,800,now());
+ INSERT INTO listening_sessions(id,track_id,user_id,started_at,reported_ms,counted) VALUES('11111111-1111-1111-1111-111111111111','a','listener',now()-interval '2 days',60000,true),('22222222-2222-2222-2222-222222222222','b','owner',now()-interval '2 days',90000,true),('33333333-3333-3333-3333-333333333333','a','listener',now()-interval '40 days',1000,false),('44444444-4444-4444-4444-444444444444','b','listener',now(),800,false)`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), tokenHash("listener"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +75,18 @@ func TestRecommendationsHTTP(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w
 	}
-	w := call("GET", "/api/v1/recommendations/rankings?scope=personal&period=7d", "", "listener")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"play_count": 1`) && !strings.Contains(w.Body.String(), `"play_count":1`) || strings.Contains(w.Body.String(), "Second") {
-		t.Fatal(w.Code, w.Body.String())
+	for _, period := range []string{"7d", "all"} {
+		path := "/api/v1/recommendations/rankings?scope=personal&period=" + period
+		w := call("GET", path+"&metric=plays", "", "listener")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "First") || strings.Contains(w.Body.String(), "Second") {
+			t.Fatal(period, w.Code, w.Body.String())
+		}
+		w = call("GET", path+"&metric=listened_ms", "", "listener")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Second") {
+			t.Fatal(period, w.Code, w.Body.String())
+		}
 	}
-	w = call("GET", "/api/v1/recommendations/rankings?scope=community&period=all", "", "listener")
+	w := call("GET", "/api/v1/recommendations/rankings?scope=community&period=all", "", "listener")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Second") || strings.Contains(w.Body.String(), "Hidden") {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -132,17 +139,18 @@ func TestRecommendationsHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := url.Values{"method": {"chart.getTopTracks"}, "limit": {"50"}, "format": {"json"}}
-	payload := object{"tracks": object{"track": []object{{"name": "Second", "artist": object{"name": "Two"}, "url": "https://www.last.fm/music/Two/_/Second"}, {"name": "Outside", "artist": object{"name": "Other"}, "url": "https://last.fm/music/Other/_/Outside"}}}}
-	if _, err := db.Exec(ctx, "INSERT INTO music_provider_cache VALUES($1,$2,now()+interval '1 hour')", importID(lastfmAPI, values.Encode()), payload); err != nil {
-		t.Fatal(err)
-	}
+	s.providerTransport = contractTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Get("method") != "chart.getTopTracks" {
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tracks":{"track":[{"name":"Second","artist":{"name":"Two"},"url":"https://www.last.fm/music/Two/_/Second"},{"name":"Outside","artist":{"name":"Other"},"url":"https://last.fm/music/Other/_/Outside"}]}}`))}, nil
+	})
+	w = call("POST", "/api/v1/recommendations/external/refresh", `{}`, "listener")
 	budget := &recommendationBudget{remaining: 0}
 	cachedItems, err := s.collectLastFM(ctx, "lastfm_charts", nil, nil, budget)
 	if err != nil || len(cachedItems) != 2 {
 		t.Fatal("cached Last.fm should not spend budget", cachedItems, err)
 	}
-	w = call("POST", "/api/v1/recommendations/external/refresh", `{}`, "listener")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"matched":1`) || strings.Contains(w.Body.String(), "_source_candidates") || !strings.Contains(w.Body.String(), "Outside") || strings.Contains(w.Body.String(), `"name":"Second"`) {
 		t.Fatal(w.Code, w.Body.String())
 	}

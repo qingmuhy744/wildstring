@@ -602,8 +602,11 @@
     <string name="recommendation_source_listenbrainz">ListenBrainz similar artists</string>
     <string name="rec_panel_reason_apple_music">This song appears on a regional Apple Music chart</string>
     <string name="rec_panel_reason_listenbrainz">ListenBrainz linked this artist to one you listen to or love</string>
-    <string name="rec_online_hint">Apple Music combines charts from mainland China, Hong Kong and Taiwan. ListenBrainz looks up similar artists by ID. Missing IDs are looked up by artist name on MusicBrainz. Neither source requires a key or receives listening history.</string>
-    <string name="rec_apple_hint">Apple Music combines charts from mainland China, Hong Kong and Taiwan. No key is needed.</string>
+    <string name="rec_apple_hint">Combines charts from mainland China, Hong Kong and Taiwan without sharing your listening history.</string>
+    <string name="rec_listenbrainz_hint">Uses artist IDs without sharing your listening history. If enabled, MusicBrainz looks up missing IDs by artist name.</string>
+    <string name="rec_source_unavailable">Unavailable. Uncheck to remove.</string>
+    <string name="rec_local_rules">Local rules only</string>
+    <string name="rec_no_sources">No sources available. Ask the administrator to enable online metadata.</string>
     <string name="rec_apple_cn">Apple Music mainland China chart</string>
     <string name="rec_apple_hk">Apple Music Hong Kong chart</string>
     <string name="rec_apple_tw">Apple Music Taiwan chart</string>

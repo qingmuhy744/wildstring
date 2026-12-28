@@ -5,15 +5,34 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-func externalCandidate(item lastFMCandidate) object {
+// A single recording may have different storefront spellings across batches.
+func recordingKeys(id string, aliases []object) []string {
+	_, digest, _ := strings.Cut(id, ":")
+	keys := []string{digest}
+	for _, alias := range aliases {
+		for _, artist := range recArtists(alias) {
+			keys = append(keys, recordingDigest(artist, remoteText(alias["name"])))
+		}
+	}
+	return keys
+}
+
+func externalRefreshInterval(days int, failed bool) time.Duration {
+	if failed {
+		return 15 * time.Minute
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+func externalCandidate(item suggestedSong) object {
 	var album, sourceURL any
 	if item.Album != "" {
 		album = item.Album
@@ -22,50 +41,66 @@ func externalCandidate(item lastFMCandidate) object {
 		sourceURL = item.URL
 	}
 	label := map[string]string{"lastfm_charts": "Last.fm 公共热门榜", "lastfm_tags": "Last.fm 标签热门歌曲", "lastfm_similar": "Last.fm 歌曲相似关系", "lastfm_artists": "Last.fm 艺人关联与热门歌曲"}[item.Source]
-	return object{"external_id": item.ID, "name": item.Name, "artists": []string{item.Artist}, "album": album, "source_url": sourceURL, "reason": label + "；尚未与本库精确匹配", "evidence": []object{{"source": item.Source, "summary": label, "url": sourceURL}}, "local_track": nil, "local_versions": []any{}, "wanted": false}
+	evidence := item.Evidence
+	if len(evidence) == 0 {
+		evidence = []object{{"source": item.Source, "summary": label, "url": sourceURL}}
+	} else {
+		label = remoteText(evidence[0]["summary"])
+	}
+	result := object{"external_id": item.ID, "name": item.Name, "artists": []string{item.Artist}, "album": album, "source_url": sourceURL, "reason": label + "；尚未与本库精确匹配", "evidence": evidence, "local_track": nil, "local_versions": []any{}, "wanted": false}
+	if len(item.Aliases) > 0 {
+		result["aliases"] = item.Aliases
+	}
+	return result
 }
 func emptyExternal(p recommendationPreferences, status string) object {
 	return object{"id": nil, "items": []any{}, "wanted_items": []any{}, "generated_at": nil, "next_refresh_at": nil, "status": status, "cached": false, "stale": false, "warnings": []any{}, "degraded": false, "source_status": []any{}, "connection_id": p.ConnectionID, "scope": "new_to_library_not_new_release"}
 }
 func (s *server) matchExternal(r *http.Request, u user, items []object) (map[string][]map[string]any, error) {
-	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT `+recTrackJSON+` FROM visible v WHERE v.metadata->>'status'='available'`, u.ID, u.Profile, selectedLibrary(r))
+	if len(items) == 0 {
+		return nil, nil
+	}
+	titles := map[string]bool{}
+	for _, item := range items {
+		for _, raw := range append(recList(item["aliases"]), item) {
+			titles[normalize(remoteText(recMap(raw)["name"]))] = true
+		}
+	}
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT coalesce(v.metadata->>'title',''),`+recTrackJSON+` FROM visible v WHERE v.metadata->>'status'='available'`, u.ID, u.Profile, selectedLibrary(r))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	byName := map[string][]map[string]any{}
+	idx := recordingIndex{}
+	var tracks []map[string]any
 	for rows.Next() {
+		var title string
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&title, &raw); err != nil {
 			return nil, err
+		}
+		if !titles[normalize(title)] {
+			continue
 		}
 		var doc map[string]any
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return nil, err
 		}
-		title, _ := doc["title"].(string)
-		for _, artist := range recArtists(doc) {
-			key := normalize(title) + "\x00" + normalize(artist)
-			byName[key] = append(byName[key], doc)
-		}
+		idx.add(len(tracks), doc)
+		tracks = append(tracks, doc)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	result := map[string][]map[string]any{}
 	for _, item := range items {
-		name, _ := item["name"].(string)
-		artists := recArtists(map[string]any{"artists": item["artists"]})
-		if len(artists) == 0 {
+		id := remoteText(item["external_id"])
+		if _, seen := result[id]; seen {
 			continue
 		}
-		id, _ := item["external_id"].(string)
-		album, _ := item["album"].(string)
-		for _, doc := range byName[normalize(name)+"\x00"+normalize(artists[0])] {
-			if album != "" && normalize(fmt.Sprint(doc["album"])) != normalize(album) {
-				continue
-			}
-			result[id] = append(result[id], doc)
+		result[id] = nil
+		for _, i := range idx.match(item) {
+			result[id] = append(result[id], tracks[i])
 		}
 	}
 	return result, nil
@@ -107,21 +142,18 @@ func (s *server) materializeExternal(r *http.Request, u user, batch object) (obj
 	if err != nil {
 		return nil, err
 	}
-	matches, err := s.matchExternal(r, u, items)
+	sourceIndex := recMap(batch["_source_candidates"])
+	all := slices.Clone(items)
+	for _, raw := range sourceIndex {
+		for _, value := range recList(raw) {
+			all = append(all, object(recMap(value)))
+		}
+	}
+	matches, err := s.matchExternal(r, u, all)
 	if err != nil {
 		return nil, err
 	}
-	if sourceIndex := recMap(batch["_source_candidates"]); sourceIndex != nil {
-		all := []object{}
-		for _, raw := range sourceIndex {
-			for _, value := range recList(raw) {
-				all = append(all, object(recMap(value)))
-			}
-		}
-		allMatches, err := s.matchExternal(r, u, all)
-		if err != nil {
-			return nil, err
-		}
+	if sourceIndex != nil {
 		for _, rawStatus := range recList(batch["source_status"]) {
 			status := recMap(rawStatus)
 			id, _ := status["id"].(string)
@@ -133,7 +165,7 @@ func (s *server) materializeExternal(r *http.Request, u user, batch object) (obj
 			for _, value := range values {
 				item := recMap(value)
 				key, _ := item["external_id"].(string)
-				if len(allMatches[key]) > 0 {
+				if len(matches[key]) > 0 {
 					matched++
 				}
 			}
@@ -231,7 +263,8 @@ func (s *server) externalRecommendationResponse(w http.ResponseWriter, r *http.R
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if !refresh && hasCache && (p.ExternalRefreshDays == 0 || time.Since(updated) < time.Duration(p.ExternalRefreshDays)*24*time.Hour) {
+	interval := externalRefreshInterval(p.ExternalRefreshDays, existing["stale"] == true || existing["status"] == "unavailable")
+	if !refresh && hasCache && (p.ExternalRefreshDays == 0 || time.Since(updated) < interval) {
 		existing["cached"] = true
 		existing, err = s.materializeExternal(r, u, existing)
 		if err != nil {
@@ -257,19 +290,52 @@ func (s *server) externalRecommendationResponse(w http.ResponseWriter, r *http.R
 		writeJSON(w, 200, batch)
 		return nil
 	}
-	seeds, err := s.localRecommendationCandidates(r, u, scope, u.ID+scope)
-	if err != nil {
-		return err
+	var seeds []recommendationCandidate
+	if slices.Contains(p.ExternalSources, "lastfm_similar") || slices.Contains(p.ExternalSources, "lastfm_artists") {
+		seeds, err = s.localRecommendationCandidates(r, u, scope, u.ID+scope)
+		if err != nil {
+			return err
+		}
 	}
 	budget := &recommendationBudget{remaining: p.ExternalCallLimit}
 	sourceStatus := []object{}
-	groups := [][]lastFMCandidate{}
+	groups := [][]string{}
+	byID := map[string]object{}
+	identities := map[string]string{}
+	dismissed := map[string]bool{}
+	feedback, err := s.db.Query(r.Context(), "SELECT external_id,action,item->'aliases' FROM music_recommendation_external_feedback WHERE user_id=$1 AND scope=$2", u.ID, scope)
+	if err != nil {
+		return err
+	}
+	for feedback.Next() {
+		var id, action string
+		var aliases []object
+		if err := feedback.Scan(&id, &action, &aliases); err != nil {
+			feedback.Close()
+			return err
+		}
+		for _, key := range recordingKeys(id, aliases) {
+			identities[key] = id
+		}
+		dismissed[id] = action == "dismiss"
+	}
+	if err := feedback.Err(); err != nil {
+		return err
+	}
 	sourceCandidates := object{}
 	success := 0
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	for _, source := range p.ExternalSources {
-		found, e := s.collectLastFM(ctx, source, p.LastFMTags, seeds, budget)
+	sources := slices.Clone(p.ExternalSources)
+	// Regional aliases are needed for matching, and share a batch budget with Last.fm.
+	if i := slices.Index(sources, appleCharts); i > 0 {
+		copy(sources[1:i+1], sources[:i])
+		sources[0] = appleCharts
+	}
+	for _, source := range sources {
+		before := budget.remaining
+		found, partial, e := s.collectSuggestedSongs(ctx, source, p.LastFMTags, seeds, budget)
+		warnings = append(warnings, partial...)
 		if e != nil {
 			warnings = append(warnings, object{"source": source, "code": recError(e)})
 			sourceStatus = append(sourceStatus, object{"id": source, "status": "unavailable", "matched": 0, "error_code": recError(e)})
@@ -280,26 +346,43 @@ func (s *server) externalRecommendationResponse(w http.ResponseWriter, r *http.R
 		if len(found) == 0 {
 			status = "empty"
 		}
-		sourceStatus = append(sourceStatus, object{"id": source, "status": status, "matched": 0, "candidate_count": len(found), "unmatched": len(found)})
-		groups = append(groups, found)
+		sourceStatus = append(sourceStatus, object{"id": source, "status": status, "matched": 0, "candidate_count": len(found), "unmatched": len(found), "cached": budget.remaining == before})
+		group := []string{}
 		values := []object{}
 		for _, candidate := range found {
-			values = append(values, externalCandidate(candidate))
+			keys := recordingKeys(candidate.ID, candidate.Aliases)
+			for _, key := range keys {
+				if known := identities[key]; known != "" {
+					candidate.ID = known
+					break
+				}
+			}
+			id := candidate.ID
+			for _, key := range keys {
+				identities[key] = id
+			}
+			item := externalCandidate(candidate)
+			if prev := byID[id]; prev != nil {
+				prev["evidence"] = append(recList(prev["evidence"]), recList(item["evidence"])...)
+			} else {
+				byID[id] = item
+			}
+			canonical := byID[id]
+			values = append(values, object{"external_id": id, "name": canonical["name"], "artists": canonical["artists"], "album": canonical["album"], "aliases": canonical["aliases"]})
+			group = append(group, id)
 		}
+		groups = append(groups, group)
 		sourceCandidates[source] = values
 	}
 
-	if success == 0 && hasCache {
-		existing["cached"] = true
-		existing["stale"] = true
-		existing["degraded"] = true
-		existing["warnings"] = warnings
-		existing, err = s.materializeExternal(r, u, existing)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, existing)
-		return nil
+	// Filter before truncating or asking a model. Retain saved items separately.
+	all := make([]object, 0, len(byID))
+	for _, candidate := range byID {
+		all = append(all, candidate)
+	}
+	known, err := s.matchExternal(r, u, all)
+	if err != nil {
+		return err
 	}
 	items := []object{}
 	seen := map[string]bool{}
@@ -310,10 +393,10 @@ func (s *server) externalRecommendationResponse(w http.ResponseWriter, r *http.R
 				continue
 			}
 			found = true
-			candidate := group[index]
-			if !seen[candidate.ID] {
-				seen[candidate.ID] = true
-				items = append(items, externalCandidate(candidate))
+			id := group[index]
+			if !seen[id] && !dismissed[id] && len(known[id]) == 0 {
+				seen[id] = true
+				items = append(items, byID[id])
 				if len(items) == 80 {
 					break
 				}
@@ -338,15 +421,24 @@ func (s *server) externalRecommendationResponse(w http.ResponseWriter, r *http.R
 	if len(items) == 0 {
 		status = "empty"
 	}
-	if success == 0 {
+	failed := success == 0 && len(sources) > 0
+	if failed {
 		status = "unavailable"
 	}
 	now := time.Now().UTC()
 	var next any
 	if p.ExternalRefreshDays > 0 {
-		next = now.Add(time.Duration(p.ExternalRefreshDays) * 24 * time.Hour)
+		next = now.Add(externalRefreshInterval(p.ExternalRefreshDays, failed))
 	}
 	batch := object{"id": importID(u.ID, scope, now.Format(time.RFC3339Nano)), "items": items, "wanted_items": []any{}, "generated_at": now, "next_refresh_at": next, "status": status, "cached": false, "stale": false, "warnings": warnings, "degraded": len(warnings) > 0, "source_status": sourceStatus, "connection_id": p.ConnectionID, "scope": "new_to_library_not_new_release", "_source_candidates": sourceCandidates}
+	if failed && hasCache && existing["status"] != "unavailable" {
+		batch["id"] = existing["id"]
+		batch["generated_at"] = existing["generated_at"]
+		batch["items"] = existing["items"]
+		batch["status"] = existing["status"]
+		batch["stale"] = true
+		batch["cached"] = true
+	}
 	_, err = s.db.Exec(r.Context(), `INSERT INTO music_recommendation_external(user_id,scope,batch) VALUES($1,$2,$3) ON CONFLICT(user_id,scope) DO UPDATE SET batch=excluded.batch,updated_at=now()`, u.ID, scope, batch)
 	if err != nil {
 		return err
@@ -452,9 +544,10 @@ func (s *server) externalRecommendationFeedback(w http.ResponseWriter, r *http.R
 }
 
 func validExternalID(id string) bool {
-	if !strings.HasPrefix(id, "lastfm:") || len(id) != 71 {
+	prefix, digest, _ := strings.Cut(id, ":")
+	if (prefix != "apple_music" && prefix != "lastfm") || len(digest) != 64 {
 		return false
 	}
-	_, err := hex.DecodeString(id[len("lastfm:"):])
+	_, err := hex.DecodeString(digest)
 	return err == nil
 }

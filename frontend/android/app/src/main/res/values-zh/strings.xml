@@ -602,8 +602,11 @@
     <string name="recommendation_source_listenbrainz">ListenBrainz 相似艺人</string>
     <string name="rec_panel_reason_apple_music">这首歌登上了 Apple Music 地区榜单</string>
     <string name="rec_panel_reason_listenbrainz">ListenBrainz 找到了与你常听或收藏的艺人相似的艺人</string>
-    <string name="rec_online_hint">Apple Music 合并中国大陆、香港和台湾榜单。ListenBrainz 按艺人 ID 查找相似艺人，缺少 ID 时先用艺人名查询 MusicBrainz。两项都不需要密钥，也不上传收听记录。</string>
-    <string name="rec_apple_hint">Apple Music 合并中国大陆、香港和台湾榜单，无需密钥。</string>
+    <string name="rec_apple_hint">合并中国大陆、香港和台湾榜单，不上传收听记录。</string>
+    <string name="rec_listenbrainz_hint">按艺人 ID 查找，不上传收听记录。缺少 ID 时，若已启用 MusicBrainz，会按艺人名查询。</string>
+    <string name="rec_source_unavailable">当前不可用，可取消勾选。</string>
+    <string name="rec_local_rules">仅用本地规则</string>
+    <string name="rec_no_sources">暂无可用来源，请联系管理员启用联网资料。</string>
     <string name="rec_apple_cn">Apple Music 中国大陆榜</string>
     <string name="rec_apple_hk">Apple Music 香港榜</string>
     <string name="rec_apple_tw">Apple Music 台湾榜</string>

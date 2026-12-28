@@ -589,6 +589,13 @@ class MobileCompletionTest {
                 compose.onNodeWithText(uiString(R.string.daily_recommendations), substring = false).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("daily-track-completion-0").fetchSemanticsNodes().isNotEmpty() }
                 capture("mobile-daily.png")
+                // The older Go server in this fixture does not advertise source_capabilities.
+                compose.onNodeWithTag("daily-more-actions").performClick()
+                compose.onNodeWithTag("recommendation-settings").performClick()
+                compose.onNodeWithTag("recommendation-source-lastfm_charts").performScrollTo().assertIsOff()
+                compose.onNodeWithTag("recommendation-source-apple_music_charts").assertDoesNotExist()
+                compose.onNodeWithTag("recommendation-source-listenbrainz_artists").assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.rec_panel_cancel)).performClick()
                 // A click while the panel is still busy loading lands on a disabled button and
                 // is silently dropped; wait for the enabled state instead of racing it.
                 compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("daily-save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
