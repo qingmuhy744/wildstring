@@ -140,7 +140,7 @@ internal class StickyInkView(
             removing = eraser || tool == MotionEvent.TOOL_TYPE_ERASER
             if (removing) segments = strokes.map { InkCodec.samples(it, .5f) }
         } else if (action == MotionEvent.ACTION_CANCEL ||
-            (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0 && event.actionIndex == 0)) {
+            (Build.VERSION.SDK_INT >= 33 && ((event.flags and MotionEvent.FLAG_CANCELED) != 0) && event.actionIndex == 0)) {
             cancel()
             return true
         }
