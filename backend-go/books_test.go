@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,12 +16,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-
-	"errors"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func syntheticEPUB(t *testing.T, extra map[string]string) []byte {
@@ -89,7 +89,7 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
+	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentCoverDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
@@ -309,6 +309,25 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A batch must not reveal the other library after access narrows to just one.
+	if _, err = db.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id) VALUES ($1,'owner')`, lib); err != nil {
+		t.Fatal(err)
+	}
+	restricted := user{ID: owner.ID, Profile: "editor"}
+	if _, err = s.agentBookDraft(ctx, restricted, crossDraft); err != failure(404, "draft_not_found") {
+		t.Fatalf("partially visible batch returned %v", err)
+	}
+	if _, err = s.agentBookDraft(ctx, restricted, patternDraft); err != nil {
+		t.Fatal(err)
+	}
+	list := httptest.NewRecorder()
+	if err = s.agentDrafts(list, httptest.NewRequest("GET", "/api/v1/agent/drafts", nil), restricted); err != nil {
+		t.Fatal(err)
+	}
+	drafts := decode(list, 200)
+	if strings.Contains(list.Body.String(), crossDraft) || !strings.Contains(list.Body.String(), patternDraft) || int(drafts["total"].(float64)) != len(drafts["items"].([]any)) {
+		t.Fatal("draft list or count includes a revoked library")
+	}
 	if e := perform(crossDraft, "accept"); e != nil {
 		t.Fatal(e)
 	}
@@ -434,7 +453,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	txtID := decode(request("POST", "/api/v1/books/upload", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
 	txtPrefix := "/api/v1/books/" + txtID
 	txtDetail := decode(request("GET", txtPrefix, "owner", "", nil), 200)
-	if txtDetail["ebook_summary"].(map[string]any)["format"] != "txt" {
+	if summary := txtDetail["ebook_summary"].(map[string]any); summary["format"] != "txt" || summary["spine_count"] != float64(2) || summary["chapter_count"] != float64(1) {
 		t.Fatal(txtDetail)
 	}
 	txtManifest := decode(request("GET", txtPrefix+"/ebook/manifest", "owner", "", nil), 200)

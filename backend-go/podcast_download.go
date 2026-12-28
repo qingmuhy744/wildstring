@@ -125,11 +125,13 @@ func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u 
 		FROM podcast_episodes e JOIN podcast_shows s ON s.id=e.show_id
 		LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id
 		LEFT JOIN podcast_download_history h ON h.episode_id=e.id
-		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL) AND ($2 OR EXISTS (
+		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL)
+		AND ($3 OR EXISTS(SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=e.show_id AND a.user_id=$1))
+		AND ($2 OR EXISTS (
 		SELECT 1 FROM podcast_saved_episodes a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_playback_cache a WHERE a.episode_id=e.id AND a.user_id=$1))
-		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all)
+		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all, managesPodcasts(u))
 	if err != nil {
 		return err
 	}

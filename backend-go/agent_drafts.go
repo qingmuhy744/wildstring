@@ -139,11 +139,18 @@ func (s *server) agentDrafts(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil {
 		return err
 	}
+	drafts := ` FROM (
+        SELECT id,status,updated_at,'playlist' kind FROM go_agent_drafts d WHERE user_id=$1 AND ` + clause + `
+        UNION ALL SELECT id,status,updated_at,'cover' kind FROM go_agent_cover_drafts WHERE user_id=$1
+        UNION ALL SELECT id,status,updated_at,'book' kind FROM go_agent_book_drafts WHERE ` + visibleBookDraft + `
+    ) d WHERE ($3='' OR status=$3 OR ($3='history' AND status IN ('approved','applied','rejected','reverted')))`
 	var total int
-	if err = s.db.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT status FROM go_agent_drafts d WHERE user_id=$1 AND `+clause+` UNION ALL SELECT status FROM go_agent_cover_drafts WHERE user_id=$1 UNION ALL SELECT status FROM go_agent_book_drafts WHERE user_id=$1) d WHERE ($2='' OR status=$2 OR ($2='history' AND status IN ('approved','applied','rejected','reverted')))`, u.ID, status).Scan(&total); err != nil {
+	if err = s.db.QueryRow(r.Context(), `SELECT count(*)`+drafts, u.ID, u.Profile, status).Scan(&total); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT id,kind FROM (SELECT id,status,updated_at,'playlist' kind FROM go_agent_drafts d WHERE user_id=$1 AND `+clause+` UNION ALL SELECT id,status,updated_at,'cover' kind FROM go_agent_cover_drafts WHERE user_id=$1 UNION ALL SELECT id,status,updated_at,'book' kind FROM go_agent_book_drafts WHERE user_id=$1) d WHERE ($2='' OR status=$2 OR ($2='history' AND status IN ('approved','applied','rejected','reverted'))) ORDER BY CASE WHEN status IN ('pending','approved') THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT $3 OFFSET $4`, u.ID, status, limit, offset)
+	rows, err := s.db.Query(r.Context(), `SELECT id,kind`+drafts+`
+        ORDER BY CASE WHEN status IN ('pending','approved') THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT $4 OFFSET $5`,
+		u.ID, u.Profile, status, limit, offset)
 	if err != nil {
 		return err
 	}

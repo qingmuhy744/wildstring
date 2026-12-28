@@ -50,7 +50,7 @@ Web「管理中心 → 书架 → 书库与存储」默认显示库列表。卡�
 
 `DELETE /api/v1/books/{book_id}/progress` 可带 `kind=reading|listening`，省略时清除两种载体的当前账号进度。 `POST /api/v1/books/{book_id}/progress/complete` 将该书可用载体的当前账号进度标为完成。两者需要 `personal:write`、书库访问和客户端标头，返回 204，保留书签、批注与其他账号状态。
 
-`DELETE /api/v1/books/{book_id}/carriers/{carrier}` 接受 `ebook` 或 `audiobook`，需要客户端标头、`books:manage_libraries` 和书库访问授权。双载体书返回 200 和 `{id, removed_carrier, requeued_skipped}`。更新保留原书 ID、元数据、封面及另一载体的全部账号数据，并清除自动配对键。电子书移除会清理托管文件、独占解析缓存、阅读进度、阅读书签与批注。有声书移除会清理托管文件、音轨章节、收听进度与音频书签。单载体书调用返回 409 `book_carrier_removal_invalid`。
+`DELETE /api/v1/books/{book_id}/carriers/{carrier}` 接受 `ebook` 或 `audiobook`，需要客户端标头、`books:manage_libraries` 和书库访问授权。双载体书返回 200 和 `{id, removed_carrier, requeued_skipped}`。更新保留原书 ID、元数据、封面及另一载体的全部账号数据，并清除自动配对键。电子书移除会清理托管文件、独占解析缓存、阅读进度、阅读书签与批注，包括 PDF 笔迹、识别文字和便签。有声书移除会清理托管文件、音轨章节、收听进度与音频书签。单载体书调用返回 409 `book_carrier_removal_invalid`。
 
 本地移除更新托管便携侧车。若被移除的本地电子书来自已注册、可安全读取的 TXT 导入源，且文件当前未通过扫描准入规则，文件立即回到该书的待确认队列，此时 `requeued_skipped` 为 `true`。忽略规则和专用侧车文件名仍生效。Drive 移除仅清理对应载体的服务端索引及缓存。导入源保持只读，符合准入规则的载体以后可以再次扫描入库。
 

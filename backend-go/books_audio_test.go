@@ -190,7 +190,22 @@ func TestBookAudiobookFixture(t *testing.T) {
 		}
 		return rec
 	}
+	// Keep the library visible while removing the right to edit it.
+	if _, err = db.Exec(ctx, "INSERT INTO book_library_grants(library_id,user_id) VALUES($1,'owner')", library); err != nil {
+		t.Fatal(err)
+	}
+	denied := func(profile, method string, handler actorHandler, body string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v1/agent/drafts/"+draftID+"/"+method, strings.NewReader(body))
+		req.SetPathValue("draft", draftID)
+		if err := handler(httptest.NewRecorder(), req, user{ID: owner.ID, Profile: profile, Enabled: true}); err != failure(403, "permission_denied") {
+			t.Fatalf("role %s could %s old draft: %v", profile, method, err)
+		}
+	}
+	denied("listener", "approve", s.agentBookApproveDraft, `{"version":1}`)
+	denied("listener", "accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"old-access"}`)
 	decode(action("accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"fixture-123"}`), 200)
+	denied("listener", "revert", s.agentBookRevertDraft, `{"version":1}`)
 	updated := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
 	if updated["publisher"] != "Fixture publisher" {
 		t.Fatal(updated)
@@ -218,6 +233,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	decode(action("accept", s.agentBookAcceptDraft, fmt.Sprintf(`{"version":1,"idempotency_key":"fixture-456","preview_digest":%q}`, ruleDraft["preview_digest"])), 200)
+	denied("editor", "revert", s.agentBookRevertDraft, `{"version":1}`)
 	ruleMeta := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
 	if ruleMeta["series_name"] != "New saga" {
 		t.Fatal(ruleMeta)
@@ -433,6 +449,15 @@ func TestBookAudiobookFixture(t *testing.T) {
 	splitEbook := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"ebook"}`), 201)
 	checkTranscript(id)
 	checkPDF("/api/v1/books/" + splitEbook["id"].(string))
+	decode(jsonreq("POST", prefix+"/pair", "owner", fmt.Sprintf(`{"other_book_id":%q}`, splitEbook["id"])), 200)
+	decode(request("DELETE", prefix+"/carriers/ebook", "owner", "", nil), 200)
+	var annotations int
+	if err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM book_pdf_ink WHERE book_id=$1)
+	+ (SELECT count(*) FROM book_pdf_ink_notes WHERE book_id=$1)
+	+ (SELECT count(*) FROM book_pdf_stickies WHERE book_id=$1)`, id).Scan(&annotations); err != nil || annotations != 0 {
+		t.Fatalf("removed PDF retained %d annotations: %v", annotations, err)
+	}
+	checkTranscript(id)
 	var attach bytes.Buffer
 	attachForm := multipart.NewWriter(&attach)
 	attachPart, err := attachForm.CreateFormFile("file", "new.epub")

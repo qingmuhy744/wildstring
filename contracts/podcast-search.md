@@ -86,7 +86,7 @@
 - 需要登录会话与客户端头；请求体 `{"content": "<OPML 文本>"}`，文本按 UTF-8 编码最多 1,000,000 字节，超出返回 `413 podcast_opml_too_large`。
 - 含 `DOCTYPE`/`ENTITY` 声明、不是 XML 或根元素不是 `opml` 时返回 `422 podcast_opml_invalid`；没有任何 RSS 节目时返回 `422 podcast_opml_empty`；超过 1000 个节目返回 `413 podcast_opml_too_many`。
 - 读取任意层级 `outline` 的 `xmlUrl`（属性名不区分大小写；`type="rss"` 时也接受 `url`），按规范化 RSS 地址去重，非 http(s) 地址计入 `invalid`。
-- 响应：`{"feeds": [{"title", "feed_url", "html_url", "in_catalog", "catalog_podcast_id", "followed"}], "invalid": n, "duplicates": n}`；`in_catalog`/`followed` 与搜索结果一样只反映当前账号可见的节目。
+- 响应：`{"feeds": [{"title", "feed_url", "html_url", "in_catalog", "catalog_podcast_id", "followed"}], "invalid": n, "duplicates": n}`；`in_catalog`/`followed` 与搜索结果一样只反映当前账号可见的节目。预览优先匹配原地址，也识别目录中已登记的规范化 RSS 地址，包括同一订阅的 HTTP 与 HTTPS 写法。
 
 ### `POST /api/v1/podcasts/opml/import`
 

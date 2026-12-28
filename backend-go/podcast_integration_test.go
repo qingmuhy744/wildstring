@@ -147,6 +147,14 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		t.Fatalf("cover must stay on server: %#v", doc)
 	}
 	reader.request("GET", coverURL, nil, 404)
+	previewOPML := object{"content": `<opml><body>
+		<outline text="Fixture"><outline xmlUrl="https://broadcast.example.com/feed.xml"/>
+		<outline xmlurl="http://broadcast.example.com/feed.xml"/><outline xmlUrl="file:///not-allowed"/>
+		</outline></body></opml>`}
+	hidden := reader.request("POST", "/podcasts/opml/parse", previewOPML, 200)["feeds"].([]any)[0].(map[string]any)
+	if hidden["in_catalog"] != false || hidden["catalog_podcast_id"] != nil || hidden["followed"] != false {
+		t.Fatal("OPML preview showed another account's subscription")
+	}
 	for _, stmt := range []string{"", "DELETE FROM podcast_artwork_sources", `UPDATE podcast_shows SET metadata=metadata||'{"upstream_cover":"http://broadcast.example.com/gone.png"}'::jsonb`} {
 		if stmt != "" {
 			if _, err := db.Exec(ctx, stmt); err != nil {
@@ -188,10 +196,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	reader.assertRange(mediaPath, audio[10:30])
 	reader.request("DELETE", savePath, nil, 200)
 	reader.assertRange(mediaPath, audio[10:30])
-	opml := reader.request("POST", "/podcasts/opml/parse", object{"content": `<opml><body>
-		<outline text="Fixture"><outline xmlUrl="http://broadcast.example.com/feed.xml"/>
-		<outline xmlurl="https://broadcast.example.com/feed.xml"/><outline xmlUrl="file:///not-allowed"/>
-		</outline></body></opml>`}, 200)
+	opml := reader.request("POST", "/podcasts/opml/parse", previewOPML, 200)
 	if opml["duplicates"] != float64(1) || opml["invalid"] != float64(1) || opml["feeds"].([]any)[0].(map[string]any)["followed"] != true {
 		t.Fatalf("unexpected OPML preview: %v", opml)
 	}
@@ -391,4 +396,87 @@ func rssFixtureWAV() []byte {
 	copy(out[36:], "data")
 	binary.LittleEndian.PutUint32(out[40:], size)
 	return out
+}
+
+// A member can lose access to one show without losing the rest of their queue.
+func TestPodcastQueueVisibility(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.db.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES ('member','member','x','librarian'),('other','other','x','listener');
+	INSERT INTO podcast_shows(id,title,metadata) VALUES('one','One','{}'),('two','Two','{}');
+	INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES
+	('a','one','podcasts/a.mp3',now(),'{"title":"A","description":"Long text","audio_url":"upstream"}'),
+	('b','two','',now(),'{"title":"B"}'),('c','one','',now(),'{"title":"C"}');
+	INSERT INTO podcast_catalog_access VALUES('member','one'),('other','two');
+	INSERT INTO podcast_playback_cache VALUES('member','b');
+	INSERT INTO podcast_download_jobs(episode_id,status) VALUES('b','queued');
+	INSERT INTO podcast_queues(user_id,version,device_id,updated_at,items) VALUES
+	('other',3,'pad',now(),'[{"episode_id":"b","origin":"manual"}]')`)
+	member := user{ID: "member", Profile: "librarian", Enabled: true}
+	call := func(handler actorHandler, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/v1/podcasts/downloads/mine", strings.NewReader(body))
+		r.SetPathValue("show", "one")
+		r.SetPathValue("section", "playback")
+		w := httptest.NewRecorder()
+		if err := handler(w, r, member); err != nil || w.Code != status {
+			t.Fatalf("status=%d want %d err=%v", w.Code, status, err)
+		}
+		return w
+	}
+	call(s.savePodcastQueue, `{"version":0,"device_id":"phone","items":[{"episode_id":"a","origin":"manual"},{"episode_id":"b","origin":"rule"},{"episode_id":"c","origin":"manual"}]}`, 200)
+	member.Profile = "listener"
+	stale := call(s.savePodcastQueue, `{"version":1,"device_id":"pad","items":[]}`, 409)
+	if strings.Contains(stale.Body.String(), `"episode_id":"b"`) {
+		t.Fatal("queue conflict returned an inaccessible episode")
+	}
+	missing := call(s.savePodcastQueue, `{"version":2,"device_id":"pad","items":[{"episode_id":"gone","origin":"rule"},{"episode_id":"b","origin":"manual"},{"episode_id":"gone","origin":"manual"}]}`, 422)
+	if !strings.Contains(missing.Body.String(), `"dropped_episode_ids":["gone","b"]`) {
+		t.Fatal("unavailable episodes must follow submission order without duplicates")
+	}
+	for range 2 {
+		w := call(s.podcastQueue, "", 200)
+		var q episodeQueue
+		if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil || q.Version != 2 || len(q.Items) != 2 || q.Items[0].EpisodeID != "a" || q.Items[1].EpisodeID != "c" {
+			t.Fatalf("queue: %v", q)
+		}
+	}
+	if w := call(s.listPodcastDownloads, "", 200); strings.Contains(w.Body.String(), `"episode_id":"b"`) {
+		t.Fatal("download list kept hidden show")
+	}
+	for _, w := range []*httptest.ResponseRecorder{call(s.podcastSection, "", 200), call(s.resolvePodcastQueue, `{"episode_ids":["a","b"]}`, 200)} {
+		if strings.Contains(w.Body.String(), "audio_url") || strings.Contains(w.Body.String(), "Long text") || !strings.Contains(w.Body.String(), `"A"`) {
+			t.Fatal("playback summary should include title without audio URL or description")
+		}
+	}
+	exec(`INSERT INTO podcast_resource_state(episode_id,zero_since) VALUES ('a',now()-interval '5 days') ON CONFLICT(episode_id) DO UPDATE SET zero_since=excluded.zero_since`)
+	for _, action := range []string{"favorite", "unfavorite"} {
+		call(s.podcastEpisodeActions, fmt.Sprintf(`{"episode_ids":["a"],"action":%q}`, action), 200)
+		var ok bool
+		if err := s.db.QueryRow(ctx, `SELECT CASE WHEN $1 THEN zero_since IS NULL ELSE zero_since>now()-interval '1 minute' END FROM podcast_resource_state WHERE episode_id='a'`, action == "favorite").Scan(&ok); err != nil || !ok {
+			t.Fatalf("%s resource clock: %v", action, err)
+		}
+	}
+	member.ID = "other"
+	var q episodeQueue
+	if err := json.Unmarshal(call(s.podcastQueue, "", 200).Body.Bytes(), &q); err != nil || q.Version != 3 || len(q.Items) != 1 || q.Items[0].EpisodeID != "b" {
+		t.Fatal("other account's queue changed")
+	}
+	if q.Items[0].AddedAt == nil || !q.Items[0].AddedAt.Equal(*q.UpdatedAt) {
+		t.Fatal("legacy item lost its queue timestamp")
+	}
+	original := q.Items[0].AddedAt
+	write := call(s.savePodcastQueue, `{"version":3,"device_id":"pad","items":[{"episode_id":"b","origin":"manual","added_at":"2021-02-01T12:00:00Z"}]}`, 200)
+	if err := json.Unmarshal(write.Body.Bytes(), &q); err != nil || len(q.Items) != 1 || q.Items[0].AddedAt == nil || !q.Items[0].AddedAt.Equal(*original) {
+		t.Fatal("reordering changed server timestamp")
+	}
+	exec(`DELETE FROM podcast_catalog_access WHERE user_id='other'`)
+	if err := json.Unmarshal(call(s.podcastQueue, "", 200).Body.Bytes(), &q); err != nil || q.Version != 5 || len(q.Items) != 0 {
+		t.Fatal("loading the queue did not remove a revoked episode")
+	}
 }
