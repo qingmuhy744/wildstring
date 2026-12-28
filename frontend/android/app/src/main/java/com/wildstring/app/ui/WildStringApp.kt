@@ -248,7 +248,8 @@ fun WildStringApp(model: MusicViewModel) {
                 } else key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
                     if (!connected) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
-                        ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
+                        ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError,
+                            connectQr = model::connectQr, cancelQr = model::cancelQr) { servers = true }
                     } else {
                         val indication = ListFeedback(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary)
                         CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication) {
@@ -380,17 +381,23 @@ internal fun ConnectionScreen(
     routes: List<ServerRoute> = emptyList(),
     updater: AppUpdater = AppUpdater.get(LocalContext.current),
     onEdit: () -> Unit = {},
+    connectQr: (String, Boolean) -> Unit = { _, _ -> },
+    cancelQr: () -> Unit = {},
     manageServers: () -> Unit = {},
 ) {
     var server by rememberSaveable(state.serverSelection) { mutableStateOf(state.server) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var localHttp by rememberSaveable { mutableStateOf(state.localHttp) }
-    var insecureHttpWarning by rememberSaveable { mutableStateOf(false) }
+    val serverFocus = remember { FocusRequester() }
+    var missingAddress by remember(state.serverSelection) { mutableStateOf(false) }
+    var warnForQr by remember { mutableStateOf<Boolean?>(null) }
     var updates by rememberSaveable { mutableStateOf(false) }
-    fun submit() {
+    fun submit(qr: Boolean) {
         if (server.trim().startsWith("http://", ignoreCase = true) && !localHttp) {
-            insecureHttpWarning = true
+            warnForQr = qr
+        } else if (qr) {
+            connectQr(server, localHttp)
         } else {
             connect(server, username, password, localHttp)
         }
@@ -421,9 +428,12 @@ internal fun ConnectionScreen(
             }
             if (routes.size > 1) {
                 Text(stringResource(R.string.ws_app_choose_saved_route), style = MaterialTheme.typography.bodySmall)
-                routes.forEach { route -> TextButton({ server = route.url; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
+                routes.forEach { route -> TextButton({ server = route.url; missingAddress = false; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
             }
-            OutlinedTextField(server, { server = it; localHttp = false; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
+            OutlinedTextField(server, { server = it; missingAddress = false; localHttp = false; onEdit() },
+                Modifier.fillMaxWidth().focusRequester(serverFocus), isError = missingAddress,
+                supportingText = if (missingAddress) { { Text(stringResource(R.string.qr_server_required)) } } else null,
+                label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
             OutlinedTextField(username, { username = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.account)) }, singleLine = true, enabled = !state.connecting)
             OutlinedTextField(password, { password = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
             Row(Modifier.fillMaxWidth().clickable(enabled = !state.connecting) { localHttp = !localHttp }, verticalAlignment = Alignment.CenterVertically) {
@@ -432,13 +442,26 @@ internal fun ConnectionScreen(
                 Text(stringResource(R.string.server_allow_http), fontSize = 13.sp)
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = ::submit, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
+            Button(onClick = { submit(false) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
                 if (state.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                 else Text(stringResource(R.string.connect_sign_in))
             }
+            val supportsQr = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+            if (supportsQr) {
+                OutlinedButton({
+                    if (server.isBlank()) {
+                        missingAddress = true
+                        serverFocus.requestFocus()
+                    } else submit(true)
+                }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting) {
+                    Icon(Icons.Default.QrCode, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.qr_login))
+                }
+            }
             val connectionHint = when {
                 state.connecting -> null
-                server.isBlank() || username.isBlank() -> R.string.connection_fields_required
+                !supportsQr && (server.isBlank() || username.isBlank()) -> R.string.connection_fields_required
                 server.trim().startsWith("http://", ignoreCase = true) && !localHttp -> R.string.connection_allow_http_hint
                 else -> R.string.connection_protocol_hint
             }
@@ -449,13 +472,14 @@ internal fun ConnectionScreen(
         if (updates) UpdateSettingsDialog(updater) { updates = false }
         else UpdatePrompt(updater)
     }
-    if (insecureHttpWarning) AlertDialog(
-        onDismissRequest = { insecureHttpWarning = false },
+    state.qrLogin?.let { QrLoginDialog(it, cancelQr) }
+    warnForQr?.let { qr -> AlertDialog(
+        onDismissRequest = { warnForQr = null },
         title = { Text(stringResource(R.string.http_warning_title)) },
         text = { Text(stringResource(R.string.http_warning_message)) },
-        confirmButton = { TextButton({ insecureHttpWarning = false; localHttp = true; connect(server, username, password, true) }) { Text(stringResource(R.string.http_warning_confirm)) } },
-        dismissButton = { TextButton({ insecureHttpWarning = false }) { Text(stringResource(R.string.cancel)) } },
-    )
+        confirmButton = { TextButton({ warnForQr = null; localHttp = true; submit(qr) }) { Text(stringResource(R.string.http_warning_confirm)) } },
+        dismissButton = { TextButton({ warnForQr = null }) { Text(stringResource(R.string.cancel)) } },
+    ) }
 }
 
 private enum class OutputPicker { Player, Book }
@@ -1079,6 +1103,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 ) {
                                                     PersonalHeader(
                                                         vm = vm,
+                                                        openLogins = { feature = "login-devices" },
                                                         state = state,
                                                         compact = false,
                                                         modifier = Modifier.widthIn(max = 280.dp),
@@ -1104,6 +1129,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         } else {
                                             PersonalHeader(
                                                 vm = vm,
+                                                openLogins = { feature = "login-devices" },
                                                 state = state,
                                                 compact = compact,
                                                 modifier = Modifier.fillMaxWidth(),

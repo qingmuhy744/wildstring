@@ -237,6 +237,57 @@
 .settings-tabs button:disabled {
   opacity: 1;
 }
+.login-devices .button-row {
+  justify-content: space-between;
+}
+.login-devices .button-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.login-devices .button-row button:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.login-devices ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.login-devices li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+}
+.login-devices li + li {
+  border-top: 1px solid var(--border);
+}
+.login-device-current {
+  font-size: 13px;
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.login-device-title,
+.login-device-times {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.login-device-title strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.login-device-times {
+  margin-top: 6px;
+  line-height: 1.6;
+}
 .settings-content .podcast-resource-manager {
   padding: 0;
 }

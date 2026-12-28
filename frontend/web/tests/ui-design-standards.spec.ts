@@ -4,7 +4,8 @@ import { captureExperience, expectContrast, login, podcastCatalog } from './help
 test('登录卡片直接进入表单并保留品牌区', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
-  await expect(page.locator('.login-card h1 + form')).toBeVisible();
+  await expect(page.getByLabel('账号', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('密码', { exact: true })).toBeVisible();
   await expect(page.locator('.login-topbar .brand')).toBeVisible();
   await captureExperience(page, 'login', [1360, 900, 390]);
 });

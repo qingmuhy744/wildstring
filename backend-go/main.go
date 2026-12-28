@@ -47,6 +47,7 @@ var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema 
 
 type server struct {
 	db                *pgxpool.Pool
+	qr                qrLogins
 	media             *os.Root
 	dataDir           string
 	secureCookie      bool
@@ -409,7 +410,15 @@ func (s *server) handler(webDir string) http.Handler {
 		writeJSON(w, code, object{"status": statusText, "checks": checks})
 	})
 	mux.HandleFunc("GET /api/v1/auth/status", s.authStatus)
-	mux.HandleFunc("POST /api/v1/auth/login", s.login)
+	mux.HandleFunc("POST /api/v1/auth/login", loginPost(s.loginRequest))
+	mux.HandleFunc("POST /api/v1/auth/qr/start", loginPost(s.startQR))
+	mux.HandleFunc("POST /api/v1/auth/qr/poll", loginPost(s.pollQR))
+	mux.HandleFunc("POST /api/v1/auth/qr/cancel", loginPost(s.cancelQR))
+	mux.HandleFunc("POST /api/v1/auth/qr/inspect", s.protected(s.inspectQR))
+	mux.HandleFunc("POST /api/v1/auth/qr/confirm", s.protected(s.confirmQR))
+	mux.HandleFunc("GET /api/v1/auth/devices", s.protected(s.loginDevices))
+	mux.HandleFunc("DELETE /api/v1/auth/devices/{device}", s.protected(s.revokeLoginDevices))
+	mux.HandleFunc("DELETE /api/v1/auth/devices", s.protected(s.revokeLoginDevices))
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/v1/libraries", s.protected(s.libraries))
 	mux.HandleFunc("POST /api/v1/libraries", s.protected(s.createLibrary))

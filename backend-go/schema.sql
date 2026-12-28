@@ -8,6 +8,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     token_hash text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
     expires_at timestamptz NOT NULL, transport text NOT NULL DEFAULT ''
 );
+ALTER TABLE sessions
+    ADD COLUMN IF NOT EXISTS device_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    ADD COLUMN IF NOT EXISTS device text NOT NULL DEFAULT 'WildString',
+    ADD COLUMN IF NOT EXISTS created_at timestamptz,
+    ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
 CREATE TABLE IF NOT EXISTS login_attempts (
     identity text PRIMARY KEY, failures integer NOT NULL, last_failure timestamptz NOT NULL
 );

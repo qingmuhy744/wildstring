@@ -49,6 +49,20 @@ data class AuthStatus(
 }
 data class PasswordChange(@SerializedName("current_password") val currentPassword: String, @SerializedName("new_password") val newPassword: String)
 data class LoginRequest(val username: String, val password: String)
+class QrLoginRequest(
+    val request_id: String, val poll_token: String, val code: String, val qr_png: String,
+    val expires_in: Long, val interval: Long,
+)
+class QrPoll(val request_id: String, val poll_token: String)
+data class QrLoginStatus(val status: String)
+data class QrInspection(val request_id: String)
+data class QrDecision(val request_id: String, val approve: Boolean)
+data class QrTarget(val code: String, val device: String, val transport: String, val expires_in: Long)
+data class LoginDevices(val items: List<LoginDevice>)
+data class LoginDevice(
+    val id: String, val device: String, val current: Boolean, val transport: String,
+    val created_at: String, val last_seen_at: String, val expires_at: String,
+)
 data class Track(
     val id: String, val title: String, val artists: List<String>, val album: String?,
     @SerializedName("duration_ms") val durationMs: Long,

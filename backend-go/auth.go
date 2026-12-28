@@ -114,14 +114,21 @@ func (s *server) session(r *http.Request) (user, error) {
 	if token == "" || len(token) > 128 {
 		return u, failure(401, "authentication_required")
 	}
-	err := s.db.QueryRow(r.Context(), "SELECT "+userColumns+` FROM users u JOIN sessions ss ON ss.user_id=u.id
+	hash := tokenHash(token)
+	var touch bool
+	err := s.db.QueryRow(r.Context(), "SELECT "+userColumns+`, ss.last_seen_at IS NULL OR ss.last_seen_at<now()-interval '5 minutes'
+		FROM users u JOIN sessions ss ON ss.user_id=u.id
 		WHERE ss.token_hash=$1 AND ss.expires_at>now() AND u.enabled
-		AND (ss.transport=$2 OR (ss.transport='' AND $3))`, tokenHash(token), requestTransport(r), sessionPolicy(r) == "legacy").Scan(u.fields()...)
+		AND (ss.transport=$2 OR (ss.transport='' AND $3))`, hash, requestTransport(r), sessionPolicy(r) == "legacy").Scan(append(u.fields(), &touch)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = failure(401, "authentication_required")
 	}
 	if expected := r.Header.Get("X-Wildstring-Account"); err == nil && expected != "" && expected != u.ID {
 		err = failure(401, "account_session_changed")
+	}
+	if err == nil && touch {
+		_, err = s.db.Exec(r.Context(), `UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1
+			AND (last_seen_at IS NULL OR last_seen_at<now()-interval '5 minutes')`, hash)
 	}
 	return u, err
 }
@@ -163,17 +170,20 @@ func (s *server) authStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if err := s.loginRequest(w, r); err != nil {
-		writeError(w, err)
+func loginPost(handler func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if err := requireClient(r); err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := handler(w, r); err != nil {
+			writeError(w, err)
+		}
 	}
 }
 
 func (s *server) loginRequest(w http.ResponseWriter, r *http.Request) error {
-	if err := requireClient(r); err != nil {
-		return err
-	}
 	var body struct{ Username, Password string }
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -221,25 +231,34 @@ func (s *server) loginRequest(w http.ResponseWriter, r *http.Request) error {
 		}
 		return failure(401, "invalid_credentials")
 	}
+	if _, err := tx.Exec(ctx, "DELETE FROM login_attempts WHERE identity=$1", guard); err != nil {
+		return err
+	}
+	if err := s.commitSession(w, r, tx, u.ID, loginDevice(r)); err != nil {
+		return err
+	}
+	writeJSON(w, 200, u)
+	return nil
+}
+
+func (s *server) commitSession(w http.ResponseWriter, r *http.Request, tx pgx.Tx, userID, device string) error {
+	ctx := r.Context()
 	token := make([]byte, 32)
 	if _, err := rand.Read(token); err != nil {
 		return err
 	}
 	value := hex.EncodeToString(token)
-	if _, err := tx.Exec(ctx, "INSERT INTO sessions(token_hash,user_id,expires_at,transport) VALUES ($1,$2,$3,$4)", tokenHash(value), u.ID, time.Now().Add(sessionDuration), requestTransport(r)); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO sessions(token_hash,user_id,expires_at,transport,device,created_at,last_seen_at)
+		VALUES ($1,$2,now()+$3::interval,$4,$5,now(),now())`, tokenHash(value), userID, sessionDuration, requestTransport(r), device); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE expires_at<=now()"); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "DELETE FROM login_attempts WHERE identity=$1", guard); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	s.setCookie(w, r, value, int(sessionDuration.Seconds()))
-	writeJSON(w, 200, u)
 	return nil
 }
 

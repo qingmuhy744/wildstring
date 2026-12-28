@@ -40,6 +40,7 @@ enum class SessionRestore { Idle, Checking, Unreachable }
 data class MusicState(
     val account: Account? = null, val playbackQuality: String = "", val connected: Boolean = false, val connecting: Boolean = false, val loading: Boolean = false,
     val restore: SessionRestore = SessionRestore.Idle,
+    val qrLogin: QrLoginDisplay? = null,
     val server: String = "", val serverSelection: String = "", val localHttp: Boolean = false, val error: String? = null,
     val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.vm_title_discover),
     val query: String = "", val offset: Int = 0, val total: Int = 0, val catalogAccessDenied: Boolean = false,
@@ -553,31 +554,46 @@ class MusicViewModel @Inject constructor(
             mutable.value = connectionState()
         }
     }
-    fun connect(server: String, username: String, password: String, localHttp: Boolean): Job {
+    fun connect(server: String, username: String, password: String, localHttp: Boolean): Job =
+        connect(server, localHttp, LoginRequest(username.trim(), password))
+
+    fun connectQr(server: String, localHttp: Boolean) = connect(server, localHttp, null)
+
+    fun cancelQr() {
+        if (mutable.value.qrLogin == null) return
+        mutable.update { it.copy(qrLogin = null) }
+        selectionJob?.cancel()
+    }
+
+    private fun connect(server: String, localHttp: Boolean, credentials: LoginRequest?): Job {
         selectionJob?.cancel()
         return viewModelScope.launch {
             var generation = authGeneration
             try {
-                ServerAddress.normalize(server, localHttp)
-                stopForServerChange(); repository.session.configure(server, localHttp)
-                repository.session.write(null)
-                repository.downloads.switchScope()
+                val base = ServerAddress.normalize(server, localHttp)
+                stopForServerChange()
                 generation = authGeneration
-                mutable.value = connectionState().copy(connecting = true)
-                val status = repository.status()
+                mutable.update { it.copy(connecting = true, error = null) }
+                val (authenticated, cookie) = repository.authenticate(base) { api ->
+                    if (credentials != null) api.login(credentials).close()
+                    else {
+                        awaitQrLogin(api) { display -> mutable.update { it.copy(qrLogin = display) } }
+                        mutable.update { it.copy(qrLogin = null) }
+                    }
+                }
                 if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
-                check(status.configured) { AppLanguage.string(R.string.vm_init_admin_first) }
-                repository.api().login(LoginRequest(username.trim(), password)).close()
-                val authenticated = repository.status()
-                if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
-                check(authenticated.authenticated) { AppLanguage.string(R.string.vm_login_failed) }
+                repository.session.configure(server, localHttp)
+                repository.session.write(null)
+                repository.session.write(cookie)
+                authenticated.server?.let(repository.session::updateServerInfo)
+                repository.downloads.switchScope()
                 repository.acceptAccount(authenticated.user)
                 if (generation != authGeneration) return@launch
                 mutable.value = connectionState().copy(account = authenticated.user, connected = true, serverVersion = authenticated.version, serverBuild = authenticated.build, supportsRichMetadataFilters = authenticated.supportsRichMetadataFilters)
                 load()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (e is HttpException && e.code() == 401) AppLanguage.string(R.string.vm_invalid_credentials) else if (e is IllegalStateException) e.message else friendlyError(e)) } }
-            finally { if (generation == authGeneration) mutable.update { it.copy(connecting = false) } }
+            catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (credentials != null && e is HttpException && e.code() == 401) AppLanguage.string(R.string.vm_invalid_credentials) else if (e is IllegalStateException) e.message else friendlyError(e)) } }
+            finally { if (generation == authGeneration) mutable.update { it.copy(connecting = false, qrLogin = null) } }
         }.also { selectionJob = it }
     }
     fun logout(): Job {

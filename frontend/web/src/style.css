@@ -372,13 +372,87 @@ a {
   padding: 0;
   overflow-wrap: anywhere;
 }
-.sign-in .login-card h1 {
-  font-size: 28px;
-  margin-bottom: 28px;
+.sign-in-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.sign-in-heading h1 {
+  font-size: clamp(24px, 3vw, 28px);
+  margin: 0;
+}
+.sign-in-heading .text-button {
+  display: inline-flex;
+  justify-content: flex-start;
+  padding: 8px 4px;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.sign-in-heading .text-button:lang(en) {
+  min-inline-size: 7.5em;
+}
+/* Both methods keep the heading, switch and illustration anchored. */
+.sign-in .login-card form,
+.sign-in-qr {
+  min-block-size: 260px;
+}
+.sign-in .login-card form {
+  display: flex;
+  flex-direction: column;
 }
 .sign-in .login-card label {
+  margin: 0;
   font-size: 14px;
   font-weight: 500;
+}
+.sign-in .login-card label + label {
+  margin-top: 20px;
+}
+.sign-in .login-card form .error {
+  margin: auto 0 0;
+  padding-block: 6px;
+}
+.sign-in .login-card .primary {
+  margin-top: auto;
+}
+.sign-in-qr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  text-align: center;
+  font-size: 14px;
+}
+.sign-in-qr img {
+  width: min(64%, 184px);
+  aspect-ratio: 1;
+  border-radius: 8px;
+  image-rendering: pixelated;
+}
+.sign-in-qr > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+}
+.sign-in-qr strong {
+  font: 600 19px/1.15 var(--font-mono);
+  letter-spacing: 0.12em;
+}
+.sign-in-qr p {
+  white-space: pre-line;
+  text-wrap: balance;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 .sign-in .login-card input {
   min-height: 46px;
@@ -425,9 +499,11 @@ a {
     grid-area: 2 / 1;
     padding: 28px clamp(20px, 6vw, 32px) 32px;
   }
-  .sign-in .login-card h1 {
-    font-size: 24px;
-    margin-bottom: 22px;
+  .sign-in-heading {
+    margin-bottom: 20px;
+  }
+  .sign-in-heading h1 {
+    font-size: clamp(20px, 6vw, 24px);
   }
 }
 .connection-page {
