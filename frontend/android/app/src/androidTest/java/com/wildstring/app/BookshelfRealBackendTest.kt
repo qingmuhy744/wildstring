@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -242,7 +243,10 @@ class BookshelfRealBackendTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-field-title").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-field-title").assertTextContains("Portable Pages")
         compose.onNodeWithTag("books-field-description").performScrollTo().performTextReplacement("A short field guide")
-        compose.onNodeWithText(uiString(R.string.books_more_fields)).performScrollTo().performClick()
+        // The first edit covered touch. The description IME can still be moving this row.
+        compose.onNodeWithText(uiString(R.string.books_more_fields))
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            .assertIsSelected()
         compose.onNodeWithTag("books-field-tags").performScrollTo().performTextReplacement("旅行、散文")
         capture("book-shared-tags.png")
         compose.onNodeWithTag("books-edit-save").assertIsEnabled().performClick()
