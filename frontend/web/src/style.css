@@ -387,6 +387,7 @@ a {
 }
 .sign-in-heading .text-button {
   display: inline-flex;
+  justify-content: flex-start;
   padding: 8px 4px;
   align-items: center;
   gap: 6px;
@@ -394,17 +395,44 @@ a {
   font-size: 13px;
   font-weight: 500;
 }
+.sign-in-heading .text-button:lang(en) {
+  min-inline-size: 7.5em;
+}
+/* Both methods keep the heading, switch and illustration anchored. */
+.sign-in .login-card form,
+.sign-in-qr {
+  min-block-size: 260px;
+}
+.sign-in .login-card form {
+  display: flex;
+  flex-direction: column;
+}
+.sign-in .login-card label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.sign-in .login-card label + label {
+  margin-top: 20px;
+}
+.sign-in .login-card form .error {
+  margin: auto 0 0;
+  padding-block: 6px;
+}
+.sign-in .login-card .primary {
+  margin-top: auto;
+}
 .sign-in-qr {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: center;
   gap: 6px;
-  min-height: 260px;
   text-align: center;
   font-size: 14px;
 }
 .sign-in-qr img {
-  width: min(100%, 184px);
+  width: min(64%, 184px);
   aspect-ratio: 1;
   border-radius: 8px;
   image-rendering: pixelated;
@@ -421,10 +449,6 @@ a {
   font-size: 13px;
   line-height: 1.6;
   color: var(--muted);
-}
-.sign-in .login-card label {
-  font-size: 14px;
-  font-weight: 500;
 }
 .sign-in .login-card input {
   min-height: 46px;

@@ -71,9 +71,20 @@ test('二维码按需获取，返回时撤销，拒绝、过期和掉线后可�
   const refresh = page.getByRole('button', { name: '刷新二维码' });
   const code = page.getByText('012345', { exact: true });
   await page.getByLabel('账号', { exact: true }).fill('guest');
+  const layout = () =>
+    page
+      .locator('.sign-in-panel, .sign-in-landscape, .sign-in-heading button')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        }),
+      );
+  const passwordLayout = await layout();
   expect(starts).toBe(0);
   await enter.press('Enter');
   await expect(code).toBeVisible();
+  expect(await layout()).toEqual(passwordLayout);
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('账号', { exact: true })).toHaveValue('guest');
   await expect.poll(() => cancelled).toBe(1);
@@ -84,6 +95,7 @@ test('二维码按需获取，返回时撤销，拒绝、过期和掉线后可�
   await expect(code).toBeVisible();
   await page.clock.fastForward(2000);
   await expect(page.getByRole('alert')).toContainText('拒绝');
+  expect(await layout()).toEqual(passwordLayout);
   await refresh.click();
   await expect(code).toBeVisible();
   await page.clock.fastForward(120000);
@@ -94,6 +106,7 @@ test('二维码按需获取，返回时撤销，拒绝、过期和掉线后可�
   await expect(page.getByRole('alert')).toContainText('连接');
   await page.getByRole('button', { name: '密码登录' }).click();
   await expect(page.getByLabel('账号', { exact: true })).toBeFocused();
+  expect(await layout()).toEqual(passwordLayout);
 });
 
 test('账号设置保留当前设备，确认后可退出指定设备或其他所有设备', async ({ page }) => {
