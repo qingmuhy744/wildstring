@@ -401,7 +401,7 @@ class TrackInfoNavigationTest {
                 compose.runOnIdle { vm.search(fixture.rich.title) }
                 waitForTracks(vm, fixture.rich)
                 openTrackInfo(uiString(R.string.track_actions_named, fixture.rich.title))
-                for (value in listOf(fixture.rich.tags.single(), fixture.rich.genres.single(), fixture.rich.label)) {
+                for (value in listOf(fixture.rich.tags.single(), fixture.rich.genres.single(), requireNotNull(fixture.rich.label))) {
                     compose.onNode(hasText(value) and !hasClickAction()).performScrollTo().assertIsDisplayed()
                     compose.onNode(hasText(value) and hasClickAction()).assertDoesNotExist()
                 }

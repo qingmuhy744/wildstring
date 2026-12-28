@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.wildstring.app.data.Api
 import com.wildstring.app.data.AuthStatus
+import com.wildstring.app.data.CatalogPage
 import com.wildstring.app.data.CatalogQuery
 import com.wildstring.app.data.Track
 import com.wildstring.app.data.networkGson
@@ -49,6 +50,10 @@ class RichMetadataTest {
         val legacy = """{"id":"one","title":"Song","artists":["A"],"duration_ms":12000}"""
         for (gson in listOf(networkGson(), Gson())) {
             assertEquals(expected, gson.fromJson(legacy, Track::class.java))
+            val cleared = legacy.dropLast(1) + ""","label":null,"catalog_number":null}"""
+            val page = gson.fromJson("""{"tracks":[$cleared],"total":1}""", CatalogPage::class.java)
+            val restored = page.tracks.single().copy(loved = true)
+            assertEquals(expected.copy(loved = true), restored)
         }
     }
 

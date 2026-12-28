@@ -86,8 +86,8 @@ data class Track(
     val tags: List<String> = emptyList(),
     @SerializedName("release_date") val releaseDate: String? = null,
     @SerializedName("original_date") val originalDate: String? = null,
-    val label: String = "",
-    @SerializedName("catalog_number") val catalogNumber: String = "",
+    val label: String? = null,
+    @SerializedName("catalog_number") val catalogNumber: String? = null,
     val description: String = "",
     val bookClip: BookCastClip? = null,
 ) {
