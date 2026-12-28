@@ -144,6 +144,9 @@
   margin: 0;
   min-width: 0;
 }
+.providers-fieldset .check-label {
+  min-height: 28px;
+}
 .settings-section .settings-section-card > label:not(.check-label) {
   display: grid;
   gap: 8px;

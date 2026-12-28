@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +20,43 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// encodeInkInputBatch encodes (x, y, pressure) tuples into base64 Google Ink CodedStrokeInputBatch (for tests).
+func encodeInkInputBatch(points [][3]float64) string {
+	encodeRun := func(fieldNum uint64, vals []float64, scale float32) []byte {
+		var packed []byte
+		var prev int64
+		for _, v := range vals {
+			cur := int64(math.Round(v / float64(scale)))
+			packed = binary.AppendVarint(packed, cur-prev)
+			prev = cur
+		}
+		var run []byte
+		run = binary.AppendUvarint(run, (1<<3)|2)
+		run = binary.AppendUvarint(run, uint64(len(packed)))
+		run = append(run, packed...)
+		var sbuf [4]byte
+		binary.LittleEndian.PutUint32(sbuf[:], math.Float32bits(scale))
+		run = binary.AppendUvarint(run, (2<<3)|5)
+		run = append(run, sbuf[:]...)
+		var out []byte
+		out = binary.AppendUvarint(out, (fieldNum<<3)|2)
+		out = binary.AppendUvarint(out, uint64(len(run)))
+		out = append(out, run...)
+		return out
+	}
+	xs := make([]float64, len(points))
+	ys := make([]float64, len(points))
+	ps := make([]float64, len(points))
+	for i, pt := range points {
+		xs[i], ys[i], ps[i] = pt[0], pt[1], pt[2]
+	}
+	var payload []byte
+	payload = append(payload, encodeRun(1, xs, 0.01)...)
+	payload = append(payload, encodeRun(2, ys, 0.01)...)
+	payload = append(payload, encodeRun(4, ps, 0.001)...)
+	return base64.StdEncoding.EncodeToString(payload)
+}
 
 func openParityTestDB(t *testing.T) (*server, *http.ServeMux, user, string) {
 	t.Helper()

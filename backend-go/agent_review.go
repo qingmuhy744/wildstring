@@ -69,7 +69,7 @@ func agentEditableFields(value map[string]any) map[string]any {
 	for key, v := range value {
 		if _, ok := metadataArrays[key]; ok {
 			result[key] = v
-		} else if metadataStrings[key] || metadataNumbers[key] {
+		} else if metadataStrings[key] || metadataNumbers[key] || key == "external_ids" {
 			result[key] = v
 		}
 	}
@@ -418,6 +418,7 @@ func (s *server) agentReviewAccept(w http.ResponseWriter, r *http.Request, u use
 		item      agentReviewItem
 		track     trackRecord
 		overrides map[string]any
+		source    string
 	}
 	items := []prepared{}
 	conflicts := []object{}
@@ -488,7 +489,7 @@ func (s *server) agentReviewAccept(w http.ResponseWriter, r *http.Request, u use
 		for key, value := range changes {
 			overrides[key] = value
 		}
-		items = append(items, prepared{item, track, overrides})
+		items = append(items, prepared{item, track, overrides, candidate.Provider + ":" + *candidate.SourceURL})
 	}
 	var cover *agentCoverDraft
 	var coverCandidate providerCoverSuggestion
@@ -497,7 +498,7 @@ func (s *server) agentReviewAccept(w http.ResponseWriter, r *http.Request, u use
 		if coverErr != nil {
 			return coverErr
 		}
-		coverCandidate, coverErr = s.agentValidateCover(ctx, tx, r, u, draft)
+		coverCandidate, coverErr = s.agentValidateCover(ctx, tx, catalogArgs(r, u), draft)
 		if coverErr != nil {
 			var problem apiError
 			if errors.As(coverErr, &problem) {
@@ -515,7 +516,7 @@ func (s *server) agentReviewAccept(w http.ResponseWriter, r *http.Request, u use
 	results := []object{}
 	metadataUpdated := map[string]bool{}
 	for _, entry := range items {
-		saved, err := saveMetadataEdit(ctx, tx, entry.item.TrackID, entry.item.MetadataVersion, entry.overrides, entry.track)
+		saved, err := saveMetadataWithHistory(ctx, tx, entry.item.TrackID, entry.item.MetadataVersion, entry.overrides, entry.track, u.ID, entry.source, entry.item.SuggestionID)
 		if err != nil {
 			var problem apiError
 			if errors.As(err, &problem) && problem.status == 409 {

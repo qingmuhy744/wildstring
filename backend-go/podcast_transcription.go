@@ -407,10 +407,3 @@ func nullIfEmpty(s string) *string {
 	}
 	return &s
 }
-
-func nullableBytes(b []byte) []byte {
-	if len(b) == 0 || string(b) == "null" {
-		return nil
-	}
-	return b
-}

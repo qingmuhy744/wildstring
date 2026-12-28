@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { audio, login } from './helpers';
+import { audio, captureThemes, login } from './helpers';
 
 test('静态封面与歌词共用音频，主题和布局切换保留播放进度', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
@@ -37,6 +37,14 @@ test('静态封面与歌词共用音频，主题和布局切换保留播放进�
   await expect(dialog.getByRole('list', { name: '歌词', exact: true })).toBeVisible();
   expect(await audio(page)).toEqual(paused);
   expect(streams).toBe(reads);
+
+  await page.setViewportSize({ width: 900, height: 720 });
+  await captureThemes(page, dialog, info, 'player-narrow');
+  const credits = dialog.locator('.fullscreen-subtitles').getByRole('button');
+  await expect(credits).toHaveText(['撒野测试', '客席测试', '合成测试专辑']);
+  expect(
+    await credits.evaluateAll((links) => links.map((el) => el.scrollWidth - el.clientWidth)),
+  ).toEqual([0, 0, 0]);
 
   for (const viewport of [
     { width: 320, height: 640 },
@@ -100,11 +108,14 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
     [1050, 560],
   ]) {
     await page.setViewportSize({ width, height });
-    const [meta, lyrics, controls] = await Promise.all([
+    const [meta, lyrics, controls, heading, favorite] = await Promise.all([
       player.locator('.fullscreen-metadata').boundingBox(),
       player.locator('.fullscreen-lyrics').boundingBox(),
       player.locator('.fullscreen-controls').boundingBox(),
+      player.getByRole('heading', { name: title }).boundingBox(),
+      player.locator('.favorite-button').boundingBox(),
     ]);
+    expect(heading!.x + heading!.width).toBeLessThan(favorite!.x);
     expect(meta!.y + meta!.height).toBeLessThanOrEqual(controls!.y);
     expect(meta!.x + meta!.width).toBeLessThan(lyrics!.x);
     await expect(player.locator('.fullscreen-subtitles')).toBeInViewport({ ratio: 1 });
@@ -114,4 +125,11 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
         .evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
   }
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const cover = player.locator('.playback-visual');
+  const original = await cover.boundingBox();
+  await player.getByRole('button', { name: '下一首', exact: true }).click();
+  await expect(player.locator('h1')).not.toHaveText(title);
+  await expect(cover).toBeVisible();
+  expect(await cover.boundingBox()).toEqual(original);
 });

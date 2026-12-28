@@ -28,7 +28,7 @@ func (s *server) agentBookPatchDraft(w http.ResponseWriter, r *http.Request, u u
 	var input agentBookDraftInput
 	var status string
 	var version int
-	err := s.db.QueryRow(r.Context(), `SELECT kind,title,payload,evidence,status,version FROM go_agent_book_drafts WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&input.Kind, &input.Title, &input.Payload, &input.Evidence, &status, &version)
+	err := s.db.QueryRow(r.Context(), `SELECT kind,title,payload,evidence,status,version FROM go_agent_book_drafts WHERE id=$3 AND `+visibleBookDraft, u.ID, u.Profile, id).Scan(&input.Kind, &input.Title, &input.Payload, &input.Evidence, &status, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "draft_not_found")
 	}

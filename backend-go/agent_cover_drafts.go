@@ -217,6 +217,12 @@ func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, 200, doc)
 	return nil
 }
+
+func coverPreviewDigest(id, digest string, version int, imageSHA string, targets []agentCoverTarget) string {
+	snapshot, _ := json.Marshal([]any{id, digest, version, imageSHA, targets})
+	return tokenHash(string(snapshot))
+}
+
 func (s *server) agentSaveCoverDraft(ctx context.Context, u user, title string, candidate providerCoverSuggestion, candidateDigest string, targets []agentCoverTarget, path string, before object, suppliedEvidence ...[]agentEvidence) (object, error) {
 	image, err := s.media.ReadFile(path)
 	if err != nil {
@@ -246,8 +252,7 @@ func (s *server) agentSaveCoverDraft(ctx context.Context, u user, title string, 
 		evidence = suppliedEvidence[0]
 	}
 	rawEvidence, _ := json.Marshal(evidence)
-	snapshot, _ := json.Marshal([]any{candidate.ID, candidateDigest, candidate.Version, imageSHA, targets})
-	digest := tokenHash(string(snapshot))
+	digest := coverPreviewDigest(candidate.ID, candidateDigest, candidate.Version, imageSHA, targets)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -295,11 +300,11 @@ func (s *server) agentCoverPreview(w http.ResponseWriter, r *http.Request, u use
 	http.ServeContent(w, r, "cover.jpg", draft.Created, bytes.NewReader(data))
 	return nil
 }
-func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, r *http.Request, u user, draft agentCoverDraft) (providerCoverSuggestion, error) {
+func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, catalog []any, draft agentCoverDraft) (providerCoverSuggestion, error) {
 	if draft.Status != "pending" && draft.Status != "approved" {
 		return providerCoverSuggestion{}, failure(409, "cover_candidate_changed")
 	}
-	source, err := findTrack(ctx, tx, catalogArgs(r, u), draft.SourceTrack)
+	source, err := findTrack(ctx, tx, catalog, draft.SourceTrack)
 	if err != nil {
 		return providerCoverSuggestion{}, err
 	}
@@ -335,7 +340,7 @@ func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, r *http.Requ
 		}
 	}
 	for _, target := range draft.Targets {
-		track, err := findTrack(ctx, tx, catalogArgs(r, u), target.TrackID)
+		track, err := findTrack(ctx, tx, catalog, target.TrackID)
 		if err != nil {
 			return providerCoverSuggestion{}, err
 		}
@@ -476,7 +481,7 @@ func (s *server) agentAcceptCoverDraft(w http.ResponseWriter, r *http.Request, u
 	if body.PreviewDigest != draft.PreviewDigest {
 		return failure(409, "draft_preview_required")
 	}
-	candidate, err := s.agentValidateCover(ctx, tx, r, u, draft)
+	candidate, err := s.agentValidateCover(ctx, tx, catalogArgs(r, u), draft)
 	if err != nil {
 		return err
 	}

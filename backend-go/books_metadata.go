@@ -2,49 +2,44 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var bookMetadataFields = map[string]string{"title": "text", "subtitle": "nullable", "authors": "list", "narrators": "list", "series_name": "nullable", "series_index": "number", "publisher": "nullable", "published_year": "year", "language": "nullable", "isbn10": "nullable", "isbn13": "nullable", "description": "nullable", "tags": "list"}
 
-func (s *server) enrichBookMetadata(r *http.Request, id string, item object) error {
-	var extra object
-	var version int
-	var cover *string
-	if err := s.db.QueryRow(r.Context(), `SELECT extra_metadata,metadata_version,cover_path FROM books WHERE id=$1`, id).Scan(&extra, &version, &cover); err != nil {
-		return err
-	}
+func applyBookMetadata(item, extra object, version int, hasCover bool) {
 	item["metadata_version"] = version
-	item["has_cover"] = cover != nil
+	item["has_cover"] = hasCover
 	for key, value := range extra {
 		if key == "series_origin" {
 			continue
 		}
 		item[key] = value
 	}
-	if _, ok := item["locked_fields"]; !ok {
-		item["locked_fields"] = []string{}
-	}
-	if _, ok := item["overrides"]; !ok {
-		item["overrides"] = object{}
-	}
-	return nil
 }
+
 func (s *server) getBookMetadata(w http.ResponseWriter, r *http.Request, u user) error {
-	id, title, _, _, _, _, err := s.bookRecord(r, u)
+	var title string
+	var authors []string
+	var extra object
+	var version int
+	var hasCover bool
+	err := s.db.QueryRow(r.Context(), `SELECT b.title,b.authors,b.extra_metadata,b.metadata_version,b.cover_path IS NOT NULL
+        FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBookLibrary,
+		u.ID, u.Profile, r.PathValue("book")).Scan(&title, &authors, &extra, &version, &hasCover)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "book_not_found")
+	}
 	if err != nil {
 		return err
 	}
-	var authors []string
-	if err = s.db.QueryRow(r.Context(), `SELECT authors FROM books WHERE id=$1`, id).Scan(&authors); err != nil {
-		return err
-	}
 	item := object{"title": title, "authors": authors, "narrators": []string{}, "subtitle": nil, "series_name": nil, "series_index": nil, "publisher": nil, "published_year": nil, "language": nil, "isbn10": nil, "isbn13": nil, "description": nil, "tags": []string{}, "locked_fields": []string{}, "overrides": object{}}
-	if err = s.enrichBookMetadata(r, id, item); err != nil {
-		return err
-	}
+	applyBookMetadata(item, extra, version, hasCover)
 	writeJSON(w, 200, item)
 	return nil
 }

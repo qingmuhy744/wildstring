@@ -109,51 +109,44 @@ internal fun PdfUnifiedSearchPane(
         try {
             val api = vm.repository.api()
             coroutineScope {
+                suspend fun <T> searchPart(fetch: suspend () -> List<T>): List<T> = try {
+                    fetch()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (searchError == null) searchError = friendlyError(e)
+                    emptyList()
+                }
                 val bodyJob = async {
-                    runCatching { api.pdfSearch(bookId, sha256, term, owner).items }.getOrElse { emptyList() }
+                    searchPart { api.pdfSearch(bookId, sha256, term, owner).items }
                 }
                 val outlineJob = async {
-                    runCatching { directory.bookmarks { api.pdfOutline(bookId, it, owner) } }.getOrElse { emptyList() }
+                    searchPart { directory.bookmarks { api.pdfOutline(bookId, it, owner) } }
                 }
                 val marksJob = async {
-                    runCatching {
+                    searchPart {
                         api.bookBookmarks(bookId).items.filter { it.get("kind")?.asString == "ebook" }
-                    }.getOrElse { emptyList() }
+                    }
                 }
                 val remoteNotesJob = async {
-                    runCatching { api.pdfInkNotes(bookId, sha256, owner).items }.getOrElse { emptyList() }
+                    searchPart { api.pdfInkNotes(bookId, sha256, owner).items }
                 }
                 val remoteInkPagesJob = async {
-                    runCatching { pages.annotations() }.getOrElse { emptyList() }
+                    searchPart { pages.annotations() }
                 }
                 val localNotesJob = async { index.readAll() }
 
                 val bodyHits = bodyJob.await()
                 val outlineHits = outlineJob.await()
                 val marks = marksJob.await()
-                val remoteNotes = remoteNotesJob.await().associateBy { it.page }
-                val localNotes = localNotesJob.await()
+                val mergedNotes = localNotesJob.await().toMutableMap()
+                mergedNotes.mergeRemoteNotes(remoteNotesJob.await())
                 val drafts = pending.filter { it.second.dirty }.associateTo(mutableMapOf()) { it.first to it.second.strokes }
                 if (ink.dirty) drafts[currentPage] = ink.strokes
                 val pagesSummary = notePages(remoteInkPagesJob.await(), drafts)
                 notePagesList = pagesSummary
 
                 val items = mutableListOf<PdfSearchResult>()
-                val mergedNotes = mutableMapOf<Int, StoredPageNote>()
-                localNotes.forEach { (p, n) -> mergedNotes[p] = n }
-                remoteNotes.forEach { (p, rn) ->
-                    val existing = mergedNotes[p]
-                    if (existing == null || rn.inkVersion >= existing.inkVersion) {
-                        mergedNotes[p] = StoredPageNote(
-                            page = rn.page,
-                            language = rn.language,
-                            inkVersion = rn.inkVersion,
-                            recognizedText = rn.recognizedText,
-                            manualText = rn.manualText,
-                            bboxes = rn.bboxes,
-                        )
-                    }
-                }
                 unrecognizedCount = pagesSummary.count { np ->
                     val stored = mergedNotes[np.page]
                     stored == null || (np.version != null && stored.inkVersion != np.version)
@@ -324,7 +317,7 @@ internal fun PdfUnifiedSearchPane(
                 else allResults.filter { it.scope == scopeFilter }
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (searchedQuery.isNotEmpty() && !searching && visible.isEmpty()) {
+                if (searchedQuery.isNotEmpty() && !searching && searchError == null && visible.isEmpty()) {
                     item {
                         Text(
                             stringResource(R.string.books_search_no_matches),
@@ -401,18 +394,10 @@ internal fun PdfUnifiedSearchPane(
                     val cleaned = text.trim()
                     val ver = target.noteVersion ?: return@Button
                     editing = null
-                    coroutineScope.launch {
-                        val dir = pages.textIndex
-                        if (dir != null) NoteIndex.writeBookMeta(dir, bookId, bookTitle, sha256)
-                        index.putManual(target.page, ver, target.noteLanguage, cleaned, target.rects.ifEmpty { null })
-                        runCatching {
-                            vm.repository.api().savePdfInkNote(
-                                bookId, sha256, target.page,
-                                jsonBody("ink_version" to ver, "language" to target.noteLanguage, "mode" to "manual", "text" to cleaned),
-                                owner,
-                            )
-                        }
-                        if (searchedQuery.isNotEmpty()) runSearch(searchedQuery)
+                    vm.inkRecognition.saveCorrection(
+                        bookId, bookTitle, sha256, target.page, ver, target.noteLanguage, cleaned, target.rects.ifEmpty { null },
+                    ) {
+                        if (searchedQuery.isNotEmpty()) coroutineScope.launch { runSearch(searchedQuery) }
                     }
                 }) { Text(stringResource(R.string.ink_save_correction)) }
             },

@@ -127,7 +127,30 @@ func TestPlaylistOrderingPostgres(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	check("bax")
+	check("axb")
+	for _, test := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"POST", "/move", `{"version":3,"track_id":"x","direction":1}`, 404},
+		{"DELETE", "/tracks/x?version=3", "", 404},
+		{"PUT", "/order", `{"version":3,"track_ids":["a","b","x"]}`, 409},
+	} {
+		if got := call(test.method, "/api/v1/playlists/p"+test.path, test.body); got.Code != test.status {
+			t.Errorf("hidden reference %s: status %d", test.path, got.Code)
+		}
+	}
+	check("axb")
+	if _, err = db.Exec(ctx, "INSERT INTO user_library_access(user_id,library_id) VALUES('u','hidden')"); err != nil {
+		t.Fatal(err)
+	}
+	if w = call("PUT", "/api/v1/playlists/p/order", `{"version":3,"track_ids":["x","a","b"]}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	check("xab")
+	if _, err = db.Exec(ctx, "DELETE FROM user_library_access WHERE user_id='u' AND library_id='hidden'"); err != nil {
+		t.Fatal(err)
+	}
 	w = call("POST", "/api/v1/playlists/p/move", `{"version":1,"track_id":"a","direction":-1}`)
 	if w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())

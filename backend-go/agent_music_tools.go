@@ -469,10 +469,24 @@ func (s *server) agentMusicLyricsQuality(r *http.Request, u user, raw json.RawMe
 	if err = json.Unmarshal(data, &normalized); err != nil {
 		return nil, err
 	}
-	lines := lyrics.Lines
-	truncated := len(lines) > 20
-	if truncated {
-		lines = lines[:20]
+	omitted := max(len(lyrics.Lines)-10, 0)
+	lines := make([]object, 0, len(lyrics.Lines)-omitted)
+	for i, line := range lyrics.Lines {
+		if i >= 5 && i < 5+omitted {
+			continue
+		}
+		text, _ := truncateReviewText(line.Text, 1000)
+		entry := object{"time_ms": line.TimeMS, "text": text, "word_count": len(line.Words)}
+		if line.EndMS != nil {
+			entry["end_ms"] = line.EndMS
+		}
+		if line.Translation != "" {
+			entry["translation"], _ = truncateReviewText(line.Translation, 1000)
+		}
+		if line.Romanization != "" {
+			entry["romanization"], _ = truncateReviewText(line.Romanization, 1000)
+		}
+		lines = append(lines, entry)
 	}
-	return object{"track_id": args.TrackID, "version": doc["version"], "file_version": doc["file_version"], "quality": lyricQuality(normalized), "source": lyrics.Source, "lines": lines, "truncated": truncated}, nil
+	return object{"track_id": args.TrackID, "version": doc["version"], "file_version": doc["file_version"], "quality": lyricQuality(normalized), "source": lyrics.Source, "lines": lines, "omitted_middle_lines": omitted, "truncated": omitted > 0}, nil
 }

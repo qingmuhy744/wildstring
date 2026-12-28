@@ -2,11 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"net"
-	"path/filepath"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,52 +27,7 @@ func pluginLookupContext(ctx context.Context, batch string, interval time.Durati
 	return context.WithValue(ctx, pluginRateKey{}, pluginRateOptions{batch, interval, interactive})
 }
 
-func (s *server) pluginPacingSocket(ctx context.Context, dir, id string, options pluginRateOptions) (string, func(), error) {
-	path := filepath.Join(dir, "pacing")
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		return "", nil, err
-	}
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-			var request struct {
-				Action string `json:"action"`
-				Delay  int    `json:"delay"`
-			}
-			var result object
-			if json.NewDecoder(io.LimitReader(conn, 1024)).Decode(&request) == nil {
-				result, err = s.reservePluginRequest(ctx, id, options, request.Action, request.Delay)
-				if err != nil {
-					result = object{"error": "source_plugin_worker_failed"}
-					s.diagnosticEmit(ctx, "WARNING", "source_plugin.pacing.failed", "outbound", object{"service": id}, err)
-				}
-			} else {
-				result = object{"error": "source_plugin_worker_failed"}
-			}
-			_ = json.NewEncoder(conn).Encode(result)
-			_ = conn.Close()
-		}
-	}()
-	return path, func() { _ = listener.Close() }, nil
-}
-
-func (s *server) reservePluginRequest(ctx context.Context, id string, options pluginRateOptions, action string, delay int) (object, error) {
-	clock := time.Now()
-	if action == "cooldown" {
-		until := clock.Add(time.Duration(max(1, min(delay, 86400))) * time.Second)
-		err := s.db.QueryRow(ctx, `INSERT INTO go_plugin_pacing(plugin_id,cooldown_until) VALUES($1,$2)
-		 ON CONFLICT(plugin_id) DO UPDATE SET cooldown_until=greatest(go_plugin_pacing.cooldown_until,excluded.cooldown_until)
-		 RETURNING cooldown_until`, id, until).Scan(&until)
-		return object{"cooldown_until": float64(until.UnixMilli()) / 1000}, err
-	}
-	if action != "permit" {
-		return object{"error": "source_plugin_worker_failed"}, nil
-	}
+func (s *server) reservePluginRequest(ctx context.Context, id string, options pluginRateOptions) (object, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -100,7 +51,7 @@ func (s *server) reservePluginRequest(ctx context.Context, id string, options pl
 	if err != nil {
 		return nil, err
 	}
-	clock = time.Now()
+	clock := time.Now()
 	if cooldown.After(clock) {
 		return object{"error": "source_plugin_rate_limited", "cooldown_until": float64(cooldown.UnixMilli()) / 1000}, nil
 	}

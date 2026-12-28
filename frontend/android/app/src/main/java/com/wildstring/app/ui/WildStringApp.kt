@@ -54,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.draw.clip
@@ -772,8 +773,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         } else settlePlayerDrag()
     }
     val playerFocus = remember { FocusRequester() }
+    val playerOpen = destination == "player" || destination == "book-player"
     LaunchedEffect(destination) {
-        if (destination == "player" || destination == "book-player") playerFocus.requestFocus()
+        if (playerOpen) playerFocus.requestFocus()
         if (destination != "player") {
             queuePull.floatValue = 0f
             playerFromSettings = false
@@ -783,7 +785,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val baseIsSettings = settings || (destination == "player" && playerFromSettings)
     val baseSurfaceColor = if (baseIsSettings) MaterialTheme.colorScheme.surfaceContainerLow else Background
     Box(Modifier.fillMaxSize().background(baseSurfaceColor))
-    BoxWithConstraints(Modifier.fillMaxSize().focusRequester(playerFocus).focusTarget()) {
+    // A focusable ancestor would consume Back/Esc as a focus exit from the reader.
+    BoxWithConstraints(
+        Modifier.fillMaxSize().focusRequester(playerFocus).focusProperties { canFocus = playerOpen }.focusTarget(),
+    ) {
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val safeWidth = (maxWidth - insets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) - insets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)).coerceAtLeast(0.dp)
         val safeHeight = (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).coerceAtLeast(0.dp)

@@ -78,7 +78,7 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 		if body.PreviewDigest == nil || *body.PreviewDigest != draft.PreviewDigest {
 			return failure(409, "draft_preview_required")
 		}
-		if _, err = s.agentValidateCover(ctx, tx, r, u, draft); err != nil {
+		if _, err = s.agentValidateCover(ctx, tx, catalogArgs(r, u), draft); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE go_agent_cover_drafts SET status='approved',approved_version=version,updated_at=now() WHERE id=$1`, id); err != nil {
@@ -90,7 +90,7 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 		return s.agentGetDraft(w, r, u)
 	}
 	var preview *string
-	err := s.db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND kind IN ('lyrics_revision','podcast_transcript_review','album_metadata') AND `+visibleRevision, id, u.ID).Scan(&preview)
+	err := s.db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND kind IN ('lyrics_revision','podcast_transcript_review','album_metadata','metadata_batch','book_transcript_review') AND `+visibleRevision, id, u.ID).Scan(&preview)
 	if err == nil {
 		if r.Header.Get("Authorization") != "" {
 			return failure(403, "draft_session_required")
@@ -132,6 +132,9 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 	}
 	if snapshot.Kind == albumDraftKind {
 		return revertDraftAlbum(ctx, tx, u, row, alias)
+	}
+	if snapshot.Kind == reviewKindBookTranscript {
+		return restoreBookReview(ctx, tx, u, row, alias)
 	}
 	if snapshot.Kind == reviewKindPodcastTranscript {
 		return restorePodcastReview(ctx, tx, u, row)
@@ -271,11 +274,7 @@ func (s *server) agentRevertDraft(w http.ResponseWriter, r *http.Request, u user
 	}
 	var metadata agentMetadataSnapshot
 	if json.Unmarshal(row.Raw, &metadata) == nil && (metadata.Kind == "metadata" || metadata.Kind == "metadata_batch") {
-		ids := []string{}
-		for _, item := range metadata.Items {
-			ids = append(ids, item.TrackID)
-		}
-		s.refreshMusicPortable(ctx, ids...)
+		s.refreshMusicPortable(ctx, metadata.trackIDs()...)
 	}
 	return s.agentGetDraft(w, r, u)
 }
@@ -388,11 +387,7 @@ func (s *server) agentRevertBatch(w http.ResponseWriter, r *http.Request, u user
 		}
 		var metadata agentMetadataSnapshot
 		if json.Unmarshal(row.Raw, &metadata) == nil && (metadata.Kind == "metadata" || metadata.Kind == "metadata_batch") {
-			ids := []string{}
-			for _, item := range metadata.Items {
-				ids = append(ids, item.TrackID)
-			}
-			s.refreshMusicPortable(ctx, ids...)
+			s.refreshMusicPortable(ctx, metadata.trackIDs()...)
 		}
 		var snapshot agentLyricSnapshot
 		if json.Unmarshal(row.Raw, &snapshot) == nil && (snapshot.Kind == "lyrics" || snapshot.Kind == reviewKindLyricsRevision) {

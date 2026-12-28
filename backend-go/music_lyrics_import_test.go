@@ -19,7 +19,7 @@ func TestSQLiteLyricsPlaybackAndCalibration(t *testing.T) {
 	defer src.Close()
 	src.SetMaxOpenConns(1)
 	data := t.TempDir()
-	imp := sqliteImporter{opts: sqliteImportOptions{dataDir: data, mediaDir: s.media.Name(), dryRun: true}, sdb: src, libRoots: map[string]string{"lib": data}, libIDs: map[string]bool{"lib": true}, trackIDs: map[string]bool{}}
+	imp := sqliteImporter{opts: sqliteImportOptions{dataDir: data, mediaDir: s.media.Name(), dryRun: true}, sdb: src, libRoots: map[string]string{"lib": data}, libIDs: map[string]bool{"lib": true}, trackDirs: map[string]string{}}
 	_, err = src.ExecContext(ctx, `
  CREATE TABLE tracks(id,library_id,path,title,title_source,artists,album,album_artists,track_number,disc_number,duration_ms,format,sample_rate,channels,has_cover,size_bytes,mtime_ns,status,search_text,album_id,added_at,extra,sha256);
  CREATE TABLE track_metadata(track_id,observed,overrides,version);

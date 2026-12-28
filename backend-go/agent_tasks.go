@@ -35,6 +35,7 @@ type agentInspection struct {
 	ConnectionID *string  `json:"connection_id"`
 	UseAI        bool     `json:"use_ai"`
 	Rules        []string `json:"rules"`
+	manualAI     bool
 }
 
 func (s *server) registerAgentTasks(mux *http.ServeMux) {
@@ -166,7 +167,7 @@ func agentInsertTask(ctx context.Context, tx pgx.Tx, u user, library string, p a
 	if err := validateAgentInspection(&p); err != nil {
 		return "", err
 	}
-	if err := agentCheckTaskConnection(ctx, tx, u, p, schedule != nil); err != nil {
+	if err := agentCheckTaskConnection(ctx, tx, u, p, !p.manualAI); err != nil {
 		return "", err
 	}
 	ids, err := agentTaskSnapshot(ctx, tx, u, library, p)
@@ -182,7 +183,10 @@ func agentInsertTask(ctx context.Context, tx pgx.Tx, u user, library string, p a
 		return "", err
 	}
 	counts, _ := json.Marshal(object{"processed": 0, "total": len(ids), "issues": 0, "failed": 0, "skipped": 0, "calls": 0})
-	_, err = tx.Exec(ctx, `INSERT INTO go_agent_tasks(id,user_id,library_id,schedule_id,parameters,track_ids,counts) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, u.ID, library, schedule, raw, ids, counts)
+	_, err = tx.Exec(ctx, `INSERT INTO go_agent_tasks(id,user_id,library_id,schedule_id,parameters,track_ids,counts)
+		VALUES($1,$2,$3,$4,$5::jsonb || jsonb_build_object('_manual_ai_authorized',$8::boolean,
+			'_connection_version',(SELECT version FROM go_agent_connections WHERE id=$9)),$6,$7)`,
+		id, u.ID, library, schedule, raw, ids, counts, p.manualAI, p.ConnectionID)
 	return id, err
 }
 func (s *server) agentSubmitTask(w http.ResponseWriter, r *http.Request, u user) error {
@@ -193,6 +197,7 @@ func (s *server) agentSubmitTask(w http.ResponseWriter, r *http.Request, u user)
 	if err := readJSON(w, r, &p); err != nil {
 		return err
 	}
+	p.manualAI = p.UseAI && r.Pattern == "POST /api/v1/agent/tasks"
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -224,7 +229,11 @@ func (s *server) agentSubmitTask(w http.ResponseWriter, r *http.Request, u user)
 	return s.agentTaskResponse(w, r, u, id)
 }
 
-const agentTaskJSON = `jsonb_build_object('id',id,'status',status,'stage',stage,'checkpoint',checkpoint,'counts',counts,'parameters',parameters,'error_code',error_code,'created_at',created_at,'updated_at',updated_at,'trace_id',id,'version',version,'analyses',analyses)`
+const agentTaskJSON = `jsonb_build_object('id',id,'status',status,'stage',stage,'checkpoint',checkpoint,'counts',counts,
+	'parameters',parameters-ARRAY['_manual_ai_authorized','_connection_version','metadata_versions','track_ids'],
+	'error_code',error_code,'created_at',created_at,'updated_at',updated_at,'trace_id',id,'version',version,'analyses',analyses)`
+
+const visibleAgentTask = `user_id=$1 AND EXISTS (SELECT 1 FROM libraries l WHERE l.id=go_agent_tasks.library_id AND ` + allowedLibrary + `)`
 
 func (s *server) agentTasks(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := agentTaskPermission(u); err != nil {
@@ -236,7 +245,7 @@ func (s *server) agentTasks(w http.ResponseWriter, r *http.Request, u user) erro
 	}
 	var total int
 	var items []json.RawMessage
-	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT * FROM go_agent_tasks WHERE user_id=$1),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(`+agentTaskJSON+` ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM listed`, u.ID, limit, offset).Scan(&total, &items)
+	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT * FROM go_agent_tasks WHERE `+visibleAgentTask+`),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(`+agentTaskJSON+` ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM listed`, u.ID, u.Profile, limit, offset).Scan(&total, &items)
 	if err != nil {
 		return err
 	}
@@ -251,7 +260,7 @@ func (s *server) agentTaskResponse(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	var doc json.RawMessage
-	err := s.db.QueryRow(r.Context(), `SELECT `+agentTaskJSON+` FROM go_agent_tasks WHERE id=$1 AND user_id=$2`, id, u.ID).Scan(&doc)
+	err := s.db.QueryRow(r.Context(), `SELECT `+agentTaskJSON+` FROM go_agent_tasks WHERE id=$3 AND `+visibleAgentTask, u.ID, u.Profile, id).Scan(&doc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "agent_task_not_found")
 	}
@@ -322,7 +331,7 @@ func (s *server) agentCancelTask(w http.ResponseWriter, r *http.Request, u user)
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_tasks SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancel_requested' END,updated_at=now(),version=version+1 WHERE id=$1 AND user_id=$2 AND status IN ('queued','running')`, r.PathValue("task"), u.ID)
+	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_tasks SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancel_requested' END,updated_at=now(),version=version+1 WHERE id=$3 AND `+visibleAgentTask+` AND status IN ('queued','running')`, u.ID, u.Profile, r.PathValue("task"))
 	if err != nil {
 		return err
 	}
@@ -340,7 +349,10 @@ func (s *server) agentResumeTask(w http.ResponseWriter, r *http.Request, u user)
 		return err
 	}
 	id := r.PathValue("task")
-	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_tasks SET status='queued',stage='queued',error_code=NULL,updated_at=now(),version=version+1 WHERE id=$1 AND user_id=$2 AND status IN ('interrupted','paused_authorization','paused_budget','cancelled','failed')`, id, u.ID)
+	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_tasks SET status='queued',stage='queued',error_code=NULL,updated_at=now(),version=version+1,
+		parameters=CASE WHEN $4 THEN parameters ELSE parameters-'_manual_ai_authorized' END
+		WHERE id=$3 AND `+visibleAgentTask+` AND status IN ('interrupted','paused_authorization','paused_budget','cancelled','failed')`,
+		u.ID, u.Profile, id, r.Pattern == "POST /api/v1/agent/tasks/{task}/resume")
 	if err != nil {
 		return err
 	}

@@ -137,79 +137,18 @@ func (s *server) agentApplyLyricDraft(ctx context.Context, tx pgx.Tx, r *http.Re
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", nil, err
 	}
-	var trackID, fileVersion string
-	var candidateVersion int
-	var value normalizedPluginLyrics
-	err := tx.QueryRow(ctx, `SELECT track_id,normalized,data->>'file_version',(data->>'lyrics_version')::int FROM plugin_lyric_candidates WHERE id=$1`, input.CandidateID).Scan(&trackID, &value, &fileVersion, &candidateVersion)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, failure(404, "lyric_candidate_not_found")
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	var current int
-	var old json.RawMessage
-	if err = tx.QueryRow(ctx, `SELECT lyrics_version,lyrics FROM tracks WHERE id=$1 FOR UPDATE`, trackID).Scan(&current, &old); err != nil {
-		return "", nil, err
-	}
-	track, err := findTrack(ctx, tx, catalogArgs(r, u), trackID)
-	if err != nil {
-		return "", nil, err
-	}
-	if input.Version != current || candidateVersion != current {
-		return "", nil, failure(409, "lyrics_version_conflict")
-	}
-	if input.FileVersion != fileVersion || fileVersion != pluginTrackVersion(trackID, track) {
-		return "", nil, failure(409, "track_changed")
-	}
 	var preview struct {
 		FileVersion string `json:"file_version"`
 	}
-	if err = json.Unmarshal(beforeRaw, &preview); err != nil {
+	if err := json.Unmarshal(beforeRaw, &preview); err != nil {
 		return "", nil, err
 	}
-	currentState, err := s.musicLyricsState(r, trackID, track, tx)
+	snapshot, err := s.applyLyricCandidate(ctx, tx, r, u, input, &preview.FileVersion)
 	if err != nil {
 		return "", nil, err
 	}
-	if preview.FileVersion != currentState["file_version"] {
-		return "", nil, failure(409, "lyrics_file_changed")
-	}
-	snapshot := agentLyricSnapshot{Kind: "lyrics", TrackID: trackID, FileVersion: fileVersion, BeforeVersion: current, AppliedVersion: current + 1, Lyrics: old}
-	var saved agentLyricOverride
-	err = tx.QueryRow(ctx, `SELECT observed,text,selected_candidate,portable_bundle FROM music_lyric_overrides WHERE track_id=$1 AND lyrics_version=$2`, trackID, current).Scan(&saved.Observed, &saved.Text, &saved.Selection, &saved.Bundle)
-	if err == nil {
-		snapshot.Override = &saved
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, err
-	}
-	shift := func(lines []normalizedLyricLine) {
-		for i := range lines {
-			line := &lines[i]
-			if line.Time != nil {
-				*line.Time = max(0, *line.Time+input.Offset)
-			}
-			for j := range line.Words {
-				line.Words[j].Start = max(0, line.Words[j].Start+input.Offset)
-				line.Words[j].End = max(0, line.Words[j].End+input.Offset)
-			}
-		}
-	}
-	shift(value.Lines)
-	for _, lines := range value.Layers {
-		shift(lines)
-	}
-	value.Source = "online"
-	if _, err = tx.Exec(ctx, `UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1`, trackID, value); err != nil {
-		return "", nil, err
-	}
-	currentState, err = s.musicLyricsState(r, trackID, track, tx)
-	if err != nil {
-		return "", nil, err
-	}
-	snapshot.StorageVersion = currentState["file_version"].(string)
 	data, err := json.Marshal(snapshot)
-	return trackID, data, err
+	return snapshot.TrackID, data, err
 }
 
 func (s *server) agentRevertLyric(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {

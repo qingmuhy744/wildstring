@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -251,6 +252,32 @@ type lyricEditSnapshot struct {
 	Lyrics    json.RawMessage `json:"lyrics,omitempty"`
 }
 
+func (effective *lyricsValue) shift(offset int) {
+	if offset == 0 {
+		return
+	}
+	shift := func(lines []lyricLine) {
+		for i := range lines {
+			line := &lines[i]
+			if line.TimeMS != nil {
+				*line.TimeMS = max(0, *line.TimeMS+offset)
+			}
+			if line.EndMS != nil {
+				*line.EndMS = max(0, *line.EndMS+offset)
+			}
+			for j := range line.Words {
+				word := &line.Words[j]
+				word.Start = max(0, word.Start+int64(offset))
+				word.End = max(0, word.End+int64(offset))
+			}
+		}
+	}
+	shift(effective.Lines)
+	for _, layer := range effective.Layers {
+		shift(layer)
+	}
+}
+
 func (s *server) writeLyricsEdit(w http.ResponseWriter, r *http.Request, u user, id string, t trackRecord, version int, fileVersion string, next lyricEditSnapshot, ref string) error {
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
@@ -281,32 +308,8 @@ func (s *server) writeLyricsEdit(w http.ResponseWriter, r *http.Request, u user,
 	} else if next.Text != nil && before.Text != nil && *next.Text == *before.Text {
 		next = before
 	}
-	effective := doc["observed"]
-	if next.Text == nil {
-		_, err = tx.Exec(ctx, "DELETE FROM music_lyric_overrides WHERE track_id=$1", id)
-	} else {
-		if len(next.Lyrics) == 0 {
-			parsed, parseErr := parseMusicLyrics(*next.Text)
-			if parseErr != nil {
-				return parseErr
-			}
-			next.Lyrics, _ = json.Marshal(parsed)
-		}
-		effective = next.Lyrics
-		_, err = tx.Exec(ctx, `INSERT INTO music_lyric_overrides(track_id,observed,text,lyrics_version,selected_candidate,portable_bundle)
-		 VALUES ($1,$2,$3,$4,$5,$6)
-		 ON CONFLICT(track_id) DO UPDATE SET observed=excluded.observed,text=excluded.text,lyrics_version=excluded.lyrics_version,selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle`, id, doc["observed"], *next.Text, locked+1, next.Selection, next.Bundle)
-	}
-	if err != nil {
+	if err = storeLyricsEdit(ctx, tx, id, t.LibraryID, u.ID, locked, doc["observed"].(lyricsValue), before, next, source, ref); err != nil {
 		return err
-	}
-	if _, err = tx.Exec(ctx, "UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1", id, effective); err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(before, next) {
-		if _, err = insertTrackHistory(ctx, tx, id, t.LibraryID, u.ID, "track_lyrics", before, next, historyNote(source, ref, locked, []string{"lyrics"})); err != nil {
-			return err
-		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
@@ -320,5 +323,37 @@ func (s *server) writeLyricsEdit(w http.ResponseWriter, r *http.Request, u user,
 		doc = object{"object_kind": "track_lyrics", "track_id": id, "restored": true, "record": doc}
 	}
 	writeJSON(w, 200, doc)
+	return nil
+}
+
+func storeLyricsEdit(ctx context.Context, tx pgx.Tx, id, library, actor string, locked int, observed lyricsValue, before, next lyricEditSnapshot, source, ref string) error {
+	var effective any = observed
+	var err error
+	if next.Text == nil {
+		_, err = tx.Exec(ctx, "DELETE FROM music_lyric_overrides WHERE track_id=$1", id)
+	} else {
+		if len(next.Lyrics) == 0 {
+			parsed, parseErr := parseMusicLyrics(*next.Text)
+			if parseErr != nil {
+				return parseErr
+			}
+			next.Lyrics, _ = json.Marshal(parsed)
+		}
+		effective = next.Lyrics
+		_, err = tx.Exec(ctx, `INSERT INTO music_lyric_overrides(track_id,observed,text,lyrics_version,selected_candidate,portable_bundle)
+		 VALUES ($1,$2,$3,$4,$5,$6)
+		 ON CONFLICT(track_id) DO UPDATE SET observed=excluded.observed,text=excluded.text,lyrics_version=excluded.lyrics_version,selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle`, id, observed, *next.Text, locked+1, next.Selection, next.Bundle)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1", id, effective); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(before, next) {
+		if _, err = insertTrackHistory(ctx, tx, id, library, actor, "track_lyrics", before, next, historyNote(source, ref, locked, []string{"lyrics"})); err != nil {
+			return err
+		}
+	}
 	return nil
 }

@@ -66,6 +66,8 @@ type lyricScanQuality struct {
 	Words               bool    `json:"word_timed"`
 	Bilingual           bool    `json:"bilingual"`
 	WordCoverage        float64 `json:"word_coverage"`
+	TimedCoverage       float64 `json:"timed_coverage"`
+	TimelineMonotonic   *bool   `json:"timeline_monotonic"`
 	TranslationCoverage float64 `json:"translation_coverage"`
 	Lines               int     `json:"lines"`
 	Version             int     `json:"version,omitempty"`
@@ -425,11 +427,15 @@ func lyricQuality(value normalizedPluginLyrics) lyricScanQuality {
 		}
 	}
 	denominator := float64(max(result.Lines, 1))
+	result.TimedCoverage = float64(timed) / denominator
+	if timed > 0 {
+		result.TimelineMonotonic = &ordered
+	}
 	result.WordCoverage, result.TranslationCoverage = float64(words)/denominator, float64(translated)/denominator
 	if result.Lines > 0 {
 		result.Level = 1
 	}
-	if value.Kind == "synced" && float64(timed)/denominator >= 0.8 && ordered {
+	if value.Kind == "synced" && result.TimedCoverage >= 0.8 && ordered {
 		result.Words, result.Bilingual = result.WordCoverage >= 0.8, result.TranslationCoverage >= 0.8
 		result.Level = 2
 		if result.Words {

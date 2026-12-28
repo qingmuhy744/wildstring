@@ -30,25 +30,57 @@ export function RecommendationPreferencesForm({
   onConnections: () => void;
 }) {
   const { t } = useTranslation();
-  const [tagsInput, setTagsInput] = useState((value.lastfm_tags || []).join(', '));
+  const [tagsInput, setTagsInput] = useState(value.lastfm_tags.join(', '));
   useEffect(() => {
-    setTagsInput((value.lastfm_tags || []).join(', '));
+    setTagsInput(value.lastfm_tags.join(', '));
   }, [value.version]);
-  const unified = Array.isArray(value.sources),
-    sources = value.sources || ['personal', 'community', 'discovery', 'revisit'];
-  function toggle(id: string, checked: boolean, external = false) {
-    const key = external ? 'external_sources' : 'sources',
-      prior =
-        value[key] || (external ? ['lastfm_charts', 'lastfm_tags', 'lastfm_artists'] : sources);
-    const next = checked
-      ? [...prior.filter((item) => item !== id), id]
-      : prior.filter((item) => item !== id);
-    onChange({
-      ...value,
-      [key]: next,
-      ...(!external ? { use_lastfm: next.some((source) => source.startsWith('lastfm_')) } : {}),
-    });
+  const capabilities = value.source_capabilities;
+  function sourceChoices(ids: string[], key: 'sources' | 'external_sources' = 'sources') {
+    const selected = value[key];
+    const available = capabilities[key];
+    const visible = ids.filter((id) => available.includes(id) || saved?.[key].includes(id));
+    if (!visible.length) return null;
+    return (
+      <div className="workspace-check-grid">
+        {visible.map((id) => {
+          const checked = selected.includes(id);
+          const allowed = available.includes(id);
+          const name = recommendationSourceName(t, id);
+          return (
+            <label className="workspace-check" key={id}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={!allowed && !checked}
+                onChange={(event) => {
+                  const next = event.target.checked
+                    ? [...selected, id]
+                    : selected.filter((item) => item !== id);
+                  onChange({ ...value, [key]: next });
+                }}
+              />
+              {allowed ? name : t('recommendations.preferences.unavailable', { name })}
+            </label>
+          );
+        })}
+      </div>
+    );
   }
+  const local = sourceChoices(['personal', 'community', 'discovery', 'revisit']);
+  const online = sourceChoices(['apple_music_charts', 'listenbrainz_artists']);
+  const onlineHint = [
+    capabilities.sources.includes('apple_music_charts') &&
+      t('recommendations.preferences.appleHint'),
+    capabilities.sources.includes('listenbrainz_artists') &&
+      t('recommendations.preferences.listenbrainzHint'),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const lastfm = sourceChoices(['lastfm_similar', 'lastfm_charts', 'lastfm_tags']);
+  const showTags =
+    capabilities.sources.includes('lastfm_tags') ||
+    capabilities.external_sources.includes('lastfm_tags') ||
+    !!saved?.lastfm_tags.length;
   return (
     <details
       id="recommendation-preferences"
@@ -62,99 +94,67 @@ export function RecommendationPreferencesForm({
         }}
       >
         <p className="muted">{t('recommendations.preferences.intro')}</p>
-        {unified ? (
-          <>
-            <ModelConnectionChoice
-              items={connections}
-              value={value.connection_id || 'local'}
-              onChange={(id) =>
-                onChange({
-                  ...value,
-                  connection_id: id,
-                  use_ai: id !== 'local',
-                  ...(id === 'local' ? { external_use_ai: false } : {}),
-                })
-              }
-              label={t('recommendations.preferences.connection')}
-              disabled={busy || connectionsBusy}
-              onManage={onConnections}
-            />
-            <fieldset className="recommendation-source-group">
-              <legend>
-                <HelpLabel text={t('recommendations.preferences.help')}>
-                  {t('recommendations.preferences.sourcesLegend')}
-                </HelpLabel>
-              </legend>
-              <p className="muted">{t('recommendations.preferences.sourcesHint')}</p>
-              <div className="workspace-check-grid">
-                {['personal', 'community', 'discovery', 'revisit'].map((id) => (
-                  <label className="workspace-check" key={id}>
-                    <input
-                      type="checkbox"
-                      checked={sources.includes(id)}
-                      onChange={(event) => toggle(id, event.target.checked)}
-                    />
-                    {recommendationSourceName(t, id)}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset className="recommendation-source-group">
-              <legend>{t('recommendations.preferences.dailyLegend')}</legend>
-              <div className="recommendation-settings-grid">
-                <label className="workspace-check">
-                  <input
-                    type="checkbox"
-                    checked={!!value.daily_enabled}
-                    onChange={(event) =>
-                      onChange({ ...value, daily_enabled: event.target.checked })
-                    }
-                  />
-                  {t('recommendations.preferences.dailyCheck')}
-                </label>
-                <label>
-                  {t('recommendations.preferences.timeLabel')}
-                  <input
-                    aria-label={t('recommendations.preferences.timeAria')}
-                    type="time"
-                    value={value.daily_time || '00:00'}
-                    onChange={(event) => onChange({ ...value, daily_time: event.target.value })}
-                  />
-                </label>
-              </div>
-              <p className="muted">{t('recommendations.preferences.timeHint')}</p>
-            </fieldset>
-            <fieldset className="recommendation-source-group">
-              <legend>{t('recommendations.preferences.onlineLegend')}</legend>
-              <p className="muted">{t('recommendations.preferences.onlineHint')}</p>
-              <div className="workspace-check-grid">
-                {['apple_music_charts', 'listenbrainz_artists'].map((id) => (
-                  <label className="workspace-check" key={id}>
-                    <input
-                      type="checkbox"
-                      checked={sources.includes(id)}
-                      onChange={(event) => toggle(id, event.target.checked)}
-                    />
-                    {recommendationSourceName(t, id)}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset className="recommendation-source-group">
-              <legend>{t('recommendations.preferences.lastfmLegend')}</legend>
-              <div className="workspace-check-grid">
-                {['lastfm_similar', 'lastfm_charts', 'lastfm_tags'].map((id) => (
-                  <label className="workspace-check" key={id}>
-                    <input
-                      type="checkbox"
-                      checked={sources.includes(id)}
-                      onChange={(event) => toggle(id, event.target.checked)}
-                    />
-                    {recommendationSourceName(t, id)}
-                  </label>
-                ))}
-              </div>
-              <p className="muted">{t('recommendations.preferences.lastfmHint')}</p>
+        <ModelConnectionChoice
+          items={connections}
+          value={value.connection_id}
+          onChange={(id) =>
+            onChange({
+              ...value,
+              connection_id: id,
+              ...(id === 'local' ? { external_use_ai: false } : {}),
+            })
+          }
+          label={t('recommendations.preferences.connection')}
+          disabled={busy || connectionsBusy}
+          onManage={onConnections}
+        />
+        {local && (
+          <fieldset className="recommendation-source-group">
+            <legend>
+              <HelpLabel text={t('recommendations.preferences.help')}>
+                {t('recommendations.preferences.sourcesLegend')}
+              </HelpLabel>
+            </legend>
+            <p className="muted">{t('recommendations.preferences.sourcesHint')}</p>
+            {local}
+          </fieldset>
+        )}
+        <fieldset className="recommendation-source-group">
+          <legend>{t('recommendations.preferences.dailyLegend')}</legend>
+          <div className="recommendation-settings-grid">
+            <label className="workspace-check">
+              <input
+                type="checkbox"
+                checked={value.daily_enabled}
+                onChange={(event) => onChange({ ...value, daily_enabled: event.target.checked })}
+              />
+              {t('recommendations.preferences.dailyCheck')}
+            </label>
+            <label>
+              {t('recommendations.preferences.timeLabel')}
+              <input
+                aria-label={t('recommendations.preferences.timeAria')}
+                type="time"
+                value={value.daily_time}
+                onChange={(event) => onChange({ ...value, daily_time: event.target.value })}
+              />
+            </label>
+          </div>
+          <p className="muted">{t('recommendations.preferences.timeHint')}</p>
+        </fieldset>
+        {online && (
+          <fieldset className="recommendation-source-group">
+            <legend>{t('recommendations.preferences.onlineLegend')}</legend>
+            {onlineHint && <p className="muted">{onlineHint}</p>}
+            {online}
+          </fieldset>
+        )}
+        {(lastfm || showTags) && (
+          <fieldset className="recommendation-source-group">
+            <legend>{t('recommendations.preferences.lastfmLegend')}</legend>
+            {lastfm}
+            {lastfm && <p className="muted">{t('recommendations.preferences.lastfmHint')}</p>}
+            {showTags && (
               <label>
                 {t('recommendations.preferences.tagsLabel')}
                 <input
@@ -174,95 +174,80 @@ export function RecommendationPreferencesForm({
                   }}
                 />
               </label>
-            </fieldset>
-            <fieldset className="recommendation-source-group">
-              <legend>{t('recommendations.preferences.externalLegend')}</legend>
-              <label className="workspace-check">
-                <input
-                  type="checkbox"
-                  checked={!!value.external_enabled}
-                  onChange={(event) =>
-                    onChange({ ...value, external_enabled: event.target.checked })
-                  }
-                />
-                {t('recommendations.preferences.externalEnable')}
-              </label>
-              <p className="muted">{t('recommendations.preferences.externalHint')}</p>
-              {value.external_enabled && (
-                <>
-                  <div className="workspace-check-grid">
-                    {[
-                      'apple_music_charts',
-                      'lastfm_charts',
-                      'lastfm_tags',
-                      'lastfm_artists',
-                      'lastfm_similar',
-                    ].map((id) => (
-                      <label className="workspace-check" key={id}>
-                        <input
-                          type="checkbox"
-                          checked={(
-                            value.external_sources || [
-                              'lastfm_charts',
-                              'lastfm_tags',
-                              'lastfm_artists',
-                            ]
-                          ).includes(id)}
-                          onChange={(event) => toggle(id, event.target.checked, true)}
-                        />
-                        {recommendationSourceName(t, id)}
-                      </label>
-                    ))}
-                  </div>
-                  <div className="recommendation-settings-grid">
-                    <label>
-                      {t('recommendations.preferences.refreshLabel')}
-                      <select
-                        aria-label={t('recommendations.preferences.refreshAria')}
-                        value={value.external_refresh_days ?? 7}
-                        onChange={(event) =>
-                          onChange({ ...value, external_refresh_days: Number(event.target.value) })
-                        }
-                      >
-                        {[
-                          [0, t('recommendations.preferences.manual')],
-                          [1, t('recommendations.preferences.daily')],
-                          [3, t('recommendations.preferences.every3')],
-                          [7, t('recommendations.preferences.every7')],
-                          [14, t('recommendations.preferences.every14')],
-                          [30, t('recommendations.preferences.every30')],
-                        ].map(([days, label]) => (
-                          <option value={days} key={days}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="workspace-check">
-                      <input
-                        type="checkbox"
-                        checked={!!value.external_use_ai}
-                        disabled={(value.connection_id || 'local') === 'local'}
-                        onChange={(event) =>
-                          onChange({ ...value, external_use_ai: event.target.checked })
-                        }
-                      />
-                      {t('recommendations.preferences.useAi')}
-                    </label>
-                  </div>
-                  <p className="muted">
-                    {value.external_use_ai
-                      ? t('recommendations.preferences.useAiHintOn')
-                      : t('recommendations.preferences.useAiHintOff')}{' '}
-                    {t('recommendations.preferences.autoHint')}
-                  </p>
-                </>
-              )}
-            </fieldset>
-          </>
-        ) : (
-          <p className="workspace-notice">{t('recommendations.preferences.legacy')}</p>
+            )}
+          </fieldset>
         )}
+        <fieldset className="recommendation-source-group">
+          <legend>{t('recommendations.preferences.externalLegend')}</legend>
+          <label className="workspace-check">
+            <input
+              type="checkbox"
+              checked={value.external_enabled}
+              onChange={(event) => onChange({ ...value, external_enabled: event.target.checked })}
+            />
+            {t('recommendations.preferences.externalEnable')}
+          </label>
+          <p className="muted">{t('recommendations.preferences.externalHint')}</p>
+          {value.external_enabled && (
+            <>
+              {!capabilities.external_sources.length && (
+                <p className="muted">{t('recommendations.preferences.externalUnavailable')}</p>
+              )}
+              {sourceChoices(
+                [
+                  'apple_music_charts',
+                  'lastfm_charts',
+                  'lastfm_tags',
+                  'lastfm_artists',
+                  'lastfm_similar',
+                ],
+                'external_sources',
+              )}
+              <div className="recommendation-settings-grid">
+                <label>
+                  {t('recommendations.preferences.refreshLabel')}
+                  <select
+                    aria-label={t('recommendations.preferences.refreshAria')}
+                    value={value.external_refresh_days}
+                    onChange={(event) =>
+                      onChange({ ...value, external_refresh_days: Number(event.target.value) })
+                    }
+                  >
+                    {[
+                      [0, t('recommendations.preferences.manual')],
+                      [1, t('recommendations.preferences.daily')],
+                      [3, t('recommendations.preferences.every3')],
+                      [7, t('recommendations.preferences.every7')],
+                      [14, t('recommendations.preferences.every14')],
+                      [30, t('recommendations.preferences.every30')],
+                    ].map(([days, label]) => (
+                      <option value={days} key={days}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    checked={value.external_use_ai}
+                    disabled={value.connection_id === 'local'}
+                    onChange={(event) =>
+                      onChange({ ...value, external_use_ai: event.target.checked })
+                    }
+                  />
+                  {t('recommendations.preferences.useAi')}
+                </label>
+              </div>
+              <p className="muted">
+                {value.external_use_ai
+                  ? t('recommendations.preferences.useAiHintOn')
+                  : t('recommendations.preferences.useAiHintOff')}{' '}
+                {t('recommendations.preferences.autoHint')}
+              </p>
+            </>
+          )}
+        </fieldset>
         <div className="recommendation-settings-grid">
           <label>
             {t('recommendations.preferences.count')}
@@ -278,7 +263,7 @@ export function RecommendationPreferencesForm({
           </label>
           <div className="workspace-actions">
             <button
-              disabled={busy || !sources.length || JSON.stringify(value) === JSON.stringify(saved)}
+              disabled={busy || JSON.stringify(value) === JSON.stringify(saved)}
               className="primary"
             >
               {busy
@@ -344,7 +329,7 @@ export function RecommendationSources({
         .map((warning, index) => (
           <p className="muted" key={index}>
             {t('recommendations.provenance.warning', {
-              source: recommendationSourceName(t, warning.source),
+              source: recommendationSourceName(t, warning.source, warning.region),
               message: t(`recommendations.warnings.${recommendationWarningKey(warning.code)}`),
             })}
           </p>

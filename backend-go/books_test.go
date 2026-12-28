@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,12 +16,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-
-	"errors"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func syntheticEPUB(t *testing.T, extra map[string]string) []byte {
@@ -51,7 +51,7 @@ func syntheticEPUB(t *testing.T, extra map[string]string) []byte {
 	return buf.Bytes()
 }
 func TestBookEPUBTextAndSanitization(t *testing.T) {
-	title, authors, chapters, err := parseBookEPUB(syntheticEPUB(t, nil))
+	title, authors, chapters, _, err := parseBookEPUBFull(syntheticEPUB(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBookEPUBTextAndSanitization(t *testing.T) {
 }
 func TestBookEPUBRejectsAudioAndMalformed(t *testing.T) {
 	for _, fixture := range [][]byte{syntheticEPUB(t, map[string]string{"OEBPS/track.mp3": "fake"}), []byte("not a zip")} {
-		_, _, _, err := parseBookEPUB(fixture)
+		_, _, _, _, err := parseBookEPUBFull(fixture)
 		var problem apiError
 		if !errors.As(err, &problem) || problem.status != 422 {
 			t.Fatalf("expected 422, got %v", err)
@@ -89,7 +89,7 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
+	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentCoverDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
@@ -150,13 +150,11 @@ func TestBookHTTPFixture(t *testing.T) {
 	if _, err = richFile.Write(rich); err != nil {
 		t.Fatal(err)
 	}
-	if err = richForm.WriteField("library_id", lib); err != nil {
-		t.Fatal(err)
-	}
 	if err = richForm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	richID := decode(request("POST", "/api/v1/books/upload", "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
+	decode(request("POST", "/api/v1/books/upload?library_id=missing", "owner", richForm.FormDataContentType(), bytes.NewReader(richBody.Bytes())), 404)
+	richID := decode(request("POST", "/api/v1/books/upload?library_id="+lib, "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
 	assetPath := "/api/v1/books/" + richID + "/ebook/assets/0.jpg"
 	asset := request("GET", assetPath, "owner", "", nil)
 	if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/jpeg" {
@@ -311,6 +309,25 @@ func TestBookHTTPFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A batch must not reveal the other library after access narrows to just one.
+	if _, err = db.Exec(ctx, `INSERT INTO book_library_grants(library_id,user_id) VALUES ($1,'owner')`, lib); err != nil {
+		t.Fatal(err)
+	}
+	restricted := user{ID: owner.ID, Profile: "editor"}
+	if _, err = s.agentBookDraft(ctx, restricted, crossDraft); err != failure(404, "draft_not_found") {
+		t.Fatalf("partially visible batch returned %v", err)
+	}
+	if _, err = s.agentBookDraft(ctx, restricted, patternDraft); err != nil {
+		t.Fatal(err)
+	}
+	list := httptest.NewRecorder()
+	if err = s.agentDrafts(list, httptest.NewRequest("GET", "/api/v1/agent/drafts", nil), restricted); err != nil {
+		t.Fatal(err)
+	}
+	drafts := decode(list, 200)
+	if strings.Contains(list.Body.String(), crossDraft) || !strings.Contains(list.Body.String(), patternDraft) || int(drafts["total"].(float64)) != len(drafts["items"].([]any)) {
+		t.Fatal("draft list or count includes a revoked library")
+	}
 	if e := perform(crossDraft, "accept"); e != nil {
 		t.Fatal(e)
 	}
@@ -435,7 +452,7 @@ func TestBookHTTPFixture(t *testing.T) {
 	txtID := decode(request("POST", "/api/v1/books/upload", "owner", txtForm.FormDataContentType(), &txtBody), 201)["id"].(string)
 	txtPrefix := "/api/v1/books/" + txtID
 	txtDetail := decode(request("GET", txtPrefix, "owner", "", nil), 200)
-	if txtDetail["ebook_summary"].(map[string]any)["format"] != "txt" {
+	if summary := txtDetail["ebook_summary"].(map[string]any); summary["format"] != "txt" || summary["spine_count"] != float64(2) || summary["chapter_count"] != float64(1) {
 		t.Fatal(txtDetail)
 	}
 	txtManifest := decode(request("GET", txtPrefix+"/ebook/manifest", "owner", "", nil), 200)

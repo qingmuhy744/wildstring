@@ -33,7 +33,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+serverSettingsSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
+	if _, err = db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
@@ -78,6 +78,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 	s := &server{db: db, media: root}
 	mux := http.NewServeMux()
 	s.registerBooks(mux)
+	s.registerMainParity(mux)
 	request := func(method, path, who, content string, body io.Reader) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, body)
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: who + "-token"})
@@ -189,7 +190,22 @@ func TestBookAudiobookFixture(t *testing.T) {
 		}
 		return rec
 	}
+	// Keep the library visible while removing the right to edit it.
+	if _, err = db.Exec(ctx, "INSERT INTO book_library_grants(library_id,user_id) VALUES($1,'owner')", library); err != nil {
+		t.Fatal(err)
+	}
+	denied := func(profile, method string, handler actorHandler, body string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v1/agent/drafts/"+draftID+"/"+method, strings.NewReader(body))
+		req.SetPathValue("draft", draftID)
+		if err := handler(httptest.NewRecorder(), req, user{ID: owner.ID, Profile: profile, Enabled: true}); err != failure(403, "permission_denied") {
+			t.Fatalf("role %s could %s old draft: %v", profile, method, err)
+		}
+	}
+	denied("listener", "approve", s.agentBookApproveDraft, `{"version":1}`)
+	denied("listener", "accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"old-access"}`)
 	decode(action("accept", s.agentBookAcceptDraft, `{"version":1,"idempotency_key":"fixture-123"}`), 200)
+	denied("listener", "revert", s.agentBookRevertDraft, `{"version":1}`)
 	updated := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
 	if updated["publisher"] != "Fixture publisher" {
 		t.Fatal(updated)
@@ -217,6 +233,7 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	decode(action("accept", s.agentBookAcceptDraft, fmt.Sprintf(`{"version":1,"idempotency_key":"fixture-456","preview_digest":%q}`, ruleDraft["preview_digest"])), 200)
+	denied("editor", "revert", s.agentBookRevertDraft, `{"version":1}`)
 	ruleMeta := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
 	if ruleMeta["series_name"] != "New saga" {
 		t.Fatal(ruleMeta)
@@ -320,11 +337,12 @@ func TestBookAudiobookFixture(t *testing.T) {
 
 	var upload bytes.Buffer
 	form := multipart.NewWriter(&upload)
-	part, err := form.CreateFormFile("file", "reader.epub")
+	part, err := form.CreateFormFile("file", "reader.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = part.Write(syntheticEPUB(t, nil)); err != nil {
+	pdf := makeMinimalPDF("Paired book")
+	if _, err = part.Write(pdf); err != nil {
 		t.Fatal(err)
 	}
 	if err = form.WriteField("library_id", library); err != nil {
@@ -334,7 +352,39 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	ebook := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &upload), 201)["id"].(string)
+	pdfPath := fmt.Sprintf("/ebook/pdf/%x", sha256.Sum256(pdf))
+	const stickyPath = "/0/stickies/80a31fe1-f9fa-4dc9-a994-9bceeb166025"
+	// Both readers use the same page and sticky ID, with different private content.
+	readers := []string{"owner", "reader"}
+	inputs := encodeInkInputBatch([][3]float64{{10, 20, 0.4}, {20, 30, 0.8}})
+	for i, who := range readers {
+		base := "/api/v1/books/" + ebook + pdfPath
+		ink := fmt.Sprintf(`{"version":0,"format":"google_ink_v1","strokes":[{"tool":"pen","family":"pressure_pen","color":%d,"size":2.5,"inputs":%q}]}`, i+1, inputs)
+		decode(jsonreq("PUT", base+"/0/ink", who, ink), 200)
+		decode(jsonreq("PUT", base+"/0/ink-note", who, fmt.Sprintf(`{"ink_version":1,"mode":"manual","text":%q}`, who)), 200)
+		decode(jsonreq("PUT", base+stickyPath, who, fmt.Sprintf(`{"version":0,"x":0.25,"y":0.75,"text":%q}`, who)), 200)
+	}
+	checkPDF := func(bookPrefix string) {
+		t.Helper()
+		base := bookPrefix + pdfPath
+		for i, who := range readers {
+			ink := decode(request("GET", base+"/0/ink", who, "", nil), 200)
+			strokes := ink["strokes"].([]any)
+			if ink["version"] != float64(1) || len(strokes) != 1 || strokes[0].(map[string]any)["color"] != float64(i+1) {
+				t.Fatalf("%s ink on %s: %v", who, bookPrefix, ink)
+			}
+			notes := decode(request("GET", base+"/ink-notes", who, "", nil), 200)["items"].([]any)
+			if len(notes) != 1 || notes[0].(map[string]any)["manual_text"] != who {
+				t.Fatalf("%s ink notes on %s: %v", who, bookPrefix, notes)
+			}
+			sticky := decode(request("GET", base+stickyPath, who, "", nil), 200)
+			if sticky["text"] != who || sticky["version"] != float64(1) {
+				t.Fatalf("%s sticky on %s: %v", who, bookPrefix, sticky)
+			}
+		}
+	}
 	decode(jsonreq("POST", prefix+"/pair", "owner", fmt.Sprintf(`{"other_book_id":%q}`, ebook)), 200)
+	checkPDF(prefix)
 	paired := decode(request("GET", prefix, "reader", "", nil), 200)
 	if paired["has_ebook"] != true || paired["has_audiobook"] != true || paired["listening_progress"] == nil {
 		t.Fatal(paired)
@@ -361,8 +411,29 @@ func TestBookAudiobookFixture(t *testing.T) {
 	if again["added_books"] != float64(0) || again["errors"] != float64(0) {
 		t.Fatal(again)
 	}
+	// A completed transcript belongs to this audio edition, even when the ebook keeps its ID.
+	audioFiles, err := s.bookAudioFiles(httptest.NewRequest("GET", prefix, nil), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := bookAudioChapters(audioFiles)[0]
+	if _, err = db.Exec(ctx, `INSERT INTO compute_jobs(id,book_id,chapter_index,status,extra_options_json,result_json)
+        VALUES ('paired-transcript',$1,0,'completed',$2,'{"raw":[{"text":"Island chapter"}]}')`, id, snapshotChapter(ch, audioFiles[ch.FileIndex], "speech")); err != nil {
+		t.Fatal(err)
+	}
+	checkTranscript := func(bookID string) {
+		t.Helper()
+		transcript := decode(request("GET", "/api/v1/books/"+bookID+"/audiobook/transcripts/0", "reader", "", nil), 200)
+		segments, _ := transcript["segments"].([]any)
+		if len(segments) != 1 || segments[0].(map[string]any)["text"] != "Island chapter" {
+			t.Fatalf("missing audio transcript for %s: %v", bookID, transcript)
+		}
+	}
+	checkTranscript(id)
 	split := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"audiobook"}`), 201)
 	audioID := split["id"].(string)
+	checkTranscript(audioID)
+	checkPDF(prefix)
 	decode(request("GET", prefix+"/audiobook", "owner", "", nil), 404)
 	decode(request("GET", "/api/v1/books/"+audioID+"/audiobook", "owner", "", nil), 200)
 	audioMarks := decode(request("GET", "/api/v1/books/"+audioID+"/bookmarks", "reader", "", nil), 200)
@@ -370,14 +441,23 @@ func TestBookAudiobookFixture(t *testing.T) {
 		t.Fatal(audioMarks)
 	}
 	decode(jsonreq("POST", prefix+"/pair", "owner", fmt.Sprintf(`{"other_book_id":%q}`, audioID)), 200)
+	checkTranscript(id)
 	afterPair := decode(jsonreq("POST", "/api/v1/book-libraries/"+library+"/scan", "owner", `{}`), 200)
 	if afterPair["added_books"] != float64(0) || afterPair["errors"] != float64(0) {
 		t.Fatal(afterPair)
 	}
 	splitEbook := decode(jsonreq("POST", prefix+"/split", "owner", `{"carrier":"ebook"}`), 201)
-	if splitEbook["id"] == nil {
-		t.Fatal(splitEbook)
+	checkTranscript(id)
+	checkPDF("/api/v1/books/" + splitEbook["id"].(string))
+	decode(jsonreq("POST", prefix+"/pair", "owner", fmt.Sprintf(`{"other_book_id":%q}`, splitEbook["id"])), 200)
+	decode(request("DELETE", prefix+"/carriers/ebook", "owner", "", nil), 200)
+	var annotations int
+	if err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM book_pdf_ink WHERE book_id=$1)
+	+ (SELECT count(*) FROM book_pdf_ink_notes WHERE book_id=$1)
+	+ (SELECT count(*) FROM book_pdf_stickies WHERE book_id=$1)`, id).Scan(&annotations); err != nil || annotations != 0 {
+		t.Fatalf("removed PDF retained %d annotations: %v", annotations, err)
 	}
+	checkTranscript(id)
 	var attach bytes.Buffer
 	attachForm := multipart.NewWriter(&attach)
 	attachPart, err := attachForm.CreateFormFile("file", "new.epub")

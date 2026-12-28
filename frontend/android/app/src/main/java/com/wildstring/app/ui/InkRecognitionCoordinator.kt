@@ -4,9 +4,12 @@ import android.content.Context
 import android.util.AtomicFile
 import com.google.gson.Gson
 import com.google.gson.JsonArray
+import com.wildstring.app.R
+import com.wildstring.app.data.PdfInkNote
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.jsonBody
 import java.io.File
 import java.io.IOException
@@ -34,6 +37,21 @@ internal data class StoredPageNote(
 ) {
     val effectiveText: String get() = manualText ?: recognizedText
     val edited: Boolean get() = manualText != null
+}
+
+internal fun MutableMap<Int, StoredPageNote>.mergeRemoteNotes(notes: List<PdfInkNote>) {
+    for (note in notes) {
+        val existing = this[note.page]
+        if (existing != null && existing.inkVersion > note.inkVersion) continue
+        this[note.page] = StoredPageNote(
+            page = note.page,
+            language = note.language,
+            inkVersion = note.inkVersion,
+            recognizedText = note.recognizedText,
+            manualText = note.manualText,
+            bboxes = note.bboxes,
+        )
+    }
 }
 
 /** Persistent per-account, per-book, per-edition local note store outside cacheDir so cache clears preserve notes. */
@@ -265,6 +283,7 @@ internal class InkRecognitionCoordinator(
     private val context: Context,
     private val repository: Repository,
     private val models: HandwritingModelManager,
+    private val notify: (String) -> Unit,
 ) {
     private val _selectionTask = MutableStateFlow(SelectionTaskState())
     val selectionTask: StateFlow<SelectionTaskState> = _selectionTask.asStateFlow()
@@ -282,6 +301,46 @@ internal class InkRecognitionCoordinator(
     val isBusy: Boolean
         get() = _selectionTask.value.phase == RecognitionPhase.Running ||
             _bookTask.value.phase == RecognitionPhase.Running
+
+    // The editor may leave composition as soon as the user taps Done.
+    fun saveCorrection(
+        bookId: String,
+        bookTitle: String,
+        sha256: String,
+        page: Int,
+        version: Int,
+        language: String,
+        text: String,
+        boxes: List<List<Float>>? = null,
+        onSaved: (StoredPageNote) -> Unit = {},
+    ) {
+        val owner = RequestOwner(repository.session.cacheScope())
+        val dir = NoteIndex.directoryFor(context, repository.session.storageScope(), bookId, sha256)
+        scope.launch {
+            val saved = try {
+                dir?.let {
+                    withContext(Dispatchers.IO) { NoteIndex.writeBookMeta(it, bookId, bookTitle, sha256) }
+                    NoteIndex(it).putManual(page, version, language, text, boxes)
+                }
+            } catch (_: IOException) {
+                notify(context.getString(R.string.pdf_draft_failed))
+                null
+            }
+            try {
+                repository.api().savePdfInkNote(
+                    bookId, sha256, page,
+                    jsonBody("ink_version" to version, "language" to language, "mode" to "manual", "text" to text),
+                    owner,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner.profile == repository.session.cacheScope()) notify(friendlyError(e))
+            }
+            // Search reloads remote notes, so wait for the write before asking it to refresh.
+            if (saved != null && owner.profile == repository.session.cacheScope()) onSaved(saved)
+        }
+    }
 
     fun startSelection(
         key: String,

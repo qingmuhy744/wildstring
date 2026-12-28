@@ -24,6 +24,7 @@ const visibleTracks = `
 	WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)`
 const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_id,
 	'path',coalesce(nullif(metadata->>'relative_path',''),relative_path),
+	'label',coalesce(metadata->>'label',''),'catalog_number',coalesce(metadata->>'catalog_number',''),
 	'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
 
 func selectedLibrary(r *http.Request) string {

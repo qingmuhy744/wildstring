@@ -146,6 +146,10 @@ func TestMetadataReviewAtomicAcceptance(t *testing.T) {
 	if err = db.QueryRow(ctx, `SELECT version,overrides FROM music_metadata WHERE track_id=$1`, items[0].TrackID).Scan(&version, &overrides); err != nil || version != 2 || !strings.Contains(string(overrides), "Manual note") || !strings.Contains(string(overrides), "Updated") {
 		t.Fatalf("manual override preservation: %d %s %v", version, overrides, err)
 	}
+	var source, ref string
+	if err = db.QueryRow(ctx, `SELECT m.origins->>'title',h.note::jsonb->>'source_ref' FROM music_metadata m JOIN track_edit_history h USING (track_id) WHERE m.track_id=$1 AND h.note::jsonb->>'source'='provider'`, items[0].TrackID).Scan(&source, &ref); err != nil || source != "synthetic:https://example.test/source" || ref != items[0].SuggestionID {
+		t.Fatalf("review history %q %q %v", source, ref, err)
+	}
 	// A synthetic saved image exercises snapshot preview and acceptance without network.
 	if err = root.MkdirAll("provider-covers", 0700); err != nil {
 		t.Fatal(err)

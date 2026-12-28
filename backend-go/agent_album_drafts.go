@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -69,100 +66,6 @@ func albumDraftPreview(before albumDraftState, change albumDraftChange) (string,
 		return "", failure(422, "agent_invalid_input")
 	}
 	return alignmentDigest([]any{before, change}), nil
-}
-
-func (s *server) createAlbumDraft(r *http.Request, u user, raw json.RawMessage, tool bool) (any, error) {
-	var input struct {
-		Kind     string          `json:"kind"`
-		Library  string          `json:"library_id"`
-		Title    string          `json:"title"`
-		Payload  json.RawMessage `json:"payload"`
-		Evidence []agentEvidence `json:"evidence"`
-		Key      string          `json:"idempotency_key"`
-		Summary  *bool           `json:"summary"`
-	}
-	if err := decodeScopedArgs(raw, &input); err != nil {
-		return nil, err
-	}
-	input.Title = strings.TrimSpace(input.Title)
-	if input.Title == "" || utf8.RuneCountInString(input.Title) > 200 || input.Key != "" && !validDraftKey(input.Key) {
-		return nil, failure(422, "agent_invalid_input")
-	}
-	if err := validateDraftEvidence(input.Evidence); err != nil {
-		return nil, err
-	}
-	if input.Evidence == nil {
-		input.Evidence = []agentEvidence{}
-	}
-	change, err := parseAlbumDraft(input.Payload)
-	if err != nil {
-		return nil, err
-	}
-	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	before, err := currentDraftAlbum(ctx, tx, u, selectedLibrary(agentToolLibrary(r, input.Library)), change.Album)
-	if err != nil {
-		return nil, err
-	}
-	id := newID("album_")
-	existing := false
-	var fingerprint *string
-	if input.Key != "" {
-		id = importID(albumDraftKind, u.ID, input.Key)
-		initial := alignmentDigest([]any{albumDraftKind, before.Library, input.Title, change})
-		fingerprint = &initial
-		var same bool
-		err = tx.QueryRow(ctx, `SELECT creation_fingerprint=$3 FROM go_agent_drafts d WHERE id=$1 AND user_id=$2 AND `+visibleRevision, id, u.ID, initial).Scan(&same)
-		if err == nil {
-			if !same {
-				return nil, failure(409, "draft_idempotency_conflict")
-			}
-			existing = true
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-	}
-	if !existing {
-		digest, err := albumDraftPreview(before, change)
-		if err != nil {
-			return nil, err
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO go_agent_drafts(id,user_id,kind,title,payload,evidence,before_values,preview_digest,creation_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, u.ID, albumDraftKind, input.Title, change, input.Evidence, before, digest, fingerprint); err != nil {
-			return nil, err
-		}
-		if err = agentNotify(ctx, tx, u.ID, "draft.pending", "草案待确认", input.Title, &id, false); err != nil {
-			return nil, err
-		}
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	doc, err := s.agentDraft(ctx, u, id)
-	if err != nil || !tool {
-		return doc, err
-	}
-	var result any = doc
-	if !existing {
-		result, err = s.agentMaybeAutoApply(r, u, id, albumDraftKind, doc)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if input.Summary != nil && !*input.Summary {
-		return result, nil
-	}
-	var summary object
-	if err = json.Unmarshal(result.(json.RawMessage), &summary); err != nil {
-		return nil, err
-	}
-	delete(summary, "payload")
-	delete(summary, "before")
-	delete(summary, "evidence")
-	return summary, nil
 }
 
 type albumDraftUndo struct {

@@ -86,7 +86,7 @@
 - 需要登录会话与客户端头；请求体 `{"content": "<OPML 文本>"}`，文本按 UTF-8 编码最多 1,000,000 字节，超出返回 `413 podcast_opml_too_large`。
 - 含 `DOCTYPE`/`ENTITY` 声明、不是 XML 或根元素不是 `opml` 时返回 `422 podcast_opml_invalid`；没有任何 RSS 节目时返回 `422 podcast_opml_empty`；超过 1000 个节目返回 `413 podcast_opml_too_many`。
 - 读取任意层级 `outline` 的 `xmlUrl`（属性名不区分大小写；`type="rss"` 时也接受 `url`），按规范化 RSS 地址去重，非 http(s) 地址计入 `invalid`。
-- 响应：`{"feeds": [{"title", "feed_url", "html_url", "in_catalog", "catalog_podcast_id", "followed"}], "invalid": n, "duplicates": n}`；`in_catalog`/`followed` 与搜索结果一样只反映当前账号可见的节目。
+- 响应：`{"feeds": [{"title", "feed_url", "html_url", "in_catalog", "catalog_podcast_id", "followed"}], "invalid": n, "duplicates": n}`；`in_catalog`/`followed` 与搜索结果一样只反映当前账号可见的节目。预览优先匹配原地址，也识别目录中已登记的规范化 RSS 地址，包括同一订阅的 HTTP 与 HTTPS 写法。
 
 ### `POST /api/v1/podcasts/opml/import`
 
@@ -126,7 +126,7 @@ Web 从「添加节目」进入搜索页，能添加节目的账号可在这里�
 - 修改立即生效；各区域的缓存仍按区域分别保存 10 分钟。
 - 网页：管理 → 设置 →「播客目录搜索」（所有者与曲库管理员可见），可添加、移除、调整区域顺序，勾选隐藏成人内容，或「恢复默认区域」。
 
-表 `podcast_search_settings`：单行（`id=1`），`regions TEXT`（逗号分隔，`NULL`=默认）、`filter_explicit INTEGER`、`version INTEGER`、`updated_at TEXT`。
+[SQLite 导入](../backend-go/import_sqlite.go)保留地区顺序、过滤开关和设置版本。旧库的逗号分隔地区转为 [PostgreSQL 数组](../backend-go/rss_schema.sql)，未自选地区时仍沿用服务器默认值。若旧版本导入时漏掉了目录设置，升级后请对照原备份到管理中心核对，现有 PostgreSQL 中的选择保持不变。
 
 ## 已有节目回填与去重（schema 46）
 

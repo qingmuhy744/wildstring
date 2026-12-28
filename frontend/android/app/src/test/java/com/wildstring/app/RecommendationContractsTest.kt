@@ -17,15 +17,33 @@ class RecommendationContractsTest {
         assertEquals(7, preferences.externalRefreshDays); assertEquals(6, preferences.externalCallLimit)
         assertEquals(setOf("personal", "community", "discovery", "revisit"), preferences.sources.toSet())
         assertFalse("apple_music_charts" in preferences.externalSources)
-        assertTrue(recommendationSourceLabels.keys.containsAll(listOf("apple_music_charts", "listenbrainz_artists")))
+    }
+    @Test fun availableSourcesComeFromTheServer() {
+        val gson = networkGson()
+        val disabled = gson.fromJson("""{"source_capabilities":{"sources":["personal"],"external_sources":[]}}""", RecommendationPreferences::class.java)
+        assertEquals(listOf("personal"), disabled.sourceCapabilities.sources)
+        assertTrue(disabled.sourceCapabilities.externalSources.isEmpty())
     }
     @Test fun recommendationPreferencesPreserveIndependentExternalAndLocalSources() {
         val gson = networkGson()
-        val value = gson.fromJson("""{"version":2,"connection_id":"personal-one","sources":["community"],"external_enabled":true,"external_use_ai":true,"external_sources":["lastfm_tags"],"external_refresh_days":14,"external_call_limit":8,"lastfm_tags":["rock"]}""", RecommendationPreferences::class.java)
-        val saved = JsonParser.parseString(gson.toJson(value.copy(count = 30))).asJsonObject
+        val value = gson.fromJson("""{
+            "version":2,"connection_id":"personal-one","sources":["community","listenbrainz_artists"],
+            "external_enabled":true,"external_use_ai":true,"external_sources":["apple_music_charts","lastfm_tags"],
+            "external_refresh_days":14,"external_call_limit":8,"lastfm_tags":["funk, soul"],
+            "source_capabilities":{"sources":["community","apple_music_charts","listenbrainz_artists"],"external_sources":["apple_music_charts"]}
+        }""", RecommendationPreferences::class.java)
+        assertTrue("listenbrainz_artists" in value.sourceCapabilities.sources)
+        assertEquals(listOf("apple_music_charts"), value.sourceCapabilities.externalSources)
+        val saved = value.copy(count = 30).withLastfmTags("funk, soul").writeBody()
+        assertFalse(saved.has("source_capabilities"))
+        assertFalse(saved.has("use_ai")); assertFalse(saved.has("use_lastfm"))
+        assertEquals(2, saved["version"].asInt)
+        assertEquals("personal-one", saved["connection_id"].asString)
+        assertTrue(saved["external_use_ai"].asBoolean)
+        assertEquals("funk, soul", saved["lastfm_tags"].asJsonArray.single().asString)
         assertEquals(14, saved["external_refresh_days"].asInt); assertEquals(8, saved["external_call_limit"].asInt)
-        assertEquals("lastfm_tags", saved["external_sources"].asJsonArray.single().asString)
-        assertEquals("community", saved["sources"].asJsonArray.single().asString)
+        assertEquals(value.externalSources, saved["external_sources"].asJsonArray.map { it.asString })
+        assertEquals(value.sources, saved["sources"].asJsonArray.map { it.asString })
     }
     @Test fun oldPreviewSchemaRetainsSafeDefaultsAndBudgetIsNotAnotherPersonsDetail() {
         val response = networkGson().fromJson("""{"title":"候选","items":[],"mode":"local"}""", DiscoveryResult::class.java)

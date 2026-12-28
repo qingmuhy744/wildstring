@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,11 +20,14 @@ import (
 )
 
 type recommendationCandidate struct {
-	Track     map[string]any `json:"track"`
-	Reason    string         `json:"reason"`
-	SourceIDs []string       `json:"source_ids"`
-	Signals   []object       `json:"signals"`
-	score     float64
+	Track          map[string]any `json:"track"`
+	Reason         string         `json:"reason"`
+	SourceIDs      []string       `json:"source_ids"`
+	Signals        []object       `json:"signals"`
+	score          float64
+	lastPlayed     *time.Time
+	artists        []string
+	communityPlays int
 }
 type recommendationOptions struct {
 	ConnectionID *string  `json:"connection_id"`
@@ -70,8 +74,13 @@ func recError(err error) string {
 		return problem.code
 	}
 	var remote providerRemoteError
-	if errors.As(err, &remote) && remote.Code == "lastfm_error_33" {
-		return remote.Code
+	if errors.As(err, &remote) {
+		if remote.Code == "lastfm_error_33" {
+			return remote.Code
+		}
+		if remote.Status == http.StatusTooManyRequests {
+			return "source_rate_limited"
+		}
 	}
 	return "source_unavailable"
 }
@@ -93,6 +102,16 @@ func recReason(u user, source string) string {
 			return "You haven't revisited this track in over 30 days"
 		}
 		return "你已超过30天没有重听这首歌"
+	case appleCharts:
+		if en {
+			return "On the Apple Music regional charts"
+		}
+		return "这首歌登上了 Apple Music 地区榜单"
+	case similarArtists:
+		if en {
+			return "ListenBrainz found an artist similar to one you play or like"
+		}
+		return "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人"
 	case "lastfm_similar":
 		if en {
 			return "Matched in your library via Last.fm similar tracks"
@@ -111,25 +130,9 @@ func recReason(u user, source string) string {
 	}
 }
 func recArtists(track map[string]any) []string {
-	result := []string{}
-	switch values := track["artists"].(type) {
-	case []any:
-		for _, v := range values {
-			if text, ok := v.(string); ok {
-				result = append(result, text)
-			}
-		}
-	case []string:
-		result = values
-	}
-	return result
+	return stringList(track["artists"])
 }
 func (s *server) localRecommendationCandidates(r *http.Request, u user, scope, seed string) ([]recommendationCandidate, error) {
-	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`), community AS (SELECT ls.track_id,count(*) AS sessions FROM listening_sessions ls JOIN users usr ON usr.id=ls.user_id AND usr.enabled WHERE ls.started_at>=now()-interval '30 days' AND (ls.counted OR ls.reported_ms>0) GROUP BY ls.track_id) SELECT `+recTrackJSON+`,coalesce(c.sessions,0),v.last_played_at FROM visible v LEFT JOIN community c ON c.track_id=v.id WHERE v.metadata->>'status'='available' AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f WHERE f.user_id=$1 AND f.scope=$3 AND f.track_id=v.id AND f.action='dismiss_track')`, u.ID, u.Profile, scope)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	less := map[string]bool{}
 	feedback, err := s.db.Query(r.Context(), "SELECT artists FROM music_recommendation_feedback WHERE user_id=$1 AND scope=$2 AND action='less_artist'", u.ID, scope)
 	if err != nil {
@@ -150,66 +153,80 @@ func (s *server) localRecommendationCandidates(r *http.Request, u user, scope, s
 	if err != nil {
 		return nil, err
 	}
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`),
+	community AS (
+		SELECT ls.track_id,count(*) FILTER(WHERE ls.counted) AS plays
+		FROM listening_sessions ls JOIN users usr ON usr.id=ls.user_id AND usr.enabled
+		WHERE ls.started_at>=now()-interval '30 days' AND (ls.counted OR ls.reported_ms>0)
+		GROUP BY ls.track_id
+	), feedback AS (
+		SELECT track_id, bool_or(action='dismiss_track') AS dismissed,
+			count(*) FILTER(WHERE action IN ('accept','complete')) AS positive,
+			count(*) FILTER(WHERE action='skip') AS skipped
+		FROM music_recommendation_feedback WHERE user_id=$1 AND scope=$3 GROUP BY track_id
+	)
+	SELECT jsonb_build_object('id',v.id,'title',v.metadata->'title','artists',v.metadata->'artists',
+        'album',v.metadata->'album','album_id',v.metadata->'album_id','external_ids',v.metadata->'external_ids',
+        'genres',v.metadata->'genres','release_date',v.metadata->'release_date','composers',v.metadata->'composers',
+        'lyricists',v.metadata->'lyricists','arrangers',v.metadata->'arrangers','loved',v.loved,'play_count',v.play_count),
+        c.plays,v.last_played_at,coalesce(f.positive,0),coalesce(f.skipped,0)
+	FROM visible v LEFT JOIN community c ON c.track_id=v.id LEFT JOIN feedback f ON f.track_id=v.id
+	WHERE v.metadata->>'status'='available' AND f.dismissed IS NOT TRUE`, u.ID, u.Profile, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now()
 	candidates := []recommendationCandidate{}
 	for rows.Next() {
-		var data []byte
-		var community int
-		var last *time.Time
-		if err := rows.Scan(&data, &community, &last); err != nil {
+		var item recommendationCandidate
+		var community *int
+		var positive, skipped int
+		if err := rows.Scan(&item.Track, &community, &item.lastPlayed, &positive, &skipped); err != nil {
 			return nil, err
 		}
-		var track map[string]any
-		if err := json.Unmarshal(data, &track); err != nil {
-			return nil, err
-		}
-		skip := false
-		for _, name := range recArtists(track) {
-			if less[normalize(name)] {
-				skip = true
-			}
-		}
-		if skip {
-			continue
-		}
-		id, _ := track["id"].(string)
-		h := sha256.Sum256([]byte(seed + "\x00" + id))
+		track := item.Track
+		h := sha256.Sum256([]byte(seed + "\x00" + stringField(track, "id")))
 		random := float64(uint16(h[0])<<8|uint16(h[1])) / 65535
-		item := recommendationCandidate{Track: track, SourceIDs: []string{}, Signals: []object{}, score: random}
-		loved, _ := track["loved"].(bool)
-		plays, _ := track["play_count"].(float64)
-		if loved || plays > 0 {
+		item.score = 4*random + 0.3*float64(min(positive, 4)) - 0.5*float64(min(skipped, 4))
+		if item.lastPlayed != nil && item.lastPlayed.After(now.Add(-3*24*time.Hour)) {
+			item.score -= 3
+		}
+		for _, name := range recArtists(track) {
+			item.artists = append(item.artists, normalize(name))
+		}
+		if slices.ContainsFunc(item.artists, func(name string) bool { return less[name] }) {
+			item.score -= 4
+		}
+		if track["loved"] == true || jsonFloat(track, "play_count") > 0 || positive > 0 {
 			item.SourceIDs = append(item.SourceIDs, "personal")
-			item.score += 2
-			if loved {
+			if track["loved"] == true {
 				item.Reason = recReason(u, "personal")
+			} else if positive > 0 {
+				item.Reason = "根据你之前的收听反馈"
+				if u.Language == "en" {
+					item.Reason = "Based on your listening feedback"
+				}
 			} else if u.Language == "en" {
 				item.Reason = "Revisit a familiar tune in your library"
 			} else {
 				item.Reason = "重听曲库里的熟悉旋律"
 			}
-			item.Signals = append(item.Signals, object{"source": "personal", "reason": item.Reason})
 		}
-		if community > 0 {
+		if community != nil {
+			item.communityPlays = *community
 			item.SourceIDs = append(item.SourceIDs, "community")
-			item.Signals = append(item.Signals, object{"source": "community", "reason": recReason(u, "community")})
-			item.score += .8
 		}
-		if plays == 0 {
+		if item.lastPlayed == nil {
 			item.SourceIDs = append(item.SourceIDs, "discovery")
-			item.Signals = append(item.Signals, object{"source": "discovery", "reason": recReason(u, "discovery")})
-			item.score += 1
 		}
-		if last != nil && last.Before(time.Now().Add(-30*24*time.Hour)) {
+		if item.lastPlayed != nil && item.lastPlayed.Before(now.Add(-30*24*time.Hour)) {
 			item.SourceIDs = append(item.SourceIDs, "revisit")
-			item.Signals = append(item.Signals, object{"source": "revisit", "reason": recReason(u, "revisit")})
-			item.score += .7
 		}
 		candidates = append(candidates, item)
 	}
 	return candidates, rows.Err()
 }
-
-type lastFMCandidate struct{ ID, Name, Artist, Album, URL, Source string }
 
 func lastFMURL(raw string) string {
 	v, err := url.Parse(raw)
@@ -218,21 +235,18 @@ func lastFMURL(raw string) string {
 	}
 	return "https://www.last.fm" + v.EscapedPath()
 }
-func parseLastFMTrack(raw any, source string) (lastFMCandidate, bool) {
+func parseLastFMTrack(raw any, source string) (suggestedSong, bool) {
 	v := recMap(raw)
 	name, _ := v["name"].(string)
 	artist, _ := v["artist"].(string)
 	if artist == "" {
 		artist, _ = recMap(v["artist"])["name"].(string)
 	}
-	name = strings.TrimSpace(name)
-	artist = strings.TrimSpace(artist)
+	name, artist = trimText(name, 300), trimText(artist, 200)
 	if name == "" || artist == "" {
-		return lastFMCandidate{}, false
+		return suggestedSong{}, false
 	}
-	name = string([]rune(name)[:min(len([]rune(name)), 300)])
-	artist = string([]rune(artist)[:min(len([]rune(artist)), 200)])
-	digest := sha256.Sum256([]byte(normalize(artist) + "\n" + normalize(name)))
+
 	album, _ := v["album"].(string)
 	if album == "" {
 		a := recMap(v["album"])
@@ -242,7 +256,7 @@ func parseLastFMTrack(raw any, source string) (lastFMCandidate, bool) {
 		}
 	}
 	rawURL, _ := v["url"].(string)
-	return lastFMCandidate{ID: "lastfm:" + hex.EncodeToString(digest[:]), Name: name, Artist: artist, Album: album, URL: lastFMURL(rawURL), Source: source}, true
+	return suggestedSong{ID: "lastfm:" + recordingDigest(artist, name), Name: name, Artist: artist, Album: trimText(album, 300), URL: lastFMURL(rawURL), Source: source}, true
 }
 
 type recommendationBudget struct{ remaining int }
@@ -252,17 +266,13 @@ func (s *server) recLastFMRequest(ctx context.Context, parameters url.Values, bu
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.Enabled || !cfg.LastFM || creds.APIKey == "" {
+	if !cfg.recommendationEnabled("lastfm_charts", creds) {
 		return nil, failure(409, "lastfm_not_configured")
 	}
 	parameters.Set("format", "json")
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return s.cachedProvider(requestCtx, cfg, creds, lastfmAPI, parameters, false, budget)
+	return s.recommendationRequest(ctx, cfg, creds, lastfmAPI, parameters, budget)
 }
-func (s *server) collectLastFM(ctx context.Context, source string, tags []string, seeds []recommendationCandidate, budget *recommendationBudget) ([]lastFMCandidate, error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
+func (s *server) collectLastFM(ctx context.Context, source string, tags []string, seeds []recommendationCandidate, budget *recommendationBudget) ([]suggestedSong, error) {
 	requests := []url.Values{}
 	var firstErr error
 	switch source {
@@ -307,7 +317,7 @@ func (s *server) collectLastFM(ctx context.Context, source string, tags []string
 			}
 		}
 	}
-	items := []lastFMCandidate{}
+	items := []suggestedSong{}
 	seen := map[string]bool{}
 	lastErr := firstErr
 	success := false
@@ -343,10 +353,10 @@ func (s *server) collectLastFM(ctx context.Context, source string, tags []string
 	return items, nil
 }
 
-func (s *server) recommendationSelection(r *http.Request, u user, p recommendationPreferences, seed, prompt string, limit int) ([]recommendationCandidate, []object, []object, bool, error) {
+func (s *server) recommendationSelection(r *http.Request, u user, p recommendationPreferences, seed, prompt string, previous map[string]bool) ([]recommendationCandidate, []object, []object, error) {
 	candidates, err := s.localRecommendationCandidates(r, u, selectedLibrary(r), seed)
 	if err != nil {
-		return nil, nil, nil, false, err
+		return nil, nil, nil, err
 	}
 	enabled := map[string]bool{}
 	for _, v := range p.Sources {
@@ -354,85 +364,122 @@ func (s *server) recommendationSelection(r *http.Request, u user, p recommendati
 	}
 	statuses := []object{}
 	warnings := []object{}
-	degraded := false
 	budget := &recommendationBudget{remaining: 6}
-	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score > candidates[j].score })
-	for _, source := range []string{"personal", "community", "discovery", "revisit", "lastfm_similar", "lastfm_charts", "lastfm_tags"} {
+	if enabled["lastfm_similar"] {
+		sort.Slice(candidates, func(i, j int) bool {
+			a, b := candidates[i].Track, candidates[j].Track
+			if a["loved"] != b["loved"] {
+				return a["loved"] == true
+			}
+			return jsonFloat(a, "play_count") > jsonFloat(b, "play_count")
+		})
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	failedSources := 0
+	var index recordingIndex
+	for _, source := range dailySources {
 		status := object{"id": source, "status": "disabled", "matched": 0}
-		if !enabled[source] {
-			statuses = append(statuses, status)
+		statuses = append(statuses, status)
+		if !enabled[source] || slices.Contains(localRecSources, source) {
 			continue
 		}
-		matched := 0
-		if strings.HasPrefix(source, "lastfm_") {
-			external, err := s.collectLastFM(r.Context(), source, p.LastFMTags, candidates, budget)
-			if err != nil {
-				status["status"] = "unavailable"
-				status["error_code"] = recError(err)
-				warnings = append(warnings, object{"source": source, "code": recError(err)})
-				degraded = true
-				statuses = append(statuses, status)
-				continue
-			}
-			status["candidate_count"] = len(external)
-			for _, item := range external {
-				for i := range candidates {
-					title, _ := candidates[i].Track["title"].(string)
-					if normalize(title) != normalize(item.Name) || (item.Album != "" && normalize(fmt.Sprint(candidates[i].Track["album"])) != normalize(item.Album)) {
-						continue
+		before := budget.remaining
+		var matches []int
+		var err error
+		if source == similarArtists {
+			matches, err = s.similarArtistMatches(ctx, candidates, budget)
+		} else {
+			var songs []suggestedSong
+			var partial []object
+			songs, partial, err = s.collectSuggestedSongs(ctx, source, p.LastFMTags, candidates, budget)
+			warnings = append(warnings, partial...)
+			if err == nil {
+				if index == nil {
+					index = recordingIndex{}
+					for i, candidate := range candidates {
+						index.add(i, candidate.Track)
 					}
-					found := false
-					for _, artist := range recArtists(candidates[i].Track) {
-						if normalize(artist) == normalize(item.Artist) {
-							found = true
+				}
+				hitCount := 0
+				unique := map[int]bool{}
+				for _, song := range songs {
+					hits := index.match(externalCandidate(song))
+					if len(hits) == 1 {
+						hitCount++
+						if !unique[hits[0]] {
+							matches = append(matches, hits[0])
+							unique[hits[0]] = true
 						}
 					}
-					if found {
-						matched++
-						candidates[i].SourceIDs = append(candidates[i].SourceIDs, source)
-						candidates[i].Signals = append(candidates[i].Signals, object{"source": source, "reason": recReason(u, source)})
-						candidates[i].score += .7
-					}
 				}
-			}
-			status["unmatched"] = max(0, len(external)-matched)
-		} else {
-			for _, item := range candidates {
-				for _, id := range item.SourceIDs {
-					if id == source {
-						matched++
-						break
-					}
-				}
+				status["candidate_count"] = len(songs)
+				status["unmatched"] = len(songs) - hitCount
 			}
 		}
-		status["matched"] = matched
-		if matched > 0 {
-			status["status"] = "ok"
-		} else {
-			status["status"] = "empty"
+		if err != nil {
+			failedSources++
+			status["status"] = "unavailable"
+			status["error_code"] = recError(err)
+			warnings = append(warnings, object{"source": source, "code": recError(err)})
+			continue
 		}
-		statuses = append(statuses, status)
+		status["cached"] = budget.remaining == before
+		for _, i := range matches {
+			candidates[i].SourceIDs = append(candidates[i].SourceIDs, source)
+		}
 	}
-	selected := []recommendationCandidate{}
+	if prompt != "" {
+		candidates = constrainDiscovery(candidates, prompt)
+	}
+	// A failed online-only selection can still play local tracks. An explicit
+	// empty selection or a successful search with no matches stays empty.
+	if failedSources > 0 && failedSources == len(p.Sources) {
+		for _, id := range localRecSources {
+			enabled[id] = true
+		}
+	}
+	counts := map[string]int{}
+	selected := candidates[:0]
+	words := strings.Fields(prompt)
 	for _, item := range candidates {
-		ids := []string{}
-		signals := []object{}
-		for i, id := range item.SourceIDs {
-			if enabled[id] {
-				ids = append(ids, id)
-				signals = append(signals, item.Signals[i])
+		ids := item.SourceIDs[:0]
+		for _, id := range item.SourceIDs {
+			if !enabled[id] {
+				continue
 			}
+			ids = append(ids, id)
+			reason := recReason(u, id)
+			counts[id]++
+			switch id {
+			case "personal":
+				reason = item.Reason
+				item.score += 0.35 * min(math.Log2(1+jsonFloat(item.Track, "play_count")), 4)
+				if item.Track["loved"] == true {
+					item.score += 2
+				}
+			case "community":
+				item.score += 0.7 * min(math.Log2(1+float64(item.communityPlays)), 4)
+			case "discovery":
+				item.score += 1.5
+			case "revisit":
+				item.score += 2
+			default:
+				item.score += 3
+			}
+			item.Signals = append(item.Signals, object{"source": id, "reason": reason})
 		}
 		if len(ids) == 0 {
 			continue
 		}
 		item.SourceIDs = ids
-		item.Signals = signals
-		item.Reason = signals[0]["reason"].(string)
+		item.Reason = item.Signals[0]["reason"].(string)
+		if previous[stringField(item.Track, "id")] {
+			item.score -= 5
+		}
 		if prompt != "" {
 			text := normalize(fmt.Sprint(item.Track["title"]) + " " + strings.Join(recArtists(item.Track), " ") + " " + fmt.Sprint(item.Track["album"]))
-			for _, word := range strings.Fields(normalize(prompt)) {
+			for _, word := range words {
 				if len([]rune(word)) > 1 && strings.Contains(text, word) {
 					item.score += 3
 				}
@@ -440,12 +487,76 @@ func (s *server) recommendationSelection(r *http.Request, u user, p recommendati
 		}
 		selected = append(selected, item)
 	}
-	sort.SliceStable(selected, func(i, j int) bool { return selected[i].score > selected[j].score })
-	if len(selected) > 80 {
-		selected = selected[:80]
+	for _, status := range statuses {
+		id := status["id"].(string)
+		if enabled[id] && status["status"] != "unavailable" {
+			status["status"] = "empty"
+			if counts[id] > 0 {
+				status["status"] = "ok"
+			}
+			status["matched"] = counts[id]
+		}
 	}
-	return selected, statuses, warnings, degraded, nil
+	return rankRecommendations(selected, prompt == ""), statuses, warnings, nil
 }
+
+// Diversity penalties only lower the score. Once the next base score falls
+// below the best adjusted score, the remaining tracks cannot win this round.
+func rankRecommendations(items []recommendationCandidate, daily bool) []recommendationCandidate {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].score == items[j].score {
+			return stringField(items[i].Track, "id") < stringField(items[j].Track, "id")
+		}
+		return items[i].score > items[j].score
+	})
+	artists, albums := map[string]int{}, map[string]int{}
+	recordings := map[string]bool{}
+	used := make([]bool, len(items))
+	limit := min(len(items), 80)
+	ranked := make([]recommendationCandidate, 0, limit)
+	for len(ranked) < limit {
+		best, score := -1, math.Inf(-1)
+		for i := range items {
+			item := &items[i]
+			if item.score <= score {
+				break
+			}
+			if used[i] {
+				continue
+			}
+			adjusted := item.score - 1.2*float64(albums[stringField(item.Track, "album_id")])
+			for _, artist := range item.artists {
+				adjusted -= 1.6 * float64(artists[artist])
+			}
+			if adjusted > score {
+				best, score = i, adjusted
+			}
+		}
+		if best < 0 {
+			break
+		}
+		used[best] = true
+		item := items[best]
+		if daily {
+			id := strings.ToLower(stringField(recMap(item.Track["external_ids"]), "recording"))
+			if recommendationUUID.MatchString(id) {
+				if recordings[id] {
+					continue
+				}
+				recordings[id] = true
+			}
+		}
+		ranked = append(ranked, item)
+		for _, artist := range item.artists {
+			artists[artist]++
+		}
+		if album := stringField(item.Track, "album_id"); album != "" {
+			albums[album]++
+		}
+	}
+	return ranked
+}
+
 func (s *server) selectRecommendationsAI(r *http.Request, u user, connection string, items []recommendationCandidate, prompt string, limit int) ([]recommendationCandidate, string, error) {
 	c, err := s.agentConnection(r.Context(), u, connection)
 	if err != nil {
@@ -515,7 +626,7 @@ func readRecOptions(w http.ResponseWriter, r *http.Request) (recommendationOptio
 		return options, failure(422, "invalid_request")
 	}
 	for _, source := range options.Sources {
-		if !validRecSources[source] {
+		if !slices.Contains(dailySources, source) {
 			return options, failure(422, "invalid_recommendation_preferences")
 		}
 	}
@@ -555,6 +666,54 @@ func (s *server) effectiveRecOptions(r *http.Request, u user, opts recommendatio
 	}
 	return p, warnings, nil
 }
+
+// Fetch the full playable documents only for the final selection or a cached list.
+func (s *server) recommendationTracks(r *http.Request, u user, ids []string, cached bool) (map[string]map[string]any, error) {
+	docs := make(map[string]map[string]any, len(ids))
+	if len(ids) == 0 {
+		return docs, nil
+	}
+	rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`)
+        SELECT `+recTrackJSON+` FROM visible v WHERE v.id=ANY($4) AND v.metadata->>'status'='available'
+        AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f
+            WHERE f.user_id=$1 AND f.scope=$3 AND f.track_id=v.id
+            AND (f.action='dismiss_track' OR ($5 AND f.action='less_artist' AND f.created_at>
+                (SELECT updated_at FROM music_recommendation_daily WHERE user_id=$1 AND scope=$3))))`,
+		u.ID, u.Profile, selectedLibrary(r), ids, cached)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc map[string]any
+		if err = rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		docs[doc["id"].(string)] = doc
+	}
+	return docs, rows.Err()
+}
+
+func (s *server) playableSelection(r *http.Request, u user, items []recommendationCandidate, limit int) ([]recommendationCandidate, error) {
+	items = items[:min(len(items), limit)]
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.Track["id"].(string)
+	}
+	docs, err := s.recommendationTracks(r, u, ids, false)
+	if err != nil {
+		return nil, err
+	}
+	kept := items[:0]
+	for i, item := range items {
+		if doc := docs[ids[i]]; doc != nil {
+			item.Track = doc
+			kept = append(kept, item)
+		}
+	}
+	return kept, nil
+}
+
 func (s *server) materializeDaily(r *http.Request, u user, batch object) (object, error) {
 	rawItems := recList(batch["items"])
 	ids := []string{}
@@ -564,31 +723,9 @@ func (s *server) materializeDaily(r *http.Request, u user, batch object) (object
 			ids = append(ids, id)
 		}
 	}
-	docs := map[string]map[string]any{}
-	if len(ids) > 0 {
-		rows, err := s.db.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT `+recTrackJSON+` FROM visible v WHERE v.id=ANY($4) AND v.metadata->>'status'='available' AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f WHERE f.user_id=$1 AND f.scope=$3 AND f.track_id=v.id AND f.action='dismiss_track') AND NOT EXISTS(SELECT 1 FROM music_recommendation_feedback f CROSS JOIN LATERAL jsonb_array_elements_text(f.artists) fa(name) CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(v.metadata->'artists','[]'::jsonb)) va(name) WHERE f.user_id=$1 AND f.scope=$3 AND f.action='less_artist' AND lower(normalize(fa.name,NFKC))=lower(normalize(va.name,NFKC)))`, u.ID, u.Profile, selectedLibrary(r), ids)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			var doc map[string]any
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			id, _ := doc["id"].(string)
-			docs[id] = doc
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
+	docs, err := s.recommendationTracks(r, u, ids, true)
+	if err != nil {
+		return nil, err
 	}
 	filtered := []object{}
 	for _, entry := range rawItems {
@@ -679,35 +816,38 @@ func (s *server) generateDaily(w http.ResponseWriter, r *http.Request, u user, r
 		defer cancel()
 		_, _ = lease.Exec(ctx, "SELECT pg_advisory_unlock(hashtextextended($1,0))", lockKey)
 	}()
-	if !refresh {
-		var batch object
-		err := s.db.QueryRow(r.Context(), "SELECT batch FROM music_recommendation_daily WHERE user_id=$1 AND scope=$2 AND day=$3::date", u.ID, scope, day).Scan(&batch)
-		if err == nil {
-			batch, err = s.materializeDaily(r, u, batch)
-			if err == nil && len(warnings) > 0 {
-				old := recList(batch["warnings"])
-				for _, warning := range warnings {
-					old = append(old, warning)
-				}
-				batch["warnings"] = old
-				batch["degraded"] = true
-				batch["connection_id"] = "local"
-			}
-			if err != nil {
-				return err
-			}
-			writeJSON(w, 200, batch)
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+	var cached object
+	var today bool
+	err = lease.QueryRow(r.Context(), "SELECT batch,day=$3::date FROM music_recommendation_daily WHERE user_id=$1 AND scope=$2", u.ID, scope, day).Scan(&cached, &today)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if !refresh && today {
+		batch, err := s.materializeDaily(r, u, cached)
+		if err != nil {
 			return err
 		}
+		if len(warnings) > 0 {
+			old := recList(batch["warnings"])
+			for _, warning := range warnings {
+				old = append(old, warning)
+			}
+			batch["warnings"] = old
+			batch["degraded"] = true
+			batch["connection_id"] = "local"
+		}
+		writeJSON(w, 200, batch)
+		return nil
+	}
+	previous := map[string]bool{}
+	for _, entry := range recList(cached["items"]) {
+		previous[stringField(recMap(recMap(entry)["track"]), "id")] = true
 	}
 	seed := u.ID + ":" + scope + ":" + day
 	if refresh {
 		seed += ":" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
-	items, statuses, sourceWarnings, degraded, err := s.recommendationSelection(r, u, p, seed, "", p.Count)
+	items, statuses, sourceWarnings, err := s.recommendationSelection(r, u, p, seed, "", previous)
 	if err != nil {
 		return err
 	}
@@ -717,17 +857,25 @@ func (s *server) generateDaily(w http.ResponseWriter, r *http.Request, u user, r
 		selected, _, e := s.selectRecommendationsAI(r, u, p.ConnectionID, items, "为我编排今日歌单", p.Count)
 		if e != nil {
 			warnings = append(warnings, object{"source": "ai", "code": recError(e)})
-			degraded = true
 		} else if len(selected) > 0 {
 			items = selected
 			engine = "ai"
 		}
 	}
-	if len(items) > p.Count {
-		items = items[:p.Count]
+	items, err = s.playableSelection(r, u, items, p.Count)
+	if err != nil {
+		return err
+	}
+	for _, provider := range []string{"apple_music", "listenbrainz", "lastfm"} {
+		for _, status := range statuses {
+			if status["status"] == "ok" && strings.HasPrefix(status["id"].(string), provider+"_") {
+				engine += "+" + provider
+				break
+			}
+		}
 	}
 	id := importID(seed)
-	batch := object{"id": id, "date": day, "items": items, "engine": engine, "connection_id": p.ConnectionID, "source_status": statuses, "warnings": warnings, "degraded": degraded || len(warnings) > 0, "generated_at": time.Now().UTC()}
+	batch := object{"id": id, "date": day, "items": items, "engine": engine, "connection_id": p.ConnectionID, "source_status": statuses, "warnings": warnings, "degraded": len(warnings) > 0, "generated_at": time.Now().UTC()}
 	_, err = s.db.Exec(r.Context(), `INSERT INTO music_recommendation_daily(user_id,scope,day,batch) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,scope) DO UPDATE SET day=excluded.day,batch=excluded.batch,updated_at=now()`, u.ID, scope, day, batch)
 	if err != nil {
 		return err
@@ -757,20 +905,31 @@ func (s *server) discoverRecommendations(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	items, statuses, sourceWarnings, degraded, err := s.recommendationSelection(r, u, p, u.ID+body.Prompt, body.Prompt, limit)
+	query := normalize(body.Prompt)
+	limit = discoveryLimit(query, limit)
+	items, statuses, sourceWarnings, err := s.recommendationSelection(r, u, p, u.ID+body.Prompt, query, nil)
 	if err != nil {
 		return err
 	}
 	warnings = append(warnings, sourceWarnings...)
 	mode, title := "local", "曲库里的发现"
+	var warning string
 	if len(items) == 0 {
 		title = "曲库中没有可推荐的歌曲"
+		var hasTracks bool
+		if err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT EXISTS(SELECT 1 FROM visible WHERE metadata->>'status'='available')`, catalogArgs(r, u)...).Scan(&hasTracks); err != nil {
+			return err
+		}
+		warning = "empty_library"
+		if hasTracks {
+			warning = "no_local_matches"
+		}
 	}
 	if p.ConnectionID != "local" && len(items) > 0 {
 		selected, aiTitle, e := s.selectRecommendationsAI(r, u, p.ConnectionID, items, body.Prompt, limit)
 		if e != nil {
 			warnings = append(warnings, object{"source": "ai", "code": recError(e)})
-			degraded = true
+			warning = "ai_unavailable_local_fallback"
 		} else if len(selected) > 0 {
 			items = selected
 			mode = "ai"
@@ -780,9 +939,14 @@ func (s *server) discoverRecommendations(w http.ResponseWriter, r *http.Request,
 			}
 		}
 	}
-	if len(items) > limit {
-		items = items[:limit]
+	items, err = s.playableSelection(r, u, items, limit)
+	if err != nil {
+		return err
 	}
-	writeJSON(w, 200, object{"title": title, "mode": mode, "items": items, "connection_id": p.ConnectionID, "source_status": statuses, "warnings": warnings, "degraded": degraded || len(warnings) > 0})
+	result := object{"title": title, "mode": mode, "items": items, "connection_id": p.ConnectionID, "source_status": statuses, "warnings": warnings, "degraded": len(warnings) > 0}
+	if warning != "" {
+		result["warning"] = warning
+	}
+	writeJSON(w, 200, result)
 	return nil
 }

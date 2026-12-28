@@ -55,28 +55,7 @@ func (row *sqliteLyrics) resolve() (*lyricsValue, lyricsValue, error) {
 	if err := moveLyricLayers(effective.Lines, effective.Lines, effective.Layers); err != nil {
 		return nil, observed, err
 	}
-	if offset := selection.Offset; offset != 0 {
-		shift := func(lines []lyricLine) {
-			for i := range lines {
-				line := &lines[i]
-				if line.TimeMS != nil {
-					*line.TimeMS = max(0, *line.TimeMS+offset)
-				}
-				if line.EndMS != nil {
-					*line.EndMS = max(0, *line.EndMS+offset)
-				}
-				for j := range line.Words {
-					word := &line.Words[j]
-					word.Start = max(0, word.Start+int64(offset))
-					word.End = max(0, word.End+int64(offset))
-				}
-			}
-		}
-		shift(effective.Lines)
-		for _, layer := range effective.Layers {
-			shift(layer)
-		}
-	}
+	effective.shift(selection.Offset)
 	if row.Text == nil {
 		text := musicLyricsText(effective)
 		row.Text = &text

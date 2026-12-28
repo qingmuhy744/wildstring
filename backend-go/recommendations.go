@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,27 +71,72 @@ func (s *server) recommendationPreferences(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, v)
+	s.writeRecommendationPreferences(w, r, v)
 	return nil
 }
 
-var validRecSources = map[string]bool{"personal": true, "community": true, "discovery": true, "revisit": true, "lastfm_similar": true, "lastfm_charts": true, "lastfm_tags": true}
-var validExternalSources = map[string]bool{"lastfm_similar": true, "lastfm_charts": true, "lastfm_tags": true, "lastfm_artists": true}
+const (
+	appleCharts    = "apple_music_charts"
+	similarArtists = "listenbrainz_artists"
+)
+
+var localRecSources = []string{"personal", "community", "discovery", "revisit"}
+var dailySources = slices.Concat(localRecSources, []string{appleCharts, similarArtists, "lastfm_similar", "lastfm_charts", "lastfm_tags"})
+var externalSources = []string{appleCharts, "lastfm_charts", "lastfm_tags", "lastfm_artists", "lastfm_similar"}
+
+func (p providerSettings) recommendationEnabled(source string, creds providerCredentials) bool {
+	if slices.Contains(localRecSources, source) {
+		return true
+	}
+	if !p.Enabled {
+		return false
+	}
+	switch source {
+	case appleCharts:
+		return p.AppleMusic == nil || *p.AppleMusic
+	case similarArtists:
+		return p.ListenBrainz == nil || *p.ListenBrainz
+	default:
+		return strings.HasPrefix(source, "lastfm_") && p.LastFM && creds.APIKey != ""
+	}
+}
+
+// Capabilities reflect instance policy at read time. Never persist them in user settings.
+func (s *server) writeRecommendationPreferences(w http.ResponseWriter, r *http.Request, p recommendationPreferences) {
+	cfg, creds, _, err := s.loadProviders(r.Context(), s.db, false)
+	if err != nil {
+		cfg = providerSettings{}
+	}
+	available := func(sources []string) []string {
+		ids := []string{}
+		for _, source := range sources {
+			if cfg.recommendationEnabled(source, creds) {
+				ids = append(ids, source)
+			}
+		}
+		return ids
+	}
+	writeJSON(w, 200, struct {
+		recommendationPreferences
+		Capabilities object `json:"source_capabilities"`
+	}{p, object{"sources": available(dailySources), "external_sources": available(externalSources)}})
+}
+
 var recommendationUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var recTime = regexp.MustCompile(`^(?:[01]\d|2[0-3]):[0-5]\d$`)
 
 func validateRecommendationPreferences(p *recommendationPreferences) error {
-	if p.Version < 1 || p.Count < 1 || p.Count > 50 || p.ExternalCallLimit < 1 || p.ExternalCallLimit > 8 || len(p.ConnectionID) > 128 || !recTime.MatchString(p.DailyTime) || len(p.LastFMTags) > 3 || len(p.Sources) > 7 || len(p.ExternalSources) > 4 {
+	if p.Version < 1 || p.Count < 1 || p.Count > 50 || p.ExternalCallLimit < 1 || p.ExternalCallLimit > 8 || len(p.ConnectionID) > 128 || !recTime.MatchString(p.DailyTime) || len(p.LastFMTags) > 3 || len(p.Sources) > len(dailySources) || len(p.ExternalSources) > len(externalSources) {
 		return failure(422, "invalid_recommendation_preferences")
 	}
 	if p.ExternalRefreshDays != 0 && p.ExternalRefreshDays != 1 && p.ExternalRefreshDays != 3 && p.ExternalRefreshDays != 7 && p.ExternalRefreshDays != 14 && p.ExternalRefreshDays != 30 {
 		return failure(422, "invalid_recommendation_preferences")
 	}
-	dedupe := func(items []string, valid map[string]bool) ([]string, bool) {
+	dedupe := func(items []string, valid []string) ([]string, bool) {
 		out := []string{}
 		seen := map[string]bool{}
 		for _, v := range items {
-			if !valid[v] {
+			if !slices.Contains(valid, v) {
 				return nil, false
 			}
 			if !seen[v] {
@@ -101,11 +147,11 @@ func validateRecommendationPreferences(p *recommendationPreferences) error {
 		return out, true
 	}
 	var ok bool
-	p.Sources, ok = dedupe(p.Sources, validRecSources)
+	p.Sources, ok = dedupe(p.Sources, dailySources)
 	if !ok {
 		return failure(422, "invalid_recommendation_preferences")
 	}
-	p.ExternalSources, ok = dedupe(p.ExternalSources, validExternalSources)
+	p.ExternalSources, ok = dedupe(p.ExternalSources, externalSources)
 	if !ok {
 		return failure(422, "invalid_recommendation_preferences")
 	}
@@ -241,11 +287,13 @@ func (s *server) saveRecommendationPreferences(w http.ResponseWriter, r *http.Re
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	writeJSON(w, 200, settings)
+	s.writeRecommendationPreferences(w, r, settings)
 	return nil
 }
 
-const recTrackJSON = `v.metadata || jsonb_build_object('id',v.id,'library_id',v.library_id,'path',v.relative_path,'loved',v.loved,'play_count',v.play_count,'listened_ms',v.listened_ms,'last_played_at',v.last_played_at)`
+const recTrackJSON = `v.metadata || jsonb_build_object('id',v.id,'library_id',v.library_id,'path',v.relative_path,
+ 'label',coalesce(v.metadata->>'label',''),'catalog_number',coalesce(v.metadata->>'catalog_number',''),
+ 'loved',v.loved,'play_count',v.play_count,'listened_ms',v.listened_ms,'last_played_at',v.last_played_at)`
 
 func (s *server) recommendationRankings(w http.ResponseWriter, r *http.Request, u user) error {
 	q := r.URL.Query()
@@ -272,9 +320,9 @@ func (s *server) recommendationRankings(w http.ResponseWriter, r *http.Request, 
 	if offset > 1_000_000 {
 		return failure(422, "invalid_pagination")
 	}
-	source := `SELECT st.track_id,sum(st.play_count)::bigint AS plays,sum(st.listened_ms)::bigint AS listened FROM user_track_state st JOIN users usr ON usr.id=st.user_id WHERE usr.enabled AND ($4='community' OR st.user_id=$1) GROUP BY st.track_id HAVING sum(st.play_count)>0 OR sum(st.listened_ms)>0`
+	source := `SELECT st.track_id,sum(st.play_count)::bigint AS plays,sum(st.listened_ms)::bigint AS listened FROM user_track_state st JOIN users usr ON usr.id=st.user_id WHERE usr.enabled AND ($4='community' OR st.user_id=$1) GROUP BY st.track_id`
 	if period != "all" {
-		source = `SELECT st.track_id,sum(CASE WHEN st.counted THEN 1 ELSE 0 END)::bigint AS plays,sum(st.reported_ms)::bigint AS listened FROM listening_sessions st JOIN users usr ON usr.id=st.user_id WHERE usr.enabled AND ($4='community' OR st.user_id=$1) AND st.started_at>=now()-($5::int*interval '1 day') GROUP BY st.track_id HAVING sum(CASE WHEN st.counted THEN 1 ELSE 0 END)>0 OR sum(st.reported_ms)>0`
+		source = `SELECT st.track_id,sum(CASE WHEN st.counted THEN 1 ELSE 0 END)::bigint AS plays,sum(st.reported_ms)::bigint AS listened FROM listening_sessions st JOIN users usr ON usr.id=st.user_id WHERE usr.enabled AND ($4='community' OR st.user_id=$1) AND st.started_at>=now()-($5::int*interval '1 day') GROUP BY st.track_id`
 	}
 	days := 0
 	if period != "all" {
@@ -304,7 +352,7 @@ func (s *server) recommendationRankings(w http.ResponseWriter, r *http.Request, 
 			reason += fmt.Sprintf("listening in the last %d days", days)
 		}
 	}
-	query := `WITH visible AS (` + visibleTracks + `), stats AS (` + source + `), numbered AS (SELECT ` + recTrackJSON + ` AS track,stats.plays,stats.listened,row_number() OVER(ORDER BY stats.` + order + ` DESC,stats.listened DESC,v.id) AS rank FROM visible v JOIN stats ON stats.track_id=v.id WHERE v.metadata->>'status'='available') SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(jsonb_build_object('rank',rank,'track',track,'play_count',plays,'listened_ms',listened,'reason',$6::text) ORDER BY rank),'[]') FROM numbered WHERE rank>$7 AND rank<=$7::bigint+$8::bigint`
+	query := `WITH visible AS (` + visibleTracks + `), stats AS (` + source + `), numbered AS (SELECT ` + recTrackJSON + ` AS track,stats.plays,stats.listened,row_number() OVER(ORDER BY stats.` + order + ` DESC,stats.listened DESC,v.id) AS rank FROM visible v JOIN stats ON stats.track_id=v.id WHERE v.metadata->>'status'='available' AND stats.` + order + `>0) SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(jsonb_build_object('rank',rank,'track',track,'play_count',plays,'listened_ms',listened,'reason',$6::text) ORDER BY rank),'[]') FROM numbered WHERE rank>$7 AND rank<=$7::bigint+$8::bigint`
 	// The all-time branch does not otherwise reference the interval parameter.
 	if period == "all" {
 		query = strings.Replace(query, "usr.enabled AND ($4=", "usr.enabled AND $5::int=0 AND ($4=", 1)

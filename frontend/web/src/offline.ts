@@ -152,7 +152,11 @@ export function setOfflineAccount(user: User, remember = true) {
   offlineAccess = !remember;
   rememberedCleared = false;
   try {
-    if (remember) localStorage.setItem(SESSION, JSON.stringify({ user, time: Date.now() }));
+    if (remember) {
+      const { id, username, display_name, language, profile, enabled, version } = user;
+      const identity: User = { id, username, display_name, language, profile, enabled, version };
+      localStorage.setItem(SESSION, JSON.stringify({ user: identity, time: Date.now() }));
+    }
   } catch {
     /* optional */
   }

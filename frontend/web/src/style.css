@@ -2129,6 +2129,12 @@ button:enabled:active {
   border-radius: inherit;
 }
 .fullscreen-metadata {
+  --track-title-size: clamp(23px, 2.3vw, 32px);
+  --favorite-size: 48px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--favorite-size);
+  column-gap: 6px;
+  align-items: center;
   min-width: 0;
   width: min(100%, 400px, 46vh);
 }
@@ -2137,11 +2143,11 @@ button:enabled:active {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: clamp(23px, 2.3vw, 32px);
+  font-size: var(--track-title-size);
   letter-spacing: -0.6px;
   line-height: 1.4;
   font-weight: 650;
-  margin: 0 0 12px;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .fullscreen-metadata p {
@@ -2150,6 +2156,7 @@ button:enabled:active {
   color: var(--muted);
 }
 .fullscreen-subtitles {
+  grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
   gap: 0;
@@ -2512,7 +2519,6 @@ button:enabled:active {
   }
   .fullscreen-metadata h1 {
     font-size: 22px;
-    margin-bottom: 6px;
   }
   .fullscreen-metadata p,
   .fullscreen-subtitles {
@@ -2587,6 +2593,14 @@ button:enabled:active {
   }
   .fullscreen-controls .player-error {
     padding: 10px 20px;
+  }
+}
+@media (max-width: 760px) and (min-height: 651px) {
+  .fullscreen-metadata {
+    grid-template-columns: var(--favorite-size) minmax(0, 1fr) var(--favorite-size);
+  }
+  .fullscreen-metadata h1 {
+    grid-column: 2;
   }
 }
 @media (max-width: 760px) and (max-height: 650px) {
@@ -2903,20 +2917,14 @@ textarea {
   border: 0;
   padding: 6px;
 }
-.fullscreen-metadata {
-  position: relative;
-  padding-right: 44px;
-}
 .fullscreen-metadata > .favorite-button {
-  position: absolute;
-  right: 0;
-  top: 0;
+  grid-row: 1;
+  grid-column: -2;
   padding: 10px 8px;
   border: 0;
   color: var(--muted);
   background: transparent;
-  min-width: 48px;
-  min-height: 48px;
+  min-height: var(--favorite-size);
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -3187,14 +3195,7 @@ textarea {
   .queue-panel li {
     gap: 5px;
   }
-  .fullscreen-metadata {
-    padding-right: 0;
-  }
-  .fullscreen-metadata h1 {
-    padding: 0 30px;
-  }
   .fullscreen-metadata > .favorite-button {
-    right: -5px;
     padding: 6px;
   }
   .fullscreen-metadata > .favorite-button svg {
@@ -4919,7 +4920,6 @@ textarea {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    margin-bottom: 4px;
   }
   .fullscreen-metadata > span,
   .fullscreen-subtitles {
@@ -6507,6 +6507,9 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   }
   .fullscreen-player[data-player-kind='music'] .fullscreen-metadata {
     width: min(100%, 500px, max(280px, var(--art-size)));
+    /* Keep the artwork still when a short title follows a two-line one. */
+    grid-template-rows: calc(2.8 * var(--track-title-size)) auto;
+    row-gap: 6px;
   }
 }
 /* The dismiss layer must stay invisible; the global button:hover fill would otherwise cover the stage. */

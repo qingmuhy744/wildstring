@@ -75,6 +75,10 @@
 - 「从第一期开始追更」把节目顺序改成从旧到新并跳到最早未听，不把整季倒进待播。
 - 设置存在服务端。分发发生在抓取事务里。
 
+添加 RSS、关注已有节目和 OPML 导入使用同一套初始规则。后续抓取按保存的节目规则或账号默认值分发。用户移除单独规则后，该节目重新沿用账号默认值。
+
+从 SQLite 导入时保留账号默认值、节目规则与原有待播顺序。已升级的 PostgreSQL 实例会在[一次性迁移](../backend-go/podcast_import.go)中转换仍按旧格式保存的规则，并为已关注且缺少单独规则的连载补上原先生效的忽略设置。已被整份保存覆盖的旧规则需要对照原备份核对。
+
 Web 按打开规则面板时的顺序展示已关注节目。修改规则不让当前行跳位，重开后启用自动待播的节目排在前面。批量操作提供全部三种规则，部分选中时显示半选，保存失败只回滚和保留失败项的选择。
 
 Web 在「待播列表 → 新集自动加入待播」顶部提供「新关注节目默认」。可以选择仅关注、自动加到队尾或自动加到最前。修改时，Web 在同一次偏好保存中为当前已关注且没有单独规则的节目写入修改前的有效规则，包括续播设置。已有单独规则、历史单集和待播顺序保持不变。此后新关注的普通节目使用新默认，连载节目沿用上面的初始规则。接口的 `default_action` 仍是未单独设置节目的动态默认值。
@@ -114,7 +118,7 @@ Web 在「待播列表 → 新集自动加入待播」顶部提供「新关注�
 
 没有 `/podcasts/inbox`。调用它按未注册路由处理。
 
-`GET /podcasts/queue` 返回 `{version, device_id, items:[{episode_id, origin, added_at}], updated_at, notice}`。`notice` 为空字符串，或 `queue_full`。`added_at` 为服务端入队时间，历史条目缺失时退回该队列的 `updated_at`。删除节目时一并移除各账号队列中的该节目单集。读取时清理遗留或失权条目。两种清理均保留剩余顺序，并递增实际变化的队列版本。
+`GET /podcasts/queue` 返回 `{version, device_id, items:[{episode_id, origin, added_at}], updated_at, notice}`。`notice` 为空字符串，或 `queue_full`。`added_at` 为服务端入队时间，历史条目缺失时退回该队列的 `updated_at`。删除节目时一并移除各账号队列中的该节目单集。读取时清理遗留或失权条目。两种清理均保留剩余顺序，并递增实际变化的队列版本。旧设备写回时先清理失权条目，若版本已变化，冲突响应只返回仍可访问的单集。
 
 `PUT /podcasts/queue` 请求 `{version, device_id, items:[{episode_id, origin, added_at?}]}`，整份 CAS 替换。已存在的 `added_at` 保留，新条目由服务端补写，`added_at: null` 与缺省同等。成功响应带 `notice: ""`。版本落后返回 409 `{"detail":{"code":"podcast_queue_conflict","current":{...}}}`。含失效或不可访问单集时整份请求返回 422，`detail` 提供 `code: "episode_unavailable"`、首个 `episode_id` 和完整 `dropped_episode_ids`，原队列和版本保持不变。冲突后客户端保留本机队列并给出三个动作：用服务器版本、用本机覆盖、仅保留本机且暂不覆盖。不静默覆盖。
 

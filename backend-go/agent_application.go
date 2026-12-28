@@ -19,10 +19,13 @@ type agentAutomaticContext struct{}
 
 func agentAllowedApplicationKinds(u user) []string {
 	if u.Profile == "owner" {
-		return []string{"playlist", albumDraftKind, "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation", reviewKindPodcastTranscript}
+		return []string{"playlist", albumDraftKind, "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation", reviewKindPodcastTranscript, reviewKindBookTranscript}
 	}
 	if u.Profile == "librarian" {
-		return []string{"playlist", albumDraftKind, reviewKindPodcastTranscript}
+		return []string{"playlist", albumDraftKind, reviewKindPodcastTranscript, reviewKindBookTranscript}
+	}
+	if u.Profile == "editor" {
+		return []string{"playlist", reviewKindBookTranscript}
 	}
 	return []string{"playlist"}
 }
@@ -125,7 +128,7 @@ func (s *server) agentMaybeAutoApply(r *http.Request, u user, id, kind string, d
 	}
 	clone := r.Clone(context.WithValue(r.Context(), agentAutomaticContext{}, true))
 	arguments := object{"version": 1, "idempotency_key": "auto:" + id + ":1"}
-	if kind == albumDraftKind || kind == "metadata_batch" || kind == "cover" || kind == reviewKindPodcastTranscript {
+	if kind == albumDraftKind || kind == "metadata_batch" || kind == "cover" || kind == reviewKindPodcastTranscript || kind == reviewKindBookTranscript {
 		var draft struct {
 			PreviewDigest string `json:"preview_digest"`
 		}

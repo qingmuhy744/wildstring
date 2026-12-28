@@ -21,41 +21,6 @@ ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS choice_version intege
 ALTER TABLE music_cover_overrides ADD COLUMN IF NOT EXISTS source_url text;
 `
 
-func (imp *sqliteImporter) importTrackCover(ctx context.Context, path, managed, format string, size int64) (string, string, error) {
-	source, err := os.OpenRoot(musicAlbumFolder(path))
-	if err != nil {
-		return "", "", err
-	}
-	defer source.Close()
-	name, err := filepath.Rel(source.Name(), path)
-	if err != nil {
-		return "", "", err
-	}
-	audio, err := source.Open(name)
-	if err != nil {
-		return "", "", err
-	}
-	info, probe, native, probeErr := probeAudioWithFallback(ctx, audio, size, format, path)
-	audio.Close()
-	media := imp.opts.mediaDir
-	if len(info.CoverData) > 0 {
-		rel, err := saveNativeCoverBytes(managed, media, info.CoverData, info.CoverExt)
-		return rel, "embedded", err
-	}
-	// A broken track can still have a valid sidecar.
-	if !native && probeErr == nil {
-		if data := readEmbeddedMusicCover(ctx, path, probe); len(data) > 0 {
-			rel, err := saveNativeCoverBytes(managed, media, data, coverExt(data))
-			return rel, "embedded", err
-		}
-	}
-	rel, origin, err := importSidecarCover(source, managed, media, name)
-	if err == nil && rel == "" && filepath.Dir(name) != "." {
-		return importSidecarCover(source, managed, media, filepath.Base(name))
-	}
-	return rel, origin, err
-}
-
 func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) error {
 	if err := imp.transferTables(ctx, tx, []sqliteTable{
 		{"provider_seen", "music_provider_seen", "track_id"},
@@ -79,6 +44,8 @@ func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) er
 		name    string
 		migrate func(context.Context, pgx.Tx) error
 	}{
+		{"intake_settings", imp.migrateIntakeSettings},
+		{"intake_items", imp.migrateIntakeItems},
 		{"artwork_choices", imp.migrateMusicArtwork},
 		{"loudness_analysis", imp.migrateMusicLoudness},
 		{"lastfm_users", imp.migrateLastfmUsers},
@@ -96,28 +63,45 @@ func (imp *sqliteImporter) migrateMusicExtras(ctx context.Context, tx pgx.Tx) er
 	return nil
 }
 
-func (imp *sqliteImporter) copyMusicArtwork(key string, candidates []string) (string, error) {
+func matchesMusicArtwork(key, path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
+		return false, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]) == key && validMusicCover(data), nil
+}
+
+func (imp *sqliteImporter) copyMusicArtwork(key, track string) (string, error) {
+	candidates := []string{filepath.Join(imp.opts.dataDir, "artwork", key)}
+	if folder := imp.trackDirs[track]; folder != "" {
+		dir := filepath.Join(folder, portableDir)
+		candidates = append(candidates, filepath.Join(dir, "covers", key+".jpg"), filepath.Join(dir, "cover.jpg"))
+	}
 	for _, candidate := range candidates {
-		st, e := os.Stat(candidate)
-		if e != nil || !st.Mode().IsRegular() || st.Size() > 8<<20 {
-			continue
+		ok, err := matchesMusicArtwork(key, candidate)
+		if err != nil {
+			return "", err
 		}
-		data, e := os.ReadFile(candidate)
-		if e != nil {
-			return "", e
+		if ok {
+			return imp.transferMedia(candidate, filepath.Join("provider-covers", key+".jpg"))
 		}
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != key || !validMusicCover(data) {
-			continue
-		}
-		return imp.transferMedia(candidate, filepath.Join("provider-covers", key+".jpg"))
 	}
 	return "", nil
 }
 
 func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) error {
-	rows, err := imp.sdb.QueryContext(ctx, `SELECT a.track_id,a.filename,a.mode,a.version,a.source_url,t.library_id,t.path
-        FROM artwork_choices a JOIN tracks t ON t.id=a.track_id`)
+	rows, err := imp.sdb.QueryContext(ctx, `SELECT track_id,filename,mode,version,source_url FROM artwork_choices`)
 	if err != nil {
 		return err
 	}
@@ -125,26 +109,21 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 	copied := map[string]string{}
 	total, skipped := 0, 0
 	for rows.Next() {
-		var id, mode, library, path string
+		var id, mode string
 		var filename, source *string
 		var version int
-		if err = rows.Scan(&id, &filename, &mode, &version, &source, &library, &path); err != nil {
+		if err = rows.Scan(&id, &filename, &mode, &version, &source); err != nil {
 			return err
 		}
 		total++
-		if filename == nil || !portableDigest.MatchString(*filename) || !imp.trackIDs[id] {
+		if _, ok := imp.trackDirs[id]; !ok || filename == nil || !portableDigest.MatchString(*filename) {
 			skipped++
 			continue
 		}
 		key := *filename
 		cover := copied[key]
 		if cover == "" {
-			folder := filepath.Join(imp.libRoots[library], musicAlbumFolder(path), portableDir)
-			candidates := []string{filepath.Join(imp.opts.dataDir, "artwork", key)}
-			if filepath.IsLocal(path) && imp.libRoots[library] != "" {
-				candidates = append(candidates, filepath.Join(folder, "covers", key+".jpg"), filepath.Join(folder, "cover.jpg"))
-			}
-			cover, err = imp.copyMusicArtwork(key, candidates)
+			cover, err = imp.copyMusicArtwork(key, id)
 			if err != nil {
 				return err
 			}
@@ -152,7 +131,7 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 		}
 		if cover == "" {
 			skipped++
-			imp.mediaStats.missing++
+			imp.missingMedia("track artwork", id)
 			continue
 		}
 		if tx == nil {
@@ -178,9 +157,8 @@ func (imp *sqliteImporter) migrateMusicArtwork(ctx context.Context, tx pgx.Tx) e
 	return nil
 }
 
-// Python hashes json.dumps([path, size, mtime_ns]). SQLite's json_quote escapes
-// controls and quotes, but Python also escapes non-ASCII UTF-16 code units.
-func sqliteLoudnessVersion(quoted string, size, mtime int64) string {
+// Python json.dumps escapes non-ASCII UTF-16 code units by default.
+func sqliteASCIIJSON(quoted string) string {
 	var path strings.Builder
 	for _, unit := range utf16.Encode([]rune(quoted)) {
 		if unit >= 127 {
@@ -189,7 +167,12 @@ func sqliteLoudnessVersion(quoted string, size, mtime int64) string {
 			path.WriteByte(byte(unit))
 		}
 	}
-	data := fmt.Sprintf("[%s, %d, %d]", path.String(), size, mtime)
+	return path.String()
+}
+
+// Python hashes json.dumps([path, size, mtime_ns]).
+func sqliteLoudnessVersion(quoted string, size, mtime int64) string {
+	data := fmt.Sprintf("[%s, %d, %d]", sqliteASCIIJSON(quoted), size, mtime)
 	sum := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(sum[:])
 }
@@ -215,7 +198,7 @@ func (imp *sqliteImporter) migrateMusicLoudness(ctx context.Context, tx pgx.Tx) 
 			return err
 		}
 		total++
-		if owner == nil || !imp.trackIDs[id] || !imp.userIDs[*owner] {
+		if _, ok := imp.trackDirs[id]; !ok || owner == nil || !imp.userIDs[*owner] {
 			skipped++
 			continue
 		}

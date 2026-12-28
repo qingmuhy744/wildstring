@@ -94,9 +94,9 @@ internal fun TrackInfoSheet(
         R.string.album_artists to track.albumArtistCredit,
         R.string.track_info_release_date to track.releaseDate.orEmpty(),
         R.string.track_info_original_date to track.originalDate.orEmpty(),
-        R.string.track_info_catalog_number to track.catalogNumber,
+        R.string.track_info_catalog_number to track.catalogNumber.orEmpty(),
     ).filter { it.second.isNotBlank() }
-    val hasDetails = track.format.isNotBlank() || release.isNotEmpty() || track.label.isNotBlank() || track.description.isNotBlank() ||
+    val hasDetails = track.format.isNotBlank() || release.isNotEmpty() || !track.label.isNullOrBlank() || track.description.isNotBlank() ||
         track.tags.isNotEmpty() || track.genres.isNotEmpty() || credits.isNotEmpty() || artist != track.artist
 
     MusicInfoSheet(R.string.track_info, "track-info", onDismiss, headerAction = {
@@ -162,7 +162,7 @@ internal fun TrackInfoSheet(
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
             }
         }
-        if (track.label.isNotBlank()) {
+        if (!track.label.isNullOrBlank()) {
             MetadataField(R.string.track_info_label) { field ->
                 MetadataLink(field, track.label,
                     enabled = supportsRichMetadataFilters && track.label.codePointCount(0, track.label.length) <= 256,

@@ -350,9 +350,15 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"Fixture"`) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	w = call("PUT", metadataPath, `{"version":1,"overrides":{"title":"Renamed","artists":["New Artist"]}}`, "owner", lib.ID)
+	w = call("PUT", metadataPath, `{"version":1,"overrides":{"title":"Renamed","artists":["New Artist"],"label":null,"catalog_number":null}}`, "owner", lib.ID)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"Renamed"`) {
 		t.Fatal(w.Code, w.Body.String())
+	}
+	// Explicit metadata clears must not send null to older Android players.
+	w = call("GET", "/api/v1/tracks/"+track, "", "owner", lib.ID)
+	var playback object
+	if err := json.Unmarshal(w.Body.Bytes(), &playback); err != nil || playback["label"] != "" || playback["catalog_number"] != "" {
+		t.Fatalf("cleared release fields in playback: %s", w.Body.String())
 	}
 	w = call("PUT", metadataPath, `{"version":1,"overrides":{}}`, "owner", lib.ID)
 	if w.Code != 409 {

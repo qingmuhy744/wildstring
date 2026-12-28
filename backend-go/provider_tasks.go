@@ -525,10 +525,11 @@ func (s *server) providerApply(w http.ResponseWriter, r *http.Request, u user) e
 	var id, provider, release string
 	var version int
 	var snapshot []byte
+	var sourceURL string
 	suggestion := r.PathValue("suggestion")
-	err = tx.QueryRow(ctx, `SELECT track_id,metadata_version,fields,provider,coalesce(match->>'release_id','')
+	err = tx.QueryRow(ctx, `SELECT track_id,metadata_version,fields,provider,source_url,coalesce(match->>'release_id','')
 		FROM music_provider_suggestions WHERE id=$1 AND status='pending' FOR UPDATE`,
-		suggestion).Scan(&id, &version, &snapshot, &provider, &release)
+		suggestion).Scan(&id, &version, &snapshot, &provider, &sourceURL, &release)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "suggestion_not_found")
 	}
@@ -567,7 +568,7 @@ func (s *server) providerApply(w http.ResponseWriter, r *http.Request, u user) e
 	if err = providerReleaseConflict(ctx, tx, id, provider, release, body.Fields); err != nil {
 		return err
 	}
-	doc, err := saveMetadataEdit(ctx, tx, id, version, overrides, track)
+	doc, err := saveMetadataWithHistory(ctx, tx, id, version, overrides, track, u.ID, provider+":"+sourceURL, suggestion)
 	if err != nil {
 		return err
 	}
