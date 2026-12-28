@@ -154,12 +154,14 @@ class LoginDevicesTest {
             return
         }
         fixture { vm, url ->
-            val server = compose.onAllNodes(hasSetTextAction())[0]
-            server.performTextClearance()
+            compose.runOnIdle { vm.clearConnectionError() }
             capture("login-form")
+            val server = compose.onAllNodes(hasSetTextAction())[0]
+            server.performClick().performTextClearance()
             compose.onNode(hasText(uiString(R.string.qr_login)) and hasClickAction()).performScrollTo().performClick()
-            server.assertIsFocused()
-            compose.onNodeWithText(uiString(R.string.qr_server_required), useUnmergedTree = true).assertExists()
+            val field = server.assertIsFocused().fetchSemanticsNode()
+            assertTrue("Server address must be fully visible", field.boundsInRoot.height >= field.size.height - 1f)
+            compose.onNodeWithText(uiString(R.string.qr_server_required), useUnmergedTree = true).assertIsDisplayed()
             assertTrue(requests.none { it.path?.endsWith("/qr/start") == true })
             capture("login-address-hint")
             server.performTextReplacement(url)

@@ -488,12 +488,9 @@ interface BookshelfDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveAudioChapters(chapters: List<BookAudiobookChapterEntity>)
 
-    @Query("DELETE FROM bookshelf_audio_chapters WHERE owner = :owner AND bookId = :bookId")
-    suspend fun clearAudioChapters(owner: String, bookId: String)
-
     @Transaction
     suspend fun replaceAudioChapters(owner: String, bookId: String, chapters: List<BookAudiobookChapterEntity>) {
-        clearAudioChapters(owner, bookId)
+        clearBookAudioChapters(owner, bookId)
         saveAudioChapters(chapters)
     }
 
@@ -514,14 +511,6 @@ interface BookshelfDao {
         clearAnnotations(owner, bookId)
         items.forEach { saveAnnotation(it) }
     }
-    @Query("DELETE FROM bookshelf_ebook_chapters WHERE owner = :owner")
-    suspend fun clearEbookChapters(owner: String)
-    @Query("DELETE FROM bookshelf_audio_chapters WHERE owner = :owner")
-    suspend fun clearAudioChapters(owner: String)
-    @Query("DELETE FROM bookshelf_progress WHERE owner = :owner")
-    suspend fun clearProgress(owner: String)
-    @Query("DELETE FROM bookshelf_annotations WHERE owner = :owner")
-    suspend fun clearOwnerAnnotations(owner: String)
     @Query("DELETE FROM bookshelf_books WHERE owner = :owner AND bookId = :bookId")
     suspend fun deleteSummary(owner: String, bookId: String)
     @Query("DELETE FROM bookshelf_audio_chapters WHERE owner = :owner AND bookId = :bookId")
@@ -535,14 +524,6 @@ interface BookshelfDao {
         clearBookAudioChapters(owner, bookId)
         clearBookProgress(owner, bookId)
         clearAnnotations(owner, bookId)
-    }
-    @Transaction
-    suspend fun clearOwner(owner: String) {
-        clearBooks(owner)
-        clearEbookChapters(owner)
-        clearAudioChapters(owner)
-        clearProgress(owner)
-        clearOwnerAnnotations(owner)
     }
     @Query("DELETE FROM bookshelf_books")
     suspend fun dropBooks()

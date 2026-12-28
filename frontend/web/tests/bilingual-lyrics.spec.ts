@@ -115,6 +115,8 @@ test('确认在线歌词后正在显示的播放器立即更新语言数据', as
   const first = cards.filter({ has: page.getByRole('link', { name: '曲库版本' }) });
   const alternate = cards.filter({ has: page.getByRole('link', { name: '同名候选' }) });
   const firstPreview = first.getByRole('button', { name: '预览歌词', exact: true });
+  const useLyrics = first.getByRole('button', { name: '使用此歌词', exact: true });
+  await expect(useLyrics).toBeEnabled();
   const beforeOpening = await audio(page);
   // Sample after Playwright has scrolled the button into view, before React expands the preview.
   const scrollFrames = await editorBody.evaluateHandle((node) => ({
@@ -184,13 +186,17 @@ test('确认在线歌词后正在显示的播放器立即更新语言数据', as
   await expect(offset).toHaveValue('0');
   await offsetControls.getByRole('button', { name: '+200ms', exact: true }).click();
   await expect(offset).toHaveValue('200');
-  const useLyrics = first.getByRole('button', { name: '使用此歌词', exact: true });
+  const applyBounds = await useLyrics.boundingBox();
+  const lyricsBounds = await list.boundingBox();
+  expect(applyBounds!.y + applyBounds!.height).toBeLessThanOrEqual(lyricsBounds!.y);
   await useLyrics.click();
   await expect(first.getByRole('status')).toBeVisible();
   await expect(useLyrics).toBeEnabled();
+  await expect(offset).toHaveValue('200');
   expect(appliedOffsets).toEqual([200]);
   await useLyrics.click();
   await expect(first.getByRole('status')).toContainText('已保存选中的歌词');
+  await expect(first.getByRole('button', { name: '已使用', exact: true })).toBeDisabled();
   expect(appliedOffsets).toEqual([200, 200]);
   await expect.poll(() => applied).toBe(true);
   await editor.getByRole('button', { name: '关闭歌曲编辑', exact: true }).click();
@@ -240,4 +246,57 @@ test('单曲联网歌词查询保留已有候选，完成后恢复查询', async
   await expect(panel).toContainText('合成艺人');
   await expect(search).toBeEnabled({ timeout: 10000 });
   await expect(panel).toContainText('合成艺人');
+});
+
+test('直接使用另一条歌词不带入预览偏移，保存中禁止重复提交，刷新失败保留成功反馈', async ({
+  page,
+}) => {
+  await login(page);
+  let saved = false;
+  const requests: number[] = [];
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  await page.route('**/api/v1/manage/tracks/*/online-lyrics', (route) => {
+    if (saved) return route.fulfill({ status: 503, json: {} });
+    const items = ['one', 'two'].map((id) => ({
+      id,
+      plugin_id: 'test',
+      source_url: 'https://example.invalid/',
+      lyrics_version: 1,
+      file_version: '0'.repeat(64),
+      line_count: 2,
+      match: { title: id, artists: ['合成艺人'], score: 1, duration_difference_ms: 0 },
+      normalized: { ...fixture, format: 'lrc' },
+    }));
+    return route.fulfill({ json: { items, jobs: [] } });
+  });
+  await page.route('**/api/v1/manage/lyric-candidates/two/apply', async (route) => {
+    requests.push(route.request().postDataJSON().offset_ms);
+    await pending;
+    saved = true;
+    await route.fulfill({ json: { version: 2 } });
+  });
+  await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+  await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+  await editor.getByRole('button', { name: '歌词', exact: true }).click();
+  const cards = editor.locator('.lyric-candidate');
+  await cards.first().getByRole('button', { name: '预览歌词', exact: true }).click();
+  await cards.first().getByRole('button', { name: '+500ms', exact: true }).click();
+  const target = cards.nth(1);
+  await expect(target.getByRole('list')).toHaveCount(0);
+  await target.getByRole('button', { name: '使用此歌词', exact: true }).click();
+  try {
+    await expect(target.getByRole('button', { name: '正在保存…', exact: true })).toBeDisabled();
+    await expect(
+      cards.first().getByRole('button', { name: '使用此歌词', exact: true }),
+    ).toBeDisabled();
+  } finally {
+    complete();
+  }
+  await expect(target.getByRole('status')).toContainText('已保存歌词，候选列表刷新失败');
+  await expect(target.getByRole('button', { name: '已使用', exact: true })).toBeDisabled();
+  expect(requests).toEqual([0]);
 });

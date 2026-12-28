@@ -18,6 +18,20 @@ export const test = base.extend({
   },
 });
 
+export async function expectSidebarAligned(page: Page) {
+  // The viewport changes before ResizeObserver updates the sidebar inset.
+  // Compare both edges in one layout pass, retaining the one-pixel limit.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const nav = document.querySelector('.sidebar')!.getBoundingClientRect();
+        const bar = document.querySelector('.player')!.getBoundingClientRect();
+        return Math.abs(nav.bottom - bar.top);
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+}
+
 export async function section(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
   if (name === '助手设置') {
@@ -111,10 +125,11 @@ export async function podcastCatalog(page: Page) {
 }
 
 export async function leaveSettings(page: Page) {
-  for (let step = 0; step < 2; step++) {
-    const back = page.locator('.settings-center:visible .settings-back');
-    if (!(await back.isVisible())) break;
+  const back = page.locator('.settings-center:visible .settings-back');
+  if (await page.locator('.personal-settings .settings-content').isVisible()) await back.click();
+  if (await back.isVisible()) {
     await back.click();
+    await expect(back).toBeHidden();
   }
 }
 export async function personalCategory(page: Page, category: string) {
@@ -166,13 +181,21 @@ export async function manageTab(page: Page, tab: string) {
   };
   const root = page.locator('.management');
   if (!(await root.isVisible())) await section(page, '管理中心');
-  if (await root.locator('.settings-content').isVisible())
-    await root.locator('.settings-back').click();
-  await root.getByRole('button', { name: new RegExp(`^${categories[tab]}`) }).click();
+  await expect(root).toBeVisible();
+  const category = categories[tab];
+  const picker = root.getByRole('combobox', { name: '设置分类' });
+  if (await picker.isVisible()) {
+    await picker.selectOption({ label: category });
+  } else {
+    await root
+      .getByRole('navigation', { name: '设置分类' })
+      .getByRole('button', { name: category, exact: true })
+      .click();
+  }
   if (tab === '算力节点') return;
   await root
     .getByRole('navigation', { name: '管理分类' })
-    .getByRole('button', { name: tab, exact: true })
+    .getByRole('button', { name: tab === '下载管理' ? /^下载管理/ : tab, exact: true })
     .click();
 }
 

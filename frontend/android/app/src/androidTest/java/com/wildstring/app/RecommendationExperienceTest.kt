@@ -18,10 +18,12 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class RecommendationExperienceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
-    private class Fixture(val canAddPodcasts: Boolean = true, val profile: String = "owner", val directoryCount: Int = 1) : java.io.Closeable {
+    private class Fixture(@Volatile var canAddPodcasts: Boolean = true, val profile: String = "owner", val directoryCount: Int = 1) : java.io.Closeable {
         val server = MockWebServer(); val requests = ConcurrentLinkedQueue<Pair<String, String>>()
         val track = """{"id":"local-a","library_id":"mountain","title":"真实本库歌曲","artists":["合成艺人"],"album":"合成专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
         val concert = """{"id":"local-b","title":"真实本库歌曲","artists":["合成艺人"],"album":"现场专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
@@ -47,6 +49,7 @@ class RecommendationExperienceTest {
         }
         var wanted = false
         @Volatile var podcastAdded = false
+        @Volatile var catalogGate: CountDownLatch? = null
         @Volatile var directoryThrottled = false
         val podcast = """{"can_manage":${profile == "owner"},"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
         val episode = """{"id":"explore-episode","podcast_id":"explore-show","guid":"episode-1","title":"探索后的第一集","audio_url":"https://podcast.example/episode.mp3","duration_seconds":1800,"pub_date":"2026-11-01T00:00:00Z"}"""
@@ -64,7 +67,10 @@ class RecommendationExperienceTest {
                     val user = """{"id":"experience-user","username":"alice","profile":"$profile","enabled":true,"version":1}"""
                     if (path.endsWith("/auth/login")) return@synchronized json(user).setHeader("Set-Cookie", "wildstring_session=experience; Path=/; Max-Age=3600; HttpOnly")
                     if (path.endsWith("/auth/status")) { val connected = request.getHeader("Cookie")?.contains("experience") == true; return@synchronized json("""{"configured":true,"authenticated":$connected,"user":${if (connected) user else "null"}}""") }
-                    if (path.endsWith("/podcasts/catalog-settings")) return@synchronized json("""{"can_add":$canAddPodcasts,"allow_user_subscriptions":$canAddPodcasts,"version":1}""")
+                    if (path.endsWith("/podcasts/catalog-settings")) {
+                        catalogGate?.await(15, TimeUnit.SECONDS)
+                        return@synchronized json("""{"can_add":$canAddPodcasts,"allow_user_subscriptions":$canAddPodcasts,"version":1}""")
+                    }
                     if (path.endsWith("/podcasts/discover") || path.endsWith("/podcasts/search")) {
                         if (directoryThrottled) return@synchronized json("""{"detail":{"code":"podcast_search_upstream_rate_limited","retry_after":60}}""").setResponseCode(429)
                         val results = (0 until directoryCount).joinToString(",") { index ->
@@ -474,7 +480,10 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("assistant-paused-player").assertIsDisplayed().performClick()
                 assertEquals(entry, vm.state.value.entryId)
                 assertFalse(vm.state.value.playing)
-                compose.onNodeWithContentDescription(uiString(R.string.play), useUnmergedTree = true).performClick()
+                // The paused mini bar remains composed beneath the assistant, but only the foreground
+                // transport should expose a Play action to users.
+                compose.onNodeWithTag("mini-player-toggle").assertDoesNotExist()
+                compose.onNodeWithContentDescription(uiString(R.string.play)).performClick()
                 compose.waitUntil(5_000) { vm.state.value.playing }
                 InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("mini-player").fetchSemanticsNodes().isNotEmpty() }
@@ -587,7 +596,10 @@ class RecommendationExperienceTest {
                 assertFalse(fixture.podcastAdded)
                 assertTrue(fixture.requests.none { it.first.startsWith("POST /api/v1/podcasts?") })
                 capture("podcast-explore-preview-phone.png")
-                compose.onNodeWithContentDescription("返回探索列表").performClick()
+                // The tablet keeps the results beside the preview.
+                if (compose.onNodeWithTag("podcast-explore-12345").isDisplayed()) {
+                    compose.onNodeWithContentDescription("返回探索列表").assertDoesNotExist()
+                } else compose.onNodeWithContentDescription("返回探索列表").performClick()
                 compose.onNodeWithTag("podcast-explore-search").performTextInput("声音")
                 compose.waitUntil(10_000) { fixture.requests.any { it.first.startsWith("GET /api/v1/podcasts/search?q=") } }
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }
@@ -611,27 +623,6 @@ class RecommendationExperienceTest {
         }
     }
 
-    @Test fun podcastExploreCanRetryThrottlingButCannotBypassAddPermissions() {
-        Fixture(canAddPodcasts = false, profile = "user").use { fixture ->
-            fixture.directoryThrottled = true
-            val vm = connect(fixture)
-            compose.runOnIdle { vm.repository.clearDiscoveryCache() }
-            try {
-                compose.onNodeWithTag("nav-podcast").performClick()
-                compose.onNodeWithTag("podcast-open-explore").performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("播客目录暂时限制了请求，请稍后重试。").fetchSemanticsNodes().isNotEmpty() }
-                fixture.directoryThrottled = false
-                compose.onNodeWithText(uiString(R.string.retry), substring = false).performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithTag("podcast-explore-12345").performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-follow").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithTag("podcast-explore-follow").assertIsNotEnabled()
-                compose.onNodeWithText("管理员尚未开放添加节目").assertIsDisplayed()
-                assertFalse(fixture.podcastAdded)
-                assertTrue(fixture.requests.none { it.first.startsWith("POST /api/v1/podcasts?") })
-            } finally { cleanup(vm) }
-        }
-    }
     @Test fun followerOnlyWritesPersonalDownloadPreferences() {
         Fixture(profile = "user").use { fixture ->
             fixture.podcastAdded = true
@@ -671,12 +662,7 @@ class RecommendationExperienceTest {
                 val toggle = compose.onNodeWithTag("podcast-slow-download-switch")
                 compose.waitUntil(5_000) { toggle.isDisplayed() }
                 // The list still says off. The settings endpoint says on.
-                toggle.assertIsOn()
-                for (theme in listOf("light", "dark")) {
-                    compose.runOnIdle { vm.settings.appearance(theme) }
-                    capture("podcast-download-settings-$theme.png")
-                }
-                toggle.performClick()
+                toggle.assertIsOn().performClick()
                 compose.onNodeWithText(uiString(R.string.pod_dl_save)).performClick()
                 val endpoint = "PUT /api/v1/podcasts/explore-show/"
                 compose.waitUntil(5_000) { !toggle.isDisplayed() }
@@ -691,6 +677,65 @@ class RecommendationExperienceTest {
         }
     }
 
+    @Test fun podcastExploreKeepsAddUntilPolicyRefreshOnReturn() {
+        Fixture(profile = "user").use { fixture ->
+            fixture.podcastAdded = true
+            val vm = connect(fixture)
+            val refresh = CountDownLatch(1)
+            try {
+                val radio = compose.onNodeWithTag("nav-podcast")
+                val button = compose.onNodeWithTag("podcast-open-explore")
+                val add = uiString(R.string.pod_scr_explore_and_add)
+                radio.performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("探索测试节目").fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithContentDescription(add).fetchSemanticsNodes().isNotEmpty()
+                }
+                val bounds = button.assertIsDisplayed().getBoundsInRoot()
+                compose.onNodeWithTag("nav-library").performClick()
+                button.assertDoesNotExist()
+
+                fixture.catalogGate = refresh
+                fixture.canAddPodcasts = false
+                radio.performClick()
+                button.assertContentDescriptionEquals(add)
+                assertEquals(bounds, button.getBoundsInRoot())
+                capture("podcast-return-pending.png")
+                refresh.countDown()
+                val explore = uiString(R.string.pod_scr_explore)
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(explore).fetchSemanticsNodes().isNotEmpty() }
+                button.assertContentDescriptionEquals(explore)
+                assertEquals(bounds, button.getBoundsInRoot())
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                capture("podcast-return-revoked.png")
+            } finally {
+                refresh.countDown()
+                cleanup(vm)
+            }
+        }
+    }
+
+    @Test fun podcastExploreCanRetryThrottlingButCannotBypassAddPermissions() {
+        Fixture(canAddPodcasts = false, profile = "user").use { fixture ->
+            fixture.directoryThrottled = true
+            val vm = connect(fixture)
+            compose.runOnIdle { vm.repository.clearDiscoveryCache() }
+            try {
+                compose.onNodeWithTag("nav-podcast").performClick()
+                compose.onNodeWithTag("podcast-open-explore").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("播客目录暂时限制了请求，请稍后重试。").fetchSemanticsNodes().isNotEmpty() }
+                fixture.directoryThrottled = false
+                compose.onNodeWithText(uiString(R.string.retry), substring = false).performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("podcast-explore-12345").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-follow").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("podcast-explore-follow").assertIsNotEnabled()
+                compose.onNodeWithText("管理员尚未开放添加节目").assertIsDisplayed()
+                assertFalse(fixture.podcastAdded)
+                assertTrue(fixture.requests.none { it.first.startsWith("POST /api/v1/podcasts?") })
+            } finally { cleanup(vm) }
+        }
+    }
     @Test fun disabledSourcesCanBeRemovedWithoutLosingOtherPreferences() {
         Fixture().use { fixture ->
             fixture.capabilities = """{"sources":["personal","community","discovery","revisit"],"external_sources":[]}"""

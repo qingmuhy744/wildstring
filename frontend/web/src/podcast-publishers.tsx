@@ -19,58 +19,38 @@ export interface PublisherDetail {
   podcasts: PodcastSummary[];
 }
 
-export function PublisherAffiliation({
+export function PodcastByline({
   podcast,
-  canEdit,
   onOpen,
-  onSaved,
 }: {
   podcast: PodcastSummary;
-  canEdit: boolean;
   onOpen: (publisher: PodcastPublisher) => void;
-  onSaved: (detail: PodcastDetail) => void;
 }) {
   const { t } = useTranslation();
-  const [editing, setEditing] = useState(false);
+  const { publisher } = podcast;
+  const author = podcast.author.trim();
+  const separateAuthor = author && author.toLowerCase() !== publisher?.name.toLowerCase();
+  if (!author && !publisher) return null;
   return (
-    <>
-      <div className="podcast-publisher-affiliation">
-        <span>{t('podcastPublishers.label')}</span>
-        {podcast.publisher ? (
+    <div className="podcast-meta-subline">
+      {separateAuthor && <p className="podcast-meta-author">{author}</p>}
+      {publisher && (
+        <span className="podcast-publisher-affiliation">
+          {separateAuthor && t('podcastPublishers.label')}
           <button
             type="button"
             className="podcast-publisher-link"
-            onClick={() => onOpen(podcast.publisher!)}
+            onClick={() => onOpen(publisher)}
           >
-            {podcast.publisher.name}
+            {publisher.name}
           </button>
-        ) : (
-          <span className="publisher-unconfirmed">{t('podcastPublishers.unconfirmed')}</span>
-        )}
-        {canEdit && (
-          <button type="button" className="podcast-refresh-btn" onClick={() => setEditing(true)}>
-            {podcast.publisher
-              ? t('podcastPublishers.editAffiliation')
-              : t('podcastPublishers.confirmAffiliation')}
-          </button>
-        )}
-      </div>
-      {editing && (
-        <PublisherEditor
-          key={podcast.id}
-          podcast={podcast}
-          onClose={() => setEditing(false)}
-          onSaved={(detail) => {
-            onSaved(detail);
-            setEditing(false);
-          }}
-        />
+        </span>
       )}
-    </>
+    </div>
   );
 }
 
-function PublisherEditor({
+export function PublisherEditor({
   podcast,
   onClose,
   onSaved,

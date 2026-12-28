@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import {
   preferencesChanged,
   preferenceKey,
@@ -41,7 +42,7 @@ if (typeof window !== 'undefined') {
     }
   });
 }
-export function ThemeControl() {
+export function ThemeControl({ preview = false }: { preview?: boolean }) {
   const { t } = useTranslation();
   const [theme, setTheme] = useState<Theme>(savedTheme);
   useEffect(() => {
@@ -67,23 +68,48 @@ export function ThemeControl() {
       window.removeEventListener('wildstring:theme-changed', changed);
     };
   }, [theme]);
+  function choose(value: Theme) {
+    setTheme(value);
+    apply(value);
+    try {
+      writePreference(KEY, value);
+    } catch {
+      /* Device storage may be disabled. */
+    }
+    window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
+  }
+  if (preview)
+    return (
+      <fieldset className="theme-previews">
+        <legend>{t('theme.aria')}</legend>
+        <div>
+          {(['system', 'light', 'dark'] as const).map((mode) => (
+            <label key={mode}>
+              <span className={`theme-sample sample-${mode}`} aria-hidden="true">
+                <span />
+              </span>
+              <span>
+                <input
+                  type="radio"
+                  name="theme"
+                  value={mode}
+                  checked={theme === mode}
+                  onChange={() => choose(mode)}
+                />
+                {t(`theme.${mode}`)}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    );
   return (
     <label className="theme-control">
       <span>{t('theme.label')}</span>
       <select
         aria-label={t('theme.aria')}
         value={theme}
-        onChange={(event) => {
-          const value = event.target.value as Theme;
-          setTheme(value);
-          apply(value);
-          try {
-            writePreference(KEY, value);
-          } catch {
-            /* Device storage may be disabled. */
-          }
-          window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
-        }}
+        onChange={(event) => choose(event.target.value as Theme)}
       >
         <option value="system">{t('theme.system')}</option>
         <option value="light">{t('theme.light')}</option>
@@ -130,8 +156,7 @@ export function ThemeToggleCompact() {
       title={t('theme.compactTitle', { label })}
       aria-label={t('theme.compactAria', { label })}
     >
-      <span className="theme-toggle-dot" />
-      <span>{label}</span>
+      <Icon name={theme} />
     </button>
   );
 }

@@ -1,0 +1,3 @@
+<resources>
+    <string name="draft_too_long">Text is too long. Shorten it to %1$d characters or fewer.</string>
+</resources>

@@ -493,7 +493,7 @@
   .player:has(.cast-output-wrap) {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-    padding: 12px 16px 14px;
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
   }
 
   .player:has(.cast-output-wrap) .now-playing {

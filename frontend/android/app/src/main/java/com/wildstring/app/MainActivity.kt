@@ -1,5 +1,7 @@
 package com.wildstring.app
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -27,15 +29,17 @@ import com.wildstring.app.ui.androidLayoutMode
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val model: MusicViewModel by viewModels()
+    internal var onBookFind: (() -> Unit)? = null
     internal var onFind: (() -> Unit)? = null
     internal var onTogglePlayback: (() -> Unit)? = null
 
     // Focused controls receive keys first, including Space to activate a Compose button.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) DiagnosticLog.record("navigation", "back_key_down")
         if (currentFocus?.onCheckIsTextEditor() == true) return super.onKeyDown(keyCode, event)
         val action = when {
             event.hasModifiers(KeyEvent.META_CTRL_ON) -> when (keyCode) {
-                KeyEvent.KEYCODE_F -> onFind
+                KeyEvent.KEYCODE_F -> onBookFind ?: onFind
                 KeyEvent.KEYCODE_P -> onTogglePlayback
                 else -> null
             }
@@ -87,11 +91,20 @@ class MainActivity : ComponentActivity() {
             // Signed in: the account language wins. Signed out: follow the system language.
             val language = music.account?.language ?: if (music.connecting) null else "auto"
             LaunchedEffect(language) { if (language != null) AppLanguage.apply(this@MainActivity, language) }
+            com.wildstring.app.diagnostics.FrameDiagnostics(window)
             WildStringApp(model)
         }
     }
-    override fun onStart() { super.onStart(); model.observeProgress(true) }
-    override fun onStop() { model.observeProgress(false); super.onStop() }
+    override fun onStart() {
+        super.onStart()
+        DiagnosticLog.record("app", "foreground")
+        model.observeProgress(true)
+    }
+    override fun onStop() {
+        DiagnosticLog.record("app", "background")
+        model.observeProgress(false)
+        super.onStop()
+    }
 
     companion object {
         fun resumeIntent(context: Context): Intent =

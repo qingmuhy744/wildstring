@@ -13,7 +13,7 @@ import {
   type PointerEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, time, type Lyrics, type Track } from './api';
+import { api, ApiError, time, type Lyrics, type Track } from './api';
 import type { CastController } from './cast';
 import { CastOutputControl } from './cast-output';
 import { Icon } from './icons';
@@ -22,6 +22,7 @@ import { openModalDialog } from './modal-dialog';
 import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
 import { FavoriteButton, type Favorites } from './favorites';
 import {
+  PlayerArtists,
   PlaybackControls,
   PlaybackError,
   PlaybackRateControl,
@@ -122,7 +123,7 @@ export function NowPlaying({
     document.body.style.overflow = 'hidden';
     close.current?.focus({ preventScroll: true });
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]') || trackMenu.current?.matches(':popover-open'))
+      if (document.querySelector('dialog[open]') || dialog.current?.querySelector(':popover-open'))
         return;
       if (event.key === 'Escape') {
         if (dialog.current?.querySelector('.cast-output-popover')) return;
@@ -184,7 +185,7 @@ export function NowPlaying({
   useEffect(() => {
     if (queueOpen)
       dialog.current
-        ?.querySelector<HTMLElement>('.fullscreen-queue-popover button')
+        ?.querySelector<HTMLElement>('.fullscreen-queue-popover .dialog-close')
         ?.focus({ preventScroll: true });
   }, [queueOpen]);
 
@@ -338,21 +339,12 @@ export function NowPlaying({
                   <>
                     <h1 title={current.title}>{current.title}</h1>
                     <div className="fullscreen-subtitles">
-                      <span className="fullscreen-artists">
-                        {current.artists.map((name, index) => (
-                          <span key={`${name}-${index}`}>
-                            {index > 0 && <span aria-hidden="true"> / </span>}
-                            <button
-                              type="button"
-                              className="player-meta-link player-artist-link"
-                              title={name}
-                              onClick={() => onOpenArtist(name, current)}
-                            >
-                              {name}
-                            </button>
-                          </span>
-                        ))}
-                      </span>
+                      <PlayerArtists
+                        fullscreen
+                        key={current.id}
+                        track={current}
+                        onOpenArtist={onOpenArtist}
+                      />
                       {current.album && (
                         <span aria-hidden="true" className="meta-dot">
                           {' '}
@@ -422,7 +414,10 @@ export function NowPlaying({
                 className="fullscreen-queue-scrim"
                 aria-label={t('nowPlaying.closeQueue')}
                 tabIndex={-1}
-                onClick={() => setQueueOpen(false)}
+                onClick={() => {
+                  setQueueOpen(false);
+                  queueToggle.current?.focus({ preventScroll: true });
+                }}
               />
               <motion.div
                 className="fullscreen-queue-popover"
@@ -704,7 +699,7 @@ function LyricsPanel({
 }) {
   const { t } = useTranslation();
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'denied' | 'failed' | null>(null);
   const [revision, setRevision] = useState(0);
   const [follow, setFollow] = useState(true);
   // Bumping the interaction counter restarts the follow-recovery timer on every scroll.
@@ -873,7 +868,7 @@ function LyricsPanel({
   useEffect(() => {
     const controller = new AbortController();
     setLyrics(null);
-    setError(false);
+    setError(null);
     api<Lyrics>(`/tracks/${encodeURIComponent(trackId)}/lyrics`, {
       signal: controller.signal,
       headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
@@ -881,8 +876,9 @@ function LyricsPanel({
       .then((result) => {
         if (!controller.signal.aborted) setLyrics(result);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
+      .catch((reason) => {
+        if (!controller.signal.aborted)
+          setError(reason instanceof ApiError && reason.status === 403 ? 'denied' : 'failed');
       });
     return () => controller.abort();
   }, [trackId, libraryId, revision]);
@@ -969,50 +965,52 @@ function LyricsPanel({
             {t('nowPlaying.romanization')}
           </button>
         )}
-        <span
-          className="lyrics-size-control"
-          role="group"
-          aria-label={t('nowPlaying.lyricsSizeAria')}
-        >
-          {(['small', 'medium', 'large'] as LyricSize[]).map((size) => (
-            <button
-              key={size}
-              className="text-button"
-              aria-label={t('nowPlaying.lyricsSizeOption', {
-                size:
-                  size === 'small'
-                    ? t('nowPlaying.sizeSmall')
-                    : size === 'medium'
-                      ? t('nowPlaying.sizeMedium')
-                      : t('nowPlaying.sizeLarge'),
-              })}
-              aria-pressed={lyricSize === size}
-              onClick={() => {
-                setLyricPreferences({ size });
-              }}
-            >
-              {size === 'small'
-                ? t('nowPlaying.sizeSmall')
-                : size === 'medium'
-                  ? t('nowPlaying.sizeMedium')
-                  : t('nowPlaying.sizeLarge')}
-            </button>
-          ))}
-        </span>
-        <button
-          className="text-button"
-          onClick={() => setFollow(true)}
-          disabled={lyrics?.kind !== 'synced' || follow}
-        >
-          {t('nowPlaying.follow')}
-        </button>
-        <button
-          className="text-button"
-          aria-label={t('nowPlaying.reloadLyrics')}
-          onClick={() => setRevision((value) => value + 1)}
-        >
-          ↻
-        </button>
+        {lyrics && lyrics.kind !== 'none' && (
+          <span
+            className="lyrics-size-control"
+            role="group"
+            aria-label={t('nowPlaying.lyricsSizeAria')}
+          >
+            {(['small', 'medium', 'large'] as LyricSize[]).map((size) => (
+              <button
+                key={size}
+                className="text-button"
+                aria-label={t('nowPlaying.lyricsSizeOption', {
+                  size:
+                    size === 'small'
+                      ? t('nowPlaying.sizeSmall')
+                      : size === 'medium'
+                        ? t('nowPlaying.sizeMedium')
+                        : t('nowPlaying.sizeLarge'),
+                })}
+                aria-pressed={lyricSize === size}
+                onClick={() => {
+                  setLyricPreferences({ size });
+                }}
+              >
+                {size === 'small'
+                  ? t('nowPlaying.sizeSmall')
+                  : size === 'medium'
+                    ? t('nowPlaying.sizeMedium')
+                    : t('nowPlaying.sizeLarge')}
+              </button>
+            ))}
+          </span>
+        )}
+        {lyrics?.kind === 'synced' && (
+          <button className="text-button" onClick={() => setFollow(true)} disabled={follow}>
+            {t('nowPlaying.follow')}
+          </button>
+        )}
+        {!error && (
+          <button
+            className="text-button"
+            aria-label={t('nowPlaying.reloadLyrics')}
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            ↻
+          </button>
+        )}
       </div>
       <div className="lyric-viewport">
         <div
@@ -1039,18 +1037,22 @@ function LyricsPanel({
           }}
         >
           {error ? (
-            <p className="lyric-empty" role="status">
-              {t('nowPlaying.lyricsError')}
-            </p>
+            <div className="lyric-empty" role="alert">
+              {t(error === 'denied' ? 'nowPlaying.lyricsDenied' : 'nowPlaying.lyricsError')}
+              {error === 'failed' && (
+                <button onClick={() => setRevision((value) => value + 1)}>
+                  {t('nowPlaying.reloadLyrics')}
+                </button>
+              )}
+            </div>
           ) : !lyrics ? (
             <p className="lyric-empty" role="status">
               {t('nowPlaying.lyricsLoading')}
             </p>
           ) : lyrics.kind === 'none' ? (
-            <div className="lyric-empty">
-              <span>{t('nowPlaying.noLyricsTitle')}</span>
-              <p>{t('nowPlaying.noLyricsHint')}</p>
-            </div>
+            <p className="lyric-empty" role="status">
+              {t('nowPlaying.noLyricsHint')}
+            </p>
           ) : (
             <ol
               aria-label={t('nowPlaying.lyrics')}

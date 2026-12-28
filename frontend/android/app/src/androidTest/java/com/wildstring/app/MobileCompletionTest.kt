@@ -348,7 +348,7 @@ class MobileCompletionTest {
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 // A manually inserted duplicate and a removed entry must survive the next selection.
                 val addition = compose.runOnIdle {
-                    vm.removeQueue(6)
+                    checkNotNull(vm.removeQueueEntry(vm.controller!!.getMediaItemAt(6).mediaId))
                     vm.addToQueue(vm.state.value.tracks[3], next = true)
                 }
                 compose.waitUntil(10_000) { addition.isCompleted }
@@ -592,6 +592,13 @@ class MobileCompletionTest {
                 compose.onNodeWithText(uiString(R.string.daily_recommendations), substring = false).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("daily-track-completion-0").fetchSemanticsNodes().isNotEmpty() }
                 capture("mobile-daily.png")
+                // The older Go server in this fixture does not advertise source_capabilities.
+                compose.onNodeWithTag("daily-more-actions").performClick()
+                compose.onNodeWithTag("recommendation-settings").performClick()
+                compose.onNodeWithTag("recommendation-source-lastfm_charts").performScrollTo().assertIsOff()
+                compose.onNodeWithTag("recommendation-source-apple_music_charts").assertDoesNotExist()
+                compose.onNodeWithTag("recommendation-source-listenbrainz_artists").assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.rec_panel_cancel)).performClick()
                 // A click while the panel is still busy loading lands on a disabled button and
                 // is silently dropped; wait for the enabled state instead of racing it.
                 compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("daily-save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -1094,6 +1101,32 @@ class MobileCompletionTest {
             } finally { vm.sharing.mode("off"); cleanup(vm) }
         }
     }
+    @Test fun peerPauseWaitsBehindTheExpandedPlayer() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                val track = gson.fromJson(fixture.track(0), Track::class.java)
+                compose.runOnIdle {
+                    vm.observeProgress(false)
+                    vm.syncMode("ask")
+                    vm.play(listOf(track), 0, autoplay = false)
+                }
+                compose.waitUntil(10_000) { vm.state.value.current?.id == track.id }
+                compose.onNodeWithTag("mini-player-open").performClick()
+                compose.onNodeWithTag("player-artists").assertIsDisplayed()
+                fixture.snapshot = remotePause(120, ids = listOf("completion-1"))
+                runBlocking { vm.checkSharedPlayback() }
+                compose.runOnIdle { assertEquals(120, vm.state.value.handoff?.version) }
+                compose.onNodeWithTag("playback-handoff-notice").assertDoesNotExist()
+                capture("handoff-behind-player.png")
+                compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+                awaitHandoffNotice(vm, 120)
+                capture("handoff-after-collapse.png")
+                assertEquals(track.id, vm.state.value.current?.id)
+            } finally { vm.sharing.mode("off"); cleanup(vm) }
+        }
+    }
+
     @Test fun resumeOfferDisappearsWhenPeerPlaysAndEachPauseIsOnlyOfferedOnce() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {

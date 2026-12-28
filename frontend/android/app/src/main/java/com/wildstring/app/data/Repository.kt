@@ -129,7 +129,6 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         return null
     }
 
-    fun isPodcastEpisodeFavorite(episodeId: String): Boolean = podcastFavoriteIds.value.contains(episodeId)
     @Synchronized private fun rememberTrack(track: Track, snapshot: Long? = null): Track {
         val previous = knownTracks[track.id]
         val merged = if (previous != null && (snapshot == null || (favoriteVersions[track.id] ?: 0L) > snapshot))

@@ -2,6 +2,8 @@ package com.wildstring.app
 
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
@@ -11,10 +13,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
@@ -28,7 +32,11 @@ import com.wildstring.app.ui.ALPHABET_RAIL_FADE_MS
 import com.wildstring.app.ui.ALPHABET_RAIL_IDLE_DELAY_MS
 import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
+import com.wildstring.app.ui.PadShelfSearch
+import com.wildstring.app.ui.committedQuery
+import com.wildstring.app.ui.ListFeedback
 import com.wildstring.app.ui.LocalTactileFeedback
+import com.wildstring.app.ui.BottomItems
 import com.wildstring.app.ui.TactileKind
 import org.junit.Assert.*
 import org.junit.Rule
@@ -36,6 +44,53 @@ import org.junit.Test
 
 class CatalogInputGestureTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun bottomNavigationOnlyPulsesWhenTheDestinationChanges() {
+        val effects = mutableListOf<TactileKind>()
+        val events = mutableListOf<String>()
+        val current = androidx.compose.runtime.mutableStateOf("search")
+        compose.setContent {
+            val colors = MaterialTheme.colorScheme
+            CompositionLocalProvider(
+                LocalTactileFeedback provides { effects += it },
+                LocalIndication provides ListFeedback(colors.onSurface, colors.primary),
+            ) {
+                BottomItems(current.value) { events += it; current.value = it }
+            }
+        }
+        val destinations = listOf("search", "library", "podcast", "books")
+        fun bounds() = destinations.map { compose.onNodeWithTag("nav-$it").fetchSemanticsNode().boundsInRoot }
+        val initial = bounds()
+        assertTrue(initial.all { kotlin.math.abs((it.width - initial.first().width)) <= 1f })
+        val labels = listOf(R.string.nav_discover, R.string.nav_music, R.string.nav_radio, R.string.nav_books)
+        destinations.zip(labels).forEach { (id, label) ->
+            compose.onNodeWithTag("nav-$id").assertContentDescriptionEquals(uiString(label))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+                .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+        val radio = compose.onNodeWithTag("nav-podcast")
+        val idle = radio.captureToImage().asAndroidBitmap()
+        radio.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(120)
+        val pressed = radio.captureToImage().asAndroidBitmap()
+        radio.performTouchInput { cancel() }
+        assertTrue("Pressing a tab must not flash a background", idle.sameAs(pressed))
+
+        radio.performTouchInput { longClick() }
+        compose.onNodeWithText(uiString(R.string.nav_radio)).assertIsDisplayed()
+        compose.onNodeWithTag("nav-search").assertIsSelected()
+        assertEquals(initial, bounds())
+
+        val visits = listOf("library", "library", "podcast", "books", "search")
+        visits.forEach {
+            compose.onNodeWithTag("nav-$it").performTouchInput { click() }.assertIsSelected()
+            assertEquals(initial, bounds())
+        }
+        compose.runOnIdle {
+            assertEquals(visits, events)
+            assertEquals(List(4) { TactileKind.Select }, effects)
+        }
+    }
 
     @Test fun composingChineseCommitsOnceAndPreservesCursorAndFocus() {
         var query by mutableStateOf("")
@@ -67,6 +122,38 @@ class CatalogInputGestureTest {
         compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
         compose.onNodeWithTag("catalog-search").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))).assertIsFocused()
         compose.runOnIdle { assertEquals("", query) }
+    }
+
+    @Test fun shelfFiltersOnlyAfterCompositionAndClearingDoesNotRestoreTheLastWord() {
+        lateinit var view: View
+        var keyboard: SoftwareKeyboardController? = null
+        val queries = mutableListOf<String>()
+        compose.setContent { MaterialTheme {
+            view = LocalView.current
+            keyboard = LocalSoftwareKeyboardController.current
+            val field = rememberTextFieldState()
+            val query = field.committedQuery()
+            LaunchedEffect(query) { queries += query }
+            PadShelfSearch(field, notes = true, onUpload = null, uploadEnabled = false, find = remember { mutableStateOf(false) })
+        } }
+        val search = compose.onNodeWithTag("books-search")
+        search.performClick()
+        awaitKeyboard(view, visible = true)
+        compose.runOnIdle { keyboard?.hide() }
+        awaitKeyboard(view, visible = false)
+        val connection = compose.runOnIdle { requireNotNull(view.onCreateInputConnection(EditorInfo())) }
+        compose.runOnIdle { connection.setComposingText("hai", 1) }
+        search.assertTextContains("hai").assertIsFocused()
+        compose.runOnIdle { connection.commitText("海边", 1) }
+        compose.runOnIdle { connection.setSelection(1, 1); connection.setComposingText("an", 1) }
+        search.assertTextContains("海an边")
+        compose.runOnIdle {
+            assertEquals(listOf("", "海边"), queries)
+            connection.commitText("岸", 1)
+        }
+        search.assertTextContains("海岸边")
+        compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
+        compose.runOnIdle { assertEquals(listOf("", "海边", "海岸边", ""), queries) }
     }
 
     private fun awaitKeyboard(view: View, visible: Boolean) {

@@ -43,8 +43,10 @@ class CrashHandlerTest {
         assertTrue(report.contains("Thread: main (tid: 1, priority: 5)"))
         assertTrue(report.contains("Heap Memory: Free 128MB / Total 256MB / Max 512MB"))
         assertTrue(report.contains("Type: java.lang.IllegalStateException"))
-        assertTrue(report.contains("Message: synthetic state error"))
-        assertTrue(report.contains("Caused by: java.lang.NullPointerException: nested cause"))
+        assertFalse(report.contains("synthetic state error"))
+        assertTrue(report.contains("Caused by: java.lang.NullPointerException"))
+        assertFalse(report.contains("nested cause"))
+        assertTrue(report.contains("CrashHandlerTest.formatCrashContainsExpectedSystemAndExceptionSections"))
         assertTrue(report.endsWith("=== End of Report ===\n"))
     }
 
@@ -56,6 +58,7 @@ class CrashHandlerTest {
             Package: com.wildstring.app
 
             === Exception ===
+            Thread: OkHttp https://private.test (tid: 72, priority: 5)
             Type: java.lang.IllegalArgumentException
             Message: bad argument
 
@@ -64,7 +67,11 @@ class CrashHandlerTest {
                 at com.wildstring.app.Test.run(Test.kt:10)
         """.trimIndent()
 
-        val summary = CrashHandler.extractSummary(sample)
+        val safe = CrashHandler.displayReport(sample)
+        assertFalse(safe.contains("bad argument"))
+        assertFalse(safe.contains("private.test"))
+        assertTrue(safe.contains("com.wildstring.app.Test.run(Test.kt:10)"))
+        val summary = CrashHandler.extractSummary(safe)
         assertEquals("IllegalArgumentException", summary)
     }
 

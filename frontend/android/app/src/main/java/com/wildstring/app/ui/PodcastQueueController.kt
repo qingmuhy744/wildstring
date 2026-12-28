@@ -56,6 +56,7 @@ data class PodcastQueueRow(
     val addedAt: String = "",
     val unavailable: Boolean = false,
     val origin: String = "manual",
+    val durationSeconds: Int = 0,
 )
 
 /** Where the user started playback. Prev/next and the episode after this one stay inside it. */
@@ -493,11 +494,15 @@ class PodcastQueueController(
         work.check()
         val prefResult = runCatching { repository.podcastQueuePreferences() }
         work.check()
-        val queueItems = mutex.withLock {
+        var queueItems: List<PodcastQueueItem>? = null
+        mutex.withLock {
             queueResult.onSuccess { remote ->
+                // A successful edit may have overtaken this GET while preferences loaded.
+                if (remote.version < snapshot.version) return@onSuccess
                 mutable.update { it.copy(queueFull = remote.notice == "queue_full") }
                 if (!diverged) {
                     snapshot = remote
+                    queueItems = remote.items
                     loaded = true
                     mutable.update { it.copy(queue = remote.items, queueError = null, queueFull = remote.notice == "queue_full") }
                 }
@@ -514,9 +519,8 @@ class PodcastQueueController(
                 }
             }
             mutable.update { it.copy(queueLoading = false, preferencesLoading = false) }
-            snapshot.items
         }
-        if (!diverged && queueResult.isSuccess) publishQueueRows(queueItems)
+        queueItems?.let { publishQueueRows(it) }
     }
 
     private suspend fun play(
@@ -653,7 +657,6 @@ class PodcastQueueController(
             "limit" -> mutable.update { it.copy(notice = context.getString(R.string.podcast_queue_limit)) }
             "saved" -> {
                 mutable.update { it.copy(notice = context.getString(R.string.podcast_added_queue), queueError = null, syncError = null) }
-                if (items != null) publishQueueRows(items)
             }
         }
     }
@@ -680,11 +683,7 @@ class PodcastQueueController(
         val detail = repository.cachedPodcastDetail(episode.podcastId) ?: runCatching { repository.podcastDetail(episode.podcastId) }.getOrNull() ?: return
         work.check()
         requireOwner(owner)
-        val plan = podcastEndPlan(false, episode, detail, positions(), preferenceFor(episode.podcastId))
-        if (plan.action != PodcastEndAction.CONTINUE) return
-        val next = plan.episode ?: return
-        check(podcastQueueAutoContinue(next.id) == listOf(next.id))
-        requireOwner(owner)
+        val next = nextEpisode(episode, detail, positions(), preferenceFor(episode.podcastId)) ?: return
         beforeAutomatic(next.id)
         playShowNow(next, detail.podcast, null)
     }
@@ -840,7 +839,9 @@ class PodcastQueueController(
         }
         val preview = computeAutoPreview()
         work.check()
-        mutable.update { it.copy(queueRows = rows, queueLoading = false, autoPreview = preview) }
+        mutable.update {
+            if (it.queue == items) it.copy(queueRows = rows, queueLoading = false, autoPreview = preview) else it
+        }
     }
 
     fun refreshAutoPreview() = work.launch {
@@ -892,7 +893,7 @@ class PodcastQueueController(
                         if (episode == null) return@async PodcastQueueRow(episodeId, podcastId, fallback, "", addedAt, unavailable = true)
                         val show = repository.cachedPodcastDetail(episode.podcastId)?.podcast?.title
                             ?: runCatching { repository.podcastDetail(episode.podcastId).podcast.title }.getOrNull().orEmpty()
-                        PodcastQueueRow(episode.id, episode.podcastId, episode.title.ifBlank { fallback }, show, addedAt)
+                        PodcastQueueRow(episode.id, episode.podcastId, episode.title.ifBlank { fallback }, show, addedAt, durationSeconds = episode.durationSeconds)
                     }
                 }.awaitAll()
             }

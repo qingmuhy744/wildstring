@@ -29,11 +29,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.gson.JsonParseException
 import com.wildstring.app.R
@@ -203,7 +205,9 @@ internal fun PodcastTranscript(
                         .dropWhile { it.isDigit() || it == ':' }.trimStart(']', ' ', '】', '-', '–', '—')
                 }
             }
-            val timeWidth = with(LocalDensity.current) { (if ((timeline.lastOrNull()?.first ?: 0) >= 3_600_000L) 72.sp else 48.sp).toDp() }
+            val timeStyle = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+            val lastTime = remember(timeline) { timeline.maxOfOrNull { it.first } ?: 0L }
+            val timeWidth = timestampWidth(lastTime, timeStyle, if (lastTime >= 3_600_000L) 72.dp else 48.dp)
             val job = remote?.job
             val statusMessage = when (remoteStatus) {
                 "queued" -> if ((remote?.onlineWorkers ?: 0) == 0) {
@@ -259,8 +263,8 @@ internal fun PodcastTranscript(
                 items(timeline) { (position, label) ->
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = tactile { vm.seek(position) })
                         .heightIn(min = 48.dp).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(formatTime(position), Modifier.width(timeWidth).alignByBaseline(), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.tertiary, fontFamily = FontFamily.Monospace)
+                        Text(formatTime(position), Modifier.width(timeWidth).alignByBaseline(), style = timeStyle,
+                            color = MaterialTheme.colorScheme.tertiary)
                         Text(label, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -279,6 +283,16 @@ internal fun PodcastTranscript(
             }
         }
     }
+}
+
+// Android scales a large sp column width differently from the smaller timestamp glyphs.
+@Composable
+private fun timestampWidth(lastMs: Long, style: TextStyle, minimum: Dp): Dp {
+    val measurer = rememberTextMeasurer()
+    val width = remember(measurer, lastMs, style) {
+        measurer.measure(formatTime(lastMs), style, softWrap = false).size.width
+    }
+    return with(LocalDensity.current) { maxOf(minimum, width.toDp()) }
 }
 
 @Composable
@@ -325,7 +339,8 @@ internal fun TranscriptReader(
         actions()
     }
     val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
-    val timeWidth = with(LocalDensity.current) { (if (segments.last().endMs >= 3_600_000L) 64.sp else 44.sp).toDp() }
+    val lastTime = segments.last().endMs
+    val timeWidth = timestampWidth(lastTime, timeStyle, if (lastTime >= 3_600_000L) 64.dp else 44.dp)
     val accent = MaterialTheme.colorScheme.primary
     LazyColumn(Modifier.fillMaxSize().nestedScroll(browse).testTag("transcript-lines"), state = list,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {

@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -578,6 +580,8 @@ internal fun OriginalTextFollowView(
     }
 }
 
+private const val QUESTION_LIMIT = 500
+
 @Composable
 internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackState, transcript: () -> Unit) {
     val locale = companionLocale()
@@ -585,7 +589,9 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
     if (models.isEmpty()) return
     var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
     val focus = LocalFocusManager.current
-    var question by remember { mutableStateOf("") }
+    var question by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val text = question.text.trim()
+    val tooLong = text.codePointCount(0, text.length) > QUESTION_LIMIT
     var expanded by remember { mutableStateOf(false) }
     var cutoff by remember(model) { mutableStateOf<Long?>(null) }
     var result by remember(model) { mutableStateOf<JsonObject?>(null) }
@@ -608,7 +614,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
         try {
             val owner = RequestOwner(vm.repository.session.cacheScope())
             result = vm.repository.agentApi().audioRecap(id, jsonBody(
-                "question" to question.trim(), "chapter_index" to state.index, "position_ms" to ms, "connection_id" to model, "locale" to locale,
+                "question" to text, "chapter_index" to state.index, "position_ms" to ms, "connection_id" to model, "locale" to locale,
             ), owner)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { failure = friendlyError(e) }
@@ -617,13 +623,17 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CompanionModel(model, !busy, R.string.book_listen_notice) {
             model = it
-            question = ""
             clear()
         }
         OutlinedTextField(
             value = question,
-            onValueChange = { if (it.length <= 500) { question = it; clear() } },
+            onValueChange = {
+                if (it.text != question.text) clear()
+                question = it
+            },
             label = { Text(stringResource(R.string.book_listen_question)) },
+            isError = tooLong,
+            supportingText = if (tooLong) { { DraftLengthError(QUESTION_LIMIT) } } else null,
             enabled = !busy, maxLines = 3,
             modifier = Modifier.fillMaxWidth().testTag("book-recap-question"),
         )
@@ -632,10 +642,11 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
             clear()
             cutoff = vm.bookPlayback.positionMs.value
             attempt++
-        }, enabled = !state.loading && !busy, modifier = Modifier.testTag("book-recap-load")) {
+        }, enabled = !state.loading && !busy && !tooLong,
+            modifier = Modifier.testTag("book-recap-load")) {
             Text(stringResource(when {
                 failure != null -> R.string.books_retry
-                question.isNotBlank() -> R.string.book_ask_ai
+                text.isNotEmpty() -> R.string.book_ask_ai
                 else -> R.string.book_listen_recent
             }))
         }

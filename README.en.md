@@ -4,9 +4,9 @@
 
 ![WildString · Personal Sound Archive / 撒野 · 个人声音档案](assets/banner.svg)
 
-**An AI-native, self-hosted music and podcast player.** Keep your music and podcasts on your own server, listen on Web or Android, and ask the assistant to find tracks or build playlists from your library.
+**Host your music, podcasts and books on your own server.** Organize albums and playlists on the Web, listen on Android and pick up a book on your tablet. Each account has its own favorites, follows and progress. The optional AI assistant can search your library, draft playlists and help with metadata.
 
-[Quick start](#quick-start) · [Clients](#clients) · [Screenshots](#screenshots) · [Downloads and release notes](https://github.com/qingmuhy744/wildstring/releases/latest)
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Wiki in Chinese](https://github.com/qingmuhy744/wildstring/wiki) · [SQLite migration](backend-go/README.md#从-python-sqlite-迁移) · [Downloads and release notes](https://github.com/qingmuhy744/wildstring/releases/latest)
 
 ## Features
 
@@ -28,11 +28,13 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 Open [http://127.0.0.1:18791](http://127.0.0.1:18791) and sign in as `admin`. Compose binds to loopback and keeps PostgreSQL and managed media in separate volumes. To import music, [mount a read-only source](docs/development.md#go-与-postgresql) and add its container path to a library in the admin center.
 
+For a phone or tablet, use a server address that the device can reach. The default loopback address only works on the server itself. See the [deployment guide in Chinese](https://github.com/qingmuhy744/wildstring/wiki/Deployment).
+
 ## Clients
 
 | Platform | How to get it |
 | --- | --- |
-| Web | Open your server address in a browser. The server includes the Web app (primary desktop client). |
+| Web | Open the server address in your browser. Supported browsers can also install the Web app on your desktop. |
 | Android | Download the APK from [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) or see the [build instructions](frontend/android/README.md). |
 
 > The native macOS and iOS clients are temporarily archived while development focuses on Web and Android—both due to limited maintenance bandwidth and because Apple Developer Program (ADP) registration remains blocked, preventing code signing, notarization, and TestFlight distribution. The last complete Apple snapshot is preserved at the [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) tag, and earlier macOS DMG builds remain available in historical [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
@@ -43,13 +45,28 @@ Download WASM v3 packages from [wildstring-plugin](https://github.com/qingmuhy74
 
 ## Screenshots
 
-**Music recommendations**
+Captured in v0.10.0 with a synthetic library and sample lyrics.
 
-![English Web interface with music recommendations and playback controls](assets/readme-discover-en.webp)
+**Web · Album browser**
 
-**Fullscreen playback**
+![Album grid with persistent playback controls](assets/readme-albums-en.webp)
 
-![Web player with synchronized lyrics](assets/readme-player-en.webp)
+**Android · Discovery and playback on phones, lyrics on tablets**
+
+<p align="center">
+  <img src="assets/readme-discover-phone-en.webp" width="20%" alt="Recently added albums and songs on a phone" />
+  <img src="assets/readme-player-phone-en.webp" width="20%" alt="Cover art and playback controls on a phone" />
+  <img src="assets/readme-player-pad-en.webp" width="57%" alt="Landscape tablet player with synced lyrics beside the controls" />
+</p>
+
+<details>
+<summary>Show daily picks and fullscreen playback on the Web</summary>
+
+![Daily picks and playback controls on the Web](assets/readme-discover-en.webp)
+
+![Fullscreen Web player with bilingual lyrics in dark mode](assets/readme-player-en.webp)
+
+</details>
 
 ## Release highlights
 

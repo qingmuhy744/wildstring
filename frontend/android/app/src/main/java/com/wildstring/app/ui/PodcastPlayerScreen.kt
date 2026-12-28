@@ -22,10 +22,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -36,12 +39,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +58,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -131,7 +137,7 @@ internal fun PodcastPlayerScreen(
                     )
                 }
             }
-            val tabs: @Composable () -> Unit = {
+            val phoneTabs: @Composable () -> Unit = {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -141,14 +147,14 @@ internal fun PodcastPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (!wide) PlayerModeTab(
+                        PlayerModeTab(
                             selected = !article,
                             label = stringResource(R.string.pod_player_tab_cover),
                             tag = "podcast-cover-tab",
                             onClick = tactile { page = PodcastPage.Cover },
                         )
                         PlayerModeTab(
-                            selected = !transcript && (article || wide),
+                            selected = !transcript && article,
                             label = stringResource(R.string.pod_player_tab_article),
                             tag = "podcast-article-tab",
                             onClick = tactile { page = PodcastPage.Notes },
@@ -184,7 +190,7 @@ internal fun PodcastPlayerScreen(
                     .testTag("podcast-player-header").then(swipeModifier),
                 content = {
                     navigation()
-                    tabs()
+                    phoneTabs()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // Reserve one slot so the centered tabs never move when the heart changes host.
                         Box(Modifier.size(48.dp)) { if (article) favorite() }
@@ -219,17 +225,10 @@ internal fun PodcastPlayerScreen(
                     ) {
                         Column(Modifier.fillMaxSize()) {
                             if (wide) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).then(swipeModifier),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    tabs()
-                                    episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
-                                        Text(formatShortPubDate(pub), style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                                PodcastReadingHeader(
+                                    transcript, motionAllowed, episode?.pubDate.orEmpty(), swipeModifier,
+                                    onSelect = { page = it },
+                                )
                             }
                             if (transcript) {
                                 key(owner, track.id) {
@@ -547,6 +546,82 @@ internal fun Modifier.playerTabSwipe(
             distance = 0f
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastReadingHeader(
+    transcript: Boolean,
+    motionAllowed: Boolean,
+    pubDate: String,
+    modifier: Modifier,
+    onSelect: (PodcastPage) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val labels = listOf(stringResource(R.string.pod_player_tab_article), stringResource(R.string.pod_player_tab_transcript))
+    val style = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    val labelWidth = with(LocalDensity.current) {
+        labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }.toDp()
+    }
+    val segmentWidth = maxOf(112.dp, labelWidth + 20.dp + 4.dp + 24.dp)
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).then(modifier),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.background(colors.onSurface.copy(alpha = .07f), CircleShape).padding(horizontal = 4.dp)) {
+            val target = if (transcript) 1f else 0f
+            val position = if (motionAllowed) animateFloatAsState(
+                target, tween(240, easing = FastOutSlowInEasing), label = "podcast-reading-tab",
+            ) else null
+            // Only the inset highlight moves. The row owns both touch targets and sizes to its longest label.
+            Spacer(
+                Modifier.matchParentSize().padding(vertical = 4.dp)
+                    .layout { measurable, constraints ->
+                        val width = constraints.maxWidth
+                        val pill = measurable.measure(constraints.copy(minWidth = width / 2, maxWidth = width / 2))
+                        layout(width, pill.height) {
+                            pill.placeRelative(((width - pill.width) * (position?.value ?: target)).roundToInt(), 0)
+                        }
+                    }
+                    .testTag("podcast-reading-indicator")
+                    .shadow(1.dp, CircleShape).background(colors.surface, CircleShape),
+            )
+            Row(Modifier.width(segmentWidth * 2).selectableGroup()) {
+                labels.forEachIndexed { index, label ->
+                    val notes = index == 0
+                    val active = if (notes) !transcript else transcript
+                    Row(
+                        Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
+                            .selectable(active, role = Role.Tab, onClick = tactile {
+                                onSelect(if (notes) PodcastPage.Notes else PodcastPage.Transcript)
+                            })
+                            .testTag(if (notes) "podcast-article-tab" else "podcast-transcript-tab")
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (notes) Icons.AutoMirrored.Filled.Notes else Icons.Default.GraphicEq,
+                            contentDescription = null, modifier = Modifier.size(20.dp),
+                            tint = if (active) colors.primary else colors.onSurfaceVariant,
+                        )
+                        Text(
+                            label, style = style,
+                            color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                            softWrap = false, maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        if (pubDate.isNotBlank()) Text(
+            formatShortPubDate(pubDate), Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = colors.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable

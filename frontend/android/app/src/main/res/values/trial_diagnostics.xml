@@ -1,0 +1,17 @@
+<resources>
+    <string name="settings_listening_section">Listening</string>
+    <string name="settings_app_section">App</string>
+    <string name="developer_options">Developer options</string>
+    <string name="diagnostics_active">Debug logging on</string>
+    <string name="diagnostics_idle">Off</string>
+    <string name="diagnostics_switch">Debug logging</string>
+    <string name="diagnostics_explain">Keeps up to 5 minutes of recent actions in memory on this device. Turning logging off or restarting clears them. Nothing is uploaded automatically.</string>
+    <string name="diagnostics_detail">Detailed logging</string>
+    <string name="diagnostics_detail_hint">Includes slow frames for 10 minutes.</string>
+    <string name="diagnostics_preview">Preview log</string>
+    <string name="diagnostics_back">Back</string>
+    <string name="diagnostics_empty">No recent actions. Reproduce the issue, then open the log again.</string>
+    <string name="diagnostics_cleared">Log cleared</string>
+    <string name="qr_server_required">Enter the server address to get a sign-in code.</string>
+    <string name="song_total_grouped">%1$,d songs</string>
+</resources>

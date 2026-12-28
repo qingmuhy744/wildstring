@@ -67,8 +67,8 @@ test('真实后端：管理员允许联网来源，个人分别保存本库和�
     const library = loaded.request().headers()['x-wildstring-library'];
     expect(library).toBeUndefined();
     const scoped = headers;
-    await page.getByText('推荐偏好', { exact: true }).click();
-    const form = page.locator('#recommendation-preferences');
+    await page.getByRole('button', { name: '推荐偏好' }).click();
+    const form = page.getByRole('form', { name: '推荐偏好' });
     const local = form.getByRole('group', { name: '本库推荐的可选联网来源' });
     await local.getByLabel('Apple Music 地区榜单').check();
     await local.getByLabel('ListenBrainz 相似艺人').check();

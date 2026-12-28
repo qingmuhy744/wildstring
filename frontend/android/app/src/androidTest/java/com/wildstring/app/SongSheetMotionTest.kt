@@ -29,7 +29,8 @@ class SongSheetMotionTest {
             MaterialTheme(colorScheme = lightColors, shapes = appShapes) {
                 CompositionLocalProvider(LocalTactileFeedback provides { taps += it }) {
                     Box(Modifier.size(320.dp, 280.dp).background(lightColors.surfaceContainerHigh).testTag("page")) {
-                        SongActionPages(choosing, motion, listOf("First", "Second"), { choosing = false }, {}) {
+                        SongActionPages(SongSubmenu.Artists.takeIf { choosing }, motion, { choosing = false },
+                            detail = { androidx.compose.material3.Text("First") }) {
                             Row(Modifier.fillMaxWidth().height(56.dp)) {
                                 QuickAction("Like", Icons.Default.Favorite, motion) {}
                             }

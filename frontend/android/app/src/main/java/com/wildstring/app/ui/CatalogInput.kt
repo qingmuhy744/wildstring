@@ -1,7 +1,12 @@
 package com.wildstring.app.ui
 
 import android.view.KeyEvent
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -15,6 +20,16 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
+
+/** Keep results and scroll position while the IME is still revising a word. */
+@Composable
+internal fun TextFieldState.committedQuery(): String {
+    var committed by remember(this) { mutableStateOf("") }
+    if (composition != null) return committed
+    val query = text.toString()
+    SideEffect { committed = query }
+    return query
+}
 
 /** Key handlers precede the focus target. Mouse presses reach the innermost link first. */
 internal fun Modifier.catalogInput(menu: () -> Unit, primary: Modifier, enabled: Boolean = true): Modifier {

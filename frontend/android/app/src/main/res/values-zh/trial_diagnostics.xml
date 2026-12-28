@@ -1,0 +1,17 @@
+<resources>
+    <string name="settings_listening_section">收听</string>
+    <string name="settings_app_section">应用</string>
+    <string name="developer_options">开发者选项</string>
+    <string name="diagnostics_active">调试日志已开启</string>
+    <string name="diagnostics_idle">已关闭</string>
+    <string name="diagnostics_switch">调试日志</string>
+    <string name="diagnostics_explain">仅在本机内存保留最近 5 分钟的关键操作。关闭或重启应用即清空，不会自动上传。</string>
+    <string name="diagnostics_detail">详细记录</string>
+    <string name="diagnostics_detail_hint">额外记录慢帧，10 分钟后自动停止。</string>
+    <string name="diagnostics_preview">预览日志</string>
+    <string name="diagnostics_back">返回</string>
+    <string name="diagnostics_empty">暂无记录。复现问题后再打开日志。</string>
+    <string name="diagnostics_cleared">日志已清空</string>
+    <string name="qr_server_required">先填写服务器地址，再获取登录二维码。</string>
+    <string name="song_total_grouped">%1$,d 首</string>
+</resources>

@@ -386,6 +386,8 @@ class PadLayoutTest {
             compose.waitUntil(15_000) { !vm.state.value.loading }
             compose.runOnIdle { vm.search("denied") }
             compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.error != null }
+            compose.onNodeWithTag("catalog-play-all").assertDoesNotExist()
+            compose.onNodeWithTag("catalog-count").assertDoesNotExist()
             capture("pad-search-permission-dark")
             compose.runOnIdle { vm.search("合成歌曲") }
             compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.error == null }
@@ -580,6 +582,16 @@ class PadLayoutTest {
                 val albumBefore = compose.onNodeWithTag("player-album").assertIsDisplayed().getBoundsInRoot()
                 val qualityBefore = compose.onNodeWithTag("playback-quality", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
                 assertTrue("Album subtitle ($albumBefore) overflowed into quality badge ($qualityBefore) at ${width}x$height", albumBefore.right < qualityBefore.left)
+                compose.onNodeWithTag("player-info").performClick()
+                val info = compose.onNodeWithTag("track-info-sheet").assertIsDisplayed().getBoundsInRoot()
+                assertTrue("Details should only cover the lyrics pane", info.left >= stageBefore.right)
+                capture("pad-player-details-$label-light")
+                appearance(vm, "dark")
+                capture("pad-player-details-$label-dark")
+                appearance(vm, "light")
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithTag("track-info-sheet").assertDoesNotExist()
+                assertBoundsUnchanged("stage after details", stageBefore, compose.onNodeWithTag("player-visual-stage-tablet").getBoundsInRoot())
                 compose.onNodeWithContentDescription(uiString(R.string.play_queue)).performClick()
                 compose.waitUntil(15_000) { compose.onAllNodesWithTag("playback-queue").fetchSemanticsNodes().isNotEmpty() }
                 compose.waitForIdle()
@@ -606,9 +618,16 @@ class PadLayoutTest {
             val phoneAlbumBounds = compose.onNodeWithTag("player-album").assertIsDisplayed().getBoundsInRoot()
             val phoneQualityBounds = compose.onNodeWithTag("playback-quality", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
             assertTrue("Phone album subtitle ($phoneAlbumBounds) overflowed into quality badge ($phoneQualityBounds)", phoneAlbumBounds.right < phoneQualityBounds.left)
+            // This fixture serves 502 for album art. A retained fallback must also switch themes.
+            fun artworkRed(): Int {
+                val image = compose.onNodeWithTag("playback-visual-cover").captureToImage().asAndroidBitmap()
+                return Color.red(image.getPixel(image.width / 4, image.height / 4))
+            }
             capture("pad-phone-player-light")
+            assertTrue(artworkRed() > 128)
             appearance(vm, "dark")
             capture("pad-phone-player-dark")
+            assertTrue(artworkRed() < 128)
             appearance(vm, "light")
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }

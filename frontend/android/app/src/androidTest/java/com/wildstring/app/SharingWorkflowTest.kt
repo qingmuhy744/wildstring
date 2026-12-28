@@ -170,8 +170,13 @@ class SharingWorkflowTest {
         auditShot(name)
     }
 
+    private fun openShelfAction(tag: String) {
+        if (compose.onNodeWithTag("books-more").isDisplayed()) await("books-more").performClick()
+        await(tag).performClick()
+    }
+
     private fun openReview() {
-        await("open-notifications").performClick()
+        openShelfAction("open-notifications")
         await("notice-submission-novel").performClick()
     }
 
@@ -279,7 +284,7 @@ class SharingWorkflowTest {
     }
 
     @Test fun explicitDestinationAndTemporaryMusicScopeKeepDisplayPreferencesIndependent() = connected { vm ->
-        await("books-upload-button").performClick()
+        openShelfAction("books-upload-button")
         compose.onNodeWithText(uiString(R.string.select_file)).assertIsNotEnabled()
         await("target-fiction").performClick()
         compose.onNodeWithText(uiString(R.string.confirm_upload, "家庭文集")).assertIsDisplayed()
@@ -342,7 +347,7 @@ class SharingWorkflowTest {
     }
 
     @Test fun replacingMissingTrackRequiresAnExplicitChoiceAndConfirmation() = connected {
-        await("nav-mine").performClick()
+        openShelfAction("nav-mine")
         await("missing-tracks").performClick()
         await("missing-lost")
         capture("missing-track")
@@ -365,7 +370,7 @@ class SharingWorkflowTest {
     }
 
     @Test fun removingMissingTracksRespectsTheOpenPlaylistAndRefreshesItsVersion() = connected { vm ->
-        await("nav-mine").performClick()
+        openShelfAction("nav-mine")
         fun remove(scope: String, prompt: String) {
             compose.waitUntil(10_000) { !vm.state.value.loading && (vm.state.value.activePlaylist?.id ?: "all") == scope }
             await("missing-tracks").performSemanticsAction(SemanticsActions.OnClick) { it() }
@@ -396,7 +401,7 @@ class SharingWorkflowTest {
     }
 
     @Test fun removingAlreadyRestoredEntryRefreshesTheStaleList() = connected {
-        await("nav-mine").performClick()
+        openShelfAction("nav-mine")
         await("missing-tracks").performClick()
         await("remove-missing-lost").performClick()
         missing = false

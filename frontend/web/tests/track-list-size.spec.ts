@@ -48,25 +48,7 @@ async function geometry(page: Page) {
 
 test('歌曲列表中号默认，小中大即时生效、居中对齐并保留播放和本机偏好', async ({ page }, info) => {
   await login(page);
-  for (const theme of ['dark', 'light']) {
-    await page.evaluate(
-      (theme) =>
-        window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: theme })),
-      theme,
-    );
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    const color = await page.getByRole('navigation', { name: '首字母定位' }).evaluate((rail) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 1;
-      const context = canvas.getContext('2d')!;
-      context.fillStyle = getComputedStyle(rail).backgroundColor;
-      context.fillRect(0, 0, 1, 1);
-      return Array.from(context.getImageData(0, 0, 1, 1).data);
-    });
-    expect(color[3]).toBeGreaterThan(200);
-    if (theme === 'light') expect(Math.min(...color.slice(0, 3))).toBeGreaterThan(200);
-    else expect(Math.max(...color.slice(0, 3))).toBeLessThan(60);
-  }
+  await expect(page.getByRole('navigation', { name: '首字母定位' })).toHaveCount(0);
   const list = page.getByRole('table', { name: '歌曲列表' });
   await expect(list).toHaveAttribute('data-list-size', 'medium');
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
@@ -143,6 +125,16 @@ test('字号复用于专辑、艺人和歌单歌曲，专辑网格及全屏播�
   await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'large');
   expect((await geometry(page)).height).toBe(80);
   await expect(page.locator('.album-tracks .track-identity > .cover')).toHaveCount(0);
+  await expect(
+    page.locator('.album-detail').getByRole('button', { name: '撒野测试', exact: true }),
+  ).toBeVisible();
+  const songs = page.locator('.album-tracks .track-row');
+  await expect(
+    songs.filter({ hasText: '夜晚测试曲' }).getByRole('button', { name: '撒野测试' }),
+  ).toHaveCount(0);
+  await expect(
+    songs.filter({ hasText: '晴天测试曲' }).getByRole('button', { name: '客席测试' }),
+  ).toBeVisible();
   await page.getByRole('button', { name: '返回专辑', exact: false }).click();
   await tab(page, '艺人');
   await page.getByRole('button', { name: '查看艺人 客席测试', exact: true }).click();

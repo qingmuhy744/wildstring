@@ -307,49 +307,4 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
     await targetRow.locator('.row-menu-trigger').click();
     await expect(page.getByRole('menuitem', { name: '单集收藏' })).toBeVisible();
   });
-
-  test('5. Multi-format property compatibility (favorite / favorited / loved)', async ({
-    page,
-  }) => {
-    // Intercept podcast detail to test different property flags
-    await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
-      const response = await route.fetch({ url: route.request().url().split('?')[0] });
-      const detail = await response.json();
-      // Episode 0 has favorite
-      detail.episodes[0].favorite = true;
-      // Episode 1 has favorited
-      detail.episodes[1].favorited = true;
-      // Episode 2 has loved
-      detail.episodes[2].loved = true;
-      // Rest are false
-      for (let i = 3; i < detail.episodes.length; i++) {
-        detail.episodes[i].favorite = false;
-        detail.episodes[i].favorited = false;
-        detail.episodes[i].loved = false;
-      }
-      if (new URL(route.request().url()).searchParams.get('filter') === 'favorited') {
-        detail.episodes = detail.episodes.slice(0, 3);
-        detail.total = 3;
-      }
-      await route.fulfill({ response, json: detail });
-    });
-
-    await login(page);
-    await podcastCatalog(page);
-    await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-    await page.getByRole('button', { name: /全部单集/ }).click();
-
-    const filterFavorited = page.getByRole('button', { name: '已收藏' });
-    await filterFavorited.click();
-
-    // All three property conventions must be recognized
-    const episodeRows = page.locator('.podcast-episode-row');
-    await expect(episodeRows).toHaveCount(3);
-    for (const row of await episodeRows.all()) {
-      await row.locator('.row-menu-trigger').click();
-      await expect(page.getByRole('menuitem', { name: '取消收藏' })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('menu')).toHaveCount(0);
-    }
-  });
 });

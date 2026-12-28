@@ -19,7 +19,7 @@ export function TrackList({
   anchorID,
   showStats = false,
   statsSort = 'last_played_at',
-  albumTracks = false,
+  albumArtists,
   groupDiscs = false,
   onTrackDrag,
   onPlay,
@@ -34,7 +34,7 @@ export function TrackList({
   anchorID?: string;
   showStats?: boolean;
   statsSort?: string;
-  albumTracks?: boolean;
+  albumArtists?: string[];
   groupDiscs?: boolean;
   onTrackDrag: (track: Track | null) => void;
   onPlay?: (track: TrackPage['items'][number]) => void;
@@ -42,6 +42,7 @@ export function TrackList({
 }) {
   const { t } = useTranslation();
   const listSize = useTrackListSize();
+  const albumTracks = albumArtists !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ id: string; top: number } | null>(null);
   useLayoutEffect(
@@ -92,6 +93,10 @@ export function TrackList({
     const track = page.items[i];
     const absolute = page.offset + i;
     const disc = boundaries.get(absolute);
+    const sameArtist =
+      albumArtists &&
+      albumArtists.length === track.artists.length &&
+      track.artists.every((name, index) => name === albumArtists[index]);
     const rowIndex = absolute + 2 + discOffsets.filter((offset) => offset <= absolute).length;
     return (
       <Fragment key={track.id}>
@@ -168,27 +173,29 @@ export function TrackList({
                 {albumTracks && multiDisc && !groupDiscs && (
                   <span className="disc-chip">Disc {track.disc_number || 1}</span>
                 )}
-                {track.artists.length
-                  ? track.artists.map((name, artistIndex) => (
-                      <Fragment key={`${name}-${artistIndex}`}>
-                        {artistIndex > 0 && <span aria-hidden="true"> / </span>}
-                        {onOpenArtist ? (
-                          <button
-                            className="track-artist-link"
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onOpenArtist(name, track);
-                            }}
-                          >
-                            {name}
-                          </button>
-                        ) : (
-                          name
-                        )}
-                      </Fragment>
-                    ))
-                  : t('trackList.unknownArtist')}
+                {sameArtist
+                  ? null
+                  : track.artists.length
+                    ? track.artists.map((name, artistIndex) => (
+                        <Fragment key={`${name}-${artistIndex}`}>
+                          {artistIndex > 0 && <span aria-hidden="true"> / </span>}
+                          {onOpenArtist ? (
+                            <button
+                              className="track-artist-link"
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onOpenArtist(name, track);
+                              }}
+                            >
+                              {name}
+                            </button>
+                          ) : (
+                            name
+                          )}
+                        </Fragment>
+                      ))
+                    : t('trackList.unknownArtist')}
                 {showStats && (
                   <span className="track-stat">
                     {' '}

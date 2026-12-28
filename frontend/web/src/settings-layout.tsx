@@ -13,7 +13,7 @@ export function SettingsLayout({
   title,
   categories,
   selected,
-  showCategoryHeading = true,
+  direct = false,
   onSelect,
   onBack,
   children,
@@ -21,7 +21,7 @@ export function SettingsLayout({
   title: string;
   categories: SettingsCategory[];
   selected: string | null;
-  showCategoryHeading?: boolean;
+  direct?: boolean;
   onSelect: (id: string | null) => void;
   onBack: () => void;
   children: ReactNode;
@@ -29,8 +29,11 @@ export function SettingsLayout({
   const { t } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const category = categories.find((item) => item.id === selected);
+  const backToDirectory = !direct && category;
   useEffect(() => {
     heading.current?.focus();
+  }, [direct ? null : selected]);
+  useEffect(() => {
     window.scrollTo(0, 0);
   }, [selected]);
   return (
@@ -38,17 +41,29 @@ export function SettingsLayout({
       <header className="settings-page-header">
         <button
           className="text-button settings-back"
-          onClick={() => (category ? onSelect(null) : onBack())}
+          onClick={() => (backToDirectory ? onSelect(null) : onBack())}
         >
           <span aria-hidden="true">←</span>{' '}
-          {category ? t('settings.backCategories') : t('settings.backWorkspace')}
+          {backToDirectory ? t('settings.backCategories') : t('settings.backWorkspace')}
         </button>
         <div className="settings-page-heading">
-          <div>
-            <h1 ref={heading} tabIndex={-1}>
-              {title}
-            </h1>
-          </div>
+          <h1 ref={heading} tabIndex={-1}>
+            {title}
+          </h1>
+          {direct && category && (
+            <select
+              className="settings-category-picker"
+              aria-label={t('settings.categories')}
+              value={category.id}
+              onChange={(event) => onSelect(event.target.value)}
+            >
+              {categories.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </header>
       {!category ? (
@@ -72,6 +87,7 @@ export function SettingsLayout({
             {categories.map((item) => (
               <button
                 key={item.id}
+                title={direct ? item.description : undefined}
                 aria-current={selected === item.id ? 'page' : undefined}
                 onClick={() => onSelect(item.id)}
               >
@@ -81,7 +97,7 @@ export function SettingsLayout({
             ))}
           </nav>
           <section className="settings-content" aria-label={category.label}>
-            {showCategoryHeading && (
+            {!direct && (
               <header className="settings-content-heading">
                 <h2>{category.label}</h2>
               </header>

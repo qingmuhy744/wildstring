@@ -16,11 +16,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,16 +67,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
-import androidx.compose.foundation.lazy.items
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Surface
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+internal class QueuePlayback(val playing: Boolean, val waiting: Boolean, val toggle: () -> Unit)
 
 @Composable
 internal fun QueuePanel(
@@ -78,6 +86,7 @@ internal fun QueuePanel(
     headerModifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
     showClear: Boolean = true,
+    showPlayback: Boolean = false,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
     flatRows: Boolean = false,
     panelColor: Color = MaterialTheme.colorScheme.surface,
@@ -86,13 +95,15 @@ internal fun QueuePanel(
         PodcastQueuePanel(vm, state, modifier, headerModifier, onClose, bottomInset)
         return
     }
+    // A cast target can reject Stop. Dismiss only after the queue has actually cleared.
+    if (state.queue.isEmpty() && onClose != null) SideEffect { onClose() }
     val feedback = LocalTactileFeedback.current
     val title = when (state.heartBatch?.recommended) {
         true -> R.string.heart_queue_active
         false -> R.string.heart_queue_pending
         null -> R.string.queue_title_count
     }
-    QueueList(state.queue, state.entryId, modifier, title = stringResource(title, state.queue.size),
+    QueueList(state.queue, state.entryId, modifier.padding(bottom = bottomInset), title = stringResource(title, state.queue.size),
         onPlay = { feedback(TactileKind.Tap); vm.playQueue(it.index) },
         onRemove = {},
         onSwipeRemove = { row ->
@@ -100,9 +111,16 @@ internal fun QueuePanel(
             ({ vm.restoreQueueEntry(removed.first, removed.second) })
         },
         onMove = vm::moveQueue, onHaptic = feedback, playing = state.playing, buffering = state.buffering,
+        playback = if (showPlayback && state.entryId != null) {
+            val cast by vm.cast.state.collectAsStateWithLifecycle()
+            QueuePlayback(
+                playing = state.playing || (state.buffering && (cast.isCasting || vm.controller?.playWhenReady == true)),
+                waiting = cast.waitingForDirectStart,
+                toggle = vm::toggle,
+            )
+        } else null,
         onClear = if (showClear && state.queue.isNotEmpty()) ({ feedback(TactileKind.Tap); vm.clearQueue() }) else null,
         headerModifier = headerModifier,
-        bottomInset = bottomInset,
         onClose = onClose,
         flatRows = flatRows,
         panelColor = panelColor,
@@ -238,11 +256,13 @@ internal fun PodcastQueueRows(
     modifier: Modifier = Modifier,
     horizontalContentPadding: androidx.compose.ui.unit.Dp = 16.dp,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    list: LazyListState = rememberLazyListState(),
+    phoneSheet: Boolean = false,
+    followingQueue: Boolean = false,
     empty: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
 ) {
     val feedback = LocalTactileFeedback.current
-    val list = rememberLazyListState()
     val drag = remember(list) { QueueDragState(list) { row: PodcastQueueRow -> row.episodeId } }
     val handles = remember { mutableMapOf<String, Rect>() }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -293,7 +313,7 @@ internal fun PodcastQueueRows(
     }
     Box(modifier) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize()
+            modifier = (if (phoneSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
                 .onGloballyPositioned { coordinates = it }
                 .testTag("podcast-queue-list")
                 .pointerInput(drag) {
@@ -378,8 +398,13 @@ internal fun PodcastQueueRows(
                     QueueChromeRow(
                         index = index,
                         title = row.title,
-                        subtitle = row.showTitle,
-                        current = current,
+                        subtitle = if (phoneSheet && row.durationSeconds > 0)
+                            listOf(row.showTitle, formatDuration(row.durationSeconds)).filter(String::isNotBlank).joinToString(" · ")
+                        else row.showTitle,
+                        current = current && (!phoneSheet || followingQueue),
+                        phoneSheet = phoneSheet,
+                        flat = phoneSheet,
+                        showDivider = phoneSheet && index < ordered.lastIndex,
                         highlighted = active,
                         playing = playing,
                         buffering = buffering,
@@ -455,19 +480,22 @@ internal fun QueueList(
     onSwipeRemove: ((QueueRow) -> (() -> Unit)?)? = null,
     title: String = stringResource(R.string.queue_title_count, rows.size),
     playing: Boolean = false, buffering: Boolean = false, onClear: (() -> Unit)? = null,
+    playback: QueuePlayback? = null,
     headerModifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
-    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
     flatRows: Boolean = false,
     panelColor: Color = MaterialTheme.colorScheme.surface,
     cover: (@Composable (QueueRow) -> Unit)? = null,
 ) {
     val resources = androidx.compose.ui.platform.LocalResources.current
-    val list = rememberLazyListState()
+    val ids = remember(rows) { rows.map { it.entryId } }
+    val currentIndex = remember(currentEntry, ids) { ids.indexOf(currentEntry) }
+    // Start on the exact queue occurrence. Later track changes leave manual browsing intact.
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = currentIndex.coerceAtLeast(0))
+    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
     val scope = rememberCoroutineScope()
     val drag = remember(list) { QueueDragState(list) { row: QueueRow -> row.entryId } }
     val ordered = drag.order ?: rows
-    val ids = remember(rows) { rows.map { it.entryId } }
     val currentRows by rememberUpdatedState(rows)
     val move by rememberUpdatedState(onMove)
     val haptic by rememberUpdatedState(onHaptic)
@@ -478,7 +506,6 @@ internal fun QueueList(
     val speed = with(density) { 900.dp.toPx() }
     val elevation = with(density) { 6.dp.toPx() }
     val removals = remember { mutableStateListOf<QueueRemoval>() }
-    val endInset = if (removals.isEmpty()) bottomInset else 0.dp
     val dismissalEpochs = remember { mutableStateMapOf<String, Int>() }
     val swipeRemove by rememberUpdatedState(onSwipeRemove)
     fun offerUndo(row: QueueRow, restore: () -> Unit) {
@@ -488,15 +515,13 @@ internal fun QueueList(
         })
     }
 
-    LaunchedEffect(Unit) {
-        val currentIdx = rows.indexOfFirst { it.entryId == currentEntry }
-        if (currentIdx > 2) list.scrollToItem((currentIdx - 1).coerceAtLeast(0))
-    }
-    val currentIndex = remember(currentEntry, ids) { ids.indexOf(currentEntry) }
-    val currentOffscreen by remember(currentIndex, list) {
-        derivedStateOf {
-            val visible = list.layoutInfo.visibleItemsInfo
-            currentIndex >= 0 && visible.isNotEmpty() && visible.none { it.index == currentIndex }
+    val showLocate by remember(currentEntry, currentIndex, list) {
+        computedStateOf {
+            val layout = list.layoutInfo
+            currentIndex >= 0 && layout.visibleItemsInfo.isNotEmpty() && layout.visibleItemsInfo.none {
+                it.key == currentEntry && it.offset >= layout.viewportStartOffset &&
+                    it.offset + it.size <= layout.viewportEndOffset
+            }
         }
     }
 
@@ -524,24 +549,64 @@ internal fun QueueList(
     // Reserve the footer before measuring the list so its last row remains reachable.
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
     Column(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-        Row(headerModifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            headerModifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+            if (playback != null && !phone) {
+                MiniPlaybackButton(
+                    playing = playback.playing, waiting = playback.waiting, buffering = buffering,
+                    onToggle = playback.toggle, modifier = Modifier.testTag("queue-toggle"),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 title,
                 Modifier.weight(1f),
-                style = if (flatRows) MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = FontFamily.Default,
-                    fontWeight = FontWeight.Medium,
-                    fontFeatureSettings = "tnum",
-                ) else MaterialTheme.typography.titleMedium,
+                style = (if (playback != null && !phone) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                    .copy(fontFeatureSettings = "tnum"),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (currentOffscreen) {
-                TextButton({
-                    scope.launch { list.animateScrollToItem((currentIndex - 1).coerceAtLeast(0)) }
-                }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.queue_locate_current), fontSize = 12.sp) }
+            if (showLocate) {
+                IconButton(onClick = {
+                    if (motionAllowed) scope.launch { list.animateScrollToItem(currentIndex) }
+                    else list.requestScrollToItem(currentIndex)
+                }) {
+                    Icon(Icons.Default.MyLocation, stringResource(R.string.queue_locate_current), tint = MaterialTheme.colorScheme.primary)
+                }
             }
-            if (onClear != null && rows.isNotEmpty()) {
-                TextButton({ removals.clear(); onClear() }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("queue-clear")) {
-                    Text(stringResource(R.string.clear), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val menuPlayback = playback.takeIf { phone }
+            if ((onClear != null || menuPlayback != null) && rows.isNotEmpty()) {
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    IconButton({ expanded = true }, Modifier.testTag("queue-more")) {
+                        Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+                    }
+                    DropdownMenu(expanded, { expanded = false }) {
+                        if (menuPlayback != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (menuPlayback.playing) R.string.pause else R.string.play)) },
+                                leadingIcon = { Icon(if (menuPlayback.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null) },
+                                enabled = !menuPlayback.waiting,
+                                modifier = Modifier.testTag("queue-toggle"),
+                                onClick = tactile { expanded = false; menuPlayback.toggle() },
+                            )
+                        }
+                        if (onClear != null) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.clear), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = if (menuPlayback != null) ({
+                                Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error)
+                            }) else null,
+                            modifier = Modifier.testTag("queue-clear"),
+                            onClick = {
+                                expanded = false
+                                removals.clear()
+                                onClear()
+                            },
+                        )
+                    }
                 }
             }
             if (onClose != null) {
@@ -589,17 +654,16 @@ internal fun QueueList(
                 },
             state = list, userScrollEnabled = drag.entryId == null,
             // Inset cards with a gap, like the podcast queue, so the list ends as a soft block above the gesture bar.
-            contentPadding = if (flatRows) PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp + endInset)
-                else PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp + endInset),
+            contentPadding = if (flatRows) PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp)
+                else PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(if (flatRows) 2.dp else 8.dp),
         ) {
-            itemsIndexed(ordered, key = { _, row -> row.entryId }) { index, row ->
+            itemsIndexed(ordered, key = { _, row -> row.entryId }, contentType = { _, _ -> "track" }) { index, row ->
                 val active = drag.entryId == row.entryId
                 val current = row.entryId == currentEntry
                 val canSwipe = onSwipeRemove != null && allowRemove && !current && !active
                 val nextCurrent = index < ordered.lastIndex && ordered[index + 1].entryId == currentEntry
                 DisposableEffect(row.entryId) { onDispose { handles.remove(row.entryId) } }
-                val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
                 val rowModifier = Modifier.animateItem(placementSpec = if (!motionAllowed || active) null else MaterialTheme.motionScheme.defaultSpatialSpec())
                     .fillMaxWidth().zIndex(if (active) 1f else 0f)
                     .graphicsLayer {
@@ -685,7 +749,7 @@ internal fun QueueList(
         QueueUndoBar(
             latest, removals.size, dismissAll = removals::clear,
             undo = { removals.removeLastOrNull()?.restore?.invoke() },
-            modifier = Modifier.padding(bottom = bottomInset).padding(8.dp),
+            modifier = Modifier.padding(8.dp),
         )
     }
     }
@@ -713,6 +777,7 @@ private fun QueueChromeRow(
     showRemoveButton: Boolean,
     onRemoveButton: () -> Unit,
     titleMaxLines: Int = 1,
+    phoneSheet: Boolean = false,
     flat: Boolean = false,
     panelColor: Color = MaterialTheme.colorScheme.surface,
     cover: (@Composable () -> Unit)? = null,
@@ -739,7 +804,20 @@ private fun QueueChromeRow(
             .testTag(rowTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(start = 12.dp).width(28.dp), contentAlignment = Alignment.Center) {
+        if (phoneSheet) {
+            val pause = current && playing
+            IconButton(onPlay, enabled = playEnabled, modifier = Modifier.size(48.dp)) {
+                val colors = MaterialTheme.colorScheme
+                val fill = if (current) colors.primary else colors.secondaryContainer
+                if (current && buffering) PlaybackIndicator(playing, true)
+                else Icon(
+                    if (pause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    stringResource(if (pause) R.string.pause else R.string.play),
+                    Modifier.size(36.dp).background(fill, CircleShape).padding(8.dp),
+                    tint = if (current) colors.onPrimary else colors.onSecondaryContainer,
+                )
+            }
+        } else Box(Modifier.padding(start = 12.dp).width(28.dp), contentAlignment = Alignment.Center) {
             if (current) PlaybackIndicator(playing, buffering)
             else Text(
                 (index + 1).toString(),
@@ -753,10 +831,34 @@ private fun QueueChromeRow(
             Spacer(Modifier.width(2.dp))
         }
         Column(Modifier.weight(1f).clickable(enabled = playEnabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onPlay).padding(vertical = 12.dp, horizontal = 8.dp)) {
-            Text(title, color = if (current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
+            Text(
+                title,
+                style = if (flat) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (flat && current) FontWeight.SemiBold else null,
+                color = when {
+                    !current -> MaterialTheme.colorScheme.onSurface
+                    flat -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.tertiary
+                },
+                maxLines = titleMaxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.size(48.dp).testTag(handleTag)
+        if (phoneSheet && onMoveUp == null && onMoveDown == null) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (onRemove != null) {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.pod_scr_more_options)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pod_scr_remove_from_queue)) },
+                            onClick = { menu = false; onRemove() },
+                        )
+                    }
+                }
+            }
+        } else Box(Modifier.size(48.dp).testTag(handleTag)
             .onGloballyPositioned(onHandlePositioned)
             .semantics {
                 contentDescription = dragLabel

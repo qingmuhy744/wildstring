@@ -1,0 +1,6 @@
+<resources>
+    <string name="pod_pub_set">Set publisher</string>
+    <string name="pod_pub_browse">View shows by this publisher</string>
+    <string name="pod_queue_pick">Add episodes from shows you follow</string>
+    <string name="pod_queue_pick_action">Pick episodes</string>
+</resources>

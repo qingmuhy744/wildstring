@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import kotlin.math.roundToInt
 
-private val penColors = listOf(0x292824, 0x2455AB, 0x19734A, 0xBE372B, 0x834B9F,
+internal val penColors = listOf(0x292824, 0x2455AB, 0x19734A, 0xBE372B, 0x834B9F,
     0xFFB400, 0xF47421, 0x33C697, 0x4BBDF4, 0xFD70A6)
 
 @Composable
@@ -197,7 +197,7 @@ internal fun PdfToolbox(
 }
 
 @Composable
-private fun EraserIcon(name: String) {
+internal fun EraserIcon(name: String) {
     val tint = LocalContentColor.current
     Canvas(Modifier.size(24.dp).semantics { contentDescription = name }) {
         val a = Offset(size.width * .3f, size.height * .7f)
@@ -209,7 +209,7 @@ private fun EraserIcon(name: String) {
 }
 
 @Composable
-private fun PenIcon(brush: PdfBrush, name: String) {
+internal fun PenIcon(brush: PdfBrush, name: String) {
     val ink = LocalContentColor.current
     val color = Color(0xff000000.toInt() or brush.color)
     val outline = MaterialTheme.colorScheme.outline

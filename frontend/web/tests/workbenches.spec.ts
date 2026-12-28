@@ -179,8 +179,7 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
   if (info.project.name === 'mobile') {
     await page.getByLabel('浏览方式').selectOption('account');
     await personalCategory(page, 'appearance');
-    const theme = page.getByLabel('外观模式', { exact: true }).last();
-    await theme.selectOption('light');
+    await page.getByRole('radio', { name: '浅色' }).check();
     await expect(root).toHaveAttribute('data-theme', 'light');
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(root).toHaveAttribute('data-theme', 'light');
@@ -188,7 +187,7 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
     await expect(root).toHaveAttribute('data-theme', 'light');
     await page.getByLabel('浏览方式').selectOption('account');
     await personalCategory(page, 'appearance');
-    await page.getByLabel('外观模式', { exact: true }).last().selectOption('system');
+    await page.getByRole('radio', { name: '跟随系统', exact: true }).check();
   } else {
     const theme = page.getByRole('button', { name: '外观：跟随系统', exact: true });
     await theme.click();

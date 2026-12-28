@@ -44,17 +44,6 @@
   white-space: normal;
   line-height: 1.6;
 }
-.discovery-preferences {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 20px;
-}
-.discovery-preferences form {
-  display: grid;
-  gap: 15px;
-  max-width: 620px;
-  padding-top: 20px;
-}
 .ai-discover {
   margin-top: 60px;
   padding-top: 35px;
@@ -545,17 +534,74 @@
   }
 }
 
-.offline-page h1 {
-  font-size: 28px;
-  margin: 0 0 8px;
-}
-.offline-page-actions {
+.offline-heading {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 24px;
 }
-
+.offline-page h1 {
+  font-size: 28px;
+  margin: 0;
+}
+.offline-settings-trigger,
+.offline-availability summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  min-height: 40px;
+}
+.offline-availability summary {
+  font-size: 13px;
+  list-style: none;
+}
+.offline-availability summary::-webkit-details-marker {
+  display: none;
+}
+.offline-availability summary .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.offline-availability summary:is(:hover, :focus-visible) {
+  color: var(--accent-text);
+}
+.offline-availability p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.offline-page-actions {
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.offline-page .empty {
+  min-height: min(46vh, 420px);
+  gap: 12px;
+}
+.offline-page .empty h2,
+.offline-page .empty p {
+  margin: 0;
+}
+.offline-page .empty .primary {
+  margin-top: 6px;
+}
+.offline-page .empty .offline-availability {
+  max-width: 32em;
+}
+.offline-page .download-actions {
+  flex-wrap: wrap;
+}
+.offline-track [role='status'] {
+  font-variant-numeric: tabular-nums;
+}
 .sync-mode-controls {
   display: flex;
   flex-wrap: wrap;
@@ -570,4 +616,25 @@
 
 .completion-page .share-restricted {
   opacity: 0.65;
+}
+
+/* Keep the track and action columns balanced as controls wrap. */
+@media (min-width: 900px) {
+  .player:not(.book-player-bar) {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 24%) minmax(0, 1fr);
+    column-gap: 20px;
+  }
+  .player .player-options {
+    min-width: 0;
+    gap: 2px 6px;
+  }
+  .player .player-options > button:not(.icon-button) {
+    padding-inline: 6px;
+  }
+  .player .player-options .volume input[type='range'] {
+    width: clamp(68px, 6vw, 120px);
+  }
+  .player .player-options .volume > span {
+    width: 4ch;
+  }
 }

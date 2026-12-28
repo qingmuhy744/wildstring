@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.ui.*
@@ -171,7 +172,7 @@ class BookPlayerLayoutTest {
         val cast = { castRequests++; Unit }
         compose.runOnIdle {
             compose.activity.setContent {
-                CompositionLocalProvider(LocalDarkAppearance provides dark) {
+                CompositionLocalProvider(LocalDarkAppearance provides dark, LocalAssistantModels provides listOf(JsonObject())) {
                     MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
                         Surface(Modifier.fillMaxSize()) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -200,6 +201,17 @@ class BookPlayerLayoutTest {
             assertOrdered("book-audio-collapse", "player-cast-button", "book-audio-sleep", "book-audio-more")
             assertOrdered("book-audio-prev", "book-audio-rewind", "book-audio-play-toggle", "book-audio-forward", "book-audio-next")
             val header = compose.onNodeWithTag("book-player-header").fetchSemanticsNode().boundsInRoot
+            assertOrdered("book-tab-0", "book-tab-1", "book-tab-2")
+            val first = compose.onNodeWithTag("book-tab-0").assertIsSelected()
+                .assertTextEquals(uiString(if (wide) R.string.books_chapters else R.string.pod_player_tab_cover))
+                .fetchSemanticsNode().boundsInRoot
+            val last = compose.onNodeWithTag("book-tab-2").fetchSemanticsNode().boundsInRoot
+            if (!wide) {
+                assertEquals(header.center.x, (first.left + last.right) / 2, 1f)
+                if (first.top < header.bottom) {
+                    assertOrdered("player-cast-button", "book-tab-0", "book-tab-1", "book-tab-2", "book-audio-sleep")
+                }
+            }
             val play = compose.onNodeWithTag("book-audio-play-toggle").fetchSemanticsNode().boundsInRoot
             val cover = compose.onNodeWithTag("book-player-cover").fetchSemanticsNode().boundsInRoot
             assertTrue(cover.height > cover.width)

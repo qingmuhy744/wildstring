@@ -1,4 +1,5 @@
 import { SharingDialog, useSharingResource, type Sharing, type UploadResult } from './sharing';
+import { ActionLabel } from './action-label';
 import { PodcastCover } from './podcast-cover';
 import { visibleInterval } from './visible-interval';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
@@ -45,7 +46,8 @@ import { cleanPodcastDescription, renderPodcastDescription } from './podcast-des
 import { podcastEpisodeToTrack } from './podcast-track';
 import { RowMenu } from './row-menu';
 import {
-  PublisherAffiliation,
+  PodcastByline,
+  PublisherEditor,
   type PodcastPublisher,
   type PublisherDetail,
 } from './podcast-publishers';
@@ -318,6 +320,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const loadMoreButton = useRef<HTMLButtonElement>(null);
   const [pageError, setPageError] = useState<PodcastLoadError | null>(null);
   const [appending, setAppending] = useState(false);
+  const moreActions = useRef<HTMLButtonElement>(null);
+  const [editingPublisher, setEditingPublisher] = useState<string>();
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
   const sharing = useSharingResource<Sharing>('/sharing');
   const [showDirectory, setShowDirectory] = useState(Boolean(spaceBack));
@@ -633,6 +637,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     setDetailError(null);
     setDetailTarget(null);
     setSelectedPodcast(null);
+    setEditingPublisher(undefined);
     setSelectedDetail(null);
   }
 
@@ -777,6 +782,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   const publisherSaved = (detail: PodcastDetail) => {
+    setEditingPublisher(undefined);
     setSelectedPodcast(detail.podcast);
     setSelectedDetail((old) => old && { ...old, podcast: detail.podcast });
     setPodcasts((items) =>
@@ -1264,8 +1270,22 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             >
               <Icon name="podcast" />
               <span className="podcasts-refresh-label">
-                {refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
+                <ActionLabel
+                  active={refreshingAll}
+                  label={t('podcasts.refreshAll')}
+                  alternate={t('podcasts.refreshing')}
+                />
               </span>
+            </button>
+          )}
+          {!showingDetail && showSearch && canAddPodcast && (
+            <button
+              type="button"
+              className="podcasts-action-btn"
+              onClick={() => setShowOpmlImport(true)}
+              title={t('podcasts.opmlImportTitle')}
+            >
+              {t('podcasts.importOpml')}
             </button>
           )}
           {!showingDetail && !showSearch && (
@@ -1307,11 +1327,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 <Icon name="play" />
                 {queuedSet.size}
               </span>
-              <span>
-                {startingQueue
-                  ? t('podcastInbox.preparing')
-                  : t('podcasts.playQueueBtn', { count: queuedSet.size })}
-              </span>
+              <ActionLabel
+                active={startingQueue}
+                label={t('podcasts.playQueueBtn', { count: queuedSet.size })}
+                alternate={t('podcastInbox.preparing')}
+              />
             </button>
           )}
           <button
@@ -1324,6 +1344,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           </button>
           <Menu.Root modal={false}>
             <Menu.Trigger
+              ref={moreActions}
               className="podcasts-action-btn podcasts-more-trigger"
               aria-label={t('podcasts.moreActions')}
               title={t('podcasts.moreMenuTitle')}
@@ -1349,6 +1370,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   >
                     {t('podcasts.playbackCache')}
                   </Menu.Item>
+                  {selectedPodcast && canEditShow && (
+                    <Menu.Item
+                      nativeButton
+                      render={<button type="button" />}
+                      onClick={() => {
+                        moreActions.current?.focus({ preventScroll: true });
+                        setEditingPublisher(selectedPodcast.id);
+                      }}
+                    >
+                      {t('podcastPublishers.setPublisher')}
+                    </Menu.Item>
+                  )}
                   {!showingDetail && (
                     <Menu.Item
                       render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
@@ -1416,10 +1449,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       ) : showSearch && !selectedPodcast && !publisherView ? (
         <PodcastSearchPage
           canAdd={canAddPodcast}
-          onImport={() => setShowOpmlImport(true)}
           initialQuery={modalFeedUrl}
           initialExplore={exploring}
-          onClose={closeSubscribe}
           onSubscribed={handleSubscribed}
           onOpen={openFromSearch}
         />
@@ -1431,17 +1462,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             </div>
             <div className="podcast-meta-info">
               <h1>{selectedPodcast.title}</h1>
-              <div className="podcast-meta-subline">
-                <p className="podcast-meta-author">
-                  {selectedPodcast.author || t('podcasts.unknownAuthor')}
-                </p>
-                <PublisherAffiliation
-                  podcast={selectedPodcast}
-                  canEdit={canEditShow}
-                  onOpen={(publisher) => void openPublisher(publisher)}
-                  onSaved={publisherSaved}
-                />
-              </div>
+              <PodcastByline podcast={selectedPodcast} onOpen={openPublisher} />
               <div className="podcast-meta-stats">
                 {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
                 {selectedPodcast.unplayed_episodes > 0 && (
@@ -1547,6 +1568,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 </button>
               )}
             </RowMenu>
+            {canEditShow && editingPublisher === selectedPodcast.id && (
+              <PublisherEditor
+                podcast={selectedPodcast}
+                onClose={() => setEditingPublisher(undefined)}
+                onSaved={publisherSaved}
+              />
+            )}
             {canEditShow && peopleShow === selectedPodcast.id && (
               <ShowPeople
                 podcastId={peopleShow}
@@ -1833,9 +1861,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         </label>
                       );
                     }
+                    const isCurrentEpisode = currentEpisodeId === ep.id;
+                    const episodePlaying = isCurrentEpisode && isPlayingPodcast;
+                    const queued = queuedSet.has(ep.id);
+                    const saveLabel = ep.resource_saved
+                      ? t('podcasts.savedCancel')
+                      : ep.resource_automatic
+                        ? t('podcasts.autoSavedManual')
+                        : t('podcasts.saveToServer');
                     return (
                       <RowMenu
-                        className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}
+                        className={`podcast-episode-row${ep.completed ? ' completed' : ''}${isCurrentEpisode ? ' current-episode' : ''}`}
                         key={ep.id}
                         label={ep.title}
                         actions={[
@@ -1890,6 +1926,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         <button
                           type="button"
                           className="episode-play-btn"
+                          aria-current={isCurrentEpisode ? 'true' : undefined}
                           onClick={() => playEpisode(ep, selectedPodcast)}
                           title={t('podcasts.playEpisodeTitle')}
                           aria-label={t('podcasts.playEpisodeTitle')}
@@ -1917,7 +1954,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                                 {formatDuration(ep.duration_seconds)}
                               </span>
                             )}
-                            {ep.download_status === 'downloaded' && (
+                            {episodeScope === 'all' && ep.download_status === 'downloaded' && (
                               <span
                                 className="ep-download-badge"
                                 title={t('podcasts.serverBadgeTitle')}
@@ -1976,22 +2013,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                               !ep.resource_automatic && (
                                 <span className="ep-status-tag">{t('podcasts.playbackCache')}</span>
                               )}
-                            <button
-                              type="button"
-                              className="ep-download-btn"
-                              onClick={(e) => void handleDownloadSingleEpisode(ep, e)}
-                              title={
-                                ep.resource_saved
-                                  ? t('podcasts.releaseSaveRef')
-                                  : t('podcasts.saveKeepAudio')
-                              }
-                            >
-                              {ep.resource_saved
-                                ? t('podcasts.savedCancel')
-                                : ep.resource_automatic
-                                  ? t('podcasts.autoSavedManual')
-                                  : t('podcasts.saveToServer')}
-                            </button>
                             {ep.completed && (
                               <span className="ep-status-tag">{t('podcasts.playedBadge')}</span>
                             )}
@@ -2013,30 +2034,48 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           <button
                             type="button"
                             className="episode-transcript-btn"
+                            aria-label={t('podcastStage.transcript')}
+                            title={t('podcastStage.transcript')}
                             aria-haspopup="dialog"
                             onClick={() => {
                               setShowTranscript(true);
                               setSelectedEpisode(ep);
                             }}
                           >
-                            {t('podcastStage.transcript')}
+                            <Icon name="transcript" />
+                          </button>
+                          <button
+                            type="button"
+                            className="episode-save-btn"
+                            aria-label={saveLabel}
+                            aria-pressed={!!ep.resource_saved}
+                            title={
+                              ep.resource_saved
+                                ? t('podcasts.releaseSaveRef')
+                                : ep.resource_automatic
+                                  ? saveLabel
+                                  : t('podcasts.saveKeepAudio')
+                            }
+                            onClick={(e) => void handleDownloadSingleEpisode(ep, e)}
+                          >
+                            <Icon name={ep.resource_saved ? 'saved' : 'download'} />
                           </button>
                           <button
                             type="button"
                             className={`episode-queue-btn${
-                              currentEpisodeId === ep.id && isPlayingPodcast
-                                ? ' active'
-                                : queuedSet.has(ep.id)
-                                  ? ' queued'
-                                  : ''
+                              episodePlaying ? ' active' : queued ? ' queued' : ''
                             }`}
-                            aria-pressed={
-                              !(currentEpisodeId === ep.id && isPlayingPodcast) &&
-                              queuedSet.has(ep.id)
+                            aria-label={
+                              episodePlaying
+                                ? t('podcasts.nowPlaying')
+                                : queued
+                                  ? t('podcasts.queuedBadge')
+                                  : t('podcasts.addToQueueBtn')
                             }
-                            disabled={currentEpisodeId === ep.id && isPlayingPodcast}
+                            aria-pressed={!episodePlaying && queued}
+                            disabled={episodePlaying}
                             onClick={() => {
-                              if (queuedSet.has(ep.id) && onRemoveQueuedEpisode) {
+                              if (queued && onRemoveQueuedEpisode) {
                                 onRemoveQueuedEpisode(ep.id);
                                 showNotice(t('podcasts.removedFromQueue'));
                               } else {
@@ -2044,33 +2083,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                               }
                             }}
                             title={
-                              currentEpisodeId === ep.id && isPlayingPodcast
+                              episodePlaying
                                 ? t('podcasts.queueStatePlaying')
-                                : queuedSet.has(ep.id)
+                                : queued
                                   ? t('podcasts.queueStateRemove')
                                   : t('podcasts.queueStateAdd')
                             }
                           >
-                            <span className="episode-queue-label">
-                              {currentEpisodeId === ep.id && isPlayingPodcast
-                                ? t('podcasts.nowPlaying')
-                                : queuedSet.has(ep.id)
-                                  ? t('podcasts.queuedBadge')
-                                  : t('podcasts.addToQueueBtn')}
-                            </span>
-                            {[
-                              t('podcasts.nowPlaying'),
-                              t('podcasts.queuedBadge'),
-                              t('podcasts.addToQueueBtn'),
-                            ].map((label) => (
-                              <span
-                                className="episode-queue-measure"
-                                aria-hidden="true"
-                                key={label}
-                              >
-                                {label}
-                              </span>
-                            ))}
+                            <Icon name={episodePlaying ? 'play' : queued ? 'queued' : 'queue'} />
                           </button>
                         </div>
                       </RowMenu>

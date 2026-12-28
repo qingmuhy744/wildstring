@@ -1,3 +1,5 @@
+import { Icon } from './icons';
+import { ActionLabel } from './action-label';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -85,40 +87,50 @@ export function OfflinePanel({
       setError(e instanceof Error ? e.message : t('offlinePanel.actionIncomplete'));
     }
   }
+  const availability = (!('serviceWorker' in navigator) || !isSecureContext) && (
+    <details className="offline-availability">
+      <summary>
+        <Icon name="info" />
+        {t('offlinePanel.offlineLimitSummary')}
+      </summary>
+      <p className="muted">{t('offlinePanel.serviceWorkerNotice')}</p>
+    </details>
+  );
   return (
     <section className="completion-page offline-page" aria-label={t('offlinePanel.ariaLabel')}>
       <header className="offline-heading">
         <h1>{t('offlinePanel.title')}</h1>
+        <button className="offline-settings-trigger" onClick={onSettings}>
+          <Icon name="sliders" />
+          {t('offlinePanel.downloadSettings')}
+        </button>
       </header>
-      {!loading && (!error || records.length > 0) && (
-        <p className="muted">
-          {t('offlinePanel.storageUsage', {
-            count: ready.length,
-            used: size(records.reduce((s, r) => s + r.bytes, 0)),
-            limit: offlineLimit() / 1024 / 1024,
-          })}
-        </p>
-      )}
-      <div className="toolbar-actions offline-page-actions">
-        {ready.length > 0 && (
-          <button
-            className="primary"
-            onClick={() =>
-              player.start(
-                ready.map((r) => r.track),
-                0,
-              )
-            }
-          >
-            {t('offlinePanel.playOffline')}
-          </button>
-        )}
-        <button onClick={onSettings}>{t('offlinePanel.downloadSettings')}</button>
-      </div>
-      {(!('serviceWorker' in navigator) || !isSecureContext) && (
-        <p className="muted" role="status">
-          {t('offlinePanel.serviceWorkerNotice')}
-        </p>
+      {records.length > 0 && (
+        <>
+          <div className="toolbar-actions offline-page-actions">
+            {ready.length > 0 && (
+              <button
+                className="primary"
+                onClick={() =>
+                  player.start(
+                    ready.map((r) => r.track),
+                    0,
+                  )
+                }
+              >
+                {t('offlinePanel.playOffline')}
+              </button>
+            )}
+            <span className="muted">
+              {t('offlinePanel.storageUsage', {
+                count: ready.length,
+                used: size(records.reduce((s, r) => s + r.bytes, 0)),
+                limit: offlineLimit() / 1024 / 1024,
+              })}
+            </span>
+          </div>
+          {availability}
+        </>
       )}
       {error && (
         <p role="alert" className="error">
@@ -142,6 +154,7 @@ export function OfflinePanel({
           <button className="primary" onClick={onBrowse}>
             {t('offlinePanel.browseMusic')}
           </button>
+          {availability}
         </div>
       )}
       <div className="offline-list">
@@ -183,14 +196,24 @@ export function OfflinePanel({
             <div className="download-actions">
               {record.state === 'downloading' || record.state === 'queued' ? (
                 <button onClick={() => pauseDownload(record.track.id)}>
-                  {t('offlinePanel.pause')}
+                  <ActionLabel
+                    active={false}
+                    label={t('offlinePanel.pause')}
+                    alternate={t('offlinePanel.resumeDownload')}
+                  />
                 </button>
               ) : (
                 record.state !== 'complete' && (
                   <button onClick={() => void action(() => resumeDownload(record.track.id))}>
-                    {record.state === 'failed'
-                      ? t('offlinePanel.retryDownload')
-                      : t('offlinePanel.resumeDownload')}
+                    {record.state === 'failed' ? (
+                      t('offlinePanel.retryDownload')
+                    ) : (
+                      <ActionLabel
+                        active
+                        label={t('offlinePanel.pause')}
+                        alternate={t('offlinePanel.resumeDownload')}
+                      />
+                    )}
                   </button>
                 )
               )}

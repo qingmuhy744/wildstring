@@ -23,6 +23,12 @@ import org.junit.Test
 class TrackInfoNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun selectedArtistRole(id: String, label: Int) {
+        val menu = compose.onNodeWithTag("artist-role-menu")
+        if (menu.isDisplayed()) menu.assertTextContains(uiString(label))
+        else compose.onNodeWithTag("artist-role-$id").assertIsDisplayed().assertIsSelected()
+    }
+
     @Test fun listenerBrowsesTrackMetadataAndPlaysFilteredWorks() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         Fixture().use { fixture ->
@@ -54,7 +60,7 @@ class TrackInfoNavigationTest {
 
                 compose.onNodeWithTag("track-title-0", useUnmergedTree = true).performTouchInput { click() }
                 waitForPlayback(vm, fixture.rich)
-                openTrackInfo(uiString(R.string.current_song_info))
+                openTrackInfo()
                 compose.onNodeWithText(fixture.rich.description).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("music-sheet-header").performScrollTo()
                 compose.onNodeWithTag("metadata-${uiString(R.string.artists)}").assertDoesNotExist()
@@ -70,7 +76,7 @@ class TrackInfoNavigationTest {
                 // A catalog Back restores the expanded player and its current song.
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).assertIsDisplayed()
-                openTrackInfo(uiString(R.string.current_song_info))
+                openTrackInfo()
                 compose.onNodeWithText("伤感").performScrollTo().performClick()
                 waitForTracks(vm, fixture.rich, fixture.match)
 
@@ -82,26 +88,30 @@ class TrackInfoNavigationTest {
                 waitForPlayback(vm, fixture.rich)
                 assertEquals(listOf(fixture.rich.id, fixture.match.id), vm.state.value.queue.map { it.trackId })
 
-                openTrackInfo(uiString(R.string.current_song_info))
+                openTrackInfo()
                 contributor(R.string.lyricists, "许嵩").performScrollTo().performClick()
                 waitForTracks(vm, fixture.lyricistWork)
                 compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).assertDoesNotExist()
                 compose.onNodeWithTag("catalog-metadata-filter").assertDoesNotExist()
                 assertEquals("lyricist", vm.state.value.role)
-                compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
+                selectedArtistRole("lyricist", R.string.lyricists)
                 assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist", "exact" to "true"))
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "lyricist"))
                 captureBothThemes(vm, "lyricist-works")
 
                 compose.onNode(hasText(uiString(R.string.albums)) and hasClickAction()).performClick()
                 compose.waitUntil(10_000) { !vm.state.value.loading && vm.state.value.albums.size == 1 }
-                compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
+                selectedArtistRole("lyricist", R.string.lyricists)
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/albums", "role" to "lyricist"))
                 compose.onNode(hasText(uiString(R.string.tracks)) and hasClickAction()).performClick()
                 waitForTracks(vm, fixture.lyricistWork)
-                compose.onNodeWithTag("artist-role-composer").performScrollTo().performClick()
+                val roles = compose.onNodeWithTag("artist-role-menu")
+                if (roles.isDisplayed()) {
+                    roles.performClick()
+                    compose.onNodeWithTag("artist-role-option-composer").performScrollTo().performClick()
+                } else compose.onNodeWithTag("artist-role-composer").performScrollTo().performClick()
                 waitForTracks(vm, fixture.rich)
-                compose.onNodeWithTag("artist-role-composer").assertIsDisplayed().assertIsSelected()
+                selectedArtistRole("composer", R.string.composers)
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "composer"))
 
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
@@ -262,6 +272,8 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
                 val menu = uiString(R.string.track_actions_named, fixture.duet.title)
                 openTrackInfo(menu)
+                compose.onNodeWithText(uiString(R.string.track_info_credit)).assertIsDisplayed()
+                compose.onNodeWithText(fixture.duet.artistCredit).assertIsDisplayed()
                 fixture.duet.artists.forEach { contributor(R.string.artists, it).performScrollTo().assertIsDisplayed() }
                 contributor(R.string.vocalists, "许嵩").assertHasClickAction()
                 contributor(R.string.arrangers, "林川").assertHasClickAction()
@@ -283,24 +295,63 @@ class TrackInfoNavigationTest {
                 compose.runOnIdle { vm.play(listOf(fixture.duet), autoplay = false) }
                 compose.waitUntil(15_000) { vm.state.value.current?.id == fixture.duet.id }
                 compose.onNodeWithTag("mini-player-open").performClick()
+                compose.onNodeWithTag("player-artists").performClick()
+                fixture.duet.artists.forEach { name ->
+                    compose.onNode(hasText(name) and hasAnyAncestor(isPopup())).assertIsDisplayed().assertHasClickAction()
+                }
+                androidx.test.espresso.Espresso.pressBack()
+                val phone = !compose.onNodeWithTag("music-sleep-timer").isDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).performClick()
-                header()
                 action(R.string.track_select_multiple).assertDoesNotExist()
                 action(R.string.playlist_remove_track).assertDoesNotExist()
-                action(R.string.lyrics_refresh).assertIsDisplayed()
+                if (phone) {
+                    action(R.string.lyrics_refresh).assertDoesNotExist()
+                    action(R.string.play_next).assertDoesNotExist()
+                    val shortcuts = listOf(R.string.playlist_add, R.string.ws_app_offline_save, R.string.lyrics_view, R.string.sleep_timer)
+                        .map { action(it).assertIsDisplayed().getBoundsInRoot() }
+                    val first = shortcuts.first()
+                    shortcuts.forEach {
+                        assertEquals(first.top, it.top)
+                        assertEquals((first.right - first.left).value, (it.right - it.left).value, 1f)
+                        assertTrue((it.right - it.left).value >= 48 && (it.bottom - it.top).value >= 48)
+                    }
+                    val favorite = action(R.string.song_like).assertIsNotSelected().getBoundsInRoot()
+                    assertTrue(favorite.left >= compose.onNodeWithTag("music-sheet-title").getBoundsInRoot().right)
+                    assertTrue(favorite.right <= compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).getBoundsInRoot().left)
+                } else {
+                    header()
+                    action(R.string.lyrics_refresh).assertIsDisplayed()
+                }
                 action(R.string.song_like).performClick()
                 compose.waitUntil(10_000) { vm.state.value.current?.loved == true && vm.state.value.pendingFavorites.isEmpty() }
                 action(R.string.song_unlike).assertIsSelected()
                 captureBothThemes(vm, "song-player")
                 val top = compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen
-                action(R.string.open_artist).performClick()
+                if (phone) {
+                    action(R.string.song_playback_tools).performScrollTo().performClick()
+                    for (label in listOf(R.string.play_next, R.string.queue_add, R.string.player_landscape_enter, R.string.song_gain)) {
+                        action(label).performScrollTo().assertIsDisplayed()
+                    }
+                    assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
+                    captureBothThemes(vm, "song-playback-tools")
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
+                    action(R.string.song_manage).performScrollTo().performClick()
+                    for (label in listOf(R.string.lyrics_refresh, R.string.track_edit, R.string.lyrics_edit_timing)) {
+                        action(label).performScrollTo().assertIsDisplayed()
+                    }
+                    assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
+                    captureBothThemes(vm, "song-manage")
+                    androidx.test.espresso.Espresso.pressBack()
+                    action(R.string.song_manage).assertIsDisplayed()
+                }
+                action(R.string.open_artist).performScrollTo().performClick()
                 compose.onNodeWithTag("artist-back").assertIsDisplayed()
                 assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
                 fixture.duet.artists.forEach { compose.onNode(hasText(it) and hasClickAction() and hasAnyAncestor(hasTestTag("artist-picker"))).assertIsDisplayed() }
                 captureBothThemes(vm, "song-artists")
                 androidx.test.espresso.Espresso.pressBack()
                 compose.onNodeWithTag("artist-picker").assertDoesNotExist()
-                action(R.string.lyrics_refresh).assertIsDisplayed()
+                action(R.string.open_artist).assertIsDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 openTrackInfo(menu)
@@ -363,7 +414,7 @@ class TrackInfoNavigationTest {
                     vm.state.value.selectedLibraryId == OTHER_LIBRARY && !vm.state.value.loading
                 }
                 compose.onNodeWithTag("mini-player-open").performClick()
-                openTrackInfo(uiString(R.string.current_song_info))
+                openTrackInfo()
                 contributor(R.string.lyricists, "许嵩").performScrollTo().performClick()
                 waitForTracks(vm, fixture.lyricistWork)
                 assertEquals("xu-song", vm.state.value.collectionId)
@@ -401,9 +452,10 @@ class TrackInfoNavigationTest {
         compose.runOnIdle { vm.controller!!.pause() }
     }
 
-    private fun openTrackInfo(menu: String) {
-        compose.onNodeWithContentDescription(menu).performClick()
-        if (menu != uiString(R.string.current_song_info)) {
+    private fun openTrackInfo(menu: String? = null) {
+        if (menu == null) compose.onNodeWithTag("player-info").performClick()
+        else {
+            compose.onNodeWithContentDescription(menu).performClick()
             compose.onNodeWithText(uiString(R.string.track_info)).performScrollTo().performClick()
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("track-info-sheet").fetchSemanticsNodes().isNotEmpty() }

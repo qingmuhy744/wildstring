@@ -6,6 +6,12 @@ import android.os.Build
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,10 +20,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -53,21 +61,24 @@ internal fun MusicInfoSheet(
     tag: String,
     close: () -> Unit,
     back: (() -> Unit)? = null,
+    fromPlayer: Boolean = false,
     headerAction: (@Composable () -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val title = stringResource(label)
+    val sheet = Modifier.testTag("$tag-sheet").semantics { paneTitle = title }
     val dark = LocalDarkAppearance.current
-    ModalBottomSheet(
-        onDismissRequest = back ?: close,
-        modifier = Modifier.testTag("$tag-sheet").semantics { paneTitle = title },
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        sheetGesturesEnabled = false,
-        dragHandle = null,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
-    ) {
+    val scroll = rememberScrollState()
+    val sidePanel = fromPlayer && LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad &&
+        with(LocalDensity.current) {
+            val insets = WindowInsets.safeDrawing
+            val window = LocalWindowInfo.current.containerSize
+            window.width - insets.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr) -
+                insets.getRight(this, androidx.compose.ui.unit.LayoutDirection.Ltr) >= 840.dp.roundToPx() &&
+                window.height - insets.getTop(this) - insets.getBottom(this) >= 480.dp.roundToPx()
+        }
+    val body: @Composable ColumnScope.() -> Unit = {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (back != null) IconButton(tactile(back)) {
@@ -80,12 +91,37 @@ internal fun MusicInfoSheet(
         }
         // Short windows need the full height for scrolling, including the actions.
         val pin = footer != null && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() >= 480.dp }
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).testTag("$tag-scroll")
-            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = sidePanel).testTag("$tag-scroll")
+            .verticalScroll(scroll).padding(horizontal = 16.dp)) {
             content()
             if (!pin) footer?.invoke(this)
         }
         if (pin) Column(Modifier.padding(horizontal = 16.dp), content = footer)
         Spacer(Modifier.height(16.dp))
     }
+    if (sidePanel) {
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect { window?.setDimAmount(if (dark) 0.30f else 0.18f) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+                Spacer(Modifier.matchParentSize().pointerInput(close) { detectTapGestures { close() } })
+                Surface(
+                    modifier = Modifier.safeDrawingPadding().padding(end = 24.dp, top = 16.dp, bottom = 16.dp)
+                        .width(400.dp).fillMaxHeight().then(sheet),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(20.dp),
+                ) { Column(content = body) }
+            }
+        }
+        return
+    }
+    ModalBottomSheet(
+        onDismissRequest = back ?: close,
+        modifier = sheet,
+        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        sheetGesturesEnabled = false,
+        dragHandle = null,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
+    ) { body() }
 }

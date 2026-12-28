@@ -1,0 +1,3 @@
+<resources>
+    <string name="draft_too_long">字数超限，请缩短至 %1$d 字以内。</string>
+</resources>

@@ -1,6 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { login, mockAssistantModel, section, test } from './helpers';
-import { evidence } from './alpha20-evidence';
+import { login, mockAssistantModel, section, test, captureExperience } from './helpers';
 
 const trace = 'a'.repeat(32);
 const now = '2026-12-13T08:40:00Z';
@@ -96,13 +95,13 @@ test('同一轮按顺序处理，跳过暂留、继续、总结和退出均限�
   await expect(page.getByText('第 1 / 3 份')).toBeVisible();
   await button(page, '接受并继续').click();
   await expect(page.getByText('第 2 / 3 份')).toBeVisible();
-  await evidence(page, 'review');
+  await captureExperience(page, 'review');
   await button(page, '跳过 / 暂留').click();
   await expect(page.getByText('第 3 / 3 份')).toBeVisible();
   await button(page, '拒绝并继续').click();
   await expect(page.getByText('本次审阅总结')).toBeVisible();
   await expect(page.getByText('已处理 2 · 暂留 1')).toBeVisible();
-  await evidence(page, 'summary');
+  await captureExperience(page, 'summary');
   await button(page, '打开暂留项').click();
   await expect(page.getByText('第 2 / 3 份')).toBeVisible();
   await button(page, '接受并继续').click();
@@ -219,12 +218,12 @@ test('通知只预览三项，展开组内成员，撤销只确认本组并能�
   await button(page, '展开全部 5 项').click();
   await expect(list).toHaveCount(5);
   await expect(list.last()).toContainText('月光');
-  await evidence(page, 'notifications');
+  await captureExperience(page, 'notifications');
   await button(page, '收起').click();
   await expect(list).toHaveCount(3);
   await button(page, '撤销本组 5 份').click();
   await expect(page.getByText(/仅逆序撤销本组 5 份.*整个任务/)).toBeVisible();
-  await evidence(page, 'confirm');
+  await captureExperience(page, 'confirm');
   await button(page, '取消').click();
   await button(page, '审阅本次 5 份草案').click();
   await expect(page.getByText('已处理 5 · 暂留 0')).toBeVisible();

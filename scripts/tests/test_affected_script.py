@@ -1,11 +1,9 @@
-"""Ensure test_affected fails explicitly on invalid Git base references."""
+"""Exercise Git failure reporting and Web regression selection."""
 
-import importlib.util
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -32,29 +30,41 @@ def test_affected_exits_nonzero_on_invalid_git_base():
     )
     assert result.returncode != 0
     combined = result.stdout + result.stderr
-    assert "failed" in combined
+    assert "failed" in combined and "nonexistent-ref-for-test" in combined
 
 
-def test_git_output_raises_system_exit_on_nonzero(monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "spec"),
+    [
+        ("src/qr-login.ts", "login-devices"),
+        ("src/oauth-authorize.tsx", "mcp-oauth"),
+        ("src/pdf-reader.tsx", "bookshelf"),
+        ("src/podcast-remote.ts", "podcast-player"),
+        ("src/podcast-catalog-settings.tsx", "music-libraries"),
+        ("src/desktop-install.tsx", "desktop-pwa"),
+        ("vite.config.ts", "desktop-pwa"),
+    ],
+)
+def test_single_web_file_selects_feature_spec(path, spec, monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    spec = importlib.util.spec_from_file_location(
-        "test_affected_script_module", ROOT / "scripts/test_affected.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from test_affected import resolve_affected_tests
 
-    monkeypatch.setattr(
-        module.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(
-            returncode=128,
-            stdout="",
-            stderr="fatal: ambiguous argument 'bad-ref'",
-        ),
-    )
+    _, specs = resolve_affected_tests([f"frontend/web/{path}"], {})
+    assert f"{spec}.spec.ts" in specs
 
-    with pytest.raises(SystemExit) as error:
-        module.git_output(["diff", "--name-only", "bad-ref"])
-    message = str(error.value)
-    assert "failed" in message and "ambiguous argument" in message
+
+def test_web_modules_and_mappings_have_existing_specs(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    from test_affected import WEB_COMPONENT_TO_SPECS, WEB_TESTS_DIR, resolve_affected_tests
+
+    specs = {p.name for p in WEB_TESTS_DIR.glob("*.spec.ts")}
+    assert {spec for values in WEB_COMPONENT_TO_SPECS.values() for spec in values} <= specs
+    modules = (ROOT / "frontend/web/src").glob("*.ts*")
+    missing = [
+        path.name
+        for path in modules
+        if path.suffix in {".ts", ".tsx"}
+        and not path.name.endswith(".d.ts")
+        and not resolve_affected_tests([path.relative_to(ROOT).as_posix()], {})[1]
+    ]
+    assert not missing, f"Web modules without an affected spec: {missing}"

@@ -51,6 +51,47 @@ class QueueReorderTest {
         val handle = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         return handle.center - viewport.topLeft
     }
+    @Test fun shortQueueViewportLocatesTheCurrentOccurrenceWithoutStealingScroll() {
+        val tracks = List(100) { initial.first().copy(entryId = "entry-$it", title = "重复曲目".repeat(15), index = it) }
+        val current = mutableStateOf("entry-76")
+        var clears = 0
+        compose.setContent {
+            MaterialTheme {
+                QueueList(
+                    tracks, current.value, Modifier.width(320.dp).height(188.dp), flatRows = true,
+                    title = uiString(R.string.heart_queue_pending, tracks.size),
+                    onPlay = { plays++ }, onRemove = {}, onHaptic = {}, onMove = { _, _ -> },
+                    onClear = { clears++ }, onClose = {},
+                )
+            }
+        }
+        val queue = compose.onNodeWithTag("playback-queue")
+        val locate = compose.onNode(hasContentDescription(uiString(R.string.queue_locate_current)) and hasClickAction())
+        val openingRow = compose.onNodeWithTag("queue-row-entry-76")
+        val nextRow = compose.onNodeWithTag("queue-row-entry-77")
+        val viewport = queue.getBoundsInRoot()
+        val initialBounds = openingRow.assertIsSelected().getUnclippedBoundsInRoot()
+        assertTrue(initialBounds.top >= viewport.top && initialBounds.bottom <= viewport.bottom)
+        locate.assertDoesNotExist()
+
+        // The next row is only partially visible. A track change must keep the user's viewport.
+        compose.runOnIdle { current.value = "entry-77" }
+        assertEquals(initialBounds, openingRow.getUnclippedBoundsInRoot())
+        assertTrue(nextRow.assertIsSelected().getUnclippedBoundsInRoot().bottom > viewport.bottom)
+        locate.assertIsDisplayed().performClick()
+        val located = nextRow.getUnclippedBoundsInRoot()
+        assertTrue(located.top >= viewport.top && located.bottom <= viewport.bottom)
+        locate.assertDoesNotExist()
+
+        queue.performScrollToIndex(0)
+        locate.assertIsDisplayed().performClick()
+        nextRow.assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithTag("queue-clear").assertDoesNotExist()
+        compose.onNodeWithContentDescription(uiString(R.string.more_options)).performClick()
+        compose.onNodeWithTag("queue-clear").performClick()
+        compose.runOnIdle { assertEquals(1, clears); assertEquals(0, plays) }
+    }
+
     @Test fun stationaryDragReusesPositionsAndCrossingsOnlyReindexMovedRows() {
         val data = List(5_000) { "row-$it" }
         val list = LazyListState()

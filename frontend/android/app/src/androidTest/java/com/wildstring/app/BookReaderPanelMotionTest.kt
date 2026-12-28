@@ -19,6 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.BookReaderChrome
 import com.wildstring.app.ui.BookReaderPanel
 import com.wildstring.app.ui.BookReaderToolbar
+import com.wildstring.app.ui.readerRevealProgress
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -220,6 +221,7 @@ class BookReaderPanelMotionTest {
                     Box(Modifier.matchParentSize().padding(top = 96.dp, bottom = 40.dp).offset { IntOffset(0, injectedOffset.value) }) {
                         BookReaderChrome(
                             visible = visible.value,
+                            topProgress = readerRevealProgress(visible.value, animate.value, "book-reader-chrome"),
                             animate = animate.value,
                             showBottomBar = showBottom.value,
                             topBar = {

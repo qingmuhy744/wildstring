@@ -10,7 +10,6 @@
     <string name="book_relations">人物关系</string>
     <string name="book_identity">身份</string>
     <string name="book_who">这是谁</string>
-    <string name="book_sources">回看原文</string>
     <string name="book_whole">整本</string>
     <string name="book_current">本章</string>
     <string name="book_until">截至第 %1$d 章 · %2$s</string>

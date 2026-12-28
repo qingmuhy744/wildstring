@@ -154,4 +154,11 @@
     <string name="pdf_sticky_conflict">This note changed on another device. Close it and reopen the latest version.</string>
     <string name="pdf_contents_notes">Contents and notes</string>
     <string name="pdf_sticky_full">This note is full. Undo some strokes and try again.</string>
+    <string name="sticky_window">Floating note</string>
+    <string name="sticky_split">Write beside page</string>
+    <string name="sticky_expand">Write full screen</string>
+    <string name="sticky_keep">Keep draft</string>
+    <string name="sticky_model">Download this handwriting language in Settings under Cache and downloads.</string>
+    <string name="sticky_index">Search on this device</string>
+    <string name="sticky_keywords">Recognized text or keywords</string>
 </resources>

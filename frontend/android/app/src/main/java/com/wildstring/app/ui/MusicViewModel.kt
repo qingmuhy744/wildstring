@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import android.content.ComponentName
@@ -37,6 +39,30 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 data class QueueRow(val entryId: String, val trackId: String, val title: String, val artist: String, val index: Int)
 enum class SessionRestore { Idle, Checking, Unreachable }
 
+sealed interface CollectionRequest {
+    data object PlayAll : CollectionRequest
+    data class PlayTrack(val id: String) : CollectionRequest
+    data object Download : CollectionRequest
+}
+
+internal enum class MusicPlayMode(val repeatMode: Int, val label: Int) {
+    Sequential(Player.REPEAT_MODE_OFF, R.string.play_mode_sequential),
+    RepeatAll(Player.REPEAT_MODE_ALL, R.string.play_mode_repeat_all),
+    RepeatOne(Player.REPEAT_MODE_ONE, R.string.play_mode_repeat_one),
+    Shuffle(Player.REPEAT_MODE_ALL, R.string.play_mode_shuffle);
+
+    fun advance(steps: Int) = entries[(ordinal + steps) % entries.size]
+
+    companion object {
+        fun from(repeatMode: Int, shuffle: Boolean) = when {
+            shuffle -> Shuffle
+            repeatMode == Player.REPEAT_MODE_ONE -> RepeatOne
+            repeatMode == Player.REPEAT_MODE_ALL -> RepeatAll
+            else -> Sequential
+        }
+    }
+}
+
 data class MusicState(
     val account: Account? = null, val playbackQuality: String = "", val connected: Boolean = false, val connecting: Boolean = false, val loading: Boolean = false,
     val restore: SessionRestore = SessionRestore.Idle,
@@ -53,7 +79,7 @@ data class MusicState(
     val entryId: String? = null, val heartBatch: HeartBatch? = null, val repeatMode: Int = Player.REPEAT_MODE_OFF, val shuffle: Boolean = false,
     val playbackError: String? = null, val lyrics: Lyrics = Lyrics(), val lyricsLoading: Boolean = false,
     val lyricsError: String? = null, val offline: Boolean = false, val hasContent: Boolean = false,
-    val discs: List<DiscSummary> = emptyList(), val order: String = "asc", val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val collecting: Boolean = false, val preparingTrackId: String? = null,
+    val discs: List<DiscSummary> = emptyList(), val order: String = "asc", val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val collectionRequest: CollectionRequest? = null,
     val artistLibraryId: String? = null,
     val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null,
     val contentKey: String = "", val canGoBack: Boolean = false, val navigationDepth: Int = 0,
@@ -69,7 +95,10 @@ data class MusicState(
     val bookBarActive: Boolean = false,
     val libraries: List<MusicLibrary> = emptyList(), val selectedLibraryId: String? = null, val librariesSupported: Boolean = false,
     val sharing: SharingState = SharingState(), val focusedSpace: SharingSpace? = null, val shelfRevision: Int = 0,
-)
+) {
+    val collecting get() = collectionRequest != null
+    val preparingTrackId get() = (collectionRequest as? CollectionRequest.PlayTrack)?.id
+}
 
 data class SharingState(val data: Sharing? = null, val error: String? = null)
 
@@ -117,8 +146,7 @@ class MusicViewModel @Inject constructor(
             pausePlayback()
         },
     ).also { castSession.coordinator.value = it }
-    internal lateinit var bookPlayback: BookPlaybackController
-        private set
+    internal val bookPlayback: BookPlaybackController
     internal val localTranscript = MutableStateFlow<LocalTranscript?>(null)
     private var agentJob: Job? = null
     private var agentNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
@@ -236,6 +264,8 @@ class MusicViewModel @Inject constructor(
     private var albumNavigationJob: Job? = null
     private var lyricTrack: String? = null
     private var invalidationMessage: String? = null
+    // Invalidation erases the saved account before the login form opens.
+    private var expiredAccountId: String? = null
     private var supersededInvalidationSelection: String? = null
     @Volatile private var authGeneration = 0
     private var loadGeneration = 0L
@@ -396,6 +426,8 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { repository.session.invalidations.collect { selection ->
             yield()
             if (selection == supersededInvalidationSelection || selection != repository.session.requestState()?.selection.orEmpty()) return@collect
+            if (DiagnosticLog.enabled.value) expiredAccountId = mutable.value.account?.id
+            DiagnosticLog.record("session", "invalidated")
             cast.reset()
             authGeneration++; optimisticFavorites.clear(); pendingPodcastFavorites.value = emptySet(); podcastFavoriteOverrides.value = emptyMap()
             loadGeneration++; loadJob?.cancel(); lyricJob?.cancel(); lyricTrack = null; pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); tabs.clear(); history.clear(); repository.knownTracks.clear(); controller?.stop(); controller?.clearMediaItems(); bookPlayback.stopAndClose()
@@ -421,6 +453,7 @@ class MusicViewModel @Inject constructor(
     }
 
     private fun resumeServer() {
+        DiagnosticLog.record("session.restore", "checking")
         mutable.update { it.copy(restore = SessionRestore.Checking, error = null, connecting = true) }
         selectionJob = viewModelScope.launch {
             val generation = authGeneration
@@ -438,9 +471,11 @@ class MusicViewModel @Inject constructor(
                 val status = repository.status()
                 requireSelection()
                 if (status.authenticated) {
+                    DiagnosticLog.record("session.restore", "accepted")
                     val changed = repository.acceptAccount(status.user)
                     if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
                     if (changed) {
+                        DiagnosticLog.enable(false)
                         pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); controller?.stop(); controller?.clearMediaItems()
                         mutable.update { connectionState().copy(account = status.user, connected = true) }
                     }
@@ -448,10 +483,14 @@ class MusicViewModel @Inject constructor(
                         account = status.user, serverVersion = status.version, serverBuild = status.build,
                         supportsRichMetadataFilters = status.supportsRichMetadataFilters) }
                     load()
-                } else repository.session.invalidate()
+                } else {
+                    DiagnosticLog.record("session.restore", "unauthenticated")
+                    repository.session.invalidate()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                DiagnosticLog.record("session.restore", if (e is IOException) "unreachable" else "failed")
                 if (generation == authGeneration) mutable.update {
                     it.copy(error = if (it.connected && e is IOException) null else friendlyError(e),
                         restore = if (it.connected) SessionRestore.Idle else SessionRestore.Unreachable, offline = it.connected)
@@ -523,6 +562,7 @@ class MusicViewModel @Inject constructor(
         selectionJob?.cancel()
         selectionJob = viewModelScope.launch {
             stopForServerChange()
+            DiagnosticLog.enable(false)
             repository.session.selectServer(id)
             repository.downloads.switchScope()
             mutable.value = initialConnection()
@@ -534,7 +574,7 @@ class MusicViewModel @Inject constructor(
         val canonical = ServerAddress.normalize(url, localHttp).toString()
         require(repository.session.servers.value.none { it.url == canonical && it.id != id }) { AppLanguage.string(R.string.vm_server_already_saved) }
         val changedActive = id != null && id == repository.session.activeServerId && old?.url != canonical
-        if (changedActive) { selectionJob?.cancel(); stopForServerChange() }
+        if (changedActive) { selectionJob?.cancel(); stopForServerChange(); DiagnosticLog.enable(false) }
         val saved = repository.session.saveServer(id, url, name, localHttp)
         if (changedActive) { repository.downloads.switchScope(); mutable.value = connectionState() }
         return saved
@@ -547,6 +587,7 @@ class MusicViewModel @Inject constructor(
         selectionJob?.cancel()
         selectionJob = viewModelScope.launch {
             stopForServerChange()
+            DiagnosticLog.enable(false)
             repository.session.removeServer(id)
             bookDirectories.clear()
             repository.clearBookshelfStorage()
@@ -582,6 +623,14 @@ class MusicViewModel @Inject constructor(
                     }
                 }
                 if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
+                if (DiagnosticLog.enabled.value) {
+                    val previous = repository.session.account?.id ?: expiredAccountId
+                    if (previous == null || previous != authenticated.user?.id || repository.session.endpoint != base) {
+                        DiagnosticLog.enable(false)
+                    }
+                }
+                expiredAccountId = null
+                DiagnosticLog.record("session", if (credentials == null) "qr_login" else "signed_in")
                 repository.session.configure(server, localHttp)
                 repository.session.write(null)
                 repository.session.write(cookie)
@@ -597,6 +646,7 @@ class MusicViewModel @Inject constructor(
         }.also { selectionJob = it }
     }
     fun logout(): Job {
+        DiagnosticLog.enable(false)
         selectionJob?.cancel()
         return viewModelScope.launch {
             stopForServerChange()
@@ -619,6 +669,7 @@ class MusicViewModel @Inject constructor(
 
     suspend fun changePassword(current: String, next: String) {
         repository.changePassword(current, next)
+        DiagnosticLog.record("session", "password_changed")
         invalidationMessage = AppLanguage.string(R.string.vm_password_changed_relogin)
         repository.session.invalidate()
     }
@@ -790,12 +841,6 @@ class MusicViewModel @Inject constructor(
         clearDaily()
         mutable.update { it.copy(selectedLibraryId = selection, focusedSpace = space, podcastId = null) }
         show(tabHome(tab).copy(title = space.name))
-    }
-
-    fun browseAlbums() {
-        if (mutable.value.tab != "library") tabs[mutable.value.tab] = query()
-        history.remove("library")
-        show(CatalogQuery(tab = "library", kind = "albums", title = AppLanguage.string(R.string.vm_title_library)))
     }
     private fun show(target: CatalogQuery, delayMs: Long = 0) {
         val context = catalogSortContext(target.kind, target.collection, target.albumFilter)
@@ -1504,7 +1549,7 @@ class MusicViewModel @Inject constructor(
     fun cancelCollectionPlayback() {
         if (collectionPlaybackJob?.isActive == true) {
             collectionPlaybackJob?.cancel()
-            mutable.update { it.copy(collecting = false, preparingTrackId = null) }
+            mutable.update { it.copy(collectionRequest = null) }
         }
     }
 
@@ -1560,7 +1605,7 @@ class MusicViewModel @Inject constructor(
         if (mutable.value.collecting && collectionPlaybackJob?.isActive != true) return
         cancelCollectionPlayback()
         collectionPlaybackJob = viewModelScope.launch {
-            mutable.update { it.copy(collecting = true, preparingTrackId = startId) }
+            mutable.update { it.copy(collectionRequest = if (startId == null) CollectionRequest.PlayAll else CollectionRequest.PlayTrack(startId)) }
             try {
                 val c = controller ?: return@launch
                 val source = catalogSource()
@@ -1584,7 +1629,7 @@ class MusicViewModel @Inject constructor(
                 }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { notify(friendlyError(error)) }
-            finally { if (isActive) mutable.update { it.copy(collecting = false, preparingTrackId = null) } }
+            finally { if (isActive) mutable.update { it.copy(collectionRequest = null) } }
         }
     }
 
@@ -1690,12 +1735,12 @@ class MusicViewModel @Inject constructor(
     }
     fun downloadCollection() = viewModelScope.launch {
         if (mutable.value.collecting) return@launch
-        mutable.update { it.copy(collecting = true) }
+        mutable.update { it.copy(collectionRequest = CollectionRequest.Download) }
         val owner = repository.session.cacheScope()
         try { if (owner != null) requestOffline(repository.collectionTracks(query()), owner) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { notify(friendlyError(e)) }
-        finally { mutable.update { it.copy(collecting = false) } }
+        finally { mutable.update { it.copy(collectionRequest = null) } }
     }
     fun clearConnectionError() {
         mutable.update { if (it.connected || it.error == null) it else it.copy(error = null) }
@@ -1819,12 +1864,18 @@ class MusicViewModel @Inject constructor(
         bumpLocalPlaybackEpoch()
         c.seekToPreviousMediaItem()
     }
-    fun cycleMode() { bumpLocalPlaybackEpoch(); controller?.let { c ->
-        when { c.shuffleModeEnabled -> { c.shuffleModeEnabled = false; c.repeatMode = Player.REPEAT_MODE_OFF }
-            c.repeatMode == Player.REPEAT_MODE_OFF -> c.repeatMode = Player.REPEAT_MODE_ALL
-            c.repeatMode == Player.REPEAT_MODE_ALL -> c.repeatMode = Player.REPEAT_MODE_ONE
-            else -> { c.repeatMode = Player.REPEAT_MODE_ALL; c.shuffleModeEnabled = true } }
-    } }
+    fun cycleMode() {
+        val player = controller ?: return
+        setPlaybackMode(MusicPlayMode.from(player.repeatMode, player.shuffleModeEnabled).advance(1))
+    }
+
+    internal fun setPlaybackMode(mode: MusicPlayMode) {
+        val player = controller ?: return
+        bumpLocalPlaybackEpoch()
+        player.repeatMode = mode.repeatMode
+        player.shuffleModeEnabled = mode == MusicPlayMode.Shuffle
+    }
+
     private suspend fun prepareAlbumItems(tracks: List<Track>, heart: HeartBatch?): List<MediaItem> {
         val source = catalogSource()
         val epoch = localPlaybackEpoch
@@ -1912,11 +1963,6 @@ class MusicViewModel @Inject constructor(
             if (cast.selectQueueItem(tracks, index, castStartPosition(tracks.getOrNull(index)), snapshot.map { it.entryId }, entryStillPresent = entryStillPresent)) return
         }
         controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() }
-    }
-    fun removeQueue(index: Int) {
-        controller?.removeMediaItem(index)
-        rebuildQueue()
-        bumpQueueEditEpoch()
     }
     fun removeQueueEntry(entryId: String): Pair<Int, MediaItem>? {
         val c = controller ?: return null

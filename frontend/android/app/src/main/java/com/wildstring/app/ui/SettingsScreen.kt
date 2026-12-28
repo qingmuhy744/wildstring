@@ -1,15 +1,21 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.diagnostics.DiagnosticLog
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
@@ -22,7 +28,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.wildstring.app.data.CacheLimits
 import com.wildstring.app.data.FontDownloadState
 import com.wildstring.app.data.ReaderFont
@@ -69,6 +74,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     vm: MusicViewModel,
     wide: Boolean = false,
     initialSection: SettingsSection? = null,
+    foreground: Boolean = true,
     highlightLanguage: String? = null,
     bottomBar: @Composable () -> Unit = {},
     back: () -> Unit,
@@ -82,7 +88,6 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     val readerFontsState by vm.readerFonts.state.collectAsStateWithLifecycle()
     var deletingFont by remember(settingsOwner) { mutableStateOf<ReaderFont?>(null) }
     val sidebarScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
-    val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -94,6 +99,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     var password by remember(settingsOwner) { mutableStateOf(false) }
     var servers by remember(settingsOwner) { mutableStateOf(false) }
     var logout by remember(settingsOwner) { mutableStateOf(false) }
+    var developerOptions by remember(settingsOwner) { mutableStateOf(false) }
     var diagnostics by remember(settingsOwner) { mutableStateOf(false) }
     var crashReports by remember(settingsOwner) { mutableStateOf(false) }
     var downloadTasks by remember(settingsOwner) { mutableStateOf(false) }
@@ -138,13 +144,33 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         scope.launch { snackbar.showSnackbar(copiedMessage) }
     }
     CompositionLocalProvider(LocalSettingsFeedback provides tactile {}) {
-        pages.SaveableStateProvider("$settingsOwner:${activeSection?.name ?: "home"}") {
-            SettingsPage(back = { if (wide || section == null) back() else { section = null; message = null } }, bottomBar = bottomBar,
+        key(settingsOwner) {
+            SettingsPage(back = { if (wide || section == null || section == initialSection) back() else { section = null; message = null } }, bottomBar = bottomBar,
+                backEnabled = foreground, section = activeSection,
+                motion = preferences.interfaceAnimations && playbackMotionAllowed(),
                 snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
-                sidebarScrollState = sidebarScroll, sidebar = sidebar,
-                title = stringResource(if (wide) R.string.settings_title else activeSection?.title ?: R.string.settings_title)) {
-            when (activeSection) {
-                null -> Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                sidebarScrollState = sidebarScroll, sidebar = sidebar) { displayed ->
+            when (displayed) {
+                null -> if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone) {
+                    SettingsGroup {
+                        SettingsAction(stringResource(SettingsSection.Account.title), SettingsSection.Account.icon,
+                            subtitle = state.account?.let {
+                                "${it.displayName?.takeIf(String::isNotBlank) ?: it.username} · ${stringResource(roleLabel(it.profile))}"
+                            }, tag = "category-account") { section = SettingsSection.Account }
+                        SettingsAction(stringResource(SettingsSection.Content.title), SettingsSection.Content.icon,
+                            tag = "category-content") { section = SettingsSection.Content }
+                    }
+                    SettingsGroup(stringResource(R.string.settings_listening_section)) {
+                        for (item in listOf(SettingsSection.Playback, SettingsSection.Podcast, SettingsSection.Storage)) {
+                            SettingsAction(stringResource(item.title), item.icon, tag = "category-${item.name.lowercase()}") { section = item }
+                        }
+                    }
+                    SettingsGroup(stringResource(R.string.settings_app_section)) {
+                        for (item in listOf(SettingsSection.Appearance, SettingsSection.Assistant, SettingsSection.About)) {
+                            SettingsAction(stringResource(item.title), item.icon, tag = "category-${item.name.lowercase()}") { section = item }
+                        }
+                    }
+                } else Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                     Column {
                         SettingsSection.entries.forEach { item ->
                             SettingsAction(stringResource(item.title), item.icon,
@@ -191,16 +217,15 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             stringResource(R.string.settings_lyric_size_hint), vm.settings::lyricSize)
                         SettingsAction(stringResource(R.string.settings_diagnostics), Icons.Default.Troubleshoot, subtitle = stringResource(R.string.settings_diagnostics_hint)) { diagnostics = true }
                     }
-                    SettingsGroup(stringResource(R.string.settings_group_handoff)) {
+                    SettingsGroup(stringResource(R.string.settings_group_devices)) {
                         val syncMode by vm.sharing.mode.collectAsStateWithLifecycle()
                         val syncSubtitle = stringResource(when (syncMode) {
-                            "off" -> R.string.handoff_off
-                            "auto" -> R.string.handoff_auto
-                            else -> R.string.handoff_hint
+                            "off" -> R.string.handoff_off_option
+                            "auto" -> R.string.handoff_auto_option
+                            else -> R.string.handoff_ask_option
                         })
                         SettingsAction(stringResource(R.string.settings_music_handoff), Icons.Default.Devices, subtitle = syncSubtitle) { feature = "devices" }
-                    }
-                    SettingsGroup(stringResource(R.string.cast_settings_group)) {
+
                         val castState by vm.cast.state.collectAsStateWithLifecycle()
                         val onlineCount = castState.nodes.count { it.online }
                         val castSubtitle = when {
@@ -287,13 +312,12 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                 }
                 SettingsSection.Appearance -> {
-                    SettingsGroup() {
+                    SettingsGroup {
+                        ThemeChoices(preferences.appearance, vm.settings::appearance)
                         state.account?.let { account -> LanguageChoice(vm, account.language) { message = it } }
                         SettingsChoice(stringResource(R.string.settings_song_list_size), stringResource(songListSizeLabel(preferences.songListSize)), Icons.Default.FormatSize,
                             com.wildstring.app.data.SongListSize.entries.map { it to resources.getString(songListSizeLabel(it)) }, preferences.songListSize,
                             change = vm.settings::songListSize, tag = "song-list-size")
-                        SettingsChoice(stringResource(R.string.settings_day_night), stringResource(when (preferences.appearance) { "light" -> R.string.appearance_light; "dark" -> R.string.appearance_dark; else -> R.string.appearance_system }), Icons.Default.BrightnessAuto,
-                            listOf("system" to stringResource(R.string.appearance_system), "light" to stringResource(R.string.appearance_light), "dark" to stringResource(R.string.appearance_dark)), preferences.appearance, change = vm.settings::appearance, tag = "day-night")
                         ListItem(headlineContent = { Text(stringResource(R.string.settings_interface_animations)) }, supportingContent = { Text(stringResource(R.string.settings_interface_animations_hint)) },
                             leadingContent = { Icon(Icons.Default.Animation, null) },
                             trailingContent = { Switch(preferences.interfaceAnimations, null) },
@@ -333,10 +357,15 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                 is ModelPackState.Failed -> stringResource(R.string.ink_model_status_failed)
                             }
                             val highlighted = highlightLanguage == lang
+                            val target = if (highlighted) remember { BringIntoViewRequester() } else null
+                            if (target != null) LaunchedEffect(target) { target.bringIntoView() }
                             ListItem(
                                 modifier = Modifier.testTag("ink-model-row-$lang").then(
-                                    if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
-                                    else Modifier
+                                    if (target != null) Modifier.bringIntoViewRequester(target) else Modifier
+                                ),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = if (highlighted) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.surface,
                                 ),
                                 headlineContent = { Text(langName) },
                                 supportingContent = {
@@ -495,6 +524,10 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 SettingsSection.About -> {
                     SettingsGroup() {
                         com.wildstring.app.update.UpdateSettings()
+                        val logging by DiagnosticLog.enabled.collectAsStateWithLifecycle()
+                        SettingsAction(stringResource(R.string.developer_options), Icons.Default.Code,
+                            subtitle = stringResource(if (logging) R.string.diagnostics_active else R.string.diagnostics_idle),
+                            tag = "developer-options") { developerOptions = true }
                         SettingsAction(
                             stringResource(R.string.settings_crash_reports),
                             Icons.Default.BugReport,
@@ -527,6 +560,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         }
     }
     if (servers) ServersScreen(vm) { servers = false }
+    if (developerOptions) DeveloperOptionsDialog { developerOptions = false }
     if (diagnostics) PlaybackDiagnosticsDialog(vm) { diagnostics = false }
     if (crashReports) CrashReportsDialog { crashReports = false }
     if (downloadTasks) PodcastDownloadQueueDialog(vm = vm, onDismiss = { downloadTasks = false })
@@ -576,6 +610,51 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     }
 }
 
+@Composable
+private fun ThemeChoices(value: String, change: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.settings_day_night), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().selectableGroup().testTag("setting-day-night"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for ((mode, label) in listOf("system" to R.string.appearance_system,
+                "light" to R.string.appearance_light, "dark" to R.string.appearance_dark)) {
+                val selected = mode == value
+                val colors = MaterialTheme.colorScheme
+                val shape = MaterialTheme.shapes.medium
+                Column(Modifier.weight(1f).clip(shape)
+                    .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+                    .selectable(selected, role = Role.RadioButton) { change(mode) }
+                    .testTag("setting-theme-$mode").padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth().height(58.dp).clip(MaterialTheme.shapes.extraSmall)
+                        .background(if (mode == "dark") darkColors.surfaceVariant else lightColors.surfaceVariant)) {
+                        if (mode == "system") Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                            .fillMaxWidth(.5f).background(darkColors.surfaceVariant))
+                        Row(Modifier.align(Alignment.Center).widthIn(max = 104.dp).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.weight(1f, fill = false).widthIn(max = 38.dp).aspectRatio(1f)
+                                .background(lightColors.primaryContainer, MaterialTheme.shapes.extraSmall),
+                                contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.MusicNote, null, Modifier.size(18.dp), tint = lightColors.primary)
+                            }
+                            val tint = if (mode == "light") lightColors.onSurface else darkColors.onSurface
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.fillMaxWidth().height(4.dp).background(tint, RoundedCornerShape(2.dp)))
+                                Box(Modifier.fillMaxWidth(.65f).height(3.dp).background(tint.copy(alpha = .5f), RoundedCornerShape(2.dp)))
+                            }
+                        }
+                        if (selected) Icon(Icons.Default.CheckCircle, null, Modifier.align(Alignment.TopEnd)
+                            .padding(2.dp).size(17.dp).background(colors.surface, androidx.compose.foundation.shape.CircleShape), tint = colors.primary)
+                    }
+                    Text(stringResource(label), color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -585,7 +664,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     }
 }
 
-@Composable private fun SettingsAction(title: String, icon: ImageVector, enabled: Boolean = true, subtitle: String? = null, tag: String = title, action: () -> Unit) {
+@Composable internal fun SettingsAction(title: String, icon: ImageVector, enabled: Boolean = true, subtitle: String? = null, tag: String = title, action: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
@@ -595,7 +674,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     )
 }
 
-@Composable private fun <T> SettingsChoice(title: String, value: String, icon: ImageVector, choices: List<Pair<T, String>>, selected: T,
+@Composable internal fun <T> SettingsChoice(title: String, value: String, icon: ImageVector, choices: List<Pair<T, String>>, selected: T,
     description: String? = null, change: (T) -> Unit, tag: String = title) {
     var open by rememberSaveable { mutableStateOf(false) }
     val feedback = LocalSettingsFeedback.current

@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import android.animation.ValueAnimator
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
@@ -9,13 +10,22 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +34,7 @@ import com.google.gson.Gson
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.*
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.*
@@ -44,6 +55,8 @@ import org.junit.Test
  */
 class PodcastTabTransitionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private val published = "2026-11-12T12:00:00Z"
 
     /** The buttons of the bottom row that are on screen in both modes. */
     private val steadyButtons = listOf("podcast-rewind", "podcast-play-pause", "podcast-forward")
@@ -119,7 +132,9 @@ class PodcastTabTransitionTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
         ).use { it.readBytes().toString(Charsets.UTF_8) }
 
-    private fun withPlayer(animations: Boolean, systemScale: String = "1.0", wide: Boolean = false, body: () -> Unit) {
+    private fun withPlayer(
+        animations: Boolean, systemScale: String = "1.0", wide: Boolean = false, largeEnglish: Boolean = false, body: () -> Unit,
+    ) {
         val resolver = compose.activity.contentResolver
         val originalScale = runCatching {
             Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE)
@@ -136,7 +151,7 @@ class PodcastTabTransitionTest {
         val episode = PodcastEpisode(
             "transition-episode", "transition-show", "transition-guid", "把时间留给声音：一次长途旅行的记录",
             description = (1..35).joinToString("") { "<p>第 $it 段。在路上听见城市与远方的故事，慢慢整理沿途的观察。本期从日常生活出发，聊一聊声音、旅行，以及那些值得记住的片刻。</p>" },
-            audioUrl = "https://example.invalid/synthetic.mp3", durationSeconds = 2345, pubDate = "2026-11-12",
+            audioUrl = "https://example.invalid/synthetic.mp3", durationSeconds = 2345, pubDate = published,
         )
         val show = PodcastSummary("transition-show", "合成声音档案", feedUrl = "https://example.invalid/feed", author = "合成主播", followed = true)
         val track = episode.toTrack(show)
@@ -147,6 +162,12 @@ class PodcastTabTransitionTest {
             }
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
+                    request.path?.endsWith("/transcript") == true -> MockResponse().setBody(
+                        """{"status":"ready","transcript":{"segments":[
+                            {"start":0,"end":8,"speaker":"主持人","text":"在路上，你听见了什么？"},
+                            {"start":8,"end":21,"speaker":"嘉宾","text":"傍晚，我们听见一列慢车经过河岸。"}
+                        ]}}""",
+                    )
                     request.path?.contains("/episodes/transition-episode") == true -> MockResponse().setHeader("Content-Type", "application/json").setBody(Gson().toJson(episode))
                     request.path?.contains("/cover") == true -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
                     else -> MockResponse().setResponseCode(404)
@@ -161,14 +182,28 @@ class PodcastTabTransitionTest {
                 vm.settings.bindAccount(vm.repository.session.activeServerId, "transition-user")
                 vm.settings.interfaceAnimations(animations)
                 vm.repository.rememberPlaybackTrack(track)
+                val resources = if (largeEnglish) compose.activity.createConfigurationContext(
+                    Configuration(compose.activity.resources.configuration).apply { setLocale(Locale.ENGLISH) },
+                ).resources else compose.activity.resources
                 compose.activity.setContent {
-                    MaterialTheme(colorScheme = lightColors) {
-                        Surface(Modifier.fillMaxSize()) {
-                            // The cover switch exists only on narrow windows, including split-screen on Pad.
-                            val bounds = if (wide) Modifier else Modifier.widthIn(max = 360.dp)
-                            BoxWithConstraints(Modifier.wrapContentWidth().then(bounds).fillMaxSize()) {
-                                PodcastPlayerScreen(vm, MusicState(current = track, duration = track.durationMs), wide = maxWidth >= 840.dp, dragEnabled = true,
-                                    onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {}, onCast = {})
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(
+                        LocalDensity provides if (largeEnglish) Density(density.density, 2f) else density,
+                        LocalResources provides resources,
+                        LocalDarkAppearance provides largeEnglish,
+                    ) {
+                        MaterialTheme(colorScheme = if (largeEnglish) darkColors else lightColors) {
+                            // Exercise the narrowest two-pane window with the longest labels.
+                            val width = when {
+                                !wide -> 360.dp
+                                largeEnglish -> 840.dp
+                                else -> Dp.Infinity
+                            }
+                            Surface(Modifier.fillMaxSize()) {
+                                BoxWithConstraints(Modifier.wrapContentWidth().widthIn(max = width).fillMaxSize()) {
+                                    PodcastPlayerScreen(vm, MusicState(current = track, duration = track.durationMs), wide = maxWidth >= 840.dp, dragEnabled = true,
+                                        onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {}, onCast = {})
+                                }
                             }
                         }
                     }
@@ -285,6 +320,17 @@ class PodcastTabTransitionTest {
         assertTrue("With system reduced motion the layout must land at once\n" + table(frames), intermediate.isEmpty())
     }
 
+    private fun capture(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.waitForIdle(300, 5_000)
+        val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+            ?: checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+        directory.mkdirs()
+        val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        File(directory, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }
+
     @Test fun wideWindowShowsCoverArticleAndFullControlsTogether() = withPlayer(animations = true, wide = true) {
         val width = compose.activity.resources.displayMetrics.run { widthPixels / density }
         assumeTrue("Needs a window of at least 840dp; this one is %.0fdp".format(width), width >= 840f)
@@ -293,6 +339,8 @@ class PodcastTabTransitionTest {
         compose.onNodeWithTag("podcast-controls-full").assertIsDisplayed()
         compose.onNodeWithTag("podcast-cover-tab").assertDoesNotExist()
         compose.onNodeWithTag("podcast-view-slot").assertDoesNotExist()
+        val date = compose.onNodeWithText(formatShortPubDate(published))
+        compose.waitUntil(5_000) { date.isDisplayed() }
         val article = compose.onNodeWithTag("podcast-article-surface").fetchSemanticsNode().boundsInRoot
         val controls = compose.onNodeWithTag("podcast-controls-full").fetchSemanticsNode().boundsInRoot
         val header = bounds("podcast-player-header")!!
@@ -300,20 +348,103 @@ class PodcastTabTransitionTest {
         val transcript = bounds("podcast-transcript-tab")!!
         assertTrue("Reading tabs belong inside the reading column",
             article.contains(notes.center) && article.contains(transcript.center) && notes.bottom <= bounds("podcast-article")!!.top)
+        assertEquals("Both reading tabs have equal width", notes.width, transcript.width, 1f)
+        assertEquals("Reading tabs form a continuous touch target", notes.right, transcript.left, 0f)
+        assertTrue("Date stays clear of both tabs", transcript.right <= date.fetchSemanticsNode().boundsInRoot.left)
         assertTrue("Sleep belongs above the transport", header.contains(bounds("podcast-sleep-timer")!!.center))
         assertTrue("Navigation stays at the safe left margin", header.left <= with(compose.density) { 24.dp.toPx() } + 1f)
         assertEquals("Transport stays centered under the toolbar", controls.center.x, header.center.x, 1f)
         assertTrue(header.right < article.left)
         assertTrue("The controls must sit beside the article, not under it", controls.right <= article.left + 1f)
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.uiAutomation.waitForIdle(300, 5_000)
-        val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
-            ?: checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
-        directory.mkdirs()
-        val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        File(directory, "podcast-wide.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        image.recycle()
+        compose.onNodeWithTag("podcast-article-tab").assertIsSelected()
+        capture("podcast-wide")
+        val fixed = steadyButtons + listOf(
+            "podcast-article-surface", "podcast-cover-slot", "podcast-controls-full", "podcast-player-header",
+            "podcast-article-tab", "podcast-transcript-tab",
+        )
+        val baseline = fixed.associateWith { bounds(it)!! }
+        val dateBounds = date.fetchSemanticsNode().boundsInRoot
+        fun indicator() = bounds("podcast-reading-indicator")!!
+        compose.mainClock.autoAdvance = false
+        val before = indicator()
+        assertEquals(notes.center.x, before.center.x, 1f)
+        compose.onNodeWithTag("podcast-transcript-tab").performClick()
+        val frames = listOf(before) + List(25) { frame ->
+            compose.mainClock.advanceTimeByFrame()
+            baseline.forEach { (tag, expected) -> assertEquals("$tag at frame $frame", expected, bounds(tag)) }
+            assertEquals("Date at frame $frame", dateBounds, date.fetchSemanticsNode().boundsInRoot)
+            indicator()
+        }
+        compose.mainClock.autoAdvance = true
+        val left = frames.map { it.left }
+        val right = frames.map { it.right }
+        val problems = MotionAssertions.continuousCurve("reading indicator", left) +
+            MotionAssertions.movesTogether("indicator edges", left, right, tolerancePx = 0f) +
+            MotionAssertions.staysPut("landed indicator", left.takeLast(6), tolerancePx = 0f)
+        assertTrue(problems.joinToString("\n") + left, problems.isEmpty())
+        assertEquals(transcript.center.x, frames.last().center.x, 1f)
+        compose.onNodeWithTag("podcast-transcript-tab").assertIsSelected()
+        compose.onNodeWithTag("podcast-article-tab").assertIsNotSelected()
+        compose.waitUntil(5_000) { compose.onNodeWithTag("transcript-line-0").isDisplayed() }
+        capture("podcast-wide-transcript")
     }
+
+    @Test fun wideReadingTabsFitLargeEnglishAndSwitchImmediatelyWithoutMotion() =
+        withPlayer(animations = false, wide = true, largeEnglish = true) {
+            assumeTrue(compose.activity.resources.displayMetrics.run { widthPixels / density >= 840f })
+            val date = compose.onNodeWithText(formatShortPubDate(published))
+            compose.waitUntil(5_000) { date.isDisplayed() }
+            val notes = compose.onNodeWithTag("podcast-article-tab")
+            val transcript = compose.onNodeWithTag("podcast-transcript-tab")
+            val dateBounds = date.fetchSemanticsNode().boundsInRoot
+            capture("podcast-wide-large-en-dark")
+            val targets = listOf(notes, transcript).map { tab ->
+                tab.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+                val layouts = mutableListOf<TextLayoutResult>()
+                tab.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                // Compose rebuilds the semantics paragraph at the row's available width, which can exceed
+                // the text's measured width. Compare the label itself, allowing one pixel for rounding.
+                val label = layout.layoutInput.text.text
+                val required = layout.multiParagraph.intrinsics.maxIntrinsicWidth
+                assertTrue("$label needs ${required}px, has ${layout.size.width}px", required <= layout.size.width + 1f)
+                assertEquals("$label must stay on one line", 1, layout.lineCount)
+                assertFalse("$label clipped vertically", layout.didOverflowHeight)
+                assertFalse("$label shortened", layout.isLineEllipsized(0))
+                tab.fetchSemanticsNode().boundsInRoot.also { assertFalse(it.overlaps(dateBounds)) }
+            }
+            assertEquals(targets[0].width, targets[1].width, 1f)
+            assertTrue(dateBounds.bottom <= bounds("podcast-article")!!.top)
+            // Enter keyboard input mode before focusing a selectable tab.
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_TAB)
+            compose.waitForIdle()
+            notes.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            notes.performKeyInput { pressKey(Key.DirectionRight) }
+            transcript.assertIsFocused().assertIsNotSelected()
+            compose.mainClock.autoAdvance = false
+            transcript.performKeyInput { pressKey(Key.Enter) }
+            compose.mainClock.advanceTimeByFrame()
+            transcript.assertIsSelected()
+            assertEquals(targets[1].center.x, bounds("podcast-reading-indicator")!!.center.x, 1f)
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil(5_000) { compose.onNodeWithTag("transcript-line-0").isDisplayed() }
+            assertEquals(dateBounds, date.fetchSemanticsNode().boundsInRoot)
+            capture("podcast-wide-transcript-large-en-dark")
+            for (time in listOf(0L, 8_000L)) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNode(
+                    hasText(formatTime(time)) and hasAnyAncestor(hasTestTag("transcript-line-0")),
+                    useUnmergedTree = true,
+                ).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                assertEquals("Timestamp must fit on a single line", 1, layout.lineCount)
+                assertFalse(layout.isLineEllipsized(0))
+            }
+            notes.performMouseInput { click() }
+            notes.assertIsSelected()
+            compose.onNodeWithTag("podcast-article").assertIsDisplayed()
+        }
 
     @Test fun coverArticlePillIsHorizontallyCentredAndActionsSitOnTheRight() = withPlayer(animations = true) {
         compose.waitForIdle()

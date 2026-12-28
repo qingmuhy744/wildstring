@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.wildstring.app.R
+import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfInkNote
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.data.Repository
@@ -17,12 +18,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -150,7 +153,10 @@ internal class NoteIndex(private val directory: File?) {
 
     suspend fun delete(page: Int) = withContext(Dispatchers.IO) {
         if (directory == null) return@withContext
-        fileFor(page).delete()
+        val file = fileFor(page)
+        if (!file.baseFile.exists()) return@withContext
+        file.delete()
+        mutableChanges.update { it + 1 }
     }
 
     private fun writeAtomic(page: Int, note: StoredPageNote) {
@@ -165,9 +171,13 @@ internal class NoteIndex(private val directory: File?) {
             file.failWrite(out)
             throw e
         }
+        mutableChanges.update { it + 1 }
     }
 
     companion object {
+        private val mutableChanges = MutableStateFlow(0L)
+        val changes: StateFlow<Long> = mutableChanges.asStateFlow()
+
         fun directoryFor(context: Context, profile: String?, bookId: String, sha256: String): File? {
             if (profile.isNullOrBlank()) return null
             val key = java.util.UUID.nameUUIDFromBytes("$bookId/$sha256".toByteArray()).toString()
@@ -277,6 +287,30 @@ internal sealed interface RecognitionCompletionEvent {
     data class BookDone(val task: BookRecognitionTaskState) : RecognitionCompletionEvent
 }
 
+/** The index directory already identifies the account, book and PDF edition. */
+internal class IdleInkPages(private val scope: CoroutineScope, private val idleMillis: Long = 1800L) {
+    private val jobs = mutableMapOf<Pair<File, Int>, Job>()
+
+    fun schedule(directory: File, page: Int, ink: PdfInk, enabled: Boolean, recognize: suspend () -> Unit) {
+        val key = directory to page
+        jobs[key]?.cancel()
+        val job = scope.launch {
+            if (ink.strokes.isEmpty()) {
+                NoteIndex(directory).delete(page)
+            } else if (enabled && ink.strokes.any { it.tool == "pen" }) {
+                delay(idleMillis)
+                recognize()
+            }
+        }
+        jobs[key] = job
+        job.invokeOnCompletion { jobs.remove(key, job) }
+    }
+
+    fun cancelAll() {
+        jobs.values.toList().forEach { it.cancel() }
+    }
+}
+
 /** App-scoped coordinator decoupling handwriting recognition tasks from dialog lifecycles. */
 internal class InkRecognitionCoordinator(
     private val scope: CoroutineScope,
@@ -296,7 +330,7 @@ internal class InkRecognitionCoordinator(
 
     private var selectionJob: Job? = null
     private var bookJob: Job? = null
-    private var idleJob: Job? = null
+    private val idlePages = IdleInkPages(scope)
 
     val isBusy: Boolean
         get() = _selectionTask.value.phase == RecognitionPhase.Running ||
@@ -521,24 +555,23 @@ internal class InkRecognitionCoordinator(
         bookTitle: String,
         sha256: String,
         page: Int,
-        ink: PdfInkState,
+        ink: PdfInk,
         aspect: Float,
-        language: String,
+        enabled: Boolean,
         owner: RequestOwner,
     ) {
-        idleJob?.cancel()
-        idleJob = scope.launch {
-            kotlinx.coroutines.delay(1800)
-            if (ink.dirty || !ink.ready || ink.version <= 0) return@launch
-            val strokes = ink.strokes
-            if (strokes.none { it.tool == "pen" }) return@launch
+        val dir = repository.session.withStorageScope(owner.profile) {
+            NoteIndex.directoryFor(context, it, bookId, sha256)
+        } ?: return
+        idlePages.schedule(dir, page, ink, enabled) {
+            val language = "zh-Hans"
             try {
                 InkRecognition(language).use { engine ->
-                    if (!engine.available()) return@launch
-                    val (text, boxes) = engine.recognize(strokes, aspect)
-                    val dir = NoteIndex.directoryFor(context, repository.session.storageScope(), bookId, sha256)
-                    if (dir != null) NoteIndex.writeBookMeta(dir, bookId, bookTitle, sha256)
-                    NoteIndex(dir).putRecognized(page, ink.version, language, text, boxes)
+                    if (!engine.available()) return@schedule
+                    val (text, boxes) = engine.recognize(ink.strokes, aspect)
+                    withContext(Dispatchers.IO) { NoteIndex.writeBookMeta(dir, bookId, bookTitle, sha256) }
+                    val saved = NoteIndex(dir).putRecognized(page, ink.version, language, text, boxes)
+                    if (saved?.inkVersion != ink.version) return@schedule
                     val syncEnabled = runCatching {
                         repository.api().bookNoteSettings(owner).syncRecognizedNotes
                     }.getOrDefault(false)
@@ -574,7 +607,7 @@ internal class InkRecognitionCoordinator(
     fun changeOwner() {
         selectionJob?.cancel()
         bookJob?.cancel()
-        idleJob?.cancel()
+        idlePages.cancelAll()
         _selectionTask.value = SelectionTaskState()
         _bookTask.value = BookRecognitionTaskState()
     }

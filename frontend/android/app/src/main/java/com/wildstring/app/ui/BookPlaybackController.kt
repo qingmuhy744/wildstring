@@ -1012,12 +1012,6 @@ internal class BookPlaybackController(
         mutableState.update { it.copy(speed = rate) }
     }
 
-    fun cycleSpeed() {
-        val current = mutableState.value.speed
-        val next = BOOK_PLAYBACK_RATES.firstOrNull { it > current + 0.01f } ?: BOOK_PLAYBACK_RATES.first()
-        setSpeed(next)
-    }
-
     fun setSeriesAutoplay(enabled: Boolean) {
         seriesAutoplayPrefs().edit().putBoolean("series_autoplay", enabled).apply()
         mutableState.update { it.copy(seriesAutoplay = enabled) }
