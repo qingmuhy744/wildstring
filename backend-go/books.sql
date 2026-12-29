@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS books (
  title text NOT NULL, authors jsonb NOT NULL, path text NOT NULL, sha256 text NOT NULL,
  chapters jsonb NOT NULL, total_chars integer NOT NULL
 );
+-- Older shelves have no reliable intake date. Only new inserts get a timestamp.
+ALTER TABLE books ADD COLUMN IF NOT EXISTS added_at timestamptz;
+ALTER TABLE books ALTER COLUMN added_at SET DEFAULT now();
 -- Scanning a shelf should not decompress every book's text. Keep these counts
 -- in sync across uploads, rescans, pairing, splitting and carrier removal.
 ALTER TABLE books
