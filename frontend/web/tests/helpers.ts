@@ -126,7 +126,6 @@ export async function podcastCatalog(page: Page) {
 
 export async function leaveSettings(page: Page) {
   const back = page.locator('.settings-center:visible .settings-back');
-  if (await page.locator('.personal-settings .settings-content').isVisible()) await back.click();
   if (await back.isVisible()) {
     await back.click();
     await expect(back).toBeHidden();
@@ -139,14 +138,18 @@ export async function personalCategory(page: Page, category: string) {
     playback: '播放与歌词',
     downloads: '下载与接续',
     assistant: '助手与通知',
-    sharing: '投稿与共享',
     display: '内容显示',
     about: '关于撒野',
   };
   const root = page.locator('.personal-settings');
-  if (await root.locator('.settings-content').isVisible())
-    await root.locator('.settings-back').click();
-  await root.getByRole('button', { name: new RegExp(`^${names[category]}`) }).click();
+  await expect(root).toBeVisible();
+  const picker = root.getByRole('combobox', { name: '设置分类' });
+  if (await picker.isVisible()) await picker.selectOption({ label: names[category] });
+  else
+    await root
+      .getByRole('navigation', { name: '设置分类' })
+      .getByRole('button', { name: names[category], exact: true })
+      .click();
   return root.getByRole('region', { name: '个人设置', exact: true });
 }
 export async function personalSettings(page: Page, category: string) {
@@ -170,7 +173,10 @@ export async function manageTab(page: Page, tab: string) {
     书库与存储: '书架',
     元数据来源: '书架',
     数据源: '数据源与模型',
-    模型连接: '数据源与模型',
+    'AI 服务': '数据源与模型',
+    库成员: '用户与权限',
+    入库审核: '用户与权限',
+    书库回收站: '书架',
     用户: '用户与权限',
     存储与成员: '用户与权限',
     任务记录: '任务与诊断',
@@ -400,9 +406,7 @@ export async function mockAssistantModel(page: Page) {
   await page.route('**/api/v1/agent/connections?*', (route) =>
     route.fulfill({
       json: {
-        items: [
-          { id: 'fixture', scope: 'personal', enabled: true, name: '测试连接', model: 'test' },
-        ],
+        items: [{ id: 'fixture', enabled: true, name: '测试连接', model: 'test' }],
         total: 1,
       },
     }),

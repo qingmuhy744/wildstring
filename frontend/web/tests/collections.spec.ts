@@ -123,7 +123,7 @@ test('默认我喜欢歌单、心形状态与刷新后持久化', async ({ page 
   await expect(page.getByText('「我喜欢」暂无可播放的歌曲')).toBeVisible();
 });
 
-test('普通歌单创建、单曲与整页加入、排序移除和持久化', async ({ page }, info) => {
+test('普通歌单创建、单曲与多选加入、排序移除和持久化', async ({ page }, info) => {
   await login(page);
   const prefix = `浏览器普通-${info.project.name}`;
   await clean(page, prefix);
@@ -136,7 +136,8 @@ test('普通歌单创建、单曲与整页加入、排序移除和持久化', as
     await expect(remove).toHaveCount(0);
     await more.press('Enter');
     await page.keyboard.press('Tab');
-    await expect(remove).toBeFocused();
+    await expect(page.getByRole('button', { name: '整理顺序' })).toBeFocused();
+    await remove.focus();
     await captureThemes(page, page.locator('.collection-menu > div'), info, 'playlist-actions');
     page.once('dialog', (dialog) => dialog.dismiss());
     await page.keyboard.press('Enter');
@@ -146,20 +147,33 @@ test('普通歌单创建、单曲与整页加入、排序移除和持久化', as
     await tab(page, '歌曲');
     await expect(page.locator('.track-popover button')).toHaveCount(0);
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).press('Enter');
-    await page
-      .getByLabel('将 晴天测试曲 加入歌单', { exact: true })
-      .selectOption({ label: prefix });
+    const picker = page.getByRole('dialog', { name: '加入歌单', exact: true });
+    await page.getByRole('button', { name: '加入歌单', exact: true }).click();
+    await picker.getByRole('button', { name: prefix, exact: true }).click();
     await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
       `已加入：${prefix}`,
     );
     await expect(page.locator('.track-popover button')).toHaveCount(0);
-    await page.getByText('批量加入歌单', { exact: true }).click();
-    await page.getByLabel('已加载歌曲加入歌单', { exact: true }).selectOption({ label: prefix });
+    const rows = page.locator('.track-row');
+    const before = await rows.first().boundingBox();
+    await rows
+      .first()
+      .locator('.track-title')
+      .click({ modifiers: ['Control'] });
+    expect(await rows.first().boundingBox()).toEqual(before);
+    await rows
+      .last()
+      .locator('.track-title')
+      .click({ modifiers: ['Shift'] });
+    const bar = page.getByRole('group', { name: '批量操作' });
+    await expect(bar).toContainText('已选 2 首');
+    const bounds = (await bar.boundingBox())!;
+    expect(bounds.y + bounds.height).toBeLessThan((await page.locator('.player').boundingBox())!.y);
     await captureExperience(page, 'bulk-add');
-    await page.getByRole('button', { name: '加入已加载的 2 首', exact: true }).click();
-    await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
-      `已加入《${prefix}》`,
-    );
+    await bar.getByRole('button', { name: '加入歌单' }).click();
+    await picker.getByRole('button', { name: prefix, exact: true }).click();
+    await expect(bar).toHaveCount(0);
+    expect(await rows.first().boundingBox()).toEqual(before);
     await tab(page, '歌单');
     await page.getByRole('button', { name: `打开歌单 ${prefix}`, exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
@@ -179,6 +193,73 @@ test('普通歌单创建、单曲与整页加入、排序移除和持久化', as
     await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
     await page.getByRole('button', { name: '从歌单移除', exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
+  } finally {
+    await clean(page, prefix);
+  }
+});
+
+test('歌单搜索跨关键词选歌，右键和更多共用选择范围，批量移除只改当前歌单', async ({
+  page,
+}, info) => {
+  await login(page);
+  const prefix = '搜索添加-' + info.project.name;
+  await clean(page, prefix);
+  try {
+    const editor = await create(page, prefix);
+    await editor.getByRole('button', { name: '保存歌单' }).click();
+    await page.getByRole('button', { name: '添加歌曲', exact: true }).click();
+    const search = page.getByRole('dialog', { name: '添加歌曲' });
+    await expect(search.getByRole('searchbox')).toBeFocused();
+    await search.getByRole('searchbox').fill('晴天');
+    await search.getByRole('checkbox', { name: /晴天测试曲/ }).check();
+    await search.getByRole('searchbox').fill('夜晚');
+    await search.getByRole('checkbox', { name: /夜晚测试曲/ }).check();
+    await captureExperience(page, 'playlist-search');
+    await search.getByRole('button', { name: '添加 2 首' }).click();
+    const rows = page.locator('.track-row');
+    await expect(rows).toHaveCount(2);
+    await page.getByRole('button', { name: '多选', exact: true }).click();
+    await rows.first().getByRole('checkbox').check();
+    const bar = page.getByRole('group', { name: '批量操作' });
+    await expect(bar).toContainText('已选 1 首');
+    await rows.last().locator('.track-title').click({ button: 'right' });
+    const menu = page.locator('.track-popover:popover-open');
+    await expect(menu).toContainText('夜晚测试曲');
+    await expect(menu.getByRole('button', { name: '下一首播放' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(bar).toContainText('已选 1 首');
+    await rows
+      .last()
+      .locator('.track-title')
+      .click({ modifiers: ['Meta'] });
+    await rows.first().locator('.track-title').click({ button: 'right' });
+    await expect(menu).toContainText('已选 2 首');
+    await expect(menu.getByRole('button', { name: '下一首播放' })).toHaveCount(0);
+    const labels = await menu.getByRole('button').allTextContents();
+    await page.keyboard.press('Escape');
+    await rows
+      .last()
+      .getByRole('button', { name: /歌曲操作/ })
+      .click();
+    await expect(menu.getByRole('button')).toHaveText(labels);
+    await menu.getByRole('button', { name: '加入歌单' }).click();
+    const picker = page.getByRole('dialog', { name: '加入歌单' });
+    await expect(picker.getByRole('button', { name: prefix, exact: true })).toHaveCount(0);
+    await picker.getByRole('button', { name: /新建歌单/ }).click();
+    await picker.getByLabel('歌单名称').fill(prefix + '副本');
+    await picker.getByRole('button', { name: '创建并添加' }).click();
+    await expect(picker).toHaveCount(0);
+    await page.getByRole('button', { name: '多选', exact: true }).click();
+    await page.getByRole('checkbox', { name: '全选已加载的歌曲' }).check();
+    await captureExperience(page, 'playlist-selection');
+    await bar.getByRole('button', { name: '从歌单移除' }).click();
+    await expect(rows).toHaveCount(0);
+    const copy = (await lists(page)).find((list) => list.name === prefix + '副本')!;
+    const saved = await (await page.request.get('/api/v1/playlists/' + copy.id + '/tracks')).json();
+    expect(saved.items.map((t: { title: string }) => t.title)).toEqual([
+      '晴天测试曲',
+      '夜晚测试曲',
+    ]);
   } finally {
     await clean(page, prefix);
   }
@@ -210,6 +291,7 @@ test('可视化规则歌单、实时收藏筛选与编辑任一条件', async ({
       .getByRole('button', { name: '取消喜欢 晴天测试曲', exact: true })
       .click();
     await expect(page.getByText('还没有符合规则的歌')).toBeVisible();
+    await page.getByLabel('集合更多操作').click();
     await page.getByRole('button', { name: '编辑歌单', exact: true }).click();
     const edit = page.getByRole('dialog', { name: '编辑歌单', exact: true });
     await edit.getByLabel('条件匹配方式').selectOption('any');

@@ -1,16 +1,70 @@
-import { Fragment, useLayoutEffect, useMemo, useRef } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { trackUnavailableReason, listeningTime, time, type Track, type TrackPage } from './api';
-import { TrackActions, type TrackOperations } from './track-actions';
+import {
+  openTrackContextMenu,
+  TrackActions,
+  TrackBatchActions,
+  type TrackOperations,
+} from './track-actions';
 import { Cover } from './cover';
+import { Icon } from './icons';
 import type { Player } from './player';
 import { AlbumLink } from './album-link';
 import { beforeTrackListSizeChange, useTrackListSize } from './track-list-size';
 import { PlaybackIndicator } from './playback-indicator';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
 
+export function useTrackSelection(identity: string, page: TrackPage | null) {
+  const [ids, setIds] = useState<Set<string> | null>(null);
+  const anchor = useRef<string | null>(null);
+  const active = ids !== null;
+  const tracks = useMemo(
+    () => (ids && page ? page.items.filter((item) => ids.has(item.id)) : []),
+    [ids, page],
+  );
+  useEffect(() => {
+    setIds(null);
+  }, [identity]);
+  useEffect(() => {
+    if (!active) {
+      anchor.current = null;
+      return;
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !document.querySelector(
+          'dialog[open], :popover-open, [role="menu"], .collection-menu[open], .queue-panel, .fullscreen-player',
+        )
+      )
+        setIds(null);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [active]);
+  function toggle(index: number, shift: boolean) {
+    if (!page) return;
+    const current = page.items[index];
+    const start = shift ? page.items.findIndex((item) => item.id === anchor.current) : -1;
+    const next = new Set(ids);
+    if (start >= 0) {
+      for (const track of page.items.slice(Math.min(start, index), Math.max(start, index) + 1))
+        next.add(track.id);
+    } else {
+      anchor.current = current.id;
+      if (next.has(current.id)) next.delete(current.id);
+      else next.add(current.id);
+    }
+    setIds(next);
+  }
+  return { ids, active, tracks, toggle, setIds };
+}
+
 export function TrackList({
   page,
+  selection,
   player,
   onNotice,
   revision,
@@ -26,6 +80,7 @@ export function TrackList({
   onOpenArtist,
 }: {
   page: TrackPage;
+  selection: ReturnType<typeof useTrackSelection>;
   player: Player;
   onNotice: (notice: string) => void;
   revision: number;
@@ -42,6 +97,7 @@ export function TrackList({
 }) {
   const { t } = useTranslation();
   const listSize = useTrackListSize();
+  const allSelected = selection.tracks.length === page.items.length;
   const albumTracks = albumArtists !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ id: string; top: number } | null>(null);
@@ -91,6 +147,7 @@ export function TrackList({
     onPlay ? onPlay(track) : player.start(page.items, index);
   function renderTrack(i: number) {
     const track = page.items[i];
+    const selected = selection.ids?.has(track.id);
     const absolute = page.offset + i;
     const disc = boundaries.get(absolute);
     const sameArtist =
@@ -121,7 +178,26 @@ export function TrackList({
           key={track.id}
           aria-rowindex={rowIndex}
           data-browse-id={track.id}
-          draggable={operations.playlists.length > 0 && !trackUnavailableReason(track)}
+          aria-selected={selected}
+          onContextMenu={openTrackContextMenu}
+          onMouseDown={(event) => {
+            if (event.button === 0 && event.shiftKey) event.preventDefault();
+          }}
+          onClickCapture={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest('.track-actions,input,select,textarea,[contenteditable]')
+            )
+              return;
+            if (selection.active || event.ctrlKey || event.metaKey || event.shiftKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              selection.toggle(i, event.shiftKey);
+            }
+          }}
+          draggable={
+            !selection.active && operations.playlists.length > 0 && !trackUnavailableReason(track)
+          }
           onDragStart={(event) => {
             if (!event.currentTarget.draggable) {
               event.preventDefault();
@@ -142,7 +218,16 @@ export function TrackList({
           }}
         >
           <span role="cell" className="track-number">
-            {player.current?.id === track.id ? (
+            {selection.active ? (
+              <input
+                type="checkbox"
+                aria-label={t('library.selectTrack', { title: track.title })}
+                checked={selected}
+                onChange={(event) =>
+                  selection.toggle(i, (event.nativeEvent as MouseEvent).shiftKey)
+                }
+              />
+            ) : player.current?.id === track.id ? (
               <PlaybackIndicator playing={player.playing} buffering={player.buffering} />
             ) : (
               String(
@@ -162,7 +247,11 @@ export function TrackList({
               <button
                 className="track-title"
                 onClick={() => playTrack(track, i)}
-                aria-label={t('trackList.playTrackAria', { title: track.title })}
+                aria-label={
+                  selection.active
+                    ? t('library.selectTrack', { title: track.title })
+                    : t('trackList.playTrackAria', { title: track.title })
+                }
               >
                 <strong>{track.title}</strong>
                 {trackUnavailableReason(track) && (
@@ -227,6 +316,7 @@ export function TrackList({
           <time role="cell">{time(track.duration_ms / 1000)}</time>
           <span role="cell">
             <TrackActions
+              selected={selected ? selection.tracks : undefined}
               track={track}
               player={player}
               operations={operations}
@@ -238,37 +328,67 @@ export function TrackList({
     );
   }
   return (
-    <div
-      className={`track-list ${albumTracks ? 'album-tracks' : ''}`}
-      data-list-size={listSize}
-      ref={root}
-      role="table"
-      aria-rowcount={page.total + 1 + discOffsets.length}
-      aria-label={t('trackList.ariaLabel')}
-    >
-      <div className="track-header" role="row" aria-rowindex={1}>
-        <span role="columnheader">#</span>
-        <span role="columnheader">{t('trackList.headerTitleArtist')}</span>
-        <span className="album-column" role="columnheader">
-          {t('trackList.headerAlbum')}
-        </span>
-        <span className="quality-column" role="columnheader">
-          {t('trackList.headerFormat')}
-        </span>
-        <span role="columnheader">{t('trackList.headerDuration')}</span>
-        <span role="columnheader">
-          <span className="sr-only">{t('trackList.headerActions')}</span>
-        </span>
+    <>
+      <div
+        className={`track-list ${albumTracks ? 'album-tracks' : ''}`}
+        data-list-size={listSize}
+        ref={root}
+        role="table"
+        aria-rowcount={page.total + 1 + discOffsets.length}
+        aria-label={t('trackList.ariaLabel')}
+      >
+        <div className="track-header" role="row" aria-rowindex={1}>
+          <span role="columnheader">
+            {selection.active ? (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  aria-label={t('library.selectLoaded')}
+                  onChange={() =>
+                    selection.setIds(new Set(allSelected ? [] : page.items.map((item) => item.id)))
+                  }
+                />
+              </label>
+            ) : (
+              '#'
+            )}
+          </span>
+          <span role="columnheader">{t('trackList.headerTitleArtist')}</span>
+          <span className="album-column" role="columnheader">
+            {t('trackList.headerAlbum')}
+          </span>
+          <span className="quality-column" role="columnheader">
+            {t('trackList.headerFormat')}
+          </span>
+          <span role="columnheader">{t('trackList.headerDuration')}</span>
+          <span role="columnheader">
+            <span className="sr-only">{t('trackList.headerActions')}</span>
+          </span>
+        </div>
+        <TrackWindow
+          page={page}
+          discOffsets={discOffsets}
+          listSize={listSize}
+          measurements={measurements}
+          anchorID={anchorID}
+          renderTrack={renderTrack}
+        />
       </div>
-      <TrackWindow
-        page={page}
-        discOffsets={discOffsets}
-        listSize={listSize}
-        measurements={measurements}
-        anchorID={anchorID}
-        renderTrack={renderTrack}
-      />
-    </div>
+      {selection.active && (
+        <div className="track-selection" role="group" aria-label={t('library.batchActions')}>
+          <span role="status">{t('order.selected', { count: selection.tracks.length })}</span>
+          <TrackBatchActions tracks={selection.tracks} operations={operations} />
+          <button
+            className="icon-button"
+            aria-label={t('library.cancelSelection')}
+            onClick={() => selection.setIds(null)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 export function Pagination({

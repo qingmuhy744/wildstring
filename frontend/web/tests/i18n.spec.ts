@@ -44,7 +44,7 @@ test('interface language follows the browser, then the account setting', async (
     await language.selectOption('zh');
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
     dialog = page.getByRole('region', { name: '个人设置' });
-    await expect(dialog.getByRole('heading', { name: '外观与语言' })).toBeVisible();
+    await expect(dialog.getByRole('region', { name: '外观与语言' })).toBeVisible();
     await expect
       .poll(
         async () => (await (await page.request.get('/api/v1/auth/status')).json()).user.language,
@@ -219,6 +219,19 @@ test('AI find uses English fallback titles', async ({ page }) => {
 });
 
 test('assistant compact quota explains the remaining daily calls in English', async ({ page }) => {
+  await page.route('**/api/v1/agent/access', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        daily_limit: 200,
+        used_today: 26,
+        remaining: 174,
+        background_allowed: false,
+        search_available: false,
+        search_enabled: false,
+      },
+    }),
+  );
   await page.route('**/api/v1/agent/connections?*', (route) =>
     route.fulfill({
       json: {
@@ -226,11 +239,8 @@ test('assistant compact quota explains the remaining daily calls in English', as
           {
             id: 'quota-test',
             name: 'Google AI Studio',
-            scope: 'personal',
             model: 'gemini-4-hydrogen',
             enabled: true,
-            daily_calls_remaining: 174,
-            daily_call_budget: 200,
           },
         ],
         total: 1,

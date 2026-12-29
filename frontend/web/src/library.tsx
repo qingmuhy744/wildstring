@@ -61,7 +61,7 @@ import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
 import { useModelConnections } from './model-connection';
 import { useSidebarGroups } from './sidebar-preferences';
-import { PersonalSettings, type PersonalSection } from './personal-settings';
+import { lastPersonalSection, PersonalSettings, type PersonalSection } from './personal-settings';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { MetadataEditor } from './metadata-editor';
 import { MetadataRefreshDialog, type RefreshTarget } from './metadata-refresh';
@@ -73,7 +73,8 @@ import { resetWorkspaceDetail } from './workspace-history';
 import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
 import { DesktopInstall } from './desktop-install';
-import { TrackList } from './track-list';
+import { TrackList, useTrackSelection } from './track-list';
+import { PlaylistTransferDialog, type PlaylistTransfer } from './playlist-transfer';
 import type { TrackBlockMeasurements } from './track-window';
 import {
   AlphabetRail,
@@ -235,7 +236,7 @@ type CatalogLocation = {
   queueOpen: boolean;
   managementTab: string;
   settingsLocation: {
-    section: PersonalSection | null;
+    section: PersonalSection;
     assistantTab?: AssistantSettingsTab;
     submission?: string;
   };
@@ -248,7 +249,7 @@ function lastManagementTab() {
   return readPreference('wildstring:management-tab') ?? 'overview';
 }
 
-function closeCollectionMenu(button: HTMLButtonElement) {
+function closeCollectionMenu(button: HTMLElement) {
   const menu = button.closest('details');
   menu?.removeAttribute('open');
   menu?.querySelector('summary')?.focus();
@@ -264,13 +265,15 @@ function fitCollectionMenu(menu: HTMLDetailsElement | null) {
   const left = bounds.left - (parseFloat(panel.style.translate) || 0);
   const fitted = Math.min(Math.max(left, available.left), available.right - bounds.width);
   panel.style.translate = `${fitted - left}px`;
-  if (toolbar.classList.contains('album-actions')) {
-    const bottom = document.querySelector('.player')?.getBoundingClientRect().top ?? innerHeight;
-    menu.classList.toggle(
-      'opens-up',
-      available.top > bounds.height + 12 && available.top > bottom - available.bottom,
-    );
-  }
+  const trigger = menu.getBoundingClientRect();
+  const bottom = document.querySelector('.player')?.getBoundingClientRect().top ?? innerHeight;
+  const above = trigger.top - 12;
+  const below = bottom - trigger.bottom - 12;
+  const upwards =
+    above > below &&
+    (toolbar.classList.contains('album-actions') || below < panel.scrollHeight + 2);
+  menu.classList.toggle('opens-up', upwards);
+  panel.style.maxHeight = `${upwards ? above : below}px`;
 }
 
 function normalizeArtistName(name: string) {
@@ -339,8 +342,16 @@ export function Library({
   useLayoutEffect(() => fitCollectionMenu(collectionMenu.current));
   useEffect(() => {
     const fit = () => fitCollectionMenu(collectionMenu.current);
+    const dismiss = (event: PointerEvent) => {
+      const menu = collectionMenu.current;
+      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+    };
     window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
+    window.addEventListener('pointerdown', dismiss);
+    return () => {
+      window.removeEventListener('resize', fit);
+      window.removeEventListener('pointerdown', dismiss);
+    };
   }, []);
   bindLibraryUser(user.id);
   const [currentUser, setCurrentUser] = useState(user);
@@ -367,11 +378,7 @@ export function Library({
   const canEditTrack = (track: Track) => hasRole(musicRole(track), 'editor');
   const canManageTrack = (track: Track) => musicRole(track) === 'manager';
   const canImport = spaces.some((item) => item.kind !== 'podcast' && item.role === 'manager');
-  const canManage =
-    owner ||
-    spaces.some(
-      (item) => item.role === 'manager' || (item.kind === 'music' && item.role === 'editor'),
-    );
+  const canManage = owner || spaces.some((item) => item.role === 'manager');
   const canManageMusic = spaces.some(
     (item) => item.kind === 'music' && item.id === selectedLibrary() && item.role === 'manager',
   );
@@ -388,11 +395,12 @@ export function Library({
     () =>
       !offlineStart &&
       !manageOpen &&
-      (requestedSettings ||
+      (new URLSearchParams(location.search).get('settings') === '1' ||
+        requestedSettings ||
         ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || '')),
   );
   const [settingsLocation, setSettingsLocation] = useState<{
-    section: PersonalSection | null;
+    section: PersonalSection;
     submission?: string;
     assistantTab?: AssistantSettingsTab;
   }>(() => ({
@@ -402,12 +410,12 @@ export function Library({
         ? 'downloads'
         : readPreference('wildstring:active_view') === 'assistant-settings'
           ? 'assistant'
-          : null,
+          : lastPersonalSection(),
   }));
   const [connectionSettingsRevision, setConnectionSettingsRevision] = useState(0);
   function openPersonalSettings(
-    section: PersonalSection | null = null,
-    assistantTab: AssistantSettingsTab = 'connections',
+    section: PersonalSection = lastPersonalSection(),
+    assistantTab: AssistantSettingsTab = 'usage',
     submission?: string,
   ) {
     navigationRequest.current?.abort();
@@ -421,7 +429,7 @@ export function Library({
     window.scrollTo(0, 0);
   }
   function openModelConnections() {
-    openPersonalSettings('assistant', 'connections');
+    if (owner) openManagement('models');
   }
   const managementOpener = useRef<HTMLElement | null>(null);
   function openManagement(tab?: ManagementTab) {
@@ -505,10 +513,14 @@ export function Library({
   const [organizeDraftsFilter, setOrganizeDraftsFilter] = useState<'pending' | undefined>(
     undefined,
   );
-  const [managementAction, setManagementAction] = useState<{
-    type: 'metadata-center';
-    batchId?: string;
-  } | null>(null);
+  const [managementAction, setManagementAction] = useState<
+    | {
+        type: 'metadata-center';
+        batchId?: string;
+      }
+    | { type: 'submission'; id: string }
+    | null
+  >(null);
   const [reviewScope, setReviewScope] = useState<DraftReviewScope>();
   function openDrafts(scope?: DraftReviewScope) {
     openOrganize('drafts', {}, 'pending');
@@ -521,8 +533,14 @@ export function Library({
   }
   function openNotificationAction(action: NotificationAction) {
     setNotificationsOpen(false);
-    if (action.target === 'sharing')
-      return openPersonalSettings('sharing', undefined, action.params?.submission_id ?? action.id);
+    if (action.target === 'sharing') {
+      const id = action.params?.submission_id ?? action.id;
+      if (action.params?.intent === 'review' && canManage) {
+        setManagementAction({ type: 'submission', id });
+        return openManagement('reviews');
+      }
+      return openPersonalSettings('display', undefined, id);
+    }
     const id = action.params?.id;
     if (action.target === 'draft' && id) return openAgentItem('drafts', id);
     if (action.target === 'task' && id) return openAgentItem('tasks', id);
@@ -585,6 +603,8 @@ export function Library({
       setMetadataRefresh(null);
       setMetadataReviewBatch(null);
       setEditor(null);
+      setTransfer(null);
+      setReordering(null);
       setAlbumMenu(null);
       setPlaylistMenu(null);
       setLyricScanAlbum(null);
@@ -660,9 +680,9 @@ export function Library({
     if (message) toast(<span role="status">{message}</span>);
   }, []);
   const [navigation, setNavigation] = useState<CatalogLocation[]>([]);
-  const [editor, setEditor] = useState<{ initial: Playlist | null; track: Track | null } | null>(
-    null,
-  );
+  const [editor, setEditor] = useState<{ initial: Playlist | null } | null>(null);
+  const [transfer, setTransfer] = useState<PlaylistTransfer | null>(null);
+  const [reordering, setReordering] = useState<Playlist | null>(null);
   const [playlistMenu, setPlaylistMenu] = useState<{ item: Playlist; x: number; y: number } | null>(
     null,
   );
@@ -675,8 +695,7 @@ export function Library({
   const [viewingFileTrack, setViewingFileTrack] = useState<Track | null>(null);
   const closeAlbumMenu = useCallback(() => setAlbumMenu(null), []);
   useOfflinePlaylistSync(currentUser.id);
-  const [bulkTarget, setBulkTarget] = useState(''),
-    [bulkBusy, setBulkBusy] = useState(false);
+  const [collectionsFailed, setCollectionsFailed] = useState(false);
   const closePlayer = useCallback(() => setLyricsOpen(false), []);
   const player = usePlayer(currentUser.id),
     cast = useCast(currentUser.id, player);
@@ -767,6 +786,7 @@ export function Library({
       return;
     }
     setCollectionsLoading(true);
+    setCollectionsFailed(false);
     const epoch = mutationEpoch.current;
     async function load() {
       const lists: Playlist[] = [];
@@ -791,7 +811,10 @@ export function Library({
     }
     void load()
       .catch(() => {
-        if (!controller.signal.aborted) setNotice(t('library.playlistsLoadFailed'));
+        if (!controller.signal.aborted) {
+          setCollectionsFailed(true);
+          setNotice(t('library.playlistsLoadFailed'));
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setCollectionsLoading(false);
@@ -846,6 +869,7 @@ export function Library({
   const visible = browse.page;
   const result = visible ? ({ kind, page: visible } as Result) : null;
   const page = kind === 'tracks' ? (visible as TrackPage | null) : null;
+  const selection = useTrackSelection(browseIdentity, page);
   const loading =
     browse.loading ||
     albumLoading ||
@@ -1057,7 +1081,8 @@ export function Library({
       if (
         existing?.id === previous.id &&
         ((album && existing.location.album?.track_count !== album.track_count) ||
-          (manageOpen && existing.location.managementTab !== managementTab))
+          (manageOpen && existing.location.managementTab !== managementTab) ||
+          (accountOpen && existing.location.settingsLocation.section !== settingsLocation.section))
       ) {
         captureCatalogScroll();
       }
@@ -1129,7 +1154,10 @@ export function Library({
     setManageOpen(previous.manageOpen);
     setAccountOpen(previous.accountOpen);
     setManagementTab(previous.managementTab);
-    setSettingsLocation(previous.settingsLocation);
+    setSettingsLocation({
+      ...previous.settingsLocation,
+      section: lastPersonalSection(previous.settingsLocation.section),
+    });
     setIntakeLocation(previous.intakeLocation ?? {});
     setAlbumLoading(false);
     setAlbum(previous.album);
@@ -1415,14 +1443,15 @@ export function Library({
       playlistPending.current.delete(list.id);
     }
   }
-  async function editPlaylistTrack(track: Track, direction?: -1 | 1) {
+  async function editPlaylistTrack(tracks: Track[], direction?: -1 | 1) {
+    const [track] = tracks;
     if (!activePlaylist || playlistPending.current.has(activePlaylist.id)) return;
     const list = activePlaylist;
     playlistPending.current.add(list.id);
     mutationEpoch.current++;
     const before = result;
     let optimistic = before;
-    if (before?.kind === 'tracks') {
+    if (tracks.length === 1 && before?.kind === 'tracks') {
       const items = [...before.page.items];
       const from = items.findIndex((item) => item.id === track.id);
       if (from >= 0) {
@@ -1440,20 +1469,21 @@ export function Library({
     setNotice(direction ? t('library.savingOrder') : t('library.removing'));
     try {
       const updated = await api<Playlist>(
-        direction
-          ? `/playlists/${list.id}/move`
-          : `/playlists/${list.id}/tracks/${track.id}?version=${list.version}`,
+        `/playlists/${list.id}/${direction ? 'move' : 'tracks'}`,
         {
           method: direction ? 'POST' : 'DELETE',
-          ...(direction
-            ? { body: JSON.stringify({ version: list.version, track_id: track.id, direction }) }
-            : {}),
+          body: JSON.stringify(
+            direction
+              ? { version: list.version, track_id: track.id, direction }
+              : { version: list.version, track_ids: tracks.map((item) => item.id) },
+          ),
         },
       );
       updateList(updated);
       setNotice(direction ? t('library.orderUpdated') : t('library.removedFromPlaylist'));
     } catch (reason) {
-      setResult((current) => (current?.page === optimistic?.page ? before : current));
+      if (optimistic !== before)
+        setResult((current) => (current?.page === optimistic?.page ? before : current));
       setNotice(reason instanceof ApiError ? reason.message : t('library.playlistChangeReverted'));
       setCollectionRevision((value) => value + 1);
     } finally {
@@ -1532,14 +1562,20 @@ export function Library({
   const operations: TrackOperations = {
     favorites,
     onOpenAlbum: (track) => void openTrackAlbum(track),
-    onDownload: (track) => {
-      void saveDownloads([track])
-        .then(() => setNotice(t('library.offlineDownloadAdded')))
+    onDownload: (tracks) => {
+      void saveDownloads(tracks)
+        .then(() =>
+          setNotice(
+            tracks.length === 1
+              ? t('library.offlineDownloadAdded')
+              : t('library.offlineAdded', { count: tracks.length }),
+          ),
+        )
         .catch((e) => setNotice(e instanceof Error ? e.message : t('library.offlineSaveFailed')));
     },
-    playlists: catalog.filter((item) => item.kind === 'manual'),
+    playlists: catalog.filter((item) => item.kind === 'manual' && item.id !== activePlaylist?.id),
     onAdd: addToPlaylist,
-    onCreate: (track) => setEditor({ initial: null, track }),
+    onChoosePlaylist: (tracks) => setTransfer({ kind: 'tracks', tracks }),
     onEdit: setEditingTrack,
     canEditTrack,
     canManageTrack,
@@ -1558,8 +1594,8 @@ export function Library({
       }),
     ...(activePlaylist?.kind === 'manual'
       ? {
-          onRemove: (track: Track) => void editPlaylistTrack(track),
-          onMove: (track: Track, direction: -1 | 1) => void editPlaylistTrack(track, direction),
+          onRemove: (tracks: Track[]) => void editPlaylistTrack(tracks),
+          onMove: (track: Track, direction: -1 | 1) => void editPlaylistTrack([track], direction),
         }
       : {}),
   };
@@ -1607,20 +1643,9 @@ export function Library({
     },
   );
   async function saveEditor(list: Playlist) {
-    let selected = list;
-    if (editor?.track && list.kind === 'manual') {
-      try {
-        selected = await api<Playlist>(`/playlists/${list.id}/tracks`, {
-          method: 'POST',
-          body: JSON.stringify({ version: list.version, track_ids: [editor.track.id] }),
-        });
-      } catch {
-        setNotice(t('library.playlistCreatedAddFailed'));
-      }
-    }
     setEditor(null);
     setCollectionRevision((value) => value + 1);
-    openPlaylist(selected);
+    openPlaylist(list);
   }
   async function deletePlaylist(target = activePlaylist) {
     if (!target || !confirm(t('library.deletePlaylistConfirm', { name: target.name }))) return;
@@ -1633,27 +1658,6 @@ export function Library({
       setCollectionRevision((value) => value + 1);
     } catch (reason) {
       setNotice(reason instanceof ApiError ? reason.message : t('library.playlistDeleteFailed'));
-    }
-  }
-  async function bulkAdd() {
-    const list = catalog.find((item) => item.id === bulkTarget);
-    if (!list || !page) return;
-    setBulkBusy(true);
-    try {
-      const updated = await api<Playlist>(`/playlists/${list.id}/tracks`, {
-        method: 'POST',
-        body: JSON.stringify({
-          version: list.version,
-          track_ids: page.items.map((item) => item.id),
-        }),
-      });
-      updateList(updated);
-      setNotice(t('library.bulkAdded', { name: list.name }));
-      setBulkTarget('');
-    } catch (reason) {
-      setNotice(reason instanceof ApiError ? reason.message : t('library.bulkAddFailed'));
-    } finally {
-      setBulkBusy(false);
     }
   }
   const playingTrack = bookAudio.book
@@ -1835,19 +1839,93 @@ export function Library({
       />
     </button>
   );
+  const orderFiltered = !!query || !!draft.trim() || hasTrackFilter;
+  const multiSelect = kind === 'tracks' && (
+    <button
+      className="collection-select"
+      aria-pressed={selection.active}
+      disabled={!page?.items.length}
+      onClick={() => selection.setIds(selection.active ? null : new Set())}
+    >
+      <Icon name="select" />
+      {t('library.multiSelect')}
+    </button>
+  );
   const moreCollection = kind === 'tracks' && (
     <details
       className="collection-menu"
       ref={collectionMenu}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !event.currentTarget.open) return;
+        event.stopPropagation();
+        closeCollectionMenu(event.currentTarget);
+      }}
       onToggle={(event) => fitCollectionMenu(event.currentTarget)}
     >
       <summary aria-label={t('library.collectionMoreAria')}>
         <Icon name="more" />
       </summary>
       <div>
+        {activePlaylist && (
+          <button
+            disabled={!activePlaylist.track_count}
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              setTransfer({ kind: 'copy', source: activePlaylist });
+            }}
+          >
+            <Icon name="playlist" />
+            {t('library.copyPlaylist')}
+          </button>
+        )}
+        {activePlaylist?.kind === 'manual' && (
+          <>
+            <button
+              disabled={orderFiltered}
+              aria-describedby={orderFiltered ? 'order-filter' : undefined}
+              onClick={(event) => {
+                closeCollectionMenu(event.currentTarget);
+                setReordering(activePlaylist);
+              }}
+            >
+              <Icon name="queue" />
+              {t('order.edit')}
+            </button>
+            {orderFiltered && (
+              <small id="order-filter" className="muted">
+                {t('order.filtered')}
+              </small>
+            )}
+          </>
+        )}
+        {activePlaylist && activePlaylist.kind !== 'favorites' && (
+          <button
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              setEditor({ initial: activePlaylist });
+            }}
+          >
+            <Icon name="edit" />
+            {t('library.editPlaylist')}
+          </button>
+        )}
+        {hasAI && activePlaylist && (
+          <button
+            onClick={(event) => {
+              closeCollectionMenu(event.currentTarget);
+              ask({ kind: 'playlist', id: activePlaylist.id, title: activePlaylist.name });
+            }}
+          >
+            <Icon name="assistant" />
+            {t('companion.ask')}
+          </button>
+        )}
         <button
           disabled={loading || collectionBusy || !page?.items.length}
-          onClick={() => void completeCollection(undefined, true)}
+          onClick={(event) => {
+            closeCollectionMenu(event.currentTarget);
+            void completeCollection(undefined, true);
+          }}
         >
           <Icon name="download" />
           {t('library.saveCollectionOffline')}
@@ -2099,7 +2177,6 @@ export function Library({
                   label: t('library.entireLibrary'),
                 })
               }
-              onOpenConnections={openModelConnections}
               onViewPodcast={openPodcastShow}
               onOpenAlbums={() => {
                 rememberLocation();
@@ -2126,7 +2203,8 @@ export function Library({
             user={currentUser}
             player={player}
             cast={cast}
-            initialSection={settingsLocation.section}
+            section={settingsLocation.section}
+            onSection={(section) => setSettingsLocation({ section })}
             sharingFeedback={sharing.feedback}
             initialSubmission={settingsLocation.submission}
             initialAssistantTab={settingsLocation.assistantTab}
@@ -2297,7 +2375,7 @@ export function Library({
             onOpenAlbum={operations.onOpenAlbum!}
             player={player}
             favorites={favorites}
-            onConnections={openModelConnections}
+            onConnections={owner ? openModelConnections : undefined}
             onSaved={(list) => {
               setCollectionRevision((v) => v + 1);
               setNotice(t('library.savedName', { name: list.name }));
@@ -2333,7 +2411,7 @@ export function Library({
                 audioSession={bookAudio}
                 focusedBook={focusedAudioBook}
                 onFocusBookHandled={() => setFocusedAudioBook(null)}
-                onConnections={openModelConnections}
+                onConnections={owner ? openModelConnections : undefined}
                 onNotice={setNotice}
               />
             )}
@@ -2578,52 +2656,34 @@ export function Library({
                   )}
                   {libraryFilter}
                   {!album && !compactHistory && playCollection}
-                  {hasAI && (album || activePlaylist) && (
+                  {activePlaylist?.kind === 'manual' && (
+                    <button
+                      className="collection-add"
+                      onClick={() => setTransfer({ kind: 'search', target: activePlaylist })}
+                    >
+                      <Icon name="add" />
+                      {t('library.addSongs')}
+                    </button>
+                  )}
+                  {!compactHistory && multiSelect}
+                  {hasAI && album && (
                     <button
                       onClick={() =>
-                        ask(
-                          album
-                            ? {
-                                kind: 'album',
-                                title: album.title,
-                                id: album.id,
-                                by: album.artists.join(' / '),
-                              }
-                            : {
-                                kind: 'playlist',
-                                id: activePlaylist!.id,
-                                title: activePlaylist!.name,
-                              },
-                        )
+                        ask({
+                          kind: 'album',
+                          title: album.title,
+                          id: album.id,
+                          by: album.artists.join(' / '),
+                        })
                       }
                     >
                       {t('companion.ask')}
                     </button>
                   )}
-                  {!album && !compactHistory && moreCollection}
-                  {(playlistGrid || view === 'favorites') && (
-                    <button
-                      className="primary"
-                      onClick={() => setEditor({ initial: null, track: null })}
-                    >
+                  {!album && (!compactHistory || (activePlaylist && hasAI)) && moreCollection}
+                  {playlistGrid && (
+                    <button className="primary" onClick={() => setEditor({ initial: null })}>
                       {t('library.newPlaylist')}
-                    </button>
-                  )}
-                  {activePlaylist?.kind === 'manual' && (
-                    <PlaylistReorder
-                      key={activePlaylist.id}
-                      playlist={activePlaylist}
-                      filtered={!!query || !!draft.trim() || Object.keys(trackFilters).length > 0}
-                      updated={(list) => {
-                        mutationEpoch.current++;
-                        updateList(list);
-                        setNotice(t('order.saved'));
-                      }}
-                    />
-                  )}
-                  {activePlaylist && activePlaylist.kind !== 'favorites' && (
-                    <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
-                      {t('library.editPlaylist')}
                     </button>
                   )}
                   {view === 'tracks' && !album && !hasTrackFilter && (
@@ -2668,37 +2728,6 @@ export function Library({
                   <button onClick={() => setError('')}>{t('library.close')}</button>
                 </div>
               )}
-              {page &&
-                page.items.length > 0 &&
-                operations.playlists.length > 0 &&
-                !loading &&
-                !error && (
-                  <details className="bulk-playlist-panel">
-                    <summary>{t('library.bulkAddTitle')}</summary>
-                    <div className="bulk-playlist">
-                      <label>
-                        <span>{t('library.bulkAddLabel')}</span>
-                        <select
-                          aria-label={t('library.bulkAddSelectAria')}
-                          value={bulkTarget}
-                          onChange={(event) => setBulkTarget(event.target.value)}
-                        >
-                          <option value="">{t('library.choosePlaylist')}</option>
-                          {operations.playlists.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <button disabled={!bulkTarget || bulkBusy} onClick={() => void bulkAdd()}>
-                        {bulkBusy
-                          ? t('library.adding')
-                          : t('library.addLoaded', { count: page.items.length })}
-                      </button>
-                    </div>
-                  </details>
-                )}
               {error && !visible ? (
                 <div className="empty" role="alert">
                   <h2>{t('library.libraryUnavailable')}</h2>
@@ -2952,6 +2981,7 @@ export function Library({
                   ) : (
                     page && (
                       <TrackList
+                        selection={selection}
                         onTrackDrag={(track) => {
                           setDraggedTrack(track);
                           setDropTarget('');
@@ -2994,6 +3024,7 @@ export function Library({
                     <AlphabetRail
                       index={browseIndex.index}
                       onJump={(offset) => {
+                        selection.setIds(null);
                         pendingJump.current = true;
                         void browse.jump(offset);
                       }}
@@ -3060,8 +3091,18 @@ export function Library({
         position={lyricsOpen ? 'top-center' : cast.activeTargetId ? 'top-right' : 'bottom-center'}
         visibleToasts={1}
         duration={2600}
-        offset={{ top: lyricsOpen ? 12 : 94, bottom: 132 }}
-        mobileOffset={{ top: lyricsOpen ? 12 : 100, bottom: 192 }}
+        offset={{
+          top: lyricsOpen ? 12 : 94,
+          bottom: selection.active
+            ? 'calc(var(--player-bar-height, var(--player-min-height)) + 84px)'
+            : 132,
+        }}
+        mobileOffset={{
+          top: lyricsOpen ? 12 : 100,
+          bottom: selection.active
+            ? 'calc(var(--player-bar-height, var(--player-min-height)) + 128px)'
+            : 192,
+        }}
         toastOptions={{ className: 'feedback-toast' }}
       />
       <AnimatePresence>
@@ -3130,7 +3171,7 @@ export function Library({
           }}
           onEdit={() => {
             void api<Playlist>(`/playlists/${playlistMenu.item.id}?include_unavailable=true`)
-              .then((initial) => setEditor({ initial, track: null }))
+              .then((initial) => setEditor({ initial }))
               .catch(() => setNotice(t('library.playlistLoadFailed')));
             closePlaylistMenu();
           }}
@@ -3194,6 +3235,35 @@ export function Library({
               }
             }
             setNotice(t('library.albumSaved'));
+          }}
+        />
+      )}
+      {transfer && (
+        <PlaylistTransferDialog
+          transfer={transfer}
+          playlists={operations.playlists}
+          loading={collectionsLoading}
+          failed={collectionsFailed}
+          reload={() => setCollectionRevision((v) => v + 1)}
+          close={() => setTransfer(null)}
+          saved={(list) => {
+            mutationEpoch.current++;
+            updateList(list);
+            setTransfer(null);
+            if (transfer.kind === 'tracks' && selection.ids?.has(transfer.tracks[0].id))
+              selection.setIds(null);
+            setNotice(t('library.addedTo', { name: list.name }));
+          }}
+        />
+      )}
+      {reordering && (
+        <PlaylistReorder
+          playlist={reordering}
+          close={() => setReordering(null)}
+          updated={(list) => {
+            mutationEpoch.current++;
+            updateList(list);
+            setNotice(t('order.saved'));
           }}
         />
       )}

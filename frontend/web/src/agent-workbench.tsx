@@ -1,3 +1,4 @@
+import { useModelConnections } from './model-connection';
 import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +19,6 @@ import { MetadataReviewDialog } from './metadata-review';
 import { notifyInboxChanged } from './notifications';
 import { api, ApiError, errorCodeMessage, eventId, type Track } from './api';
 import type {
-  AgentConnection,
   AgentDraft,
   DraftReviewScope,
   AgentPage,
@@ -1597,7 +1597,7 @@ export function AgentTasks({
     [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [maxTracks, setMaxTracks] = useState(500),
-    [useAI, setUseAI] = useState(false),
+    [requestAI, setUseAI] = useState(false),
     [connection, setConnection] = useState(''),
     [maxCalls, setMaxCalls] = useState(4),
     [scheduleName, setScheduleName] = useState(() => t('agentWorkbench.defaultScheduleName')),
@@ -1610,7 +1610,7 @@ export function AgentTasks({
       5000,
     ),
     schedules = useWorkspaceResource<AgentPage<AgentSchedule>>('/agent/schedules?limit=100'),
-    connections = useWorkspaceResource<AgentPage<AgentConnection>>('/agent/connections'),
+    connections = useModelConnections(),
     detail = useWorkspaceResource<AgentTask>(
       selected
         ? `/agent/tasks/${encodeURIComponent(selected)}?group_by_issue=true&result_offset=${resultOffset}`
@@ -1657,6 +1657,15 @@ export function AgentTasks({
       setBusy(false);
     }
   }
+  const availableConnections =
+    tab === 'tasks'
+      ? connections.models.filter(
+          (model) =>
+            !model.read_only ||
+            (connections.access?.background_allowed && model.background_allowed),
+        )
+      : connections.backgroundModels;
+  const useAI = requestAI && availableConnections.length > 0;
   const params = {
     ...(scope !== 'selection' ? { scope } : {}),
     ...(scope !== 'library' ? { max_tracks: maxTracks } : {}),
@@ -1664,9 +1673,6 @@ export function AgentTasks({
     use_ai: useAI,
     ...(useAI ? { connection_id: connection } : {}),
   };
-  const availableConnections = (connections.value?.items || []).filter(
-    (c) => c.enabled && (tab === 'tasks' || c.background_allowed),
-  );
   const selectedConnectionAvailable = availableConnections.some((c) => c.id === connection);
   const item = detail.value;
   const resultCounts = Object.entries(item?.counts ?? {}).filter(
@@ -1839,14 +1845,16 @@ export function AgentTasks({
                   {t('agentWorkbench.inspectLibraryHelp')}
                 </p>
               )}
-              <label className="workspace-check">
-                <input
-                  type="checkbox"
-                  checked={useAI}
-                  onChange={(e) => setUseAI(e.target.checked)}
-                />
-                {t('agentWorkbench.useAiLabel')}
-              </label>
+              {availableConnections.length > 0 && (
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    checked={useAI}
+                    onChange={(e) => setUseAI(e.target.checked)}
+                  />
+                  {t('agentWorkbench.useAiLabel')}
+                </label>
+              )}
               {useAI && (
                 <>
                   <label>
@@ -1868,13 +1876,7 @@ export function AgentTasks({
                     </select>
                   </label>
                   {!selectedConnectionAvailable && !connections.loading && (
-                    <p role="status">
-                      {availableConnections.length
-                        ? t('agentWorkbench.selectAiConnectionHint')
-                        : tab === 'tasks'
-                          ? t('agentWorkbench.noAiConnectionTasks')
-                          : t('agentWorkbench.noAiConnectionSchedules')}
-                    </p>
+                    <p role="status">{t('agentWorkbench.selectAiConnectionHint')}</p>
                   )}
                   <label>
                     {t('agentWorkbench.maxCallsLabel')}

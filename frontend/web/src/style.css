@@ -2930,26 +2930,6 @@ textarea {
   background: var(--accent-container);
   color: var(--on-accent-container);
 }
-.bulk-playlist {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 9px;
-  margin: 16px 0;
-}
-.bulk-playlist label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.bulk-playlist select {
-  max-width: 210px;
-}
-.bulk-playlist button {
-  font-size: 12px;
-}
 .listening-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3037,7 +3017,7 @@ textarea {
 .track-popover > p {
   margin: 4px 9px 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .track-popover button {
   display: flex;
@@ -3056,26 +3036,6 @@ textarea {
   width: 14px;
   height: 14px;
   margin-left: auto;
-}
-.track-menu-label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.track-popover label {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 9px;
-  font-size: 11px;
-  color: var(--muted);
-  border-top: 1px solid var(--border);
-  margin-top: 4px;
-}
-.track-popover select {
-  width: calc(100% - 32px);
-  margin-left: 32px;
-  color: var(--text);
 }
 .playlist-move {
   display: flex;
@@ -3349,12 +3309,6 @@ textarea {
   }
   .player {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .bulk-playlist label > span {
-    display: none;
-  }
-  .bulk-playlist select {
-    max-width: 190px;
   }
   .queue-panel {
     width: min(100%, 470px);
@@ -4363,12 +4317,19 @@ textarea {
   padding: 0;
   margin: 0;
 }
+.account-table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px max-content;
+  column-gap: 12px;
+}
+.account-list,
 .account-list-heading,
 .account-list li {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) 144px 196px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
+  column-gap: 12px;
 }
 .account-list-heading {
   margin-top: 24px;
@@ -4377,6 +4338,7 @@ textarea {
   font-size: 12px;
 }
 .account-list li {
+  row-gap: 12px;
   padding: 16px 0;
   border-top: 1px solid var(--border);
 }
@@ -4386,18 +4348,28 @@ textarea {
 }
 .account-row-actions {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: repeat(3, max-content);
   gap: 8px;
   min-width: 0;
+}
+.account-ai-access {
+  grid-column: 1 / -1;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  font-size: 13px;
+}
+.account-ai-access .workspace-check input {
+  width: auto;
 }
 .account-list small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 8px;
 }
-.account-list select,
-.account-list button {
+.account-row-role,
+.account-row-actions button {
   width: 100%;
   min-width: 0;
   min-height: 42px;
@@ -4420,11 +4392,11 @@ textarea {
   .account-list {
     margin-top: 24px;
   }
-  .account-list li {
-    grid-template-columns: minmax(0, 1fr) 196px;
+  .account-table {
+    grid-template-columns: minmax(0, 1fr) 120px;
   }
   .account-row-actions {
-    grid-column: 2;
+    grid-column: 1 / -1;
   }
 }
 .reset-password-form {
@@ -4758,7 +4730,11 @@ textarea {
     grid-column: 1 / -1;
   }
   .account-row-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .account-row-actions button {
+    width: auto;
   }
   .lyrics-edit-heading {
     flex-direction: column;

@@ -145,7 +145,13 @@ test('任务中 403 和 404 独立提示，批整理结果直达本批', async (
     r.fulfill({
       json: {
         items: [
-          { id: 'model', name: '测试连接', enabled: true, model: 'fixture', scope: 'personal' },
+          {
+            id: 'model',
+            name: '测试连接',
+            enabled: true,
+            background_allowed: true,
+            model: 'fixture',
+          },
         ],
         total: 1,
       },

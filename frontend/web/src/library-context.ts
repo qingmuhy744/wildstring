@@ -1,3 +1,6 @@
+import { createContext } from 'react';
+
+export const ServerOwner = createContext(false);
 let owner = '';
 let selected = '';
 

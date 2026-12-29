@@ -100,16 +100,13 @@ async function fixture(page: Page) {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/connections'))
       return route.fulfill({
-        json: list([
-          { id: 'fixture', enabled: true, scope: 'personal', name: '测试模型', model: 'test' },
-        ]),
+        json: list([{ id: 'fixture', enabled: true, name: '测试模型', model: 'test' }]),
       });
     if (url.pathname.endsWith('/notifications'))
       return route.fulfill({
         json: list([], { next_cursor: '0', high_watermark: 0, unread_count: 0 }),
       });
-    if (url.pathname.endsWith('/endpoint-policy'))
-      return route.fulfill({ json: { allowed_hosts: [], allow_private: false } });
+    if (url.pathname.endsWith('/access')) return route.continue();
     if (url.pathname.endsWith('/notification-preferences'))
       return route.fulfill({
         json: {
@@ -663,9 +660,8 @@ test('Telegram 目标需显式验证，未验证无测试入口，未知投递�
 test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销', async ({ page }, info) => {
   await fixture(page);
   let connection: any = {
-    id: 'personal',
-    name: '私人模型',
-    scope: 'personal',
+    id: 'model-test',
+    name: '服务模型',
     base_url: 'https://model.example/v1',
     model: 'test-model',
     timeout: 30,
@@ -681,7 +677,7 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   let edited: any = null,
     credential: any = null;
   await page.route('**/api/v1/agent/connections?*', (r) => r.fulfill({ json: list([connection]) }));
-  await page.route('**/api/v1/agent/connections/personal', (r) => {
+  await page.route('**/api/v1/agent/connections/model-test', (r) => {
     edited = r.request().postDataJSON();
     connection = { ...connection, ...edited, version: 3 };
     return r.fulfill({ json: connection });
@@ -705,15 +701,18 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
     return r.fulfill({ status: 204 });
   });
   await login(page);
-  await section(page, '助手设置');
+  await manageTab(page, 'AI 服务');
   await page.getByRole('button', { name: '编辑连接', exact: true }).click();
-  await page.getByLabel('连接名称', { exact: true }).fill('重命名私人模型');
+  await page.getByLabel('连接名称', { exact: true }).fill('重命名服务模型');
   await page.getByRole('button', { name: '保存连接修改', exact: true }).click();
-  await expect.poll(() => edited?.name).toBe('重命名私人模型');
+  await expect.poll(() => edited?.name).toBe('重命名服务模型');
   expect(edited.version).toBe(2);
   expect(edited.id).toBeUndefined();
   expect(edited.capabilities).toBeUndefined();
   expect(edited.api_key).toBeUndefined();
+  expect(edited.scope).toBeUndefined();
+  await section(page, '助手设置');
+  await expect(page.getByRole('region', { name: '模型连接管理' })).toHaveCount(0);
   await page.getByRole('button', { name: 'MCP 工具凭据', exact: true }).click();
   const textScope = page.getByLabel('读取电子书原文');
   await expect(textScope).not.toBeChecked();
@@ -767,8 +766,11 @@ test('手动模型可巡检，定时计划仍要求自动使用授权', async ({
     name: '自动巡检模型',
     background_allowed: true,
   };
-  await page.route('**/api/v1/agent/connections', (r) =>
-    r.fulfill({ json: list([manual, automatic]) }),
+  let readOnly = false;
+  await page.route('**/api/v1/agent/connections?*', (r) =>
+    r.fulfill({
+      json: list([manual, automatic].map((model) => ({ ...model, read_only: readOnly }))),
+    }),
   );
   let submitted: any = null;
   await page.route('**/api/v1/agent/tasks', (r) => {
@@ -805,6 +807,12 @@ test('手动模型可巡检，定时计划仍要求自动使用授权', async ({
   await expect(page.getByLabel('检查模型连接').locator('option[value="legacy"]')).toHaveCount(0);
   await page.getByLabel('检查模型连接').selectOption('automatic');
   await expect(save).toBeEnabled();
+  readOnly = true;
+  await page.goto('/');
+  await section(page, '曲库检查');
+  await page.getByLabel('使用 AI 辅助检查', { exact: true }).check();
+  await expect(page.getByLabel('检查模型连接').locator('option[value="manual"]')).toHaveCount(0);
+  await expect(page.getByLabel('检查模型连接').locator('option[value="automatic"]')).toHaveCount(1);
 });
 
 test('规则巡检不调用模型，计划默认关闭并通过完整版本参数启用', async ({ page }) => {
@@ -1633,17 +1641,27 @@ for (const { width, height } of [
     const pageErrors = await simulateClipboardFallback(page);
     await page.clock.install();
     const title = '合成多轮对话';
+    await page.route('**/api/v1/agent/access', (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          daily_limit: 200,
+          used_today: 26,
+          remaining: 174,
+          background_allowed: false,
+          search_available: false,
+          search_enabled: false,
+        },
+      }),
+    );
     await page.route('**/api/v1/agent/connections?*', (route) =>
       route.fulfill({
         json: list([
           {
             id: 'quota-fixture',
             name: 'Google AI Studio',
-            scope: 'personal',
             model: 'gemini-4-hydrogen',
             enabled: true,
-            daily_calls_remaining: 174,
-            daily_call_budget: 200,
           },
         ]),
       }),
@@ -1776,7 +1794,7 @@ for (const { width, height } of [
     await expect(select).toHaveCSS('background-image', /data:image\/svg\+xml/);
     const quota = panel.locator('.model-budget-chip');
     await expect(quota).toHaveText('今日余 174/200');
-    await expect(quota).toHaveAttribute('title', /共用这条连接/);
+    await expect(quota).toHaveAttribute('title', /00:00 UTC/);
     if (width === 390) expect((await select.boundingBox())!.width).toBeGreaterThanOrEqual(100);
     if (width === 1360) {
       const messages = panel.locator('.assistant-messages');
@@ -1923,9 +1941,7 @@ test('没有可用模型时隐藏助手与提问，设置仍可用，停用最�
   let enabled = false;
   await page.route('**/api/v1/agent/connections?*', (route) =>
     route.fulfill({
-      json: list([
-        { id: 'available', scope: 'personal', name: '测试模型', model: 'test', enabled },
-      ]),
+      json: list([{ id: 'available', name: '测试模型', model: 'test', enabled }]),
     }),
   );
   await login(page);
@@ -1935,11 +1951,30 @@ test('没有可用模型时隐藏助手与提问，设置仍可用，停用最�
   await expect.poll(() => new URL(page.url()).searchParams.get('view')).not.toBe('assistant');
   await expect(link).toHaveCount(0);
   await page.goto('/?view=assistant-settings');
-  await expect(page.getByRole('region', { name: '模型连接管理' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'AI 用量' })).toBeVisible();
   enabled = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await link.click();
   await expect(page.getByRole('combobox', { name: '助手模型' })).toHaveValue('available');
+  await page.route('**/api/v1/agent/access', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        daily_limit: 10,
+        used_today: 10,
+        remaining: 0,
+        background_allowed: false,
+        search_available: false,
+        search_enabled: false,
+      },
+    }),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.assistant-page')).toContainText('00:00 UTC');
+  await page.locator('.assistant-page textarea').fill('测试限额');
+  await expect(
+    page.locator('.assistant-page').getByRole('button', { name: '发送', exact: true }),
+  ).toBeDisabled();
   enabled = false;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(link).toHaveCount(0);

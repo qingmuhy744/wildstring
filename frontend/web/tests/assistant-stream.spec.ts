@@ -18,7 +18,6 @@ test('助手切换会话失败后刷新恢复对应连接，后续刷新保留�
     name: '模型 ' + id,
     model: id,
     enabled: true,
-    scope: 'personal',
   }));
   await page.route('**/api/v1/agent/conversations?*', (r) =>
     r.fulfill({

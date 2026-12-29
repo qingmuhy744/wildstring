@@ -129,7 +129,7 @@ test('真实257首专辑：从第201首装入末尾57首，播完使用已有推
   expect(generationCalls).toEqual([]);
 });
 
-test('普通歌单将最后一首跨页置顶，重新读取全部 257 个真实 ID', async ({ page }) => {
+test('普通歌单跨页置顶、整单复制并去重，重新读取全部 257 个真实 ID', async ({ page }) => {
   await loginLargeLibrary(page);
   const headers = { 'X-Wildstring-Client': 'web' };
   async function ids(path: string) {
@@ -151,6 +151,7 @@ test('普通歌单将最后一首跨页置顶，重新读取全部 257 个真实
   expect(created.ok()).toBeTruthy();
   const { id, version } = await created.json();
   const base = '/api/v1/playlists/' + id;
+  let copyBase = '';
   try {
     const appended = await page.request.post(base + '/tracks', {
       headers,
@@ -159,6 +160,7 @@ test('普通歌单将最后一首跨页置顶，重新读取全部 257 个真实
     expect(appended.ok()).toBeTruthy();
     await section(page, '歌单');
     await page.getByRole('button', { name: '打开歌单 跨页整理' }).click();
+    await page.getByLabel('集合更多操作').click();
     await page.getByRole('button', { name: '整理顺序', exact: true }).click();
     const editor = page.getByRole('dialog', { name: '整理顺序' });
     const boxes = editor.getByRole('checkbox');
@@ -168,8 +170,45 @@ test('普通歌单将最后一首跨页置顶，重新读取全部 257 个真实
     await expect(boxes.first()).toBeChecked();
     await editor.getByRole('button', { name: '保存顺序' }).click();
     await expect(editor).toHaveCount(0);
-    expect(await ids(base + '/tracks')).toEqual([tracks.at(-1), ...tracks.slice(0, -1)]);
+    const expected = [tracks.at(-1), ...tracks.slice(0, -1)];
+    expect(await ids(base + '/tracks')).toEqual(expected);
+    await page.locator('#search').fill('跨页测试曲 001');
+    await page.locator('#search').press('Enter');
+    await expect(page.locator('.track-row')).toHaveCount(1);
+    const copy = async () => {
+      await page.getByLabel('集合更多操作').click();
+      await page.getByRole('button', { name: '添加到其他歌单' }).click();
+      const dialog = page.getByRole('dialog', { name: '添加到其他歌单' });
+      await expect(dialog.getByRole('button', { name: '跨页整理', exact: true })).toHaveCount(0);
+      return dialog;
+    };
+    const dialog = await copy();
+    await dialog.getByRole('button', { name: /新建歌单/ }).click();
+    await dialog.getByLabel('歌单名称').fill('跨页副本');
+    const creating = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/playlists') && response.request().method() === 'POST',
+    );
+    await dialog.getByRole('button', { name: '创建并添加' }).click();
+    const saved = await creating;
+    copyBase = '/api/v1/playlists/' + (await saved.json()).id;
+    expect(saved.request().postDataJSON()).toMatchObject({ source_playlist_id: id });
+    expect(await ids(copyBase + '/tracks')).toEqual(expected);
+    const append = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === copyBase + '/tracks' &&
+        response.request().method() === 'POST',
+    );
+    await (await copy()).getByRole('button', { name: '跨页副本' }).click();
+    const appendedCopy = await append;
+    expect(appendedCopy.ok()).toBeTruthy();
+    expect(appendedCopy.request().postDataJSON()).toMatchObject({ source_playlist_id: id });
+    expect(await ids(copyBase + '/tracks')).toEqual(expected);
   } finally {
+    if (copyBase) {
+      const current = await (await page.request.get(copyBase)).json();
+      await page.request.delete(copyBase + '?version=' + current.version, { headers });
+    }
     const current = await (await page.request.get(base)).json();
     await page.request.delete(base + '?version=' + current.version, { headers });
   }

@@ -107,7 +107,7 @@ export function BookCurationConnectionField({
         >
           {connections.map((item) => (
             <option key={item.id} value={item.id}>
-              {connectionLabel(item, t)}
+              {connectionLabel(item)}
             </option>
           ))}
         </select>

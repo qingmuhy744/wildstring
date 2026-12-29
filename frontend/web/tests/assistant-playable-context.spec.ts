@@ -289,6 +289,7 @@ test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async
   await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
   await section(page, '歌单');
   await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+  await page.getByLabel('集合更多操作').click();
   await page.getByRole('button', { name: '问 AI 助手' }).click();
   await input(page).fill('还没写完');
   await expect(page.getByText('顺延这份歌单', { exact: true })).toBeDisabled();

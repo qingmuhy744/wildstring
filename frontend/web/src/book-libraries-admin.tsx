@@ -150,8 +150,7 @@ export function BookLibraryManager({
   const [scanAi, setScanAi] = useState(false);
   const [scanConnection, setScanConnection] = useState('');
   const [scanMaxCalls, setScanMaxCalls] = useState(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
-  const { items: modelConnections } = useModelConnections();
-  const enabledConnections = modelConnections.filter((item) => item.enabled);
+  const { backgroundModels: enabledConnections } = useModelConnections();
   const connectionId =
     enabledConnections.find((item) => item.id === scanConnection)?.id ??
     enabledConnections[0]?.id ??

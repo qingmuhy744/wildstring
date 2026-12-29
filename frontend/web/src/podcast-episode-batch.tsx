@@ -335,7 +335,7 @@ export function EpisodeBatchBar({
           onSubmit={() => void run(confirmAction)}
           submit={
             typeof confirm === 'object'
-              ? confirm.configured_workers && confirm.episode_ids.length
+              ? confirm.transcription_available && confirm.episode_ids.length
                 ? t('episodeBatch.submit')
                 : ''
               : labels[confirm]
@@ -343,7 +343,7 @@ export function EpisodeBatchBar({
         >
           {typeof confirm === 'object' ? (
             <>
-              {confirm.configured_workers > 0 && confirm.episode_ids.length > 0 && (
+              {confirm.transcription_available && confirm.episode_ids.length > 0 && (
                 <TranscriptionMode value={mode} change={setMode} disabled={locked} />
               )}
               <TranscriptSummary preview={confirm} />

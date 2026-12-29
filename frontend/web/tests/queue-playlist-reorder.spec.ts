@@ -107,9 +107,13 @@ test('歌曲拖入普通歌单、过滤禁用，网络失败和真实版本冲�
     const edit = page.getByRole('button', { name: '整理顺序', exact: true });
     await page.locator('#search').fill('晴天');
     await page.locator('#search').press('Enter');
+    const more = page.getByLabel('集合更多操作');
+    await more.click();
     await expect(edit).toBeDisabled();
+    await more.click();
     await page.locator('#search').fill('');
     await page.locator('#search').press('Enter');
+    await more.click();
     await edit.click();
     const editor = page.locator('.order-editor');
     const save = editor.getByRole('button', { name: '保存顺序' });
@@ -151,6 +155,7 @@ test('分页读取不完整时禁止写入，Shift 连选、批量移动、拖�
     await section(page, '歌单');
     await page.getByRole('button', { name: '打开歌单 ' + list.name }).click();
     const edit = page.getByRole('button', { name: '整理顺序', exact: true });
+    await page.getByLabel('集合更多操作').click();
     await expect(edit).toBeVisible();
     let fail = true;
     const pages: number[] = [];

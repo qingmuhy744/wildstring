@@ -374,7 +374,7 @@ export function Bookshelf({
   libraryFilter?: ReactNode;
   focusedBook?: Book | null;
   onFocusBookHandled?: () => void;
-  onConnections: () => void;
+  onConnections?: () => void;
   onNotice: (message: string) => void;
   onAsk?: (context: AssistantContext) => void;
   renderAssistant: (reader: ReaderChat) => ReactNode;
@@ -442,8 +442,7 @@ export function Bookshelf({
   const [seriesTotal, setSeriesTotal] = useState(0);
   const [groupedResume, setGroupedResume] = useState<Book>();
   const groupBySeries = !seriesNameFilter && !selecting && shelfView === 'series';
-  const { items: modelConnections } = useModelConnections();
-  const enabledConnections = modelConnections.filter((item) => item.enabled);
+  const { backgroundModels: enabledConnections } = useModelConnections();
   const curationBatch = useBookCurationBatch();
   const [batchCurationOpen, setBatchCurationOpen] = useState(false);
   const [checkedBooks, setCheckedBooks] = useState<Set<string>>(new Set());

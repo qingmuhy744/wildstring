@@ -87,7 +87,12 @@ export function ContentDisplay() {
                 <label className="sharing-line sharing-row space-switch" key={space.id}>
                   <SpaceArtwork space={space} />
                   <strong>{space.name}</strong>
+                  {!space.displayed && <small className="muted">{t('sharing.hiddenHere')}</small>}
+                  {space.require_confirmation && (
+                    <small className="muted">{t('sharing.approvalRequired')}</small>
+                  )}
                   <input
+                    aria-label={space.name}
                     type="checkbox"
                     role="switch"
                     checked={space.displayed}
@@ -281,6 +286,8 @@ function SpaceRow({
           <p className="muted tnum">
             {t('sharing.' + space.kind)} ·{' '}
             {t(drive ? 'sharing.drive' : hardlink ? 'sharing.hardlink' : 'sharing.local')}
+            {space.role && !space.displayed && ' · ' + t('sharing.hiddenHere')}
+            {!storage && space.require_confirmation && ' · ' + t('sharing.approvalRequired')}
             {storage &&
               ' · ' +
                 t('sharing.memberCount', { count: storage.member_count }) +

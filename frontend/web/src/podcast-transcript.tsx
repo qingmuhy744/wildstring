@@ -208,14 +208,14 @@ export function PodcastTranscript({
   }, [finding, query, speaker]);
   const job = remote?.job ?? null;
   const status = remote?.status ?? 'none';
-  const canStart = Boolean(remote?.can_transcribe && remote.configured_workers > 0);
+  const canStart = Boolean(remote?.can_transcribe && remote.transcription_available);
   const canCancel = Boolean(
     remote?.can_transcribe && (status === 'queued' || status === 'running'),
   );
   const chunks = status === 'running' && job && job.total_chunks > 0 ? job : null;
   const progressText =
     status === 'queued'
-      ? remote && remote.online_workers === 0
+      ? remote && !remote.transcription_online
         ? t('podcastStage.transcriptQueuedOffline')
         : t('podcastStage.transcriptQueued')
       : status === 'running'
@@ -493,7 +493,7 @@ export function PodcastTranscript({
                   ? t('podcastEpisodeDialog.prepareTranscript')
                   : null}
           {remote?.can_transcribe &&
-            remote.configured_workers === 0 &&
+            !remote.transcription_available &&
             ` ${t('podcastStage.transcriptNoWorkers')}`}
         </p>
       )}

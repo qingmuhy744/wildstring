@@ -1,5 +1,5 @@
 import { mockAssistantModel } from './helpers';
-import { section, test } from './helpers';
+import { section, test, manageTab, captureThemes } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login } from './helpers';
 
@@ -72,16 +72,17 @@ test('回答逐步出现并渲染 Markdown，终态停止跟随且不加载外�
 
 test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({ page }, info) => {
   await login(page);
-  await section(page, '助手设置');
-  await page.getByRole('button', { name: '联网与记忆', exact: true }).click();
-  const panel = page.getByRole('region', { name: '联网与记忆设置' });
-  await expect(panel.getByRole('button', { name: '保存搜索设置', exact: true })).toBeEnabled();
-  await panel.getByLabel('搜索服务', { exact: true }).selectOption('tavily');
-  await panel.getByLabel('搜索 API Key', { exact: true }).fill('synthetic-browser-search-key');
-  await panel.getByLabel('每日搜索请求上限').fill('12');
-  await panel.getByLabel('启用聊天联网搜索').check();
-  await panel.getByRole('button', { name: '保存搜索设置', exact: true }).click();
-  await expect(panel).toContainText('联网搜索设置已保存');
+  await manageTab(page, 'AI 服务');
+  await page.getByRole('button', { name: '联网搜索', exact: true }).click();
+  const search = page.getByRole('region', { name: '联网搜索', exact: true });
+  await expect(search.getByRole('button', { name: '保存搜索设置', exact: true })).toBeEnabled();
+  await search.getByLabel('搜索服务', { exact: true }).selectOption('tavily');
+  await search.getByLabel('搜索 API Key', { exact: true }).fill('synthetic-browser-search-key');
+  await search.getByLabel('每日搜索请求上限').fill('12');
+  await search.getByLabel('启用联网搜索').check();
+  await search.getByRole('button', { name: '保存搜索设置', exact: true }).click();
+  await expect(search).toContainText('联网搜索设置已保存');
+  await captureThemes(page, search, info, 'search-service');
   const settings = await (await page.request.get('/api/v1/agent/search-settings')).json();
   expect(settings).toMatchObject({
     enabled: true,
@@ -90,6 +91,25 @@ test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({
     has_api_key: true,
   });
   expect(JSON.stringify(settings)).not.toContain('synthetic-browser-search-key');
+  await section(page, '助手设置');
+  const toggle = page.getByLabel('对话时允许联网检索');
+  await expect(toggle).not.toBeChecked();
+  await captureThemes(page, page.getByRole('region', { name: 'AI 用量' }), info, 'personal-access');
+  await toggle.check();
+  await expect
+    .poll(
+      async () => (await (await page.request.get('/api/v1/agent/access')).json()).search_enabled,
+    )
+    .toBe(true);
+  await expect(page.getByLabel('搜索 API Key')).toHaveCount(0);
+  await toggle.uncheck();
+  await expect
+    .poll(
+      async () => (await (await page.request.get('/api/v1/agent/access')).json()).search_enabled,
+    )
+    .toBe(false);
+  await page.getByRole('button', { name: '记忆', exact: true }).click();
+  const panel = page.getByRole('region', { name: '记忆设置' });
   const original = `优先录音室版本-${info.project.name}`;
   await panel.getByLabel('长期记忆内容').fill(original);
   await panel.getByRole('button', { name: '保存长期记忆', exact: true }).click();
@@ -124,16 +144,18 @@ test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({
     .getByRole('button', { name: '删除记忆', exact: true })
     .click();
   await expect(panel.getByText(`${original}，保留发行年份`, { exact: true })).toHaveCount(0);
-  await panel.getByLabel('启用聊天联网搜索').uncheck();
-  await panel.getByLabel('清除已保存的搜索密钥').check();
-  await panel.getByRole('button', { name: '保存搜索设置', exact: true }).click();
+  await panel.getByLabel('启用长对话摘要').check();
+  await manageTab(page, 'AI 服务');
+  await page.getByRole('button', { name: '联网搜索', exact: true }).click();
+  await search.getByLabel('启用联网搜索').uncheck();
+  await search.getByLabel('清除已保存的搜索密钥').check();
+  await search.getByRole('button', { name: '保存搜索设置', exact: true }).click();
   await expect
     .poll(
       async () =>
         (await (await page.request.get('/api/v1/agent/search-settings')).json()).has_api_key,
     )
     .toBe(false);
-  await panel.getByLabel('启用长对话摘要').check();
 });
 
 test('联网回答来源可点击、历史摘要可查看并清除', async ({ page }, info) => {
@@ -194,7 +216,7 @@ test('联网回答来源可点击、历史摘要可查看并清除', async ({ pa
 
 test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', async ({ page }, info) => {
   await login(page);
-  await section(page, '助手设置');
+  await manageTab(page, 'AI 服务');
   const panel = page.getByRole('region', { name: '模型连接管理' });
   const name = `Gemini 原生-${info.project.name}`;
   await panel.getByLabel('API 协议', { exact: true }).selectOption('gemini');
@@ -202,6 +224,7 @@ test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', a
   const nativeSearch = panel.getByLabel('使用模型原生联网搜索（按供应商计费）');
   await expect(nativeSearch).toBeVisible();
   await nativeSearch.check();
+  await panel.getByLabel('共享给已获 AI 授权的用户').check();
   await panel.getByLabel('连接名称', { exact: true }).fill(name);
   await panel
     .getByLabel('新连接 API 地址', { exact: true })
@@ -233,10 +256,55 @@ test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', a
     provider: 'gemini',
     reasoning_effort: 'auto',
     native_search: true,
+    shared: true,
     has_api_key: true,
   });
   const row = panel.locator('article.workspace-row').filter({ hasText: name });
   page.once('dialog', (dialog) => dialog.accept());
   await row.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(panel.getByText(name, { exact: true })).toHaveCount(0);
+});
+
+test('新用户默认关闭 AI，所有者可授权、设置限额和恢复不限', async ({ page }, info) => {
+  await login(page);
+  const username = 'ai-access-' + Date.now();
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password: 'synthetic-test-password', profile: 'user' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id } = await created.json();
+  await manageTab(page, '用户');
+  await page.getByRole('button', { name: username + ' 的 AI 授权' }).click();
+  const form = page.getByRole('form', { name: username + ' 的 AI 授权' });
+  const enable = form.getByLabel('启用 AI');
+  const background = form.getByLabel('允许后台任务使用 AI');
+  const limit = form.getByRole('spinbutton');
+  await expect(enable).not.toBeChecked();
+  await expect(background).toBeDisabled();
+  await enable.check();
+  await background.check();
+  await limit.fill('7');
+  const save = form.getByRole('button', { name: '保存 AI 授权' });
+  await save.click();
+  await expect(form.getByRole('status')).toContainText('AI 授权已保存');
+  const readAccess = async () =>
+    (await page.request.get('/api/v1/manage/users/' + id + '/ai-access')).json();
+  expect(await readAccess()).toMatchObject({
+    enabled: true,
+    background_allowed: true,
+    daily_limit: 7,
+    remaining: 7,
+  });
+  for (const [width, height] of [
+    [1360, 900],
+    [900, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await captureThemes(page, form, info, 'ai-access-' + width, { viewport: true });
+  }
+  await limit.clear();
+  await save.click();
+  await expect.poll(readAccess).toMatchObject({ daily_limit: null, remaining: null });
 });

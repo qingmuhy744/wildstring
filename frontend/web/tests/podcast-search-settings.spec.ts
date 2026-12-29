@@ -72,11 +72,15 @@ for (const role of ['manager', 'editor'] as const)
   test(`音乐库 ${role} 权限不开放播客实例设置`, async ({ page }, info) => {
     await login(page);
     await signInAs(page, `pod-${role}-${info.project.name}`, role);
-    await manageTab(page, '歌曲信息');
-    await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
-    await expect(
-      page.getByRole('main').getByRole('button', { name: '播客', exact: true }),
-    ).toHaveCount(0);
+    if (role === 'manager') {
+      await manageTab(page, '歌曲信息');
+      await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('main').getByRole('button', { name: '播客', exact: true }),
+      ).toHaveCount(0);
+    } else {
+      await expect(page.getByRole('button', { name: '管理中心', exact: true })).toHaveCount(0);
+    }
     await expect(page.getByRole('button', { name: '共享音频管理', exact: true })).toHaveCount(0);
     const current = await (await page.request.get('/api/v1/podcasts/search-settings')).json();
     expect(current.can_manage).toBe(false);

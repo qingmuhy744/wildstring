@@ -33,64 +33,6 @@
 .settings-category-picker {
   display: none;
 }
-.settings-directory {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 20px;
-  padding: 6px;
-  border-radius: 16px;
-  background: var(--surface);
-}
-.settings-directory > button {
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) 18px;
-  align-items: center;
-  gap: 16px;
-  padding: 18px 16px;
-  border: 0;
-  text-align: left;
-}
-.settings-directory > button:is(:hover, :focus-visible) {
-  background: var(--bg-hover);
-}
-.settings-directory > button:is(:hover, :focus-visible) .settings-category-icon {
-  color: var(--on-accent-container);
-  background: var(--accent-container);
-}
-.settings-directory > button > span:has(strong) {
-  align-self: start;
-}
-.settings-directory strong {
-  display: block;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 6px;
-}
-.settings-directory small {
-  display: block;
-  text-wrap: balance;
-  color: var(--muted);
-  line-height: 1.65;
-  font-size: 12px;
-}
-.settings-category-icon {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  color: var(--muted);
-  background: var(--surface-subtle);
-  border-radius: 12px;
-}
-.settings-category-icon svg {
-  width: 21px;
-  height: 21px;
-}
-.settings-directory > button > svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-}
 .settings-columns {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr);
@@ -130,6 +72,7 @@
 .management .settings-content {
   container: management / inline-size;
 }
+.ai-service .workspace-row-main,
 .management .management-card h2,
 .management .management-metrics strong {
   overflow-wrap: anywhere;
@@ -139,6 +82,16 @@
 }
 
 @container management (max-width: 680px) {
+  .ai-service .workspace-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ai-service .workspace-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .ai-service .workspace-row .workspace-actions {
+    flex-basis: 100%;
+  }
   .management .management-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
@@ -157,13 +110,6 @@
   .management .folder-metadata-toolbar input {
     flex-basis: 12rem;
   }
-}
-.settings-content-heading {
-  margin-bottom: 22px;
-}
-.settings-content-heading h2 {
-  font-size: 22px;
-  margin: 0 0 8px;
 }
 .settings-content .management-card {
   margin: 0 0 20px;
@@ -231,7 +177,7 @@
   min-width: 0;
   max-width: 100%;
 }
-.settings-content .account-form:not(.management-card) {
+.settings-content .account-form:not(.management-card, .account-ai-access) {
   margin: 0;
   border: 0;
   padding: 0;
@@ -446,14 +392,6 @@
     grid-template-columns: 155px minmax(0, 1fr);
     gap: 22px;
   }
-  .settings-directory {
-    column-gap: 8px;
-  }
-  .settings-directory > button {
-    grid-template-columns: 36px minmax(0, 1fr) 16px;
-    padding: 16px 10px;
-    gap: 10px;
-  }
   .personal-settings .workspace-page .settings-tabs {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -468,28 +406,16 @@
   }
 }
 @media (max-width: 760px) {
-  .has-category .settings-page-heading h1 {
+  .settings-page-heading h1 {
     font-size: 24px;
     margin: 0;
-  }
-  .has-category .settings-page-heading {
-    align-items: center;
   }
   .settings-page-header {
     margin-bottom: 24px;
   }
   .settings-page-heading {
-    align-items: flex-start;
+    align-items: center;
     gap: 16px;
-  }
-  .settings-directory {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .settings-directory > button {
-    padding-block: 7px;
-  }
-  .settings-directory strong {
-    margin-bottom: 3px;
   }
   .settings-columns {
     display: block;
@@ -511,9 +437,6 @@
     border: 1px solid var(--border);
     border-radius: 10px;
     font: inherit;
-  }
-  .settings-content-heading h2 {
-    font-size: 20px;
   }
   .settings-back {
     min-height: 40px;

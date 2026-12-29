@@ -8,6 +8,7 @@ import { Brand } from './brand';
 import { Icon } from './icons';
 import { useQrLogin } from './qr-login';
 import { ModelConnectionsProvider } from './model-connection';
+import { ServerOwner } from './library-context';
 import { Library } from './library';
 import { OAuthAuthorize } from './oauth-authorize';
 import { ThemeControl } from './theme';
@@ -382,13 +383,15 @@ function App() {
     );
   if (isOAuthAuthorize) return <OAuthAuthorize user={auth.user!} onSwitchAccount={handleLogout} />;
   return (
-    <ModelConnectionsProvider key={auth.user!.id}>
-      <Library
-        user={auth.user!}
-        richMetadataFilters={auth.capabilities?.includes('rich_metadata_filters') ?? false}
-        onLogout={handleLogout}
-      />
-    </ModelConnectionsProvider>
+    <ServerOwner.Provider value={auth.user!.profile === 'owner'}>
+      <ModelConnectionsProvider key={auth.user!.id}>
+        <Library
+          user={auth.user!}
+          richMetadataFilters={auth.capabilities?.includes('rich_metadata_filters') ?? false}
+          onLogout={handleLogout}
+        />
+      </ModelConnectionsProvider>
+    </ServerOwner.Provider>
   );
 }
 

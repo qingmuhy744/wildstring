@@ -23,6 +23,7 @@ export function ListeningRecap({
 }) {
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
+  const exhausted = connections.access?.remaining === 0;
   const [chosen, setModel] = useState('');
   const model = connections.models.find((m) => m.id === chosen)?.id ?? connections.models[0]?.id;
   const [question, setQuestion] = useState('');
@@ -48,7 +49,7 @@ export function ListeningRecap({
     return clock.subscribe(check);
   }, [clock, cutoff]);
   async function load() {
-    if (!model) return;
+    if (!model || exhausted || busy) return;
     const ms = Math.floor(clock.read());
     const controller = new AbortController();
     request.current = controller;
@@ -68,6 +69,8 @@ export function ListeningRecap({
       if (!controller.signal.aborted) setSnapshot({ ms, data });
     } catch (e) {
       if (!controller.signal.aborted) setSnapshot({ ms, error: errorFeedback(e) });
+    } finally {
+      connections.reload();
     }
   }
   const sources = snapshot?.data?.passages.map(({ chapter_index, start_ms, text }, i) => (
@@ -114,11 +117,18 @@ export function ListeningRecap({
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) void load();
           }}
         />
-        <button type="button" className="primary" disabled={busy} onClick={() => void load()}>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || exhausted}
+          onClick={() => void load()}
+        >
           {t(question.trim() ? 'companion.askSelection' : 'bookStage.untilHere')}
         </button>
       </div>
-      <small className="muted">{t('bookStage.modelRecap')}</small>
+      <small className="muted">
+        {t(exhausted ? 'errors.ai_daily_limit_exhausted' : 'bookStage.modelRecap')}
+      </small>
       {connections.error && (
         <div role="alert">
           {connections.error}{' '}
