@@ -10,6 +10,7 @@
 
 ## 主要功能
 
+- **推荐** · 从上次听到或读到的位置继续，查看每日音乐、关注的播客更新和新入库的专辑与书籍。
 - **音乐** · 从只读目录导入音乐，由服务器管理副本。支持多曲库、按用户授权、个人收藏和跨库歌单。
 - **播放** · 支持 FLAC、ALAC 等无损格式与 ReplayGain。日间与夜间都能查看封面、同步歌词和双语歌词。
 - **播客** · 通过目录搜索或 RSS 添加节目，支持 OPML 导入导出、后台下载、单集收藏、待播排序和跨端续听。
@@ -18,13 +19,14 @@
 
 ## 快速开始
 
+**升级到 [v0.11.0](docs/releases/v0.11.0.md)** · 先备份 PostgreSQL 和配置，同步升级服务端、Web 和 Android。除所有者外，原账号统一为普通用户，原有库授权调整为只读。请所有者按库重新授予添加、编辑或管理权限。
 **从 Python 和 SQLite 迁移**
 
 旧镜像停在 v0.9.2。请备份原部署，按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入独立数据库，再启动 Go API。保留原服务和数据供回退。
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.10.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.11.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -49,24 +51,24 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 界面预览
 
-以下为 v0.10.0 的实际界面，使用合成曲库和示例歌词。
+推荐页取自 v0.11.0 发布前验证，专辑和播放器沿用 v0.10.0 系列实拍。截图使用合成曲库和示例歌词。
 
 **Web · 浏览专辑**
 
 ![Web 专辑视图，按封面浏览唱片，下方保留播放控制](assets/readme-albums-zh.webp)
 
-**Android · 手机发现、手机播放与平板歌词**
+**Android · 手机推荐、手机播放与平板歌词**
 
 <p align="center">
-  <img src="assets/readme-discover-phone-zh.webp" width="20%" alt="手机发现页，显示最近添加的专辑和歌曲" />
+  <img src="assets/readme-discover-phone-zh.webp" width="20%" alt="手机推荐页，展示继续体验和每日音乐" />
   <img src="assets/readme-player-phone-zh.webp" width="20%" alt="手机全屏播放，显示封面、进度和播放控制" />
   <img src="assets/readme-player-pad-zh.webp" width="57%" alt="平板横屏播放，左侧控制播放，右侧显示同步歌词" />
 </p>
 
 <details>
-<summary>展开查看 Web 每日推荐和全屏播放</summary>
+<summary>展开查看 Web 综合推荐和全屏播放</summary>
 
-![Web 每日推荐及播放入口](assets/readme-discover-zh.webp)
+![Web 推荐页汇集音乐、播客和书籍](assets/readme-discover-zh.webp)
 
 ![Web 夜间全屏播放与双语歌词](assets/readme-player-zh.webp)
 
@@ -74,7 +76,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.10.0](docs/releases/v0.10.0.md)** · 服务端切换为 Go 与 PostgreSQL，支持显式导入 SQLite，更新 WASM 数据源、封面播放器、外接键盘与 PWA 体验。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.11.0](docs/releases/v0.11.0.md)** · 按库授权、扫码登录与设备管理、跨媒体推荐、文件夹上传和歌曲资料对照编辑。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
