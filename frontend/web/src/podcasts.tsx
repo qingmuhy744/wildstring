@@ -204,7 +204,6 @@ function safeParseDate(str?: string | null): number {
 interface PodcastsProps {
   favorites: EpisodeFavorites;
   userId: string;
-  spaceBack?: React.ReactNode;
   owner: boolean;
   currentPodcastId?: string;
   currentEpisodeId?: string | null;
@@ -290,7 +289,6 @@ const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
   favorites,
   userId,
-  spaceBack,
   owner,
   currentPodcastId,
   currentEpisodeId = null,
@@ -324,7 +322,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [editingPublisher, setEditingPublisher] = useState<string>();
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
   const sharing = useSharingResource<Sharing>('/sharing');
-  const [showDirectory, setShowDirectory] = useState(Boolean(spaceBack));
+  const [showDirectory, setShowDirectory] = useState(false);
   const [sharingBusy, setSharingBusy] = useState(false);
   const directory = sharing.data?.spaces.find((space) => space.kind === 'podcast');
   const published = sharing.data?.podcasts.some((item) => item.id === selectedPodcast?.id);
@@ -1390,7 +1388,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
       </div>
 
-      {!showingDetail && !publisherView && spaceBack}
       {!showingDetail && !publisherView && (
         <div
           className="podcast-catalog-tabs"

@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test';
 import {
   captureThemes,
   openBookLibrary,
+  newTestShelf,
   login,
   manageTab,
   personalSettings,
@@ -422,7 +423,41 @@ test('添加音乐递归配对同目录歌词封面，取消和失败重试不�
   await expect(dialog).toHaveCount(0);
 });
 
-test('推荐页临时浏览音乐库，浏览器返回后恢复合并；内容显示按账号保存', async ({ page }, info) => {
+test('书架可以从空库清除筛选，浏览器返回后恢复合并范围', async ({ page }, info) => {
+  await login(page);
+  const bookLibrary = await newTestShelf(page);
+  const empty = await newTestShelf(page);
+  const title = '湖边散步';
+  const upload = await page.request.post('/api/v1/books', {
+    headers,
+    multipart: {
+      library_id: bookLibrary,
+      file: { name: title + '.txt', mimeType: 'text/plain', buffer: Buffer.from('第一章\n湖岸。') },
+    },
+  });
+  expect(upload.status()).toBe(201);
+  await openBookLibrary(page, bookLibrary);
+  const filter = page.getByRole('combobox', { name: '筛选书库' });
+  const card = page.locator('.bookshelf-grid').getByText(title, { exact: true });
+  await expect(card).toBeVisible();
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, filter, info, 'book-filter-' + width, { viewport: true });
+  }
+  await filter.selectOption(empty);
+  await expect(card).toHaveCount(0);
+  await filter.selectOption('');
+  await expect(card).toBeVisible();
+  await filter.selectOption(empty);
+  await expect(card).toHaveCount(0);
+  await page.goBack();
+  await expect(filter).toHaveValue('');
+  await expect(card).toBeVisible();
+  await page.request.delete('/api/v1/book-libraries/' + empty, { headers });
+  await page.request.delete('/api/v1/book-libraries/' + bookLibrary, { headers });
+});
+
+test('全部歌曲临时筛选音乐库，浏览器返回后恢复合并；内容显示按账号保存', async ({ page }, info) => {
   await login(page);
   const [primary] = await (await page.request.get('/api/v1/libraries')).json();
   const name = '仅临时浏览的音乐库 ' + Date.now();
@@ -434,34 +469,27 @@ test('推荐页临时浏览音乐库，浏览器返回后恢复合并；内容�
   const { id } = await created.json();
   try {
     await page.reload();
-    await section(page, '推荐');
-    const strip = page.getByRole('navigation', { name: '我的库' });
-    await expect(strip.getByRole('button', { name })).toBeVisible();
+    await section(page, '全部歌曲');
+    const filter = page.getByRole('combobox', { name: '筛选音乐库' });
+    await expect(filter).toHaveValue('');
     for (const width of [1360, 900]) {
       await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
-      await captureThemes(
-        page,
-        page.getByRole('region', { name: '音乐发现' }),
-        info,
-        'strip-' + width,
-        { viewport: true },
-      );
+      await captureThemes(page, filter, info, 'music-filter-' + width, { viewport: true });
     }
     const scoped = page.waitForRequest(
       (r) =>
         new URL(r.url()).pathname === '/api/v1/tracks' &&
         r.headers()['x-wildstring-library'] === id,
     );
-    await strip.getByRole('button', { name }).click();
+    await filter.selectOption(id);
     await scoped;
-    await expect(page.locator('.space-back')).toContainText(name);
-    await page.goBack();
-    await expect(strip).toBeVisible();
+    await expect(filter).toHaveValue(id);
     const merged = page.waitForRequest(
       (r) => new URL(r.url()).pathname === '/api/v1/tracks' && !r.headers()['x-wildstring-library'],
     );
-    await section(page, '全部歌曲');
+    await page.goBack();
     await merged;
+    await expect(filter).toHaveValue('');
     await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(3);
     await personalSettings(page, 'display');
     const toggle = page.getByRole('switch', { name });
@@ -469,9 +497,9 @@ test('推荐页临时浏览音乐库，浏览器返回后恢复合并；内容�
     await expect(toggle).not.toBeChecked();
     await captureWindows(page, info, 'display');
     await page.reload();
-    await section(page, '推荐');
-    await expect(strip.getByRole('button', { name })).toHaveCount(0);
-    await page.getByRole('button', { name: '内容显示', exact: true }).click();
+    await section(page, '全部歌曲');
+    await expect(filter).toHaveCount(0);
+    await personalSettings(page, 'display');
     await expect(toggle).not.toBeChecked();
     await expect(page.getByRole('switch', { name: primary.name })).toBeChecked();
   } finally {
@@ -556,10 +584,8 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     await toggle.click();
     await expect(toggle).not.toBeChecked();
     await section(other, '推荐');
-    await expect(other.getByRole('navigation', { name: '我的库' })).toHaveCount(0);
-    const empty = other
-      .getByRole('region', { name: '音乐发现' })
-      .getByText('尚未选择要显示的音乐库。', { exact: true });
+    await expect(other.getByRole('button', { name: '播放推荐' })).toHaveCount(0);
+    const empty = other.getByRole('region', { name: '推荐' }).getByText(/可在「内容显示」中选择/);
     await expect(empty).toBeVisible();
     await captureThemes(other, empty, info, 'nothing-displayed', { viewport: true });
     await other.getByRole('button', { name: '内容显示', exact: true }).click();

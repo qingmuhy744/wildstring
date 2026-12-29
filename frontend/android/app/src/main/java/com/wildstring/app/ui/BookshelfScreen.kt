@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -220,13 +221,15 @@ internal fun BookshelfScreen(
     // A shorter result set must not clamp the browsing position.
     val resultsState = key(owner, filter) { rememberLazyListState() }
     var searchNotesMode by rememberSaveable(owner) { mutableStateOf(false) }
-    val libraryFilter = vmState.focusedSpace?.takeIf { it.kind == "book" }?.id
     val uploadTargets = vmState.sharing.data?.spaces.orEmpty().filter { space ->
-        space.kind == "book" && (libraryFilter == null || libraryFilter == space.id) && space.acceptsUpload(vmState.account?.isOwner == true) &&
+        space.kind == "book" && space.acceptsUpload(vmState.account?.isOwner == true) &&
             bookLibraries.any { it.id == space.id && (it.storageBackend != "gdrive" || it.ebookUploadEnabled == true) }
     }
     var chooseUpload by rememberSaveable(owner) { mutableStateOf(false) }
-    var filters by rememberSaveable(owner, libraryFilter) { mutableStateOf(ShelfFilters()) }
+    // Returning to the shelf restores the displayed libraries, keeping independent filters.
+    var filters by rememberSaveable(owner, stateSaver = Saver<ShelfFilters, ShelfFilters>(save = { it.withLibrary(null) }, restore = { it })) {
+        mutableStateOf(ShelfFilters())
+    }
     val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }
     val seriesOptions = remember(books, filters.library) {
         books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
@@ -334,15 +337,20 @@ internal fun BookshelfScreen(
         initialSpine = null
         vm.setReadingBook(false)
         DiagnosticLog.record("reader", "exit")
+        if (selectedId == null) onCloseDetail()
         reload++
     }
 
     LaunchedEffect(vmState.focusedBookId) {
         val target = vmState.focusedBookId ?: return@LaunchedEffect
-        selectedId = target
-        readerId = null
-        initialSpine = null
-        vm.setReadingBook(false)
+        if (vmState.readingBook) {
+            selectedId = null
+            openReader(target, null)
+        } else {
+            selectedId = target
+            readerId = null
+            initialSpine = null
+        }
         vm.consumeFocusedBook()
     }
 
@@ -439,13 +447,14 @@ internal fun BookshelfScreen(
         }
     }
 
-    LaunchedEffect(owner, reload, libraryFilter, vmState.shelfRevision, vmState.sharing.data?.spaces) {
+    LaunchedEffect(owner, reload, vmState.shelfRevision, vmState.sharing.data?.spaces) {
         error = false
         librariesFailed = false
         try {
             bookLibraries = repository.api().bookLibraries().items
             librariesLoaded = true
-            if (filters.library != null && bookLibraries.none { it.id == filters.library && it.displayed }) {
+            val visibleLibraries = bookLibraries.filter { it.displayed }
+            if (visibleLibraries.size < 2 || visibleLibraries.none { it.id == filters.library }) {
                 filters = filters.withLibrary(null)
             }
         } catch (cause: CancellationException) {
@@ -457,7 +466,7 @@ internal fun BookshelfScreen(
             val all = mutableListOf<BookSummary>()
             var offset = 0
             while (true) {
-                val page = repository.api().books(libraryId = libraryFilter, limit = 100, offset = offset).items
+                val page = repository.api().books(limit = 100, offset = offset).items
                 all += page
                 if (page.size < 100) break
                 offset += page.size
@@ -466,7 +475,7 @@ internal fun BookshelfScreen(
             all.firstOrNull { it.id == bookPlaybackState.book?.id }?.let { updated ->
                 vm.bookPlayback.refreshBookSummary(updated)
             }
-            if (owner != null && libraryFilter == null) {
+            if (owner != null) {
                 repository.database.books().replaceBooks(
                     owner,
                     withContext(Dispatchers.Default) { all.map { BookEntity(owner, it.id, gson.toJson(it)) } },
@@ -478,8 +487,7 @@ internal fun BookshelfScreen(
                 withContext(Dispatchers.Default) { rows.map { gson.fromJson(it.payload, BookSummary::class.java) } }
             }.orEmpty()
             books = cached.filter { book ->
-                (libraryFilter == null || book.libraryId == libraryFilter) &&
-                    (!librariesLoaded || bookLibraries.any { it.id == book.libraryId && it.displayed })
+                !librariesLoaded || bookLibraries.any { it.id == book.libraryId && it.displayed }
             }.ifEmpty { null }
             error = true
         } catch (_: HttpException) {
@@ -512,7 +520,9 @@ internal fun BookshelfScreen(
         onCloseDetail()
     }
     BackHandler(selectedId != null && !isActivelyReading) { closeDetail() }
-    BackHandler(selectedId == null && !isActivelyReading && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
+    val browsing = foreground && selectedId == null && !isActivelyReading
+    BackHandler(browsing && filters.library != null) { filters = filters.withLibrary(null) }
+    BackHandler(browsing && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
 
     val book = selected
     val uploadEnabled = !uploading && librariesLoaded
@@ -534,7 +544,7 @@ internal fun BookshelfScreen(
                 notes = searchNotesMode,
                 onMode = { searchNotesMode = it },
                 books = books.orEmpty(),
-                libraries = bookLibraries.filter { it.displayed && (libraryFilter == null || it.id == libraryFilter) },
+                libraries = bookLibraries.filter { it.displayed },
                 series = seriesOptions,
                 tags = tagOptions,
                 filters = filters,
@@ -710,7 +720,7 @@ internal fun BookshelfScreen(
                     28.dp + maxOf(48.dp, titleSize * 3) + typography.bodySmall.fontSize.toDp() * 3
                 }
                 if (searchNotesMode) {
-                    val library = libraryFilter ?: filters.library
+                    val library = filters.library
                     val pdfBooks = remember(books, library) {
                         books.orEmpty().filter { it.ebookSummary?.format == "pdf" && (library == null || it.libraryId == library) }
                             .associateBy { it.id }

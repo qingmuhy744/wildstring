@@ -34,18 +34,18 @@ internal class HeartPlayback(private val repository: Repository, private val pla
 
     fun cancel() { advancing?.cancel() }
 
-    private suspend fun dailyTracks(owner: String): List<Track> {
+    private suspend fun dailyTracks(owner: String, library: String?): List<Track> {
         val daily = try {
             // The ordinary daily GET can generate a batch. An older server can only use the phone's saved batch.
-            val response = repository.api().existingDaily(RequestOwner(owner))
+            val response = repository.api().existingDaily(RequestOwner(owner), library)
             response.errorBody()?.close()
             when {
-                response.code() == 204 || response.code() == 404 || response.code() >= 500 -> repository.cachedDaily()
+                response.code() == 204 || response.code() == 404 || response.code() >= 500 -> repository.cachedDaily(library)
                 response.isSuccessful -> response.body()
                 else -> null
             }
         } catch (_: IOException) {
-            repository.cachedDaily()
+            repository.cachedDaily(library)
         }
         return daily?.items.orEmpty().map { it.track }.filter { it.isAvailable && !it.isPodcast }.distinctBy { it.id }
     }
@@ -61,10 +61,10 @@ internal class HeartPlayback(private val repository: Repository, private val pla
             return
         }
         if (!player.playWhenReady || player.repeatMode != Player.REPEAT_MODE_OFF || advancing?.isActive == true) return
-        if (repository.session.cacheScope() != owner || repository.selectedLibraryId != finished.library) return
+        if (repository.session.cacheScope() != owner) return
         advancing = scope.launch {
             val batch = HeartBatch(finished.library, recommended = true)
-            val candidates = withContext(Dispatchers.IO) { dailyTracks(owner) }
+            val candidates = withContext(Dispatchers.IO) { dailyTracks(owner, finished.library) }
             val currentIds = (0 until player.mediaItemCount).mapNotNull {
                 player.getMediaItemAt(it).mediaMetadata.extras?.getString("track_id")
             }.toSet()
@@ -83,7 +83,7 @@ internal class HeartPlayback(private val repository: Repository, private val pla
             }
             if (player.playbackState != Player.STATE_ENDED || !player.playWhenReady || player.repeatMode != Player.REPEAT_MODE_OFF ||
                 player.currentMediaItem?.mediaId != current.mediaId || player.currentMediaItem.heartBatch() != finished ||
-                repository.session.cacheScope() != owner || repository.selectedLibraryId != finished.library) return@launch
+                repository.session.cacheScope() != owner) return@launch
             val latestTimer = sleep.state.value
             if (latestTimer.entryId == current.mediaId || latestTimer.expired(SystemClock.elapsedRealtime())) return@launch
             tracks.forEach(repository::rememberPlaybackTrack)

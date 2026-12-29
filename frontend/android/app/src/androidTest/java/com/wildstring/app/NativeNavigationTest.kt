@@ -70,6 +70,8 @@ class NativeNavigationTest {
                     return when {
                         path.endsWith("/auth/logout") -> MockResponse().setResponseCode(204)
                         path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"discovery-v1\"")
+                        path.endsWith("/recommendations/home") -> json("""{"albums":[$albums]}""")
+                        path.endsWith("/recommendations/daily") -> json("""{"items":[]}""")
                         path.endsWith("/albums") -> json("""{"items":[$albums],"total":20,"limit":50,"offset":0}""")
                         path.endsWith("/artists") -> json("""{"items":[{"id":"artist-1","name":"测试艺人","track_count":1},{"id":"artist-2","name":"合作艺人","track_count":1}],"total":2,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") -> json("""{"items":[$track],"total":1,"limit":50,"offset":0}""")
@@ -89,7 +91,7 @@ class NativeNavigationTest {
                     if (fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] != androidx.compose.ui.state.ToggleableState.On) performClick()
                 }
                 compose.onNodeWithText(uiString(R.string.connect_sign_in)).performScrollTo().performClick()
-                compose.waitUntil(15_000) { vm.state.value.albums.size == 20 && vm.state.value.addedTracks.isNotEmpty() && !vm.state.value.loading }
+                compose.waitUntil(15_000) { vm.state.value.home?.albums?.size == 20 && vm.state.value.addedTracks.isNotEmpty() && !vm.state.value.loading }
                 shell("wm density 160")
                 for ((name, size) in listOf("phone" to "390x844", "tablet-portrait" to "800x1200", "tablet-landscape" to "1200x800")) {
                     shell("wm size $size")
@@ -202,10 +204,12 @@ class NativeNavigationTest {
                     // Lifecycle inbox/continuity probes are independent of catalog restoration.
                     if (listOf("/albums", "/artists", "/playlists", "/tracks", "/browse-index").any(path::endsWith)) requests.incrementAndGet()
                     return when {
-                        path.endsWith("/albums") -> {
+                        path.endsWith("/recommendations/home") -> {
                             if (slowRefresh.get() && !refreshGate.await(15, TimeUnit.SECONDS)) MockResponse().setResponseCode(504)
-                            else json("""{"items":[$albums],"total":20,"limit":50,"offset":0}""")
+                            else json("""{"albums":[$albums]}""")
                         }
+                        path.endsWith("/recommendations/daily") -> json("""{"items":[]}""")
+                        path.endsWith("/albums") -> json("""{"items":[$albums],"total":20,"limit":50,"offset":0}""")
                         path.endsWith("/artists") -> json("""{"items":[{"id":"artist","name":"测试艺人","track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/playlists") -> json("""{"items":[{"id":"playlist","name":"布局测试歌单","kind":"manual","track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") -> if (url.queryParameter("played_only") == "true" && !history.get()) json("""{"items":[],"total":0,"limit":50,"offset":0}""")
@@ -227,7 +231,7 @@ class NativeNavigationTest {
                 }
                 compose.onNodeWithText(uiString(R.string.connect_sign_in)).performScrollTo().performClick()
                 try {
-                    compose.waitUntil(15_000) { vm.state.value.albums.size == 20 && !vm.state.value.loading }
+                    compose.waitUntil(15_000) { vm.state.value.home?.albums?.size == 20 && !vm.state.value.loading }
                 } catch (error: Throwable) {
                     throw AssertionError("Initial connection failed: ${vm.state.value.error}; connecting=${vm.state.value.connecting}; requests=${connectionRequests.toList()}", error)
                 }
@@ -243,21 +247,21 @@ class NativeNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
                 compose.onNodeWithText("刷新曲库").assertDoesNotExist()
                 capture("discovery-actions.png")
-                val beforePull = connectionRequests.count { it == "/api/v1/albums" }
+                val beforePull = connectionRequests.count { it == "/api/v1/recommendations/home" }
                 slowRefresh.set(true)
                 // The shortcut tiles are now inside the vertical list, so a pull
                 // beginning over a tile also reaches the refresh gesture.
                 compose.onNodeWithTag("discovery-shortcuts").performTouchInput { swipeDown(startY = 20f, endY = 650f, durationMillis = 600) }
-                compose.waitUntil(10_000) { connectionRequests.count { it == "/api/v1/albums" } > beforePull }
+                compose.waitUntil(10_000) { connectionRequests.count { it == "/api/v1/recommendations/home" } > beforePull }
                 compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
                 capture("discovery-pull-refresh.png")
                 refreshGate.countDown()
                 compose.waitUntil(10_000) { !vm.state.value.loading }
                 slowRefresh.set(false)
-                val beforeAccessibleRefresh = connectionRequests.count { it == "/api/v1/albums" }
+                val beforeAccessibleRefresh = connectionRequests.count { it == "/api/v1/recommendations/home" }
                 val accessibleActions = compose.onNodeWithTag("catalog-refresh-area").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
                 compose.runOnIdle { assertTrue(accessibleActions.single { it.label == uiString(R.string.refresh_page) }.action()) }
-                compose.waitUntil(10_000) { connectionRequests.count { it == "/api/v1/albums" } > beforeAccessibleRefresh && !vm.state.value.loading }
+                compose.waitUntil(10_000) { connectionRequests.count { it == "/api/v1/recommendations/home" } > beforeAccessibleRefresh && !vm.state.value.loading }
                 compose.onNodeWithTag("nav-library").performClick()
                 compose.waitUntil(15_000) { vm.state.value.kind == "albums" && !vm.state.value.loading }
                 compose.onNodeWithTag("nav-library").assertIsSelected()
@@ -447,9 +451,9 @@ class NativeNavigationTest {
                 history.set(false)
                 compose.runOnIdle { vm.load() }
                 compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.tracks.isEmpty() }
-                compose.onNodeWithTag("discovery-page").performScrollToNode(hasText(uiString(R.string.discovery_recent_empty)))
-                compose.onNodeWithText(uiString(R.string.discovery_recent_empty)).assertIsDisplayed()
-                assertTrue(vm.state.value.albums.isNotEmpty())
+                compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-navigation-track"))
+                compose.onNodeWithText(uiString(R.string.recently_played)).assertDoesNotExist()
+                assertTrue(!vm.state.value.home?.albums.isNullOrEmpty())
             } catch (failure: Throwable) {
                 runCatching { capture("native-navigation-failure.png") }
                 throw failure

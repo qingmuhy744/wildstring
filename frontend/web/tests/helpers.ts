@@ -446,19 +446,14 @@ export async function openBookLibrary(page: Page, id: string) {
     spaces: import('../src/sharing').Space[];
   };
   const books = spaces.filter((item) => item.kind === 'book' && item.displayed);
-  const library = books.find((item) => item.id === id);
-  expect(library).toBeDefined();
-  if (books.length === 1) {
-    await section(page, '书架');
-    return;
-  }
+  expect(books.some((item) => item.id === id)).toBeTruthy();
   await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
-  await section(page, '推荐');
-  await page
-    .getByRole('navigation', { name: '我的库' })
-    .getByRole('button', { name: library!.name, exact: true })
-    .click();
-  await expect(page.locator('.space-back')).toContainText(library!.name);
+  await section(page, '书架');
+  if (books.length > 1) {
+    const filter = page.getByRole('combobox', { name: '筛选书库' });
+    await filter.selectOption(id);
+    await expect(filter).toHaveValue(id);
+  }
 }
 
 export async function newTestShelf(page: Page) {

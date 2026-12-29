@@ -100,6 +100,28 @@ class BookReaderSelectionTest {
         compose.waitUntil(5_000) { toolbar.isDisplayed() }
     }
 
+    @Test fun homeRecommendationsResumeReading() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(withProgress = true)
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                val resume = compose.onNodeWithTag("home-resume-book")
+                compose.waitUntil(20_000) { login.isCompleted && resume.isDisplayed() }
+                compose.onNodeWithTag("home-open-daily").assertDoesNotExist()
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                auditShot("home-books-only")
+                resume.performClick()
+                compose.waitUntil(15_000) { body.isDisplayed() }
+                auditShot("home-resumed-reading")
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(10_000) { vm.state.value.kind == "discover" && resume.isDisplayed() }
+            } finally { compose.runOnIdle { vm.repository.session.invalidate() } }
+        }
+    }
+
     @Test fun ctrlFindStaysInsideTheBook() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         MockWebServer().use { server ->
@@ -723,6 +745,7 @@ class BookReaderSelectionTest {
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
                 path.endsWith("/notifications") -> json("""{"items":[],"total":0,"unread_count":3}""")
+                path.endsWith("/recommendations/home") -> json("""{"books":[$book,$paired],"resume_book":${if (withProgress) book else "null"}}""")
                 path.endsWith("/books") -> json(shelf ?: """{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
                 path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "旧桥" ->
                     json("""{"items":[{"id":"river-hit","book_id":"river","book_title":"沿河而行","kind":"annotation_note",

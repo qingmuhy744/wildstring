@@ -225,7 +225,12 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "metadata-refresh.spec.ts",
         "source-selection.spec.ts",
     ],
-    "discover": ["recommendations-unified.spec.ts", "podcast-search.spec.ts"],
+    "discover": [
+        "recommendations-unified.spec.ts",
+        "podcast-search.spec.ts",
+        "home-recommendations.spec.ts",
+    ],
+    "home-recommendations": ["home-recommendations.spec.ts", "recommendations-unified.spec.ts"],
     "agent-api": ["assistant-playable-context.spec.ts", "task-scoped-draft-review.spec.ts"],
     "track-actions": ["assistant-playable-context.spec.ts"],
     "assistant-playlist": ["assistant-playable-context.spec.ts"],

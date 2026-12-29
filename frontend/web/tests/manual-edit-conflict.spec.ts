@@ -700,7 +700,7 @@ for (const books of [false, true]) {
       await panel.getByRole('button', { name: baseline.name, exact: true }).click();
       await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
       const draft = panel.getByRole('textbox', { name: books ? '名称' : '库名称', exact: true });
-      await draft.fill('我的库配置名称');
+      await draft.fill('新库配置名称');
       expect(
         (
           await page.request.put(url, {
@@ -728,7 +728,7 @@ for (const books of [false, true]) {
       await expect(conflict).toContainText('服务端库配置名称');
       await expect(conflict).toContainText('扫描来源');
       await expect(conflict).toContainText('不监听');
-      await expect(draft).toHaveValue('我的库配置名称');
+      await expect(draft).toHaveValue('新库配置名称');
       const overwrite = conflict.getByRole('button', { name: '以我的修改覆盖保存' });
       await snapshot(
         page,
@@ -747,9 +747,7 @@ for (const books of [false, true]) {
         await expect(overwrite).toBeEnabled();
       }
       await overwrite.click();
-      await expect(
-        panel.getByRole('heading', { name: '我的库配置名称', exact: true }),
-      ).toBeVisible();
+      await expect(panel.getByRole('heading', { name: '新库配置名称', exact: true })).toBeVisible();
       const refreshed = await (await page.request.get(list)).json();
       expect(
         (books ? refreshed.items : refreshed).find(
@@ -757,7 +755,7 @@ for (const books of [false, true]) {
         ),
       ).toMatchObject({
         version: baseline.version + 2,
-        name: '我的库配置名称',
+        name: '新库配置名称',
         ...(books
           ? { auto_pair: baseline.auto_pair, ignore_patterns: baseline.ignore_patterns }
           : { enabled: false }),

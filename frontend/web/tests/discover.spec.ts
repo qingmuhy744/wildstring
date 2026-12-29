@@ -20,7 +20,7 @@ test('每日推荐生成中保留内容，返回和再次刷新均可恢复', as
   await page.route(daily, (route) => route.fulfill(conflict), { times: 1 });
   await section(page, '推荐');
   await expect(play).toBeDisabled();
-  await expect(page.getByRole('region', { name: '音乐发现' }).getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '推荐' }).getByRole('alert')).toHaveCount(0);
   await refresh.click();
   await expect(play).toBeEnabled();
   await expect(page.getByText('每日推荐正在生成，请稍后刷新。')).toBeHidden();

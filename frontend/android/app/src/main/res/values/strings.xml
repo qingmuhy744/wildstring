@@ -193,7 +193,7 @@
     <string name="profile_save">Save profile</string>
     <string name="role_owner">Owner</string>
     <string name="role_user">User</string>
-    <string name="nav_discover">Discover</string>
+    <string name="nav_discover">For you</string>
     <string name="nav_radio">Radio</string>
     <string name="nav_books">Bookshelf</string>
     <string name="nav_assistant">AI assistant</string>
@@ -232,14 +232,7 @@
     <string name="recently_added_albums">Recently added albums</string>
     <string name="recently_added_tracks">Recently added songs</string>
     <string name="view_all">View all</string>
-    <string name="view_more">View more</string>
     <string name="album_actions">Album actions</string>
-    <string name="discovery_albums_offline">No albums cached here yet. Refresh when online.</string>
-    <string name="discovery_albums_empty">No albums yet. Import music on the web to get started.</string>
-    <string name="discovery_added_offline">New arrivals are not cached yet. Refresh when online.</string>
-    <string name="discovery_added_empty">Newly added songs will appear here.</string>
-    <string name="discovery_recent_offline">You are offline and no listening history is cached here.</string>
-    <string name="discovery_recent_empty">Songs you listen to will appear here.</string>
     <string name="play_named">Play %1$s</string>
     <string name="lastfm_load_failed">Cannot load Last.fm right now. Check the server version and connection.</string>
     <string name="lastfm_save_failed">Sync settings could not be saved and were restored. Refresh and try again.</string>
@@ -583,6 +576,14 @@
     <string name="recommendation_less_artist">Fewer from this artist</string>
     <string name="recommendation_source_personal">Your favorites</string>
     <string name="recommendation_source_community">Popular here</string>
+    <string name="home_continue">Continue</string>
+    <string name="home_find_music">Find music</string>
+    <string name="home_episodes">New from your podcasts</string>
+    <string name="home_books">Recently added books</string>
+    <string name="home_empty">Nothing to recommend yet. Check your display settings or add music, podcasts or books.</string>
+    <string name="home_error">Couldn’t load recommendations. %1$s</string>
+    <string name="home_no_music_access">No music library is available. Check your display settings or contact an administrator.</string>
+    <string name="home_episode_missing">This episode is unavailable. Refresh your recommendations.</string>
     <string name="recommendation_source_discovery">Local discovery</string>
     <string name="recommendation_source_revisit">Not heard lately</string>
     <string name="recommendation_source_apple_music">Apple Music regional charts</string>
@@ -708,7 +709,7 @@
     <string name="agent_ws_change_fields">Changed fields: %1$s</string>
     <string name="agent_ws_change_track_count">Affects %1$d tracks</string>
     <string name="agent_ws_chat_id_label">Chat ID</string>
-    <string name="agent_ws_chat_placeholder">Chat about your music</string>
+    <string name="agent_ws_chat_placeholder">Ask about music, podcasts or books</string>
     <string name="agent_ws_chat_send">Send</string>
     <string name="agent_ws_clear_summary">Clear summary</string>
     <string name="agent_ws_close">Close</string>
@@ -816,8 +817,8 @@
     <string name="agent_ws_offset_ms">Sync offset: %1$d ms</string>
     <string name="agent_ws_open_paused_player">Open paused player</string>
     <string name="agent_ws_prompt_example_1">Which favorites have I not played in a while?</string>
-    <string name="agent_ws_prompt_example_2">Make a playlist from these songs.</string>
-    <string name="agent_ws_prompt_example_3">Which albums are missing details?</string>
+    <string name="agent_ws_prompt_example_2">Which podcasts should I try next?</string>
+    <string name="agent_ws_prompt_example_3">Suggest a few books for a trip.</string>
     <string name="agent_ws_quality_change">%1$s → %2$s</string>
     <string name="agent_ws_quiet_end_label">Quiet end HH:mm (optional)</string>
     <string name="agent_ws_quiet_hours_hint">Quiet hours only affect external delivery; in-app notifications are saved as usual.</string>
@@ -1508,7 +1509,6 @@
     <string name="repo_server_unavailable_init_admin">Service temporarily unavailable. Please make sure the administrator has been initialized on the server.</string>
     <string name="repo_session_changed">Session has changed.</string>
     <string name="repo_ssl_failed">HTTPS certificate verification failed. Please check the server certificate.</string>
-    <string name="repo_tab_discover">Discover</string>
     <string name="sess_int_foreign_origin_rejected">Requests to other servers or paths are rejected.</string>
     <string name="sess_int_server_not_configured">No server configured yet.</string>
     <string name="sess_int_server_or_session_switched">Server or session has switched.</string>
@@ -1648,7 +1648,6 @@
     <string name="vm_session_changed">Session has changed.</string>
     <string name="vm_syncing_selected_playlists">Syncing selected playlists…</string>
     <string name="vm_title_assistant">AI Assistant</string>
-    <string name="vm_title_discover">Discover</string>
     <string name="vm_title_library">Library</string>
     <string name="vm_title_mine">Mine</string>
     <string name="vm_title_music">Music</string>
@@ -1701,7 +1700,6 @@
     <string name="rec_panel_reason_revisit_30d">You haven\'t revisited this track in over 30 days</string>
     <string name="rec_panel_reason_lastfm_public">Matched in your library via public Last.fm charts/tags</string>
     <string name="rec_panel_reason_lastfm_similar">Matched in your library via Last.fm similar tracks</string>
-    <string name="rec_panel_reason_local_pick">Selected from your local library</string>
     <string name="ext_music_unmatched_reason">%1$s; not yet matched in local library</string>
     <string name="pod_dl_err_cancelled">Download stopped</string>
     <string name="pod_dl_err_size_exceeded">Podcast audio exceeds size limit</string>
@@ -1742,6 +1740,8 @@
     <string name="books_error">Unable to load or sync books. Check your connection and try again.</string>
     <string name="books_retry">Retry</string>
     <string name="books_filters">Filters</string>
+    <string name="music_filter_library">Filter by music library</string>
+    <string name="music_all_libraries">All visible music libraries</string>
     <string name="books_filter_library">Library</string>
     <string name="books_filter_format">Format</string>
     <string name="books_filter_status">Progress</string>

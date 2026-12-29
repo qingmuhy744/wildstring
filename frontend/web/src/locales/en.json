@@ -1151,7 +1151,7 @@
   },
   "discover": {
     "ai": {
-      "title": "Tell me what you want to hear",
+      "title": "Find music",
       "formLabel": "Find tracks or build a playlist",
       "placeholder": "A few mellow tracks, or a half-hour playlist by mood or genre…",
       "connection": "Connection for this search",
@@ -1176,7 +1176,6 @@
       "defaultTitle": "Picked for you",
       "noTitle": "No tracks to recommend in this library"
     },
-    "aria": "Music discovery",
     "daily": {
       "fallbackTitle": "Daily picks",
       "preparing": "Preparing picks…",
@@ -1203,7 +1202,9 @@
       "count": "{{count}} in this batch",
       "queued": "Added {{count}} to the queue.",
       "queuedNext": "Queued {{count}} to play next.",
-      "generating": "Recommendations are already being generated. Refresh again shortly."
+      "generating": "Recommendations are already being generated. Refresh again shortly.",
+      "collapse": "Show less",
+      "expand": "Show all {{count}} tracks"
     },
     "dialog": {
       "playlist": {
@@ -1275,14 +1276,24 @@
       "reasonLocalKeyword": "Local keyword match",
       "reasonLocalPick": "Local library pick"
     },
-    "subtitle": "Revisit familiar sounds, and leave a trail for what you haven't met yet.",
     "tabs": {
       "aria": "Discovery sections",
-      "daily": "Daily picks",
+      "daily": "Daily music",
       "rankings": "Listening charts",
       "external": "Beyond your library"
     },
-    "title": "Music recommendations"
+    "home": {
+      "resume": "Continue",
+      "episodes": "New from podcasts you follow",
+      "albums": "Recently added albums",
+      "books": "Recently added books",
+      "play": "Resume {{title}}",
+      "pause": "Pause {{title}}",
+      "assistant": "Ask what to listen to or read",
+      "hidden": "No recommendations yet. Choose libraries in Content display.",
+      "noAccess": "No library access yet. Ask the owner for access or follow a podcast.",
+      "empty": "Add music, books or podcasts to see recommendations here."
+    }
   },
   "discoverPage": {
     "devices": {
@@ -1871,9 +1882,8 @@
     "inLibrary": "In library",
     "inLibraryVersions": "In library · {{count}} versions",
     "chooseVersion": "Choose a version",
-    "introAction": "Set up suggestions",
-    "introBody": "Once enabled, suggestions refresh at your chosen frequency and only include track details and sources. You handle the download, place it in the import folder, and let the library process it.",
-    "introTitle": "A little inspiration for your next find.",
+    "introBody": "Enable suggestions and choose sources in Recommendation preferences. Songs are never downloaded automatically.",
+    "introTitle": "Beyond your library is off",
     "last": " · Last {{date}}",
     "lastfm": "View on Last.fm ↗",
     "loading": "Organizing suggestions…",
@@ -1887,7 +1897,6 @@
     "playLocalAria": "Play imported track {{name}}",
     "refresh": "New suggestions",
     "reload": "Reload suggestions",
-    "settings": "Refresh frequency & sources",
     "appleMusic": "View on Apple Music ↗",
     "appleCn": "Apple Music mainland China chart",
     "appleHk": "Apple Music Hong Kong chart",
@@ -6173,7 +6182,6 @@
     "resultReturned": "Submission returned",
     "reviewHint": "Check the submission details.",
     "resultHint": "View submission details",
-    "myLibraries": "My libraries",
     "initialMember": "Initial library manager",
     "myself": "My account",
     "confirmation": "Confirm uploads by non-managers",
@@ -6206,6 +6214,10 @@
     "removeMissingFavorite": "Remove “{{title}}” from Favorites only? Its listening history will also be deleted if no other playlist contains it.",
     "removeMissingEverywhere": "Remove “{{title}}” from all playlists and Favorites? This permanently deletes its saved details and listening history.",
     "missingGone": "This entry is no longer available. Check the updated list.",
-    "confirmReplace": "Replace “{{title}}” with “{{target}}” by {{artist}} in all affected playlists, likes and listening stats?"
+    "confirmReplace": "Replace “{{title}}” with “{{target}}” by {{artist}} in all affected playlists, likes and listening stats?",
+    "filterMusic": "Filter by music library",
+    "filterBook": "Filter by book library",
+    "allMusic": "All music libraries",
+    "allBooks": "All book libraries"
   }
 }

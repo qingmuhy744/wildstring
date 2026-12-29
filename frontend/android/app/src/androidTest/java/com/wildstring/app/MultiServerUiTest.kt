@@ -116,6 +116,8 @@ class MultiServerUiTest {
                 if (path.endsWith("/auth/login")) return json(user).setHeader("Set-Cookie", "wildstring_session=$token; Max-Age=3600; Path=/; HttpOnly")
                 if (path.endsWith("/auth/logout")) return MockResponse().setResponseCode(204)
                 if (!authenticated) return MockResponse().setResponseCode(401)
+                if (path.endsWith("/recommendations/home")) return json("""{"albums":[{"id":"same-album","title":"$name 的专辑","artists":["$name"],"track_count":1}],"books":[],"episodes":[]}""")
+                if (path.endsWith("/recommendations/daily")) return json("""{"items":[]}""")
                 if (path.endsWith("/albums")) return json("""{"items":[{"id":"same-album","title":"$name 的专辑","artists":["$name"],"track_count":1}],"total":1,"limit":50,"offset":0}""")
                 if (path.endsWith("/tracks")) return json("""{"items":[{"id":"same-track","title":"$name 的歌曲","artists":["$name"],"album":"$name 的专辑","duration_ms":12000,"has_cover":false,"loved":false,"format":"mp3","status":"available"}],"total":1,"limit":50,"offset":0}""")
                 if (path.endsWith("/stream")) return audioStreamFixture(request, audio, "audio/mpeg", "\"$token-v1\"")
@@ -134,7 +136,8 @@ class MultiServerUiTest {
                 login(a.url("/").toString(), "甲")
                 compose.waitUntil(15000) { vm.state.value.account?.username == "甲" && vm.state.value.connected }
                 val aId = vm.repository.session.activeServerId!!
-                compose.waitUntil(15000) { !vm.state.value.loading && compose.onAllNodesWithText("甲 的歌曲", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15000) { !vm.state.value.loading && vm.state.value.addedTracks.isNotEmpty() }
+                compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-same-track"))
                 compose.onNodeWithTag("discovery-added-same-track")
                     .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { click -> assertTrue(click()) }
                 compose.waitUntil(15000) { compose.runOnIdle { vm.controller?.isPlaying == true && vm.controller!!.currentPosition >= 1200 } }
@@ -180,7 +183,7 @@ class MultiServerUiTest {
                 }
                 serverAction("server-select-$aId")
                 compose.waitUntil(15000) { vm.state.value.connected && vm.state.value.account?.username == "甲" && !vm.state.value.loading }
-                assertEquals("甲 的专辑", vm.state.value.albums.single().title)
+                assertEquals("甲 的专辑", vm.state.value.home?.albums?.single()?.title)
                 assertTrue(vm.state.value.queue.isEmpty()); assertNull(vm.state.value.current)
                 assertEquals(1, aRequests.count { it.requestUrl!!.encodedPath.endsWith("/auth/login") })
                 compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()

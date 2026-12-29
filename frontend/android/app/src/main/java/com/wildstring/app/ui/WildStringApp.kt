@@ -886,7 +886,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 expanded -> collapsePlayer()
                 selectedTracks != null -> exitTrackSelection()
                 state.kind == "podcast" && state.podcastId != null -> vm.back()
-                state.canGoBack -> vm.back()
+                state.canGoBack || state.selectedLibraryId != null -> vm.back()
                 state.tab == "assistant" -> exitAssistant()
                 else -> vm.navigate("search")
             }
@@ -1083,7 +1083,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             } else if (state.kind == "podcast") {
                                 savedPages.SaveableStateProvider("podcast") { PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize()) }
                             } else if (state.kind == "books") {
-                                savedPages.SaveableStateProvider(state.focusedSpace?.let { "books:${it.id}" } ?: "books") {
+                                savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
                                         shelfTopBar = catalogHeader,
                                         foreground = destination == "catalog" && !queue && !assistantOpen && feature == null,
@@ -1230,8 +1230,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             if (rail) ArtistRoleFilter(state.role, vm::role)
                                         }
                                     }
-                                    if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
-                                    state.error?.let { message ->
+                                    state.error?.takeUnless { state.kind == "discover" }?.let { message ->
                                         Box(Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
                                             ErrorMessage(message, if (state.catalogAccessDenied) null else ({ vm.load() }))
                                         }
@@ -1252,7 +1251,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         ask = if (hasAI && state.collection == "playlists" && albumId == null) {
                                             { askAssistant(AssistantTopic(Topic.Playlist, state.title, state.collectionId.orEmpty())) }
                                         } else null,
-                                        clearMetadataFilter = vm::clearMetadataFilter)
+                                        clearMetadataFilter = vm::clearMetadataFilter, filterSongs = vm::filterSongs)
                                 }
                             }
                             var manualRefresh by remember { mutableStateOf(false) }
@@ -1261,6 +1260,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 manualRefresh = true
                                 albumDetail?.let { it.refresh++ }
                                 vm.load()
+                                if (state.kind == "discover" && state.hasHomeMusic) vm.loadDaily()
                                 return true
                             }
                             LaunchedEffect(state.loading) {
@@ -1280,9 +1280,20 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     }, state = pullRefresh,
                                     indicator = { WildRefreshIndicator(showRefreshIndicator, pullRefresh, Modifier.align(Alignment.TopCenter)) }) {
                                     savedPages.SaveableStateProvider(state.contentKey.ifBlank { "initial" }) {
-                                        if (state.kind == "discover") DiscoveryPage(vm, state, tabReselections,
+                                        if (state.kind == "discover") DiscoveryPage(vm, playerState, tabReselections,
                                             openDisplay = { contentSettings = true; settings = true },
-                                            play = { tracks, index -> vm.play(tracks, index); playerReturnDepth = -1; expanded = true; lyrics = false; queue = false }, recent = vm::recent, header = header,
+                                            openFeature = { feature = it },
+                                            openPlayer = { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false },
+                                            openBook = { book, resume ->
+                                                if (resume && book.resumeKind == "listening") {
+                                                    vm.bookPlayback.open(book)
+                                                    bookExpanded = true
+                                                    bookChaptersOpen = false
+                                                } else {
+                                                    bookDetailReturnTab = state.tab
+                                                    vm.openBookDetail(book.id, resumeReading = resume)
+                                                }
+                                            },
                                             albumActions = { albumActions = it }, trackActions = { actions = SongActionTarget(it, fromPlayer = false) })
                                         else Row(Modifier.fillMaxSize()) {
                                             if (splitAlbum) {
@@ -2246,7 +2257,8 @@ private fun playLabel(state: MusicState) =
 @Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
     download: () -> Unit, edit: () -> Unit, order: () -> Unit, delete: () -> Unit,
-    ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}, splitAlbum: Boolean = false) {
+    ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}, splitAlbum: Boolean = false,
+    filterSongs: (String?) -> Unit = {}) {
     val filter = when {
         state.tagFilter != null -> stringResource(R.string.track_info_filter_tag, state.tagFilter)
         state.genreFilter != null -> stringResource(R.string.track_info_filter_genre, state.genreFilter)
@@ -2255,6 +2267,8 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
     }
     val leadingSort = state.isMusicRoot && state.kind == "tracks"
     val phoneSongs = leadingSort && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    val libraries = if (leadingSort) state.libraries.filter { it.displayed } else emptyList()
+    val activeLibrary = libraries.find { it.id == state.selectedLibraryId }
     var more by remember { mutableStateOf(false) }
     val album = state.collection == "albums" || state.albumFilter != null
     val showMore = state.collection != null && !album
@@ -2278,19 +2292,26 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val countStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
         val sortChrome = if (leadingSort) 46.dp else 36.dp
+        val libraryWidth = if (libraries.size > 1) 48.dp else 0.dp
         val trailingWidth = when {
             album -> textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp
             showMore -> 64.dp
             else -> 16.dp
         }
-        val requiredWidth = playWidth + textWidth(countLabel, countStyle) + trailingWidth +
-            (if (ask != null) 48.dp else 0.dp) +
-            (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + sortChrome) else 0.dp)
         val phoneTitle = stringResource(R.string.play_from_start)
-        val stacked = if (phoneSongs) {
-            val labels = maxOf(textWidth(phoneTitle, MaterialTheme.typography.titleSmall), textWidth(countLabel, countStyle))
-            labels + 60.dp + textWidth(sortLabel.orEmpty(), MaterialTheme.typography.labelLarge) + sortChrome > maxWidth
-        } else maxWidth < requiredWidth
+        val playbackWidth = if (phoneSongs) {
+            maxOf(textWidth(phoneTitle, MaterialTheme.typography.titleSmall), textWidth(countLabel, countStyle)) + 60.dp
+        } else playWidth + textWidth(countLabel, countStyle) + trailingWidth + if (ask != null) 48.dp else 0.dp
+        val sortWidth = if (state.collection != "playlists" && sortLabel != null)
+            maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + sortChrome) else 0.dp
+        val remaining = maxWidth - libraryWidth - sortWidth
+        val stacked = remaining < playbackWidth + if (activeLibrary != null) 88.dp else 0.dp
+        val libraryFilter: @Composable () -> Unit = {
+            if (libraries.size > 1) {
+                val chipWidth = (remaining - if (stacked) 0.dp else playbackWidth).coerceIn(88.dp, 208.dp)
+                SongLibraryFilter(libraries, activeLibrary, chipWidth, filterSongs)
+            }
+        }
         val playback: @Composable RowScope.() -> Unit = {
             if (splitAlbum) Text(stringResource(R.string.tracks), style = MaterialTheme.typography.titleMedium)
             else if (!leadingSort) CatalogPlayButton(state, play)
@@ -2301,8 +2322,10 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
             if (leadingSort) CatalogPlayButton(state, play)
         }
         val actions: @Composable RowScope.() -> Unit = {
+            if (phoneSongs) libraryFilter()
             if (state.collection != "playlists") CatalogSortControls(state, sort, reverse,
-                if (stacked) Modifier.weight(1f) else Modifier, leading = leadingSort)
+                if (stacked && !phoneSongs) Modifier.weight(1f) else Modifier, leading = leadingSort)
+            if (!phoneSongs) libraryFilter()
             ask?.let { open ->
                 IconButton(open, Modifier.testTag("catalog-ask-assistant")) {
                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
@@ -2361,11 +2384,10 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                                 maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (!stacked) CatalogSortControls(state, sort, reverse, leading = true)
+                    if (!stacked) actions()
                 }
-                if (stacked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    CatalogSortControls(state, sort, reverse, leading = true)
-                }
+                if (stacked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically, content = actions)
                 return@Column
             }
             val first = if (leadingSort) actions else playback

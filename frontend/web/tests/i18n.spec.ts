@@ -104,8 +104,8 @@ test('error codes are translated for English', async ({ page }) => {
 test('recommendation page, preferences and charts are translated', async ({ page }, info) => {
   await signIn(page);
   await section(page, 'For you');
-  const panel = page.getByRole('region', { name: 'Music discovery', exact: true });
-  await expect(panel.getByRole('heading', { name: 'Music recommendations' })).toBeVisible();
+  const panel = page.getByRole('region', { name: 'For you', exact: true });
+  await expect(panel.getByRole('heading', { name: 'For you' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Play picks', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'New batch', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Select tracks', exact: true })).toBeVisible();
@@ -211,7 +211,7 @@ test('AI find uses English fallback titles', async ({ page }) => {
     route.fulfill({ json: { title: '曲库里的发现', items: [], mode: 'local' } }),
   );
   await section(page, 'For you');
-  const panel = page.getByRole('region', { name: 'Music discovery', exact: true });
+  const panel = page.getByRole('region', { name: 'For you', exact: true });
   await panel.locator('.ai-discover > summary').click();
   await panel.getByLabel('Find tracks or build a playlist').fill('calm');
   await panel.getByRole('button', { name: 'Generate picks', exact: true }).click();

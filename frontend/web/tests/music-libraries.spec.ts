@@ -63,9 +63,7 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   await expect(page.getByRole('region', { name: '音乐播放器', exact: true })).toContainText(
     '晴天测试曲',
   );
-  await section(page, '推荐');
-  const shelf = page.getByRole('navigation', { name: '我的库' });
-  await shelf.getByRole('button', { name: classical.name, exact: true }).click();
+  await page.getByRole('combobox', { name: '筛选音乐库' }).selectOption(classical.id);
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(2);
   await expect(page.getByRole('table', { name: '歌曲列表' })).toContainText('跨库测试曲');
   await expect(page.getByRole('region', { name: '音乐播放器', exact: true })).toContainText(

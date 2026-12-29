@@ -190,16 +190,30 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
   await expect(library).toHaveValue(otherBook.id);
 });
 
-test('零音乐库的所有者可以去管理，推荐页不发出推荐请求', async ({ page }, info) => {
+test('零音乐库的所有者可以去管理，推荐页不发出每日歌曲请求', async ({ page }, info) => {
   await login(page);
   await page.route('**/api/v1/libraries', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/v1/sharing', (route) =>
     route.fulfill({ json: { spaces: [], submissions: [], podcasts: [] } }),
   );
   await page.reload();
+  await page.route('**/api/v1/recommendations/home', (route) =>
+    route.fulfill({
+      json: {
+        resume_track: null,
+        position_ms: 0,
+        resume_book: null,
+        resume_episode: null,
+        episodes: [],
+        books: [],
+        albums: [],
+      },
+    }),
+  );
   const requests: string[] = [];
   page.on('request', (request) => {
-    if (request.url().includes('/api/v1/recommendations/')) requests.push(request.url());
+    if (/\/api\/v1\/recommendations\/(daily|preferences)/.test(request.url()))
+      requests.push(request.url());
   });
   await section(page, '推荐');
   await expect(page.getByRole('button', { name: '前往管理音乐库' })).toBeVisible();
@@ -257,7 +271,7 @@ for (const role of ['manager', 'viewer']) {
     await expect(page.getByText(/暂无可上传的书库/)).toBeVisible();
     await evidence(page, info, 'books-upload-unavailable');
     await section(page, '推荐');
-    await expect(page.getByText(/请联系所有者创建或授权音乐库/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '探索播客' })).toBeVisible();
     await expect(page.getByRole('button', { name: '前往管理音乐库' })).toHaveCount(0);
     await section(page, '整理');
     await expect(page.getByRole('button', { name: '待确认文件', exact: true })).toHaveCount(

@@ -30,6 +30,10 @@ class RecommendationExperienceTest {
         @Volatile var dailyBusy = false
         @Volatile var libraries: String = """[{"id":"mountain","name":"Mountain","role":"editor","displayed":true}]"""
         @Volatile var dailyOffline = false
+        @Volatile var home = """{"albums":[],"books":[],"episodes":[]}"""
+        @Volatile var homeStatus = 200
+        @Volatile var homeDelayMs = 0L
+        @Volatile var dailyOverride: String? = null
         @Volatile var album = Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a", "2024-06", "山野唱片",
             listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2, libraryId = "mountain")
         @Volatile var summaryStatus = 200
@@ -67,6 +71,13 @@ class RecommendationExperienceTest {
                     val user = """{"id":"experience-user","username":"alice","profile":"$profile","enabled":true,"version":1}"""
                     if (path.endsWith("/auth/login")) return@synchronized json(user).setHeader("Set-Cookie", "wildstring_session=experience; Path=/; Max-Age=3600; HttpOnly")
                     if (path.endsWith("/auth/status")) { val connected = request.getHeader("Cookie")?.contains("experience") == true; return@synchronized json("""{"configured":true,"authenticated":$connected,"user":${if (connected) user else "null"}}""") }
+                    if (path.endsWith("/recommendations/home")) {
+                        return@synchronized json(home).setResponseCode(homeStatus).setBodyDelay(homeDelayMs, TimeUnit.MILLISECONDS)
+                    }
+                    if (path.endsWith("/resume-mode")) return@synchronized json("""{"resume_mode":"auto"}""")
+                    if (path.endsWith("/episodes/explore-episode")) return@synchronized json(episode)
+                    if (path.endsWith("/episodes/explore-episode/progress")) return@synchronized json(
+                        """{"episode_id":"explore-episode","position_seconds":4,"duration_seconds":12,"completed":false,"version":1,"device_id":"","session_id":"","sequence":0}""")
                     if (path.endsWith("/podcasts/catalog-settings")) {
                         catalogGate?.await(15, TimeUnit.SECONDS)
                         return@synchronized json("""{"can_add":$canAddPodcasts,"allow_user_subscriptions":$canAddPodcasts,"version":1}""")
@@ -118,7 +129,7 @@ class RecommendationExperienceTest {
                     }
                     if (path.contains("/recommendations/daily")) {
                         if (dailyOffline) return@synchronized json("{}").setResponseCode(503)
-                        return@synchronized json(daily())
+                        return@synchronized json(dailyOverride ?: daily())
                     }
                     if (path.endsWith("/listening/summary")) {
                         if (summaryStatus != 200) {
@@ -148,10 +159,11 @@ class RecommendationExperienceTest {
                     if (path.endsWith("/recommendations/external/feedback")) { wanted = JsonParser.parseString(body).asJsonObject.text("action") == "want"; return@synchronized json("""{"ok":true}""") }
                     if (path.contains("/recommendations/external")) return@synchronized json(external())
                     if (path.endsWith("/ai/discover")) return@synchronized json("""{"title":"本地候选歌单","mode":"local","connection_id":"personal-one","source_status":$sources,"warnings":$warnings,"degraded":true,"items":[{"track":$track,"reason":"本地检索","source_ids":["personal"]}]}""")
-                    if (path.endsWith("/stream")) return@synchronized MockResponse().setHeader("Content-Type", "audio/mpeg").setBody(Buffer().write(audio))
+                    if (path.endsWith("/stream")) return@synchronized audioStreamFixture(request, audio, "audio/mpeg", "\"home\"")
                     if (path.endsWith("/lyrics")) return@synchronized json("""{"kind":"none","lines":[]}""")
                     if (path.endsWith("/listening") || path.endsWith("/recommendations/feedback")) return@synchronized json("{}")
                     if (path.endsWith("/playback/state")) return@synchronized json("""{"version":0,"track_ids":[],"position_ms":0,"index":0,"mode":"sequential"}""")
+                    if (path.endsWith("/tracks") && libraries == "[]") return@synchronized json("{}").setResponseCode(403)
                     if (path.endsWith("/tracks")) return@synchronized json("""{"items":[$track],"total":1,"limit":50,"offset":0}""")
                     if (path.endsWith("/albums") || path.endsWith("/artists") || path.endsWith("/playlists")) return@synchronized json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                     json("{}").setResponseCode(404)
@@ -180,7 +192,7 @@ class RecommendationExperienceTest {
     private fun open(name: String) {
         compose.onNodeWithTag("nav-search").assertIsDisplayed().performClick()
         val entry = hasText(name, substring = false) and hasClickAction()
-        compose.waitUntil(10_000) { compose.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("discovery-page").performScrollToNode(entry)
         compose.onNode(entry).assertIsDisplayed().performClick()
     }
     private fun cleanup(vm: MusicViewModel) { compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() } }
@@ -190,6 +202,107 @@ class RecommendationExperienceTest {
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { java.io.File(it) } ?: instrumentation.targetContext.getExternalFilesDir(null)!!
         directory.mkdirs(); java.io.File(directory, name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
     }
+    @Test fun homeRecommendationsMixed() {
+        Fixture().use { fixture ->
+            val albums = (1..6).joinToString(",") { index ->
+                networkGson().toJson(fixture.album.copy(id = "album-$index", title = "晚风里的歌 · 第${index}辑"))
+            }
+            val books = (1..6).joinToString(",") { index ->
+                """{"id":"book-$index","title":"沿河而行 · 第${index}卷","authors":["林川"],"library_id":"fiction","has_ebook":true}"""
+            }
+            val episodes = (1..4).joinToString(",") { index ->
+                """{"id":"new-$index","podcast_id":"explore-show","podcast_title":"漫游工作室","title":"穿过山谷的列车与深夜电台 · $index","cover_url":null}"""
+            }
+            fixture.home = """{"resume_track":${fixture.track},"position_ms":3200,
+                "resume_episode":{"id":"explore-episode","podcast_id":"explore-show","podcast_title":"漫游工作室","title":"探索后的第一集","position_seconds":2},
+                "resume_book":{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction","has_ebook":true,
+                    "resume_kind":"reading","reading_progress":{"chapter_title":"第一章 旧桥"}},
+                "episodes":[$episodes],"albums":[$albums],"books":[$books]}"""
+            val daily = listOf("山林来信", "海上长夜与南方的风", "雨中的木屋", "回到城市").mapIndexed { index, title ->
+                val song = fixture.track.replace("local-a", "picks-$index").replace("真实本库歌曲", title)
+                """{"track":$song,"reason":"从本地曲库中选取","source_ids":["discovery"]}"""
+            }
+            fixture.dailyOverride = """{"id":"daily","date":"2026-11-07","items":$daily}"""
+            val vm = connect(fixture)
+            try {
+                compose.waitUntil(15_000) { vm.state.value.librariesSupported && !vm.state.value.loading &&
+                    vm.daily.value.batch?.items?.size == 4 && vm.controller != null }
+                val list = compose.onNodeWithTag("discovery-page")
+                val resume = compose.onNodeWithTag("home-continue")
+                compose.onNodeWithTag("library-covers").assertDoesNotExist()
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                list.performScrollToIndex(0)
+                resume.performScrollToIndex(0)
+                compose.onNodeWithTag("home-resume-music").assertIsDisplayed()
+                compose.onNodeWithTag("home-daily-picks-0").assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.recommendation_source_discovery)).assertDoesNotExist()
+                capture("home-mixed-$theme.png")
+                list.performScrollToNode(hasTestTag("home-daily-picks-2"))
+                compose.onNodeWithTag("home-daily-picks-3").assertDoesNotExist()
+                list.performScrollToNode(hasTestTag("home-episodes"))
+                compose.onNodeWithTag("home-episode-new-1").assertIsDisplayed()
+                capture("home-episodes-$theme.png")
+                list.performScrollToNode(hasTestTag("discovery-books"))
+                compose.onNodeWithTag("discovery-book-book-1").assertIsDisplayed()
+                capture("home-books-$theme.png")
+                list.performScrollToIndex(0)
+                resume.performScrollToIndex(2)
+                compose.onNodeWithTag("home-resume-book").assertIsDisplayed()
+                resume.performScrollToIndex(0)
+                // A restored local queue starts at zero while another device has a later bookmark.
+                val first = checkNotNull(vm.state.value.home?.resumeTrack)
+                compose.runOnIdle { vm.play(listOf(first, first.copy(id = "local-b")), autoplay = false, positionMs = 0L) }
+                compose.waitUntil(10_000) { vm.state.value.queue.size == 2 && vm.state.value.current?.id == first.id && !vm.state.value.buffering }
+                compose.onNodeWithTag("home-resume-music").performClick()
+                compose.waitUntil(15_000) { vm.state.value.playing }
+                assertTrue("Resume must apply the 3.2 s bookmark before natural playback catches up", vm.position.value >= 2800)
+                assertEquals(listOf("local-a", "local-b"), vm.state.value.queue.map { it.trackId })
+                compose.runOnIdle { vm.pausePlayback() }
+                compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+                compose.waitUntil(10_000) { resume.isDisplayed() }
+                resume.performScrollToIndex(1)
+                compose.onNodeWithTag("home-resume-podcast").performClick()
+                compose.waitUntil(15_000) { vm.state.value.current?.podcastEpisodeId == "explore-episode" &&
+                    fixture.requests.any { it.first.startsWith("GET /api/v1/podcasts/episodes/explore-episode/progress") } }
+                capture("home-resumed-podcast.png")
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun homeRecommendationsWithoutMusicAndRetry() {
+        Fixture().use { fixture ->
+            fixture.libraries = "[]"
+            fixture.homeStatus = 503
+            val vm = connect(fixture)
+            try {
+                compose.waitUntil(15_000) { vm.state.value.librariesSupported && !vm.state.value.loading && vm.state.value.homeError != null }
+                compose.onNodeWithTag("home-open-daily").assertDoesNotExist()
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                capture("home-error.png")
+                fixture.home = """{"episodes":[{"id":"new","podcast_id":"explore-show","title":"探索后的第一集","podcast_title":"探索测试节目"}]}"""
+                fixture.homeStatus = 200
+                fixture.homeDelayMs = 2300
+                compose.onNodeWithText(uiString(R.string.retry)).performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithTag("discovery-skeleton").isDisplayed() }
+                capture("home-loading.png")
+                compose.waitUntil(10_000) { compose.onNodeWithTag("home-episode-new").isDisplayed() }
+                compose.onNodeWithTag("home-continue").assertDoesNotExist()
+                compose.onNodeWithTag("discovery-shortcuts").assertDoesNotExist()
+                assertFalse(fixture.requests.any { it.first.contains("/recommendations/daily") })
+                capture("home-podcast-only.png")
+                fixture.home = """{"episodes":[],"books":[],"albums":[]}"""
+                fixture.homeDelayMs = 0
+                compose.runOnIdle { vm.load() }
+                compose.waitUntil(10_000) { compose.onNodeWithTag("open-content-display").isDisplayed() }
+                capture("home-empty.png")
+                compose.onNodeWithTag("open-content-display").performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithTag("settings-page").isDisplayed() }
+            } finally { cleanup(vm) }
+        }
+    }
+
     @Test fun dailyRefreshSurvivesLeavingAndPullOnlyReads() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
@@ -225,7 +338,7 @@ class RecommendationExperienceTest {
                 fixture.libraries = "[]"
                 fixture.dailyOffline = true
                 compose.runOnIdle { vm.refreshLibraries(recheck = true) }
-                compose.waitUntil(10_000) { vm.state.value.libraries.isEmpty() && vm.daily.value.error != null && !vm.daily.value.busy }
+                compose.waitUntil(10_000) { vm.state.value.libraries.isEmpty() && !vm.daily.value.busy && compose.onNodeWithText(uiString(R.string.home_no_music_access)).isDisplayed() }
                 assertNull(vm.daily.value.batch)
                 assertNull(runBlocking { vm.repository.cachedDaily() })
                 compose.onNodeWithTag("daily-track-local-a").assertDoesNotExist()
@@ -342,7 +455,7 @@ class RecommendationExperienceTest {
                 open(uiString(R.string.daily_recommendations))
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("daily-summary") and hasText(uiString(R.string.daily_summary, 1), substring = true)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("daily-summary").assertTextContains(uiString(R.string.recommendation_source_personal), substring = true)
-                compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.recommendation_source_listenbrainz), substring = true)).assertExists()
+                compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.recommendation_source_listenbrainz), substring = true)).assertDoesNotExist()
                 compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.rec_panel_reason_listenbrainz))).assertExists()
                 compose.onNodeWithTag("daily-recommendations").performScrollToNode(hasTestTag("daily-track-local-a"))
                 val more = hasTestTag("daily-more-local-a") and hasClickAction()

@@ -251,7 +251,8 @@ internal data class TrackSelection(
         if (!state.loading && state.total == 0 && state.error == null) Text(
             stringResource(when {
                 state.kind == "artists" && state.query.isNotBlank() -> R.string.artist_no_matches
-                state.query.isNotBlank() || state.tagFilter != null || state.genreFilter != null || state.labelFilter != null -> R.string.catalog_no_matches
+                state.query.isNotBlank() || state.tagFilter != null || state.genreFilter != null || state.labelFilter != null ||
+                    (state.isMusicRoot && state.selectedLibraryId != null) -> R.string.catalog_no_matches
                 state.kind == "artists" -> R.string.artist_role_empty
                 state.kind == "playlists" -> R.string.catalog_no_playlists
                 else -> R.string.catalog_empty

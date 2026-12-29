@@ -178,7 +178,7 @@ import androidx.compose.ui.unit.dp
 @Composable internal fun catalogTitle(state: MusicState): String = when {
     state.collection != null -> state.title
     state.kind == "recent" -> stringResource(R.string.recently_played)
-    state.title == stringResource(R.string.recently_added_albums) || state.title == stringResource(R.string.lib_chrome_recently_added_albums) || state.title == "\u6700\u8fd1\u6dfb\u52a0\u7684\u4e13\u8f91" || state.title == "Recently added albums" -> stringResource(R.string.recently_added_albums)
+    state.title == stringResource(R.string.recently_added_albums) || state.title == stringResource(R.string.lib_chrome_recently_added_albums) || state.title == "\u6700\u8fd1\u52a0\u5165\u7684\u4e13\u8f91" || state.title == "Recently added albums" -> stringResource(R.string.recently_added_albums)
     state.title == stringResource(R.string.recently_added_tracks) || state.title == stringResource(R.string.lib_chrome_recently_added_tracks) || state.title == "\u6700\u8fd1\u6dfb\u52a0\u7684\u6b4c\u66f2" || state.title == "Recently added tracks" -> stringResource(R.string.recently_added_tracks)
     else -> stringResource(when (state.tab) {
         "mine" -> R.string.nav_mine

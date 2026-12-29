@@ -78,7 +78,7 @@ internal fun localizeRecommendationReason(reason: String): String = when (reason
     "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人", "ListenBrainz found an artist similar to one you play or like" -> AppLanguage.string(R.string.rec_panel_reason_listenbrainz)
     "Last.fm 公共来源中找到与本库标题、艺人一致的歌曲" -> AppLanguage.string(R.string.rec_panel_reason_lastfm_public)
     "根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到" -> AppLanguage.string(R.string.rec_panel_reason_lastfm_similar)
-    "从本地曲库中选取" -> AppLanguage.string(R.string.rec_panel_reason_local_pick)
+    "从本地曲库中选取", "本地探索", "本地检索" -> ""
     else -> reason
 }
 @Composable internal fun recommendationSource(id: String, labels: Map<String, Int> = recommendationSourceLabels): String =
@@ -126,9 +126,10 @@ internal fun recommendationIssue(code: String): String = when {
     val scope = rememberCoroutineScope(); val action = remember { FeatureAction() }
     val dailyState by vm.daily.collectAsStateWithLifecycle()
     val owner = vm.repository.session.cacheScope()
-    val batch = dailyState.takeIf { it.owner == owner && it.library == current.selectedLibraryId }
+    val batch = dailyState.takeIf { it.owner == owner }
     val daily = batch?.batch
-    val loading = batch?.busy != false
+    val noAccess = current.librariesSupported && current.libraries.none { it.displayed }
+    val loading = batch?.busy != false && !noAccess
     var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
     var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var connectionsError by remember { mutableStateOf<String?>(null) }
@@ -141,9 +142,9 @@ internal fun recommendationIssue(code: String): String = when {
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var playlistTracks by remember { mutableStateOf<List<Track>?>(null) }
     var lyricTrack by remember { mutableStateOf<Track?>(null) }
-    LaunchedEffect(owner, current.selectedLibraryId) { vm.loadDaily() }
+    LaunchedEffect(owner) { vm.loadDaily() }
     // The discovery settings can change the same preference record.
-    LaunchedEffect(owner, current.selectedLibraryId, subpage == "external") {
+    LaunchedEffect(owner, subpage == "external") {
         if (subpage == "external") return@LaunchedEffect
         try {
             preferences = vm.repository.api().recommendationPreferences()
@@ -189,17 +190,14 @@ internal fun recommendationIssue(code: String): String = when {
         item {
             val actions: @Composable () -> Unit = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    Button({
-                        vm.play(entries.map { it.track })
-                        entries.firstOrNull()?.let { first -> scope.launch { runCatching { vm.repository.feedback(RecommendationFeedback(trackId = first.track.id, action = "accept")).close() } } }
-                    }, Modifier.testTag("daily-play"), enabled = entries.isNotEmpty()) {
+                    Button({ vm.playDaily(entries) }, Modifier.testTag("daily-play"), enabled = entries.isNotEmpty()) {
                         Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.play_all))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalIconButton({ action.message = null; vm.loadDaily(refresh = true) },
-                            Modifier.testTag("daily-refresh"), enabled = !loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh)) }
+                            Modifier.testTag("daily-refresh"), enabled = !noAccess && !loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh)) }
                         FilledTonalIconButton({ scope.launch { action.run {
                             saveRecommendations(vm, resources.getString(R.string.daily_playlist_name, daily?.date.orEmpty()), entries); action.message = resources.getString(R.string.daily_saved)
                         } } }, Modifier.testTag("daily-save"), enabled = !action.busy && entries.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.daily_save)) }
@@ -256,22 +254,21 @@ internal fun recommendationIssue(code: String): String = when {
                     else Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Cover(vm, track.coverId, track.title, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
-                val source = item.sourceIds.orEmpty().firstNotNullOfOrNull { recommendationSourceLabels[it] }?.let { stringResource(it) }
+                val reason = localizeRecommendationReason(item.reason)
                 Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                    val subtitle = if (columns) source else listOfNotNull(track.artist, source ?: track.album?.takeIf(String::isNotBlank)).joinToString(" · ")
-                    if (!subtitle.isNullOrBlank()) Text(subtitle,
+                    if (!columns) Text(listOfNotNull(track.artist, track.album?.takeIf(String::isNotBlank)).joinToString(" · "),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!columns && item.reason.isNotBlank()) {
-                        Text(localizeRecommendationReason(item.reason), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    if (!columns && reason.isNotBlank()) {
+                        Text(reason, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
                 if (columns) {
                     Text(track.artist, Modifier.weight(1.4f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(localizeRecommendationReason(item.reason).ifBlank { track.album.orEmpty() }, Modifier.weight(1.7f),
+                    Text(reason.ifBlank { track.album.orEmpty() }, Modifier.weight(1.7f),
                         maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     Text(formatTime(track.durationMs), Modifier.widthIn(min = 52.dp), textAlign = TextAlign.End,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -295,7 +292,7 @@ internal fun recommendationIssue(code: String): String = when {
                 }
             }
         }
-        if (entries.isEmpty() && !loading && batch?.error == null && !action.busy) item { Text(stringResource(R.string.daily_empty), Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (entries.isEmpty() && !loading && batch?.error == null && !action.busy) item { Text(stringResource(if (noAccess) R.string.home_no_music_access else R.string.daily_empty), Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     Column(Modifier.fillMaxSize()) {
         val pull = rememberPullToRefreshState()
@@ -501,7 +498,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                 TextButton({ vm.play(selected.map { it.track }) }, enabled = selected.isNotEmpty()) { Text(stringResource(R.string.rec_panel_preview_candidates)) }
                 TextButton({ scope.launch { action.run { saveRecommendations(vm, draftName, selected); action.message = AppLanguage.string(R.string.rec_panel_playlist_saved) } } }, enabled = !action.busy && selected.isNotEmpty() && draftName.isNotBlank()) { Text(stringResource(R.string.rec_panel_confirm_save_playlist)) }
             }
-            LazyColumn(Modifier.weight(1f)) { items(draft.items, key = { it.track.id }) { item -> ListItem(headlineContent = { Text(item.track.title) }, supportingContent = { Text(item.track.artist + " · " + localizeRecommendationReason(item.reason)) }, leadingContent = { Checkbox(item.track.id !in excluded, { checked -> excluded = if (checked) excluded - item.track.id else excluded + item.track.id }) }) } }
+            LazyColumn(Modifier.weight(1f)) { items(draft.items, key = { it.track.id }) { item -> ListItem(headlineContent = { Text(item.track.title) }, supportingContent = { Text(listOf(item.track.artist, localizeRecommendationReason(item.reason)).filter(String::isNotBlank).joinToString(" · ")) }, leadingContent = { Checkbox(item.track.id !in excluded, { checked -> excluded = if (checked) excluded - item.track.id else excluded + item.track.id }) }) } }
         }
     }
 }

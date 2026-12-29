@@ -144,6 +144,8 @@ class PadLayoutTest {
                             "艺人甲", "艺人乙", "艺人甲与一个很长的名字" -> page(gson.toJson(Artist("matched-artist", name, 40, null)), 1)
                             else -> { awaitCatalogGate(); page(artists, 12) }
                         }
+                        path.endsWith("/recommendations/home") -> { awaitCatalogGate(); json("""{"albums":[],"books":[],"episodes":[]}""") }
+                        path.endsWith("/recommendations/daily") -> page("", 0)
                         path.endsWith("/albums") -> { awaitCatalogGate(); page("", 0) }
                         path.endsWith("/playlists") -> { awaitCatalogGate(); page(playlists, 8) }
                         path == "/api/v1/podcasts" -> json(shows.joinToString(prefix = "[", postfix = "]"))
@@ -750,7 +752,7 @@ class PadLayoutTest {
         } }
     }
 
-    /** Pad and Phone skeletons match their final layouts (compact 116dp album strip + multi-column tracks/card grids on Pad). */
+    /** The wide home preview has three daily picks and a single row of six recent albums. */
     @Test fun padAndPhoneLoadingSkeletonsMatchTargetLayouts() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
         Fixture().use { fixture -> try {
@@ -767,10 +769,12 @@ class PadLayoutTest {
             val padAlbum4 = compose.onNodeWithTag("discovery-skeleton-album-4").getBoundsInRoot()
             val padShortcut0 = compose.onNodeWithTag("discovery-skeleton-shortcut-0").getBoundsInRoot()
             val padTrack0 = compose.onNodeWithTag("discovery-skeleton-track-0").getBoundsInRoot()
-            assertEquals("Pad discovery skeleton album card width must stay compact (116dp)", 116f, (padAlbum0.right - padAlbum0.left).value, 2f)
+            val padAlbum5 = compose.onNodeWithTag("discovery-skeleton-album-5").getBoundsInRoot()
+            val padTrack2 = compose.onNodeWithTag("discovery-skeleton-track-2").getBoundsInRoot()
             assertEquals("Pad discovery skeleton albums must sit on one horizontal strip", padAlbum0.top.value, padAlbum4.top.value, 1f)
-            assertTrue("Pad discovery shortcuts must not stretch to 350dp phone-grid squares", (padShortcut0.right - padShortcut0.left).value < 260f)
-            assertTrue("Pad discovery track row must be single-line tabular", (padTrack0.bottom - padTrack0.top).value < 64f)
+            assertEquals(padShortcut0.left.value, padAlbum0.left.value, 1f)
+            assertEquals(padTrack0.top.value, padTrack2.top.value, 1f)
+            assertEquals(padTrack2.right.value, padAlbum5.right.value, 2f)
 
             capture("skeleton-pad-discovery-light")
             appearance(vm, "dark")

@@ -241,7 +241,6 @@ type CatalogLocation = {
   };
   space?: Pick<Space, 'id' | 'kind'>;
   libraryId: string;
-  stripScroll: number;
   intakeLocation?: IntakeLocation;
 };
 
@@ -373,7 +372,6 @@ export function Library({
   const canManageMusic = spaces.some(
     (item) => item.kind === 'music' && item.id === selectedLibrary() && item.role === 'manager',
   );
-  const stripScroll = useRef(0);
   const offlineStart = usingOfflineAccess() || !navigator.onLine;
   const [manageOpen, setManageOpen] = useState(
     () =>
@@ -1009,7 +1007,6 @@ export function Library({
       scroll: window.scrollY,
       space: temporary,
       libraryId: selectedLibrary(),
-      stripScroll: document.querySelector('.space-strip')?.scrollLeft ?? 0,
       playerOpen: lyricsOpen,
       queueOpen,
       managementTab,
@@ -1017,6 +1014,7 @@ export function Library({
       intakeLocation,
     };
   }
+  const bookDestination = useRef('');
   const catalogEntry = useRef<{ route: string; id: number; hasBack: boolean } | null>(null);
   const restoringCatalog = useRef(false);
   const catalogRoute = new URLSearchParams({ view });
@@ -1070,7 +1068,15 @@ export function Library({
     const state = {
       catalog: { ...entry, userId: user.id, location: catalogLocation(), navigation },
     };
-    if (previous) window.history.pushState(state, '', catalogPath);
+    if (bookDestination.current) {
+      // A deep link from recommendations returns directly to that page.
+      window.history.pushState(
+        { ...state, workspaceDetail: 'discover' },
+        '',
+        bookDestination.current,
+      );
+      bookDestination.current = '';
+    } else if (previous) window.history.pushState(state, '', catalogPath);
     else window.history.replaceState({ ...state, workspaceDetail: false }, '');
     catalogEntry.current = entry;
   }, [catalogPath, album, managementTab, settingsLocation, navigation, user.id]);
@@ -1116,7 +1122,6 @@ export function Library({
   function restoreLocation(previous: CatalogLocation) {
     selectLibrary(previous.libraryId || '');
     setTemporary(previous.space);
-    stripScroll.current = previous.stripScroll;
     setView(previous.view);
     setManageOpen(previous.manageOpen);
     setAccountOpen(previous.accountOpen);
@@ -1653,16 +1658,39 @@ export function Library({
     : cast.activeTargetId
       ? cast.activeTrack
       : player.current;
-  const spaceBack = space && (
+  const spaceBack = space && navigation.at(-1)?.manageOpen && (
     <button
       className="text-button space-back"
       onClick={backToLocation}
-      aria-label={t('library.backToName', {
-        name: t(navigation.at(-1)?.manageOpen ? 'nav.manage' : 'views.discover'),
-      })}
+      aria-label={t('library.backToName', { name: t('nav.manage') })}
     >
       ← {space.name}
     </button>
+  );
+  const filterKind = view === 'tracks' && !album ? 'music' : view === 'books' ? 'book' : null;
+  const displayedLibraries = spaces.filter((item) => item.displayed && item.kind === filterKind);
+  const libraryFilter = filterKind && displayedLibraries.length > 1 && (
+    <select
+      className="library-filter"
+      aria-label={t(filterKind === 'music' ? 'sharing.filterMusic' : 'sharing.filterBook')}
+      value={space?.id ?? ''}
+      title={space?.name}
+      onChange={(event) => {
+        captureCatalogScroll();
+        const id = event.target.value;
+        selectLibrary(filterKind === 'music' ? id : '');
+        setTemporary(id ? { kind: filterKind, id } : undefined);
+      }}
+    >
+      <option value="">
+        {t(filterKind === 'music' ? 'sharing.allMusic' : 'sharing.allBooks')}
+      </option>
+      {displayedLibraries.map((item) => (
+        <option key={item.id} value={item.id}>
+          {item.name}
+        </option>
+      ))}
+    </select>
   );
   const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
   const collectionCount = t(`collection.count.${kind}`, {
@@ -1719,12 +1747,9 @@ export function Library({
     ) : (
       ''
     );
-  function enterSpace(item: Pick<Space, 'kind' | 'id'>) {
+  function enterSpace(item: { kind: 'book' | 'music'; id: string }) {
     rememberLocation();
-    switchView(
-      item.kind === 'music' ? 'tracks' : item.kind === 'book' ? 'books' : 'podcasts',
-      false,
-    );
+    switchView(item.kind === 'music' ? 'tracks' : 'books', false);
     selectLibrary(item.kind === 'music' ? item.id : '');
     setTemporary({ kind: item.kind, id: item.id });
   }
@@ -2230,15 +2255,36 @@ export function Library({
           <BookAudioElement session={bookAudio} />
           {space?.kind === 'music' && !album && !selectedArtist && !playlist && spaceBack}
           <Discover
-            key={currentUser.id}
-            onEnterSpace={enterSpace}
+            key={JSON.stringify([
+              currentUser.id,
+              ...spaces.filter((item) => item.displayed).map((item) => [item.kind, item.id]),
+            ])}
             onDisplay={() => openPersonalSettings('display')}
-            stripScroll={stripScroll}
             sharing={sharing}
             restoreScroll={scrollToRestore}
             active={view === 'discover' && !manageOpen && !accountOpen}
             owner={profile === 'owner'}
+            onAssistant={hasAI ? () => switchView('assistant') : undefined}
+            onPodcasts={() => switchView('podcasts')}
             onOpenMusicLibraries={() => openManagement('libraries')}
+            onBook={(book, resume) => {
+              if (resume && book.resume_kind === 'listening') {
+                if (bookAudio.book?.id === book.id) bookAudio.togglePlay();
+                else bookAudio.open(book, true);
+                return;
+              }
+              bookDestination.current = resume
+                ? `/books/${book.id}/read`
+                : `/?view=books&book=${book.id}`;
+              switchView('books');
+            }}
+            onAlbum={(item) => {
+              rememberLocation();
+              switchView('albums', false);
+              setAlbum(item);
+            }}
+            cast={cast}
+            playingBookId={bookAudio.playing ? bookAudio.book?.id : undefined}
             playlists={operations.playlists}
             onOpenAlbum={operations.onOpenAlbum!}
             player={player}
@@ -2270,6 +2316,7 @@ export function Library({
                 onOpenDrafts={openDrafts}
                 key={`${currentUser.id}:${temporary?.id ?? ''}`}
                 spaceBack={spaceBack}
+                libraryFilter={libraryFilter}
                 initialLibraryId={temporary?.kind === 'book' ? temporary.id : undefined}
                 owner={currentUser.profile === 'owner'}
                 onOpenBookIntake={(bookLibraryId) =>
@@ -2287,7 +2334,6 @@ export function Library({
                 favorites={favorites.episodes}
                 userId={currentUser.id}
                 onNotice={setNotice}
-                spaceBack={spaceBack}
                 owner={owner}
                 currentPodcastId={playingTrack?.podcast_id}
                 currentEpisodeId={
@@ -2390,13 +2436,15 @@ export function Library({
                             ? t('library.backToName', { name: t('nav.manage') })
                             : navigation.at(-1)?.accountOpen
                               ? t('library.backToName', { name: t('nav.account') })
-                              : album
-                                ? selectedArtist
-                                  ? t('library.backToName', { name: selectedArtist.name })
-                                  : t('library.backToAlbum')
-                                : selectedArtist
-                                  ? t('library.backToArtists')
-                                  : t('library.backToPlaylists')}
+                              : navigation.at(-1)?.view === 'discover'
+                                ? t('library.backToName', { name: t('views.discover') })
+                                : album
+                                  ? selectedArtist
+                                    ? t('library.backToName', { name: selectedArtist.name })
+                                    : t('library.backToAlbum')
+                                  : selectedArtist
+                                    ? t('library.backToArtists')
+                                    : t('library.backToPlaylists')}
                       </button>
                     )}
                     <h1>{title}</h1>
@@ -2519,6 +2567,7 @@ export function Library({
                       </select>
                     </label>
                   )}
+                  {libraryFilter}
                   {!album && !compactHistory && playCollection}
                   {hasAI && (album || activePlaylist) && (
                     <button

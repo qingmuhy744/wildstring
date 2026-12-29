@@ -849,7 +849,7 @@ class NativePlaybackTest {
         compose.runOnIdle { player.pause(); vm.back(); vm.load() }
         compose.waitUntil(30_000) { vm.state.value.offline && !vm.state.value.loading }
         assertTrue(vm.state.value.hasContent)
-        assertEquals("接口测试专辑", vm.state.value.albums.single().title)
+        assertEquals("接口测试专辑", vm.state.value.home?.albums?.single()?.title)
         session.offline.set(false); session.unauthorized.set(true)
         val requestsBeforeReload = session.requests.size
         compose.runOnIdle { vm.load() }
@@ -965,6 +965,8 @@ class NativePlaybackTest {
                 if (path.endsWith("/cover")) return MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
                 if (path.endsWith("/lyrics")) return json("""{"kind":"synced","source":"sidecar_lrc","lines":[{"time_ms":0,"text":"来自测试接口的歌词"},{"time_ms":5000,"text":"下一行测试歌词"}]}""")
                 if (path.endsWith("/listening")) return json("""{"accepted_ms":5000}""")
+                if (path.endsWith("/recommendations/home")) return json("""{"albums":[{"id":"fixture-album","title":"接口测试专辑","artists":["接口测试艺人"],"track_count":1,"cover_track_id":null}],"books":[],"episodes":[]}""")
+                if (path.endsWith("/recommendations/daily")) return json("""{"items":[]}""")
                 if (path.endsWith("/albums")) return json("""{"items":[{"id":"fixture-album","title":"接口测试专辑","artists":["接口测试艺人"],"track_count":1,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                 if (path.endsWith("/tracks")) return json("""{"items":[$track],"total":1,"limit":50,"offset":0}""")
                 if (path.endsWith("/fixture-track")) return json(track)

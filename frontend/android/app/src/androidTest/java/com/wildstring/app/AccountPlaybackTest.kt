@@ -124,6 +124,8 @@ class AccountPlaybackTest {
                     if (path.endsWith("/lyrics")) return json("""{"kind":"synced","source":"user","lines":[{"time_ms":0,"text":"${lyric.get()}"},{"time_ms":6000,"text":"六秒后的人工歌词"}]}""")
                     if (path.endsWith("/lastfm")) return json("""{"configured":false,"connected":false,"scrobble":false,"now_playing":false,"version":0}""")
                     if (path.endsWith("/listening")) return json("""{"accepted_ms":1000}""")
+                    if (path.endsWith("/recommendations/home")) return json("""{"albums":[{"id":"test-album","title":"同步测试专辑","artists":["合成音频"],"track_count":2,"cover_track_id":null}]}""")
+                    if (path.endsWith("/recommendations/daily")) return json("""{"items":[]}""")
                     if (path.endsWith("/albums")) return json("""{"items":[{"id":"test-album","title":"同步测试专辑","artists":["合成音频"],"track_count":2,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                     if (path.endsWith("/tracks")) return json("""{"items":[${if (owner == "alice") lossless else lossless.replace("true", "false")},$lossy],"total":2,"limit":50,"offset":0}""")
                     if (path.endsWith("/lossless")) return json(lossless)
@@ -136,7 +138,7 @@ class AccountPlaybackTest {
             login(address, "alice")
             assertEquals("alice", vm.state.value.account!!.username)
             val firstProfile = vm.repository.session.cacheScope()
-            compose.onNodeWithContentDescription("同步测试专辑").performClick()
+            compose.onNodeWithTag("home-album-test-album").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("track-title-0", true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("track-title-0", true).assertTextEquals("无损测试曲目").performTouchInput { click() }
             compose.waitUntil(15_000) { compose.runOnIdle { vm.controller!!.isPlaying && vm.controller!!.currentPosition > 500 } }
