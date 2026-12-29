@@ -285,16 +285,13 @@ Acceptance for any change to a transition: record the animated edges per frame a
   - **Currently Playing State**: Fill shifts to `var(--row-active)` (theme values from §3), border tints to `var(--accent)` at 45% opacity, with a `3px` vertical `--accent` pill indicator on the left edge and a `speaker.wave.2.fill` icon on the right.
   - Artist and Album names are interactive links that navigate directly to the Artist or Album detail view.
 
-### 6.2 Daily Recommendations & Rankings (`每日推荐` / `收听排行`)
-- **Top Segmented Switcher**: `每日推荐 | 收听排行` (`220px` width). When `收听排行` is active, right-aligned segmented pickers switch Scope (`我的 | 大家`) and Period (`7 天 | 30 天 | 全部`).
-- **Compact Daily Hero Card**:
-  - `16px` radius panel (`var(--surface)` with `1px` border).
-  - **Left**: `84×84` **2×2 Cover Mosaic** (`12px` outer radius, `6px` inner cell radius, `4px` gap) composed from the first 4 recommended tracks.
-  - **Center**: Date badge capsule (`11月3日 · 今日推荐`), optional `AI 整理` sage capsule, system sans title (`今天，听点喜欢的`), and source breakdown subtitle (`15 首 · 6 首来自收藏与常听，9 首来自曲库探索`).
-  - **Right**: Prominent `播放全部` coral button above secondary compact buttons (`换一批`, `保存歌单…`, `挑选歌曲`).
+### 6.2 全媒体推荐
+
+- Web、手机和平板以「推荐」作为页面标题。首屏从有内容的「继续体验」开始，展示可继续的音乐、播客和阅读或听书。卡片显示标题、作者或进度，操作直达对应内容。没有进度时这一组不占位。
+- 每日音乐保留整单播放、换一批、保存和挑选，首屏仅预览少量歌曲，可展开完整列表。继续支持收听排行与库外推荐。保留一个推荐偏好入口。只在有具体推荐理由时附在歌曲资料中，省去重复的「本地探索」标签。
+- 关注播客更新、最近加入的专辑和书籍各自按内容显隐。横向列表在手机上露出下一项，桌面与平板按可用宽度排列。专辑封面保持正方形，书封保留纵向比例。版面沿用正文左右轴线和平台标题层级。加载失败在受影响区域保留重试，空首页引导用户查看内容显示或添加内容。
+- 首页助手入口兼顾听与读。仅音乐可用的自然语言选歌保留明确音乐语义。首页不常驻库封面或库数量。同类显示多个库时，可在全部歌曲和书架的筛选中临时指定一个库，清除或返回后恢复「内容显示」的选择。
 - **Web 找歌预览**：生成后收起请求表单，保留原文。可编辑歌单名、首数、总时长、试听与保存放在曲目滚动区上方。候选行以 64px 为最小高度，封面 44px，双行显示歌名与艺人、理由。列表按窗口高度的 44% 向下取整到完整行，显示 3–7 行的空间，短歌单按内容收缩。可用宽度不超过 600px 时收起编号和时长，封面改为 40px；不超过 360px 时收起封面。移除放入行菜单，调序入口在悬停、键盘聚焦或触屏时显示。
-- **Per-Track Recommendation Reason**:
-  - Each track row displays its specific provenance (`来自红心曲目的同专辑作品`, `探索曲库中尚未听过的歌曲`) in `var(--olive)` directly beneath the track title, using the Recommendation Reason / Tag size from §4.
 
 ### 6.3 Podcasts (`电台`) — Two-Pane Master-Detail
 - 手机电台首页的待播入口预览单集，右侧直接播放。点标题打开底部面板，短列表按内容收起高度，长列表在可用高度的 88% 内滚动。面板标题、右侧「新集规则」和关闭按钮保持可达。单集时仅显示播放或暂停、单集信息和适用操作，省去播放全部、序号与排序手柄。多集保留播放全部和拖动排序。起播或暂停后留在列表，规则返回恢复列表位置。关闭面板保持电台浏览位置，平板沿用分栏或单栏对话框。
