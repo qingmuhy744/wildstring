@@ -353,7 +353,7 @@ func (s *server) performBookMigration(r *http.Request, library, job, oldRoot, ne
 				managed.Close()
 				return err
 			}
-			_, copyErr := io.Copy(out, managed)
+			_, copyErr := copyIndependent(out, managed, nil)
 			syncErr := out.Sync()
 			closeErr := out.Close()
 			if err = errors.Join(copyErr, syncErr, closeErr); err != nil {

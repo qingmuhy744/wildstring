@@ -26,7 +26,7 @@ func (s *server) queueMusic(w http.ResponseWriter, r *http.Request, u user, libr
 	if err != nil {
 		return err
 	}
-	_, probe, _, err := probeAudioWithFallback(ctx, f, stat.Size(), format, f.Name())
+	_, probe, _, err := probeAudioWithFallback(ctx, f, stat.Size(), format)
 	if err != nil {
 		return failure(422, "metadata_invalid")
 	}

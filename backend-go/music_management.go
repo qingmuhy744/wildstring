@@ -61,7 +61,7 @@ func validateMusicSource(root, media string) (string, error) {
 	}
 	return root, nil
 }
-func (s *server) prepareMusicSources(r *http.Request, input localLibraryInput, except string) ([]string, error) {
+func (s *server) prepareMusicSources(ctx context.Context, input localLibraryInput, except string) ([]string, error) {
 	roots := make([]string, 0, len(input.SourceRoots))
 	for _, root := range input.SourceRoots {
 		v, err := validateMusicSource(root, s.media.Name())
@@ -86,7 +86,7 @@ func (s *server) prepareMusicSources(r *http.Request, input localLibraryInput, e
 			return nil, failure(422, "invalid_source_root")
 		}
 	}
-	rows, err := s.db.Query(r.Context(), "SELECT root FROM music_sources WHERE library_id<>$1 AND NOT(root=ANY($2::text[])) UNION ALL SELECT root FROM book_sources UNION ALL SELECT managed_root FROM book_libraries WHERE managed_root<>'' UNION ALL SELECT managed_root FROM music_library_storage WHERE managed_root<>'' UNION ALL SELECT recovery->>'old_root' FROM music_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>'' UNION ALL SELECT recovery->>'old_root' FROM book_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>''", except, roots)
+	rows, err := s.db.Query(ctx, "SELECT root FROM music_sources WHERE library_id<>$1 AND NOT(root=ANY($2::text[])) UNION ALL SELECT root FROM book_sources UNION ALL SELECT managed_root FROM book_libraries WHERE managed_root<>'' UNION ALL SELECT managed_root FROM music_library_storage WHERE managed_root<>'' UNION ALL SELECT recovery->>'old_root' FROM music_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>'' UNION ALL SELECT recovery->>'old_root' FROM book_migration_jobs WHERE state->>'status'='completed' AND recovery->>'old_root'<>''", except, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -457,16 +457,11 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 		if sourceID != "" && len(roots) == 0 {
 			addError(".", errors.New("source_not_found"))
 		}
-		storage, release, mode, e := s.musicStorageRoot(ctx, lib)
+		target, e := s.openMusicImportTarget(ctx, lib)
 		if e != nil {
 			return e
 		}
-		defer release()
-		dir := filepath.Join("imported", importID(lib))
-		if e = storage.MkdirAll(dir, 0700); e != nil {
-			return e
-		}
-		managed := filepath.Join(storage.Name(), dir)
+		defer target.release()
 		// Import indexes new managed files inline. Count each target once even if
 		// several source names map to the same recording.
 		scanned := map[string]bool{}
@@ -555,10 +550,9 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 				}
 				importSource := source
 				var assetsCopied int
-				options := importOverrides{identityID: trackID, assetsCopied: &assetsCopied}
-				if mode == "hardlink" {
-					options.hardlinkSource = source
-				}
+				options := target.sourceOptions(source)
+				options.identityID = trackID
+				options.assetsCopied = &assetsCopied
 				var stage *os.Root
 				var reviewID string
 				if !exists {
@@ -612,14 +606,14 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 				var importErr error
 				duplicate := ""
 				if !exists && mappedTrack == nil && reviewID == "" && cue == nil && format != "wav" {
-					duplicate, importErr = s.duplicateMusicSource(ctx, source, storage, lib, name, info)
+					duplicate, importErr = s.duplicateMusicSource(ctx, source, target.storage, lib, name, info)
 				}
 				if duplicate != "" {
 					trackID = duplicate
 					importErr = restoreImportedTracks(ctx, s.db, []string{trackID})
 					exists = true
 				} else if importErr == nil {
-					addedTracks, importErr = s.importIntakeTrack(ctx, importSource, storage.Name(), managed, lib, root, name, format, options, cue)
+					addedTracks, importErr = s.importIntakeTrack(ctx, importSource, target.storage.Name(), target.managed, lib, root, name, format, options, cue)
 				}
 				if stage != nil {
 					stage.Close()

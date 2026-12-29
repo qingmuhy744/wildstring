@@ -351,7 +351,7 @@ func (d *driveService) stageDriveAudio(ctx context.Context, name string, source 
 		out.Close()
 		return bookAudioCopy{}, nil, failure(422, "remote_storage_file_too_large")
 	}
-	audio, err := probeBookAudio(ctx, out.Name(), name, out)
+	audio, err := probeBookAudio(ctx, name, out)
 	if err != nil {
 		out.Close()
 		return bookAudioCopy{}, nil, failure(422, "audiobook_invalid")

@@ -154,7 +154,7 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 	}
 	defer os.Remove(temp.Name())
 	hash := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(temp, hash), f)
+	_, copyErr := copyIndependent(temp, f, hash)
 	syncErr := temp.Sync()
 	closeErr := temp.Close()
 	if err = errors.Join(copyErr, syncErr, closeErr); err != nil {

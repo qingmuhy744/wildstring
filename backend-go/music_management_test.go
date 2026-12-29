@@ -860,6 +860,67 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	}
 }
 
+func TestMusicCLIStorage(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	audio, err := os.ReadFile(filepath.Join("..", "tests", "fixtures", "audio", "silence.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"copy", "hardlink"} {
+		t.Run(mode, func(t *testing.T) {
+			source, managed := t.TempDir(), t.TempDir()
+			original := filepath.Join(source, "track.flac")
+			if err := os.WriteFile(original, audio, 0400); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES($1,$1);
+				INSERT INTO music_library_storage(library_id,managed_root,mode) VALUES($1,$2,$1);
+				INSERT INTO music_sources(id,library_id,root) VALUES($1,$1,$3)`,
+				pgx.QueryExecModeSimpleProtocol, mode, managed, source); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := importMusic(ctx, s.db, s.media.Name(), mode, source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var path string
+			if err := s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE library_id=$1", mode).Scan(&path); err != nil {
+				t.Fatal(err)
+			}
+			src, err := os.Stat(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst, err := os.Stat(filepath.Join(managed, path))
+			if err != nil || os.SameFile(src, dst) != (mode == "hardlink") {
+				t.Fatal("wrong managed file or storage mode", err)
+			}
+			if _, err := s.media.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("file in default storage", err)
+			}
+		})
+	}
+}
+
+func TestMusicCLIStorageBoundaries(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	managed := t.TempDir()
+	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('local','Local'),('drive','Drive');
+		INSERT INTO music_library_storage(library_id,managed_root) VALUES('local',$1);
+		INSERT INTO drive_accounts(id,name,scope_mode,client_id) VALUES('account','Account','drive.file','fixture');
+		INSERT INTO drive_music_libraries(library_id,account_id,root_folder_id,root_folder_name) VALUES('drive','account','folder','Folder')`,
+		pgx.QueryExecModeSimpleProtocol, managed); err != nil {
+		t.Fatal(err)
+	}
+	if err := importMusic(ctx, s.db, s.media.Name(), "local", managed); err == nil {
+		t.Error("accepted the managed directory as an import source")
+	}
+	if err := importMusic(ctx, s.db, s.media.Name(), "drive", t.TempDir()); err == nil {
+		t.Error("accepted a local import into a Drive library")
+	}
+}
+
 func TestMusicHardlinkStorage(t *testing.T) {
 	dsn := os.Getenv("WILDSTRING_TEST_POSTGRES_DSN")
 	if dsn == "" {

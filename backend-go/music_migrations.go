@@ -441,7 +441,7 @@ func (s *server) performMusicMigration(ctx context.Context, library, job, oldRoo
 				in.Close()
 				return e
 			}
-			_, copyErr := io.Copy(out, in)
+			_, copyErr := copyIndependent(out, in, nil)
 			syncErr := out.Sync()
 			closeErr := out.Close()
 			if e = errors.Join(copyErr, syncErr, closeErr); e != nil {

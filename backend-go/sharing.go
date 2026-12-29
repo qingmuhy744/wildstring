@@ -44,6 +44,7 @@ var sharingTables = map[string]spaceTables{
 
 func (s *server) registerSharing(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/sharing/storage", s.protected(s.spaceStorage))
+	mux.HandleFunc("POST /api/v1/sharing/{kind}/{library}/storage/check", s.protected(s.checkLibraryStorage))
 	mux.HandleFunc("DELETE /api/v1/sharing/{kind}/{library}/members/{member}", s.protected(s.changeSharingMember))
 	mux.HandleFunc("PUT /api/v1/sharing/{kind}/{library}/display", s.protected(s.setSpaceDisplay))
 	mux.HandleFunc("GET /api/v1/sharing", s.protected(s.sharingHome))

@@ -35,6 +35,34 @@ func (s *server) musicStorageRoot(ctx context.Context, library string) (*os.Root
 	}
 	return root, func() { root.Close() }, mode, nil
 }
+
+type musicImportTarget struct {
+	storage *os.Root
+	release func()
+	managed string
+	mode    string
+}
+
+func (s *server) openMusicImportTarget(ctx context.Context, library string) (*musicImportTarget, error) {
+	storage, release, mode, err := s.musicStorageRoot(ctx, library)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join("imported", importID(library))
+	if err := storage.MkdirAll(dir, 0700); err != nil {
+		release()
+		return nil, err
+	}
+	return &musicImportTarget{storage: storage, release: release, managed: filepath.Join(storage.Name(), dir), mode: mode}, nil
+}
+
+func (t *musicImportTarget) sourceOptions(source *os.Root) importOverrides {
+	if t.mode == "hardlink" {
+		return importOverrides{hardlinkSource: source}
+	}
+	return importOverrides{}
+}
+
 func (s *server) validateMusicDestination(r *http.Request, raw string, roots []string, except string) (string, error) {
 	if raw == "" {
 		return "", nil

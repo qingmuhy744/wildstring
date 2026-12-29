@@ -16,6 +16,18 @@
 
 音乐库与书库支持选择独立副本或硬链接模式，配套[便携侧车](wildstring-sidecar.md)同步覆盖两类库；早期交付边界与历史验证记录见 [0.9.0-alpha.1 发布说明](../docs/releases/v0.9.0-alpha.1.md) 与 [0.9.0-alpha.3 发布说明](../docs/releases/v0.9.0-alpha.3.md)。硬链接启用时先检查设备，再使用现存源文件探测真实权限，探针只在托管根目录建立临时目录项。跨挂载返回 `hardlink_cross_device`，其余受支持条件不足返回 `hardlink_not_supported`。显式迁移使用原有版本校验和持久任务约束，原地重链按文件恢复，并以已成功重链的旧副本逻辑字节数统计预计节省空间。
 
+## 独立副本的克隆检测
+
+仅实例所有者可调用 `POST /api/v1/sharing/{kind}/{library}/storage/check`，要求客户端标头，无需请求体。`kind` 为 `music` 或 `book`。只检测该库已登记的来源和当前托管目录。其他库类型或库不存在时返回 404，Google Drive 库返回 409 `remote_storage_local_operation`。
+
+响应形如 `{"sources":[{"source_id":"…","reflink":"available"}]}`，没有来源时返回空数组。每个来源仅从少量已登记文件中选择一个可读的非空普通文件，尝试克隆到托管目录并清理临时文件。检测不写入来源、不遍历目录、不返回文件路径。浏览库和获取存储清单不会触发检测。
+
+- `available` 表示样本克隆成功。
+- `fallback` 表示该样本无法使用克隆，导入独立副本时会回退到普通复制。
+- `unknown` 表示缺少可用样本、目录不可用或检测出错。
+
+结果只反映本次抽样。检测不修改存储模式，无法据此判断已有文件是否共享数据块或计算节省的空间。
+
 ## Google Drive 媒体存储
 
 每个库的 `storage_backend` 为 `local` 或 `gdrive`。服务端通过独立绑定记录保存账号、Drive 根目录、变更游标和缓存配额。本地库继续按 `storage_mode` 使用 `copy` 或 `hardlink`。Google Drive 库的本地目录服务于派生资产，绑定与本地目录迁移分别管理。
