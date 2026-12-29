@@ -13,20 +13,20 @@
 - **推荐** · 从上次听到或读到的位置继续，查看每日音乐、关注的播客更新和新入库的专辑与书籍。
 - **音乐** · 从只读目录导入音乐，由服务器管理副本。支持多曲库、按用户授权、个人收藏和跨库歌单。
 - **播放** · 支持 FLAC、ALAC 等无损格式与 ReplayGain。日间与夜间都能查看封面、同步歌词和双语歌词。
-- **播客** · 通过目录搜索或 RSS 添加节目，支持 OPML 导入导出、后台下载、单集收藏、待播排序和跨端续听。
+- **播客** · 按库管理节目与成员。通过目录搜索、RSS 或 OPML 添加节目。每个账号独立关注、收藏、安排待播和跨端续听。
 - **书架与云存储** · 阅读电子书、收听有声书。音乐、书籍和播客可使用 [Google Drive](contracts/storage-and-podcast-resources.md)，由服务器中转并统一限制缓存。
-- **助手** · 用自然语言检索真实曲目，生成歌单或元数据整理草案。可配置模型连接，也可通过 [MCP](contracts/agent-platform.md) 接入外部客户端。基础播放无需配置模型。
+- **助手** · 用自然语言检索曲目、生成歌单和整理资料。服务器所有者统一配置模型、联网检索和各账号的用量上限。支持 [MCP](contracts/agent-platform.md) 外部客户端。基础播放无需配置模型。
 
 ## 快速开始
 
-**升级到 [v0.11.0](docs/releases/v0.11.0.md)** · 先备份 PostgreSQL 和配置，同步升级服务端、Web 和 Android。除所有者外，原账号统一为普通用户，原有库授权调整为只读。请所有者按库重新授予添加、编辑或管理权限。
+**升级到 [v0.11.1](docs/releases/v0.11.1.md)** · 先备份 PostgreSQL、私有配置和媒体，同步升级服务端、Web 与 Android。已有节目会加入家庭播客库，库成员可见。个人模型连接和个人联网检索配置会被移除，请先保存所需配置，升级后由所有者重新配置并授权。
 **从 Python 和 SQLite 迁移**
 
 旧镜像停在 v0.9.2。请备份原部署，按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入独立数据库，再启动 Go API。保留原服务和数据供回退。
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.11.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.11.1`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -76,7 +76,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.11.0](docs/releases/v0.11.0.md)** · 按库授权、扫码登录与设备管理、跨媒体推荐、文件夹上传和歌曲资料对照编辑。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.11.1](docs/releases/v0.11.1.md)** · 多播客库、按账号授权 AI、歌曲多选与整单复制、托管文件重排和 Android PDF 手写稳定性修复。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 

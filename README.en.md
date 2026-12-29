@@ -13,16 +13,16 @@
 - **Recommendations** · Resume listening or reading, browse daily music picks, and catch up on followed podcasts, new albums and books.
 - **Music** · Import from read-only folders into a managed library. Set access per library and keep favorites and cross-library playlists per account.
 - **Playback** · Play FLAC and ALAC, use ReplayGain, and follow synchronized bilingual lyrics. The player keeps artwork, transport and text legible in light and dark modes.
-- **Podcasts** · Find shows in the directory or add an RSS feed. Import or export OPML, download episodes in the background, save favorites, reorder Up Next, and resume across devices.
+- **Podcasts** · Organize shows and members by library. Add shows from search, RSS or OPML. Follows, favorites, Up Next and playback progress stay with each account.
 - **Books and cloud storage** · Read ebooks and listen to audiobooks. Use [Google Drive](contracts/storage-and-podcast-resources.md) for music, books and saved episodes. The server relays the media and limits the shared cache.
-- **Music assistant** · Find tracks in your library with natural language and draft playlists or metadata changes. Configure a model connection or connect an external client via [MCP](contracts/agent-platform.md). Playback works without a model.
+- **Music assistant** · Find tracks and draft playlists or metadata changes. The server owner manages models, web search and account limits. Connect external clients via [MCP](contracts/agent-platform.md). Playback works without a model.
 
 ## Quick start
 
-**Upgrading to [v0.11.0](docs/releases/v0.11.0.md)?** Back up PostgreSQL and configuration first. Upgrade the server, Web and Android together. All non-owner accounts become regular users with read-only access to their existing libraries. Review and reassign contributor, editor and manager roles per library.
+**Upgrading to [v0.11.1](docs/releases/v0.11.1.md)?** Back up PostgreSQL, private configuration and media before updating the server, Web and Android together. All existing shows become visible to members of the family podcast library. Save any personal model and search settings you need before migration removes them. The server owner must configure access after the upgrade.
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.11.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.11.1` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -72,7 +72,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.11.0](docs/releases/v0.11.0.md)** · Library roles, QR sign-in and session management, recommendations across media, folder uploads and side-by-side track editing. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.11.1](docs/releases/v0.11.1.md)** · Podcast libraries, per-account AI access, multi-select and playlist copying, managed file reorganization and an Android PDF handwriting fix. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
