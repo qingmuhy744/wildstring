@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
 import { useSeekPreview } from './seek-preview';
 import { HelpLabel } from './desktop-help';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, NetworkError, time, type Lyrics, type Track } from './api';
 import type { Player } from './player';
 import { LyricsAlignment } from './lyrics-alignment';
@@ -126,7 +126,8 @@ export function LyricsEditor({
     (restore
       ? record.override !== null || record.selected_candidate != null
       : text !== record.text || (timingDraft && history.length > 0));
-  useEffect(() => onEditState({ dirty, busy }), [dirty, busy, onEditState]);
+  // Escape can reach the parent dialog before a passive effect reports the first edit.
+  useLayoutEffect(() => onEditState({ dirty, busy }), [dirty, busy, onEditState]);
   function change(next: Line[], target: number) {
     setHistory((items) => [...items.slice(-19), { lines, selected }]);
     setLines(next);

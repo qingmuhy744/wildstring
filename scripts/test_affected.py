@@ -74,7 +74,11 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "listening": ["collections.spec.ts", "playback.spec.ts"],
     "listening-rankings": ["recommendations-unified.spec.ts"],
     "lyric-preferences": ["bilingual-lyrics.spec.ts", "playback-styles.spec.ts"],
-    "lyrics-editor": ["lyrics-alignment.spec.ts", "lyrics-revision.spec.ts"],
+    "lyrics-editor": [
+        "album-editor.spec.ts",
+        "lyrics-alignment.spec.ts",
+        "lyrics-revision.spec.ts",
+    ],
     "main": [
         "login-devices.spec.ts",
         "song-album.spec.ts",
