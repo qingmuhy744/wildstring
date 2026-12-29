@@ -740,6 +740,7 @@ class BookReaderSelectionTest {
             val path = request.requestUrl!!.encodedPath
             return when {
                 path.endsWith("/ink-note") && request.method == "PUT" -> json("{}")
+                path.endsWith("/agent/access") -> json("""{"enabled":true}""")
                 path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "user" else "owner"}"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")

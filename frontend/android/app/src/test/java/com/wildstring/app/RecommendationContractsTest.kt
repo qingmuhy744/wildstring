@@ -64,12 +64,18 @@ class RecommendationContractsTest {
         assertEquals(value.externalSources, saved["external_sources"].asJsonArray.map { it.asString })
         assertEquals(value.sources, saved["sources"].asJsonArray.map { it.asString })
     }
-    @Test fun oldPreviewSchemaRetainsSafeDefaultsAndBudgetIsNotAnotherPersonsDetail() {
+    @Test fun oldPreviewSchemaRetainsSafeDefaults() {
         val response = networkGson().fromJson("""{"title":"候选","items":[],"mode":"local"}""", DiscoveryResult::class.java)
         assertEquals(emptyList<RecommendationWarning>(), response.warnings)
         assertEquals(emptyList<RecommendationSourceStatus>(), response.sourceStatus)
-        val connection = JsonParser.parseString("""{"scope":"instance","daily_call_budget":20,"daily_calls_used":6,"my_usage":{"calls":2}}""").asJsonObject
-        assertEquals("实例共享 · 每日预算 20 次 · 已用 6 次", connectionBudget(connection))
+    }
+    @Test fun personalAiUsageDistinguishesExhaustedFromUnlimited() {
+        val exhausted = AiAccess(jsonBody("daily_limit" to 3, "used_today" to 3, "remaining" to 0))
+        assertEquals(0L, exhausted.remaining)
+        assertEquals("今日已用 3 次 · 每日上限 3 次", aiUsage(exhausted))
+        val unlimited = AiAccess(jsonBody("daily_limit" to null, "used_today" to 6, "remaining" to null))
+        assertNull(unlimited.remaining)
+        assertEquals("今日已用 6 次 · 不限", aiUsage(unlimited))
     }
     @Test fun externalCandidateIdentityIsNeverConvertedToPlayableTrackAndSourceLinksAreHttpsOnly() {
         val value = networkGson().fromJson("""{"id":"batch","status":"ready","items":[{"external_id":"external-hash","name":"库外歌曲","artists":["艺人"],"source_url":"https://www.last.fm/music/artist/song","reason":"真实资料","evidence":[],"local_track":null,"wanted":false}]}""", ExternalMusicResult::class.java)

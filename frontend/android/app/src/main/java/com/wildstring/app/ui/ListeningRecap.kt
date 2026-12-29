@@ -586,6 +586,8 @@ private const val QUESTION_LIMIT = 500
 internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackState, transcript: () -> Unit) {
     val locale = companionLocale()
     val models = LocalAssistantModels.current
+    val exhausted = LocalAiAccess.current?.remaining == 0L
+    val refreshAccess = LocalRefreshAiAccess.current
     if (models.isEmpty()) return
     var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
     val focus = LocalFocusManager.current
@@ -618,6 +620,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
             ), owner)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { failure = friendlyError(e) }
+        finally { refreshAccess() }
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -642,7 +645,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
             clear()
             cutoff = vm.bookPlayback.positionMs.value
             attempt++
-        }, enabled = !state.loading && !busy && !tooLong,
+        }, enabled = !state.loading && !busy && !tooLong && !exhausted,
             modifier = Modifier.testTag("book-recap-load")) {
             Text(stringResource(when {
                 failure != null -> R.string.books_retry

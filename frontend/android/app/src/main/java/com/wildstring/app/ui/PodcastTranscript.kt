@@ -105,7 +105,7 @@ internal fun PodcastTranscript(
     val canStartServer = serverEpisodeId != null &&
         owner != null &&
         remote?.canTranscribe == true &&
-        (remote?.configuredWorkers ?: 0) > 0
+        remote?.transcriptionAvailable == true
     val canCancelServer = serverEpisodeId != null &&
         owner != null &&
         remote?.canTranscribe == true &&
@@ -210,7 +210,7 @@ internal fun PodcastTranscript(
             val timeWidth = timestampWidth(lastTime, timeStyle, if (lastTime >= 3_600_000L) 72.dp else 48.dp)
             val job = remote?.job
             val statusMessage = when (remoteStatus) {
-                "queued" -> if ((remote?.onlineWorkers ?: 0) == 0) {
+                "queued" -> if (remote?.transcriptionOnline != true) {
                     stringResource(R.string.pod_transcript_queued_offline)
                 } else {
                     stringResource(R.string.pod_transcript_queued)
