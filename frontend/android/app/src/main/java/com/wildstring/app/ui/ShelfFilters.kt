@@ -68,7 +68,7 @@ internal fun ShelfFilterBar(
     more: @Composable () -> Unit,
 ) {
     val compact = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
-    var draft by rememberSaveable { mutableStateOf<ShelfFilters?>(null) }
+    var draft by rememberSaveable(libraries) { mutableStateOf<ShelfFilters?>(null) }
     val formats = listOf(
         "all" to stringResource(R.string.books_all_formats),
         "ebook" to stringResource(R.string.books_ebook),
@@ -124,7 +124,7 @@ internal fun ShelfFilterBar(
                     }
                 }
             } else {
-                ShelfChip(label, value.grouped, toggle, modifier, trailing = Icons.Default.Check.takeIf { value.grouped })
+                CatalogChip(label, value.grouped, toggle, modifier, trailing = Icons.Default.Check.takeIf { value.grouped })
             }
         }
     }
@@ -135,11 +135,11 @@ internal fun ShelfFilterBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ShelfChip(
+            CatalogChip(
                 stringResource(R.string.search_mode_books), !notes, { onMode(false) },
                 Modifier.testTag("books-search-mode-books"), mode = true,
             )
-            ShelfChip(
+            CatalogChip(
                 stringResource(R.string.search_mode_notes), notes, { onMode(true) },
                 Modifier.testTag("books-search-mode-notes"), mode = true,
             )
@@ -291,7 +291,7 @@ private fun <T> ShelfMenu(
                 }
             }
         } else {
-            ShelfChip(selected.second, selected != choices.first(), { expanded = true }, modifier, trailing = Icons.Default.ArrowDropDown)
+            CatalogChip(selected.second, selected != choices.first(), { expanded = true }, modifier, trailing = Icons.Default.ArrowDropDown)
         }
         DropdownMenu(expanded, { expanded = false }) {
             choices.forEach { item ->
@@ -308,13 +308,14 @@ private fun <T> ShelfMenu(
 }
 
 @Composable
-private fun ShelfChip(
+internal fun CatalogChip(
     label: String,
     active: Boolean,
     click: () -> Unit,
     modifier: Modifier,
     mode: Boolean = false,
     trailing: ImageVector? = null,
+    trailingDescription: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -335,7 +336,7 @@ private fun ShelfChip(
         ) {
             Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (trailing != null) Icon(trailing, null, Modifier.size(16.dp))
+            if (trailing != null) Icon(trailing, trailingDescription, Modifier.size(16.dp))
         }
     }
 }

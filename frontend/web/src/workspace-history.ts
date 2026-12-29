@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 export const workspaceLocationChanged = 'wildstring:workspace-location';
 
 export function pushWorkspaceDetail(parameters: Record<string, string>, pathname = '/') {
@@ -22,4 +24,10 @@ export function resetWorkspaceDetail(view: 'books' | 'podcasts') {
   url.searchParams.set('view', view);
   window.history.pushState({ ...window.history.state, workspaceDetail: false }, '', url);
   window.dispatchEvent(new Event(workspaceLocationChanged));
+}
+
+export function bookBackLabel(t: TFunction, fallback = 'bookshelf.backToBook') {
+  return window.history.state?.workspaceDetail === 'discover'
+    ? t('library.backToName', { name: t('views.discover') })
+    : t(fallback);
 }

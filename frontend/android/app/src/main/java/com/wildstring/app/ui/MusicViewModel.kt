@@ -68,11 +68,12 @@ data class MusicState(
     val restore: SessionRestore = SessionRestore.Idle,
     val qrLogin: QrLoginDisplay? = null,
     val server: String = "", val serverSelection: String = "", val localHttp: Boolean = false, val error: String? = null,
-    val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.vm_title_discover),
+    val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.nav_discover),
     val query: String = "", val offset: Int = 0, val total: Int = 0, val catalogAccessDenied: Boolean = false,
     val collection: String? = null, val collectionId: String? = null, val activePlaylist: Playlist? = null,
     val tracks: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
     val addedTracks: List<Track> = emptyList(),
+    val home: HomeRecommendations? = null, val homeError: String? = null,
     val artists: List<Artist> = emptyList(), val playlists: List<Playlist> = emptyList(),
     val current: Track? = null, val playing: Boolean = false, val buffering: Boolean = false,
     val position: Long = 0, val duration: Long = 0, val queue: List<QueueRow> = emptyList(),
@@ -94,7 +95,7 @@ data class MusicState(
     val focusedBookId: String? = null,
     val bookBarActive: Boolean = false,
     val libraries: List<MusicLibrary> = emptyList(), val selectedLibraryId: String? = null, val librariesSupported: Boolean = false,
-    val sharing: SharingState = SharingState(), val focusedSpace: SharingSpace? = null, val shelfRevision: Int = 0,
+    val sharing: SharingState = SharingState(), val shelfRevision: Int = 0,
 ) {
     val collecting get() = collectionRequest != null
     val preparingTrackId get() = (collectionRequest as? CollectionRequest.PlayTrack)?.id
@@ -106,7 +107,7 @@ internal fun MusicState.canEditMusic(libraryId: String?) = libraries.find { it.i
 
 internal fun DailyRecommendations.authorizedFor(state: MusicState): DailyRecommendations {
     if (!state.librariesSupported) return this
-    val allowed = state.libraries.filter { it.displayed && (state.selectedLibraryId == null || it.id == state.selectedLibraryId) }.map { it.id }.toSet()
+    val allowed = state.libraries.filter { it.displayed }.map { it.id }.toSet()
     return copy(items = items.filter { it.track.libraryId in allowed })
 }
 
@@ -158,7 +159,6 @@ class MusicViewModel @Inject constructor(
     val state = mutable.asStateFlow()
     internal data class DailyState(
         val owner: String? = null,
-        val library: String? = null,
         val batch: DailyRecommendations? = null,
         val busy: Boolean = false,
         val error: String? = null,
@@ -173,17 +173,25 @@ class MusicViewModel @Inject constructor(
         dailyState.value = DailyState()
     }
 
+    internal fun playDaily(entries: List<RecommendationItem>) {
+        val first = entries.firstOrNull() ?: return
+        play(entries.map { it.track })
+        viewModelScope.launch {
+            runCatching { repository.feedback(RecommendationFeedback(trackId = first.track.id, action = "accept")).close() }
+        }
+    }
+
     internal fun loadDaily(refresh: Boolean = false) {
+        if (state.value.librariesSupported && state.value.libraries.none { it.displayed }) return
         val owner = repository.session.cacheScope() ?: return
-        val library = repository.selectedLibraryId
-        val previous = daily.value.takeIf { it.owner == owner && it.library == library }
+        val previous = daily.value.takeIf { it.owner == owner }
         if (previous?.busy == true) return
-        val loading = (previous ?: DailyState(owner, library)).copy(busy = true, error = null)
+        val loading = (previous ?: DailyState(owner)).copy(busy = true, error = null)
         dailyJob?.cancel()
         dailyState.value = loading
         dailyJob = viewModelScope.launch {
             fun publish(next: DailyState) {
-                if (isActive && repository.session.cacheScope() == owner && repository.selectedLibraryId == library)
+                if (isActive && repository.session.cacheScope() == owner)
                     dailyState.value = next.copy(batch = next.batch?.authorizedFor(state.value))
             }
             try {
@@ -463,9 +471,10 @@ class MusicViewModel @Inject constructor(
                 val saved = repository.cachedCatalog(CatalogQuery())
                     ?: repository.cachedCatalog(CatalogQuery(tab = "library", kind = "albums", title = AppLanguage.string(R.string.vm_title_library)))
                     ?: repository.downloads.entries.value.filter { it.state == "complete" && it.track.bookClip == null }.map { it.track }.takeIf { it.isNotEmpty() }?.let { CatalogPage(tracks = it, total = it.size) }
+                val home = repository.cachedHome()
                 requireSelection()
                 if (saved != null && repository.session.cacheScope() != null) {
-                    mutable.update { it.withWindow(CatalogWindow(mapOf(0 to saved))).copy(connected = true, restore = SessionRestore.Idle, offline = true, contentKey = query().key) }
+                    mutable.update { it.withWindow(CatalogWindow(mapOf(0 to saved))).copy(connected = true, restore = SessionRestore.Idle, offline = true, contentKey = query().key, home = home) }
                     pages[query().key] = saved
                 }
                 val status = repository.status()
@@ -688,12 +697,9 @@ class MusicViewModel @Inject constructor(
     fun navigate(tab: String) {
         if (tab == mutable.value.tab) return
         val current = mutable.value
-        if (current.focusedSpace != null) {
-            history.remove(current.tab)
-            repository.selectLibrary(null)
-            clearDaily()
-            mutable.update { it.copy(selectedLibraryId = null, focusedSpace = null) }
-        } else tabs[current.tab] = query()
+        tabs[current.tab] = if (current.selectedLibraryId == null) query() else {
+            (history.remove(current.tab)?.firstOrNull() ?: query()).copy(libraryId = null)
+        }
         show(tabs[tab] ?: tabHome(tab))
     }
 
@@ -709,7 +715,7 @@ class MusicViewModel @Inject constructor(
         },
         title = when (tab) {
             "mine" -> AppLanguage.string(R.string.vm_title_mine)
-            "search" -> AppLanguage.string(R.string.vm_title_discover)
+            "search" -> AppLanguage.string(R.string.nav_discover)
             "podcast" -> AppLanguage.string(R.string.vm_title_podcast)
             "books" -> AppLanguage.string(R.string.vm_title_books)
             "assistant" -> AppLanguage.string(R.string.vm_title_assistant)
@@ -725,6 +731,8 @@ class MusicViewModel @Inject constructor(
             show(home?.takeIf { it.kind == "discover" } ?: tabHome(current.tab))
         } else if (home != null) {
             show(home)
+        } else if (current.selectedLibraryId != null) {
+            filterSongs(null)
         } else return false
         return true
     }
@@ -733,7 +741,10 @@ class MusicViewModel @Inject constructor(
         val owner = repository.session.cacheScope()
         refreshSharing()
         var hadDaily = daily.value.owner != null
-        if (recheck) clearDaily()
+        if (recheck) {
+            clearDaily()
+            mutable.update { it.copy(home = null) }
+        }
         try {
             if (recheck) withContext(Dispatchers.IO) { repository.cache.invalidateCatalog(owner) }
             val libraries = repository.libraries()
@@ -744,8 +755,6 @@ class MusicViewModel @Inject constructor(
             val accessChanged = recheck || !old.librariesSupported || old.libraries != libraries
             if (accessChanged) clearDaily()
             val revoked = old.libraries.any { it.id !in allowed }
-            val changed = repository.selectedLibraryId?.let { id -> libraries.none { it.id == id && it.displayed } } == true
-            if (changed) navigate("search")
             fun permitted(track: Track?) = track?.let { it.isPodcast || (it.libraryId != null && it.libraryId in allowed) } ?: false
             val forbidden = repository.knownTracks.values.filterNot(::permitted).map { it.id }.toSet()
             controller?.let { player ->
@@ -768,11 +777,13 @@ class MusicViewModel @Inject constructor(
                 }
             }
             repository.knownTracks.keys.removeAll(forbidden)
-            if (revoked || changed || forbidden.isNotEmpty()) mutableOfflineConfirmation.value = null
+            if (revoked || forbidden.isNotEmpty()) mutableOfflineConfirmation.value = null
             withContext(Dispatchers.IO) { repository.downloads.removeMatching(owner) { !permitted(it) } }
             requireOwner(owner)
+            val visible = libraries.filter { it.displayed }
+            if (visible.size < 2 || visible.none { it.id == repository.selectedLibraryId }) repository.selectLibrary(null)
             mutable.update { it.copy(libraries = libraries, librariesSupported = true, selectedLibraryId = repository.selectedLibraryId) }
-            if (accessChanged || changed) {
+            if (accessChanged) {
                 loadGeneration++; loadJob?.cancel(); albumNavigationJob?.cancel()
                 invalidateCatalog(owner)
                 if (revoked || forbidden.isNotEmpty()) {
@@ -780,11 +791,11 @@ class MusicViewModel @Inject constructor(
                     requireOwner(owner)
                     imageLoader.memoryCache?.clear()
                 }
-                if (hadDaily) loadDaily()
+                if (hadDaily && libraries.any { it.displayed }) loadDaily()
                 tabs.clear(); history.clear()
-                mutable.update { it.copy(tracks = emptyList(), addedTracks = emptyList(), albums = emptyList(), artists = emptyList(),
+                mutable.update { it.copy(home = null, tracks = emptyList(), addedTracks = emptyList(), albums = emptyList(), artists = emptyList(),
                     window = CatalogWindow(), playlists = emptyList(), total = 0, hasContent = false, activePlaylist = null,
-                    canGoBack = it.focusedSpace != null, navigationDepth = 0, collection = null, collectionId = null,
+                    canGoBack = false, navigationDepth = 0, collection = null, collectionId = null,
                     albumFilter = null, artistLibraryId = null) }
                 load()
             }
@@ -792,7 +803,7 @@ class MusicViewModel @Inject constructor(
         catch (error: Exception) {
             // A failed permission recheck must not restore old picks.
             if (recheck && hadDaily && owner == repository.session.cacheScope()) {
-                dailyState.value = DailyState(owner, repository.selectedLibraryId, error = friendlyError(error))
+                dailyState.value = DailyState(owner, error = friendlyError(error))
             }
         }
     }
@@ -808,7 +819,10 @@ class MusicViewModel @Inject constructor(
         catch (e: Exception) { notify(friendlyError(e)) }
     }
 
-    fun refreshShelf() { mutable.update { it.copy(shelfRevision = it.shelfRevision + 1) } }
+    fun refreshShelf() {
+        mutable.update { it.copy(shelfRevision = it.shelfRevision + 1) }
+        if (state.value.kind == "discover") load()
+    }
 
     fun refreshSharing() = viewModelScope.launch {
         val owner = repository.session.cacheScope() ?: return@launch
@@ -820,39 +834,28 @@ class MusicViewModel @Inject constructor(
             SharingState(error = friendlyError(error))
         }
         requireOwner(owner)
-        val current = mutable.value
-        val focus = current.focusedSpace
-        if (focus != null && next.data != null && next.data.spaces.none { it.kind == focus.kind && it.id == focus.id && it.displayed }) {
-            navigate("search")
-        }
-        mutable.update { it.copy(sharing = next) }
+        val previous = state.value.sharing.data?.spaces
+        val changed = previous != null && next.data != null && previous != next.data.spaces
+        mutable.update { it.copy(sharing = next, home = if (changed) null else it.home) }
+        if (changed && state.value.kind == "discover") load()
     }
 
-    fun browseSpace(space: SharingSpace) {
-        val tab = when (space.kind) {
-            "book" -> "books"
-            "music" -> "library"
-            else -> "podcast"
-        }
-        val selection = space.id.takeIf { space.kind == "music" }
-        tabs[mutable.value.tab] = query()
-        history.remove(tab)
-        repository.selectLibrary(selection)
-        clearDaily()
-        mutable.update { it.copy(selectedLibraryId = selection, focusedSpace = space, podcastId = null) }
-        show(tabHome(tab).copy(title = space.name))
+    fun filterSongs(libraryId: String?) {
+        if (libraryId != mutable.value.selectedLibraryId) show(query().copy(libraryId = libraryId))
     }
+
     private fun show(target: CatalogQuery, delayMs: Long = 0) {
         val context = catalogSortContext(target.kind, target.collection, target.albumFilter)
         val preference = context?.let { settings.catalogSort(repository.session.cacheScope(), it) }
-        val target = target.copy(offset = 0, sort = preference?.sort ?: target.sort, order = preference?.order ?: target.order, libraryId = repository.selectedLibraryId,
+        repository.selectLibrary(target.libraryId)
+        val target = target.copy(offset = 0, sort = preference?.sort ?: target.sort, order = preference?.order ?: target.order,
             artistLibraryId = target.artistLibraryId.takeIf { target.collection == "artists" })
         val savedWindow = windows[target.key] ?: pages[target.key]?.let { CatalogWindow(mapOf(0 to it)) }
         mutable.update { current ->
             val next = current.copy(tab = target.tab, kind = target.kind, title = target.title, query = target.query, offset = target.offset,
                 collection = target.collection, collectionId = target.collectionId, activePlaylist = target.playlist, role = target.role, sort = target.sort, order = target.order, albumFilter = target.albumFilter, discs = emptyList(),
                 tagFilter = target.tagFilter, genreFilter = target.genreFilter, labelFilter = target.labelFilter, artistLibraryId = target.artistLibraryId,
-                contentKey = target.key, canGoBack = current.focusedSpace != null || history[target.tab]?.isNotEmpty() == true,
+                contentKey = target.key, selectedLibraryId = target.libraryId, canGoBack = history[target.tab]?.isNotEmpty() == true,
                 navigationDepth = history[target.tab]?.size ?: 0, error = null,
                 window = CatalogWindow(), rangeLoading = emptySet(), rangeErrors = emptyMap(), browseIndex = browseIndices[target.key],
                 tracks = emptyList(), albums = emptyList(), artists = emptyList(), playlists = emptyList(), total = 0, hasContent = false, loading = true)
@@ -863,16 +866,16 @@ class MusicViewModel @Inject constructor(
     fun back() {
         if (mutable.value.kind == "podcast" && mutable.value.podcastId != null) mutable.update { it.copy(podcastId = null) }
         else history[mutable.value.tab]?.removeLastOrNull()?.let { show(it) }
-            ?: if (mutable.value.focusedSpace != null) navigate("search") else Unit
+            ?: filterSongs(null)
     }
     fun setReadingBook(active: Boolean) {
         mutable.update { if (it.readingBook == active) it else it.copy(readingBook = active) }
     }
-    fun openBookDetail(bookId: String) {
+    fun openBookDetail(bookId: String, resumeReading: Boolean = false) {
         navigate("books")
         mutable.update {
             it.copy(
-                readingBook = false,
+                readingBook = resumeReading,
                 focusedBookId = bookId,
             )
         }
@@ -987,6 +990,8 @@ class MusicViewModel @Inject constructor(
         try { repository.getPodcastFavoriteIds() } catch (_: Exception) {}
     }
 
+    fun playHomeEpisode(item: HomeEpisode) = podcastQueues.playHomeEpisode(item)
+
     fun playPodcastPendingQueue(startEpisodeId: String? = null) = podcastQueues.playFromQueue(startEpisodeId)
 
     /** Show, episode, search, and favorites. Follows that show and does not rewrite the queue. */
@@ -1040,7 +1045,8 @@ class MusicViewModel @Inject constructor(
     }
     fun kind(kind: String) {
         val current = query()
-        if (kind != current.kind) show(current.withoutMetadataFilters().copy(kind = kind, offset = 0, sort = "title"))
+        if (kind != current.kind) show(current.withoutMetadataFilters().copy(kind = kind, offset = 0, sort = "title",
+            libraryId = current.libraryId.takeUnless { mutable.value.isMusicRoot }))
     }
     fun role(value: String) { show(query().copy(role = value, offset = 0)) }
     fun sort(value: String) {
@@ -1057,7 +1063,7 @@ class MusicViewModel @Inject constructor(
     }
     fun search(query: String) {
         show(this.query().withoutMetadataFilters().copy(kind = if (query.isBlank()) "discover" else "tracks", query = query.take(256), offset = 0,
-            title = AppLanguage.string(R.string.vm_title_discover), collection = null, collectionId = null, playlist = null, albumFilter = null), 300)
+            title = AppLanguage.string(R.string.nav_discover), collection = null, collectionId = null, playlist = null, albumFilter = null), 300)
     }
     fun openAlbum(album: Album) = open(if (mutable.value.collection == "artists") query().withoutMetadataFilters().copy(kind = "tracks", albumFilter = album.id, title = album.title, query = "", offset = 0, sort = "title")
         else query().withoutMetadataFilters().copy(kind = "tracks", collection = "albums", collectionId = album.id, title = album.title, query = "", offset = 0, playlist = null, albumFilter = null, sort = "title"))
@@ -1190,6 +1196,19 @@ class MusicViewModel @Inject constructor(
                     contentKey = request.key,
                 )
             }
+            // Publish the cross-media feed independently of music history and arrivals.
+            val homeRequest = if (request.kind == "discover") launch {
+                mutable.update { it.copy(homeError = null) }
+                try {
+                    val home = repository.homeRecommendations()
+                    mutable.update { it.copy(home = home) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    val cached = if (error is IOException) repository.cachedHome() else null
+                    mutable.update { it.copy(home = cached, homeError = friendlyError(error)) }
+                }
+            } else null
             try {
                 if (!mutable.value.hasContent) repository.cachedCatalog(request)?.let { cached ->
                     if (generation == loadGeneration) {
@@ -1220,7 +1239,10 @@ class MusicViewModel @Inject constructor(
                 if (generation == loadGeneration) mutable.update { it.copy(offline = e is IOException,
                     catalogAccessDenied = e is HttpException && e.code() == 403,
                     error = if (e is IOException && e !is javax.net.ssl.SSLException && it.hasContent) null else friendlyError(e)) }
-            } finally { if (generation == loadGeneration) mutable.update { it.copy(loading = false) } }
+            } finally {
+                homeRequest?.join()
+                if (generation == loadGeneration) mutable.update { it.copy(loading = false) }
+            }
         }
     }
 

@@ -3,6 +3,9 @@ package com.wildstring.app
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
@@ -29,11 +32,14 @@ class SharingWorkflowTest {
     private var contentType = "text/plain"
     private var original: ByteArray? = null
     private val audio get() = contentType == "audio/mpeg"
+    private val sample by lazy {
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
+    }
     @Volatile private var secondVisible = true
     @Volatile private var allHidden = false
     @Volatile private var familyVisible = true
     @Volatile private var missing = true
-    private val scopes = LinkedBlockingQueue<String>()
+    private val noteScopes = LinkedBlockingQueue<String>()
     private val searches = LinkedBlockingQueue<String>()
     private val removals = LinkedBlockingQueue<String>()
     private val favorites = """{"id":"favorites-alice","name":"♥ 我喜欢","kind":"favorites","version":1,"track_count":0}"""
@@ -41,9 +47,13 @@ class SharingWorkflowTest {
     private val book = """{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction",
         "has_ebook":true,"role":"contributor","tags":["旅行"]}"""
     private val books = """{"kind":"book","id":"fiction","name":"家庭文集","storage_mode":"copy","role":"contributor","displayed":true,"require_confirmation":true}"""
+    private val otherBook = """{"id":"island","title":"岛屿随笔","authors":["周遥"],"library_id":"essays","has_ebook":true}"""
+    private val otherShelf = """{"kind":"book","id":"essays","name":"旅行随笔","role":"viewer","displayed":true}"""
+    private val familyTrack = """{"id":"home","title":"归途","artists":["林川"],"album":"漫游","library_id":"family","duration_ms":91000}"""
+    private val jazzTrack = """{"id":"night","title":"夜色","artists":["周遥"],"album":"晚风","library_id":"jazz","duration_ms":88000}"""
     private fun libraries() = """[
         {"kind":"music","id":"family","name":"家庭音乐","storage_mode":"copy","role":"manager","displayed":$familyVisible,"require_confirmation":true},
-        {"kind":"music","id":"jazz","name":"爵士收藏","storage_mode":"copy","role":"viewer","displayed":$secondVisible,"require_confirmation":false}
+        {"kind":"music","id":"jazz","name":"爵士收藏 · 现场录音与历年精选合辑","storage_mode":"copy","role":"viewer","displayed":$secondVisible,"require_confirmation":false}
     ]"""
     private val show = """{"id":"radio","title":"夜航电台","author":"江月","feed_url":"https://example.invalid/radio",
         "followed":true,"can_share":true,"description":"沿河的声音","total_episodes":0}"""
@@ -66,7 +76,7 @@ class SharingWorkflowTest {
                 "agent/notifications" -> json("""{"items":[{"id":"notice","title":"有新的投稿待审核","severity":"info","summary":"请先查看原件和本版资料",
                     "actions":[{"target":"sharing","params":{"submission_id":"novel"}}]}],"total":1,"unread_count":1}""")
                 "sharing" -> if (allHidden) json("""{"spaces":${libraries()}}""")
-                    else json("""{"spaces":[${libraries().trim().removePrefix("[").removeSuffix("]")},$books,
+                    else json("""{"spaces":[${libraries().trim().removePrefix("[").removeSuffix("]")},$books,$otherShelf,
                     {"kind":"podcast","id":"directory","name":"共享目录","role":"contributor","displayed":true,"require_confirmation":true}],
                     "submissions":[${submission()}],"podcasts":[{"id":"shared","title":"社区广播","followed":false}]}""")
                 "sharing/music/family/display" -> {
@@ -86,7 +96,6 @@ class SharingWorkflowTest {
                     val count = previews.incrementAndGet()
                     original?.let { return MockResponse().setBody(Buffer().write(it)).setHeader("Content-Type", contentType) }
                     if (audio) {
-                        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
                         MockResponse().setBody(Buffer().write(sample)).setHeader("Content-Type", "audio/mpeg")
                     } else if (count == 1) json("{}").setResponseCode(503)
                     else MockResponse().setBody("第 $version 版原文。桥下，河水从山间流过。").setHeader("Content-Type", "text/plain")
@@ -96,25 +105,40 @@ class SharingWorkflowTest {
                     json("""{"detail":"submission_version_conflict"}""").setResponseCode(409)
                 }
                 "sharing/submissions/novel/return" -> json("""{"ok":true}""")
-                "book-libraries" -> json("""{"items":[$books]}""")
-                "books" -> json("""{"items":[$book]}""")
+                "book-libraries" -> if (allHidden) json("""{"items":[]}""") else json("""{"items":[$books,$otherShelf]}""")
+                "books" -> if (allHidden) json("""{"items":[]}""") else json("""{"items":[$book,$otherBook]}""")
+                "books/notes/search" -> {
+                    noteScopes += request.requestUrl!!.queryParameter("library_id") ?: "union"
+                    json("""{"items":[],"total":0}""")
+                }
+                "recommendations/home" -> json("""{"books":[${if (allHidden) "" else book}],"albums":[],"episodes":[]}""")
+                "recommendations/daily" -> if (familyVisible) json("""{"items":[{"track":$familyTrack,"reason":"","source_ids":[]}]}""")
+                    else json("""{"items":[]}""")
                 "books/river" -> json(book)
                 "podcasts" -> json("[$show]")
                 "podcasts/radio" -> json("""{"podcast":$show,"episodes":[]}""")
                 "podcasts/radio/share" -> json("""{"id":"radio"}""").setResponseCode(201)
                 "podcasts/catalog-settings" -> json("""{"can_add":false}""")
                 "favorites/ids" -> json("""{"ids":[]}""")
-                "albums" -> {
-                    scopes += request.getHeader("X-Wildstring-Library") ?: "union"
-                    json("""{"items":[],"total":0,"offset":0,"limit":50}""")
-                }
+                "albums" -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
                 "tracks" -> {
                     val query = request.requestUrl!!.queryParameter("q").orEmpty()
                     if (query.isNotBlank()) searches += query
                     if (query == "小河") json(
                         """{"items":[{"id":"new","title":"小河","artists":["林川"],"album":"风声","library_id":"family","duration_ms":91000}],"total":1,"offset":0,"limit":50}""")
-                    else json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                    else if (query.isNotBlank()) json("""{"items":[],"total":0,"offset":0,"limit":50}""")
+                    else {
+                        val scope = request.getHeader("X-Wildstring-Library")
+                        val items = buildList {
+                            if (familyVisible && scope != "jazz") add(familyTrack)
+                            if (secondVisible && scope != "family") add(jazzTrack)
+                        }
+                        json("""{"items":$items,"total":${items.size},"offset":0,"limit":50}""")
+                    }
                 }
+                "tracks/night" -> json(jazzTrack)
+                "tracks/night/lyrics" -> json("{}")
+                "tracks/night/stream" -> audioStreamFixture(request, sample, "audio/mpeg", "\"jazz-fixture\"")
                 "missing-tracks" -> if (missing && request.requestUrl!!.queryParameter("playlist_id") !in removals) json("""{"items":[{"id":"lost","title":"小河","artists":["林川"],"album":"旧专辑",
                     "duration_ms":90000,"loved":true,"play_count":15,"listened_ms":280000}],"total":1,"offset":0,"limit":50}""")
                     else json("""{"items":[],"total":0,"offset":0,"limit":50}""")
@@ -146,8 +170,10 @@ class SharingWorkflowTest {
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
                 val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
                 compose.runOnIdle { vm.settings.appearance(theme) }
-                compose.onNodeWithTag("nav-books").performClick()
-                await("book-card-river")
+                if (!allHidden) {
+                    compose.onNodeWithTag("nav-books").performClick()
+                    await("book-card-river")
+                }
                 block(vm)
             } finally {
                 compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
@@ -291,19 +317,58 @@ class SharingWorkflowTest {
         capture("book-target")
         androidx.test.espresso.Espresso.pressBack()
         await("nav-search").performClick()
-        await("browse-music-family")
-        await("discovery-book-river")
-        capture("multi-discovery")
-        await("browse-music-family").performClick()
-        compose.waitUntil(10_000) { scopes.lastOrNull() == "family" && !vm.state.value.loading }
+        await("discovery-page")
+        compose.onNodeWithTag("library-covers").assertDoesNotExist()
+        await("nav-library").performClick()
         await("music-upload").performClick()
         await("target-family").performClick()
         compose.onNodeWithText(uiString(R.string.direct_upload, "家庭音乐")).assertIsDisplayed()
         compose.onNodeWithTag("target-jazz").assertDoesNotExist()
         androidx.test.espresso.Espresso.pressBack()
+        await("catalog-tracks").performClick()
+        fun expectTracks(library: String?, vararg ids: String) {
+            compose.waitUntil(10_000) {
+                val current = vm.state.value
+                current.kind == "tracks" && current.selectedLibraryId == library && !current.loading &&
+                    current.tracks.map { it.id } == ids.toList()
+            }
+        }
+        expectTracks(null, "home", "night")
+        compose.waitUntil(10_000) { vm.controller != null }
+        compose.runOnIdle { vm.play(vm.state.value.tracks, index = 1, autoplay = false) }
+        compose.waitUntil(10_000) { vm.state.value.current?.id == "night" }
+        val queue = vm.state.value.queue
+        assertEquals(listOf("home", "night"), queue.map { it.trackId })
+        await("music-library-filter").performClick()
+        await("music-library-all").assertIsSelected()
+        capture("music-filter")
+        await("music-library-family").performClick()
+        expectTracks("family", "home")
+        await("music-clear-library").assertTextContains("家庭音乐")
+        capture("music-filtered")
         androidx.test.espresso.Espresso.pressBack()
-        compose.waitUntil(10_000) { vm.state.value.kind == "discover" && scopes.lastOrNull() == "union" }
+        expectTracks(null, "home", "night")
+        await("music-library-filter").performClick()
+        await("music-library-jazz").performClick()
+        expectTracks("jazz", "night")
+        await("catalog-sort").assertIsEnabled()
+        await("catalog-play-all").assertIsEnabled()
+        capture("music-filter-long")
+        await("music-clear-library").performClick()
+        expectTracks(null, "home", "night")
+        assertTrue(writes.isEmpty())
+        assertEquals(queue, vm.state.value.queue)
+        await("music-library-filter").performClick()
+        await("music-library-jazz").performClick()
+        expectTracks("jazz", "night")
+        await("nav-search").performClick()
+        await("home-daily-home")
         assertEquals(null, vm.state.value.selectedLibraryId)
+        await("nav-library").performClick()
+        expectTracks(null, "home", "night")
+        await("music-library-filter").performClick()
+        await("music-library-family").performClick()
+        expectTracks("family", "home")
         compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
         await("setting-category-content").performClick()
         await("display-music-jazz").assertIsOn().performClick()
@@ -322,8 +387,53 @@ class SharingWorkflowTest {
         androidx.test.espresso.Espresso.pressBack()
         await("settings-back").performClick()
         if (compose.onNodeWithTag("settings-page").isDisplayed()) await("settings-back").performClick()
-        await("discovery-page")
-        compose.onNodeWithTag("library-covers").assertDoesNotExist()
+        expectTracks(null, "home")
+        compose.onNodeWithTag("music-library-filter").assertDoesNotExist()
+        assertEquals(queue, vm.state.value.queue)
+        assertEquals("night", vm.state.value.current?.id)
+    }
+
+    @Test fun temporaryShelfScopeAndNotesRestoreDisplayedLibraries() = connected { vm ->
+        val phone = compose.onNodeWithTag("books-open-filters").isDisplayed()
+        await("book-card-island")
+        fun selectLibrary(captureMenu: Boolean) {
+            if (phone) await("books-open-filters").performClick()
+            await("books-library-filter").performClick()
+            compose.onNodeWithText("家庭文集").assertIsDisplayed()
+            if (captureMenu) capture("shelf-filter")
+            compose.onNodeWithText("家庭文集").performClick()
+            if (phone) await("books-apply-filters").performClick()
+            await("book-card-river")
+            compose.onNodeWithTag("book-card-island").assertDoesNotExist()
+        }
+        selectLibrary(captureMenu = true)
+        capture("shelf-filtered")
+        androidx.test.espresso.Espresso.pressBack()
+        assertEquals("books", vm.state.value.kind)
+        await("book-card-island")
+        selectLibrary(captureMenu = false)
+        await("books-search-mode-notes").performClick()
+        if (phone) await("books-open-search").performClick()
+        await("books-search").performTextReplacement("风")
+        compose.waitUntil(10_000) { noteScopes.lastOrNull() == "fiction" }
+        if (phone) await("books-close-search").performClick() else await("books-search").performTextClearance()
+        await("books-search-mode-books").performClick()
+        await("book-card-river")
+        compose.activityRule.scenario.onActivity { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil(5_000) {
+            compose.runOnIdle { ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false }
+        }
+        androidx.test.espresso.Espresso.pressBack()
+        assertEquals("books", vm.state.value.kind)
+        await("book-card-island")
+        selectLibrary(captureMenu = false)
+        await("nav-library").performClick()
+        await("catalog-tracks")
+        await("nav-books").performClick()
+        await("book-card-island")
+        assertTrue(writes.isEmpty())
     }
 
     @Test fun hidingAllLibrariesKeepsAnEntryPointForReenablingTheMusicCatalog() {
@@ -339,7 +449,7 @@ class SharingWorkflowTest {
             compose.waitUntil(10_000) { familyVisible && vm.state.value.sharing.data?.spaces?.any { it.displayed } == true }
             await("settings-back").performClick()
             if (compose.onNodeWithTag("settings-page").isDisplayed()) await("settings-back").performClick()
-            await("discovery-page")
+            await("home-daily-home")
             compose.onNodeWithTag("open-content-display").assertDoesNotExist()
             compose.onNodeWithTag("library-covers").assertDoesNotExist()
             assertEquals("sharing/music/family/display", writes.single().first)

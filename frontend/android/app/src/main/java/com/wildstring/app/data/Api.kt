@@ -64,7 +64,8 @@ interface Api {
     @GET("api/v1/playback/state") suspend fun sharedPlayback(@Tag owner: RequestOwner? = null): SharedPlayback
     @HEAD suspend fun checkStream(@Url url: String, @Tag owner: RequestOwner)
     @PUT("api/v1/playback/state") suspend fun saveSharedPlayback(@Body body: JsonObject, @Tag owner: RequestOwner? = null): SharedPlayback
-    @GET("api/v1/recommendations/daily/cached") suspend fun existingDaily(@Tag owner: RequestOwner): retrofit2.Response<DailyRecommendations>
+    @GET("api/v1/recommendations/home") suspend fun homeRecommendations(): HomeRecommendations
+    @GET("api/v1/recommendations/daily/cached") suspend fun existingDaily(@Tag owner: RequestOwner, @Header("X-Wildstring-Library") libraryId: String? = null): retrofit2.Response<DailyRecommendations>
     @GET("api/v1/recommendations/daily") suspend fun daily(@Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): DailyRecommendations
     @POST("api/v1/recommendations/daily/refresh") suspend fun refreshDaily(@Body body: JsonObject = JsonObject(), @Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): DailyRecommendations
     @GET("api/v1/recommendations/preferences") suspend fun recommendationPreferences(): RecommendationPreferences

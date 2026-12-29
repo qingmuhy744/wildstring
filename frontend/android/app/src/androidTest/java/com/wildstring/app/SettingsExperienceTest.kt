@@ -54,6 +54,8 @@ class SettingsExperienceTest {
                         }
                         path.endsWith("/playback/state") -> json("""{"version":1,"device_id":"peer","track_ids":["one","two"],"index":0,"position_ms":1000,"mode":"sequential","playback_state":"paused"}""")
                         path.endsWith("/auth/logout") -> MockResponse().setResponseCode(204)
+                        path.endsWith("/recommendations/home") -> json("""{"albums":[{"id":"settings-album","title":"中文专辑名","artists":["测试艺人"],"track_count":1}],"books":[],"episodes":[]}""")
+                        path.endsWith("/recommendations/daily") -> json("""{"items":[]}""")
                         path.endsWith("/albums") -> json("""{"items":[{"id":"settings-album","title":"中文专辑名","artists":["测试艺人"],"track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") || path.endsWith("/playlists") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                         path.endsWith("/libraries") -> json("""{"items":[{"id":"library-1","name":"Library A"},{"id":"library-2","name":"Library B"}]}""")
@@ -70,8 +72,8 @@ class SettingsExperienceTest {
     private fun connect(fixture: Fixture): MusicViewModel {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         runBlocking { vm.connect(fixture.server.url("/").toString(), "settings-test", "public-test-password", true).join() }
-        compose.waitUntil(15_000) { vm.state.value.connected && !vm.state.value.loading && vm.state.value.albums.isNotEmpty() }
-        val discover = if (fixture.language == "zh") "发现" else "Discover"
+        compose.waitUntil(15_000) { vm.state.value.connected && !vm.state.value.loading && !vm.state.value.home?.albums.isNullOrEmpty() }
+        val discover = if (fixture.language == "zh") "推荐" else "For you"
         compose.waitUntil(10_000) { compose.onAllNodesWithText(discover).fetchSemanticsNodes().isNotEmpty() }
         return vm
     }
@@ -442,7 +444,7 @@ class SettingsExperienceTest {
                 compose.onNodeWithText("Recently added albums").assertIsDisplayed()
                 compose.onNodeWithText("Daily mix").assertIsDisplayed()
                 compose.onNodeWithText("中文专辑名").assertIsDisplayed()
-                compose.onNodeWithText("最近添加的专辑").assertDoesNotExist()
+                compose.onNodeWithText("最近加入的专辑").assertDoesNotExist()
                 capture("discovery-localized-en.png")
                 settings()
                 category("account")
@@ -471,10 +473,10 @@ class SettingsExperienceTest {
                 compose.onNodeWithText("缓存与下载").assertIsDisplayed()
                 capture("settings-categories-zh.png")
                 compose.onNodeWithTag("settings-back").performClick()
-                compose.onNodeWithText("最近添加的专辑").assertIsDisplayed()
-                compose.onNodeWithText("每日推荐").assertIsDisplayed()
+                compose.onNodeWithText("最近加入的专辑").assertIsDisplayed()
+                compose.onNodeWithText("每日音乐").assertIsDisplayed()
                 compose.onNodeWithText("中文专辑名").assertIsDisplayed()
-                compose.onNodeWithText("Discover").assertDoesNotExist()
+                compose.onNodeWithText("For you").assertDoesNotExist()
                 capture("discovery-localized-zh.png")
                 compose.runOnIdle { vm.settings.appearance("dark") }
                 compose.onNodeWithTag("appearance-dark").assertExists()

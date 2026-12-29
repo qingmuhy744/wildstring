@@ -1,151 +1,334 @@
 package com.wildstring.app.ui
 
-import com.wildstring.app.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.wildstring.app.data.BookSummary
-import com.wildstring.app.data.friendlyError
-import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.wildstring.app.data.Album
-import com.wildstring.app.data.Track
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wildstring.app.R
+import com.wildstring.app.data.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
-/** New library arrivals and personal listening history have independent ordering and queues. */
-@Composable internal fun DiscoveryPage(vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, openDisplay: () -> Unit, play: (List<Track>, Int) -> Unit, recent: () -> Unit, header: @Composable () -> Unit = {}, albumActions: (Album) -> Unit = {}, trackActions: (Track) -> Unit = {}) {
-    val feedback = LocalTactileFeedback.current
-    val spaces = state.sharing.data?.spaces.orEmpty()
-    val visible = spaces.filter { it.displayed }
-    val bookSpaces = visible.filter { it.kind == "book" }
-    val directory = visible.firstOrNull { it.kind == "podcast" }
-    var books by remember(bookSpaces) { mutableStateOf<List<BookSummary>?>(null) }
-    var bookError by remember(bookSpaces) { mutableStateOf<String?>(null) }
-    var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(bookSpaces, state.shelfRevision, retry) {
-        if (bookSpaces.isEmpty()) return@LaunchedEffect
-        bookError = null
-        try {
-            books = vm.repository.api().books(limit = 6).items
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            bookError = friendlyError(e)
-        }
+/** Library access alone does not imply the library has anything to play. */
+internal val MusicState.hasHomeMusic: Boolean
+    get() = (!librariesSupported || libraries.any { it.displayed }) &&
+        (addedTracks.isNotEmpty() || tracks.isNotEmpty() || !home?.albums.isNullOrEmpty() || home?.resumeTrack != null)
+
+internal fun MusicState.homeTrack(positionMs: Long): Track? {
+    val local = current?.takeIf { song ->
+        !song.isPodcast && song.bookClip == null && song.isAvailable &&
+            (playing || positionMs > 0 && (duration == 0L || positionMs < duration)) &&
+            libraries.any { it.id == song.libraryId && it.displayed }
     }
-    val list = rememberLazyListState()
-    LaunchedEffect(tabReselections) {
-        tabReselections.collect { if (it == "search") list.requestScrollToItem(0) }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-        val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-        val columns = pad && maxWidth >= 760.dp
-        LazyColumn(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-page"), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
-            // Keep the first item keyed when membership arrives after the initial catalog response.
-            item(key = "discovery-header") {
-                if (visible.groupBy { it.kind }.any { it.value.size > 1 }) SpaceStrip(vm, visible)
-                if (spaces.isNotEmpty() && visible.isEmpty()) {
-                    Column(Modifier.padding(20.dp)) {
-                        Text(stringResource(R.string.no_display))
-                        TextButton(openDisplay, Modifier.testTag("open-content-display")) {
-                            Text(stringResource(R.string.content_display))
-                        }
-                    }
-                } else if (spaces.isEmpty() || visible.any { it.kind == "music" }) header()
-            }
-            if (bookSpaces.isNotEmpty()) item(key = "discovery-books") {
-                SectionHeading(stringResource(R.string.nav_books), stringResource(R.string.view_all)) { vm.navigate("books") }
-                when {
-                    bookError != null -> ErrorMessage(checkNotNull(bookError)) { retry++ }
-                    books == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
-                    books.isNullOrEmpty() -> Text(stringResource(R.string.books_empty), Modifier.padding(horizontal = 20.dp))
-                    else -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(books.orEmpty(), key = { it.id }) { book ->
-                            DiscoveryCard(vm, "book", book.id, book.title, book.authors.joinToString(" / "),
-                                vm.repository.bookArtwork(book.id).takeIf { book.hasCover }) { vm.openBookDetail(book.id) }
-                        }
-                    }
-                }
-            }
-            if (directory != null) item(key = "discovery-directory") {
-                SectionHeading(stringResource(R.string.sharing_directory), stringResource(R.string.view_all)) { vm.browseSpace(directory) }
-                val shows = state.sharing.data?.podcasts.orEmpty().take(6)
-                if (shows.isEmpty()) Text(stringResource(R.string.sharing_directory_empty), Modifier.padding(horizontal = 20.dp))
-                else LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(shows, key = { it.id }) { show ->
-                        DiscoveryCard(vm, "podcast", show.id, show.title, show.author, vm.repository.podcastArtwork(show.id)) {
-                            vm.openPodcast(show.id)
-                        }
-                    }
-                }
-            }
-            if (spaces.isNotEmpty() && visible.none { it.kind == "music" }) return@LazyColumn
-            item {
-                SectionHeading(stringResource(R.string.recently_added_albums), stringResource(R.string.view_all)) { vm.recentlyAdded("albums") }
-            }
-            item {
-                if (state.albums.isNotEmpty()) LazyRow(
-                    (if (pad) Modifier.padding(horizontal = 20.dp) else Modifier).testTag("discovery-albums"),
-                    contentPadding = PaddingValues(horizontal = if (pad) 0.dp else 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(state.albums, key = { it.id }) { album ->
-                        Column(Modifier.width(116.dp).catalogInput({ albumActions(album) }, Modifier.combinedClickable(
-                            onClick = { vm.openAlbum(album) },
-                            hapticFeedbackEnabled = false,
-                            onLongClickLabel = stringResource(R.string.album_actions),
-                            onLongClick = { feedback(TactileKind.DragStart); albumActions(album) },
-                        ))) {
-                            Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxWidth().aspectRatio(1f))
-                            Text(album.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(album.artists.joinToString(" / "), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                } else if (!state.loading && state.error == null) Text(if (state.offline) stringResource(R.string.discovery_albums_offline) else stringResource(R.string.discovery_albums_empty), Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            item { Spacer(Modifier.height(6.dp)); SectionHeading(stringResource(R.string.recently_added_tracks), stringResource(R.string.view_all)) { vm.recentlyAdded("tracks") } }
-            if (state.addedTracks.isEmpty() && !state.loading && state.error == null) item {
-                Text(if (state.offline) stringResource(R.string.discovery_added_offline) else stringResource(R.string.discovery_added_empty), Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(state.addedTracks, key = { "added-${it.id}" }) { track ->
-                val playTrack = tactile { play(state.addedTracks, state.addedTracks.indexOf(track)) }
-                DiscoveryTrackRow(vm, track, "added", columns, playTrack) { trackActions(track) }
-            }
-            item { Spacer(Modifier.height(8.dp)); SectionHeading(stringResource(R.string.recently_played), stringResource(R.string.view_more), recent) }
-            if (state.tracks.isEmpty() && !state.loading && state.error == null) item {
-                Text(if (state.offline) stringResource(R.string.discovery_recent_offline) else stringResource(R.string.discovery_recent_empty), Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(state.tracks.take(6), key = { "recent-${it.id}" }) { track ->
-                val playTrack = tactile { play(state.tracks, state.tracks.indexOf(track)) }
-                DiscoveryTrackRow(vm, track, "recent", columns, playTrack) { trackActions(track) }
-            }
-        }
-        if (state.loading && state.albums.isEmpty() && state.tracks.isEmpty()) DiscoverySkeleton()
+    return local ?: home?.resumeTrack?.takeIf { song ->
+        !librariesSupported || libraries.any { it.id == song.libraryId && it.displayed }
     }
 }
 
 @Composable
-private fun DiscoveryCard(vm: MusicViewModel, kind: String, id: String, title: String, by: String?, cover: String?, open: () -> Unit) {
-    Column(Modifier.width(116.dp).testTag("discovery-$kind-$id").clickable(onClick = open),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        LibraryArtwork(vm, kind, cover, Modifier.fillMaxWidth().aspectRatio(1f))
+internal fun DiscoveryPage(
+    vm: MusicViewModel,
+    state: MusicState,
+    tabReselections: Flow<String>,
+    openDisplay: () -> Unit,
+    openFeature: (String) -> Unit,
+    openPlayer: () -> Unit,
+    openBook: (BookSummary, resume: Boolean) -> Unit,
+    albumActions: (Album) -> Unit,
+    trackActions: (Track) -> Unit,
+) {
+    val home = state.home
+    val spaces = state.sharing.data?.spaces
+    val music = state.hasHomeMusic
+    val musicError = state.error.takeIf { !state.librariesSupported || state.libraries.any { it.displayed } }
+    val track = state.homeTrack(vm.position.value)
+    val episode = home?.resumeEpisode
+    val book = home?.resumeBook
+    val resumeCount = listOfNotNull(track, episode, book).size
+    val empty = !music && resumeCount == 0 && home?.episodes.isNullOrEmpty() && home?.books.isNullOrEmpty()
+    // Personal subscriptions remain visible even when the shared directory is hidden.
+    val hidden = empty && !spaces.isNullOrEmpty() && spaces.none { it.displayed }
+    val dailyState by vm.daily.collectAsStateWithLifecycle()
+    val owner = vm.repository.session.cacheScope()
+    val daily = dailyState.takeIf { it.owner == owner }
+    val entries = daily?.batch?.items.orEmpty()
+    val action = remember(owner) { FeatureAction() }
+    val scope = rememberCoroutineScope()
+    val feedback = LocalTactileFeedback.current
+    val cloud by vm.podcastCloud.collectAsStateWithLifecycle()
+    LaunchedEffect(cloud.notice) {
+        cloud.notice?.let { vm.notify(it); vm.clearPodcastQueueNotice() }
+    }
+    LaunchedEffect(owner, music) { if (music) vm.loadDaily() }
+    val list = rememberLazyListState()
+    LaunchedEffect(tabReselections) {
+        tabReselections.collect { if (it == "search") list.requestScrollToItem(0) }
+    }
+    fun playEpisode(item: HomeEpisode) {
+        if (state.current?.podcastEpisodeId == item.id) {
+            if (!state.playing && !state.buffering) vm.toggle()
+            openPlayer()
+        } else vm.playHomeEpisode(item)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+        val columns = pad && maxWidth >= 760.dp
+        val available = minOf(maxWidth, 1040.dp) - 40.dp
+        val cardWidth = when {
+            columns -> (available - 24.dp) / 3
+            pad -> (available - 12.dp) / 2
+            else -> available * .86f
+        }
+        val coverWidth = if (pad) (available - 60.dp) / 6 else (available - 24.dp) / 2.4f
+        LazyColumn(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-page"), state = list,
+            contentPadding = PaddingValues(bottom = 16.dp)) {
+            // Keep a stable first key when a slower response inserts a section above the current one.
+            item("discovery-header") {
+                if (empty && !state.loading && state.homeError == null && musicError == null) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(when {
+                            hidden -> R.string.no_display
+                            spaces != null && spaces.isEmpty() -> R.string.no_memberships
+                            else -> R.string.home_empty
+                        }))
+                        TextButton(openDisplay, Modifier.testTag("open-content-display")) { Text(stringResource(R.string.content_display)) }
+                    }
+                }
+                if (resumeCount > 0) {
+                    SectionHeading(stringResource(R.string.home_continue))
+                    val width = if (!pad && resumeCount == 1) available else cardWidth
+                    LazyRow(Modifier.testTag("home-continue"), contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (track != null) item("music") {
+                            val local = track.id == state.current?.id
+                            HomeCard("home-resume-music", width, track.title,
+                                if (local) track.artist else "${formatTime(home?.positionMs ?: 0L)} · ${track.artist}",
+                                onClick = {
+                                    if (!local) vm.play(listOf(track), positionMs = home?.positionMs)
+                                    else if (!state.playing && !state.buffering) {
+                                        // A restored queue may still be parked at zero. Keep its other entries.
+                                        if (vm.position.value == 0L && home?.resumeTrack?.id == track.id) vm.seek(home.positionMs)
+                                        vm.toggle()
+                                    }
+                                    openPlayer()
+                                }) { Cover(vm, track.coverId, "", Modifier.size(64.dp)) }
+                        }
+                        if (episode != null) item("podcast") {
+                            HomeCard("home-resume-podcast", width, episode.title ?: episode.podcastTitle,
+                                "${formatTime(episode.positionSeconds * 1000L)} · ${episode.podcastTitle}",
+                                onClick = { playEpisode(episode) }) { EpisodeArt(vm, episode) }
+                        }
+                        if (book != null) item("book") {
+                            val read = book.resumeKind == "reading"
+                            val progress = if (read) book.readingProgress else book.listeningProgress
+                            val action = stringResource(if (read) R.string.books_continue_reading_action else R.string.books_continue_listening_action)
+                            HomeCard("home-resume-book", width, book.title,
+                                listOfNotNull(action, progress?.chapterTitle).joinToString(" · "), read,
+                                onClick = { openBook(book, true) }) { BookCoverThumb(vm, book, Modifier.size(44.dp, 64.dp)) }
+                        }
+                    }
+                }
+            }
+            state.homeError?.let { error ->
+                item("home-error") {
+                    Box(Modifier.padding(horizontal = 20.dp).testTag("home-error")) {
+                        ErrorMessage(stringResource(R.string.home_error, error)) { vm.load() }
+                    }
+                }
+            }
+            if (music) {
+                item("home-daily") {
+                    DailyPreviewHeader(vm, daily, action, scope) { openFeature("daily") }
+                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), maxItemsInEachRow = if (columns) 3 else 1,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        entries.take(3).forEachIndexed { index, item ->
+                            val song = item.track
+                            val reason = localizeRecommendationReason(item.reason)
+                            val active = song.id == state.current?.id
+                            Row(Modifier.weight(1f).heightIn(min = 64.dp).testTag("home-daily-${song.id}")
+                                .catalogInput({ trackActions(song) }, Modifier.clickable(onClickLabel = stringResource(R.string.play_named, song.title),
+                                    onClick = tactile { vm.play(entries.map { it.track }, index); openPlayer() }))
+                                .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Cover(vm, song.coverId, "", Modifier.size(48.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                    val subtitle = listOf(song.artist, reason).filter(String::isNotBlank).joinToString(" · ")
+                                    Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (active) PlaybackIndicator(state.playing, state.buffering)
+                                else Text(formatTime(song.durationMs), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (columns && entries.size in 1..2) repeat(3 - entries.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                item("home-music-tools") { MobileShortcuts(discovery = true, open = openFeature) }
+            }
+            if (!home?.episodes.isNullOrEmpty()) item("home-episodes") {
+                SectionHeading(stringResource(R.string.home_episodes)) { vm.navigate("podcast") }
+                LazyRow(Modifier.testTag("home-episodes"), contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(home.episodes, key = { it.id }) { item ->
+                        val width = if (!pad && home.episodes.size == 1) available else cardWidth
+                        HomeCard("home-episode-${item.id}", width, item.title ?: item.podcastTitle, item.podcastTitle,
+                            onClick = { playEpisode(item) }) { EpisodeArt(vm, item) }
+                    }
+                }
+            }
+            if (music && !home?.albums.isNullOrEmpty()) item("discovery-albums") {
+                SectionHeading(stringResource(R.string.recently_added_albums)) { vm.recentlyAdded("albums") }
+                LazyRow(Modifier.testTag("discovery-albums"), contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(home.albums, key = { it.id }) { album ->
+                        CoverCard(Modifier.width(coverWidth).testTag("home-album-${album.id}")
+                            .catalogInput({ albumActions(album) }, Modifier.combinedClickable(
+                                onClick = { vm.openAlbum(album) }, hapticFeedbackEnabled = false,
+                                onLongClickLabel = stringResource(R.string.album_actions),
+                                onLongClick = { feedback(TactileKind.DragStart); albumActions(album) },
+                            )), album.title, album.artists) {
+                            Cover(vm, album.coverTrackId, "", Modifier.fillMaxWidth().aspectRatio(1f))
+                        }
+                    }
+                }
+            }
+            if (!home?.books.isNullOrEmpty()) item("discovery-books") {
+                SectionHeading(stringResource(R.string.home_books)) { vm.navigate("books") }
+                LazyRow(Modifier.testTag("discovery-books"), contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(home.books, key = { it.id }) { item ->
+                        CoverCard(Modifier.width(coverWidth).testTag("discovery-book-${item.id}").clickable { openBook(item, false) },
+                            item.title, item.authors) {
+                            BookCoverThumb(vm, item, Modifier.fillMaxWidth().aspectRatio(.7f))
+                        }
+                    }
+                }
+            }
+            if (musicError != null && state.homeError == null) item {
+                Box(Modifier.padding(horizontal = 20.dp)) { ErrorMessage(musicError) { vm.load() } }
+            }
+            if (!music) return@LazyColumn
+            if (state.addedTracks.isNotEmpty()) item {
+                SectionHeading(stringResource(R.string.recently_added_tracks)) { vm.recentlyAdded("tracks") }
+            }
+            itemsIndexed(state.addedTracks, key = { _, song -> "added-${song.id}" }) { index, song ->
+                val play = tactile { vm.play(state.addedTracks, index); openPlayer() }
+                DiscoveryTrackRow(vm, song, "added", columns, play) { trackActions(song) }
+            }
+            if (state.tracks.isNotEmpty()) item { SectionHeading(stringResource(R.string.recently_played), vm::recent) }
+            itemsIndexed(state.tracks.take(6), key = { _, song -> "recent-${song.id}" }) { index, song ->
+                val play = tactile { vm.play(state.tracks, index); openPlayer() }
+                DiscoveryTrackRow(vm, song, "recent", columns, play) { trackActions(song) }
+            }
+        }
+        if (empty && state.loading && home == null && state.homeError == null) DiscoverySkeleton(cardWidth, coverWidth, columns)
+    }
+}
+
+@Composable
+private fun DailyPreviewHeader(
+    vm: MusicViewModel, state: MusicViewModel.DailyState?, action: FeatureAction,
+    scope: kotlinx.coroutines.CoroutineScope, expand: () -> Unit,
+) {
+    val batch = state?.batch
+    val entries = batch?.items.orEmpty()
+    val name = stringResource(R.string.daily_playlist_name, batch?.date.orEmpty())
+    val saved = stringResource(R.string.daily_saved)
+    Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("home-open-daily").clickable(onClick = expand),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.daily_recommendations), Modifier.semantics { heading() }.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.view_all))
+            }
+            FilledIconButton({ vm.playDaily(entries) }, Modifier.testTag("home-daily-play"), enabled = entries.isNotEmpty()) {
+                Icon(Icons.Default.PlayArrow, stringResource(R.string.play_all))
+            }
+            IconButton({ action.message = null; vm.loadDaily(refresh = true) }, enabled = state?.busy == false && !action.busy) {
+                Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh))
+            }
+            IconButton({ scope.launch { action.run { saveRecommendations(vm, name, entries); action.message = saved } } },
+                enabled = !action.busy && entries.isNotEmpty()) {
+                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.daily_save))
+            }
+        }
+        ActionStatus(action)
+        if (state?.busy != false) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (state.error != null) ErrorMessage(state.error) { vm.loadDaily() }
+        else if (entries.isEmpty()) Text(stringResource(R.string.daily_empty), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun EpisodeArt(vm: MusicViewModel, episode: HomeEpisode) {
+    LibraryArtwork(vm, "podcast", episode.coverUrl?.takeIf(String::isNotBlank)?.let { vm.repository.podcastArtwork(episode.podcastId) },
+        Modifier.size(64.dp))
+}
+
+@Composable
+private fun HomeCard(
+    tag: String, width: Dp, title: String, subtitle: String, read: Boolean = false,
+    onClick: () -> Unit, artwork: @Composable () -> Unit,
+) {
+    Surface(onClick, Modifier.width(width).testTag(tag), shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            artwork()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(if (read) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.PlayArrow,
+                if (read) stringResource(R.string.books_continue_reading_action) else stringResource(R.string.play_named, title),
+                Modifier.padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun CoverCard(modifier: Modifier, title: String, names: List<String>, artwork: @Composable () -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        artwork()
         Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!by.isNullOrBlank()) Text(by, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (names.isNotEmpty()) Text(names.joinToString(" / "), style = MaterialTheme.typography.bodySmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String, viewAll: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (viewAll != null) TextButton(viewAll) { Text(stringResource(R.string.view_all)) }
     }
 }
 
@@ -167,13 +350,5 @@ private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String,
             leadingContent = { Cover(vm, track.coverId, track.title, Modifier.size(48.dp)) },
             trailingContent = { IconButton(play) { Icon(Icons.Default.PlayCircleOutline, stringResource(R.string.play_named, track.title)) } },
             modifier = Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}").catalogInput(actions, Modifier.clickable(onClick = play)).padding(horizontal = 4.dp))
-    }
-}
-
-@Composable private fun SectionHeading(title: String, action: String, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        TextButton(click, Modifier.heightIn(min = 48.dp)) { Text(action) }
     }
 }

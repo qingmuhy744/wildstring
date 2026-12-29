@@ -141,32 +141,12 @@
   height: 100%;
   object-fit: cover;
 }
-.space-strip {
-  display: flex;
-  gap: 12px;
-  overflow-x: auto;
-  padding: 4px;
-  margin: 0 0 16px;
-  scrollbar-width: thin;
-}
-.space-strip button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  flex: none;
-  padding: 4px 12px 4px 4px;
-  background: var(--surface);
-  border-radius: 12px;
-}
-.space-strip button > strong {
-  max-width: 11rem;
-  overflow: hidden;
+.library-filter {
+  max-inline-size: min(100%, 12rem);
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.space-strip button > .ui-icon {
-  color: var(--muted);
+.library-toolbar .toolbar-actions:has(.library-filter) {
+  gap: 8px;
 }
 .space-back {
   display: flex;
@@ -180,7 +160,4 @@
 .sharing-dialog form.sharing-line input[type='search'] {
   flex: 1;
   margin-top: 0;
-}
-.space-strip button:not(:has(img)) > .ui-icon {
-  display: none;
 }

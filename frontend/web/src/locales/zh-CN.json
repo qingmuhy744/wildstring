@@ -1151,7 +1151,7 @@
   },
   "discover": {
     "ai": {
-      "title": "说说你想听的",
+      "title": "找歌",
       "formLabel": "找歌或生成歌单",
       "placeholder": "来几首节奏舒缓的歌，或按心情/流派组成半小时歌单…",
       "connection": "这次找歌使用的连接",
@@ -1176,7 +1176,6 @@
       "defaultTitle": "为你选的歌",
       "noTitle": "曲库中没有可推荐的歌曲"
     },
-    "aria": "音乐发现",
     "daily": {
       "fallbackTitle": "每日推荐",
       "preparing": "正在准备推荐…",
@@ -1203,7 +1202,9 @@
       "queueFull": "播放队列已满，请先移除一些歌曲。",
       "playlistName": "每日推荐 {{date}}",
       "playlistSaved": "已加入「{{name}}」",
-      "generating": "每日推荐正在生成，请稍后刷新。"
+      "generating": "每日推荐正在生成，请稍后刷新。",
+      "collapse": "收起",
+      "expand": "查看全部 {{count}} 首"
     },
     "dialog": {
       "playlist": {
@@ -1275,14 +1276,24 @@
       "reasonLocalKeyword": "本地关键词匹配",
       "reasonLocalPick": "本地曲库候选"
     },
-    "subtitle": "熟悉的旋律，再听一遍；还没遇见的，留一份收歌线索。",
     "tabs": {
       "aria": "发现分类",
-      "daily": "每日推荐",
+      "daily": "每日音乐",
       "rankings": "收听排行",
       "external": "库外推荐"
     },
-    "title": "音乐推荐"
+    "home": {
+      "resume": "继续体验",
+      "episodes": "关注的播客更新",
+      "albums": "最近加入的专辑",
+      "books": "最近加入的书籍",
+      "play": "继续播放 {{title}}",
+      "pause": "暂停 {{title}}",
+      "assistant": "听什么、读什么？问助手",
+      "hidden": "暂无推荐。可在「内容显示」中选择要浏览的库。",
+      "noAccess": "暂无可访问的库。请联系所有者授权，或先关注播客。",
+      "empty": "暂无推荐。添加音乐、书籍或关注播客后，再来看看。"
+    }
   },
   "discoverPage": {
     "devices": {
@@ -1871,9 +1882,8 @@
     "inLibrary": "已在曲库",
     "inLibraryVersions": "已收录 · {{count}} 个版本",
     "chooseVersion": "选择版本",
-    "introAction": "设置收歌建议",
-    "introBody": "开启后按你选择的频率更新，只提供歌曲信息和来源。下载由你安排，放进导入文件夹后再交给曲库处理。",
-    "introTitle": "给下一次收歌，留一点灵感。",
+    "introBody": "可在「推荐偏好」中开启并选择来源。这里只提供歌曲信息，不会自动下载。",
+    "introTitle": "库外推荐已关闭",
     "last": " · 上次 {{date}}",
     "lastfm": "查看 Last.fm 资料 ↗",
     "loading": "正在整理建议…",
@@ -1887,7 +1897,6 @@
     "playLocalAria": "播放已入库 {{name}}",
     "refresh": "换一批收歌建议",
     "reload": "重新读取建议",
-    "settings": "更新频率与来源",
     "appleMusic": "在 Apple Music 查看 ↗",
     "appleCn": "Apple Music 中国大陆榜",
     "appleHk": "Apple Music 香港榜",
@@ -6173,7 +6182,6 @@
     "resultReturned": "投稿已退回",
     "reviewHint": "请核对投稿资料。",
     "resultHint": "查看投稿详情",
-    "myLibraries": "我的库",
     "initialMember": "首位库管理员",
     "myself": "我自己",
     "confirmation": "他人上传需确认入库",
@@ -6206,6 +6214,10 @@
     "removeMissingFavorite": "只从「我喜欢」移除《{{title}}》？如果这首歌不在其他歌单中，将同时删除它的收听记录。",
     "removeMissingEverywhere": "从所有歌单和「我喜欢」移除《{{title}}》？歌曲资料和收听记录将一并删除，无法恢复。",
     "missingGone": "这条失效记录已不可用，请查看更新后的列表。",
-    "confirmReplace": "用 {{artist}} 的《{{target}}》替换《{{title}}》？所有相关歌单、喜欢和收听统计都会更新。"
+    "confirmReplace": "用 {{artist}} 的《{{target}}》替换《{{title}}》？所有相关歌单、喜欢和收听统计都会更新。",
+    "filterMusic": "筛选音乐库",
+    "filterBook": "筛选书库",
+    "allMusic": "全部音乐库",
+    "allBooks": "全部书库"
   }
 }

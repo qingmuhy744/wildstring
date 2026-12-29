@@ -76,12 +76,10 @@ function sourceLink(raw: string | null) {
 export function ExternalRecommendations({
   preferences,
   player,
-  onPreferences,
   onUsage,
 }: {
   preferences: RecommendationPreferences;
   player: Player;
-  onPreferences: () => void;
   onUsage: () => void;
 }) {
   const { t } = useTranslation();
@@ -225,23 +223,22 @@ export function ExternalRecommendations({
     <section className="external-recommendations" aria-label={t('external.aria')}>
       <div className="discovery-heading">
         <h2>{t('external.aria')}</h2>
-        <div className="toolbar-actions">
-          <button type="button" onClick={onPreferences}>
-            {t('external.settings')}
-          </button>
-          <button
-            className="primary"
-            disabled={!enabled || loading || busyIds.size > 0}
-            onClick={() => void load(true)}
-          >
-            <Icon name="refresh" />
-            {loading
-              ? t('external.loading')
-              : batch?.items.length
-                ? t('external.refresh')
-                : t('external.get')}
-          </button>
-        </div>
+        {enabled && (
+          <div className="toolbar-actions">
+            <button
+              className="primary"
+              disabled={loading || busyIds.size > 0}
+              onClick={() => void load(true)}
+            >
+              <Icon name="refresh" />
+              {loading
+                ? t('external.loading')
+                : batch?.items.length
+                  ? t('external.refresh')
+                  : t('external.get')}
+            </button>
+          </div>
+        )}
       </div>
       {error && (
         <p role="alert" className="error">
@@ -262,7 +259,6 @@ export function ExternalRecommendations({
           <div>
             <h3>{t('external.introTitle')}</h3>
             <p className="muted">{t('external.introBody')}</p>
-            <button onClick={onPreferences}>{t('external.introAction')}</button>
           </div>
         </div>
       ) : (

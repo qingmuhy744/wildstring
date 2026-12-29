@@ -50,7 +50,7 @@ internal fun MobileShortcuts(
     open: (String) -> Unit,
 ) {
     val entries = if (discovery) listOf(
-        Triple("daily", stringResource(R.string.daily_recommendations), Icons.Default.AutoAwesome),
+        Triple("ai", stringResource(R.string.home_find_music), Icons.Default.MusicNote),
         Triple("rankings", stringResource(R.string.listening_rankings), Icons.Default.BarChart),
         Triple("external", stringResource(R.string.discover_new_music), Icons.Default.Public)
     ) else listOf(
@@ -186,7 +186,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val musicScope = if (route in setOf("daily", "rankings", "external", "ai")) {
-                        account.selectedLibraryId to account.libraries
+                        account.libraries
                     } else null
                     CompositionLocalProvider(LocalEditorDirty provides dirty) { key(musicScope) { when (route) {
                         "assistant" -> AgentWorkspace(vm, "chat", onOpenAction)

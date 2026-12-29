@@ -19,6 +19,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { bookBackLabel } from './workspace-history';
 import { api, ApiError } from './api';
 import type { ReaderChat, ReaderQuote, ReaderPosition } from './agent-api';
 import { Icon } from './icons';
@@ -1323,7 +1324,7 @@ export function BookReader({
           <div className="book-reader-top-start">
             {onClose && (
               <button type="button" className="book-reader-btn" onClick={onClose}>
-                {t('bookshelf.backToBook')}
+                {bookBackLabel(t)}
               </button>
             )}
             <strong className="book-reader-title">{book.title}</strong>

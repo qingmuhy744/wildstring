@@ -93,6 +93,9 @@ class ContinuousCatalogTest {
                     path == "/api/v1/tracks" || path.matches(Regex("/api/v1/artists/[^/]+/tracks")) -> {
                         if (failRange.get() && url.queryParameter("offset") == "150") MockResponse().setResponseCode(503) else page(if (url.queryParameter("sort") == "added_at") songs.reversed() else songs)
                     }
+                    path == "/api/v1/recommendations/home" -> json(HomeRecommendations(albums = names.mapIndexed { index, name ->
+                        Album("album-$index", name, listOf("演唱者"), 12, null)
+                    }.takeLast(6).reversed()))
                     path == "/api/v1/albums" || path.endsWith("/albums") -> page(names.mapIndexed { index, name -> Album("album-$index", name, listOf("演唱者"), 12, null) }.let { if (url.queryParameter("sort") == "added_at") it.reversed() else it })
                     path == "/api/v1/artists" -> page(names.mapIndexed { index, name -> Artist("artist-$index", name, 257, null) })
                     path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"continuous-v1\"")
@@ -381,10 +384,10 @@ class ContinuousCatalogTest {
         MockWebServer().use { server ->
             fixture(server); val vm = connect(server)
             try {
-                assertEquals("album-256", vm.state.value.albums.first().id)
+                assertEquals("album-256", vm.state.value.home?.albums?.first()?.id)
                 assertEquals("song-256", vm.state.value.addedTracks.first().id)
                 assertEquals("song-0", vm.state.value.tracks.first().id)
-                assertTrue(requests.any { it.startsWith("/api/v1/albums?") && it.contains("sort=added_at") && it.contains("order=desc") })
+                assertTrue(requests.any { it.startsWith("/api/v1/recommendations/home") })
                 assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("sort=added_at") && it.contains("order=desc") })
                 assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("played_only=true") && it.contains("sort=last_played_at") })
                 compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-song-256"))

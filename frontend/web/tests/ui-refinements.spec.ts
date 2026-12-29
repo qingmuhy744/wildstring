@@ -64,7 +64,7 @@ test('推荐用临时歌单展示，更多菜单支持右键与偏好反馈', as
     return route.fulfill({ status: 204 });
   });
   await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   const row = panel.locator('.daily-track').first();
   await expect(row).toBeVisible();
   await expect(page.getByRole('menuitem')).toHaveCount(0);

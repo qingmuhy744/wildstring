@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Static, low-motion placeholders. They keep the final layout stable without a shimmer animation. */
@@ -232,114 +233,63 @@ private fun PadPersonalSkeletonHeader() {
 }
 
 @Composable
-internal fun DiscoverySkeleton(modifier: Modifier = Modifier) {
-    val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-    Surface(modifier.fillMaxSize().testTag("discovery-skeleton"), color = MaterialTheme.colorScheme.background) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            val columns = pad && maxWidth >= 760.dp
-            LazyColumn(
-                Modifier.widthIn(max = 1040.dp).fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                userScrollEnabled = false,
-            ) {
-                item {
-                    Row(
-                        (if (pad) Modifier.widthIn(max = 720.dp) else Modifier)
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        repeat(3) { index ->
-                            SkeletonBlock(
-                                Modifier.weight(1f).height(54.dp).testTag("discovery-skeleton-shortcut-$index"),
-                                RoundedCornerShape(14.dp),
-                            )
-                        }
-                    }
+internal fun DiscoverySkeleton(cardWidth: Dp, coverWidth: Dp, columns: Boolean) {
+    Surface(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-skeleton"), color = MaterialTheme.colorScheme.background) {
+        LazyColumn(userScrollEnabled = false) {
+            item {
+                Box(Modifier.padding(horizontal = 20.dp).height(56.dp), contentAlignment = Alignment.CenterStart) {
+                    SkeletonLine(Modifier.width(96.dp))
                 }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        SkeletonLine(Modifier.width(140.dp), 1f)
-                        SkeletonLine(Modifier.width(56.dp), 1f)
-                    }
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    userScrollEnabled = false) {
+                    items(3) { SkeletonBlock(Modifier.width(cardWidth).height(80.dp), RoundedCornerShape(16.dp)) }
                 }
-                item {
-                    LazyRow(
-                        modifier = if (pad) Modifier.fillMaxWidth().padding(horizontal = 20.dp) else Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = if (pad) 0.dp else 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        userScrollEnabled = false,
-                    ) {
-                        items(8) { index ->
-                            Column(Modifier.width(116.dp).testTag("discovery-skeleton-album-$index")) {
-                                SkeletonBlock(Modifier.size(116.dp))
-                                Spacer(Modifier.height(8.dp))
-                                SkeletonLine(widthFraction = .78f)
-                                Spacer(Modifier.height(6.dp))
-                                SkeletonLine(widthFraction = .52f)
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(56.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    SkeletonLine(Modifier.width(96.dp))
+                    SkeletonLine(Modifier.width(120.dp))
+                }
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), maxItemsInEachRow = if (columns) 3 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(3) { index ->
+                        Row(Modifier.weight(1f)
+                            .height(64.dp).testTag("discovery-skeleton-track-$index"),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SkeletonBlock(Modifier.size(48.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SkeletonLine(widthFraction = .66f)
+                                SkeletonLine(widthFraction = .42f)
                             }
+                            SkeletonLine(Modifier.width(32.dp))
                         }
                     }
                 }
-                item {
-                    Spacer(Modifier.height(4.dp))
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        SkeletonLine(Modifier.width(140.dp), 1f)
-                        SkeletonLine(Modifier.width(56.dp), 1f)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(3) { index ->
+                        SkeletonBlock(Modifier.weight(1f).height(54.dp).testTag("discovery-skeleton-shortcut-$index"))
                     }
                 }
-                items(5) { index ->
-                    DiscoveryTrackSkeletonRow(columns, index)
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(56.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    SkeletonLine(Modifier.width(140.dp))
+                    SkeletonLine(Modifier.width(56.dp))
                 }
-                item {
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        SkeletonLine(Modifier.width(110.dp), 1f)
-                        SkeletonLine(Modifier.width(56.dp), 1f)
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    userScrollEnabled = false) {
+                    items(6) { index ->
+                        Column(Modifier.width(coverWidth).testTag("discovery-skeleton-album-$index"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SkeletonBlock(Modifier.size(coverWidth))
+                            SkeletonLine(widthFraction = .78f)
+                            SkeletonLine(widthFraction = .52f)
+                        }
                     }
                 }
-                items(3) { index ->
-                    DiscoveryTrackSkeletonRow(columns, 5 + index)
-                }
             }
-        }
-    }
-}
-
-@Composable
-private fun DiscoveryTrackSkeletonRow(columns: Boolean, index: Int) {
-    if (columns) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("discovery-skeleton-track-$index"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SkeletonBlock(Modifier.size(48.dp))
-            Box(Modifier.weight(2.4f).padding(start = 16.dp, end = 8.dp)) {
-                SkeletonLine(widthFraction = .66f)
-            }
-            Box(Modifier.weight(1.4f).padding(end = 12.dp)) {
-                SkeletonLine(widthFraction = .58f)
-            }
-            Box(Modifier.weight(1.7f).padding(end = 12.dp)) {
-                SkeletonLine(widthFraction = .64f)
-            }
-            Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) {
-                SkeletonBlock(Modifier.width(38.dp).height(12.dp), RoundedCornerShape(6.dp))
-            }
-        }
-    } else {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("discovery-skeleton-track-$index"),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SkeletonBlock(Modifier.size(48.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkeletonLine(widthFraction = .66f)
-                SkeletonLine(widthFraction = .42f)
-            }
-            SkeletonBlock(Modifier.size(28.dp), CircleShape)
         }
     }
 }

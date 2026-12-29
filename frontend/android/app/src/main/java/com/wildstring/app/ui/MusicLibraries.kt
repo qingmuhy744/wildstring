@@ -7,10 +7,8 @@ import com.wildstring.app.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
@@ -25,7 +23,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -62,16 +62,32 @@ internal fun LibraryArtwork(vm: MusicViewModel, kind: String, url: String?, modi
 }
 
 @Composable
-internal fun SpaceStrip(vm: MusicViewModel, spaces: List<SharingSpace>) {
-    LazyRow(Modifier.fillMaxWidth().testTag("library-covers"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        for (kind in sections.keys) items(spaces.filter { it.kind == kind }, key = { "$kind:${it.id}" }) { space ->
-            Column(Modifier.width(88.dp).testTag("browse-$kind-${space.id}").clickable { vm.browseSpace(space) },
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SpaceCover(vm, space, Modifier.fillMaxWidth().aspectRatio(1f))
-                Text(space.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun SongLibraryFilter(libraries: List<MusicLibrary>, library: MusicLibrary?, chipWidth: Dp, select: (String?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ expanded = true }, Modifier.testTag("music-library-filter")) {
+            Icon(Icons.Default.FilterList, stringResource(R.string.music_filter_library),
+                tint = if (library != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            val options = listOf(null to stringResource(R.string.music_all_libraries)) + libraries.map { it.id to it.name }
+            for ((id, label) in options) {
+                val active = id == library?.id
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = { if (active) Icon(Icons.Default.Check, null) },
+                    modifier = Modifier.testTag("music-library-${id ?: "all"}").semantics { selected = active },
+                    onClick = { expanded = false; select(id) },
+                )
             }
         }
+    }
+    if (library != null) {
+        CatalogChip(
+            library.name, active = true, click = { select(null) },
+            modifier = Modifier.widthIn(max = chipWidth).padding(end = 8.dp).testTag("music-clear-library"),
+            trailing = Icons.Default.Close, trailingDescription = stringResource(R.string.track_info_clear_filter),
+        )
     }
 }
 
@@ -182,8 +198,7 @@ private fun AddPermissionDialog(vm: MusicViewModel, space: SharingSpace, close: 
 @Composable
 internal fun MusicUpload(vm: MusicViewModel, state: MusicState) {
     val targets = state.sharing.data?.spaces.orEmpty().filter {
-        it.kind == "music" && it.acceptsUpload(state.account?.isOwner == true) &&
-            (state.selectedLibraryId == null || state.selectedLibraryId == it.id)
+        it.kind == "music" && it.acceptsUpload(state.account?.isOwner == true)
     }
     if (targets.isEmpty()) return
     val context = LocalContext.current

@@ -7,6 +7,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecommendationContractsTest {
+    @Test fun homeResumesOnlyUnfinishedVisibleMusicAndIgnoresTheTemporaryLibraryFilter() {
+        val remote = Track("remote", "Remote", listOf("A"), null, 60000, libraryId = "a")
+        val local = remote.copy(id = "local", libraryId = "b")
+        val state = MusicState(
+            home = HomeRecommendations(resumeTrack = remote, positionMs = 3000), current = local, duration = 60000,
+            librariesSupported = true, selectedLibraryId = "a",
+            libraries = listOf(MusicLibrary("a", "A", displayed = true), MusicLibrary("b", "B", displayed = true)),
+        )
+        assertEquals(local, state.homeTrack(8000))
+        assertEquals(remote, state.homeTrack(0))
+        assertEquals(remote, state.homeTrack(60000))
+        assertEquals(remote, state.copy(current = local.copy(id = "podcast_ep_1")).homeTrack(8000))
+        assertEquals(remote, state.copy(libraries = state.libraries.take(1)).homeTrack(8000))
+        assertNull(state.copy(libraries = emptyList()).homeTrack(8000))
+        assertFalse(state.copy(libraries = emptyList()).hasHomeMusic)
+        val batch = DailyRecommendations(items = listOf(RecommendationItem(remote), RecommendationItem(local)))
+        assertEquals(batch, batch.authorizedFor(state))
+    }
+
     @Test fun localIsExplicitAndExternalModelUseRequiresSeparateConsent() {
         val gson = networkGson()
         val body = JsonParser.parseString(gson.toJson(DiscoveryRequest("摇滚"))).asJsonObject

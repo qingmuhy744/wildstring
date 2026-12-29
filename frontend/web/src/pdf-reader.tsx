@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { bookBackLabel } from './workspace-history';
 import { api } from './api';
 import { type Book, useCheckpoint } from './book-session';
 import { readPreference, writePreference } from './user-preferences';
@@ -422,7 +423,7 @@ export function PdfReader({
     >
       <header>
         <button type="button" onClick={onClose}>
-          {t('bookshelf.backToBook')}
+          {bookBackLabel(t)}
         </button>
         <strong>{book.title}</strong>
         {path && (

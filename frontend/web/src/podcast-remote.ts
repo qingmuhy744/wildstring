@@ -208,14 +208,14 @@ export function readPodcastEpisode(id: string, signal?: AbortSignal) {
   );
 }
 
-type QueueEpisode = PodcastEpisodeTrackSource & {
+export type QueueEpisode = PodcastEpisodeTrackSource & {
   podcast_id: string;
   podcast_title: string;
   author: string;
   cover_url: string;
 };
 
-function queueTrack(episode: QueueEpisode) {
+export function queueTrack(episode: QueueEpisode) {
   return podcastEpisodeToTrack(episode, {
     id: episode.podcast_id,
     title: episode.podcast_title,

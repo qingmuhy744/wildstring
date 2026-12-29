@@ -31,7 +31,7 @@ class TrackInfoNavigationTest {
 
     @Test fun listenerBrowsesTrackMetadataAndPlaysFilteredWorks() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
-        Fixture().use { fixture ->
+        Fixture(otherLibrary = true).use { fixture ->
             val address = "http://127.0.0.1:${fixture.server.port}/"
             try {
                 val login = compose.runOnIdle {
@@ -41,7 +41,7 @@ class TrackInfoNavigationTest {
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }
                 assertEquals("user", vm.state.value.account?.profile)
-                compose.runOnIdle { vm.browseSpace(SharingSpace("music", LIBRARY, "测试曲库", LibraryRole.Viewer, true, false)) }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks"); vm.filterSongs(LIBRARY) }
                 compose.waitUntil(10_000) { vm.state.value.selectedLibraryId == LIBRARY && !vm.state.value.loading }
                 compose.runOnIdle { vm.search(fixture.rich.title) }
                 waitForTracks(vm, fixture.rich)
@@ -409,7 +409,7 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
                 compose.runOnIdle { vm.play(listOf(fixture.rich), autoplay = false) }
                 compose.waitUntil(10_000) { vm.state.value.current?.id == fixture.rich.id }
-                compose.runOnIdle { vm.browseSpace(SharingSpace("music", OTHER_LIBRARY, "另一曲库", LibraryRole.Viewer, true, false)) }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks"); vm.filterSongs(OTHER_LIBRARY) }
                 compose.waitUntil(10_000) {
                     vm.state.value.selectedLibraryId == OTHER_LIBRARY && !vm.state.value.loading
                 }

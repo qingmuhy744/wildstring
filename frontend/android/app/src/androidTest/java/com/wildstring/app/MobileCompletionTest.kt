@@ -248,6 +248,7 @@ class MobileCompletionTest {
                         return response
                     }
                     if (path.endsWith("/lyrics")) return json("""{"kind":"none","lines":[]}""")
+                    if (path.endsWith("/recommendations/home")) return json("""{"albums":[{"id":"completion-album","library_id":"music","title":"手机测试专辑","artists":["测试艺人"],"track_count":$count,"cover_track_id":null}],"books":[],"episodes":[]}""")
                     if (path.endsWith("/albums")) return json("""{"items":[{"id":"completion-album","library_id":"music","title":"手机测试专辑","artists":["测试艺人"],"track_count":$count,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                     if (path.endsWith("/artists")) return json("""{"items":[{"id":"person","name":"测试艺人","track_count":$count,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                     if (path.endsWith("/tracks")) {

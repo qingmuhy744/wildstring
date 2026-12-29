@@ -15,6 +15,7 @@ SUITES: dict[str, tuple[dict[str, str], list[str]]] = {
     "test-podcast-web": (
         {"WILDSTRING_TEST_PODCAST": "1"},
         [
+            "home-recommendations.spec.ts",
             "organize-inbox-and-web-fixes.spec.ts",
             "podcast-player.spec.ts",
             "podcast-presentation.spec.ts",

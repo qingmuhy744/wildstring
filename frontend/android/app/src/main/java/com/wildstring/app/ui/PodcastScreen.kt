@@ -140,12 +140,9 @@ fun PodcastChannelPage(
     val sharing = state.sharing
     val directory = sharing.data?.directory?.takeIf { it.displayed }
     var directoryOpen by rememberSaveable(owner) { mutableStateOf(false) }
-    LaunchedEffect(state.focusedSpace) {
-        if (state.focusedSpace?.kind == "podcast" && selectedId == null) directoryOpen = true
-    }
     if (directoryOpen) SharedShowsDialog(
         sharing, retry = { vm.refreshSharing() },
-        close = { directoryOpen = false; if (state.focusedSpace?.kind == "podcast") vm.navigate("search") },
+        close = { directoryOpen = false },
         select = { id -> directoryOpen = false; vm.openPodcast(id) },
     )
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone

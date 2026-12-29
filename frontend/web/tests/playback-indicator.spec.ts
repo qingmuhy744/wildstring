@@ -135,7 +135,7 @@ test('播放标识在每日推荐中跟随切歌并在缓冲、后台和暂停�
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await login(page);
   await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   const rows = panel.locator('.daily-track');
   await expect(rows).toHaveCount(2);
   const second = await rows.nth(1).locator('.track-title strong').innerText();

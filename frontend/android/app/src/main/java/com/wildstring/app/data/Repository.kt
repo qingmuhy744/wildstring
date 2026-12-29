@@ -32,7 +32,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 
 const val DISCOVERY_CACHE_TTL = 3600_000L
 
-data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.repo_tab_discover),
+data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.nav_discover),
     val query: String = "", val offset: Int = 0, val collection: String? = null, val collectionId: String? = null,
     val playlist: Playlist? = null, val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val order: String = "asc",
     val libraryId: String? = null, val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null, val artistLibraryId: String? = null) {
@@ -94,7 +94,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         val request = chain.request()
         // The music view must not narrow an existing queue, a personal playlist or another media type.
         val path = request.url.encodedPath.substringAfter("/api/v1/")
-        val scoped = path == "tracks" || path.substringBefore('/') in setOf("albums", "artists", "browse-index", "recommendations", "ai", "agent")
+        val scoped = path == "tracks" || path.substringBefore('/') in setOf("albums", "artists", "browse-index")
         val response = chain.proceed(if (scoped && selection != null && request.header("X-Wildstring-Library") == null) {
             request.newBuilder().header("X-Wildstring-Library", selection).build()
         } else request)
@@ -161,12 +161,11 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     /** A lost assistant response can already have consumed model budget; do not resend POSTs. */
     @Synchronized fun agentApi(): Api {
         val request = session.requestState() ?: throw IOException(AppLanguage.string(R.string.repo_connect_server_first))
-        val library = selectedLibraryId
-        val key = "${request.endpoint}|${request.selection}|$library"
+        val key = "${request.endpoint}|${request.selection}"
         if (cachedAgentKey != key) {
             val scoped = client.newBuilder().retryOnConnectionFailure(false).apply {
                 interceptors().add(0, SelectionRequestInterceptor(request.selection) { session.requestState()?.selection })
-                addInterceptor(libraryInterceptor(session.cacheScope().orEmpty(), library))
+                addInterceptor(libraryInterceptor(session.cacheScope().orEmpty(), null))
             }.build()
             cachedAgentApi = Retrofit.Builder().baseUrl(request.endpoint).client(scoped)
                 .addConverterFactory(GsonConverterFactory.create(networkGson())).build().create(Api::class.java)
@@ -307,19 +306,27 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         return albumDetail(result.text("album_id").ifBlank { album.id })
     }
 
-    /** Daily picks depend on the selected library, so each library keeps its own cached batch. */
+    /** Home uses the displayed libraries. A playing queue retains its own original scope. */
+    private fun dailyKey(library: String? = null) = "catalog:recommendations:daily:$library"
     suspend fun daily(refresh: Boolean = false): DailyRecommendations {
         val owner = session.cacheScope(); requireProfile(owner)
-        val library = selectedLibraryId
-        val key = "catalog:recommendations:daily:$library"
         val revision = cache.catalogRevision
         return agentApi().run { if (refresh) refreshDaily() else daily() }.also { daily ->
             requireProfile(owner)
-            if (selectedLibraryId != library) throw CancellationException(AppLanguage.string(R.string.repo_library_or_permission_changed))
-            save(key, daily, owner, revision)
+            save(dailyKey(), daily, owner, revision)
         }
     }
-    suspend fun cachedDaily(): DailyRecommendations? = saved("catalog:recommendations:daily:$selectedLibraryId", DailyRecommendations::class.java)
+    suspend fun cachedDaily(library: String? = null): DailyRecommendations? = saved(dailyKey(library), DailyRecommendations::class.java)
+    suspend fun cachedHome(): HomeRecommendations? = saved("catalog:recommendations:home", HomeRecommendations::class.java)
+    suspend fun homeRecommendations(): HomeRecommendations {
+        val owner = session.cacheScope()
+        val revision = cache.catalogRevision
+        return api().homeRecommendations().also {
+            requireProfile(owner)
+            save("catalog:recommendations:home", it, owner, revision)
+        }
+    }
+
     suspend fun podcastEpisode(id: String): PodcastEpisode {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastEpisode(id).also { episode ->
@@ -668,11 +675,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         val revision = cache.catalogRevision
         val page = when (query.kind) {
             "discover" -> coroutineScope {
-                val albums = async { api().albums("", limit = 12, sort = "added_at", order = "desc") }
                 val added = async { tracks(sort = "added_at", order = "desc", limit = 6) }
                 val recent = async { tracks(recent = true, limit = 6) }
-                val albumPage = albums.await()
-                CatalogPage(albums = albumPage.items, tracks = recent.await().items, addedTracks = added.await().items, total = albumPage.total)
+                val arrivals = added.await()
+                CatalogPage(tracks = recent.await().items, addedTracks = arrivals.items, total = arrivals.total)
             }
             "albums" -> (if (query.collection == "artists" && query.collectionId != null) api().artistAlbums(url("api", "v1", "artists", query.collectionId, "albums"), query.query, offset = query.offset, role = query.role, sort = query.sort, order = query.order, libraryId = query.artistLibraryId) else api().albums(query.query, offset = query.offset, sort = query.sort, order = query.order)).checked(query).let { CatalogPage(albums = it.items, total = it.total) }
             "artists" -> api().artists(query.query, offset = query.offset, role = query.role).checked(query).let { CatalogPage(artists = it.items, total = it.total) }

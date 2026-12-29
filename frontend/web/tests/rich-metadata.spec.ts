@@ -542,12 +542,9 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
   await page.getByRole('button', { name: `播放 ${title}`, exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain(track.id);
   await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
-  await section(page, '推荐');
-  await page
-    .getByRole('navigation', { name: '我的库' })
-    .getByRole('button', { name: '浏览曲库' })
-    .click();
-  await expect(page.locator('.space-back')).toContainText('浏览曲库');
+  const filter = page.getByRole('combobox', { name: '筛选音乐库' });
+  await filter.selectOption(browsing);
+  await expect(filter).toHaveValue(browsing);
 
   const requests: { path: string; offset: number; limit: number; library?: string }[] = [];
   await page.route(/\/api\/v1\/(?:artists|browse-index)(?:[/?]|$)/, (route) => {

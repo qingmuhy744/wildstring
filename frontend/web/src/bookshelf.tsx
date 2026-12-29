@@ -3,7 +3,7 @@ import { ActionLabel } from './action-label';
 import { PdfContents, PdfReader } from './pdf-reader';
 import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
-import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
+import { bookBackLabel, pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePlaybackPosition } from './playback-state';
 import { useTranslation } from 'react-i18next';
@@ -359,6 +359,7 @@ export function Bookshelf({
   audioSession,
   initialLibraryId = '',
   spaceBack,
+  libraryFilter,
   focusedBook,
   onFocusBookHandled,
   onConnections,
@@ -370,6 +371,7 @@ export function Bookshelf({
   audioSession: BookAudioSession;
   initialLibraryId?: string;
   spaceBack?: ReactNode;
+  libraryFilter?: ReactNode;
   focusedBook?: Book | null;
   onFocusBookHandled?: () => void;
   onConnections: () => void;
@@ -2004,7 +2006,7 @@ export function Bookshelf({
               else changeBook(null);
             }}
           >
-            {t(seriesNameFilter ? 'bookshelf.backToSeries' : 'bookshelf.back')}
+            {bookBackLabel(t, seriesNameFilter ? 'bookshelf.backToSeries' : 'bookshelf.back')}
           </button>
         </div>
       )}
@@ -2820,6 +2822,7 @@ export function Bookshelf({
           status !== 'all' ||
           searchMode === 'notes' ? (
             <div className="bookshelf-controls bookshelf-filter-bar">
+              {libraryFilter}
               <input
                 ref={searchRef}
                 type="search"
@@ -2921,7 +2924,9 @@ export function Bookshelf({
                 </button>
               </div>
             </div>
-          ) : null}
+          ) : (
+            libraryFilter
+          )}
           {seriesOptionsError && (
             <div className="bookshelf-series-heading" role="alert">
               <span>{t('bookshelf.seriesLoadError', { error: seriesOptionsError })}</span>

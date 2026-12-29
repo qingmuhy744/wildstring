@@ -178,6 +178,26 @@ data class LongFormHandoff(
     @SerializedName("chapter_index") val chapterIndex: Int? = null,
     @SerializedName("playback_rate") val playbackRate: Float = 1f,
 )
+data class HomeRecommendations(
+    @SerializedName("resume_track") val resumeTrack: Track? = null,
+    @SerializedName("position_ms") val positionMs: Long = 0,
+    @SerializedName("resume_episode") val resumeEpisode: HomeEpisode? = null,
+    @SerializedName("resume_book") val resumeBook: BookSummary? = null,
+    val episodes: List<HomeEpisode> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val books: List<BookSummary> = emptyList(),
+)
+
+data class HomeEpisode(
+    val id: String,
+    val title: String?,
+    @SerializedName("podcast_id") val podcastId: String,
+    @SerializedName("podcast_title") val podcastTitle: String,
+    @SerializedName("cover_url") val coverUrl: String?,
+    @SerializedName("position_seconds") val positionSeconds: Int = 0,
+    val completed: Boolean = false,
+)
+
 data class RecommendationItem(val track: Track, val reason: String = "",
     @SerializedName("source_ids") val sourceIds: List<String>? = emptyList())
 data class RecommendationSourceStatus(val id: String = "", val status: String = "", val matched: Int = 0,

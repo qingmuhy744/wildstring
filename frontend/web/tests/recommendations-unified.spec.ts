@@ -134,6 +134,8 @@ test('从管理中心返回推荐时，等待每日歌曲加载后恢复滚动�
   }));
   await section(page, '推荐');
   const rows = page.locator('.daily-track');
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('button', { name: '查看全部 20 首' }).click();
   await expect(rows).toHaveCount(20);
   const previous = await page.evaluate(() => {
     window.scrollTo(0, 680);
@@ -155,7 +157,7 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
       finishAI = resolve;
     });
   const { calls, getPreferences } = await fixture(page, holdAI);
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   await expect(panel.getByRole('button', { name: '播放推荐', exact: true })).toBeEnabled();
   await page.screenshot({
     path: `../../artifacts/recommendations-daily-${info.project.name}-light.png`,
@@ -282,7 +284,7 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
       },
     }),
   );
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   await panel.locator('.ai-discover > summary').click();
   const prompt = panel.getByLabel('找歌或生成歌单', { exact: true });
   await prompt.fill('选一些适合周末出行的歌，优先选我曲库里的。');
@@ -383,7 +385,7 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
 
 test('找歌无匹配、连接权限不足和移除末曲都能继续修改原需求', async ({ page }, info) => {
   const { daily } = await fixture(page);
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   await panel.locator('.ai-discover > summary').click();
   const prompt = panel.getByLabel('找歌或生成歌单', { exact: true });
   const submit = panel.getByRole('button', { name: '生成候选' });
@@ -491,15 +493,13 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
 test('库外推荐未开启时保留设置入口', async ({ page }, info) => {
   await fixture(page);
   await page.getByRole('button', { name: '库外推荐', exact: true }).click();
-  await expect(page.getByRole('button', { name: '设置收歌建议' })).toBeVisible();
+  const toggle = page.getByRole('button', { name: '推荐偏好', exact: true });
+  await expect(toggle).toBeVisible();
   await captureExperience(page, 'external-off');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const preferences = page.locator('#recommendation-preferences');
-  await expectInstantFormFocus(
-    page.getByRole('button', { name: '设置收歌建议' }),
-    preferences,
-    page.getByRole('button', { name: '推荐偏好', exact: true }),
-  );
+  await expectInstantFormFocus(toggle, preferences, toggle);
+  await expect(preferences.getByLabel('启用库外收歌建议')).toBeVisible();
   await captureThemes(page, preferences, info, 'preferences', { viewport: true });
 });
 
@@ -695,7 +695,7 @@ test('助手设置提供统一连接管理入口', async ({ page }) => {
   await fixture(page);
   await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await page
-    .getByRole('region', { name: '音乐发现' })
+    .getByRole('region', { name: '推荐' })
     .getByRole('button', { name: '管理模型连接 ↗', exact: true })
     .first()
     .click();
@@ -722,7 +722,7 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
   });
   expect(saved.ok()).toBe(true);
   await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   await panel.locator('.ai-discover > summary').click();
   await expect(panel.getByLabel('这次找歌使用的连接', { exact: true })).toHaveValue('local');
   await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
@@ -827,7 +827,7 @@ test('偏好读取失败时只用本地检索，不会默用付费模型', async
   });
   await section(page, '全部歌曲');
   await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   await expect(panel.getByRole('alert')).toBeVisible();
   await expect(panel.getByRole('button', { name: '推荐偏好', exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: '换一批', exact: true }).click();
@@ -878,7 +878,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
     ).ok(),
   ).toBe(true);
   await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('11');
   await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveValue(
@@ -915,7 +915,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
 
 test('每日推荐点播后台记录接受反馈，成功不留回执，失败仍提示', async ({ page }, info) => {
   const { tracks } = await fixture(page);
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   let count = 0;
   await page.route('**/api/v1/recommendations/feedback', (route) =>
     route.fulfill(++count === 1 ? { status: 204 } : { status: 503, json: {} }),
@@ -936,7 +936,7 @@ test('每日推荐点播后台记录接受反馈，成功不留回执，失败�
 
 test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并保存自选歌单', async ({ page }, info) => {
   const { tracks } = await fixture(page);
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   const savedQueue = () =>
     page.evaluate(() => {
       const key = Object.keys(localStorage).find((key) => key.startsWith('wildstring:playback:'));
@@ -1023,7 +1023,7 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
 
 test('每日推荐加入已有歌单失败保留所选，可重试且不重复创建歌单', async ({ page }) => {
   const { tracks } = await fixture(page);
-  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  const panel = page.getByRole('region', { name: '推荐', exact: true });
   let creates = 0,
     writes = 0;
   const list = {
