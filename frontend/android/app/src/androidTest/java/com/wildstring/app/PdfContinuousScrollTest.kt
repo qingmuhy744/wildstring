@@ -220,7 +220,14 @@ class PdfContinuousScrollTest {
                 val y = next.top + 32f
                 event(MotionEvent.ACTION_DOWN, y, source = InputDevice.SOURCE_STYLUS)
                 event(MotionEvent.ACTION_MOVE, y, source = InputDevice.SOURCE_STYLUS, x = 245f)
+                fun checkInkOnSecondPage() {
+                    strip.draw(Canvas(frame))
+                    assertTrue("The page frame must include the pen stroke",
+                        (200..240).any { frame.getPixel(it, y.toInt()) != Color.YELLOW })
+                }
+                checkInkOnSecondPage()
                 event(MotionEvent.ACTION_UP, y, source = InputDevice.SOURCE_STYLUS, x = 285f)
+                checkInkOnSecondPage()
                 assertTrue(ink[0].strokes.isEmpty())
                 val samples = InkCodec.samples(ink[1].strokes.single(), 2f)
                 assertEquals(.04f, samples.first().y, .003f)

@@ -130,12 +130,10 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation(libs.core)
     implementation(libs.zxing)
-    implementation(libs.ink.authoring)
     implementation(libs.ink.brush)
     implementation(libs.ink.strokes)
     implementation(libs.ink.storage)
     implementation(libs.ink.geometry)
-    implementation(libs.ink.rendering)
     implementation(libs.ink.recognition)
     implementation(libs.commonmark)
     implementation(libs.commonmark.tables)
