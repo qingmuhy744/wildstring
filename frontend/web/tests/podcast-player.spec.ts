@@ -132,13 +132,15 @@ test('待播列表可从节目列表和详情直接打开', async ({ page }, inf
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: '待播列表' });
     const close = dialog.getByRole('button', { name: '关闭', exact: true });
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     await expect(dialog.getByRole('tab').first()).toBeVisible();
     if (!detail) await captureThemes(page, dialog, info, 'podcast-inbox-focus');
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
     await expect(dialog.locator(':focus')).toHaveCount(1);
     await expect(close).not.toBeFocused();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
     await expect(close).toBeFocused();
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog')).toHaveCount(1);

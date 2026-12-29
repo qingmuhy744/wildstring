@@ -1,6 +1,6 @@
 import { InitialMember } from './sharing-access';
-import { SharingDialog, hasRole, useSpaces, type Role } from './sharing';
-import { toast } from 'sonner';
+import { hasRole, useSpaces, type Role } from './sharing';
+import { MusicUploader } from './music-uploader';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, NetworkError } from './api';
@@ -72,10 +72,7 @@ export function LibrarySwitcher({ managerOnly = false }: { managerOnly?: boolean
 
 export function AddMusic({ onChanged }: { onChanged: () => void }) {
   const { t } = useTranslation();
-  const [libraryId, setLibraryId] = useState('');
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
   const targets = useSpaces().filter(
     (space) =>
       space.kind === 'music' &&
@@ -83,93 +80,16 @@ export function AddMusic({ onChanged }: { onChanged: () => void }) {
       space.storage_backend !== 'gdrive' &&
       space.storage_mode !== 'hardlink',
   );
-  const target = targets.find((space) => space.id === libraryId);
   if (!targets.length) return null;
-  async function upload(file: File) {
-    if (!target) return;
-    setBusy(true);
-    const body = new FormData();
-    body.append('file', file);
-    try {
-      const result = await api<{ status: string }>(
-        '/manage/library/upload?library_id=' + encodeURIComponent(target.id),
-        { method: 'POST', body, headers: { 'X-Wildstring-Library': target.id } },
-      );
-      if (result.status === 'pending' || result.status === 'conflict')
-        toast(
-          t(result.status === 'pending' ? 'sharing.submitted' : 'sharing.conflictNotice', {
-            name: target.name,
-          }),
-        );
-      else if (result.status === 'duplicate') toast(t('musicUploader.statusDuplicate'));
-      else {
-        onChanged();
-        toast(t('sharing.added', { name: target.name }));
-      }
-      setOpen(false);
-      setLibraryId('');
-    } catch (reason) {
-      toast.error((reason as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <>
-      <button
-        onClick={() => {
-          setLibraryId('');
-          setOpen(true);
-        }}
-      >
-        {t('sharing.addTrack')}
-      </button>
+      <button onClick={() => setOpen(true)}>{t('sharing.addTrack')}</button>
       {open && (
-        <SharingDialog title={t('sharing.addTrack')} busy={busy} onClose={() => setOpen(false)}>
-          <label>
-            {t('sharing.destination')}
-            <select
-              value={target?.id ?? ''}
-              disabled={busy}
-              onChange={(e) => setLibraryId(e.target.value)}
-            >
-              <option value="">{t('sharing.chooseMusic')}</option>
-              {targets.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {target && (
-            <p>
-              {t(
-                target.require_confirmation && target.role !== 'manager'
-                  ? 'sharing.uploadReview'
-                  : 'sharing.uploadDirect',
-                { name: target.name },
-              )}
-            </p>
-          )}
-          <input
-            type="file"
-            hidden
-            ref={input}
-            accept=".flac,.mp3,.m4a"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void upload(file);
-              e.target.value = '';
-            }}
-          />
-          <button
-            disabled={!target || busy}
-            className="primary"
-            onClick={() => input.current?.click()}
-          >
-            {t(busy ? 'common.loading' : 'musicUploader.selectAudioFiles')}
-          </button>
-        </SharingDialog>
+        <MusicUploader
+          canImport
+          dialog={{ targets, close: () => setOpen(false) }}
+          onUploaded={onChanged}
+        />
       )}
     </>
   );

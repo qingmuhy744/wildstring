@@ -1,25 +1,29 @@
-import { useCallback, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { selectedLibrary } from './library-context';
+import { Icon } from './icons';
+import { SharingDialog, type Space } from './sharing';
+import {
+  managementFiles,
+  addFiles,
+  selectedFiles,
+  droppedFiles,
+  pairMusicFiles,
+  type UploadFile,
+} from './upload-files';
 
-export interface UploadItem {
-  id: string;
-  file: File;
-  relativePath: string;
-  status: 'pending' | 'review' | 'conflict' | 'uploading' | 'imported' | 'duplicate' | 'error';
-  error?: string;
-  targetPath?: string;
-}
-
-const SUPPORTED_EXTENSIONS = new Set(['.mp3', '.flac', '.m4a', '.lrc', '.lryc', '.txt']);
-
-function isSupportedFile(filename: string, cloud: boolean): boolean {
-  const dot = filename.lastIndexOf('.');
-  if (dot === -1) return false;
-  const suffix = filename.slice(dot).toLowerCase();
-  return SUPPORTED_EXTENSIONS.has(suffix) || (cloud && (suffix === '.ogg' || suffix === '.opus'));
-}
+type Status = 'pending' | 'review' | 'conflict' | 'uploading' | 'imported' | 'duplicate' | 'error';
+type UploadItem = UploadFile & { status: Status; error?: string };
+const labels = {
+  pending: 'musicUploader.statusPending',
+  uploading: 'musicUploader.statusUploading',
+  imported: 'musicUploader.statusSuccess',
+  duplicate: 'musicUploader.statusDuplicate',
+  error: 'musicUploader.statusFailed',
+  review: 'sharing.pending',
+  conflict: 'sharing.conflict',
+} as const;
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -28,475 +32,367 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
-interface WebkitEntry {
-  isFile: boolean;
-  isDirectory: boolean;
-  name: string;
-  file: (success: (file: File) => void, error?: (err: unknown) => void) => void;
-  createReader: () => {
-    readEntries: (
-      success: (entries: WebkitEntry[]) => void,
-      error?: (err: unknown) => void,
-    ) => void;
-  };
-}
-
-async function scanFileSystemEntry(
-  entry: WebkitEntry,
-  currentPath: string,
-  cloud: boolean,
-): Promise<{ file: File; relativePath: string }[]> {
-  if (entry.isFile) {
-    return new Promise((resolve) => {
-      entry.file(
-        (file: File) => {
-          const relativePath = currentPath ? `${currentPath}/${file.name}` : file.name;
-          resolve(isSupportedFile(file.name, cloud) ? [{ file, relativePath }] : []);
-        },
-        () => resolve([]),
-      );
-    });
-  }
-  if (entry.isDirectory) {
-    const reader = entry.createReader();
-    const children: WebkitEntry[] = [];
-    const readBatch = async (): Promise<WebkitEntry[]> => {
-      return new Promise((resolve) => {
-        reader.readEntries(
-          (batch) => {
-            if (!batch || batch.length === 0) resolve(children);
-            else {
-              children.push(...batch);
-              readBatch().then(resolve);
-            }
-          },
-          () => resolve(children),
-        );
-      });
-    };
-    const allChildren = await readBatch();
-    const dirPath = currentPath ? `${currentPath}/${entry.name}` : entry.name;
-    const subResults = await Promise.all(
-      allChildren.map((child) => scanFileSystemEntry(child, dirPath, cloud)),
-    );
-    return subResults.flat();
-  }
-  return [];
-}
-
 export function MusicUploader({
   canImport,
   cloud = false,
   onUploaded,
+  dialog,
 }: {
   canImport: boolean;
   cloud?: boolean;
   onUploaded: () => void;
+  dialog?: { targets: Space[]; close: () => void };
 }) {
   const { t } = useTranslation();
+  const [destination, setDestination] = useState('');
   const [items, setItems] = useState<UploadItem[]>([]);
   const [dragActive, setDragActive] = useState(false);
+  const [reading, setReading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [message, setMessage] = useState('');
   const [overrideArtist, setOverrideArtist] = useState('');
   const [overrideAlbum, setOverrideAlbum] = useState('');
-  const [summary, setSummary] = useState<{
-    imported: number;
-    duplicate: number;
-    review: number;
-    conflict: number;
-    error: number;
-  } | null>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
 
-  const folderInputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleSelectedFiles = useCallback(
-    (fileList: FileList | null) => {
-      if (!fileList || fileList.length === 0) return;
-      const added: UploadItem[] = [];
-      for (let i = 0; i < fileList.length; i++) {
-        const file = fileList[i];
-        if (isSupportedFile(file.name, cloud)) {
-          const relativePath =
-            (file as { webkitRelativePath?: string }).webkitRelativePath || file.name;
-          added.push({
-            id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 7)}`,
-            file,
-            relativePath,
-            status: 'pending',
-          });
-        }
-      }
-      if (added.length > 0) {
-        setItems((prev) => [...prev, ...added]);
-        setSummary(null);
-      }
-    },
-    [cloud],
-  );
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      e.preventDefault();
-      setDragActive(false);
-      if (!canImport) return;
-
-      const dataTransfer = e.dataTransfer;
-      const collected: { file: File; relativePath: string }[] = [];
-
-      if (dataTransfer.items && dataTransfer.items.length > 0) {
-        const entryPromises: Promise<{ file: File; relativePath: string }[]>[] = [];
-        for (let i = 0; i < dataTransfer.items.length; i++) {
-          const item = dataTransfer.items[i];
-          const entry = (
-            item as unknown as { webkitGetAsEntry?: () => WebkitEntry | null }
-          ).webkitGetAsEntry?.();
-          if (entry) {
-            entryPromises.push(scanFileSystemEntry(entry, '', cloud));
-          } else {
-            const file = item.getAsFile();
-            if (file && isSupportedFile(file.name, cloud)) {
-              collected.push({ file, relativePath: file.name });
-            }
-          }
-        }
-        const scanned = await Promise.all(entryPromises);
-        for (const list of scanned) collected.push(...list);
-      } else if (dataTransfer.files) {
-        for (let i = 0; i < dataTransfer.files.length; i++) {
-          const file = dataTransfer.files[i];
-          if (isSupportedFile(file.name, cloud)) {
-            collected.push({ file, relativePath: file.name });
-          }
-        }
-      }
-
-      if (collected.length > 0) {
-        const added: UploadItem[] = collected.map(({ file, relativePath }) => ({
-          id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 7)}`,
-          file,
-          relativePath,
-          status: 'pending',
-        }));
-        setItems((prev) => [...prev, ...added]);
-        setSummary(null);
-      }
-    },
-    [canImport, cloud],
-  );
-
-  const startUpload = async () => {
-    if (uploading || items.length === 0 || !canImport) return;
-    setUploading(true);
-    setSummary(null);
-
-    let importedCount = 0;
-    let duplicateCount = 0;
-    let review = 0;
-    let conflict = 0;
-    const libraryId = selectedLibrary();
-    let errorCount = 0;
-
-    const queue = [...items];
-    if (cloud) {
-      const lyric = (item: UploadItem) => /\.(lrc|lryc|txt)$/i.test(item.relativePath);
-      queue.sort((a, b) => Number(lyric(a)) - Number(lyric(b)));
+  const target = dialog?.targets.find((space) => space.id === destination);
+  const libraryId = dialog ? target?.id : selectedLibrary();
+  const locked = uploading || reading;
+  const canPick = canImport && !locked && !!libraryId;
+  const accept = dialog
+    ? addFiles
+    : cloud
+      ? [...managementFiles, '.ogg', '.opus']
+      : managementFiles;
+  function stage(selection: UploadFile[]) {
+    const additions = dialog
+      ? pairMusicFiles(selection)
+      : selection.filter(({ file }) => accept.some((ext) => file.name.toLowerCase().endsWith(ext)));
+    setMessage(additions.length ? '' : t('musicUploader.noAudio'));
+    setItems((previous) => [
+      ...previous,
+      ...additions.map((item) => ({ ...item, status: 'pending' as const })),
+    ]);
+  }
+  async function drop(event: React.DragEvent) {
+    event.preventDefault();
+    setDragActive(false);
+    if (!canPick) return;
+    setReading(true);
+    try {
+      stage(await droppedFiles(event.dataTransfer));
+    } catch {
+      setMessage(t('musicUploader.readFailed'));
+    } finally {
+      setReading(false);
     }
-    const updateItem = (id: string, patch: Partial<UploadItem>) => {
-      setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
-    };
+  }
 
-    const concurrency = cloud ? 1 : 2;
-    let cursor = 0;
+  async function startUpload() {
+    if (!canPick || !libraryId || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setUploading(true);
+    setMessage('');
+    const queue = items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.status === 'pending' || item.status === 'error');
+    if (!dialog) {
+      const lyric = (file: File) => Number(/\.(lrc|lryc|txt)$/i.test(file.name));
+      queue.sort((a, b) => lyric(a.item.file) - lyric(b.item.file));
+    }
+    function update(index: number, status: Status, error?: string) {
+      setItems((prev) => {
+        const next = prev.slice();
+        next[index] = { ...next[index], status, error };
+        return next;
+      });
+    }
 
-    const uploadWorker = async () => {
-      while (cursor < queue.length) {
-        const index = cursor++;
-        const item = queue[index];
-        if (item.status !== 'pending' && item.status !== 'error') continue;
-
-        updateItem(item.id, { status: 'uploading' });
-
-        const formData = new FormData();
-        formData.append('file', item.file);
-        formData.append('relative_path', item.relativePath);
-        if (overrideArtist.trim()) formData.append('override_artist', overrideArtist.trim());
-        if (overrideAlbum.trim()) formData.append('override_album', overrideAlbum.trim());
-
-        // auto_scan on the very last file
-        const isLast = index === queue.length - 1;
-        if (isLast) formData.append('auto_scan', 'true');
-
-        try {
-          const res = await api<{
-            status: string;
-            target_path?: string;
-            detail?: string;
-          }>('/manage/library/upload?library_id=' + encodeURIComponent(libraryId), {
-            method: 'POST',
-            body: formData,
-            ...(cloud ? { timeoutMs: 0 } : {}),
-          });
-
-          if (res.status === 'pending' || res.status === 'conflict') {
-            if (res.status === 'pending') review++;
-            else conflict++;
-            updateItem(item.id, { status: res.status === 'pending' ? 'review' : 'conflict' });
-          } else if (res.status === 'duplicate') {
-            duplicateCount++;
-            updateItem(item.id, { status: 'duplicate', targetPath: res.target_path });
-          } else {
-            importedCount++;
-            updateItem(item.id, { status: 'imported', targetPath: res.target_path });
-          }
-        } catch (err) {
-          errorCount++;
-          const message = err instanceof Error ? err.message : t('musicUploader.uploadFailed');
-          updateItem(item.id, { status: 'error', error: message });
-        }
+    let imported = false;
+    for (const { item, index } of queue) {
+      if (controller.signal.aborted) break;
+      update(index, 'uploading');
+      const body = new FormData();
+      body.append('file', item.file, item.file.name);
+      if (dialog) {
+        body.append('intent', 'add');
+        if (item.lyrics) body.append('lyrics', item.lyrics, item.lyrics.name);
+        if (item.cover) body.append('cover', item.cover, item.cover.name);
+      } else {
+        body.append('relative_path', item.relativePath);
+        if (overrideArtist.trim()) body.append('override_artist', overrideArtist.trim());
+        if (overrideAlbum.trim()) body.append('override_album', overrideAlbum.trim());
       }
-    };
-
-    const workers = Array.from({ length: Math.min(concurrency, queue.length) }, () =>
-      uploadWorker(),
-    );
-    await Promise.all(workers);
-
+      try {
+        const { status } = await api<{ status: 'imported' | 'duplicate' | 'pending' | 'conflict' }>(
+          '/manage/library/upload?library_id=' + encodeURIComponent(libraryId),
+          {
+            method: 'POST',
+            libraryId,
+            body,
+            signal: controller.signal,
+            timeoutMs: 0,
+          },
+        );
+        update(index, status === 'pending' ? 'review' : status);
+        if (status === 'imported') imported = true;
+      } catch (reason) {
+        if (controller.signal.aborted) {
+          update(index, 'pending');
+          break;
+        }
+        update(
+          index,
+          'error',
+          reason instanceof Error ? reason.message : t('musicUploader.uploadFailed'),
+        );
+      }
+    }
+    active.current = null;
     setUploading(false);
-    setSummary({
-      review,
-      conflict,
-      imported: importedCount,
-      duplicate: duplicateCount,
-      error: errorCount,
-    });
-    onUploaded();
-  };
+    if (controller.signal.aborted) setMessage(t('musicUploader.stopped'));
+    if (imported) onUploaded();
+  }
 
-  const clearItems = () => {
-    if (uploading) return;
-    setItems([]);
-    setSummary(null);
-  };
+  const pending = items.filter((i) => i.status === 'pending').length;
+  const failed = items.filter((i) => i.status === 'error').length;
+  const completed = items.length - pending - items.filter((i) => i.status === 'uploading').length;
+  const total = items.reduce(
+    (n, i) => n + i.file.size + (i.lyrics?.size ?? 0) + (i.cover?.size ?? 0),
+    0,
+  );
+  const actions = uploading ? (
+    <>
+      <span className="tnum" role="status">
+        {t('musicUploader.uploadingProgress', { completed, total: items.length })}
+      </span>
+      <button type="button" onClick={() => active.current?.abort()}>
+        {t('musicUploader.cancel')}
+      </button>
+    </>
+  ) : pending || failed ? (
+    <button
+      type="button"
+      className="primary"
+      disabled={!canPick}
+      onClick={() => void startUpload()}
+    >
+      {t(pending ? 'musicUploader.startUpload' : 'musicUploader.retry', { count: failed })}
+    </button>
+  ) : dialog && items.length ? (
+    <button type="button" className="primary" onClick={dialog.close}>
+      {t('common.close')}
+    </button>
+  ) : null;
 
-  const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0);
-  const completedCount = items.filter(
-    (i) => i.status !== 'pending' && i.status !== 'uploading',
-  ).length;
-  const progressPercent = items.length > 0 ? Math.round((completedCount / items.length) * 100) : 0;
-
-  return (
-    <section className="management-card music-uploader" aria-label={t('musicUploader.sectionAria')}>
-      <span className="eyebrow">{t('musicUploader.eyebrow')}</span>
-      <h2>{t('musicUploader.title')}</h2>
-
-      {/* Hidden file inputs */}
+  const body = (
+    <>
       <input
-        ref={folderInputRef}
         type="file"
+        hidden
+        ref={folder}
         webkitdirectory=""
-        {...({ directory: '' } as { directory?: string })}
         multiple
-        style={{ display: 'none' }}
+        disabled={!canPick}
         onChange={(e) => {
-          handleSelectedFiles(e.target.files);
+          if (e.target.files?.length) stage(selectedFiles(e.target.files));
           e.target.value = '';
         }}
       />
       <input
-        ref={fileInputRef}
         type="file"
-        accept={[...SUPPORTED_EXTENSIONS, ...(cloud ? ['.ogg', '.opus'] : [])].join(',')}
+        hidden
+        ref={files}
+        accept={accept.join(',')}
         multiple
-        style={{ display: 'none' }}
+        disabled={!canPick}
         onChange={(e) => {
-          handleSelectedFiles(e.target.files);
+          if (e.target.files?.length) stage(selectedFiles(e.target.files));
           e.target.value = '';
         }}
       />
-
-      {/* Dropzone */}
       <div
-        className={`upload-dropzone ${dragActive ? 'drag-active' : ''}`}
+        className={`upload-dropzone` + (dragActive ? ' drag-active' : '')}
         onDragOver={(e) => {
           e.preventDefault();
-          setDragActive(true);
+          if (canPick) setDragActive(true);
         }}
         onDragLeave={() => setDragActive(false)}
-        onDrop={handleDrop}
+        onDrop={drop}
       >
         <div className="dropzone-content">
-          <span className="dropzone-icon" aria-hidden="true">
-            📂
+          <strong>{t(reading ? 'common.loading' : 'musicUploader.dropzonePrompt')}</strong>
+          <span className="muted">
+            {t(dialog ? 'musicUploader.companions' : 'musicUploader.dropzoneFormats')}
           </span>
-          <p>
-            <strong>{t('musicUploader.dropzonePrompt')}</strong>
-          </p>
-          <span className="muted dropzone-formats">{t('musicUploader.dropzoneFormats')}</span>
           <div className="dropzone-buttons">
             <button
               type="button"
-              className="primary"
-              disabled={!canImport || uploading}
-              onClick={() => folderInputRef.current?.click()}
+              disabled={!canPick}
+              className={items.length ? '' : 'primary'}
+              onClick={() => files.current?.click()}
             >
-              {t('musicUploader.selectFolder')}
-            </button>
-            <button
-              type="button"
-              disabled={!canImport || uploading}
-              onClick={() => fileInputRef.current?.click()}
-            >
+              <Icon name="music" />
               {t('musicUploader.selectAudioFiles')}
+            </button>
+            <button type="button" disabled={!canPick} onClick={() => folder.current?.click()}>
+              <Icon name="folder" />
+              {t('musicUploader.selectFolder')}
             </button>
           </div>
         </div>
       </div>
-
-      {/* Staging & Upload list */}
+      {message && (
+        <p role="status" className="muted">
+          {message}
+        </p>
+      )}
       {items.length > 0 && (
         <div className="upload-queue-panel">
           <div className="queue-header">
-            <div>
-              <strong>{t('musicUploader.queueTitle')}</strong>
-              <span className="muted">
-                {t('musicUploader.queueSummary', {
-                  count: items.length,
-                  size: formatBytes(totalBytes),
-                })}
-              </span>
-            </div>
-            {!uploading && (
-              <button type="button" onClick={clearItems} className="text-button">
+            <strong className="tnum">
+              {t(dialog ? 'musicUploader.tracks' : 'musicUploader.queueSummary', {
+                count: items.length,
+                size: formatBytes(total),
+              })}
+            </strong>
+            {!locked && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setItems([]);
+                  setMessage('');
+                }}
+              >
                 {t('musicUploader.clearList')}
               </button>
             )}
           </div>
-
-          {/* Quick Override Fields (Second line of defense) */}
-          <div className="upload-overrides">
-            <details>
-              <summary>{t('musicUploader.overrideSummary')}</summary>
-              <div className="overrides-form">
-                <label>
-                  <span>{t('musicUploader.overrideArtistLabel')}</span>
-                  <input
-                    type="text"
-                    value={overrideArtist}
-                    placeholder={t('musicUploader.overrideArtistPlaceholder')}
-                    disabled={uploading}
-                    onChange={(e) => setOverrideArtist(e.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>{t('musicUploader.overrideAlbumLabel')}</span>
-                  <input
-                    type="text"
-                    value={overrideAlbum}
-                    placeholder={t('musicUploader.overrideAlbumPlaceholder')}
-                    disabled={uploading}
-                    onChange={(e) => setOverrideAlbum(e.target.value)}
-                  />
-                </label>
-              </div>
-            </details>
-          </div>
-
-          {/* Progress bar */}
+          {!dialog && (
+            <div className="upload-overrides">
+              <details>
+                <summary>{t('musicUploader.overrideSummary')}</summary>
+                <div className="overrides-form">
+                  <label>
+                    <span>{t('musicUploader.overrideArtistLabel')}</span>
+                    <input
+                      type="text"
+                      value={overrideArtist}
+                      placeholder={t('musicUploader.overrideArtistPlaceholder')}
+                      disabled={uploading}
+                      onChange={(e) => setOverrideArtist(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t('musicUploader.overrideAlbumLabel')}</span>
+                    <input
+                      type="text"
+                      value={overrideAlbum}
+                      placeholder={t('musicUploader.overrideAlbumPlaceholder')}
+                      disabled={uploading}
+                      onChange={(e) => setOverrideAlbum(e.target.value)}
+                    />
+                  </label>
+                </div>
+              </details>
+            </div>
+          )}
           {uploading && (
-            <div className="upload-progress-bar-wrapper">
-              <div className="progress-info">
-                <span>{t('musicUploader.uploading')}</span>
-                <span>
-                  {completedCount} / {items.length} ({progressPercent}%)
-                </span>
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-              </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: (100 * completed) / items.length + '%' }}
+              />
             </div>
           )}
-
-          {/* Summary */}
-          {summary && (
-            <div className="upload-summary-box" role="status">
-              <span>
-                {t('musicUploader.summaryPrefix')}
-                <strong>{summary.imported}</strong>
-                {t('musicUploader.summaryImported')} <strong>{summary.duplicate}</strong>
-                {t('musicUploader.summaryDuplicate')}
-                {summary.review > 0 && t('sharing.reviewCount', { count: summary.review })}
-                {summary.conflict > 0 && t('sharing.conflictCount', { count: summary.conflict })}
-                {summary.error > 0 && t('musicUploader.summaryFailed', { count: summary.error })}
-                {t('musicUploader.summaryPeriod')}
-              </span>
-            </div>
+          {!uploading && completed > 0 && (
+            <p role="status" className="upload-results tnum">
+              {(['imported', 'duplicate', 'review', 'conflict', 'error'] as const).map((status) => {
+                const count = items.filter((i) => i.status === status).length;
+                return count ? (
+                  <span key={status}>
+                    {t(labels[status])} {count}
+                  </span>
+                ) : null;
+              })}
+            </p>
           )}
-
-          {/* Item list */}
           <div className="upload-item-list">
-            {items.map((item) => (
-              <div className="upload-item-row" key={item.id}>
+            {items.map((item, index) => (
+              <div className="upload-item-row" key={index}>
                 <div className="item-meta">
                   <span className="item-name" title={item.relativePath}>
                     {item.relativePath}
                   </span>
-                  <span className="item-size muted">{formatBytes(item.file.size)}</span>
+                  <span className="item-size muted tnum">
+                    {[
+                      formatBytes(item.file.size),
+                      item.lyrics && t('musicUploader.lyrics'),
+                      item.cover && t('musicUploader.cover'),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
                 </div>
-                <div className="item-status">
-                  {item.status === 'pending' && (
-                    <span className="status-tag pending">{t('musicUploader.statusPending')}</span>
-                  )}
-                  {item.status === 'uploading' && (
-                    <span className="status-tag uploading">
-                      {t('musicUploader.statusUploading')}
-                    </span>
-                  )}
-                  {(item.status === 'review' || item.status === 'conflict') && (
-                    <span className="status-tag pending">
-                      {t(item.status === 'review' ? 'sharing.pending' : 'sharing.conflict')}
-                    </span>
-                  )}
-                  {item.status === 'imported' && (
-                    <span className="status-tag success">{t('musicUploader.statusSuccess')}</span>
-                  )}
-                  {item.status === 'duplicate' && (
-                    <span className="status-tag duplicate">
-                      {t('musicUploader.statusDuplicate')}
-                    </span>
-                  )}
-                  {item.status === 'error' && (
-                    <span className="status-tag error" title={item.error}>
-                      ✕ {item.error || t('musicUploader.statusFailed')}
-                    </span>
-                  )}
-                </div>
+                <span className={'status-tag ' + item.status}>
+                  {item.error || t(labels[item.status])}
+                </span>
               </div>
             ))}
           </div>
-
-          {/* Action button */}
-          <div className="source-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={
-                uploading ||
-                !canImport ||
-                items.every((i) => i.status !== 'pending' && i.status !== 'error')
-              }
-              onClick={() => void startUpload()}
-            >
-              {uploading
-                ? t('musicUploader.uploadingProgress', {
-                    completed: completedCount,
-                    total: items.length,
-                  })
-                : t('musicUploader.startUpload')}
-            </button>
-          </div>
+          {!dialog && actions && <div className="source-actions">{actions}</div>}
         </div>
       )}
+    </>
+  );
+  if (dialog)
+    return (
+      <SharingDialog
+        title={t('sharing.addTrack')}
+        footer={actions}
+        onClose={() => {
+          if ((uploading || pending || failed) && !window.confirm(t('musicUploader.discard')))
+            return;
+          dialog.close();
+        }}
+      >
+        <label>
+          {t('sharing.destination')}
+          <select
+            value={target?.id ?? ''}
+            disabled={locked || !!items.length}
+            onChange={(e) => setDestination(e.target.value)}
+          >
+            <option value="">{t('sharing.chooseMusic')}</option>
+            {dialog.targets.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {target && (
+          <p className="muted">
+            {t(
+              target.require_confirmation && target.role !== 'manager'
+                ? 'sharing.uploadReview'
+                : 'sharing.uploadDirect',
+              { name: target.name },
+            )}
+          </p>
+        )}
+        {body}
+      </SharingDialog>
+    );
+  return (
+    <section className="management-card music-uploader" aria-label={t('musicUploader.sectionAria')}>
+      <span className="eyebrow">{t('musicUploader.eyebrow')}</span>
+      <h2>{t('musicUploader.title')}</h2>
+      {body}
     </section>
   );
 }

@@ -1302,6 +1302,7 @@ export function BookReader({
       className={`book-reader ${dark ? 'book-reader-dark' : ''}`}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (event.currentTarget.querySelector('dialog:modal')) return;
         if (selection || activeMark) {
           setSelection(null);
           setDraftNoteMode(false);

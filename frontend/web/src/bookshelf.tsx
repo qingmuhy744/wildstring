@@ -41,6 +41,7 @@ import {
   type BookAudioSession,
 } from './book-session';
 import { Icon } from './icons';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import './bookshelf.css';
 import {
@@ -245,21 +246,16 @@ function BookEditDialog({
       aria-labelledby="book-edit-title"
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!pending) onClose();
       }}
     >
-      <header className="scroll-dialog-header editor-heading">
-        <h2 id="book-edit-title">{t('bookshelf.editBook')}</h2>
-        <button
-          type="button"
-          className="dialog-close"
-          aria-label={t('common.close')}
-          disabled={pending}
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </button>
-      </header>
+      <DialogTitleBar
+        title={t('bookshelf.editBook')}
+        titleId="book-edit-title"
+        onClose={onClose}
+        disabled={pending}
+      />
+
       <div className="scroll-dialog-body">{children}</div>
       <footer className="scroll-dialog-footer editor-footer">
         {error && (
@@ -1639,6 +1635,7 @@ export function Bookshelf({
         aria-label={selected.title}
         ref={readerDialog}
         onCancel={(event) => {
+          if (event.target !== event.currentTarget) return;
           event.preventDefault();
           closeReader();
         }}

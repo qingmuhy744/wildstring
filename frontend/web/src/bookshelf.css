@@ -489,9 +489,6 @@
 dialog.book-edit-panel {
   width: min(52rem, calc(100vw - 2rem));
 }
-.book-edit-panel .editor-heading {
-  align-items: center;
-}
 .book-edit-panel .book-edit-row:first-child {
   padding-block-start: 0;
 }
@@ -642,7 +639,7 @@ dialog.book-edit-panel {
   width: min(100% - 2rem, 48rem);
   margin-inline: auto;
 }
-.book-reader-layout .book-reader button,
+.book-reader-layout .book-reader button:where(:not(.dialog-close)),
 .book-reader-layout .book-reader select,
 .book-reader-layout .book-reader textarea,
 .book-reader-layout
@@ -652,7 +649,7 @@ dialog.book-edit-panel {
   color: var(--text);
   min-block-size: 2.25rem;
 }
-.book-reader-layout .book-reader button {
+.book-reader-layout .book-reader button:where(:not(.dialog-close)) {
   padding: 0.4rem 0.75rem;
   font-size: 0.8125rem;
   background: transparent;
@@ -662,7 +659,7 @@ dialog.book-edit-panel {
   border-color: var(--accent);
   color: var(--on-accent);
 }
-.book-reader-layout .book-reader button:not(.primary):hover {
+.book-reader-layout .book-reader button:not(.primary, .dialog-close):hover {
   background: var(--bg-hover);
   color: var(--text);
 }
@@ -1028,15 +1025,6 @@ dialog.book-edit-panel {
 .reader-fonts-dialog {
   max-width: min(32rem, calc(100vw - 2rem));
 }
-.reader-fonts-dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-.reader-fonts-dialog-head h2 {
-  margin: 0;
-}
 .reader-font-upload {
   display: flex;
   flex-wrap: wrap;
@@ -1076,7 +1064,7 @@ dialog.book-edit-panel {
   color: var(--danger);
   margin: 0.5rem 0;
 }
-.book-reader-layout .book-reader .reader-chat-head .dialog-close,
+.book-reader-layout .book-reader .reader-chat-head .panel-close,
 .book-reader-layout .book-reader .reader-quote button {
   display: grid;
   place-items: center;
@@ -1821,13 +1809,13 @@ dialog.book-edit-panel {
   backdrop-filter: blur(4px);
 }
 
-.book-batch-dialog form,
+.book-batch-dialog .scroll-dialog-body,
 .book-batch-fields {
   display: grid;
   gap: 0.75rem;
 }
 
-.book-batch-dialog :is(h2, p, fieldset) {
+.book-batch-dialog :is(p, fieldset) {
   margin: 0;
 }
 

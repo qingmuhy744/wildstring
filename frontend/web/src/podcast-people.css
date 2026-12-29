@@ -83,8 +83,9 @@ dialog.people-dialog {
   background: var(--modal-backdrop);
   backdrop-filter: blur(4px);
 }
-.people-dialog .editor-heading h2 {
-  font-size: 20px;
+.people-dialog #person-name {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
 }
 .people-dialog .primary {
   border-radius: 999px;
@@ -98,18 +99,6 @@ dialog.people-dialog {
 
 dialog.show-people {
   width: min(680px, calc(100vw - 32px));
-}
-.show-people .scroll-dialog-header {
-  display: block;
-}
-.show-people .editor-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.show-people .editor-heading h2 {
-  margin: 0;
 }
 .show-people .muted,
 .show-people-item > span {

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenDrafts, AgentConnection, BookCurationJob } from './agent-api';
 import { api, errorCodeMessage } from './api';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { connectionLabel } from './model-connection';
 import { notifyInboxChanged } from './notifications';
@@ -256,12 +257,8 @@ export function BookCurationBatchDialog({
         onClose();
       }}
     >
-      <header className="book-chapter-dialog-header">
-        <h2 id={titleId}>{t('bookCurationBatch.title')}</h2>
-        <button type="button" onClick={onClose}>
-          {t('common.close')}
-        </button>
-      </header>
+      <DialogTitleBar title={t('bookCurationBatch.title')} titleId={titleId} onClose={onClose} />
+
       <form className="book-curation-batch-form" noValidate onSubmit={submit}>
         <div className="book-curation-body" aria-busy={batch.running}>
           {mixed ? (

@@ -153,7 +153,6 @@ function OrderEditor({
   return (
     <DesktopDialog className="order-editor" title={t('order.edit')} close={close} busy={saving}>
       <header>
-        <h2>{t('order.edit')}</h2>
         <span className="ellipsis">{playlist.name}</span>
       </header>
       {error && (

@@ -1,13 +1,18 @@
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
-import { api, NetworkError, type Track } from './api';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Menu } from '@base-ui/react/menu';
+import { Cover } from './cover';
+import { Icon } from './icons';
+import { api, artist, NetworkError, type Track } from './api';
 import { OnlineMetadataMatcher } from './online-metadata-matcher';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
 import { EditHistory } from './edit-history';
 import { LyricsEditor } from './lyrics-editor';
 import { splitMultiValue } from './metadata-parser';
 import type { Player } from './player';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
+import './metadata-editor.css';
 import { openModalDialog } from './modal-dialog';
 import {
   changedFields,
@@ -81,7 +86,47 @@ const labelKeys: Record<keyof MetadataFields, string> = {
   artist_credit: 'metadataEditor.fieldArtistCredit',
   album_artist_credit: 'metadataEditor.fieldAlbumArtistCredit',
 };
-const fields = Object.keys(labelKeys) as (keyof MetadataFields)[];
+type Field = keyof MetadataFields;
+const primaryFields: Field[] = [
+  'title',
+  'artists',
+  'album',
+  'album_artists',
+  'track_number',
+  'disc_number',
+  'genres',
+  'release_date',
+];
+const sections = [
+  {
+    name: 'metadataEditor.credits',
+    hint: 'metadataEditor.creditsHint',
+    icon: 'microphone',
+    fields: [
+      'lyricists',
+      'composers',
+      'arrangers',
+      'vocalists',
+      'artist_credit',
+      'album_artist_credit',
+    ],
+  },
+  {
+    name: 'metadataEditor.release',
+    hint: 'metadataEditor.releaseHint',
+    icon: 'tag',
+    fields: [
+      'track_total',
+      'disc_total',
+      'original_date',
+      'label',
+      'catalog_number',
+      'tags',
+      'description',
+    ],
+  },
+] as const;
+const fields: Field[] = [...primaryFields, ...sections.flatMap((section) => section.fields)];
 const listFields = new Set<string>([
   'artists',
   'album_artists',
@@ -120,8 +165,17 @@ export function MetadataEditor({
   const [values, setValues] = useState<Record<string, string>>({});
   const [overridden, setOverridden] = useState<string[]>([]);
   const [fillNotice, setFillNotice] = useState('');
-  const [preview, setPreview] = useState(false),
-    [busy, setBusy] = useState(false),
+  const [panel, setPanel] = useState<'edit' | 'preview' | 'match'>('edit');
+  const preview = panel === 'preview';
+  const editing = tab === 'metadata' && panel === 'edit';
+  const [compare, setCompare] = useState(false);
+  const [confirmation, setConfirmation] = useState<'exit' | 'reset'>();
+  const confirmDialog = useRef<HTMLDialogElement>(null);
+  const confirmTitle = useId();
+  const fieldPrefix = useId();
+  const lastField = useRef<HTMLElement | null>(null);
+  const editScroll = useRef(0);
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [showFileInfo, setShowFileInfo] = useState(false);
   const [recovery, setRecovery] = useState<Recovery<MetadataRecord>>();
@@ -130,52 +184,66 @@ export function MetadataEditor({
   const [choices, setChoices] = useState<Choices>({});
   const [checkAgain, setCheckAgain] = useState<() => void>();
   const [lyricsState, setLyricsState] = useState({ dirty: false, busy: false });
-  useEffect(() => {
-    scrollBody.current?.scrollTo(0, 0);
-  }, [tab, preview]);
+  useLayoutEffect(() => {
+    if (confirmation) return openModalDialog(confirmDialog.current);
+  }, [confirmation]);
+  useLayoutEffect(() => {
+    scrollBody.current!.scrollTop = editing ? editScroll.current : 0;
+  }, [tab, panel]);
+
+  function leaveForm(destination: 'lyrics' | 'history' | 'match' | 'preview') {
+    if (editing) editScroll.current = scrollBody.current!.scrollTop;
+    if (destination === 'lyrics' || destination === 'history') setTab(destination);
+    else setPanel(destination);
+  }
+
+  function switchView(next: boolean) {
+    if (compare === next) return;
+    const body = scrollBody.current!;
+    const { top, bottom } = body.getBoundingClientRect();
+    const field = lastField.current?.getBoundingClientRect();
+    const focused = field && field.bottom > top && field.top < bottom ? lastField.current : null;
+    const anchor =
+      focused ??
+      Array.from(body.querySelectorAll('.song-field, summary')).find(
+        (item) => item.getBoundingClientRect().bottom > top + 20,
+      );
+    const before = anchor?.getBoundingClientRect().top;
+    const offset = body.scrollTop;
+    flushSync(() => setCompare(next));
+    if (offset && anchor && before !== undefined)
+      body.scrollTop = offset + anchor.getBoundingClientRect().top - before;
+    focused?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
+
+  function setField(key: Field, value: string, restore = false) {
+    setFillNotice('');
+    setValues({ ...values, [key]: value });
+    setOverridden((keys) =>
+      restore ? keys.filter((k) => k !== key) : [...new Set([...keys, key])],
+    );
+  }
 
   const handleApplyOnlineSuggestion = (fieldsData: Record<string, unknown>) => {
     const nextValues = { ...values };
     const changedKeys: string[] = [];
 
-    const fieldMap: Record<string, string> = {
-      title: 'title',
-      artists: 'artists',
-      album: 'album',
-      album_artists: 'album_artists',
-      track_number: 'track_number',
-      disc_number: 'disc_number',
-      release_date: 'release_date',
-      original_date: 'original_date',
-      genres: 'genres',
-      tags: 'tags',
-      label: 'label',
-      catalog_number: 'catalog_number',
-      description: 'description',
-      composers: 'composers',
-      lyricists: 'lyricists',
-      arrangers: 'arrangers',
-      vocalists: 'vocalists',
-      track_total: 'track_total',
-      disc_total: 'disc_total',
-    };
-
-    for (const [key, targetKey] of Object.entries(fieldMap)) {
-      if (fieldsData[key] !== undefined && fieldsData[key] !== null) {
-        const val = fieldsData[key];
-        if (Array.isArray(val)) {
-          nextValues[targetKey] = val.join('\n');
-          changedKeys.push(targetKey);
-        } else if (typeof val === 'string' || typeof val === 'number') {
-          nextValues[targetKey] = String(val);
-          changedKeys.push(targetKey);
-        }
+    for (const key of fields) {
+      const value = fieldsData[key];
+      if (Array.isArray(value) || typeof value === 'string' || typeof value === 'number') {
+        nextValues[key] = display(value);
+        changedKeys.push(key);
       }
     }
 
     setValues(nextValues);
     setOverridden((prev) => Array.from(new Set([...prev, ...changedKeys])));
     setFillNotice(t('metadataEditor.fillNotice'));
+    setPanel('edit');
+    for (const key of changedKeys) {
+      const details = document.getElementById(fieldPrefix + key)?.closest('details');
+      if (details) details.open = true;
+    }
   };
   function load() {
     request.current?.abort();
@@ -192,7 +260,8 @@ export function MetadataEditor({
         setRecord(data);
         setValues(Object.fromEntries(fields.map((key) => [key, display(data.effective[key])])));
         setOverridden(Object.keys(data.overrides));
-        setPreview(false);
+        setPanel('edit');
+        setFillNotice('');
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setError(reason.message);
@@ -219,7 +288,12 @@ export function MetadataEditor({
     overrides[key] = listFields.has(key)
       ? value === display(record?.effective[key as keyof MetadataFields])
         ? record?.effective[key as keyof MetadataFields]
-        : splitMultiValue(value)
+        : key === 'genres' || key === 'tags'
+          ? splitMultiValue(value)
+          : value
+              .split('\n')
+              .map((name) => name.trim())
+              .filter(Boolean)
       : numberFields.has(key)
         ? value.trim()
           ? Number(value)
@@ -246,7 +320,7 @@ export function MetadataEditor({
         return;
       }
     setError('');
-    setPreview(true);
+    leaveForm('preview');
   }
   const localFields = changedFields(record?.overrides ?? {}, overrides);
   const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
@@ -286,7 +360,7 @@ export function MetadataEditor({
       setRecord(result);
       setValues(Object.fromEntries(fields.map((key) => [key, display(result.effective[key])])));
       setOverridden(Object.keys(result.overrides));
-      setPreview(false);
+      setPanel('edit');
       setRecovery(undefined);
       setTab('lyrics');
     }
@@ -402,15 +476,124 @@ export function MetadataEditor({
       overridden.some((key) => !Object.hasOwn(record.overrides, key)));
   function closeEditor() {
     if (busy || lyricsState.busy) return;
-    if (
-      (!metadataChanged && !lyricsState.dirty) ||
-      window.confirm(t('common.discardUnsavedChanges'))
-    )
-      onClose();
+    if (metadataChanged || lyricsState.dirty) setConfirmation('exit');
+    else onClose();
   }
+  const subtitle = [artist(track), track.album].filter(Boolean).join(' · ');
+  const originalCode =
+    !values.track_number && /^[a-zA-Z](\d{1,3})$/.exec(record?.observed.title || '');
+  const locked = formBusy || recovery?.kind === 'unchecked';
+
+  function fieldGroup(keys: readonly Field[]) {
+    return (
+      <div className="song-fields">
+        {compare && (
+          <div className="song-columns">
+            <span>{t('metadataEditor.field')}</span>
+            <span>{t('metadataEditor.fileOriginal')}</span>
+            <span>{t('metadataEditor.libraryValue')}</span>
+          </div>
+        )}
+        {keys.map((key) => {
+          const label = getLabel(key);
+          const original = display(record!.observed[key]);
+          const originalText = original.replaceAll('\n', ' / ') || t('metadataEditor.notFilled');
+          const edited = overridden.includes(key);
+          const origin = record!.origins?.[key];
+          const source = !edited
+            ? t('metadataEditor.sourceFileTag')
+            : !localFields.includes(key) && origin?.startsWith('musicbrainz:')
+              ? 'MusicBrainz'
+              : !localFields.includes(key) && origin?.startsWith('lastfm:')
+                ? 'Last.fm'
+                : t('metadataEditor.sourceManual');
+          const compact = ['track_number', 'disc_number', 'genres', 'release_date'].includes(key);
+          const props = {
+            id: fieldPrefix + key,
+            'aria-description': source,
+            'aria-describedby': compare || edited ? fieldPrefix + key + '-original' : undefined,
+            value: values[key] || '',
+            onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+              lastField.current = e.currentTarget.closest('.song-field');
+            },
+            onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+              setField(key, e.target.value),
+            placeholder: key.endsWith('_date')
+              ? t('metadataEditor.dateHint')
+              : t('metadataEditor.notFilled'),
+          };
+          return (
+            <div
+              className="song-field"
+              key={key}
+              data-compact={compact}
+              data-full={key === 'description'}
+              data-edited={edited}
+            >
+              <label htmlFor={props.id} data-help={source + ' · ' + t('metadataEditor.sourceHelp')}>
+                {label}
+              </label>
+              {(compare || edited) && (
+                <div className="song-original">
+                  <span id={props.id + '-original'} title={originalText}>
+                    {compare
+                      ? original || '—'
+                      : t(compact ? 'metadataEditor.shortFileValue' : 'metadataEditor.fileValue', {
+                          value: originalText,
+                        })}
+                  </span>
+                  {edited && (
+                    <button
+                      type="button"
+                      title={t('metadataEditor.restoreHint', { value: originalText })}
+                      aria-label={t('metadataEditor.useFileValueForField', { field: label })}
+                      onClick={() => {
+                        setField(key, original, true);
+                        document.getElementById(props.id)?.focus();
+                      }}
+                    >
+                      <Icon name="undo" />
+                      <span>{t('metadataEditor.restore')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {listFields.has(key) || key === 'description' ? (
+                <textarea
+                  {...props}
+                  maxLength={key === 'description' ? 4096 : 10000}
+                  rows={1}
+                  data-help={
+                    key === 'description'
+                      ? undefined
+                      : t(
+                          key === 'genres' || key === 'tags'
+                            ? 'metadataEditor.listInputPlaceholder'
+                            : 'metadataEditor.namesHint',
+                        )
+                  }
+                />
+              ) : (
+                <input
+                  {...props}
+                  type={numberFields.has(key) ? 'number' : 'text'}
+                  min={1}
+                  max={99999}
+                  maxLength={key === 'label' || key === 'catalog_number' ? 500 : 1000}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <dialog
       className="metadata-editor playlist-editor scroll-dialog"
+      data-editing={editing && (!!record || !error)}
+      data-compare={compare}
       ref={dialog}
       aria-label={t('metadataEditor.dialogAria')}
       onCancel={(event) => {
@@ -418,43 +601,140 @@ export function MetadataEditor({
         closeEditor();
       }}
     >
-      <div className="editor-heading scroll-dialog-header">
-        <div>
-          <h2>{t('metadataEditor.heading')}</h2>
-          <p className="muted ellipsis" title={track.title}>
-            {track.title}
-          </p>
+      <DialogTitleBar
+        title={t('metadataEditor.heading')}
+        closeLabel={t('metadataEditor.closeAria')}
+        disabled={busy || lyricsState.busy}
+        onClose={closeEditor}
+      />
+      <div className="scroll-dialog-header song-header">
+        <div className="song-identity">
+          <Cover trackId={track.id} title={track.title} source={track.cover_url} />
+          <div>
+            <h2 className="ellipsis" title={track.title}>
+              {track.title}
+            </h2>
+            <p className="muted ellipsis" title={subtitle}>
+              {subtitle}
+            </p>
+          </div>
+          {editing && record && (
+            <div
+              role="group"
+              className="song-views"
+              aria-label={t('metadataEditor.views')}
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const second = event.key === 'ArrowRight' || event.key === 'End';
+                event.currentTarget.querySelectorAll('button')[second ? 1 : 0].focus();
+                switchView(second);
+              }}
+            >
+              <button type="button" aria-pressed={!compare} onClick={() => switchView(false)}>
+                <Icon name="compact" />
+                {t('metadataEditor.simple')}
+              </button>
+              <button type="button" aria-pressed={compare} onClick={() => switchView(true)}>
+                <Icon name="compare" />
+                {t('metadataEditor.compare')}
+              </button>
+            </div>
+          )}
         </div>
-        <DialogCloseButton
-          disabled={busy || lyricsState.busy}
-          aria-label={t('metadataEditor.closeAria')}
-          onClick={closeEditor}
-        />
+        <div className="song-toolbar">
+          <nav aria-label={t('metadataEditor.tabsAria')}>
+            <button
+              disabled={formBusy || lyricsState.busy}
+              aria-pressed={tab === 'metadata'}
+              onClick={() => setTab('metadata')}
+            >
+              {t('metadataEditor.tabMetadata')}
+            </button>
+            <button
+              disabled={formBusy}
+              aria-pressed={tab === 'lyrics'}
+              onClick={() => leaveForm('lyrics')}
+            >
+              {t('metadataEditor.tabLyrics')}
+            </button>
+            <button
+              disabled={formBusy || lyricsState.busy || !record}
+              aria-pressed={tab === 'history'}
+              onClick={() => leaveForm('history')}
+            >
+              {t('editHistory.title')}
+            </button>
+          </nav>
+          {editing && record && (
+            <div className="song-tools">
+              <button
+                type="button"
+                disabled={locked}
+                aria-label={t('onlineMetadataMatcher.findOnlineMetadata')}
+                onClick={() => leaveForm('match')}
+              >
+                <Icon name="assistant" />
+                <span>{t('onlineMetadataMatcher.findOnlineMetadata')}</span>
+              </button>
+              <Menu.Root modal={false}>
+                <Menu.Trigger disabled={locked} aria-label={t('metadataEditor.more')}>
+                  <Icon name="more" />
+                </Menu.Trigger>
+                <Menu.Portal container={dialog}>
+                  <Menu.Positioner className="menu-positioner" align="end" sideOffset={4}>
+                    <Menu.Popup className="row-action-menu song-menu">
+                      {record.source_stem && record.source_stem !== values.title && (
+                        <Menu.Item
+                          nativeButton
+                          render={<button type="button" />}
+                          title={record.source_stem}
+                          onClick={() => {
+                            setField('title', record.source_stem!);
+                            document.getElementById(fieldPrefix + 'title')?.focus();
+                          }}
+                        >
+                          {t('metadataEditor.fillFromFilename')}
+                        </Menu.Item>
+                      )}
+                      {originalCode && (
+                        <Menu.Item
+                          nativeButton
+                          render={<button type="button" />}
+                          onClick={() => {
+                            setField('track_number', String(Number(originalCode[1])));
+                            document.getElementById(fieldPrefix + 'track_number')?.focus();
+                          }}
+                        >
+                          {t('metadataEditor.fillFromOriginalCode', {
+                            number: Number(originalCode[1]),
+                          })}
+                        </Menu.Item>
+                      )}
+                      <Menu.Item
+                        nativeButton
+                        render={<button type="button" />}
+                        onClick={() => setShowFileInfo(true)}
+                      >
+                        {t('metadataEditor.viewFileAttributes')}
+                      </Menu.Item>
+                      <Menu.Item
+                        nativeButton
+                        render={<button type="button" />}
+                        disabled={!overridden.length}
+                        onClick={() => setConfirmation('reset')}
+                      >
+                        {t('metadataEditor.useAllFileValues')}
+                      </Menu.Item>
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+            </div>
+          )}
+        </div>
       </div>
       <div className="scroll-dialog-body" ref={scrollBody}>
-        <nav className="management-tabs" aria-label={t('metadataEditor.tabsAria')}>
-          <button
-            disabled={formBusy || lyricsState.busy}
-            aria-pressed={tab === 'metadata'}
-            onClick={() => setTab('metadata')}
-          >
-            {t('metadataEditor.tabMetadata')}
-          </button>
-          <button
-            disabled={formBusy}
-            aria-pressed={tab === 'lyrics'}
-            onClick={() => setTab('lyrics')}
-          >
-            {t('metadataEditor.tabLyrics')}
-          </button>
-          <button
-            disabled={formBusy || lyricsState.busy || !record}
-            aria-pressed={tab === 'history'}
-            onClick={() => setTab('history')}
-          >
-            {t('editHistory.title')}
-          </button>
-        </nav>
         {tab === 'history' && record && (
           <EditHistory
             track={record}
@@ -487,199 +767,85 @@ export function MetadataEditor({
         >
           {record ? (
             <>
-              <p className="muted">{t('metadataEditor.noticeEffective')}</p>
-              {fillNotice && (
-                <div className="metadata-fill-notice" role="status">
-                  ✓ {fillNotice}
-                </div>
-              )}
-              <OnlineMetadataMatcher
-                libraryId={track.library_id}
-                trackId={track.id}
-                currentTitle={values.title || track.title}
-                currentArtist={
-                  values.artists?.split('\n')[0] || (track.artists && track.artists[0]) || ''
-                }
-                onApply={handleApplyOnlineSuggestion}
-              />
-              <div
-                className="metadata-file-row"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  margin: '8px 0 12px',
-                }}
-              >
-                <span
-                  className="metadata-file-path"
-                  title={t('metadataEditor.filePathTooltip')}
-                  style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {t('metadataEditor.filePathPrefix')}
-                  <code>{record.path}</code>
-                </span>
-                <button
-                  type="button"
-                  className="text-button"
-                  style={{ flexShrink: 0, padding: '2px 8px' }}
-                  onClick={() => setShowFileInfo(true)}
-                >
-                  {t('metadataEditor.viewFileAttributes')}
-                </button>
+              <div hidden={panel !== 'edit'}>
+                {fillNotice && (
+                  <div className="metadata-fill-notice" role="status">
+                    {fillNotice}
+                  </div>
+                )}
+                {fieldGroup(primaryFields)}
+                {sections.map(({ name, icon, hint, fields }) => {
+                  const count = fields.filter((key) => localFields.includes(key)).length;
+                  return (
+                    <details className="song-section" key={name}>
+                      <summary>
+                        <Icon name={icon} />
+                        {t(name)}
+                        <span>{count ? t('metadataEditor.count', { count }) : t(hint)}</span>
+                        <Icon name="down" />
+                      </summary>
+                      {fieldGroup(fields)}
+                    </details>
+                  );
+                })}
               </div>
-              {!preview ? (
-                <div className="metadata-fields">
-                  {fields.map((key) => (
-                    <label className="metadata-field" key={key}>
-                      <span className="metadata-field-label">
-                        {getLabel(key)}
-                        <span
-                          className="metadata-source"
-                          data-help={t('metadataEditor.sourceHelp')}
-                        >
-                          {overridden.includes(key)
-                            ? record.origins?.[key]?.startsWith('musicbrainz:')
-                              ? 'MusicBrainz'
-                              : record.origins?.[key]?.startsWith('lastfm:')
-                                ? 'Last.fm'
-                                : t('metadataEditor.sourceManual')
-                            : t('metadataEditor.sourceFileTag')}
-                        </span>
-                      </span>
-                      {listFields.has(key) || key === 'description' ? (
-                        <textarea
-                          aria-label={getLabel(key)}
-                          value={values[key] || ''}
-                          maxLength={key === 'description' ? 4096 : 10000}
-                          rows={2}
-                          onChange={(e) => {
-                            setValues({ ...values, [key]: e.target.value });
-                            setOverridden((keys) => [...new Set([...keys, key])]);
-                          }}
-                          placeholder={
-                            listFields.has(key)
-                              ? t('metadataEditor.listInputPlaceholder')
-                              : undefined
-                          }
-                        />
-                      ) : (
-                        <input
-                          aria-label={getLabel(key)}
-                          type={numberFields.has(key) ? 'number' : 'text'}
-                          min={1}
-                          max={99999}
-                          maxLength={key === 'label' || key === 'catalog_number' ? 500 : 1000}
-                          value={values[key] || ''}
-                          onChange={(e) => {
-                            setValues({ ...values, [key]: e.target.value });
-                            setOverridden((keys) => [...new Set([...keys, key])]);
-                          }}
-                        />
-                      )}
-                      <span className="metadata-origin">
-                        {t('metadataEditor.fileValue', {
-                          value:
-                            display(record.observed[key]).replaceAll('\n', ' / ') ||
-                            t('metadataEditor.notFilled'),
-                        })}
-                      </span>
-                      {key === 'title' &&
-                        record.source_stem &&
-                        record.source_stem !== values.title && (
-                          <button
-                            className="text-button"
-                            type="button"
-                            style={{
-                              color: 'var(--accent-text)',
-                              fontSize: '12px',
-                              padding: '2px 6px',
-                              textAlign: 'left',
-                            }}
-                            onClick={() => {
-                              setValues({ ...values, title: record.source_stem! });
-                              setOverridden((keys) => [...new Set([...keys, 'title'])]);
-                            }}
-                          >
-                            {t('metadataEditor.fillFromFilename', { name: record.source_stem })}
-                          </button>
-                        )}
-                      {key === 'track_number' &&
-                        !values.track_number &&
-                        /^[a-zA-Z](\d{1,3})$/.test(String(record.observed.title || '')) && (
-                          <button
-                            className="text-button"
-                            type="button"
-                            style={{
-                              color: 'var(--accent-text)',
-                              fontSize: '12px',
-                              padding: '2px 6px',
-                              textAlign: 'left',
-                            }}
-                            onClick={() => {
-                              const match = /^[a-zA-Z](\d{1,3})$/.exec(
-                                String(record.observed.title || ''),
-                              );
-                              if (match) {
-                                const num = String(parseInt(match[1], 10));
-                                setValues({ ...values, track_number: num });
-                                setOverridden((keys) => [...new Set([...keys, 'track_number'])]);
-                              }
-                            }}
-                          >
-                            {t('metadataEditor.fillFromOriginalCode', {
-                              number: parseInt(
-                                /^[a-zA-Z](\d{1,3})$/.exec(String(record.observed.title || ''))![1],
-                                10,
-                              ),
-                            })}
-                          </button>
-                        )}
-                      {overridden.includes(key) && (
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() => {
-                            setValues({ ...values, [key]: display(record.observed[key]) });
-                            setOverridden((keys) => keys.filter((v) => v !== key));
-                          }}
-                        >
-                          {t('metadataEditor.useFileValueForField', { field: getLabel(key) })}
-                        </button>
-                      )}
-                    </label>
-                  ))}
-                </div>
-              ) : (
-                <div className="metadata-diff" aria-label={t('metadataEditor.diffPreviewAria')}>
+              {panel === 'match' && (
+                <OnlineMetadataMatcher
+                  libraryId={track.library_id}
+                  trackId={track.id}
+                  currentTitle={values.title || track.title}
+                  currentArtist={values.artists?.split('\n')[0] || track.artists[0] || ''}
+                  onApply={handleApplyOnlineSuggestion}
+                />
+              )}
+              {preview && (
+                <section className="metadata-diff" aria-label={t('metadataEditor.diffPreviewAria')}>
                   <h3>{t('metadataEditor.confirmChanges')}</h3>
+                  <div className="song-before-after">
+                    <span>{t('metadataEditor.field')}</span>
+                    <span>{t('metadataEditor.before')}</span>
+                    <span />
+                    <span>{t('metadataEditor.after')}</span>
+                  </div>
                   {fields
-                    .filter((key) => !recovery || localFields.includes(key))
+                    .filter((key) => localFields.includes(key))
                     .map((key) => (
                       <div key={key}>
                         <strong>{getLabel(key)}</strong>
                         <span>
-                          {display(record.effective[key]).replaceAll('\n', ' / ') ||
-                            t('metadataEditor.notFilled')}
+                          {display(record.effective[key]) || t('metadataEditor.notFilled')}
                         </span>
                         <span aria-hidden="true">→</span>
                         <span>
-                          {display(next![key]).replaceAll('\n', ' / ') ||
-                            t('metadataEditor.notFilled')}
+                          {display(next![key]) || t('metadataEditor.notFilled')}
+                          {!overridden.includes(key) ? (
+                            <small>{t('metadataEditor.sourceFileTag')}</small>
+                          ) : (
+                            sameValue(next![key], record.effective[key]) && (
+                              <small>{t('metadataEditor.sourceManual')}</small>
+                            )
+                          )}
                         </span>
                       </div>
                     ))}
-                </div>
+                  <p>{t('metadataEditor.noticeEffective')}</p>
+                </section>
               )}
             </>
           ) : error ? (
-            <p className="error" role="alert">
+            <p className="error song-load-error" role="alert">
               {error}
               <button onClick={load}>{t('metadataEditor.reload')}</button>
             </p>
           ) : (
-            <p role="status">{t('metadataEditor.loadingTrackInfo')}</p>
+            <div role="status" className="song-loading">
+              {t('metadataEditor.loadingTrackInfo')}
+              <div aria-hidden="true" className="song-fields">
+                {primaryFields.map((key, index) => (
+                  <span key={key} className="song-field" data-compact={index >= 4} />
+                ))}
+              </div>
+            </div>
           )}
         </div>
         <div hidden={tab !== 'metadata' || (!!latest && !preview)}>
@@ -752,33 +918,27 @@ export function MetadataEditor({
               </button>
             </p>
           )}
+          {editing && (
+            <span className="song-hint">
+              <Icon name="info" />
+              {localFields.length
+                ? t('metadataEditor.count', { count: localFields.length })
+                : t('metadataEditor.libraryOnly')}
+            </span>
+          )}
           <button
-            disabled={formBusy || recovery?.kind === 'unchecked'}
+            disabled={locked}
             onClick={() => {
-              if (preview) setPreview(false);
-              else closeEditor();
+              if (editing) closeEditor();
+              else setPanel('edit');
             }}
           >
-            {preview ? t('metadataEditor.backToEdit') : t('metadataEditor.cancel')}
+            {editing ? t('metadataEditor.cancel') : t('metadataEditor.backToEdit')}
           </button>
-          {(!preview || !latest) && (
-            <button
-              disabled={formBusy || recovery?.kind === 'unchecked'}
-              onClick={() => {
-                setOverridden([]);
-                setValues(
-                  Object.fromEntries(fields.map((key) => [key, display(record.observed[key])])),
-                );
-                setPreview(false);
-              }}
-            >
-              {t('metadataEditor.useAllFileValues')}
-            </button>
-          )}
-          {(!preview || !recovery) && (
+          {panel !== 'match' && (!preview || !recovery) && (
             <button
               className="primary"
-              disabled={formBusy || recovery?.kind === 'unchecked'}
+              disabled={locked || !localFields.length}
               onClick={() => (preview ? void save(record, overrides) : validate())}
             >
               {busy
@@ -789,6 +949,51 @@ export function MetadataEditor({
             </button>
           )}
         </div>
+      )}
+      {confirmation && (
+        <dialog
+          className="playlist-editor scroll-dialog song-confirm"
+          ref={confirmDialog}
+          aria-labelledby={confirmTitle}
+          onCancel={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setConfirmation(undefined);
+          }}
+        >
+          <DialogTitleBar
+            titleId={confirmTitle}
+            title={t(
+              confirmation === 'exit'
+                ? 'common.discardUnsavedChanges'
+                : 'metadataEditor.useAllFileValues',
+            )}
+            closeLabel={t('common.close')}
+            onClose={() => setConfirmation(undefined)}
+          />
+          <div className="scroll-dialog-body">
+            {t(confirmation === 'exit' ? 'metadataEditor.discardHint' : 'metadataEditor.resetHint')}
+          </div>
+          <div className="editor-footer scroll-dialog-footer">
+            <button data-initial-focus onClick={() => setConfirmation(undefined)}>
+              {t('metadataEditor.keepEditing')}
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                if (confirmation === 'exit') return onClose();
+                setConfirmation(undefined);
+                setOverridden([]);
+                setValues(
+                  Object.fromEntries(fields.map((key) => [key, display(record!.observed[key])])),
+                );
+                setFillNotice('');
+              }}
+            >
+              {t(confirmation === 'exit' ? 'metadataEditor.discard' : 'metadataEditor.resetAll')}
+            </button>
+          </div>
+        </dialog>
       )}
       {showFileInfo && (
         <TrackFileInfoDialog

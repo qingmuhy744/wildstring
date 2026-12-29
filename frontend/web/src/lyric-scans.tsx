@@ -3,7 +3,7 @@ import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { openModalDialog } from './modal-dialog';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { OnlineLyrics } from './source-plugins';
 
 const levelKeys = [
@@ -752,14 +752,14 @@ export function LyricScanDialog({
         onClose();
       }}
     >
-      <header className="scroll-dialog-header">
-        <div>
-          <strong>{albumId ? t('lyricScans.albumHeader') : t('lyricScans.libraryHeader')}</strong>
-          {albumTitle && <p className="muted lyric-scan-album-title">{albumTitle}</p>}
-        </div>
-        <DialogCloseButton aria-label={t('lyricScans.closeAria')} onClick={onClose} />
-      </header>
+      <DialogTitleBar
+        title={albumId ? t('lyricScans.albumHeader') : t('lyricScans.libraryHeader')}
+        closeLabel={t('lyricScans.closeAria')}
+        onClose={onClose}
+      />
+
       <div className="scroll-dialog-body">
+        {albumTitle && <p className="lyric-scan-album-title">{albumTitle}</p>}
         <LyricScans
           libraryId={libraryId}
           canConfigure={canConfigure}

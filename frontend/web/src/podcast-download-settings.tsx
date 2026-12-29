@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import type { PodcastSummary } from './podcasts';
 
@@ -10,7 +10,7 @@ export interface PodcastDownloadSettings {
   download_policy: 'none' | 'latest_3' | 'latest_5' | 'latest_10' | 'unplayed' | 'all';
   retention_policy: 'keep' | 'delete_after_played';
   active: boolean;
-  slow_download?: boolean;
+  slow_download: boolean;
 }
 const POLICY_CHOICES: PodcastDownloadSettings['download_policy'][] = [
   'none',
@@ -39,6 +39,7 @@ export function PodcastDownloadDialog({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
+  const initialSlow = useRef(false);
   const [value, setValue] = useState<PodcastDownloadSettings | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,10 @@ export function PodcastDownloadDialog({
         signal: controller.signal,
       },
     )
-      .then(setValue)
+      .then((settings) => {
+        initialSlow.current = settings.slow_download;
+        setValue(settings);
+      })
       .catch((err: unknown) => {
         if (!controller.signal.aborted)
           setError(err instanceof Error ? err.message : t('podcastDownloadSettings.loadFailed'));
@@ -74,7 +78,10 @@ export function PodcastDownloadDialog({
             version: value.version,
             download_policy: value.download_policy,
             retention_policy: value.retention_policy,
-            ...(podcast.can_manage ? { slow_download: Boolean(value.slow_download) } : {}),
+            slow_download:
+              podcast.can_manage && value.slow_download !== initialSlow.current
+                ? value.slow_download
+                : undefined,
           }),
         },
       );
@@ -105,18 +112,14 @@ export function PodcastDownloadDialog({
         if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
-      <header className="podcasts-modal-header">
-        <div>
-          <p className="storage-podcast-name">{podcast.title}</p>
-          <h3 id="personal-download-title">{t('podcastDownloadSettings.dialogTitle')}</h3>
-        </div>
-        <DialogCloseButton
-          className="modal-close-btn"
-          aria-label={t('podcastDownloadSettings.closeDialog')}
-          disabled={busy}
-          onClick={onClose}
-        />
-      </header>
+      <DialogTitleBar
+        title={t('podcastDownloadSettings.dialogTitle')}
+        titleId="personal-download-title"
+        closeLabel={t('podcastDownloadSettings.closeDialog')}
+        onClose={onClose}
+        disabled={busy}
+      />
+
       <form
         className="podcast-storage-form"
         onSubmit={(event) => {
@@ -125,6 +128,7 @@ export function PodcastDownloadDialog({
         }}
       >
         <div className="podcast-storage-body">
+          <p className="storage-podcast-name">{podcast.title}</p>
           <p className="podcast-settings-desc">{t('podcastDownloadSettings.settingsDesc')}</p>
           {!value && !error && <p role="status">{t('podcastDownloadSettings.loading')}</p>}
           {value && (
@@ -182,7 +186,7 @@ export function PodcastDownloadDialog({
                   <label className="storage-choice">
                     <input
                       type="checkbox"
-                      checked={Boolean(value.slow_download)}
+                      checked={value.slow_download}
                       onChange={(event) =>
                         setValue({ ...value, slow_download: event.target.checked })
                       }

@@ -185,7 +185,7 @@ export function NowPlaying({
   useEffect(() => {
     if (queueOpen)
       dialog.current
-        ?.querySelector<HTMLElement>('.fullscreen-queue-popover .dialog-close')
+        ?.querySelector<HTMLElement>('.fullscreen-queue-popover .panel-close')
         ?.focus({ preventScroll: true });
   }, [queueOpen]);
 

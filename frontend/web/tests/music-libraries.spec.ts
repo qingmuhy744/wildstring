@@ -350,12 +350,16 @@ test('网页配置监听、自定义音乐保存位置并提交迁移', async ({
     '音乐库已创建。',
   );
   const storage = panel.getByLabel(`${name}的存储设置`, { exact: true });
+  await storage.getByRole('button', { name: '检测副本加速' }).click();
+  await expect(
+    storage.getByRole('status').filter({ hasText: primary.sources[0].root }),
+  ).toContainText('暂时无法判断');
   await expect(storage.getByLabel('检查间隔（秒）', { exact: true })).toBeVisible();
   await storage.getByLabel('定期检查监听文件夹', { exact: true }).check();
   await storage.getByLabel('检查间隔（秒）', { exact: true }).fill('300');
   await storage.getByLabel('文件稳定等待（秒）', { exact: true }).fill('15');
   await storage.getByRole('button', { name: '保存自动导入策略', exact: true }).click();
-  await expect(storage.getByRole('status')).toContainText('自动导入设置已保存');
+  await expect(storage.getByRole('status').filter({ hasText: '自动导入设置已保存' })).toBeVisible();
   const saved = (await (await page.request.get('/api/v1/libraries')).json()).find(
     (item: Library) => item.name === name,
   );

@@ -51,7 +51,7 @@ export function OnlineMetadataMatcher({
   onApply: (fields: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
   const [queryTitle, setQueryTitle] = useState(currentTitle);
@@ -59,7 +59,7 @@ export function OnlineMetadataMatcher({
   const [suggestions, setSuggestions] = useState<MetadataSuggestionItem[]>([]);
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
   const [availableSources, setAvailableSources] = useState<SourceOption[]>([]);
-  const [appliedId, setAppliedId] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const searchGeneration = useRef(0);
 
@@ -82,26 +82,25 @@ export function OnlineMetadataMatcher({
   const fetchSuggestions = async () => {
     try {
       setLoading(true);
+      setError(false);
       const res = await api<ProviderResponse>(
         `/manage/providers/tracks/${encodeURIComponent(trackId)}`,
       );
       applyResponse(res);
     } catch {
-      // 忽略读取错误
+      setError(true);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (open) {
-      void fetchSuggestions();
-    }
+    void fetchSuggestions();
     return () => {
       searchGeneration.current += 1;
       clearTimeout(pollTimer.current);
     };
-  }, [open, trackId]);
+  }, [trackId]);
 
   // 触发联网查询并用渐进退避轮询等待当前任务结束
   const handleSearch = async () => {
@@ -110,6 +109,7 @@ export function OnlineMetadataMatcher({
     clearTimeout(pollTimer.current);
     try {
       setSearching(true);
+      setError(false);
       const payload: Record<string, unknown> = {
         track_ids: [trackId],
         interactive: true,
@@ -146,7 +146,7 @@ export function OnlineMetadataMatcher({
             return;
           }
         } catch {
-          // 忽略轮询读取错误，结束忙碌状态
+          if (searchGeneration.current === generation) setError(true);
         }
         if (searchGeneration.current === generation) {
           setSearching(false);
@@ -156,15 +156,10 @@ export function OnlineMetadataMatcher({
       attempt = 1;
     } catch {
       if (searchGeneration.current === generation) {
+        setError(true);
         setSearching(false);
       }
     }
-  };
-
-  const handleApply = (item: MetadataSuggestionItem) => {
-    onApply(item.fields);
-    setAppliedId(item.id);
-    setTimeout(() => setAppliedId(null), 3000);
   };
 
   return (
@@ -174,142 +169,133 @@ export function OnlineMetadataMatcher({
           <Icon name="assistant" />
           <span>{t('onlineMetadataMatcher.headerTitle')}</span>
         </div>
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => {
-            setOpen(!open);
-            setQueryTitle(currentTitle);
-            setQueryArtist(currentArtist);
-          }}
-        >
-          {open
-            ? t('onlineMetadataMatcher.collapseMatcher')
-            : t('onlineMetadataMatcher.findOnlineMetadata')}
-        </button>
       </div>
-
-      {open && (
-        <div className="online-matcher-body">
-          <div className="matcher-search-bar">
-            <div className="matcher-input-group">
-              <label>
-                <span>{t('onlineMetadataMatcher.fieldTitle')}</span>
-                <input
-                  type="text"
-                  value={queryTitle}
-                  onChange={(e) => setQueryTitle(e.target.value)}
-                  placeholder={t('onlineMetadataMatcher.searchTitlePlaceholder')}
-                />
-              </label>
-              <label>
-                <span>{t('onlineMetadataMatcher.fieldArtist')}</span>
-                <input
-                  type="text"
-                  value={queryArtist}
-                  onChange={(e) => setQueryArtist(e.target.value)}
-                  placeholder={t('onlineMetadataMatcher.searchArtistPlaceholder')}
-                />
-              </label>
-            </div>
-            {sourceSelector}
-            <button
-              type="button"
-              className="primary-button"
-              disabled={searching}
-              onClick={handleSearch}
-            >
-              {searching
-                ? t('onlineMetadataMatcher.searching')
-                : t('onlineMetadataMatcher.searchButton')}
-            </button>
+      <div className="online-matcher-body">
+        {error && (
+          <p className="error" role="alert">
+            {t('onlineMetadataMatcher.searchFailed')}
+          </p>
+        )}
+        <div className="matcher-search-bar">
+          <div className="matcher-input-group">
+            <label>
+              <span>{t('onlineMetadataMatcher.fieldTitle')}</span>
+              <input
+                type="text"
+                value={queryTitle}
+                onChange={(e) => setQueryTitle(e.target.value)}
+                placeholder={t('onlineMetadataMatcher.searchTitlePlaceholder')}
+              />
+            </label>
+            <label>
+              <span>{t('onlineMetadataMatcher.fieldArtist')}</span>
+              <input
+                type="text"
+                value={queryArtist}
+                onChange={(e) => setQueryArtist(e.target.value)}
+                placeholder={t('onlineMetadataMatcher.searchArtistPlaceholder')}
+              />
+            </label>
           </div>
+          {sourceSelector}
+          <button
+            type="button"
+            className="primary-button"
+            disabled={searching || loading}
+            onClick={handleSearch}
+          >
+            {searching
+              ? t('onlineMetadataMatcher.searching')
+              : t('onlineMetadataMatcher.searchButton')}
+          </button>
+        </div>
 
-          {loading ? (
-            <div className="matcher-loading">{t('onlineMetadataMatcher.loadingCandidates')}</div>
-          ) : suggestions.length > 0 ? (
-            <div className="matcher-results">
-              <div className="matcher-results-caption">
-                {t('onlineMetadataMatcher.resultsCaption')}
-              </div>
-              <ul className="matcher-card-list">
-                {suggestions.slice(0, 5).map((item) => {
-                  const title = item.fields.title || t('onlineMetadataMatcher.unknownTitle');
-                  const artists =
-                    (item.fields.artists || []).join(' / ') ||
-                    t('onlineMetadataMatcher.unknownArtist');
-                  const album = item.fields.album || t('onlineMetadataMatcher.unknownAlbum');
-                  const date = item.fields.release_date || item.fields.original_date || '';
-                  const trackNo = item.fields.track_number
-                    ? t('onlineMetadataMatcher.trackNo', { number: item.fields.track_number })
-                    : '';
-                  const rawScore = item.match?.score;
-                  const score =
-                    typeof rawScore === 'number'
-                      ? Math.round(rawScore <= 1 ? rawScore * 100 : rawScore)
-                      : null;
-                  const providerLabel = providerNames[item.provider] || item.provider;
+        {loading ? (
+          <div className="matcher-loading" role="status">
+            {t('onlineMetadataMatcher.loadingCandidates')}
+          </div>
+        ) : suggestions.length > 0 ? (
+          <div className="matcher-results">
+            <div className="matcher-results-caption">
+              {t('onlineMetadataMatcher.resultsCaption')}
+            </div>
+            <ul className="matcher-card-list">
+              {suggestions.slice(0, 5).map((item) => {
+                const title = item.fields.title || t('onlineMetadataMatcher.unknownTitle');
+                const artists =
+                  (item.fields.artists || []).join(' / ') ||
+                  t('onlineMetadataMatcher.unknownArtist');
+                const album = item.fields.album || t('onlineMetadataMatcher.unknownAlbum');
+                const date = item.fields.release_date || item.fields.original_date || '';
+                const trackNo = item.fields.track_number
+                  ? t('onlineMetadataMatcher.trackNo', { number: item.fields.track_number })
+                  : '';
+                const rawScore = item.match?.score;
+                const score =
+                  typeof rawScore === 'number'
+                    ? Math.round(rawScore <= 1 ? rawScore * 100 : rawScore)
+                    : null;
+                const providerLabel = providerNames[item.provider] || item.provider;
 
-                  return (
-                    <li key={item.id} className="matcher-card">
-                      <div className="matcher-card-art">
-                        {item.cover_url ? (
-                          <img
-                            src={`/api/v1/manage/providers/suggestions/${item.id}/cover-preview`}
-                            alt=""
-                            onError={(e) => {
-                              (e.target as HTMLElement).style.display = 'none';
-                            }}
-                          />
-                        ) : (
-                          <div className="matcher-art-fallback">
-                            <Icon name="album" />
-                          </div>
+                return (
+                  <li key={item.id} className="matcher-card">
+                    <div className="matcher-card-art">
+                      {item.cover_url ? (
+                        <img
+                          src={`/api/v1/manage/providers/suggestions/${item.id}/cover-preview`}
+                          alt=""
+                          onError={(e) => {
+                            (e.target as HTMLElement).style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <div className="matcher-art-fallback">
+                          <Icon name="album" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="matcher-card-info">
+                      <div className="matcher-card-main">
+                        <strong>{title}</strong>
+                        <span className="matcher-meta-dot">·</span>
+                        <span className="matcher-artist">{artists}</span>
+                      </div>
+                      <div className="matcher-card-sub">
+                        <span>《{album}》</span>
+                        {date && <span>{date}</span>}
+                        {trackNo && <span>{trackNo}</span>}
+                      </div>
+                      <div className="matcher-card-badges">
+                        <span className="source-badge">{providerLabel}</span>
+                        {score !== null && (
+                          <span className="score-badge">
+                            {t('onlineMetadataMatcher.matchScore', { score })}
+                          </span>
                         )}
                       </div>
-                      <div className="matcher-card-info">
-                        <div className="matcher-card-main">
-                          <strong>{title}</strong>
-                          <span className="matcher-meta-dot">·</span>
-                          <span className="matcher-artist">{artists}</span>
-                        </div>
-                        <div className="matcher-card-sub">
-                          <span>《{album}》</span>
-                          {date && <span>{date}</span>}
-                          {trackNo && <span>{trackNo}</span>}
-                        </div>
-                        <div className="matcher-card-badges">
-                          <span className="source-badge">{providerLabel}</span>
-                          {score !== null && (
-                            <span className="score-badge">
-                              {t('onlineMetadataMatcher.matchScore', { score })}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="matcher-card-action">
-                        <button
-                          type="button"
-                          className={appliedId === item.id ? 'applied-button' : 'fill-button'}
-                          onClick={() => handleApply(item)}
-                        >
-                          {appliedId === item.id
-                            ? t('onlineMetadataMatcher.applied')
-                            : t('onlineMetadataMatcher.fillForm')}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : (
+                    </div>
+                    <div className="matcher-card-action">
+                      <button
+                        type="button"
+                        className="fill-button"
+                        onClick={() => onApply(item.fields)}
+                      >
+                        {t('onlineMetadataMatcher.fillForm')}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : (
+          !error && (
             <div className="matcher-empty">
               <p>{t('onlineMetadataMatcher.emptyPrompt')}</p>
             </div>
-          )}
-        </div>
-      )}
+          )
+        )}
+      </div>
     </div>
   );
 }

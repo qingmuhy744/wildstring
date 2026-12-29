@@ -125,7 +125,7 @@ export function QueuePanel({
         )}
         <button
           ref={closeButton}
-          className="dialog-close"
+          className="panel-close"
           onClick={onClose}
           aria-label={t('queuePanel.close')}
         >

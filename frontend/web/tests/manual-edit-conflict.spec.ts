@@ -1137,12 +1137,11 @@ test('歌词从打轴预览返回文本后保留时间戳和关闭确认', async
   await dialog.getByRole('button', { name: '文本编辑' }).click();
   await expect(textarea).toHaveValue(/\[00:00\.765\]/);
   await snapshot(page, info, 'lyrics-preview-back-to-text', dialog);
-  const confirm = page.waitForEvent('dialog');
-  const closing = dialog.getByRole('button', { name: '关闭歌曲编辑' }).click();
-  const prompt = await confirm;
-  expect(prompt.message()).toBe('放弃未保存的更改？');
-  await prompt.dismiss();
-  await closing;
+  await dialog.getByRole('button', { name: '关闭歌曲编辑' }).click();
+  const prompt = page.getByRole('dialog', { name: '放弃未保存的更改？' });
+  await expect(prompt).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(prompt).toBeHidden();
   await expect(textarea).toHaveValue(/\[00:00\.765\]/);
 });
 

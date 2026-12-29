@@ -157,6 +157,7 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
     await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
     await expect(dialog.getByLabel('歌名', { exact: true })).toHaveValue(edited);
     const saved = await (await page.request.get(endpoint)).json();
+    expect(saved.effective.artists).toEqual(['AC/DC', '撒野整理测试']);
     await page.request.put(endpoint, {
       headers,
       data: { version: saved.version, overrides: { ...saved.overrides, title: '服务器的新标题' } },
@@ -192,7 +193,9 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
     await page.getByLabel('搜索待编辑歌曲').fill(edited);
     await page.getByRole('button', { name: '搜索歌曲', exact: true }).click();
     await page.getByRole('button', { name: `编辑 ${edited}`, exact: true }).click();
-    await dialog.getByRole('button', { name: '全部使用文件值', exact: true }).click();
+    await dialog.getByRole('button', { name: '更多操作', exact: true }).click();
+    await dialog.getByRole('menuitem', { name: '全部使用文件值', exact: true }).click();
+    await dialog.getByRole('button', { name: '恢复全部', exact: true }).click();
     await dialog.getByRole('button', { name: '预览修改', exact: true }).click();
     await dialog.getByRole('button', { name: '保存修改', exact: true }).click();
     await expect(dialog).not.toBeVisible();

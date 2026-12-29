@@ -227,8 +227,8 @@
   border: 1px solid var(--border);
   border-radius: 16px;
   box-shadow: var(--modal-shadow);
-  padding: 20px;
-  overflow: auto;
+  padding: 0;
+  --review-padding: 20px;
 }
 .metadata-review-dialog::backdrop {
   background: var(--modal-backdrop);
@@ -292,7 +292,7 @@
     margin-top: 10px;
   }
   .metadata-review-dialog {
-    padding: 12px;
+    --review-padding: 12px;
     width: 100vw;
     max-width: 100vw;
     height: 100dvh;
@@ -310,9 +310,9 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  gap: 8px;
 }
 .metadata-review-dialog .metadata-review {
+  padding: var(--review-padding);
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -323,11 +323,8 @@
   flex-shrink: 0;
   padding-bottom: 12px;
 }
-.metadata-review-dialog .review-heading h2 {
-  margin: 0;
-}
 .metadata-review-dialog .review-heading p {
-  margin: 8px 0 0;
+  margin: 0;
 }
 .metadata-review-dialog .review-layout {
   flex: 1;

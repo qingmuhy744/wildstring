@@ -64,10 +64,25 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     await page.getByRole('button', { name: /^已关注/ }).click();
     await page.getByRole('menuitem', { name: '自动下载', exact: true }).click();
     let dialog = page.getByRole('dialog', { name: '自动下载设置', exact: true });
-    await expect(dialog.getByRole('checkbox', { name: /平缓下载/ })).toBeVisible();
+    const slow = dialog.getByRole('checkbox', { name: /平缓下载/ });
+    const saveSettings = async (target: Page) => {
+      const saving = target.waitForRequest(
+        (request) => request.method() === 'PUT' && request.url().endsWith('/download-settings'),
+      );
+      await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      return (await saving).postDataJSON();
+    };
+    await slow.click();
+    await slow.click();
     await dialog.getByRole('radio', { name: '最新 5 集', exact: true }).check();
-    await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
+    expect(await saveSettings(page)).not.toHaveProperty('slow_download');
+    await page.getByRole('button', { name: /^已关注/ }).click();
+    await page.getByRole('menuitem', { name: '自动下载', exact: true }).click();
+    await slow.click();
+    expect(await saveSettings(page)).toMatchObject({
+      slow_download: !originalDownload.slow_download,
+    });
     await page.getByRole('button', { name: /^我的下载/ }).click();
     await expect(
       page.getByRole('button', { name: '自动保存 · 另作手动保存', exact: true }),
@@ -98,12 +113,7 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
       path: `../../artifacts/podcast-personal-${info.project.name}.png`,
       animations: 'disabled',
     });
-    const saving = other.waitForRequest(
-      (request) => request.method() === 'PUT' && request.url().endsWith('/download-settings'),
-    );
-    await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
-    expect((await saving).postDataJSON()).not.toHaveProperty('slow_download');
-    await expect(dialog).toHaveCount(0);
+    expect(await saveSettings(other)).not.toHaveProperty('slow_download');
     expect(
       await (await page.request.get('/api/v1/podcasts/radio-test/download-settings')).json(),
     ).toMatchObject({ download_policy: 'latest_5', retention_policy: 'keep' });
@@ -174,6 +184,7 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
         version: download.version,
         download_policy: originalDownload.download_policy,
         retention_policy: originalDownload.retention_policy,
+        slow_download: originalDownload.slow_download,
       },
     });
     if (!originalFollow)

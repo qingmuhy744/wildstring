@@ -18,20 +18,13 @@
   backdrop-filter: blur(4px);
 }
 .import-folder-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: start;
-  gap: 20px;
-  padding: 24px 28px 18px;
-}
-.import-folder-heading h2 {
-  margin: 6px 0;
-  font-size: 24px;
-}
-.import-folder-heading p {
+  padding: 16px 28px;
   margin: 0;
   color: var(--muted);
   font-size: 13px;
+}
+.dialog-title-bar + .import-folder-location {
+  padding-top: 16px;
 }
 .import-folder-location {
   display: flex;

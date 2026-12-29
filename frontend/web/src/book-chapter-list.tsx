@@ -4,6 +4,7 @@ import { api, time } from './api';
 import { Icon } from './icons';
 import { PlaybackIndicator } from './playback-indicator';
 import { type PositionSource, usePlaybackPosition } from './playback-state';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import type { AudioChapter } from './book-session';
 import './book-chapters-editor.css';
@@ -402,12 +403,12 @@ export function AudioChapterDrawer({
         className="book-chapter-dialog book-chapter-drawer"
         aria-label={t('bookshelf.chapters')}
       >
-        <header className="book-chapter-dialog-header">
-          <h2>{t('bookshelf.chapters')}</h2>
-          <button type="button" onClick={() => drawer.current?.close()}>
-            {t('bookshelf.close')}
-          </button>
-        </header>
+        <DialogTitleBar
+          title={t('bookshelf.chapters')}
+          closeLabel={t('bookshelf.close')}
+          onClose={() => drawer.current?.close()}
+        />
+
         {list}
       </dialog>
     </>

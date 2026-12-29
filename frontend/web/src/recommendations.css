@@ -741,10 +741,13 @@
   background: var(--modal-backdrop);
   backdrop-filter: blur(4px);
 }
-.recommendation-dialog form {
+.recommendation-dialog .scroll-dialog-body:not(.recommendation-lyrics) {
   display: grid;
   gap: 18px;
   max-width: none;
+}
+.recommendation-dialog p {
+  margin: 0;
 }
 .recommendation-dialog label {
   display: grid;
@@ -754,10 +757,6 @@
 .recommendation-dialog select {
   box-sizing: border-box;
   width: 100%;
-}
-.recommendation-dialog h2 {
-  margin: 0;
-  font-size: 22px;
 }
 .recommendation-lyrics {
   max-height: 55dvh;

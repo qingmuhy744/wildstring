@@ -8,6 +8,7 @@ import { api, eventId } from './api';
 import type { AgentDraft, AgentPage } from './agent-api';
 import { OnlineLyrics } from './source-plugins';
 import { MetadataRefreshDialog } from './metadata-refresh';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { errorText } from './workspace-ui';
 import { JobDiagnostics, type ProviderJob } from './provider-diagnostics';
@@ -154,11 +155,9 @@ export function MetadataReviewWorkbench({
   initialBatchId,
   onApplied,
   onBusy,
-  onClose,
 }: {
   initialTrackId?: string;
   initialBatchId?: string;
-  onClose?: () => void;
   onApplied?: () => void | Promise<void>;
   onBusy?: (busy: boolean) => void;
 }) {
@@ -583,7 +582,6 @@ export function MetadataReviewWorkbench({
     <section className="metadata-review" aria-label={t('metadataReview.workbenchAria')}>
       <header className="review-heading">
         <div>
-          <h2>{t('metadataReview.headingTitle')}</h2>
           <p className="muted">{t('metadataReview.headingMuted')}</p>
         </div>
         <div className="review-heading-actions">
@@ -607,11 +605,6 @@ export function MetadataReviewWorkbench({
           <button disabled={disabled || !current} onClick={() => setRefresh(true)}>
             {t('metadataReview.requery')}
           </button>
-          {onClose && (
-            <button aria-label={t('metadataReview.closeAria')} disabled={busy} onClick={onClose}>
-              {t('metadataReview.close')}
-            </button>
-          )}
         </div>
       </header>
       {error && (
@@ -1186,12 +1179,17 @@ export function MetadataReviewDialog({
         if (!busy) onClose();
       }}
     >
+      <DialogTitleBar
+        title={t('metadataReview.headingTitle')}
+        closeLabel={t('metadataReview.closeAria')}
+        onClose={onClose}
+        disabled={busy}
+      />
       <MetadataReviewWorkbench
         initialTrackId={trackId}
         initialBatchId={batchId}
         onApplied={onApplied}
         onBusy={setBusy}
-        onClose={onClose}
       />
     </dialog>
   );

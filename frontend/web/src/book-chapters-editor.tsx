@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import type { AudioChapter, AudioManifest } from './book-session';
 import './book-chapters-editor.css';
@@ -109,12 +110,13 @@ export function BookChaptersEditor({
         if (!pending) onClose();
       }}
     >
-      <header className="book-chapter-dialog-header">
-        <h2>{t('bookshelf.manageChapters')}</h2>
-        <button type="button" disabled={pending} onClick={onClose}>
-          {t('bookshelf.close')}
-        </button>
-      </header>
+      <DialogTitleBar
+        title={t('bookshelf.manageChapters')}
+        closeLabel={t('bookshelf.close')}
+        onClose={onClose}
+        disabled={pending}
+      />
+
       {error && (
         <p className="book-editor-error" role="alert">
           {t('bookshelf.chapterSaveFailed', { error })}

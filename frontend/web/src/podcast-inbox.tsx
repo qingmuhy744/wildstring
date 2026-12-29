@@ -488,44 +488,43 @@ export function PodcastInboxDialog({
       close={onClose}
     >
       <div className="podcasts-modal podcast-inbox">
-        <div className="podcast-inbox-header">
-          <h3>{t('podcastInbox.inboxTitle')}</h3>
-          {status === 'ready' && playableCount > 0 && (
-            <button
-              type="button"
-              className="podcasts-action-btn primary"
-              disabled={starting !== null}
-              onClick={() => void playPending()}
-            >
-              {t(starting === 'all' ? 'podcastInbox.preparing' : 'podcastInbox.playAll')}
-            </button>
-          )}
-        </div>
         {status === 'ready' && (
-          <div
-            className="podcast-inbox-tabs"
-            role="tablist"
-            aria-label={t('podcastInbox.inboxTitle')}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'episodes'}
-              className={`podcast-inbox-tab${tab === 'episodes' ? ' active' : ''}`}
-              onClick={() => setTab('episodes')}
+          <div className="podcast-inbox-header">
+            {playableCount > 0 && (
+              <button
+                type="button"
+                className="podcasts-action-btn primary"
+                disabled={starting !== null}
+                onClick={() => void playPending()}
+              >
+                {t(starting === 'all' ? 'podcastInbox.preparing' : 'podcastInbox.playAll')}
+              </button>
+            )}
+            <div
+              className="podcast-inbox-tabs"
+              role="tablist"
+              aria-label={t('podcastInbox.inboxTitle')}
             >
-              {t('podcastInbox.pendingEpisodesTitle')} <small>{rows.length}</small>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'rules'}
-              className={`podcast-inbox-tab${tab === 'rules' ? ' active' : ''}`}
-              onClick={() => setTab('rules')}
-            >
-              {t('podcastInbox.autoQueueSectionTitle')}
-              {!prefsError && <small>{followedShows.length}</small>}
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'episodes'}
+                className={`podcast-inbox-tab${tab === 'episodes' ? ' active' : ''}`}
+                onClick={() => setTab('episodes')}
+              >
+                {t('podcastInbox.pendingEpisodesTitle')} <small>{rows.length}</small>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'rules'}
+                className={`podcast-inbox-tab${tab === 'rules' ? ' active' : ''}`}
+                onClick={() => setTab('rules')}
+              >
+                {t('podcastInbox.autoQueueSectionTitle')}
+                {!prefsError && <small>{followedShows.length}</small>}
+              </button>
+            </div>
           </div>
         )}
         {status === 'loading' && (
@@ -807,9 +806,6 @@ export function PodcastInboxDialog({
             )}
           </section>
         )}
-        <button type="button" className="modal-cancel-btn" data-initial-focus onClick={onClose}>
-          {t('podcastInbox.close')}
-        </button>
       </div>
     </DesktopDialog>
   );

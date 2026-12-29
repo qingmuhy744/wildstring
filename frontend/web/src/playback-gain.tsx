@@ -2,7 +2,7 @@ import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 
 export type GainRecord = {
@@ -153,18 +153,13 @@ export function GainControls({ trackId }: { trackId?: string }) {
           aria-label={t('playbackGain.dialogAria')}
           className="playlist-editor gain-dialog scroll-dialog"
         >
-          <div className="editor-heading scroll-dialog-header">
-            <div>
-              <span className="eyebrow">{t('playbackGain.eyebrow')}</span>
-              <h2>{t('playbackGain.dialogTitle')}</h2>
-              <p className="muted">{t('playbackGain.dialogDescription')}</p>
-            </div>
-            <DialogCloseButton
-              aria-label={t('playbackGain.close')}
-              onClick={() => setOpen(false)}
-            />
-          </div>
+          <DialogTitleBar
+            title={t('playbackGain.dialogTitle')}
+            closeLabel={t('playbackGain.close')}
+            onClose={() => setOpen(false)}
+          />
           <div className="scroll-dialog-body">
+            <p className="muted">{t('playbackGain.dialogDescription')}</p>
             <p role="status">{message}</p>
             {record && (
               <fieldset disabled={busy}>

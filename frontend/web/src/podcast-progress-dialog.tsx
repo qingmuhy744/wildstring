@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { time } from './api';
 import type { Player } from './player';
@@ -33,30 +33,31 @@ function ProgressPrompt({ player, prompt }: { player: Player; prompt: PodcastPro
   return (
     <dialog
       ref={dialog}
-      className="podcast-progress-dialog"
+      className="podcast-progress-dialog scroll-dialog"
       aria-label={t('podcastProgressDialog.dialogAriaLabel')}
       onCancel={() => player.answerPodcastProgress(null)}
     >
-      <header>
-        <h2>
+      <DialogTitleBar
+        title={t(
+          prompt.conflict
+            ? 'podcastProgressDialog.choosePositionTitle'
+            : 'podcastProgressDialog.resumePromptTitle',
+        )}
+        closeLabel={t('podcastProgressDialog.cancelResume')}
+        onClose={() => player.answerPodcastProgress(null)}
+      />
+
+      <div className="scroll-dialog-body">
+        <p>{prompt.title}</p>
+        <p>
+          {t('podcastProgressDialog.syncedTo', { time: time(prompt.remote) })}
           {prompt.conflict
-            ? t('podcastProgressDialog.choosePositionTitle')
-            : t('podcastProgressDialog.resumePromptTitle')}
-        </h2>
-        <DialogCloseButton
-          aria-label={t('podcastProgressDialog.cancelResume')}
-          onClick={() => player.answerPodcastProgress(null)}
-        />
-      </header>
-      <p>{prompt.title}</p>
-      <p>
-        {t('podcastProgressDialog.syncedTo', { time: time(prompt.remote) })}
-        {prompt.conflict
-          ? t('podcastProgressDialog.localPosition', { time: time(prompt.local) })
-          : ''}
-      </p>
-      {prompt.conflict && <p className="muted">{t('podcastProgressDialog.conflictHelp')}</p>}
-      <footer>
+            ? t('podcastProgressDialog.localPosition', { time: time(prompt.local) })
+            : ''}
+        </p>
+        {prompt.conflict && <p className="muted">{t('podcastProgressDialog.conflictHelp')}</p>}
+      </div>
+      <footer className="scroll-dialog-footer">
         <button onClick={() => player.answerPodcastProgress('local')}>
           {prompt.conflict
             ? t('podcastProgressDialog.resumeLocal', { time: time(prompt.local) })

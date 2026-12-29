@@ -1,8 +1,5 @@
-.podcast-search-modal {
-  display: flex;
-  flex-direction: column;
-  max-width: 640px;
-  max-height: min(86vh, 820px);
+.podcasts-page .podcast-opml-modal {
+  width: min(640px, calc(100vw - 32px));
 }
 
 .podcast-search-page {
@@ -356,21 +353,6 @@
   color: var(--muted);
 }
 
-@media (max-width: 760px) {
-  .podcasts-modal.podcast-search-modal {
-    width: 100%;
-    max-width: none;
-    height: 100dvh;
-    max-height: none;
-    border-radius: 0;
-    padding: 1rem;
-  }
-
-  .podcasts-modal-backdrop:has(.podcast-search-modal) {
-    align-items: stretch;
-  }
-}
-
 @container (max-width: 720px) {
   .podcast-search-page.has-detail .podcast-search-body {
     grid-template-columns: minmax(0, 1fr);
@@ -398,8 +380,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  min-height: 0;
-  overflow: auto;
 }
 
 .podcast-opml-summary {

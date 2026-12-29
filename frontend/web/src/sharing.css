@@ -54,6 +54,10 @@
 .sharing-row {
   justify-content: space-between;
 }
+.missing-history {
+  display: inline-block;
+}
+.missing-tracks > h3 + .sharing-row,
 .sharing-row + .sharing-row {
   border-top: 1px solid var(--border);
   padding-top: 12px;
@@ -102,9 +106,6 @@
 }
 .sharing-dialog .scroll-dialog-body > * {
   flex-shrink: 0;
-}
-.sharing-dialog .scroll-dialog-header {
-  align-items: center;
 }
 
 .space-switch {
