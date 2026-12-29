@@ -14,7 +14,7 @@ test('管理歌曲搜索失败后原地重试，保留查询参数且权限不�
   await manageTab(page, '歌曲信息');
   const query = page.getByLabel('搜索待编辑歌曲');
   const requests: string[] = [];
-  await page.route('**/api/v1/tracks?*', (route) => {
+  await page.route('**/api/v1/manage/tracks?*', (route) => {
     const url = route.request().url();
     const term = new URL(url).searchParams.get('q');
     if (!term) return route.continue();
@@ -449,7 +449,7 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   await expect(status).toHaveText('已完成');
   const done = { ...reads };
   await page.clock.fastForward(13000);
-  await manageTab(page, '全服节目');
+  await manageTab(page, '节目管理');
   expect(reads).toEqual(done);
   downloads = 1;
   await page.clock.fastForward(13000);
@@ -461,7 +461,7 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   await page.clock.fastForward(5100);
   await expect.poll(() => reads.downloads).toBe(done.downloads + 2);
   await page.clock.fastForward(13000);
-  await manageTab(page, '全服节目');
+  await manageTab(page, '节目管理');
   await expect(page.getByRole('button', { name: '下载管理', exact: true })).toBeVisible();
   expect(reads.downloads).toBe(done.downloads + 2);
 

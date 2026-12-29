@@ -3,10 +3,24 @@ import { createContext } from 'react';
 export const ServerOwner = createContext(false);
 let owner = '';
 let selected = '';
+let managed: string | undefined;
+
+// An explicit empty string means the combined management view. Never use
+// a browsing filter to narrow it or notify the player of an admin-only change.
+export function managementLibrary() {
+  return managed ?? selected;
+}
+export function bindManagementLibrary(id: string) {
+  managed = id;
+  return () => {
+    managed = undefined;
+  };
+}
 
 export function bindLibraryUser(userId: string) {
   if (owner === userId) return;
   owner = userId;
+  managed = undefined;
   selected = '';
 }
 

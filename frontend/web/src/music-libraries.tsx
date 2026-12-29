@@ -37,39 +37,6 @@ export interface MusicLibrary {
   remote?: DriveBinding;
 }
 
-export function LibrarySwitcher({ managerOnly = false }: { managerOnly?: boolean }) {
-  const { t } = useTranslation();
-  const libraries = useSpaces().filter(
-    (space) => space.kind === 'music' && hasRole(space.role, managerOnly ? 'manager' : 'editor'),
-  );
-  const selected = selectedLibrary();
-  const current = libraries.find((space) => space.id === selected);
-  useEffect(() => {
-    if (!current && libraries.length) selectLibrary(libraries[0].id);
-  }, [current, libraries]);
-  if (!libraries.length) return null;
-  return (
-    <label className="music-library-switcher music-library-switcher-management">
-      {t('musicLibraries.currentLibrary')}
-      {libraries.length === 1 ? (
-        <strong>{libraries[0].name}</strong>
-      ) : (
-        <select
-          aria-label={t('musicLibraries.selectLibraryAria')}
-          value={selected}
-          onChange={(event) => selectLibrary(event.target.value)}
-        >
-          {libraries.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </label>
-  );
-}
-
 export function AddMusic({ onChanged }: { onChanged: () => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);

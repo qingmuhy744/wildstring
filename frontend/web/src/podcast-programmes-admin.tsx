@@ -1,11 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  PodcastAdminScope,
-  libraryQuery,
-  syncPodcastLibrary,
-  type PodcastLibrary,
-} from './podcast-libraries';
+import { libraryQuery, syncPodcastLibrary, type PodcastLibrary } from './podcast-libraries';
 import { useSharingResource } from './sharing';
 import { RowMenu } from './row-menu';
 import { api } from './api';
@@ -28,15 +23,11 @@ function formatSyncTime(value: string | null): string {
 
 type Props = { owner: boolean; onView: (podcastId: string) => void };
 
-export function PodcastProgrammesAdmin(props: Props) {
-  return (
-    <PodcastAdminScope owner={props.owner}>
-      {(library) => <Programmes key={library?.id} library={library} {...props} />}
-    </PodcastAdminScope>
-  );
-}
-
-function Programmes({ owner, onView, library }: Props & { library?: PodcastLibrary }) {
+export function PodcastProgrammesAdmin({
+  owner,
+  onView,
+  library,
+}: Props & { library?: PodcastLibrary }) {
   const { t } = useTranslation();
   const query = library ? libraryQuery(library.id) : '';
   const { data, feedback, loading, refresh } = useSharingResource<
@@ -210,17 +201,11 @@ function Programmes({ owner, onView, library }: Props & { library?: PodcastLibra
   return (
     <section
       className="management-card podcast-programmes-admin"
-      aria-label={t(
-        library ? 'podcastProgrammesAdmin.libraryHeading' : 'podcastProgrammesAdmin.cardAriaLabel',
-      )}
+      aria-label={t('management.tabProgrammes')}
     >
       <div className="management-section-heading">
         <div>
-          <h2>
-            {t(
-              library ? 'podcastProgrammesAdmin.libraryHeading' : 'podcastProgrammesAdmin.heading',
-            )}
-          </h2>
+          <h2>{t('management.tabProgrammes')}</h2>
         </div>
         {canManage && data && (
           <button

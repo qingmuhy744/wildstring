@@ -2,8 +2,8 @@ import { SharingAccess, SpaceAccess } from './sharing-access';
 import { SharingSubmissions, BookTrash } from './sharing-submissions';
 import { AiServices } from './assistant-settings';
 import { useSpaces, Spaces } from './sharing';
-import { writePreference } from './user-preferences';
-import { selectedLibrary } from './library-context';
+import { readPreference, writePreference } from './user-preferences';
+import { managementLibrary } from './library-context';
 import { useVisiblePoll, visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
 import { DriveAccounts, type DriveBinding } from './remote-storage';
@@ -22,13 +22,20 @@ import { ServerSettings } from './server-settings';
 import { HostSettings } from './host-settings';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type Track, type TrackPage, type User } from './api';
+import { Icon } from './icons';
 import { Pagination } from './track-list';
 import { IntakePanel } from './intake-panel';
 import { MetadataJobs } from './metadata-tasks';
 import { MetadataReviewDialog } from './metadata-review';
 import { FolderMetadataEditor } from './folder-metadata';
 import { LibrarySources } from './library-sources';
-import { MusicLibraryManager, LibrarySwitcher } from './music-libraries';
+import {
+  ManagementRange,
+  LibrarySummary,
+  ManagedBooks,
+  type ManagementScope,
+} from './management-scope';
+import { MusicLibraryManager } from './music-libraries';
 import { BookLibraryManager, BookMetadataSourcesAdmin } from './book-libraries-admin';
 import { ReaderFontsManager } from './reader-fonts';
 import { PodcastIdentityAdmin } from './podcast-identity-admin';
@@ -50,6 +57,7 @@ type Run = {
   errors: { path: string; code: string }[];
 };
 interface Job {
+  library_id: string;
   id: string;
   kind: 'import' | 'scan' | 'reorganize';
   result: Run | null;
@@ -256,7 +264,7 @@ function RunDetail({ title, run, folder }: { title: string; run: Run | null; fol
   );
 }
 
-function JobDetail({ job, open }: { job: Job; open?: boolean }) {
+function JobDetail({ job, open, library }: { job: Job; open?: boolean; library?: string }) {
   const { t } = useTranslation();
   return (
     <details className="management-job" data-job-id={job.id} open={open}>
@@ -269,6 +277,7 @@ function JobDetail({ job, open }: { job: Job; open?: boolean }) {
                 ? t('management.importMusic')
                 : t('management.scanLibrary')}
             {job.full ? t('management.fullTags') : ''}
+            {library && ' · ' + library}
           </strong>
           <small>{timestamp(job.created_at)}</small>
         </div>
@@ -317,6 +326,7 @@ export type ManagementTab =
   | 'users'
   | 'sharing'
   | 'reviews'
+  | 'book-catalog'
   | 'book-trash'
   | 'diagnostics'
   | 'programmes'
@@ -344,7 +354,6 @@ type ManagementActions = {
   onOpenBookLibrary: (id: string) => void;
   onOpenDrafts?: OpenDrafts;
   canEditTrack: (track: Track) => boolean;
-  canManageMusic: boolean;
   initialAction?:
     { type: 'metadata-center'; batchId?: string } | { type: 'submission'; id: string } | null;
   onTabChanged: (tab: ManagementTab) => void;
@@ -370,6 +379,9 @@ export function Management({
   const canPodcastAdmin =
     canOwner || spaces.some((space) => space.kind === 'podcast' && space.role === 'manager');
   const { t } = useTranslation();
+  const [downloadScope, setDownloadScope] = useState(
+    () => readPreference('wildstring:management-library:podcast') ?? '',
+  );
   const [downloadQueue, setDownloadQueue] = useState<{
     total_pending: number;
     failed_count: number;
@@ -409,7 +421,7 @@ export function Management({
             tabs: [
               {
                 id: 'programmes' as const,
-                label: t(canOwner ? 'management.tabProgrammes' : 'management.tabLibraryShows'),
+                label: t('management.tabProgrammes'),
               },
               {
                 id: 'downloads' as const,
@@ -439,6 +451,7 @@ export function Management({
             description: t('management.groupBookshelfDescription'),
             icon: 'book' as const,
             tabs: [
+              { id: 'book-catalog' as const, label: t('manageScope.catalog') },
               { id: 'book-libraries' as const, label: t('management.tabBookLibraries') },
               ...(canManageBooks ? [{ id: 'book-trash' as const, label: t('sharing.trash') }] : []),
               ...(canOwner
@@ -518,12 +531,13 @@ export function Management({
     groups.find((group) => group.tabs.some((item) => item.id === requestedTab)) ?? groups[0];
   const tab = group.tabs.find((item) => item.id === requestedTab)?.id ?? group.tabs[0].id;
   useVisiblePoll(
-    canPodcastAdmin ? 'downloads' : null,
+    canPodcastAdmin ? 'downloads:' + downloadScope : null,
     downloadPending ? 5000 : group.id === 'podcasts' ? 12000 : null,
     async (signal) => {
       try {
         const queue = await api<{ total_pending: number; failed_count: number }>(
-          '/podcasts/downloads/queue',
+          '/podcasts/downloads/queue' +
+            (downloadScope ? '?library_id=' + encodeURIComponent(downloadScope) : ''),
           { signal },
         );
         if (!signal.aborted) setDownloadQueue(queue);
@@ -535,6 +549,68 @@ export function Management({
   useEffect(() => {
     writePreference('wildstring:management-tab', tab);
   }, [tab]);
+  const scopeKind = musicTabs.includes(tab)
+    ? 'music'
+    : tab === 'programmes' || tab === 'downloads'
+      ? 'podcast'
+      : tab === 'book-catalog' || tab === 'book-trash'
+        ? 'book'
+        : undefined;
+  function content(scope?: ManagementScope) {
+    const current = scope?.selected;
+    const aggregate = scope && scope.libraries.length > 0 && !current;
+    const singleMusic = scopeKind === 'music' && current?.role === 'manager';
+    if (scopeKind === 'music' && scope?.libraries.length && !singleMusic) {
+      if (tab === 'overview')
+        return <LibrarySummary kind="music" scope={scope} formatSize={bytes} />;
+      if (tab === 'intake' || tab === 'library-settings')
+        return (
+          <p className="management-empty">
+            {t(aggregate ? 'manageScope.selectMusic' : 'manageScope.noAccess')}
+          </p>
+        );
+    }
+    if (scope && tab === 'book-catalog') {
+      if (!scope.libraries.length)
+        return (
+          <div className="management-empty">
+            <p>{t('manageScope.emptyBooks')}</p>
+            {canOwner && (
+              <button onClick={() => actions.onTabChanged('book-libraries')}>
+                {t('management.tabBookLibraries')}
+              </button>
+            )}
+          </div>
+        );
+      return (
+        <>
+          <LibrarySummary kind="book" scope={scope} formatSize={bytes} />
+          {(current ? current.role === 'manager' : canManageBooks) ? (
+            <ManagedBooks scope={scope} />
+          ) : (
+            <p className="management-empty">{t('manageScope.noAccess')}</p>
+          )}
+        </>
+      );
+    }
+    if (
+      scope &&
+      (tab === 'book-trash' || tab === 'tracks' || tab === 'jobs') &&
+      current &&
+      current.role !== 'manager'
+    )
+      return <p className="management-empty">{t('manageScope.noAccess')}</p>;
+    return (
+      <ManagementContent
+        {...actions}
+        tab={tab}
+        scope={scope}
+        canManageMusic={singleMusic}
+        canOwner={canOwner}
+        canImport={canImport}
+      />
+    );
+  }
   return (
     <main className="library management">
       <SettingsLayout
@@ -561,13 +637,22 @@ export function Management({
           </nav>
         )}
         <Spaces.Provider value={canOwner ? spaces : managed}>
-          <ManagementContent
-            key={musicTabs.includes(tab) ? selectedLibrary() : 'instance-management'}
-            {...actions}
-            tab={tab}
-            canOwner={canOwner}
-            canImport={canImport}
-          />
+          {scopeKind ? (
+            <ManagementRange
+              kind={scopeKind}
+              onPodcastScope={setDownloadScope}
+              key={
+                scopeKind +
+                (actions.initialAction?.type === 'metadata-center'
+                  ? (actions.initialAction.batchId ?? 'batch')
+                  : '')
+              }
+            >
+              {(scope) => content(scope)}
+            </ManagementRange>
+          ) : (
+            content()
+          )}
         </Spaces.Provider>
       </SettingsLayout>
     </main>
@@ -586,12 +671,15 @@ function ManagementContent({
   onOpenDrafts,
   canEditTrack,
   canManageMusic,
+  scope,
   initialAction,
   onTabChanged: setTab,
   tab,
   canOwner,
   canImport,
 }: ManagementActions & {
+  scope?: ManagementScope;
+  canManageMusic: boolean;
   tab: ManagementTab;
   canOwner: boolean;
   canImport: boolean;
@@ -646,16 +734,16 @@ function ManagementContent({
     [tick, setTick] = useState(0),
     [full, setFull] = useState(false);
   useEffect(() => {
-    if (initialAction?.type === 'metadata-center') {
+    if (canManageMusic && initialAction?.type === 'metadata-center') {
       setTab('jobs');
       setMetadataBatchId(initialAction.batchId);
     }
-  }, [initialAction]);
+  }, [initialAction, canManageMusic]);
   useEffect(() => {
     setError('');
     setReadDenied(false);
     if (!['overview', 'intake', 'library-settings', 'status', 'jobs'].includes(tab)) return;
-    if (canImport && !canManageMusic && tab !== 'status') return;
+    if (canImport && !canManageMusic && tab !== 'status' && tab !== 'jobs') return;
     if (document.hidden && ['overview', 'jobs', 'intake'].includes(tab)) return;
     setLoading(true);
     const controller = new AbortController();
@@ -664,7 +752,10 @@ function ManagementContent({
         ? api<Jobs>(`/manage/jobs?limit=10&offset=${jobOffset}`, {
             signal: controller.signal,
           }).then(setJobs)
-        : api<Overview>('/manage/overview', { signal: controller.signal }).then(setOverview);
+        : api<Overview>('/manage/overview', {
+            signal: controller.signal,
+            libraryId: tab === 'status' ? '' : undefined,
+          }).then(setOverview);
     request
       .catch((reason) => {
         if (controller.signal.aborted) return;
@@ -705,10 +796,10 @@ function ManagementContent({
   }, [tab, polling]);
   useEffect(() => {
     const controller = new AbortController();
-    if (tab === 'tracks' && canManageMusic) {
+    if (tab === 'tracks' && canImport) {
       setTracks(null);
       setTrackError(null);
-      api<TrackPage>(`/tracks?q=${encodeURIComponent(query)}&limit=25&offset=${offset}`, {
+      api<TrackPage>(`/manage/tracks?q=${encodeURIComponent(query)}&limit=25&offset=${offset}`, {
         signal: controller.signal,
       })
         .then(setTracks)
@@ -720,7 +811,7 @@ function ManagementContent({
         });
     }
     return () => controller.abort();
-  }, [tab, query, offset, revision, trackAttempt, canManageMusic]);
+  }, [tab, query, offset, revision, trackAttempt, canImport]);
   async function start(kind: 'import' | 'scan') {
     setBusy(true);
     setError('');
@@ -762,19 +853,20 @@ function ManagementContent({
       {reviewOpen && (
         <MetadataReviewDialog onClose={() => setReviewOpen(false)} onApplied={onChanged} />
       )}
-      {musicTabs.includes(tab) && <LibrarySwitcher managerOnly />}
       {tab === 'libraries' && canOwner && (
         <>
           <MusicLibraryManager onOpenLibrary={onOpenMusicLibrary} />
           <DriveAccounts />
         </>
       )}
-      {tab === 'programmes' && <PodcastProgrammesAdmin owner={canOwner} onView={onViewPodcast} />}
+      {tab === 'programmes' && (
+        <PodcastProgrammesAdmin owner={canOwner} library={scope?.selected} onView={onViewPodcast} />
+      )}
       {tab === 'search' && canOwner && <PodcastSearchSettings />}
       {tab === 'identity' && canOwner && <PodcastIdentityAdmin />}
       {tab === 'resources' && canOwner && <PodcastResourceManager />}
       {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
-      {tab === 'downloads' && <PodcastDownloadManager owner={canOwner} />}
+      {tab === 'downloads' && <PodcastDownloadManager library={scope?.selected} />}
       {tab === 'book-libraries' && (
         <>
           <BookLibraryManager
@@ -804,7 +896,7 @@ function ManagementContent({
           initialId={initialAction?.type === 'submission' ? initialAction.id : undefined}
         />
       )}
-      {tab === 'book-trash' && <BookTrash />}
+      {tab === 'book-trash' && <BookTrash libraryId={scope?.selected?.id} />}
       {tab === 'diagnostics' && canOwner && <SystemDiagnostics />}
       {needsOverview && error && (
         <p role="alert" className="error">
@@ -862,7 +954,7 @@ function ManagementContent({
                           canUpload={spaces.some(
                             (space) =>
                               space.kind === 'music' &&
-                              space.id === selectedLibrary() &&
+                              space.id === managementLibrary() &&
                               space.storage_mode === 'copy',
                           )}
                           canImport={canManageMusic}
@@ -1012,7 +1104,7 @@ function ManagementContent({
                             spaces.some(
                               (space) =>
                                 space.kind === 'music' &&
-                                space.id === selectedLibrary() &&
+                                space.id === managementLibrary() &&
                                 space.storage_backend === 'local',
                             )
                           }
@@ -1028,7 +1120,13 @@ function ManagementContent({
                       <div className="management-section-heading">
                         <div>
                           <h2>{t('management.editTracksTitle')}</h2>
-                          <p className="muted">{t('management.editTracksDescription')}</p>
+                          <p className="muted">
+                            {t(
+                              canManageMusic
+                                ? 'management.editTracksDescription'
+                                : 'manageScope.selectToEdit',
+                            )}
+                          </p>
                         </div>
                         <form
                           className="manage-search"
@@ -1048,7 +1146,14 @@ function ManagementContent({
                           <button>{t('management.searchTracks')}</button>
                         </form>
                       </div>
-                      {tracks ? (
+                      {!scope?.selected && scope?.libraries.some((l) => l.role !== 'manager') && (
+                        <p className="muted">{t('manageScope.limited')}</p>
+                      )}
+                      {!canImport ? (
+                        <p className="management-empty">
+                          {t('management.noMusicLibraryConfigured')}
+                        </p>
+                      ) : tracks ? (
                         <>
                           {canManageMusic && (
                             <button
@@ -1080,7 +1185,16 @@ function ManagementContent({
                                     {track.album || t('management.unknownAlbum')}
                                   </span>
                                 </div>
-                                {canEditTrack(track) && (
+                                {!scope?.selected && track.library_id && (
+                                  <button
+                                    className="text-button scope-link"
+                                    onClick={() => scope?.choose(track.library_id!)}
+                                  >
+                                    {scope?.libraries.find((l) => l.id === track.library_id)?.name}
+                                    <Icon name="chevron" />
+                                  </button>
+                                )}
+                                {canManageMusic && canEditTrack(track) && (
                                   <button
                                     aria-label={t('management.editTrackAria', {
                                       title: track.title,
@@ -1169,7 +1283,15 @@ function ManagementContent({
                       {jobs?.items
                         .filter((job) => !focusedJobId || job.id !== focusedJob.value?.id)
                         .map((job) => (
-                          <JobDetail key={job.id} job={job} />
+                          <JobDetail
+                            key={job.id}
+                            job={job}
+                            library={
+                              !scope?.selected
+                                ? scope?.libraries.find((l) => l.id === job.library_id)?.name
+                                : undefined
+                            }
+                          />
                         ))}
                       {jobs && jobs.total > 10 && (
                         <Pagination

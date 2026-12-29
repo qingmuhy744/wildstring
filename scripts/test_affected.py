@@ -187,6 +187,11 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "playlist-offline.spec.ts",
         "i18n.spec.ts",
     ],
+    "management-scope": [
+        "management.spec.ts",
+        "music-libraries.spec.ts",
+        "podcast-search-settings.spec.ts",
+    ],
     "management": [
         "sharing.spec.ts",
         "management.spec.ts",

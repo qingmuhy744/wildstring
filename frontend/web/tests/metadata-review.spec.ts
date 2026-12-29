@@ -201,7 +201,8 @@ async function fixture(
     await page.getByRole('button', { name: '核对歌曲资料', exact: true }).click();
   } else {
     await section(page, '管理');
-    await expect(page.locator('.music-library-switcher-management')).toBeVisible();
+    await expect(page.getByRole('region', { name: '曲库概览', exact: true })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: '选择音乐库', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '批量核对资料', exact: true }).click();
   }
   const dialog = page.getByRole('dialog', { name: '批量核对资料', exact: true });

@@ -115,12 +115,12 @@ export function SharingSubmissions({
   );
 }
 
-export function BookTrash() {
+export function BookTrash({ libraryId }: { libraryId?: string }) {
   const { t } = useTranslation();
   const spaces = useSpaces();
   const { data, feedback, refresh, loading } = useSharingResource<{
     items: { id: string; title: string; library_id: string }[];
-  }>('/books/trash');
+  }>('/books/trash' + (libraryId ? '?library_id=' + encodeURIComponent(libraryId) : ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function restore(id: string) {

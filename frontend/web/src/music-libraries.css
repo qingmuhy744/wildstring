@@ -1,34 +1,79 @@
-.music-library-switcher {
-  display: grid;
-  gap: 0.4rem;
-  font-size: 0.8rem;
+.management-scope {
+  display: flex;
+  gap: 12px;
+  align-items: center;
   color: var(--muted);
-  min-width: 0;
+  font-size: 13px;
+  margin-bottom: 20px;
 }
-.music-library-switcher select {
-  width: 100%;
+.management-scope span {
+  flex: none;
+  min-width: 3em;
+}
+.management-scope select {
   min-width: 0;
-  padding: 0.65rem 36px 0.65rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
+  width: 220px;
+  max-width: 100%;
+  padding: 10px 36px 10px 12px;
   color: var(--text);
   background-color: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
-.music-library-switcher-management {
-  display: flex;
+.management .management-metrics.book-scope-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.manage-track-list .scope-link {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 24px;
-  font-size: 13px;
-}
-.music-library-switcher-management select {
-  width: auto;
+  gap: 6px;
   min-width: 0;
-  max-width: min(320px, 100%);
-}
-.music-library-switcher-management strong {
-  color: var(--text);
+  max-width: 40%;
+  white-space: normal;
   overflow-wrap: anywhere;
+  text-align: end;
+}
+.scope-link svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.scope-breakdown {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+}
+.scope-breakdown li + li {
+  border-top: 1px solid var(--border);
+}
+.scope-breakdown button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+  text-align: start;
+  width: 100%;
+  padding: 16px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+}
+.scope-breakdown button:hover {
+  background: var(--surface-subtle);
+}
+.scope-breakdown strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.scope-breakdown span,
+.scope-breakdown svg {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.scope-breakdown svg {
+  width: 18px;
+  height: 18px;
 }
 .management-library-settings {
   margin-top: 28px;

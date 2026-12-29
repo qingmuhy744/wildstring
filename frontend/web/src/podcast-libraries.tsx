@@ -1,8 +1,6 @@
-import { useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import i18n from './i18n';
-import { useSharingResource, type Role, type Space } from './sharing';
+import type { Role, Space } from './sharing';
 
 export type PodcastLibrary = Pick<Space, 'id' | 'name'> & { role: Role | '' };
 
@@ -55,42 +53,6 @@ export function PodcastLibraryPicker({
         </select>
       )}
     </label>
-  );
-}
-
-export function PodcastAdminScope({
-  owner,
-  children,
-}: {
-  owner: boolean;
-  children: (library?: PodcastLibrary) => ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { data, feedback } = useSharingResource<{
-    spaces: (PodcastLibrary & { kind: Space['kind'] })[];
-  }>(owner ? '/sharing/storage' : '/sharing');
-  const [chosen, choose] = useState('');
-  const libraries =
-    data?.spaces.filter((item) => item.kind === 'podcast' && (owner || item.role === 'manager')) ??
-    [];
-  const selected =
-    libraries.find((item) => item.id === chosen) ?? (owner ? undefined : libraries[0]);
-  return (
-    <>
-      {feedback}
-      {libraries.length > 0 && (
-        <PodcastLibraryPicker
-          label={t('podcasts.library')}
-          libraries={libraries}
-          all={owner ? t('podcasts.allLibraries') : undefined}
-          selected={selected?.id ?? ''}
-          change={choose}
-        />
-      )}
-      {selected || owner
-        ? children(selected)
-        : data && <p role="alert">{t('podcasts.accessDenied')}</p>}
-    </>
   );
 }
 
