@@ -316,12 +316,13 @@ func (s *server) bookRecord(r *http.Request, u user) (string, string, string, st
 	return id, title, sha, filename, chapters, total, err
 }
 
-const bookSummaryQuery = `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.spine_count,b.heading_count,
+const bookSummarySelect = `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.spine_count,b.heading_count,
     b.total_chars,p.state,b.extra_metadata,b.metadata_version,b.cover_path IS NOT NULL,
     coalesce(b.added_by=$1 AND NOT b.used_by_other,false),g.role,$2='owner'
  FROM books b JOIN book_library_grants g ON g.library_id=b.library_id AND g.user_id=$1
- LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1
- WHERE b.trashed_at IS NULL`
+ LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1`
+
+const bookSummaryQuery = bookSummarySelect + ` WHERE b.trashed_at IS NULL`
 
 func scanBookSummary(row pgx.Row) (object, error) {
 	var id, library, title, filename string

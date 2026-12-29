@@ -405,3 +405,81 @@ func TestDailyRanking(t *testing.T) {
 		}
 	}
 }
+
+func TestRecommendationHome(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO users(id,username,password_hash,profile) VALUES ('u','u','x','user'),('other','other','x','user');
+ INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,'u',now()+interval '1 hour');
+ INSERT INTO libraries(id,name) VALUES ('l','Music'),('private','Private');
+ INSERT INTO user_library_access(user_id,library_id) VALUES ('u','l');
+ INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES
+ ('t','l','t',1,1,'t','t','{"title":"Song","artists":["Someone"],"album":"Old","album_id":"old","album_artists":["Someone"],"added_at":"2026-01-01","duration_ms":60000,"status":"available"}'),
+ ('s','l','s',1,1,'s','s','{"title":"Two","album":"New","album_id":"new","album_artists":["Someone"],"added_at":"2026-01-02","duration_ms":60000,"status":"available"}'),
+ ('x','private','x',1,1,'x','x','{"title":"Hidden","album":"Hidden","album_id":"hidden","added_at":"2026-01-03","status":"available"}');
+ INSERT INTO playback_states VALUES('u',1,'{"track_ids":["x","t"],"index":1,"position_ms":1234,"playback_state":"paused"}');
+ INSERT INTO book_libraries(id,name) VALUES('b','Books');
+ INSERT INTO book_library_grants(library_id,user_id) VALUES('b','u'),('b','other');
+ INSERT INTO books(id,library_id,title,path,sha256,authors,chapters,total_chars,added_at)
+ VALUES('old','b','Old','old.txt','old','[]','[]',0,NULL), ('done','b','Done','done.txt','done','[]','[]',0,now());
+ INSERT INTO book_reading_progress VALUES('old','u','{"updated_at":2,"completed":false}',1,'s','d',1),
+ ('done','u','{"updated_at":4,"completed":true}',1,'s','d',1),('done','other','{"updated_at":9,"completed":false}',1,'s','d',1);
+ INSERT INTO book_audio_files(book_id,file_index,source_key,source_size,source_mtime_ns,managed_path,relative_name,duration_ms,codec,file_size,start_book_ms,chapter_title)
+ VALUES ('old',0,'a',1,1,'a.mp3','a.mp3',5000,'mp3',1,0,'One');
+ INSERT INTO book_listening_progress VALUES('old','u','{"chapter_index":0,"book_position_ms":1200,"updated_at":3,"completed":false}',1,'s','d',1);
+ INSERT INTO podcast_shows(id,title,metadata) VALUES ('p','Show','{}'),('not-followed','Other','{}');
+ INSERT INTO podcast_catalog_access VALUES('u','p'),('u','not-followed');
+ INSERT INTO podcast_follows VALUES('u','p');
+ INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES
+ ('e','p','e',now(),'{"title":"Continue"}'),('update','p','up',now(),'{"title":"Update"}'),('outside','not-followed','un',now(),'{}');
+ INSERT INTO podcast_progress VALUES('u','e',1,'s','d',1,15,120,false,now()),('other','update',1,'s','d',1,55,120,true,now());`, pgx.QueryExecModeSimpleProtocol, tokenHash("home"))
+	mux := http.NewServeMux()
+	s.registerRecommendations(mux)
+	type response struct {
+		Track                   object `json:"resume_track"`
+		PositionMS              int    `json:"position_ms"`
+		Episode                 object `json:"resume_episode"`
+		Book                    object `json:"resume_book"`
+		Episodes, Books, Albums []object
+	}
+	home := func() response {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/v1/recommendations/home?library_id=private", nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: "home"})
+		r.Header.Set("X-Wildstring-Library", "private")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var v response
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return v
+	}
+	h := home()
+	if h.Track["id"] != "t" || h.PositionMS != 1234 || h.Episode["id"] != "e" || h.Book["resume_kind"] != "listening" {
+		t.Fatal(h)
+	}
+	if len(h.Episodes) != 1 || h.Episodes[0]["id"] != "update" ||
+		len(h.Books) != 1 || h.Books[0]["id"] != "done" ||
+		len(h.Albums) != 2 || h.Albums[0]["id"] != "new" || h.Albums[1]["id"] != "old" {
+		t.Fatal(h)
+	}
+	exec(`UPDATE book_listening_progress SET state=state||'{"completed":true}' WHERE book_id='old';
+ UPDATE user_library_access SET displayed=false WHERE user_id='u';
+ DELETE FROM podcast_catalog_access WHERE user_id='u';`)
+	h = home()
+	if h.Track != nil || h.PositionMS != 0 || len(h.Albums) != 0 ||
+		h.Episode != nil || len(h.Episodes) != 0 || h.Book["resume_kind"] != "reading" {
+		t.Fatal(h)
+	}
+	exec(`UPDATE book_library_grants SET displayed=false WHERE user_id='u'`)
+	h = home()
+	if h.Book != nil || h.Books == nil || len(h.Books) != 0 {
+		t.Fatal(h)
+	}
+}

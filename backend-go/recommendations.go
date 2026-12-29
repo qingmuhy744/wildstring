@@ -36,6 +36,7 @@ func defaultRecommendationPreferences() recommendationPreferences {
 	return recommendationPreferences{Version: 1, Count: 20, ConnectionID: "local", Sources: []string{"personal", "community", "discovery", "revisit"}, LastFMTags: []string{}, ExternalRefreshDays: 7, ExternalSources: []string{"lastfm_charts", "lastfm_tags", "lastfm_artists"}, ExternalCallLimit: 6, DailyTime: "00:00"}
 }
 func (s *server) registerRecommendations(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/recommendations/home", s.protected(s.recommendationHome))
 	mux.HandleFunc("GET /api/v1/recommendations/preferences", s.protected(s.recommendationPreferences))
 	mux.HandleFunc("PUT /api/v1/recommendations/preferences", s.protected(s.saveRecommendationPreferences))
 	mux.HandleFunc("GET /api/v1/recommendations/rankings", s.protected(s.recommendationRankings))

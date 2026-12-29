@@ -115,6 +115,20 @@ func page(items any, total, limit, offset int) object {
 	return object{"items": items, "total": total, "limit": limit, "offset": offset}
 }
 
+const albumListing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
+	jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
+	'library_id',(array_agg(library_id ORDER BY (cover_path IS NOT NULL) DESC,coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),id))[1],
+	'artists',coalesce(nullif((array_agg(metadata->'album_artists' ORDER BY id))[1],'null'::jsonb),'[]'::jsonb),
+	'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
+	'cover_track_id',(array_agg(id ORDER BY (cover_path IS NOT NULL) DESC,id))[1],
+	'added_at',max(metadata->>'added_at'),
+	'release_date',min(nullif(metadata->>'release_date','')),
+	'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END) AS document,
+	sum(play_count) AS play_count,sum(listened_ms) AS listened_ms,max(last_played_at) AS last_played_at,
+	sum((metadata->>'duration_ms')::bigint) AS duration_ms,count(*) AS track_count,
+	max(metadata->>'added_at') AS added_at,min(nullif(metadata->>'release_date','')) AS release_date
+	FROM matched WHERE coalesce(metadata->>'album_id','')<>'' AND metadata->>'album' IS NOT NULL`
+
 func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, string, []any, error) {
 	q := r.URL.Query()
 	query := normalize(q.Get("q"))
@@ -158,19 +172,7 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
             AND ($11='' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(nullif(metadata->'genres','null'::jsonb)) genre WHERE lower(normalize(btrim(genre),NFKC))=$11))
             AND ($12='' OR lower(normalize(btrim(metadata->>'label'),NFKC))=$12)`
 	case "albums":
-		listing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
-			jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
-			'library_id',(array_agg(library_id ORDER BY (cover_path IS NOT NULL) DESC,coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),id))[1],
-			'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
-			'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
-			'cover_track_id',(array_agg(id ORDER BY (cover_path IS NOT NULL) DESC,id))[1],
-			'added_at',max(metadata->>'added_at'),
-			'release_date',min(nullif(metadata->>'release_date','')),
-			'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END) AS document,
-			sum(play_count) AS play_count,sum(listened_ms) AS listened_ms,max(last_played_at) AS last_played_at,
-			sum((metadata->>'duration_ms')::bigint) AS duration_ms,count(*) AS track_count,
-			max(metadata->>'added_at') AS added_at,min(nullif(metadata->>'release_date','')) AS release_date
-			FROM matched WHERE coalesce(metadata->>'album_id','')<>'' AND metadata->>'album' IS NOT NULL
+		listing = albumListing + `
 			AND ($4='' OR (metadata->>'album_id') IN (
 				SELECT metadata->>'album_id' FROM matched
 				WHERE coalesce(metadata->>'album_id','')<>'' AND search_text LIKE $4 ESCAPE '\'
