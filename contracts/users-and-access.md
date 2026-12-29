@@ -42,7 +42,7 @@
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
 | POST | `/api/v1/auth/password` | 已登录用户提交 `{current_password,new_password}`；成功 204，清 Cookie，撤销该用户所有设备会话 |
-| GET | `/api/v1/manage/users` | 所有者读取 `{items:[User]}`，不返回凭据 |
+| GET | `/api/v1/manage/users` | 仅所有者读取。每个用户附带 `ai`（`enabled`、`background_allowed`、`daily_limit`、`used_today`）。每日用量按 UTC 日期汇总，空额度表示不限。不返回凭据 |
 | POST | `/api/v1/manage/users` | `{username,password,profile,library_ids?:[id]}`，默认 `user`，只为明确指定的音乐库添加只读成员，成功 201 |
 | PUT | `/api/v1/manage/users/{id}` | `{version,profile,enabled}`；更新后撤销目标用户全部会话 |
 | POST | `/api/v1/manage/users/{id}/password` | `{version,new_password}`；管理员重置其他用户密码，成功 204 并撤销目标用户全部会话 |
