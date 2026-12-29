@@ -41,6 +41,21 @@ async function capture(page: Page, info: TestInfo, state: string, anchor: Locato
   }
 }
 
+async function checkStorageLayout(panel: Locator, target: Locator) {
+  const exportButton = panel.getByRole('button', { name: '导出便携元数据' });
+  const probe = panel.getByRole('button', { name: '检测副本加速' });
+  const browse = panel.getByRole('button', { name: '浏览迁移目标目录' });
+  for (const [left, right] of [
+    [exportButton, probe],
+    [target, browse],
+  ]) {
+    const a = (await left.boundingBox())!;
+    const b = (await right.boundingBox())!;
+    expect(Math.abs(a.y + a.height / 2 - b.y - b.height / 2)).toBeLessThan(1);
+    expect(b.x).toBeGreaterThan(a.x + a.width);
+  }
+}
+
 async function captureCardHover(page: Page, info: TestInfo, state: string, card: Locator) {
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
@@ -176,6 +191,8 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
 
   const migrate = panel.getByLabel('新托管目录');
   await expect(migrate).toHaveValue('');
+  if (!isMobile) await checkStorageLayout(panel, migrate);
+  await capture(page, info, 'book-storage', panel.getByRole('button', { name: '导出便携元数据' }));
   await panel.getByRole('button', { name: '浏览迁移目标目录', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '选择迁移目标目录' });
   await expect(picker.getByLabel('服务器目录路径')).toHaveValue(dirname(saved.managed_root));
@@ -436,6 +453,13 @@ test('音乐库详情保持合并浏览，目录只在初始 404 回退，显式
   });
   expect((await jobs.json()).total).toBe(0);
   await capture(page, info, 'music-detail', panel);
+  if (!isMobile) await checkStorageLayout(panel, panel.getByLabel('新的音乐保存位置'));
+  await capture(
+    page,
+    info,
+    'music-storage',
+    panel.getByRole('heading', { name: '音乐保存位置', exact: true }),
+  );
 
   await panel.getByRole('button', { name: '浏览迁移目标目录' }).click();
   const migratePicker = page.getByRole('dialog', { name: '选择迁移目标目录' });

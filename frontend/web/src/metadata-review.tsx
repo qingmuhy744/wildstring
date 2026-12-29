@@ -2,16 +2,18 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { HelpText } from './desktop-help';
 import { hints } from './help-content';
-import { HelpLabel } from './desktop-help';
+import { Menu } from '@base-ui/react/menu';
+import { Icon } from './icons';
+import { selectedLibrary } from './library-context';
 import { useEffect, useRef, useState } from 'react';
-import { api, eventId } from './api';
+import { api, ApiError, eventId } from './api';
 import type { AgentDraft, AgentPage } from './agent-api';
 import { OnlineLyrics } from './source-plugins';
 import { MetadataRefreshDialog } from './metadata-refresh';
 import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { errorText } from './workspace-ui';
-import { JobDiagnostics, type ProviderJob } from './provider-diagnostics';
+import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnostics';
 import './metadata-review.css';
 
 type Values = Record<string, unknown>;
@@ -41,6 +43,7 @@ export type ReviewTrack = {
   original: Values;
   overrides: Values;
   suggestions: Candidate[];
+  lyric_candidate_count: number;
   disc_number: number | null;
   track_number: number | null;
 };
@@ -80,6 +83,8 @@ const fieldKeys: Record<string, string> = {
   tags: 'metadataReview.fieldTags',
   external_ids: 'metadataReview.fieldExternalIds',
   description: 'metadataReview.fieldDescription',
+  label: 'metadataReview.fieldLabel',
+  catalog_number: 'metadataReview.fieldCatalogNumber',
 };
 const fieldName = (field: string, t: (key: string) => string) =>
   fieldKeys[field] ? t(fieldKeys[field]) : field;
@@ -127,16 +132,69 @@ function candidateLabel(
     .join(' · ');
 }
 
-function defaultChoice(track: ReviewTrack): Choice {
-  const source = track.suggestions.find((s) => !candidateStale(s, track));
+function changes(track: ReviewTrack, source?: Candidate) {
+  if (!source || candidateStale(source, track)) return [];
+  return Object.keys(source.fields).filter(
+    (field) => !same(track.current[field], source.fields[field]),
+  );
+}
+function pendingCandidate(track: ReviewTrack) {
+  return track.suggestions.find(
+    (source) =>
+      !candidateStale(source, track) && (source.cover_url || changes(track, source).length),
+  );
+}
+function defaultChoice(
+  track: ReviewTrack,
+  source = pendingCandidate(track) ?? track.suggestions.find((s) => !candidateStale(s, track)),
+): Choice {
   return {
     source: source?.id || '',
-    fields: source
-      ? Object.keys(source.fields).filter(
-          (k) => !same(track.current[k], source.fields[k]) && !Object.hasOwn(track.overrides, k),
-        )
-      : [],
+    fields: changes(track, source).filter((field) => !Object.hasOwn(track.overrides, field)),
   };
+}
+
+function QueryHistory({ trackId, initialOpen }: { trackId: string; initialOpen: boolean }) {
+  const { t } = useTranslation();
+  const [jobs, setJobs] = useState<ProviderJob[]>();
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(initialOpen);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setError('');
+    void api<{ jobs: ProviderJob[] }>(`/manage/providers/tracks/${encodeURIComponent(trackId)}`, {
+      signal: controller.signal,
+    })
+      .then((value) => {
+        if (!controller.signal.aborted) setJobs(value.jobs);
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) setError(errorText(reason));
+      });
+    return () => controller.abort();
+  }, [trackId, open]);
+  return (
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{t('metadataReview.recentQueries')}</summary>
+      {error ? (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      ) : !jobs ? (
+        <p role="status">{t('metadataTasks.loading')}</p>
+      ) : jobs.length ? (
+        jobs.map((job) => (
+          <div key={job.id}>
+            {t(jobStatus[job.status] || 'providerDiagnostics.reasonUnknownError')}
+            <JobDiagnostics job={job} />
+          </div>
+        ))
+      ) : (
+        <p>{t('metadataReview.noRecentQueries')}</p>
+      )}
+    </details>
+  );
 }
 
 function releaseId(candidate: Candidate | undefined): string {
@@ -177,107 +235,151 @@ export function MetadataReviewWorkbench({
     [cover, setCover] = useState<AgentDraft | null>(null),
     [coverAll, setCoverAll] = useState(false),
     [coverReady, setCoverReady] = useState(false);
-  const [showSongs, setShowSongs] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [refresh, setRefresh] = useState(false),
     [conflicts, setConflicts] = useState<Record<string, string>>({});
-  const [lockBusy, setLockBusy] = useState(false);
+  const [albumLoading, setAlbumLoading] = useState(true);
+  const [albumError, setAlbumError] = useState('');
+  const [failedQuery, setFailedQuery] = useState('');
+  const [loadingAlbum, setLoadingAlbum] = useState('');
+  const workbench = useRef<HTMLElement>(null);
   const reviewPane = useRef<HTMLElement>(null);
+  const songList = useRef<HTMLDivElement>(null);
+  const sequence = useRef(0),
+    request = useRef(false),
+    key = useRef({ signature: '', value: eventId() });
+  const items = page?.items ?? [];
+  const pending = items.filter(pendingCandidate);
+  const visible = showAll ? items : pending;
+  const current = visible.find((track) => track.id === active);
+  const candidate = current?.suggestions.find((s) => s.id === choices[current.id]?.source);
+  const changed = current ? changes(current, candidate) : [];
+  const selected = items.filter((track) => choices[track.id]?.fields.length);
+  const fieldCount = selected.reduce((n, track) => n + choices[track.id].fields.length, 0);
+  const filteredAlbums = albums.filter((album) =>
+    `${album.title} ${album.artists.join(' ')}`.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
   useEffect(() => {
     reviewPane.current?.scrollTo(0, 0);
-  }, [active]);
+    songList.current
+      ?.querySelector('[aria-current="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current?.id, page, showAll]);
   useEffect(() => {
     onBusy?.(busy);
     return () => onBusy?.(false);
   }, [busy, onBusy]);
-  const [jobs, setJobs] = useState<ProviderJob[]>([]);
-  useEffect(() => {
-    const controller = new AbortController();
-    setJobs([]);
-    if (active)
-      void api<{ jobs: ProviderJob[] }>(`/manage/providers/tracks/${encodeURIComponent(active)}`, {
-        signal: controller.signal,
-      })
-        .then((value) => {
-          if (!controller.signal.aborted) setJobs(value.jobs);
-        })
-        .catch(() => {});
-    return () => controller.abort();
-  }, [active, page]);
-  const sequence = useRef(0),
-    request = useRef(false),
-    key = useRef({ signature: '', value: eventId() });
-  const current = page?.items.find((t) => t.id === active),
-    candidate = current?.suggestions.find((s) => s.id === choices[current.id]?.source);
-  const pending = albums.find((album) => album.id === page?.album_id)?.count;
-  const selected = page?.items.filter((t) => (choices[t.id]?.fields.length || 0) > 0) || [];
-  const fieldCount = selected.reduce((n, t) => n + choices[t.id].fields.length, 0);
-  async function loadAlbums(append = false) {
-    const result = await api<AgentPage<Album>>(
-      `/agent/metadata-review/albums?limit=100&offset=${append ? albums.length : 0}`,
-    );
-    setAlbums((prior) => (append ? [...prior, ...result.items] : result.items));
-    setAlbumTotal(result.total);
-    return result.items;
+
+  function resetCover() {
+    setCover(null);
+    setCoverReady(false);
+    setCoverAll(false);
   }
-  async function load(query: string, next?: string, mode?: 'preserve' | 'advance') {
+  function focusTrack(id: string) {
+    setActive(id);
+    setTab('fields');
+    setError('');
+    setNotice('');
+    resetCover();
+  }
+  function reportError(reason: unknown) {
+    if (reason instanceof ApiError && reason.status === 403) {
+      setPage(null);
+      setAlbums([]);
+      setAlbumTotal(0);
+      resetCover();
+      return t('metadataReview.permissionError');
+    }
+    return errorText(reason);
+  }
+  async function loadAlbums(append = false) {
+    setAlbumLoading(true);
+    setAlbumError('');
+    try {
+      const result = await api<AgentPage<Album>>(
+        `/agent/metadata-review/albums?limit=100&offset=${append ? albums.length : 0}`,
+      );
+      setAlbums((prior) => (append ? [...prior, ...result.items] : result.items));
+      setAlbumTotal(result.total);
+      return result.items;
+    } catch (reason) {
+      setAlbumError(reportError(reason));
+      return null;
+    } finally {
+      setAlbumLoading(false);
+    }
+  }
+  async function load(query: string, next?: string, mode?: 'preserve' | 'advance' | 'reload') {
     const generation = ++sequence.current;
     setLoading(true);
+    setLoadingAlbum(new URLSearchParams(query).get('album_id') ?? '');
+    setFailedQuery('');
     setError('');
+    if (!mode) setNotice('');
     try {
-      const result = await api<ReviewPage>(`/agent/metadata-review?limit=500&${query}`);
+      let result = await api<ReviewPage>(`/agent/metadata-review?limit=500&${query}`);
+      // Keep the full album page available for cover targets. A large album
+      // can have its first genuine change beyond the first page.
+      while (
+        !mode &&
+        !next &&
+        generation === sequence.current &&
+        result.offset + result.limit < result.total &&
+        !result.items.some(pendingCandidate)
+      ) {
+        result = await api<ReviewPage>(
+          `/agent/metadata-review?limit=500&${pageQuery(result, result.offset + result.limit)}`,
+        );
+      }
       if (generation !== sequence.current) return;
+      const keepAll = mode
+        ? showAll
+        : !!next && result.items.some((item) => item.id === next && !pendingCandidate(item));
+      const list = keepAll ? result.items : result.items.filter(pendingCandidate);
+      const index = result.items.findIndex((item) => item.id === next);
+      const following =
+        mode === 'advance' || (mode === 'preserve' && !list.some((item) => item.id === next));
+      const target = following
+        ? [...result.items.slice(index + 1), ...result.items.slice(0, index + 1)].find(
+            pendingCandidate,
+          )
+        : list.find((item) => item.id === next);
+      setActive(target?.id || list[0]?.id || '');
+      setShowAll(keepAll);
+      setTab('fields');
       setPage(result);
       setChoices((previous) =>
         Object.fromEntries(
-          result.items.map((t) => {
-            const choice = previous[t.id];
+          result.items.map((track) => {
+            const choice = previous[track.id];
             if (
               mode &&
-              (mode === 'advance' || t.id !== next) &&
+              (mode !== 'preserve' || track.id !== next) &&
               choice &&
-              page?.items.find((old) => old.id === t.id)?.metadata_version === t.metadata_version &&
-              t.suggestions.some(
-                (source) => source.id === choice.source && !candidateStale(source, t),
+              page?.items.find((old) => old.id === track.id)?.metadata_version ===
+                track.metadata_version &&
+              track.suggestions.some(
+                (source) => source.id === choice.source && !candidateStale(source, track),
               )
             )
-              return [t.id, choice];
-            const fallback = defaultChoice(t);
+              return [track.id, choice];
+            const fallback = defaultChoice(track);
             return [
-              t.id,
-              mode === 'preserve' && t.id === next ? { ...fallback, fields: [] } : fallback,
+              track.id,
+              mode === 'preserve' && track.id === next ? { ...fallback, fields: [] } : fallback,
             ];
           }),
         ),
       );
-      if (mode === 'advance') {
-        const nextIndex = result.items.findIndex((item) => item.id === next) + 1;
-        const ordered = [...result.items.slice(nextIndex), ...result.items.slice(0, nextIndex)];
-        const nextTrack = ordered.find((item) =>
-          item.suggestions.some(
-            (source) =>
-              !candidateStale(source, item) &&
-              (source.cover_url ||
-                Object.entries(source.fields).some(
-                  ([key, value]) => !same(item.current[key], value),
-                )),
-          ),
-        );
-        setActive(nextTrack?.id || '');
-        setTab('fields');
-      } else {
-        setActive(
-          next && result.items.some((t) => t.id === next)
-            ? next
-            : result.items.find((t) => defaultChoice(t).fields.length)?.id ||
-                result.items[0]?.id ||
-                '',
-        );
-      }
-      setCover(null);
-      setCoverReady(false);
+      resetCover();
       setConflicts({});
     } catch (reason) {
-      if (generation === sequence.current) setError(errorText(reason));
+      if (generation === sequence.current) {
+        setPage(null);
+        resetCover();
+        setError(reportError(reason));
+        setFailedQuery(query);
+      }
     } finally {
       if (generation === sequence.current) setLoading(false);
     }
@@ -285,25 +387,24 @@ export function MetadataReviewWorkbench({
   function pageQuery(value: ReviewPage, offset = value.offset) {
     return value.batch_id
       ? `batch_id=${encodeURIComponent(value.batch_id)}&offset=${offset}`
-      : `album_id=${encodeURIComponent(value.album_id)}&offset=${offset}`;
+      : value.album_id
+        ? `album_id=${encodeURIComponent(value.album_id)}&offset=${offset}`
+        : `track_id=${encodeURIComponent(value.items[0]?.id ?? '')}`;
+  }
+  async function reload() {
+    const generation = ++sequence.current;
+    const albums = await loadAlbums();
+    if (!albums || generation !== sequence.current) return;
+    if (page) await load(pageQuery(page), current?.id, 'reload');
+    else if (failedQuery) await load(failedQuery);
+    else if (initialTrackId)
+      await load(`track_id=${encodeURIComponent(initialTrackId)}`, initialTrackId);
+    else if (initialBatchId) await load(`batch_id=${encodeURIComponent(initialBatchId)}`);
+    else if (albums.length) await load(`album_id=${encodeURIComponent(albums[0].id)}`);
   }
   useEffect(() => {
-    let mounted = true;
-    void loadAlbums()
-      .then((items) => {
-        if (!mounted) return;
-        return load(
-          initialTrackId
-            ? `track_id=${encodeURIComponent(initialTrackId)}`
-            : initialBatchId
-              ? `batch_id=${encodeURIComponent(initialBatchId)}`
-              : `album_id=${encodeURIComponent(items[0]?.id || '')}`,
-          initialTrackId,
-        );
-      })
-      .catch((e) => setError(errorText(e)));
+    void reload();
     return () => {
-      mounted = false;
       sequence.current++;
     };
   }, [initialTrackId, initialBatchId]);
@@ -311,14 +412,9 @@ export function MetadataReviewWorkbench({
     setChoices((old) => ({ ...old, [id]: { ...old[id], fields } }));
   }
   function nextItem() {
-    if (!page || !current) return;
-    setNotice('');
-    setError('');
-    const index = page.items.indexOf(current);
-    setActive(page.items[(index + 1) % page.items.length]?.id || '');
-    setTab('fields');
-    setCover(null);
-    setCoverReady(false);
+    if (!current) return;
+    choose(current.id, []);
+    focusTrack(visible[(visible.indexOf(current) + 1) % visible.length].id);
   }
   async function rejectAlbum() {
     if (request.current || busy || loading || !page || !page.album_id) return;
@@ -332,15 +428,16 @@ export function MetadataReviewWorkbench({
         body: JSON.stringify({ album_id: page.album_id }),
       });
       const updatedAlbums = await loadAlbums();
-      setNotice(t('metadataReview.rejectAlbumNotice'));
-      const next = updatedAlbums.find((a) => a.id !== page.album_id);
+      const next = updatedAlbums?.find((a) => a.id !== page.album_id);
       if (next) {
         await load(`album_id=${encodeURIComponent(next.id)}`);
       } else {
         setPage(null);
+        resetCover();
       }
+      setNotice(t('metadataReview.rejectAlbumNotice'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(reportError(reason));
     } finally {
       request.current = false;
       setBusy(false);
@@ -367,7 +464,7 @@ export function MetadataReviewWorkbench({
         ),
       );
     } catch (reason) {
-      setError(errorText(reason));
+      setError(reportError(reason));
     } finally {
       request.current = false;
       setBusy(false);
@@ -393,14 +490,15 @@ export function MetadataReviewWorkbench({
       await loadAlbums();
       setNotice(t('metadataReview.rejectCurrentNotice'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(reportError(reason));
     } finally {
       request.current = false;
       setBusy(false);
     }
   }
   async function accept() {
-    if (request.current || busy || loading || !page || (cover && !coverReady)) return;
+    if (request.current || busy || loading || albumLoading || !page || (cover && !coverReady))
+      return;
     if (!selected.length && !cover) return;
     request.current = true;
     setBusy(true);
@@ -467,7 +565,7 @@ export function MetadataReviewWorkbench({
       window.dispatchEvent(new Event('wildstring:artwork-updated'));
       await onApplied?.();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(reportError(reason));
     } finally {
       request.current = false;
       setBusy(false);
@@ -475,7 +573,7 @@ export function MetadataReviewWorkbench({
   }
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (!refresh && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         void accept();
       }
@@ -489,7 +587,7 @@ export function MetadataReviewWorkbench({
     setError('');
     setCoverReady(false);
     try {
-      const targets = (coverAll ? page.items : [current]).map((t) => ({
+      const targets = (coverAll ? coverTracks : [current]).map((t) => ({
         track_id: t.id,
         metadata_version: t.metadata_version,
       }));
@@ -507,14 +605,14 @@ export function MetadataReviewWorkbench({
       });
       setCover(result);
     } catch (e) {
-      setError(errorText(e));
+      setError(reportError(e));
     } finally {
       setBusy(false);
     }
   }
   async function updateReleaseLock(clear = false) {
-    if (!page || lockBusy) return;
-    setLockBusy(true);
+    if (!page || busy) return;
+    setBusy(true);
     setError('');
     try {
       if (clear) {
@@ -539,12 +637,12 @@ export function MetadataReviewWorkbench({
           }),
         });
       }
-      await load(pageQuery(page), active, 'preserve');
+      await load(pageQuery(page), active, 'reload');
       setNotice(clear ? t('metadataReview.releaseLockCleared') : t('metadataReview.releaseLocked'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(reportError(reason));
     } finally {
-      setLockBusy(false);
+      setBusy(false);
     }
   }
   async function purgeStale() {
@@ -565,80 +663,187 @@ export function MetadataReviewWorkbench({
             })
           : t('metadataReview.noStaleCandidates'),
       );
-      const updated = await loadAlbums();
-      if (updated.length && page) {
-        await load(pageQuery(page), active);
-      } else if (!updated.length) {
-        setPage(null);
-      }
+      await reload();
     } catch (e) {
-      setError(errorText(e));
+      setError(reportError(e));
     } finally {
       setBusy(false);
     }
   }
-  const disabled = busy || loading;
+  const disabled = busy || loading || albumLoading;
+  const target = current ?? items[0];
+  const refreshTarget = target
+    ? {
+        scope: target.album_id ? ('album' as const) : ('track' as const),
+        libraryId: target.library_id,
+        id: target.album_id || target.id,
+        label: target.album || target.title,
+      }
+    : {
+        scope: 'library' as const,
+        libraryId: selectedLibrary(),
+        label: t('metadataReview.library'),
+      };
+  const coverTracks = current?.album_id
+    ? items.filter(
+        (item) => item.library_id === current.library_id && item.album_id === current.album_id,
+      )
+    : [];
+  const coverPending = !!(current && candidate?.cover_url && !candidateStale(candidate, current));
+  const lyrics = current?.lyric_candidate_count ?? 0;
+  const canQuery = (!!refreshTarget.libraryId || !!target) && !failedQuery && !albumError;
+  const more = t('common.moreActions', { label: t('metadataReview.headingTitle') });
+
   return (
-    <section className="metadata-review" aria-label={t('metadataReview.workbenchAria')}>
-      <header className="review-heading">
-        <div>
-          <p className="muted">{t('metadataReview.headingMuted')}</p>
-        </div>
-        <div className="review-heading-actions">
-          <button
-            disabled={disabled}
-            onClick={() => void purgeStale()}
-            title={t('metadataReview.purgeStaleTitle')}
+    <section
+      ref={workbench}
+      className="metadata-review"
+      aria-label={t('metadataReview.workbenchAria')}
+    >
+      <Menu.Root modal={false}>
+        <Menu.Trigger className="icon-button review-more" aria-label={more} disabled={disabled}>
+          <Icon name="more" />
+        </Menu.Trigger>
+        <Menu.Portal container={workbench}>
+          <Menu.Positioner
+            className="menu-positioner"
+            align="end"
+            sideOffset={4}
+            collisionPadding={8}
           >
-            {t('metadataReview.purgeStale')}
-          </button>
-          <button
-            disabled={disabled}
-            onClick={() => {
-              if (!page) return;
-              void load(pageQuery(page), active);
-              void loadAlbums().catch((reason) => setError(errorText(reason)));
-            }}
-          >
-            {t('metadataReview.reloadCandidates')}
-          </button>
-          <button disabled={disabled || !current} onClick={() => setRefresh(true)}>
-            {t('metadataReview.requery')}
-          </button>
-        </div>
-      </header>
+            <Menu.Popup className="row-action-menu" aria-label={more}>
+              <Menu.Item onClick={() => void reload()}>
+                {t('metadataReview.reloadCandidates')}
+              </Menu.Item>
+              <Menu.Item disabled={!canQuery} onClick={() => setRefresh(true)}>
+                {t('metadataReview.requery')}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() => void purgeStale()}
+                title={t('metadataReview.purgeStaleTitle')}
+              >
+                {t('metadataReview.purgeStale')}
+              </Menu.Item>
+              {page?.album_id &&
+                !page.batch_id &&
+                (page.release_lock ? (
+                  <Menu.Item onClick={() => void updateReleaseLock(true)}>
+                    {t('metadataReview.unlockRelease')} · {page.release_lock.provider}
+                  </Menu.Item>
+                ) : (
+                  <Menu.Item
+                    disabled={!current || !releaseId(candidate)}
+                    onClick={() => void updateReleaseLock()}
+                  >
+                    {t('metadataReview.lockRelease')}
+                  </Menu.Item>
+                ))}
+              <Menu.Item
+                disabled={!pending.length}
+                onClick={() => {
+                  setChoices(
+                    Object.fromEntries(
+                      items.map((item) => [
+                        item.id,
+                        defaultChoice(
+                          item,
+                          item.suggestions.find((source) => source.id === choices[item.id]?.source),
+                        ),
+                      ]),
+                    ),
+                  );
+                }}
+              >
+                {t('metadataReview.selectPageChanges')}
+              </Menu.Item>
+              <Menu.Item
+                disabled={!selected.length}
+                onClick={() =>
+                  setChoices((old) =>
+                    Object.fromEntries(
+                      Object.entries(old).map(([id, choice]) => [id, { ...choice, fields: [] }]),
+                    ),
+                  )
+                }
+              >
+                {t('metadataReview.clearSelection')}
+              </Menu.Item>
+              <Menu.Item
+                className="destructive"
+                disabled={!current?.suggestions.length}
+                onClick={() => current && void rejectTrack(current.id)}
+                title={t('metadataReview.rejectTrackTitle')}
+              >
+                {t('metadataReview.rejectTrack')}
+              </Menu.Item>
+              {page?.album_id && (
+                <Menu.Item
+                  className="destructive"
+                  disabled={!pending.length}
+                  onClick={() => void rejectAlbum()}
+                  title={t('metadataReview.rejectAlbumTitle')}
+                >
+                  {t('metadataReview.rejectAlbum')}
+                </Menu.Item>
+              )}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
       {error && (
         <p role="alert" className="error">
           {error}
+          {failedQuery && (
+            <button disabled={disabled} onClick={() => void reload()}>
+              {t('metadataReview.reloadCandidates')}
+            </button>
+          )}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
       <div className="review-layout">
         <aside aria-label={t('metadataReview.albumsAsideAria')}>
-          <label>
-            {t('metadataReview.filterAlbumsLabel')}
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} />
-          </label>
+          <input
+            type="search"
+            aria-label={t('metadataReview.filterAlbumsLabel')}
+            placeholder={t('metadataReview.filterAlbumsLabel')}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {albumLoading && <p role="status">{t('metadataReview.loadingAlbums')}</p>}
+          {albumError && (
+            <p role="alert" className="error">
+              {albumError}
+              <button disabled={disabled} onClick={() => void reload()}>
+                {t('metadataReview.reloadCandidates')}
+              </button>
+            </p>
+          )}
+          {!albumLoading && !albumError && !filteredAlbums.length && (
+            <p className="muted">
+              {t(filter ? 'metadataReview.noAlbumMatch' : 'metadataReview.noPendingAlbums')}
+            </p>
+          )}
           <ul>
-            {albums
-              .filter((a) =>
-                `${a.title} ${a.artists.join(' ')}`.toLowerCase().includes(filter.toLowerCase()),
-              )
-              .map((a) => (
-                <li key={a.id}>
-                  <button
-                    disabled={disabled}
-                    aria-pressed={page?.album_id === a.id}
-                    onClick={() => void load(`album_id=${encodeURIComponent(a.id)}`)}
-                  >
-                    <strong>{a.title}</strong>
-                    <small>
-                      {a.artists.join(' / ')} ·{' '}
-                      {t('metadataReview.tracksPending', { count: a.count })}
-                    </small>
-                  </button>
-                </li>
-              ))}
+            {filteredAlbums.map((album) => (
+              <li key={album.id}>
+                <button
+                  disabled={busy}
+                  aria-pressed={album.id === (loading ? loadingAlbum : page?.album_id)}
+                  onClick={() => void load(`album_id=${encodeURIComponent(album.id)}`)}
+                >
+                  <strong>{album.title}</strong>
+                  <small>
+                    {[
+                      album.artists.join(' / '),
+                      t('metadataReview.tracksPending', { count: album.count }),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
+                </button>
+              </li>
+            ))}
           </ul>
           {albums.length < albumTotal && (
             <button disabled={disabled} onClick={() => void loadAlbums(true)}>
@@ -646,181 +851,157 @@ export function MetadataReviewWorkbench({
             </button>
           )}
         </aside>
-        <main ref={reviewPane}>
-          <div className="review-album">
-            <h3>
-              {current?.album || page?.items[0]?.album || t('metadataReview.noPendingAlbums')}
-            </h3>
-            {page?.batch_id ? (
-              <p className="review-count" aria-live="polite">
-                {t('metadataReview.batchTrackCount', { count: page.total })}
-              </p>
-            ) : (
-              page?.album_id &&
-              (pending !== undefined || albums.length === albumTotal) && (
-                <p className="review-count" aria-live="polite">
-                  {t('metadataReview.tracksPending', { count: pending ?? 0 })}
-                </p>
-              )
-            )}
-            {!page?.batch_id && page?.release_lock ? (
-              <p className="muted">
-                {t('metadataReview.releaseLockedLabel', {
-                  provider: page.release_lock.provider,
-                  releaseId: page.release_lock.release_id,
-                })}
-                <button
-                  disabled={disabled || lockBusy}
-                  onClick={() => void updateReleaseLock(true)}
-                >
-                  {t('metadataReview.unlockRelease')}
-                </button>
-              </p>
-            ) : !page?.batch_id ? (
-              <p className="muted">
-                {t('metadataReview.releaseNotLockedLabel')}
-                <button
-                  disabled={disabled || lockBusy || !releaseId(candidate)}
-                  onClick={() => void updateReleaseLock()}
-                >
-                  {t('metadataReview.lockRelease')}
-                </button>
-              </p>
-            ) : (
-              <p className="muted">{t('metadataReview.batchSummaryNotice')}</p>
-            )}
-            <button
-              disabled={disabled || !page?.items.length}
-              onClick={() =>
-                setChoices(
-                  Object.fromEntries(
-                    (page?.items || []).map((item) => [item.id, defaultChoice(item)]),
-                  ),
-                )
-              }
-            >
-              {t('metadataReview.selectPageChanges')}
-            </button>
-            <button
-              disabled={disabled}
-              onClick={() =>
-                setChoices((old) =>
-                  Object.fromEntries(
-                    Object.entries(old).map(([id, c]) => [id, { ...c, fields: [] }]),
-                  ),
-                )
-              }
-            >
-              {t('metadataReview.clearSelection')}
-            </button>
-            <button
-              className="review-song-toggle"
-              aria-expanded={showSongs}
-              onClick={() => setShowSongs(!showSongs)}
-            >
-              {showSongs
-                ? t('metadataReview.collapseSongList')
-                : t('metadataReview.selectSongs', { count: selected.length })}
-            </button>
-          </div>
-          {loading && <p role="status">{t('metadataReview.loadingDiff')}</p>}
-          {page && !loading && !error && !current && (
-            <p className="muted">{t('metadataReview.noReviewableTracks')}</p>
-          )}
-          {showSongs && (
-            <div className="review-song-list" aria-label={t('metadataReview.albumSongsAria')}>
-              {page?.items.map((trackItem) => (
-                <div key={trackItem.id} className={active === trackItem.id ? 'active' : ''}>
+        <section className="review-tracks" aria-label={t('metadataReview.albumSongsAria')}>
+          {page && !loading && (
+            <>
+              <div className="review-album">
+                <strong>
+                  {t(
+                    page.batch_id
+                      ? 'metadataReview.batchTrackCount'
+                      : 'metadataReview.tracksPending',
+                    { count: pending.length },
+                  )}
+                </strong>
+                <label className="check-label">
                   <input
                     type="checkbox"
-                    aria-label={t('metadataReview.selectTrackAria', { title: trackItem.title })}
-                    checked={!!choices[trackItem.id]?.fields.length}
+                    checked={showAll}
                     disabled={disabled}
-                    onChange={(e) =>
-                      choose(trackItem.id, e.target.checked ? defaultChoice(trackItem).fields : [])
-                    }
-                  />
-                  <button
-                    disabled={disabled}
-                    onClick={() => {
-                      setActive(trackItem.id);
-                      setNotice('');
-                      setError('');
-                      setCover(null);
-                      setCoverReady(false);
+                    onChange={(e) => {
+                      setShowAll(e.target.checked);
+                      if (e.target.checked && !current) focusTrack(items[0]?.id ?? '');
+                      if (!e.target.checked && current && !pending.includes(current))
+                        focusTrack(pending[0]?.id ?? '');
                     }}
+                  />
+                  {t('metadataReview.allTracks')}
+                </label>
+              </div>
+              <div className="review-song-list" ref={songList}>
+                {visible.map((track) => {
+                  const choice = choices[track.id];
+                  const source = track.suggestions.find((s) => s.id === choice?.source);
+                  const fields = changes(track, source);
+                  const summary = [
+                    fields.length
+                      ? t('metadataReview.changedFields', { count: fields.length })
+                      : '',
+                    source?.cover_url && !candidateStale(source, track)
+                      ? t('metadataReview.coverChange')
+                      : '',
+                    track.lyric_candidate_count ? t('metadataReview.lyricChange') : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div key={track.id} className={current?.id === track.id ? 'active' : ''}>
+                      <input
+                        type="checkbox"
+                        aria-label={t('metadataReview.selectTrackAria', { title: track.title })}
+                        checked={!!choice?.fields.length}
+                        disabled={
+                          disabled ||
+                          (!choice?.fields.length && !defaultChoice(track, source).fields.length)
+                        }
+                        onChange={(e) =>
+                          choose(
+                            track.id,
+                            e.target.checked ? defaultChoice(track, source).fields : [],
+                          )
+                        }
+                      />
+                      <button
+                        aria-current={track.id === current?.id}
+                        disabled={disabled}
+                        onClick={() => focusTrack(track.id)}
+                      >
+                        <span>
+                          {track.track_number
+                            ? `${track.disc_number ? track.disc_number + '.' : ''}${track.track_number}  `
+                            : ''}
+                          {track.title}
+                        </span>
+                        <small>
+                          {conflicts[track.id]
+                            ? t('metadataReview.conflictNotice')
+                            : summary || t('metadataReview.noValidCandidate')}
+                        </small>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {(page.offset > 0 || page.total > page.limit) && (
+                <div className="workspace-actions">
+                  <button
+                    disabled={disabled || page.offset === 0}
+                    onClick={() =>
+                      void load(
+                        pageQuery(page, Math.max(0, page.offset - page.limit)),
+                        undefined,
+                        'reload',
+                      )
+                    }
                   >
-                    <span>
-                      {trackItem.disc_number || 1}.{trackItem.track_number || '—'} {trackItem.title}
-                    </span>
-                    <small>
-                      {conflicts[trackItem.id]
-                        ? t('metadataReview.conflictNotice')
-                        : trackItem.suggestions.some((s) => !candidateStale(s, trackItem))
-                          ? t('metadataReview.fieldsSelected', {
-                              count: choices[trackItem.id]?.fields.length || 0,
-                            })
-                          : t('metadataReview.noValidCandidate')}
-                    </small>
+                    {t('metadataReview.prevPage')}
+                  </button>
+                  <button
+                    disabled={disabled || page.offset + page.limit >= page.total}
+                    onClick={() =>
+                      void load(pageQuery(page, page.offset + page.limit), undefined, 'reload')
+                    }
+                  >
+                    {t('metadataReview.nextPage')}
                   </button>
                 </div>
-              ))}
+              )}
+            </>
+          )}
+        </section>
+        <main ref={reviewPane} aria-busy={loading}>
+          {loading && <p role="status">{t('metadataReview.loadingDiff')}</p>}
+          {!loading && !albumLoading && !error && !albumError && !current && (
+            <div className="review-empty">
+              <p>{t('metadataReview.noReviewableTracks')}</p>
+              {canQuery && (
+                <button onClick={() => setRefresh(true)}>{t('metadataReview.requery')}</button>
+              )}
             </div>
           )}
-          {page && (page.offset > 0 || page.total > page.limit) && (
-            <div className="workspace-actions">
-              <button
-                disabled={disabled || page.offset === 0}
-                onClick={() => void load(pageQuery(page, Math.max(0, page.offset - page.limit)))}
-              >
-                {t('metadataReview.prevPage')}
-              </button>
-              <button
-                disabled={disabled || page.offset + page.limit >= page.total}
-                onClick={() => void load(pageQuery(page, page.offset + page.limit))}
-              >
-                {t('metadataReview.nextPage')}
-              </button>
-            </div>
-          )}
-          {page && current && (
-            <article className="review-detail" aria-label={t('metadataReview.trackDiffAria')}>
+          {page && current && !loading && (
+            <article
+              key={current.id}
+              className="review-detail"
+              aria-label={t('metadataReview.trackDiffAria')}
+            >
               <div className="review-song-heading">
                 <h3>{current.title}</h3>
-                <span className="review-count" aria-live="polite">
+                <span className="review-count">
                   {t('metadataReview.trackPosition', {
-                    position: page.offset + page.items.indexOf(current) + 1,
+                    position: page.offset + items.indexOf(current) + 1,
                     total: page.total,
                   })}
                 </span>
               </div>
-              <p>{current.artists.join(' / ')}</p>
-              <div className="workspace-actions">
-                <label>
-                  <HelpLabel hint="candidate">{t('metadataReview.candidateSourceLabel')}</HelpLabel>
+              <p className="muted">
+                {[current.artists.join(' / '), current.album].filter(Boolean).join(' · ')}
+              </p>
+              {current.suggestions.length > 0 && (
+                <div className="review-sources">
                   <select
                     aria-label={t('metadataReview.candidateSourceAria')}
                     value={choices[current.id]?.source || ''}
                     disabled={disabled}
                     onChange={(e) => {
-                      setNotice('');
-                      setError('');
-                      const c = current.suggestions.find((s) => s.id === e.target.value)!;
+                      const source = current.suggestions.find((s) => s.id === e.target.value)!;
                       setChoices((old) => ({
                         ...old,
-                        [current.id]: {
-                          source: c.id,
-                          fields: !candidateStale(c, current)
-                            ? Object.keys(c.fields).filter(
-                                (k) =>
-                                  !same(current.current[k], c.fields[k]) &&
-                                  !Object.hasOwn(current.overrides, k),
-                              )
-                            : [],
-                        },
+                        [current.id]: defaultChoice(current, source),
                       }));
-                      setCover(null);
-                      setCoverReady(false);
+                      setError('');
+                      setNotice('');
+                      resetCover();
                     }}
                   >
                     <option value="" disabled>
@@ -828,205 +1009,226 @@ export function MetadataReviewWorkbench({
                     </option>
                     {current.suggestions.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {candidateLabel(c, current, page?.provider_names || {}, t)}
+                        {candidateLabel(c, current, page.provider_names, t)}
                       </option>
                     ))}
                   </select>
-                </label>
-                <button disabled={disabled} onClick={() => setRefresh(true)}>
-                  {t('metadataReview.updateMetadata')}
-                </button>
-                <button
-                  disabled={disabled || !current.suggestions.length}
-                  className="text-button danger"
-                  onClick={() => void rejectTrack(current.id)}
-                  title={t('metadataReview.rejectTrackTitle')}
-                >
-                  {t('metadataReview.rejectTrack')}
-                </button>
-              </div>
-              {candidate && (candidate.duplicate_count || 1) > 1 && (
-                <p className="muted review-candidate-note">
-                  {t('metadataReview.duplicateCountNote', { count: candidate.duplicate_count })}
-                </p>
+                  {candidate?.source_url && (
+                    <a href={candidate.source_url} target="_blank" rel="noreferrer">
+                      {t('metadataReview.colSource')} ↗
+                    </a>
+                  )}
+                </div>
               )}
-              {jobs.length > 0 && (
-                <details open={jobs.some((j) => j.status === 'failed')}>
-                  <summary>{t('metadataReview.recentQueries')}</summary>
-                  {jobs.map((job) => (
-                    <JobDiagnostics key={job.id} job={job} />
-                  ))}
-                </details>
+              {page.release_lock && (
+                <small className="muted">
+                  {t('metadataReview.releaseLockedLabel', {
+                    provider: page.release_lock.provider,
+                    releaseId: page.release_lock.release_id,
+                  })}
+                </small>
               )}
-              <nav className="workspace-tabs" aria-label={t('metadataReview.reviewContentAria')}>
+              <nav className="review-tabs" aria-label={t('metadataReview.reviewContentAria')}>
                 {[
-                  ['fields', t('metadataReview.tabFields')],
-                  ['cover', t('metadataReview.tabCover')],
-                  ['lyrics', t('metadataReview.tabLyrics')],
-                ].map(([id, label]) => (
+                  ['fields', t('metadataReview.tabFields'), String(changed.length)],
+                  ['cover', t('metadataReview.tabCover'), coverPending ? '1' : '0'],
+                  ['lyrics', t('metadataReview.tabLyrics'), String(lyrics)],
+                ].map(([id, label, count]) => (
                   <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>
                     {label}
+                    <span>{count}</span>
                   </button>
                 ))}
               </nav>
-              {tab === 'fields' && (
-                <>
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={onlyChanges}
-                      onChange={(e) => setOnlyChanges(e.target.checked)}
-                    />
-                    {t('metadataReview.onlyChanges')}
-                  </label>
-                  {candidate && !candidateStale(candidate, current) ? (
-                    <>
-                      <p className="muted">
-                        {t('metadataReview.candidateSourceHeader', {
-                          provider: page?.provider_names[candidate.provider] || candidate.provider,
-                          version: candidate.metadata_version,
-                        })}
-                        {candidate.stale_reason ? `（${candidate.stale_reason}）` : ''}
+              {tab === 'fields' &&
+                (candidate && !candidateStale(candidate, current) ? (
+                  <>
+                    {changed.length === 0 && (
+                      <p className="review-empty">
+                        {t('metadataReview.noTextChanges')}
+                        {coverPending && (
+                          <button onClick={() => setTab('cover')}>
+                            {t('metadataReview.openCover')}
+                          </button>
+                        )}
+                        {lyrics > 0 && (
+                          <button onClick={() => setTab('lyrics')}>
+                            {t('metadataReview.openLyrics')}
+                          </button>
+                        )}
+                        {!coverPending && !lyrics && (
+                          <button disabled={disabled} onClick={() => void rejectCurrent()}>
+                            {t('metadataReview.dismissUnchanged')}
+                          </button>
+                        )}
                       </p>
+                    )}
+                    {Object.keys(candidate.fields).length > changed.length && (
+                      <label className="check-label">
+                        <input
+                          type="checkbox"
+                          checked={onlyChanges}
+                          onChange={(e) => setOnlyChanges(e.target.checked)}
+                        />
+                        {t('metadataReview.onlyChanges')}
+                      </label>
+                    )}
+                    {(changed.length > 0 ||
+                      (!onlyChanges && Object.keys(candidate.fields).length > 0)) && (
                       <table className="review-diff">
                         <thead>
                           <tr>
                             <th>{t('metadataReview.colField')}</th>
                             <th>{t('metadataReview.colCurrent')}</th>
                             <th>{t('metadataReview.colSuggested')}</th>
-                            <th>{t('metadataReview.colSource')}</th>
+                            {pending.length > 1 && <th>{t('metadataReview.batchFields')}</th>}
                           </tr>
                         </thead>
                         <tbody>
                           {Object.entries(candidate.fields)
-                            .filter(([k, v]) => !onlyChanges || !same(current.current[k], v))
-                            .map(([field, value]) => (
-                              <tr key={field}>
-                                <th>
-                                  <label>
-                                    <input
-                                      type="checkbox"
-                                      checked={choices[current.id]?.fields.includes(field) || false}
-                                      aria-label={t('metadataReview.adoptFieldAria', {
-                                        field: fieldName(field, t),
-                                      })}
-                                      disabled={disabled || candidateStale(candidate, current)}
-                                      onChange={(e) =>
-                                        choose(
-                                          current.id,
-                                          e.target.checked
-                                            ? [...choices[current.id].fields, field]
-                                            : choices[current.id].fields.filter((k) => k !== field),
-                                        )
-                                      }
-                                    />
-                                    {fieldName(field, t)}
-                                  </label>
-                                  {Object.hasOwn(current.overrides, field) && (
-                                    <small>
-                                      <HelpText hint="manualValue">
-                                        {t('metadataReview.manualValue')}
-                                      </HelpText>
-                                    </small>
+                            .filter(([k]) => !onlyChanges || changed.includes(k))
+                            .map(([field, value]) => {
+                              const checked = choices[current.id].fields.includes(field);
+                              return (
+                                <tr key={field}>
+                                  <th>
+                                    <label>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        aria-label={t('metadataReview.adoptFieldAria', {
+                                          field: fieldName(field, t),
+                                        })}
+                                        disabled={disabled || !changed.includes(field)}
+                                        onChange={(e) =>
+                                          choose(
+                                            current.id,
+                                            e.target.checked
+                                              ? [...choices[current.id].fields, field]
+                                              : choices[current.id].fields.filter(
+                                                  (k) => k !== field,
+                                                ),
+                                          )
+                                        }
+                                      />
+                                      {fieldName(field, t)}
+                                    </label>
+                                    {Object.hasOwn(current.overrides, field) && (
+                                      <small>
+                                        <HelpText hint="manualValue">
+                                          {t('metadataReview.manualValue')}
+                                        </HelpText>
+                                      </small>
+                                    )}
+                                  </th>
+                                  <td data-label={t('metadataReview.colCurrent')}>
+                                    {display(current.current[field], t)}
+                                  </td>
+                                  <td data-label={t('metadataReview.colSuggested')}>
+                                    {changed.includes(field) && <span aria-hidden="true">→</span>}
+                                    {display(value, t)}
+                                  </td>
+                                  {pending.length > 1 && (
+                                    <td>
+                                      <button
+                                        disabled={disabled || !changed.includes(field)}
+                                        aria-label={t('metadataReview.batchFieldToggle', {
+                                          action: t(
+                                            checked
+                                              ? 'metadataReview.actionUncheck'
+                                              : 'metadataReview.actionCheck',
+                                          ),
+                                          field: fieldName(field, t),
+                                        })}
+                                        onClick={() =>
+                                          setChoices((old) =>
+                                            Object.fromEntries(
+                                              items.map((item) => {
+                                                const choice = old[item.id];
+                                                const source = item.suggestions.find(
+                                                  (s) => s.id === choice.source,
+                                                );
+                                                if (!changes(item, source).includes(field))
+                                                  return [item.id, choice];
+                                                return [
+                                                  item.id,
+                                                  {
+                                                    ...choice,
+                                                    fields: checked
+                                                      ? choice.fields.filter((k) => k !== field)
+                                                      : [...new Set([...choice.fields, field])],
+                                                  },
+                                                ];
+                                              }),
+                                            ),
+                                          )
+                                        }
+                                      >
+                                        {t(
+                                          checked
+                                            ? 'metadataReview.actionUncheck'
+                                            : 'metadataReview.actionCheck',
+                                        )}
+                                      </button>
+                                    </td>
                                   )}
-                                </th>
-                                <td data-label={t('metadataReview.colCurrent')}>
-                                  {display(current.current[field], t)}
-                                </td>
-                                <td data-label={t('metadataReview.colSuggested')}>
-                                  {display(value, t)}
-                                </td>
-                                <td data-label={t('metadataReview.colSource')}>
-                                  {candidate.source_url ? (
-                                    <a href={candidate.source_url} target="_blank" rel="noreferrer">
-                                      {page?.provider_names[candidate.provider] ||
-                                        candidate.provider}{' '}
-                                      ↗
-                                    </a>
-                                  ) : (
-                                    candidate.provider
-                                  )}
-                                  <button
-                                    disabled={disabled}
-                                    onClick={() => {
-                                      const on = !choices[current.id].fields.includes(field);
-                                      setChoices((old) =>
-                                        Object.fromEntries(
-                                          (page?.items || []).map((item) => {
-                                            const c = item.suggestions.find(
-                                              (s) => s.id === old[item.id]?.source,
-                                            );
-                                            const fields = old[item.id]?.fields || [];
-                                            return [
-                                              item.id,
-                                              {
-                                                ...old[item.id],
-                                                fields:
-                                                  c && field in c.fields && !candidateStale(c, item)
-                                                    ? on
-                                                      ? [...new Set([...fields, field])]
-                                                      : fields.filter((k) => k !== field)
-                                                    : fields,
-                                              },
-                                            ];
-                                          }),
-                                        ),
-                                      );
-                                    }}
-                                  >
-                                    {t('metadataReview.batchFieldToggle', {
-                                      action: choices[current.id].fields.includes(field)
-                                        ? t('metadataReview.actionUncheck')
-                                        : t('metadataReview.actionCheck'),
-                                    })}
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
+                                </tr>
+                              );
+                            })}
                         </tbody>
                       </table>
-                      <details>
-                        <summary>{t('metadataReview.originalValuesDetails')}</summary>
-                        <dl>
-                          {Object.entries(current.original).map(([k, v]) => (
-                            <div key={k}>
-                              <dt>{fieldName(k, t)}</dt>
-                              <dd>{display(v, t)}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                        <pre>{JSON.stringify(candidate.match, null, 2)}</pre>
-                      </details>
-                    </>
-                  ) : current.suggestions.length ? (
-                    <p className="review-stale-notice" role="status">
-                      {t('metadataReview.staleCandidateNotice')}
-                      <button disabled={disabled} onClick={() => setRefresh(true)}>
-                        {t('metadataReview.requeryAlbum')}
-                      </button>
-                    </p>
-                  ) : (
-                    <p>{t('metadataReview.noCandidates')}</p>
-                  )}
-                </>
-              )}
+                    )}
+                    {(candidate.duplicate_count || 1) > 1 && (
+                      <p className="muted">
+                        {t('metadataReview.duplicateCountNote', {
+                          count: candidate.duplicate_count,
+                        })}
+                      </p>
+                    )}
+                    <details>
+                      <summary>{t('metadataReview.originalValuesDetails')}</summary>
+                      <dl>
+                        {Object.entries(current.original).map(([k, v]) => (
+                          <div key={k}>
+                            <dt>{fieldName(k, t)}</dt>
+                            <dd>{display(v, t)}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <pre>{JSON.stringify(candidate.match, null, 2)}</pre>
+                    </details>
+                  </>
+                ) : (
+                  <p className="review-stale-notice" role="status">
+                    {t(
+                      current.suggestions.length
+                        ? 'metadataReview.staleCandidateNotice'
+                        : 'metadataReview.noCandidates',
+                    )}
+                    <button disabled={disabled} onClick={() => setRefresh(true)}>
+                      {t('metadataReview.requery')}
+                    </button>
+                  </p>
+                ))}
               {tab === 'cover' && (
                 <>
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={coverAll}
-                      onChange={(e) => {
-                        setCoverAll(e.target.checked);
-                        setCover(null);
-                        setCoverReady(false);
-                      }}
-                      disabled={disabled}
-                    />
-                    {t('metadataReview.applyCoverToAlbumTracks', {
-                      count: coverAll ? page?.items.length : 1,
-                    })}
-                  </label>
+                  {candidate?.cover_url && coverTracks.length > 1 && (
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        checked={coverAll}
+                        onChange={(e) => {
+                          setCoverAll(e.target.checked);
+                          setCover(null);
+                          setCoverReady(false);
+                        }}
+                        disabled={disabled}
+                      />
+                      {t('metadataReview.applyCoverToAlbumTracks', {
+                        count: coverTracks.length,
+                      })}
+                    </label>
+                  )}
                   {candidate?.cover_url ? (
                     <button
                       disabled={disabled || candidateStale(candidate, current)}
@@ -1085,10 +1287,22 @@ export function MetadataReviewWorkbench({
                   key={current.id}
                   trackId={current.id}
                   applied={() => {
+                    setPage(
+                      (old) =>
+                        old && {
+                          ...old,
+                          items: old.items.map((track) =>
+                            track.id === current.id
+                              ? { ...track, lyric_candidate_count: 0 }
+                              : track,
+                          ),
+                        },
+                    );
                     void onApplied?.();
                   }}
                 />
               )}
+              <QueryHistory trackId={current.id} initialOpen={current.id === initialTrackId} />
             </article>
           )}
         </main>
@@ -1102,24 +1316,8 @@ export function MetadataReviewWorkbench({
           })}
         </span>
         <div>
-          <button
-            disabled={disabled || !current}
-            data-help={hints.reviewSkip}
-            onClick={() => {
-              if (current) choose(current.id, []);
-              nextItem();
-            }}
-          >
+          <button disabled={disabled || !current} data-help={hints.reviewSkip} onClick={nextItem}>
             {t('metadataReview.skipNext')}
-          </button>
-          <button
-            className="danger"
-            disabled={disabled || !page?.album_id}
-            onClick={() => void rejectAlbum()}
-            data-help={hints.reviewReject}
-            title={t('metadataReview.rejectAlbumTitle')}
-          >
-            {t('metadataReview.rejectAlbum')}
           </button>
           <button
             disabled={disabled || !candidate}
@@ -1138,14 +1336,9 @@ export function MetadataReviewWorkbench({
           </button>
         </div>
       </footer>
-      {refresh && current && (
+      {refresh && (
         <MetadataRefreshDialog
-          target={{
-            scope: 'album',
-            libraryId: current.library_id,
-            id: current.album_id,
-            label: current.album,
-          }}
+          target={refreshTarget}
           onClose={() => setRefresh(false)}
           onQueued={() => setNotice(t('metadataReview.refreshQueuedNotice'))}
         />
@@ -1176,7 +1369,7 @@ export function MetadataReviewDialog({
       aria-label={t('metadataReview.dialogAria')}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose();
+        if (!busy && e.target === e.currentTarget) onClose();
       }}
     >
       <DialogTitleBar

@@ -35,6 +35,7 @@ import com.wildstring.app.data.PodcastDownloadQueueInfo
 import com.wildstring.app.data.PodcastDownloadSettings
 import com.wildstring.app.data.PodcastSummary
 import com.wildstring.app.data.friendlyError
+import com.wildstring.app.data.jsonBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,7 +44,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, onDismiss: () -> Unit, onSaved: () -> Unit) {
     val owner = vm.repository.session.cacheScope()
-    val canManageServer = podcast.canManage
+    val manager = podcast.managedLibrary
+    val canManageServer = manager != null
     var slowDownload by remember(owner, podcast.id) { mutableStateOf(false) }
     var value by remember(owner, podcast.id) { mutableStateOf<PodcastDownloadSettings?>(null) }
     var error by remember(owner, podcast.id) { mutableStateOf<String?>(null) }
@@ -161,8 +163,8 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                     if (current.active) {
                         value = vm.repository.updatePodcastDownloadSettings(podcast.id, current, owner)
                     }
-                    if (canManageServer && slowDownload != current.slowDownload) {
-                        val updated = vm.repository.updatePodcastServerSettings(podcast.id, slowDownload, owner)
+                    if (manager != null && slowDownload != current.slowDownload) {
+                        val updated = vm.repository.updatePodcastServerSettings(podcast.id, manager.id, jsonBody("slow_download" to slowDownload), owner)
                         if (owner == vm.repository.session.cacheScope()) vm.podcastBrowser.remember(updated)
                     }
                     if (owner == vm.repository.session.cacheScope()) { onSaved(); onDismiss() }
@@ -173,17 +175,17 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
         }) { Text(if (busy) stringResource(R.string.pod_dl_saving) else stringResource(R.string.pod_dl_save)) } },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.pod_dl_cancel)) } })
     if (showQueueDialog) {
-        PodcastDownloadQueueDialog(vm = vm, onDismiss = { showQueueDialog = false })
+        PodcastDownloadQueueDialog(vm = vm, library = manager, onDismiss = { showQueueDialog = false })
     }
 }
 
 @Composable
 fun PodcastDownloadQueueDialog(
     vm: MusicViewModel,
+    library: com.wildstring.app.data.PodcastLibrary? = null,
     onDismiss: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val canManageServer = state.account?.isOwner == true
     val scope = rememberCoroutineScope()
     var queueInfo by remember { mutableStateOf<PodcastDownloadQueueInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -193,8 +195,8 @@ fun PodcastDownloadQueueDialog(
 
     val loadQueue: suspend () -> Unit = {
         try {
-            queueInfo = if (canManageServer) {
-                vm.repository.podcastDownloadQueue()
+            queueInfo = if (library != null) {
+                vm.repository.podcastDownloadQueue(library.id)
             } else {
                 vm.repository.myPodcastDownloadQueue()
             }
@@ -207,7 +209,7 @@ fun PodcastDownloadQueueDialog(
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, canManageServer, state.serverSelection) {
+    LaunchedEffect(lifecycle, library, state.serverSelection) {
         queueInfo = null
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
@@ -252,7 +254,7 @@ fun PodcastDownloadQueueDialog(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = stringResource(R.string.pod_dl_tasks_subtitle),
+                            text = library?.name ?: stringResource(R.string.pod_dl_tasks_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -262,7 +264,7 @@ fun PodcastDownloadQueueDialog(
                     }
                 }
 
-                Row(
+                if (queueInfo != null) Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -509,8 +511,8 @@ fun PodcastDownloadQueueDialog(
                                             scope.launch {
                                                 retrying = true
                                                 try {
-                                                    val retriedCount = if (canManageServer) {
-                                                        vm.repository.retryFailedPodcastDownloads().retriedCount
+                                                    val retriedCount = if (library != null) {
+                                                        vm.repository.retryFailedPodcastDownloads(library.id).retriedCount
                                                     } else {
                                                         failed.forEach { task ->
                                                             vm.repository.savePodcastEpisode(task.episodeId, true)
@@ -625,12 +627,12 @@ fun PodcastDownloadQueueDialog(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    if (canManageServer) {
+                                    if (library != null) {
                                         TextButton(
                                             onClick = {
                                                 scope.launch {
                                                     try {
-                                                        vm.repository.clearCompletedPodcastDownloads()
+                                                        vm.repository.clearCompletedPodcastDownloads(library.id)
                                                         notice = AppLanguage.string(R.string.pod_dl_clear_completed_notice)
                                                         loadQueue()
                                                     } catch (e: CancellationException) {

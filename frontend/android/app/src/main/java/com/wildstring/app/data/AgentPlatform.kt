@@ -49,7 +49,6 @@ internal fun parseAgentErrorCode(raw: String?): String = raw?.takeIf { it.isNotB
 internal fun agentError(status: Int, code: String): String {
     return when {
         code == "album_metadata_version_conflict" -> AppLanguage.string(R.string.album_conflict)
-        code == "podcast_subscriptions_disabled" -> AppLanguage.string(R.string.agent_plat_err_podcast_subscriptions_disabled)
         code == "podcast_not_found" -> AppLanguage.string(R.string.agent_plat_err_podcast_not_found)
         code == "podcast_publisher_not_found" -> AppLanguage.string(R.string.agent_plat_err_podcast_publisher_not_found)
         code == "podcast_publisher_conflict" -> AppLanguage.string(R.string.agent_plat_err_podcast_publisher_conflict)

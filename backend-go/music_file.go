@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,9 +47,10 @@ func musicPathComponent(value, fallback string) string {
 	}
 	return value
 }
-func suggestedMusicPath(library string, t trackRecord) string {
+func suggestedMusicPath(library string, t trackRecord) (string, bool) {
 	var meta struct {
 		Title        string   `json:"title"`
+		TitleSource  string   `json:"title_source"`
 		Album        string   `json:"album"`
 		Artists      []string `json:"artists"`
 		AlbumArtists []string `json:"album_artists"`
@@ -62,6 +64,7 @@ func suggestedMusicPath(library string, t trackRecord) string {
 	} else if len(meta.Artists) > 0 {
 		artist = meta.Artists[0]
 	}
+	complete := strings.TrimSpace(artist) != "" && strings.TrimSpace(meta.Album) != "" && strings.TrimSpace(meta.Title) != "" && meta.TitleSource != "filename"
 	artist = musicPathComponent(artist, "未知艺人")
 	album := musicPathComponent(meta.Album, "未命名专辑")
 	title := musicPathComponent(meta.Title, "未命名歌曲")
@@ -73,7 +76,7 @@ func suggestedMusicPath(library string, t trackRecord) string {
 	if meta.Track != nil {
 		number = fmt.Sprintf("%02d", *meta.Track)
 	}
-	return filepath.Join("imported", importID(library), artist, album, fmt.Sprintf("CD%02d", disc), number+" - "+title+filepath.Ext(t.RelativePath))
+	return filepath.Join("imported", importID(library), artist, album, fmt.Sprintf("CD%02d", disc), number+" - "+title+filepath.Ext(t.RelativePath)), complete
 }
 func (s *server) musicFileInfo(w http.ResponseWriter, r *http.Request, u user) error {
 	id := r.PathValue("track")
@@ -108,7 +111,7 @@ func (s *server) musicFileInfo(w http.ResponseWriter, r *http.Request, u user) e
 		fileExists = e == nil && info.Mode().IsRegular()
 		f.Close()
 	}
-	suggested := suggestedMusicPath(meta.LibraryID, t)
+	suggested, _ := suggestedMusicPath(t.LibraryID, t)
 	var absolute, full, root, sourcePath any
 	if u.Profile == "owner" {
 		root = storage.Name()
@@ -163,13 +166,7 @@ func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u u
 	if t.Status != "available" {
 		return failure(409, "track_unavailable")
 	}
-	var meta struct {
-		LibraryID string `json:"library_id"`
-	}
-	if err = json.Unmarshal(t.Metadata, &meta); err != nil {
-		return err
-	}
-	suggested := suggestedMusicPath(meta.LibraryID, t)
+	suggested, _ := suggestedMusicPath(t.LibraryID, t)
 	if suggested == t.RelativePath {
 		writeJSON(w, 200, object{"status": "already_organized", "changed": false, "old_path": t.RelativePath, "new_path": suggested, "moved_sidecars": []string{}})
 		return nil
@@ -180,29 +177,30 @@ func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	defer release()
-	tx, err := s.db.Begin(ctx)
+	files, err := musicMoveFiles(storage, t, suggested)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-	var actual string
-	var size, mtime int64
-	var existingHash *string
-	if err = tx.QueryRow(ctx, "SELECT relative_path,size_bytes,mtime_ns,source_sha256 FROM tracks WHERE id=$1 FOR UPDATE", id).Scan(&actual, &size, &mtime, &existingHash); err != nil {
-		return err
+	moved, err := s.moveMusicTrack(ctx, storage, id, t, files)
+	if moved != nil {
+		_, _ = s.writeMusicPortable(ctx, t.LibraryID, map[string]bool{musicAlbumFolder(t.RelativePath): true, musicAlbumFolder(suggested): true})
 	}
-	if actual != t.RelativePath || size != t.Size || mtime != t.Mtime {
-		return failure(409, "track_changed")
-	}
-	source, err := s.openTrack(t)
 	if err != nil {
 		return err
 	}
-	source.Close()
-	if err = storage.MkdirAll(filepath.Dir(suggested), 0700); err != nil {
-		return failure(409, "managed_path_unavailable")
+	writeJSON(w, 200, object{"status": "organized", "changed": true, "old_path": t.RelativePath, "new_path": suggested, "moved_sidecars": moved})
+	return nil
+}
+
+type musicMoveFile struct{ from, to string }
+
+func musicMoveFiles(storage *os.Root, t trackRecord, suggested string) ([]musicMoveFile, error) {
+	actual := t.RelativePath
+	info, err := storage.Lstat(actual)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != t.Size || info.ModTime().UnixNano() != t.Mtime {
+		return nil, failure(409, "track_changed")
 	}
-	names := []struct{ from, to string }{{actual, suggested}}
+	files := []musicMoveFile{{actual, suggested}}
 	oldStem := strings.TrimSuffix(actual, filepath.Ext(actual))
 	newStem := strings.TrimSuffix(suggested, filepath.Ext(suggested))
 	for _, ext := range []string{".lrc", ".lryc", ".txt"} {
@@ -211,9 +209,34 @@ func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u u
 			continue
 		}
 		if e != nil || !info.Mode().IsRegular() {
-			return failure(409, "managed_copy_unavailable")
+			return nil, failure(409, "managed_copy_unavailable")
 		}
-		names = append(names, struct{ from, to string }{oldStem + ext, newStem + ext})
+		files = append(files, musicMoveFile{oldStem + ext, newStem + ext})
+	}
+	return files, nil
+}
+
+// A non-nil result means the new path committed even if removing the old link failed.
+func (s *server) moveMusicTrack(ctx context.Context, storage *os.Root, id string, t trackRecord, files []musicMoveFile) ([]string, error) {
+	suggested := files[0].to
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var current trackRecord
+	var existingHash *string
+	err = tx.QueryRow(ctx, `SELECT relative_path,size_bytes,mtime_ns,source_sha256,metadata FROM tracks
+	  WHERE id=$1 AND library_id=$2 AND NOT trashed AND metadata->>'status'='available' FOR UPDATE`, id, t.LibraryID).Scan(&current.RelativePath, &current.Size, &current.Mtime, &existingHash, &current.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	target, _ := suggestedMusicPath(t.LibraryID, current)
+	if current.RelativePath != t.RelativePath || current.Size != t.Size || current.Mtime != t.Mtime || target != suggested {
+		return nil, failure(409, "track_changed")
+	}
+	if err = storage.MkdirAll(filepath.Dir(suggested), 0700); err != nil {
+		return nil, failure(409, "managed_path_unavailable")
 	}
 	linked := []string{}
 	cleanup := func() {
@@ -221,18 +244,18 @@ func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u u
 			_ = storage.Remove(name)
 		}
 	}
-	for _, item := range names {
+	for _, item := range files {
 		if err := storage.Link(item.from, item.to); err != nil {
 			cleanup()
 			if errors.Is(err, fs.ErrExist) {
-				return failure(409, "managed_path_conflict")
+				return nil, failure(409, "managed_path_conflict")
 			}
-			return failure(409, "managed_copy_unavailable")
+			return nil, failure(409, "managed_copy_unavailable")
 		}
 		linked = append(linked, item.to)
 	}
 	if existingHash == nil {
-		base := strings.TrimSuffix(filepath.Base(actual), filepath.Ext(actual))
+		base := strings.TrimSuffix(filepath.Base(t.RelativePath), filepath.Ext(t.RelativePath))
 		prefix := id + "-"
 		if strings.HasPrefix(base, prefix) && len(strings.TrimPrefix(base, prefix)) == 64 {
 			hash := strings.TrimPrefix(base, prefix)
@@ -243,23 +266,20 @@ func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u u
 	}
 	if _, err = tx.Exec(ctx, "UPDATE tracks SET relative_path=$2,source_sha256=coalesce(source_sha256,$3) WHERE id=$1", id, suggested, existingHash); err != nil {
 		cleanup()
-		return err
+		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		cleanup()
-		return err
+		return nil, err
 	}
 	moved := []string{}
-	for _, item := range names {
+	for _, item := range files {
 		if err := storage.Remove(item.from); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return moved, err
 		}
-		if item.from != actual {
+		if item.from != t.RelativePath {
 			moved = append(moved, item.to)
 		}
 	}
-	_, _ = s.writeMusicPortable(ctx, t.LibraryID, map[string]bool{musicAlbumFolder(actual): true})
-	s.refreshMusicPortable(ctx, id)
-	writeJSON(w, 200, object{"status": "organized", "changed": true, "old_path": actual, "new_path": suggested, "moved_sidecars": moved})
-	return nil
+	return moved, nil
 }

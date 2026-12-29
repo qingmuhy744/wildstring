@@ -1089,10 +1089,10 @@ def run_scenario(
     # 12. Podcasts
     step("podcasts_list", "rs-5/go-2", "GET", "/api/v1/podcasts")
     step(
-        "podcasts_catalog_settings",
+        "library_memberships",
         "rs-5/go-2",
         "GET",
-        "/api/v1/podcasts/catalog-settings",
+        "/api/v1/sharing",
     )
     step(
         "podcasts_playback_settings",

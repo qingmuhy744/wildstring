@@ -19,6 +19,7 @@ test('逐字稿认领需明确记住声音，跨集预览选中后才应用，�
       json: {
         episode_id: 'radio-6',
         status: 'ready',
+        can_edit: true,
         can_transcribe: true,
         configured_workers: 1,
         online_workers: 1,
@@ -165,6 +166,7 @@ test('说话人长列表滚动不带动背景，过期修改需重新读取', as
       json: {
         episode_id: 'radio-6',
         status: 'ready',
+        can_edit: true,
         can_transcribe: true,
         configured_workers: 1,
         online_workers: 1,
@@ -262,6 +264,7 @@ test('相近候选保留待确认状态，展示来源并支持排除', async ({
       json: {
         episode_id: 'radio-6',
         status: 'ready',
+        can_edit: true,
         can_transcribe: true,
         configured_workers: 1,
         online_workers: 1,

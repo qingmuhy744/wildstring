@@ -40,7 +40,7 @@ def test_affected_exits_nonzero_on_invalid_git_base():
         ("src/oauth-authorize.tsx", "mcp-oauth"),
         ("src/pdf-reader.tsx", "bookshelf"),
         ("src/podcast-remote.ts", "podcast-player"),
-        ("src/podcast-catalog-settings.tsx", "music-libraries"),
+        ("src/podcast-libraries.tsx", "music-libraries"),
         ("src/desktop-install.tsx", "desktop-pwa"),
         ("vite.config.ts", "desktop-pwa"),
     ],

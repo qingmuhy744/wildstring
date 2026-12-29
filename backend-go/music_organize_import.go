@@ -18,7 +18,7 @@ func organizeImportedMusic(ctx context.Context, tx pgx.Tx, media, library, id, o
 	if err := tx.QueryRow(ctx, `SELECT metadata FROM tracks WHERE id=$1`, id).Scan(&metadata); err != nil {
 		return nil, err
 	}
-	desired := suggestedMusicPath(library, trackRecord{RelativePath: oldPath, Metadata: metadata})
+	desired, _ := suggestedMusicPath(library, trackRecord{RelativePath: oldPath, Metadata: metadata})
 	storage, err := os.OpenRoot(media)
 	if err != nil {
 		return nil, err

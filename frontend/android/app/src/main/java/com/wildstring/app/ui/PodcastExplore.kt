@@ -33,18 +33,21 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@Composable internal fun PodcastExploreDialog(vm: MusicViewModel, canAdd: Boolean, onDismiss: () -> Unit, onFollowed: (String) -> Unit) {
+@Composable internal fun PodcastExploreDialog(vm: MusicViewModel, libraries: List<SharingSpace>, onDismiss: () -> Unit, onFollowed: (String) -> Unit) {
+    var libraryId by remember { mutableStateOf<String?>(null) }
+    val target = libraries.find { it.id == libraryId } ?: libraries.first()
     val input = rememberTextFieldState()
     val query = input.committedQuery()
     var region by remember { mutableStateOf("") }
     var regionMenu by remember { mutableStateOf(false) }
-    val initialCached = remember(region) { vm.repository.cachedPodcastDirectory(region) }
+    val initialCached = remember(region, target.id) { vm.repository.cachedPodcastDirectory(target.id, region) }
     var page by remember { mutableStateOf<PodcastDirectoryPage?>(initialCached) }
     var selected by remember { mutableStateOf<PodcastDirectoryResult?>(null) }
     var preview by remember { mutableStateOf<PodcastFeedPreview?>(null) }
@@ -70,12 +73,12 @@ import kotlinx.coroutines.launch
     val isRssUrl = trimmedQuery.startsWith("http://", ignoreCase = true) || trimmedQuery.startsWith("https://", ignoreCase = true)
     val activeFeedUrl = if (isRssUrl) trimmedQuery else selected?.feedUrl
 
-    LaunchedEffect(trimmedQuery, region, retry, isRssUrl) {
+    LaunchedEffect(trimmedQuery, region, retry, isRssUrl, target.id) {
         if (isRssUrl) {
             loading = false; error = null; page = null; selected = null
             return@LaunchedEffect
         }
-        val cached = if (trimmedQuery.isBlank() && retry == 0) vm.repository.cachedPodcastDirectory(region) else null
+        val cached = if (trimmedQuery.isBlank() && retry == 0) vm.repository.cachedPodcastDirectory(target.id, region) else null
         if (cached != null) {
             page = cached
             loading = false
@@ -85,18 +88,18 @@ import kotlinx.coroutines.launch
         }
         loading = true; error = null; page = null; selected = null
         if (trimmedQuery.isNotBlank()) delay(350)
-        try { page = vm.repository.podcastDirectory(trimmedQuery, region, forceRefresh = retry > 0) }
+        try { page = vm.repository.podcastDirectory(target.id, trimmedQuery, region, forceRefresh = retry > 0) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = friendlyError(e) }
         finally { loading = false }
     }
-    LaunchedEffect(activeFeedUrl) {
+    LaunchedEffect(activeFeedUrl, target.id) {
         preview = null; previewError = null
         previewScroll.scrollToItem(0)
         val feedUrl = activeFeedUrl ?: return@LaunchedEffect
         if (isRssUrl) delay(350)
         previewing = true
-        try { preview = vm.repository.previewPodcast(feedUrl) }
+        try { preview = vm.repository.previewPodcast(target.id, feedUrl, selected?.itunesId.takeUnless { isRssUrl }) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { previewError = friendlyError(e) }
         finally { previewing = false }
@@ -127,7 +130,7 @@ import kotlinx.coroutines.launch
                             Icon(if (selected != null && !wide) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Close, if (selected != null && !wide) stringResource(R.string.pod_exp_back_to_list) else stringResource(R.string.pod_exp_close_explore))
                         }
                         Text(
-                            text = if (canAdd) stringResource(R.string.pod_exp_title_add) else stringResource(R.string.pod_exp_title),
+                            text = stringResource(R.string.pod_exp_title_add),
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.weight(1f),
                         )
@@ -138,10 +141,11 @@ import kotlinx.coroutines.launch
                             }
                         }
                     }
+                    PodcastLibraryPicker(libraries, target, enabled = !busy) { libraryId = it }
                     OutlinedTextField(
                         state = input,
                         inputTransformation = InputTransformation.maxLength(512),
-                        label = { Text(if (canAdd) stringResource(R.string.pod_exp_search_label_rss) else stringResource(R.string.pod_exp_search_label)) },
+                        label = { Text(stringResource(R.string.pod_exp_search_label_rss)) },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         shape = RoundedCornerShape(10.dp),
                         colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent),
@@ -235,7 +239,7 @@ import kotlinx.coroutines.launch
                                                 items(value.latestEpisodes) { episode -> Text(episode.title) }
                                             }
                                         }
-                                        val canConfirm = !busy && !previewing && (preview != null || (isRssUrl && previewError != null)) && (canAdd || preview?.catalogPodcastId != null)
+                                        val canConfirm = !busy && !previewing && (preview != null || (isRssUrl && previewError != null))
                                         if (preview != null || isRssUrl) {
                                             val followingText = stringResource(R.string.pod_exp_following)
                                             val openShowText = stringResource(R.string.pod_exp_open_show)
@@ -247,9 +251,17 @@ import kotlinx.coroutines.launch
                                                     scope.launch {
                                                         try {
                                                             val value = preview
-                                                            val id = value?.catalogPodcastId?.also { if (!value.followed) vm.repository.followPodcast(it, true) }
-                                                                ?: vm.repository.subscribePodcast(feedUrlToSubscribe, itunesIdToSubscribe).podcast.id
-                                                            onFollowed(id)
+                                                            if (value?.catalogPodcastId != null) {
+                                                                if (!value.followed) vm.repository.followPodcast(value.catalogPodcastId, true)
+                                                                onFollowed(value.catalogPodcastId)
+                                                            } else {
+                                                                val result = vm.repository.addPodcast(target.id, feedUrlToSubscribe, itunesIdToSubscribe)
+                                                                if (result.status == "pending") {
+                                                                    vm.notify(AppLanguage.string(R.string.sharing_submitted))
+                                                                    vm.refreshSharing()
+                                                                    onDismiss()
+                                                                } else onFollowed(requireNotNull(result.podcast).id)
+                                                            }
                                                         } catch (e: CancellationException) { throw e }
                                                         catch (e: Exception) { previewError = friendlyError(e) }
                                                         finally { busy = false }
@@ -259,9 +271,14 @@ import kotlinx.coroutines.launch
                                                 modifier = Modifier.fillMaxWidth().testTag("podcast-explore-follow"),
                                             ) {
                                                 val followed = preview?.followed == true
-                                                Text(if (busy) followingText else if (followed) openShowText else if (isRssUrl && preview?.catalogPodcastId == null) addFollowText else followText)
+                                                Text(when {
+                                                    busy -> followingText
+                                                    followed -> openShowText
+                                                    preview?.catalogPodcastId != null -> followText
+                                                    target.needsConfirmation -> stringResource(R.string.sharing_submit)
+                                                    else -> addFollowText
+                                                })
                                             }
-                                            if (!canAdd && preview?.catalogPodcastId == null) Text(stringResource(R.string.pod_exp_cannot_add_hint), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }

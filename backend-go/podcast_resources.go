@@ -164,7 +164,7 @@ func (s *server) listPodcastResources(w http.ResponseWriter, r *http.Request, u 
 	if !r.URL.Query().Has("limit") {
 		limit = 100
 	}
-	values, err := listPodcastResourceRows(r.Context(), s.db, " AND EXISTS(SELECT FROM podcast_visible_access a WHERE a.user_id=$1 AND a.show_id=e.show_id)", u.ID)
+	values, err := listPodcastResourceRows(r.Context(), s.db, "")
 	if err != nil {
 		return err
 	}
@@ -208,9 +208,6 @@ func (s *server) protectPodcastResource(w http.ResponseWriter, r *http.Request, 
 	}
 	defer tx.Rollback(ctx)
 	if err := lockPodcastResources(ctx, tx); err != nil {
-		return err
-	}
-	if err := requireEpisode(r, tx, u, id); err != nil {
 		return err
 	}
 	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
@@ -326,7 +323,7 @@ func (s *server) cleanupPodcastFile(ctx context.Context, result *podcastCleanupR
 	for _, value := range values {
 		ids = append(ids, value.ID)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path='' WHERE id=ANY($1)", ids); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path='',media_bytes=NULL WHERE id=ANY($1)", ids); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM podcast_playback_cache WHERE episode_id=ANY($1)", ids); err != nil {
@@ -358,11 +355,7 @@ func (s *server) cleanupPodcastResources(w http.ResponseWriter, r *http.Request,
 	if len(body.Show) > 128 {
 		return failure(422, "invalid_request")
 	}
-	if body.Show != "" {
-		if err := s.podcastRole(r, u, body.Show, true); err != nil {
-			return err
-		}
-	} else if err := userOwner(u); err != nil {
+	if err := userOwner(u); err != nil {
 		return err
 	}
 	dry := body.Dry == nil || *body.Dry
@@ -375,7 +368,7 @@ func (s *server) cleanupPodcastResources(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *server) cleanPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := s.podcastRole(r, u, r.PathValue("show"), true); err != nil {
+	if err := userOwner(u); err != nil {
 		return err
 	}
 	result, err := s.episodeCleanup(r.Context(), false, false, r.PathValue("show"))

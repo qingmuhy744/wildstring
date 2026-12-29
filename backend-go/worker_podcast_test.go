@@ -22,11 +22,11 @@ func TestWorkerPeopleAndEvents(t *testing.T) {
 	}
 	sql(`INSERT INTO users(id,username,password_hash,profile) VALUES ('owner','owner','x','owner'),('listener','listener','x','user'),('outsider','outsider','x','user');
  INSERT INTO podcast_shows(id,title,metadata) VALUES('show','Show','{}'),('other','Other','{}');
- INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','owner','manager');
- INSERT INTO podcast_publications(show_id,library_id,title) SELECT id,'family',title FROM podcast_shows;
+ INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('family','owner','manager');
+ INSERT INTO podcast_library_shows(show_id,library_id) SELECT id,'family' FROM podcast_shows;
  INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata)
  VALUES('one','show','',now(),'{}'),('two','show','',now(),'{}'),('three','other','',now(),'{}');
- INSERT INTO podcast_catalog_access(show_id,user_id) VALUES('show','listener')`)
+ INSERT INTO podcast_libraries(id,name) VALUES('other','Other'); INSERT INTO podcast_library_shows(library_id,show_id) VALUES('other','show'); INSERT INTO podcast_library_members(library_id,user_id) VALUES('other','listener')`)
 	sql(`INSERT INTO transcription_workers(id,owner_user_id,name,token_prefix,token_hash) VALUES('node','owner','Node','unit',$1)`, tokenHash("unit"))
 	sub, closeListener := s.getCastHub().subscribe("listener")
 	defer closeListener()

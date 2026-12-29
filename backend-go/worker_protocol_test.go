@@ -164,8 +164,8 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 		t.Fatal("already applied")
 	}
 	sql(`INSERT INTO podcast_shows(id,title,metadata) VALUES($1,'Podcast','{}')`, id)
-	sql(`INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family',$1,'manager')`, u.ID)
-	sql(`INSERT INTO podcast_publications(library_id,show_id,title) VALUES('family',$1,'Podcast')`, id)
+	sql(`INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('family',$1,'manager')`, u.ID)
+	sql(`INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family',$1)`, id)
 	defer sql("DELETE FROM podcast_shows WHERE id=$1", id)
 	sql(`INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES($1,$1,'test.mp3',now(),'{"title":"Episode","duration_seconds":60}')`, id)
 	state := call(s.enqueueEpisodeTranscribe, object{}, "", 200)

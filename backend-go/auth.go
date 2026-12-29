@@ -38,7 +38,7 @@ type user struct {
 const userColumns = `u.id,u.username,u.profile,u.version,coalesce(u.display_name,''),coalesce(u.email,''),u.language,u.enabled,
  EXISTS(SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id WHERE g.user_id=u.id AND l.enabled AND g.role IN ('editor','manager')),
  EXISTS(SELECT FROM book_library_grants g WHERE g.user_id=u.id AND g.role IN ('editor','manager')),
- EXISTS(SELECT FROM podcast_directory_members g WHERE g.user_id=u.id AND g.role IN ('editor','manager')),
+ EXISTS(SELECT FROM podcast_library_members g WHERE g.user_id=u.id AND g.role IN ('editor','manager')),
  EXISTS(SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id WHERE g.user_id=u.id AND l.enabled AND g.role='manager')`
 
 func (u *user) fields() []any {
@@ -84,8 +84,10 @@ func bootstrapOwner(ctx context.Context, db *pgxpool.Pool, password string) erro
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile)
-		VALUES('admin','admin',$1,'owner') ON CONFLICT DO NOTHING`, hash)
+	_, err = db.Exec(ctx, `WITH created AS (INSERT INTO users(id,username,password_hash,profile)
+		VALUES('admin','admin',$1,'owner') ON CONFLICT DO NOTHING RETURNING id)
+		INSERT INTO podcast_library_members(library_id,user_id,role)
+		SELECT l.id,c.id,'manager' FROM created c JOIN podcast_libraries l ON l.id='family'`, hash)
 	return err
 }
 

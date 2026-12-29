@@ -210,7 +210,9 @@ func importSQLite(ctx context.Context, pdb *pgxpool.Pool, opts sqliteImportOptio
 			if tx == nil {
 				return nil
 			}
-			_, err := tx.Exec(ctx, grantExistingOwners)
+			_, err := tx.Exec(ctx, grantExistingOwners+`
+INSERT INTO podcast_library_shows(library_id,show_id) SELECT 'family',id FROM podcast_shows ON CONFLICT DO NOTHING;
+INSERT INTO podcast_library_members(library_id,user_id) SELECT DISTINCT 'family',user_id FROM podcast_follows ON CONFLICT DO NOTHING;`)
 			return err
 		}},
 		{"book_history", imp.migrateBookHistory},
@@ -1706,7 +1708,7 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 		imp.record("podcasts", "podcast_episodes", src, n, sk, "")
 	}
 
-	// Follows & catalog access
+	// Personal follows. The memberships step mounts the imported shows.
 	if ok, _ := imp.sqliteHasTable(ctx, "podcast_follows"); ok {
 		src := imp.queryCount(ctx, "podcast_follows")
 		rows, err := imp.sdb.QueryContext(ctx, `SELECT user_id, podcast_id FROM podcast_follows`)
@@ -1726,9 +1728,6 @@ func (imp *sqliteImporter) migratePodcasts(ctx context.Context, tx pgx.Tx) error
 			}
 			if !imp.opts.dryRun {
 				if _, err := tx.Exec(ctx, `INSERT INTO podcast_follows(user_id,show_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, uid, sid); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO podcast_catalog_access(user_id,show_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, uid, sid); err != nil {
 					return err
 				}
 			}

@@ -147,3 +147,5 @@ CREATE OR REPLACE TRIGGER shared_book_listened AFTER INSERT ON book_listening_pr
  FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
 CREATE OR REPLACE TRIGGER shared_book_noted AFTER INSERT ON book_personal_items
  FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
+
+ALTER TABLE books ADD COLUMN IF NOT EXISTS ebook_bytes bigint;

@@ -68,7 +68,7 @@ internal fun PodcastByline(podcast: PodcastSummary, onOpen: (PodcastPublisher) -
 
 @Composable
 internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublisher,
-    onBack: () -> Unit, onSelect: (PodcastSummary) -> Unit, personalOnly: Boolean = true) {
+    onBack: () -> Unit, onSelect: (PodcastSummary) -> Unit) {
     var detail by remember(publisher.id) { mutableStateOf<PodcastPublisherDetail?>(null) }
     var error by remember(publisher.id) { mutableStateOf<String?>(null) }
     var loading by remember(publisher.id) { mutableStateOf(true) }
@@ -80,14 +80,14 @@ internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublishe
         catch (e: Exception) { error = friendlyError(e) }
         finally { loading = false }
     }
-    val shows = detail?.podcasts.orEmpty().filter { !personalOnly || it.followed }
+    val shows = detail?.podcasts.orEmpty()
     Column(Modifier.fillMaxSize().testTag("podcast-publisher-page")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.pod_pub_back_to_list)) }
             Text(detail?.publisher?.name ?: publisher.name, style = MaterialTheme.typography.titleLarge,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
-        Text(stringResource(if (personalOnly) R.string.pod_pub_shows_personal else R.string.pod_pub_shows_server, shows.size), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        if (detail != null) Text(stringResource(R.string.pod_pub_shows_server, shows.size), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { message ->

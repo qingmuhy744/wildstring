@@ -56,7 +56,7 @@ class SharingWorkflowTest {
         {"kind":"music","id":"jazz","name":"爵士收藏 · 现场录音与历年精选合辑","storage_mode":"copy","role":"viewer","displayed":$secondVisible,"require_confirmation":false}
     ]"""
     private val show = """{"id":"radio","title":"夜航电台","author":"江月","feed_url":"https://example.invalid/radio",
-        "followed":true,"can_share":true,"description":"沿河的声音","total_episodes":0}"""
+        "followed":true,"libraries":[{"id":"directory","name":"家庭电台","role":"contributor"}],"description":"沿河的声音","total_episodes":0}"""
     private fun submission() = """{"id":"novel","kind":"${if (audio) "music" else "book"}","title":"长河 · 河畔的四季与一场久别重逢",
         "submitter":"reader01","version":$version,"status":"pending","can_review":true,"library_name":"家人的收藏",
         "preview_url":"/api/v1/sharing/submissions/novel/preview","mine":true,
@@ -66,7 +66,7 @@ class SharingWorkflowTest {
         override fun dispatch(request: RecordedRequest): MockResponse {
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             val path = request.requestUrl!!.encodedPath.removePrefix("/api/v1/")
-            if (request.method in listOf("PUT", "POST") && (path.startsWith("sharing/") || path.endsWith("/share") || path.startsWith("missing-tracks/"))) {
+            if (request.method in listOf("PUT", "POST") && (path.startsWith("sharing/") || path.startsWith("missing-tracks/"))) {
                 writes.add(path to JsonParser.parseString(request.body.readUtf8()).asJsonObject)
             }
             if (path.startsWith("books/") && path.contains("/progress")) writes.add(path to JsonObject())
@@ -77,8 +77,9 @@ class SharingWorkflowTest {
                     "actions":[{"target":"sharing","params":{"submission_id":"novel"}}]}],"total":1,"unread_count":1}""")
                 "sharing" -> if (allHidden) json("""{"spaces":${libraries()}}""")
                     else json("""{"spaces":[${libraries().trim().removePrefix("[").removeSuffix("]")},$books,$otherShelf,
-                    {"kind":"podcast","id":"directory","name":"共享目录","role":"contributor","displayed":true,"require_confirmation":true}],
-                    "submissions":[${submission()}],"podcasts":[{"id":"shared","title":"社区广播","followed":false}]}""")
+                    {"kind":"podcast","id":"directory","name":"家庭电台","role":"contributor","displayed":true,"require_confirmation":true},
+                    {"kind":"podcast","id":"other","name":"科学广播","role":"viewer","displayed":true}],
+                    "submissions":[${submission()}]}""")
                 "sharing/music/family/display" -> {
                     familyVisible = writes.last().second["displayed"].asBoolean
                     json("""{"ok":true}""")
@@ -115,10 +116,8 @@ class SharingWorkflowTest {
                 "recommendations/daily" -> if (familyVisible) json("""{"items":[{"track":$familyTrack,"reason":"","source_ids":[]}]}""")
                     else json("""{"items":[]}""")
                 "books/river" -> json(book)
-                "podcasts" -> json("[$show]")
+                "podcasts" -> json("""[$show,{"id":"shared","title":"社区广播","author":"社区","libraries":[{"id":"other","name":"科学广播","role":"viewer"}],"followed":false}]""")
                 "podcasts/radio" -> json("""{"podcast":$show,"episodes":[]}""")
-                "podcasts/radio/share" -> json("""{"id":"radio"}""").setResponseCode(201)
-                "podcasts/catalog-settings" -> json("""{"can_add":false}""")
                 "favorites/ids" -> json("""{"ids":[]}""")
                 "albums" -> json("""{"items":[],"total":0,"offset":0,"limit":50}""")
                 "tracks" -> {
@@ -521,22 +520,19 @@ class SharingWorkflowTest {
         capture("missing-stale")
     }
 
-    @Test fun directoryIsIndependentOfNewSubscriptionsAndSharingRequiresConfirmation() = connected { vm ->
+    @Test fun podcastLibraryFilterIsIndependentOfPersonalFollows() = connected {
         compose.onNodeWithTag("nav-podcast").performClick()
-        await("podcast-directory").performClick()
-        await("directory-shared")
-        capture("podcast-directory")
+        await("podcast-library").performClick()
+        await("library-show-shared")
+        await("library-show-radio")
+        await("podcast-library-picker").performClick()
+        compose.onNodeWithText("科学广播").performClick()
+        await("library-show-shared").assertIsDisplayed()
+        compose.onNodeWithTag("library-show-radio").assertDoesNotExist()
+        capture("podcast-library")
         androidx.test.espresso.Espresso.pressBack()
-        compose.runOnIdle { vm.openPodcast("radio") }
-        compose.waitUntil(10_000) { vm.podcastBrowser.state.value.details.containsKey("radio") }
-        await("podcast-more-actions").performClick()
-        await("podcast-share").performClick()
-        await("podcast-share-confirm").assertIsNotEnabled()
-        await("public-feed").performClick()
-        capture("podcast-share")
-        await("podcast-share-confirm").performClick()
-        compose.waitUntil(10_000) { !compose.onNodeWithTag("podcast-share-confirm").isDisplayed() }
-        assertEquals("podcasts/radio/share", writes.single().first)
-        assertTrue(vm.podcastBrowser.state.value.details.getValue("radio").podcast.followed)
+        compose.onNodeWithText("夜航电台").assertIsDisplayed()
+        compose.onNodeWithText("社区广播").assertDoesNotExist()
+        assertTrue(writes.isEmpty())
     }
 }

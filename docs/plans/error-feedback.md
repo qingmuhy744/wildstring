@@ -17,7 +17,6 @@
 | P0 | Android [直连命令](../../frontend/android/app/src/main/java/com/wildstring/app/cast/CastCoordinator.kt) | 已处理有声书定位失败。其他直连异常仍可能展示原始异常消息。区分设备已离线、音箱拒绝定位、读取超时及连接异常。把协议码放入诊断，普通提示不显示 URL、设备标识或凭据。 |
 | P1 | Android [歌单操作](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt) | 创建并添加时先关闭输入，失败后通用对话框只有关闭动作。保留名称和已选曲目。明确未提交时可重试，提交结果不明时先刷新确认，防止重复创建。 |
 | P1 | Android [同步和冲突](../../frontend/android/app/src/main/java/com/wildstring/app/ui/SnackbarMessage.kt)、[队列](../../frontend/android/app/src/main/java/com/wildstring/app/ui/QueuePanel.kt) | 移除后短提示加撤销合理。同步失败有临时重试入口，未同步状态还应能在对应页面找到。确需选本地或云端时再显示决策对话框。 |
-| P1 | Web [播客目录设置](../../frontend/web/src/podcast-catalog-settings.tsx) | 成功和失败共用 status。加载失败缺少原地重试，保存失败自动重读可能替换刚刚修改的选项。分离成功与失败，保留未保存值，冲突时再提示比较。 |
 | P1 | Android [书架](../../frontend/android/app/src/main/java/com/wildstring/app/ui/BookshelfScreen.kt)、Web [阅读器](../../frontend/web/src/book-reader.tsx) | 章节列表和阅读进度已有局部重试，适合复用。搜索失败保留查询和输入焦点，权限不足给出可行的授权或切换账号路径，避免无效重试。 |
 | P2 | Android [播客下载](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastDownloadSettings.kt)、Web [播客下载](../../frontend/web/src/podcast-downloads.tsx) | 已有失败任务列表与本地化处理。后台批次汇总失败数，保留逐项原因和重试，未知错误给用户可读的兜底说明，避免按文件逐次弹窗。 |
 | P2 | Android [助手](../../frontend/android/app/src/main/java/com/wildstring/app/ui/AgentWorkspace.kt)、Web [工作台](../../frontend/web/src/agent-workbench.tsx) | 错误应跟随失败的消息或任务。保留输入，区分重新生成与重新执行写入，模型故障不影响基础播放。 |

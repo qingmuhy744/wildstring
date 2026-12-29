@@ -24,6 +24,7 @@ export interface TranscriptionJob {
 }
 
 export interface ServerTranscript {
+  transcript_version: number;
   transcription_model: string | null;
   embedding_model: string | null;
   segment_count: number;
@@ -37,6 +38,7 @@ export interface EpisodeTranscriptResponse {
   episode_id: string;
   status: 'none' | 'queued' | 'running' | 'ready' | 'failed';
   can_transcribe: boolean;
+  can_edit: boolean;
   configured_workers: number;
   online_workers: number;
   job: TranscriptionJob | null;

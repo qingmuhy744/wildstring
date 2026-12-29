@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, login, manageTab, personalCategory, test } from './helpers';
+import { audio, expectContrast, login, manageTab, personalCategory, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 test.use({ actionTimeout: 7000 });
@@ -142,6 +142,12 @@ test('域名白名单提醒、启用、拦截与关闭', async ({ page }, info) 
   await manageTab(page, '访问设置');
   const form = page.getByRole('form', { name: '域名白名单设置', exact: true });
   await expect(form).toContainText('只能直接修改数据库关闭白名单');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expectContrast(form.getByRole('note'));
+    await form.screenshot({ path: info.outputPath(`access-warning-${theme}.png`) });
+  }
   const original = await (await page.request.get('/api/v1/manage/access')).json();
   try {
     await form.getByLabel('允许访问的域名或 IP', { exact: true }).fill('127.0.0.1\nmusic.example');

@@ -589,10 +589,41 @@ fieldset.watch-folders {
   border-radius: 14px;
 }
 
-.copy-probe {
+.library-storage-actions {
   display: grid;
   justify-items: start;
   gap: 8px;
   overflow-wrap: anywhere;
   font-size: 14px;
+}
+
+.library-storage-current,
+.library-storage-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.library-storage-current {
+  margin-block-end: 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.library-storage-current > span,
+.library-storage-target > button,
+.library-storage-actions button {
+  flex: none;
+  white-space: nowrap;
+}
+.library-storage-target {
+  align-items: stretch;
+}
+.library-storage-target ~ button[type='submit'] {
+  justify-self: start;
+}
+.library-storage-target > input {
+  flex: 1 1 140px;
+}
+.library-storage-actions p {
+  margin: 4px 0;
 }

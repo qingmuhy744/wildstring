@@ -161,3 +161,30 @@
   flex: 1;
   margin-top: 0;
 }
+
+.storage-space {
+  gap: 10px;
+}
+.storage-space .row-with-menu {
+  flex: none;
+}
+.storage-confirm input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.storage-confirm .muted {
+  padding-inline-start: 24px;
+  font-size: 13px;
+}
+.podcast-library-create {
+  align-items: end;
+  gap: 12px;
+}
+.podcast-library-create label {
+  display: grid;
+  flex: 1 1 200px;
+}
+.podcast-library-create [role='alert'] {
+  flex-basis: 100%;
+}

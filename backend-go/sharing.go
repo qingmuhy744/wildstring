@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
@@ -39,7 +40,7 @@ type spaceTables struct{ libraries, grants, condition, cover, backend, mode stri
 var sharingTables = map[string]spaceTables{
 	"music":   {"libraries", "user_library_access", "l.enabled", `coalesce((SELECT '/api/v1/tracks/'||t.id||'/cover' FROM tracks t WHERE t.library_id=l.id AND NOT t.trashed AND t.cover_path IS NOT NULL AND t.metadata->>'status'='available' LIMIT 1),'')`, `CASE WHEN EXISTS(SELECT FROM drive_music_libraries d WHERE d.library_id=l.id) THEN 'gdrive' ELSE 'local' END`, `coalesce((SELECT mode FROM music_library_storage WHERE library_id=l.id),'copy')`},
 	"book":    {"book_libraries", "book_library_grants", "true", `coalesce((SELECT '/api/v1/books/'||b.id||'/cover' FROM books b WHERE b.library_id=l.id AND b.cover_path<>'' AND b.trashed_at IS NULL LIMIT 1),'')`, `CASE WHEN EXISTS(SELECT FROM drive_book_libraries d WHERE d.library_id=l.id) THEN 'gdrive' ELSE 'local' END`, `l.storage_mode`},
-	"podcast": {"podcast_directories", "podcast_directory_members", "true", "''", "'local'", "'copy'"},
+	"podcast": {"podcast_libraries", "podcast_library_members", "true", "''", `CASE WHEN EXISTS(SELECT FROM drive_server_settings WHERE podcast_account_id IS NOT NULL) THEN 'gdrive' ELSE 'local' END`, "'copy'"},
 }
 
 func (s *server) registerSharing(mux *http.ServeMux) {
@@ -54,8 +55,7 @@ func (s *server) registerSharing(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/sharing/submissions/{submission}", s.protected(s.submissionDetail))
 	mux.HandleFunc("GET /api/v1/sharing/submissions/{submission}/preview", s.protected(s.submissionPreview))
 	mux.HandleFunc("POST /api/v1/sharing/submissions/{submission}/{action}", s.protected(s.submissionDecision))
-	mux.HandleFunc("POST /api/v1/podcasts/{show}/share", s.protected(s.sharePodcast))
-	mux.HandleFunc("DELETE /api/v1/sharing/podcasts/{show}", s.protected(s.unsharePodcast))
+
 }
 
 func auditSharing(ctx context.Context, tx pgx.Tx, u user, kind, library, action, target string, detail object) error {
@@ -303,39 +303,102 @@ func (s *server) spaceStorage(w http.ResponseWriter, r *http.Request, u user) er
 		}
 		spaces = append(spaces, group...)
 	}
-	for i := range spaces {
-		a := &spaces[i]
-		var paths []string
-		root := s.media
-		closeRoot := func() {}
-		var err error
-		switch {
-		case a.StorageBackend == "gdrive":
-			err = s.db.QueryRow(ctx, `SELECT coalesce(sum(size_bytes),0) FROM drive_media_cache WHERE collection=$1 AND library_id=$2`, map[string]string{"music": "music", "book": "books"}[a.Kind], a.ID).Scan(&a.Size)
-		case a.Kind == "music":
-			err = s.db.QueryRow(ctx, `SELECT coalesce(sum(size_bytes),0) FROM tracks WHERE library_id=$1`, a.ID).Scan(&a.Size)
-		case a.Kind == "book":
-			err = s.db.QueryRow(ctx, `SELECT coalesce(sum(f.file_size),0),ARRAY(SELECT DISTINCT path FROM books WHERE library_id=$1 AND path<>'')
-     FROM book_audio_files f JOIN books b ON b.id=f.book_id WHERE b.library_id=$1`, a.ID).Scan(&a.Size, &paths)
-			if err == nil && len(paths) > 0 {
-				root, closeRoot, err = s.bookStorageRoot(ctx, a.ID)
-				if err != nil {
-					continue
-				}
-			}
-		case a.Kind == "podcast":
-			err = s.db.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT e.relative_path FROM podcast_episodes e JOIN podcast_publications p ON p.show_id=e.show_id WHERE p.library_id=$1 AND e.relative_path<>'')`, a.ID).Scan(&paths)
-		}
-		if err != nil {
+	// Aggregate by library in one pass. A shared feed counts once in each library.
+	rows, err := s.db.Query(ctx, `SELECT 'music',library_id,sum(size_bytes) FROM tracks
+ WHERE NOT EXISTS(SELECT FROM drive_music_libraries d WHERE d.library_id=tracks.library_id) GROUP BY library_id
+ UNION ALL SELECT CASE WHEN collection='books' THEN 'book' ELSE 'music' END,library_id,sum(size_bytes)
+ FROM drive_media_cache WHERE collection IN ('books','music') GROUP BY collection,library_id
+ UNION ALL SELECT 'book',b.library_id,sum(f.file_size) FROM book_audio_files f JOIN books b ON b.id=f.book_id
+ WHERE NOT EXISTS(SELECT FROM drive_book_libraries d WHERE d.library_id=b.library_id) GROUP BY b.library_id
+ UNION ALL SELECT 'book',library_id,coalesce(sum(bytes),0) FROM (
+ SELECT library_id,path,max(ebook_bytes) AS bytes FROM books b WHERE path<>'' AND NOT EXISTS(
+ SELECT FROM drive_book_libraries d WHERE d.library_id=b.library_id) GROUP BY library_id,path
+ ) files GROUP BY library_id
+ UNION ALL SELECT 'podcast',library_id,coalesce(sum(bytes),0) FROM (
+ SELECT p.library_id,e.relative_path,max(coalesce(e.media_bytes,d.file_size)) AS bytes
+ FROM podcast_episodes e JOIN podcast_library_shows p ON p.show_id=e.show_id
+ LEFT JOIN drive_podcast_files d ON d.episode_id=e.id WHERE e.relative_path<>'' GROUP BY p.library_id,e.relative_path
+ ) files GROUP BY library_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	sizes := map[[2]string]int64{}
+	for rows.Next() {
+		var kind, id string
+		var size int64
+		if err := rows.Scan(&kind, &id, &size); err != nil {
 			return err
 		}
-		for _, path := range paths {
-			if f, err := root.Stat(path); err == nil && f.Mode().IsRegular() {
-				a.Size += f.Size()
-			}
-		}
-		closeRoot()
+		sizes[[2]string{kind, id}] += size
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, a := range spaces {
+		spaces[i].Size = sizes[[2]string{a.Kind, a.ID}]
 	}
 	writeJSON(w, 200, object{"spaces": spaces})
 	return nil
+}
+
+// v0.11.0 uploads and local cache files had no recorded size. Only inspect
+// unknown paths, outside HTTP requests. A changed or cleared path never inherits an old size.
+func (s *server) backfillMediaSizes(ctx context.Context) {
+	if _, err := s.db.Exec(ctx, `UPDATE books b SET ebook_bytes=f.source_size FROM book_ebook_sources f
+ WHERE b.id=f.book_id AND b.ebook_bytes IS NULL AND b.path<>''`); err != nil {
+		log.Printf("book size backfill: %v", err)
+		return
+	}
+	rows, err := s.db.Query(ctx, `SELECT library_id,array_agg(DISTINCT path) FROM books b
+ WHERE b.ebook_bytes IS NULL AND b.path<>'' AND NOT EXISTS(SELECT FROM drive_book_libraries d WHERE d.library_id=b.library_id) GROUP BY b.library_id
+ UNION ALL SELECT NULL,array_agg(DISTINCT relative_path) FROM podcast_episodes
+ WHERE media_bytes IS NULL AND relative_path<>'' AND relative_path NOT LIKE 'gdrive/%'`)
+	if err != nil {
+		log.Printf("media size lookup: %v", err)
+		return
+	}
+	type group struct {
+		Library *string
+		Paths   []string
+	}
+	groups, err := pgx.CollectRows(rows, pgx.RowToStructByPos[group])
+	if err != nil {
+		log.Printf("media size lookup: %v", err)
+		return
+	}
+	for _, g := range groups {
+		root, closeRoot := s.media, func() {}
+		if g.Library != nil {
+			root, closeRoot, err = s.bookStorageRoot(ctx, *g.Library)
+			if err != nil {
+				continue
+			}
+		}
+		paths := make([]string, 0, len(g.Paths))
+		sizes := make([]int64, 0, len(g.Paths))
+		for _, path := range g.Paths {
+			if ctx.Err() != nil {
+				break
+			}
+			if f, e := root.Stat(path); e == nil && f.Mode().IsRegular() {
+				paths = append(paths, path)
+				sizes = append(sizes, f.Size())
+			}
+		}
+		closeRoot()
+		if len(paths) == 0 {
+			continue
+		}
+		if g.Library == nil {
+			_, err = s.db.Exec(ctx, `UPDATE podcast_episodes SET media_bytes=f.size FROM unnest($1::text[],$2::bigint[]) f(path,size)
+ WHERE relative_path=f.path AND media_bytes IS NULL`, paths, sizes)
+		} else {
+			_, err = s.db.Exec(ctx, `UPDATE books b SET ebook_bytes=f.size FROM unnest($1::text[],$2::bigint[]) f(path,size)
+ WHERE b.path=f.path AND b.library_id=$3 AND b.ebook_bytes IS NULL`, paths, sizes, *g.Library)
+		}
+		if err != nil {
+			log.Printf("media size update: %v", err)
+		}
+	}
 }

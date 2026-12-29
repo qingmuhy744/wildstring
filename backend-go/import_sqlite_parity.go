@@ -29,7 +29,9 @@ func (imp *sqliteImporter) migrateServices(ctx context.Context, tx pgx.Tx) error
 			f.source_mtime_ns,f.status,f.reason,f.preview_text,f.cleaned_preview,f.updated_at
 			FROM book_scan_skipped_files f JOIN book_library_sources s ON f.library_id=s.library_id AND f.source_root=s.root`},
 		{"long_form_pauses", "long_form_pauses", "*"},
-		{"podcast_user_catalog", "podcast_catalog_access", "SELECT user_id,podcast_id AS show_id FROM podcast_user_catalog UNION SELECT user_id,podcast_id FROM podcast_follows"},
+		{"podcast_user_catalog", "podcast_library_members", `SELECT 'family' AS library_id,id AS user_id,
+        CASE WHEN profile='owner' THEN 'manager' ELSE 'viewer' END AS role,1 AS displayed
+        FROM users WHERE profile='owner' OR id IN (SELECT user_id FROM podcast_follows UNION SELECT user_id FROM podcast_user_catalog)`},
 		{"podcast_user_settings", "podcast_download_preferences", "user_id,podcast_id AS show_id,download_policy,retention_policy,version"},
 		{"podcast_resource_refs", "podcast_saved_episodes", "SELECT user_id,episode_id FROM podcast_resource_refs WHERE manual"},
 		{"podcast_resource_refs", "podcast_automatic_saves", "SELECT user_id,episode_id FROM podcast_resource_refs WHERE automatic"},
@@ -78,13 +80,8 @@ func (imp *sqliteImporter) migrateServices(ctx context.Context, tx pgx.Tx) error
 	if err != nil {
 		return err
 	}
-	var allow, enabled bool
+	var enabled bool
 	var version, days int
-	if err = imp.sdb.QueryRowContext(ctx, "SELECT allow_user_subscriptions,version FROM podcast_catalog_settings WHERE id=1").Scan(&allow, &version); err == nil {
-		if _, err = tx.Exec(ctx, "UPDATE podcast_catalog_settings SET allow_user_subscriptions=$1,version=$2", allow, version); err != nil {
-			return err
-		}
-	}
 	if err = imp.sdb.QueryRowContext(ctx, "SELECT enabled,retention_days,version FROM podcast_resource_settings WHERE id=1").Scan(&enabled, &days, &version); err == nil {
 		_, err = tx.Exec(ctx, "UPDATE podcast_resource_settings SET enabled=$1,retention_days=$2,version=$3", enabled, days, version)
 		return err

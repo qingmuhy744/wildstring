@@ -134,11 +134,7 @@ func (s *server) sharingHome(w http.ResponseWriter, r *http.Request, u user) err
 	if rows.Err() != nil {
 		return rows.Err()
 	}
-	shows, err := s.directoryShows(ctx, u)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, object{"spaces": spaces, "submissions": submissions, "podcasts": shows})
+	writeJSON(w, 200, object{"spaces": spaces, "submissions": submissions})
 	return nil
 }
 

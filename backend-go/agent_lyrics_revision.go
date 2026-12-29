@@ -206,7 +206,7 @@ const visibleRevision = visibleMusicDraft + `
     SELECT FROM user_library_access g JOIN libraries l ON l.id=g.library_id
     WHERE g.user_id=d.user_id AND g.library_id=d.before_values->>'library_id' AND l.enabled AND g.role IN ('editor','manager')))
  AND (d.kind IS DISTINCT FROM 'podcast_transcript_review' OR EXISTS(
-    SELECT FROM podcast_episodes e JOIN podcast_publications p ON p.show_id=e.show_id JOIN podcast_directory_members g USING(library_id)
+    SELECT FROM podcast_episodes e JOIN podcast_library_shows p ON p.show_id=e.show_id JOIN podcast_library_members g USING(library_id)
     WHERE e.id=d.payload->>'episode_id' AND g.user_id=d.user_id AND g.role IN ('editor','manager')))
  AND (d.kind IS DISTINCT FROM 'lyrics_revision' OR EXISTS(
     SELECT FROM tracks t JOIN libraries l ON l.id=t.library_id JOIN user_library_access g ON g.library_id=l.id

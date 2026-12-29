@@ -342,9 +342,15 @@ func (s *server) writeMusicPortable(ctx context.Context, library string, folders
 	}
 	for folder := range folders {
 		if len(group[folder]) == 0 {
-			if err := storage.Remove(filepath.Join(folder, portableDir, "manifest.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			dir := filepath.Join(folder, portableDir)
+			if err := storage.Remove(filepath.Join(dir, "manifest.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return count, err
 			}
+			if err := pruneMusicPortableAssets(storage, dir, nil); err != nil {
+				return count, err
+			}
+			// Leave unrecognized files and referenced imported artwork in place.
+			_ = storage.Remove(dir)
 		}
 	}
 	return count, nil
@@ -462,6 +468,7 @@ func (s *server) writeMusicPortableFolder(ctx context.Context, storage *os.Root,
 		}
 		hash := sha256.Sum256(albumCover)
 		manifest["cover_file"], manifest["cover_sha256"] = "cover.jpg", hex.EncodeToString(hash[:])
+		assets["cover.jpg"] = true
 	}
 	manifest["tracks"] = entries
 	data, err := json.MarshalIndent(manifest, "", "  ")
@@ -474,20 +481,29 @@ func (s *server) writeMusicPortableFolder(ctx context.Context, storage *os.Root,
 	if err := publishPortableAsset(storage, filepath.Join(folder, "manifest.json"), data); err != nil {
 		return err
 	}
+	return pruneMusicPortableAssets(storage, folder, assets)
+}
+
+func pruneMusicPortableAssets(storage *os.Root, folder string, assets map[string]bool) error {
 	for _, sub := range []string{"lyrics", "covers"} {
 		children, err := fs.ReadDir(storage.FS(), filepath.Join(folder, sub))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		for _, child := range children {
-			if child.Type().IsRegular() && portableDigest.MatchString(strings.TrimSuffix(child.Name(), filepath.Ext(child.Name()))) && !assets[sub+"/"+child.Name()] {
+			ext := filepath.Ext(child.Name())
+			known := (sub == "lyrics" && (ext == ".lrc" || ext == ".json")) || (sub == "covers" && ext == ".jpg")
+			if known && child.Type().IsRegular() && portableDigest.MatchString(strings.TrimSuffix(child.Name(), ext)) && !assets[sub+"/"+child.Name()] {
 				if err := storage.Remove(filepath.Join(folder, sub, child.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return err
 				}
 			}
 		}
+		if assets == nil && err == nil {
+			_ = storage.Remove(filepath.Join(folder, sub))
+		}
 	}
-	if len(albumCover) == 0 {
+	if !assets["cover.jpg"] {
 		if err := storage.Remove(filepath.Join(folder, "cover.jpg")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

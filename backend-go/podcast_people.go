@@ -12,7 +12,7 @@ func (s *server) getEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u us
 	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, r.PathValue("episode_id")); err != nil {
 		return err
 	}
-	t, err := loadEpisodeVoices(r.Context(), s.db, r.PathValue("episode_id"), r.URL.Query().Get("cross_podcast") == "true", false)
+	t, err := loadEpisodeVoices(r.Context(), s.db, r.PathValue("episode_id"), u.ID, r.URL.Query().Get("cross_podcast") == "true", false)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (s *server) patchEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	t, err := loadEpisodeVoices(ctx, tx, r.PathValue("episode_id"), body.Cross, true)
+	t, err := loadEpisodeVoices(ctx, tx, r.PathValue("episode_id"), u.ID, body.Cross, true)
 	if err != nil {
 		return err
 	}

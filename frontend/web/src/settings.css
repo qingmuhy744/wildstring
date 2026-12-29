@@ -534,6 +534,17 @@
   }
 }
 
+.management .podcast-programmes-admin .management-metrics {
+  margin: 16px 0;
+  font-variant-numeric: tabular-nums;
+}
+.management .podcast-programmes-admin .management-metrics > div {
+  gap: 4px;
+  padding-block: 8px;
+}
+.podcast-programmes-admin .management-section-heading h2 {
+  margin: 0;
+}
 .podcast-admin-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -543,7 +554,12 @@
   margin: 16px 0;
 }
 .podcast-admin-toolbar .podcast-catalog-tabs {
+  flex-wrap: wrap;
   margin-bottom: 0;
+}
+.podcast-admin-toolbar .podcast-catalog-tabs button[aria-pressed='true'] {
+  background-color: var(--surface-subtle);
+  font-weight: 600;
 }
 .podcast-admin-toolbar input[type='search'] {
   flex: 1 1 220px;
@@ -564,7 +580,8 @@
   border-radius: 12px;
   background: var(--surface-subtle);
 }
-.podcast-admin-programme-info {
+.podcast-admin-programme-row .podcast-admin-programme-info {
+  overflow-wrap: anywhere;
   flex: 1 1 260px;
   min-width: 0;
   display: grid;
@@ -576,8 +593,10 @@
   align-items: center;
   gap: 8px;
 }
-.podcast-admin-programme-actions {
+.podcast-admin-programme-row .podcast-admin-programme-actions {
+  flex: 0 1 auto;
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }

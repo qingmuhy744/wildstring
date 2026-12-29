@@ -285,7 +285,19 @@ func (s *server) lookupDirectory(ctx context.Context, ids []string, region strin
 	return listing.Results, cached, err
 }
 
-func (s *server) composeDirectory(ctx context.Context, u user, hits []*podcastDirectoryHit, filter bool, limit int) ([]object, int, error) {
+func (s *server) searchLibrary(r *http.Request, u user) (string, error) {
+	id := r.URL.Query().Get("library_id")
+	var allowed bool
+	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM podcast_library_members WHERE user_id=$1 AND role<>'viewer' AND ($2='' OR library_id=$2))`, u.ID, id).Scan(&allowed); err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", failure(403, "permission_denied")
+	}
+	return id, nil
+}
+
+func (s *server) composeDirectory(ctx context.Context, u user, library string, hits []*podcastDirectoryHit, filter bool, limit int) ([]object, int, error) {
 	results := []object{}
 	hidden := 0
 	sort.SliceStable(hits, func(i, j int) bool {
@@ -307,8 +319,9 @@ func (s *server) composeDirectory(ctx context.Context, u user, hits []*podcastDi
 		err := s.db.QueryRow(ctx, `SELECT s.id,EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=s.id AND f.user_id=$1)
 			FROM podcast_shows s WHERE (s.feed_url=$2 OR s.itunes_id=nullif($3,'') OR
 				EXISTS(SELECT 1 FROM podcast_feed_keys k WHERE k.show_id=s.id AND k.key=$4))
-			AND EXISTS(SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)
-			ORDER BY s.id LIMIT 1`, u.ID, hit.public["feed_url"], hit.iTunes, hit.feedKey).Scan(&id, &followed)
+			AND EXISTS(SELECT FROM podcast_library_shows m JOIN podcast_library_members g USING(library_id)
+ WHERE m.show_id=s.id AND g.user_id=$1 AND CASE WHEN $5='' THEN g.displayed ELSE m.library_id=$5 END)
+			ORDER BY s.id LIMIT 1`, u.ID, hit.public["feed_url"], hit.iTunes, hit.feedKey, library).Scan(&id, &followed)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, 0, err
 		}
@@ -328,6 +341,10 @@ func (s *server) composeDirectory(ctx context.Context, u user, hits []*podcastDi
 }
 
 func (s *server) searchDirectory(w http.ResponseWriter, r *http.Request, u user) error {
+	library, err := s.searchLibrary(r, u)
+	if err != nil {
+		return err
+	}
 	term := strings.Join(strings.Fields(r.URL.Query().Get("q")), " ")
 	if strings.HasPrefix(strings.ToLower(term), "http://") || strings.HasPrefix(strings.ToLower(term), "https://") {
 		return failure(422, "podcast_search_query_is_url")
@@ -398,7 +415,7 @@ func (s *server) searchDirectory(w http.ResponseWriter, r *http.Request, u user)
 	if len(failures) == len(settings.Regions) {
 		return directoryResponseError(w, last)
 	}
-	results, hidden, err := s.composeDirectory(ctx, u, hits, settings.Filter, limit)
+	results, hidden, err := s.composeDirectory(ctx, u, library, hits, settings.Filter, limit)
 	if err != nil {
 		return err
 	}
@@ -428,6 +445,10 @@ func directoryResponseError(w http.ResponseWriter, err error) error {
 }
 
 func (s *server) discoverDirectory(w http.ResponseWriter, r *http.Request, u user) error {
+	library, err := s.searchLibrary(r, u)
+	if err != nil {
+		return err
+	}
 	ctx := r.Context()
 	settings, err := s.directorySettings(ctx, u)
 	if err != nil {
@@ -489,7 +510,7 @@ func (s *server) discoverDirectory(w http.ResponseWriter, r *http.Request, u use
 			hits = append(hits, &hit)
 		}
 	}
-	results, hidden, err := s.composeDirectory(ctx, u, hits, settings.Filter, limit)
+	results, hidden, err := s.composeDirectory(ctx, u, library, hits, settings.Filter, limit)
 	if err != nil {
 		return err
 	}

@@ -12,8 +12,8 @@ func TestPodcastReviewPermissionsVersionsAndUndo(t *testing.T) {
 	u := user{ID: "owner", Profile: "owner", editsPodcasts: true}
 	_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner');
 	INSERT INTO podcast_shows(id,title,metadata) VALUES('show','Example','{}');
-	INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','owner','manager');
- INSERT INTO podcast_publications(show_id,library_id,title) SELECT id,'family',title FROM podcast_shows;
+	INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('family','owner','manager');
+ INSERT INTO podcast_library_shows(show_id,library_id) SELECT id,'family' FROM podcast_shows;
  INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES('episode','show','episode.mp3',now(),'{"title":"Interview"}');
 	INSERT INTO podcast_episode_transcripts(episode_id,status,segment_count,speaker_count,raw_segments_json,polished_segments_json,speaker_map_json)
 	VALUES('episode','ready',2,1,'[{"text":"Original"}]',

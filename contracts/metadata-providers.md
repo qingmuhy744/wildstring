@@ -10,6 +10,7 @@
 | PUT /manage/providers | 乐观版本检查保存设置；enabled、auto_new、musicbrainz、lastfm、apple_music、listenbrainz、caa、acoustid、priority、public_url、proxy_mode；可选 api_key/api_secret/acoustid_api_key/proxy_url 更新私密配置 |
 | POST /manage/providers/query | `{track_ids: [...]}`，每次 1–100 首；持久排队，活跃任务不重复创建 |
 | POST /manage/providers/refresh | `{scope: track/album/library, id?, mode: missing/all, force: boolean}`；默认 missing、不强制联网；library 不带 id，其余必须带 id；返回 queued、already_active、total |
+| GET /manage/providers/tasks | 按曲目合并当前库的查询记录，支持 `view=queue/history/active/attention`、`batch_id` 与分页。批次仅筛选任务，`job_count` 保留该曲全部查询数，`suggestion_count` 为有效待核对建议数 |
 | GET /manage/providers/jobs | 当前曲库等待／运行数量与最近 20 个逐曲任务，用于后台进度和打开建议 |
 | GET /manage/providers/tracks/{id} | 最近任务、候选字段、来源、版本和封面候选 |
 | POST /manage/providers/suggestions/{id}/apply | `{version, fields: [...]}`，选择要替换的字段；元数据变化返回 409，已应用返回 404 |
@@ -21,6 +22,8 @@
 | DELETE /lastfm | 断开当前账号、删除本地会话凭据、取消待发；不会撤销 Last.fm 上已有记录 |
 
 所有者通过 `apple_music` 和 `listenbrainz` 分别允许两个推荐来源。首次配置时两项跟随联网总开关，旧配置未记录单项开关时也沿用总开关。PUT 省略单项时保留其原值。关闭总开关会阻止所有推荐来源的外发请求。两项不参与自动补资料或曲目标签优先级。用户在[推荐偏好](recommendations.md)里另行选择，选中本库榜单不会打开库外建议。
+
+成功匹配但文字字段均与生效资料相同、也没有候选封面时，查询照常完成，不新增待核对建议。任务与[专辑核对](agent-platform.md#专辑批量核对)按相同规则排除历史无变化建议。Web 任务页在 `queued` 和 `running` 均为零时停止轮询，手动刷新、操作任务或关闭核对窗口时重新读取。
 
 已结束的查询任务、候选及审阅记录遵循[历史保留规则](history-retention.md#保留规则)。当前版本仍可处理的待决候选与未决草案引用的候选继续保留。
 

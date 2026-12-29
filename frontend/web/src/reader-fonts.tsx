@@ -163,7 +163,7 @@ export function ReaderFontsManager({
         </p>
       )}
       {data?.can_manage && (
-        <div className="reader-font-upload">
+        <div className="reader-font-upload button-row">
           <input
             type="text"
             maxLength={80}

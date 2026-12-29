@@ -27,6 +27,7 @@ func (s *server) registerMusicManagement(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/manage/library/folders", s.protected(s.musicSourceFolders))
 	mux.HandleFunc("POST /api/v1/manage/library/import/preview", s.protected(s.musicImportPreview))
 	mux.HandleFunc("POST /api/v1/manage/library/import", s.protected(s.musicImportSelection))
+	mux.HandleFunc("POST /api/v1/manage/reorganize-files/preview", s.protected(s.previewMusicReorganize))
 	mux.HandleFunc("POST /api/v1/manage/jobs", s.protected(s.createMusicJob))
 	mux.HandleFunc("GET /api/v1/manage/jobs", s.protected(s.musicJobs))
 	mux.HandleFunc("GET /api/v1/manage/jobs/{job}", s.protected(s.musicJob))
@@ -268,13 +269,13 @@ func (s *server) createMusicFolder(w http.ResponseWriter, r *http.Request, u use
 
 const musicJobDoc = `jsonb_build_object(
 	'id',id,'kind',kind,'full',full_scan,'status',status,'automatic',0,'created_by',user_id,
-	'source_id',nullif(source_id,''),'scope_path',nullif(source_path,''),
+	'source_id',nullif(source_id,''),'scope_path',CASE WHEN kind='reorganize' THEN nullif(reorganize->>'folder','') ELSE nullif(source_path,'') END,
 	'import_id',CASE WHEN kind='import' THEN result->'id' END,
-	'scan_id',CASE WHEN kind='import' THEN result->'scan'->'id' ELSE result->'id' END,
+	'scan_id',CASE WHEN kind='import' THEN result->'scan'->'id' WHEN kind='scan' THEN result->'id' END,
 	'created_at',created_at,'started_at',started_at,'finished_at',finished_at,'error',error,
 	'result',result,
 	'import',CASE WHEN kind='import' THEN result-'id'-'scan' END,
-	'scan',CASE WHEN kind='import' THEN result->'scan' ELSE result END
+	'scan',CASE WHEN kind='import' THEN result->'scan' WHEN kind='scan' THEN result END
 )`
 
 func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) error {
@@ -282,15 +283,21 @@ func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) 
 		return err
 	}
 	var body struct {
-		Kind     string `json:"kind"`
-		Full     bool   `json:"full"`
-		SourceID string `json:"source_id"`
-		Path     string `json:"path"`
+		Kind       string           `json:"kind"`
+		Full       bool             `json:"full"`
+		SourceID   string           `json:"source_id"`
+		Path       string           `json:"path"`
+		Reorganize *musicReorganize `json:"reorganize"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if body.Kind != "import" && body.Kind != "scan" {
+	if body.Kind == "reorganize" {
+		opts := body.Reorganize
+		if opts == nil || opts.Token == "" || (opts.Folder != "" && !fs.ValidPath(opts.Folder)) || body.Full || body.SourceID != "" || body.Path != "" {
+			return failure(422, "invalid_job")
+		}
+	} else if body.Reorganize != nil || (body.Kind != "import" && body.Kind != "scan") {
 		return failure(422, "invalid_job")
 	}
 	lib := selectedLibrary(r)
@@ -316,10 +323,10 @@ func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) 
 	}
 	id := importID(lib, u.ID, time.Now().UTC().Format(time.RFC3339Nano))
 	var doc json.RawMessage
-	err := s.db.QueryRow(r.Context(), `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING `+musicJobDoc, id, lib, u.ID, body.Kind, body.Full, body.SourceID, body.Path).Scan(&doc)
+	err := s.db.QueryRow(r.Context(), `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path,reorganize) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+musicJobDoc, id, lib, u.ID, body.Kind, body.Full, body.SourceID, body.Path, body.Reorganize).Scan(&doc)
 	var pgerr *pgconn.PgError
 	if errors.As(err, &pgerr) && pgerr.Code == "23505" {
-		err = s.db.QueryRow(r.Context(), `SELECT `+musicJobDoc+` FROM music_jobs WHERE library_id=$1 AND status IN ('queued','running') AND kind=$2 AND full_scan=$3 AND source_id=$4 AND source_path=$5`, lib, body.Kind, body.Full, body.SourceID, body.Path).Scan(&doc)
+		err = s.db.QueryRow(r.Context(), `SELECT `+musicJobDoc+` FROM music_jobs WHERE library_id=$1 AND status IN ('queued','running') AND kind=$2 AND full_scan=$3 AND source_id=$4 AND source_path=$5 AND reorganize IS NOT DISTINCT FROM $6`, lib, body.Kind, body.Full, body.SourceID, body.Path, body.Reorganize).Scan(&doc)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return failure(409, "library_busy")
 		}
@@ -383,9 +390,10 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 	var id, lib, kind, userID, sourceID, sourcePath string
 	var full bool
 	var started time.Time
+	var reorganize *musicReorganize
 	err := s.db.QueryRow(ctx, `UPDATE music_jobs SET status='running',started_at=now() WHERE id=(SELECT id FROM music_jobs
 		WHERE status='queued' AND ($1='' OR id=$1) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id,library_id,user_id,kind,full_scan,source_id,source_path,started_at`, requested).Scan(&id, &lib, &userID, &kind, &full, &sourceID, &sourcePath, &started)
+		RETURNING id,library_id,user_id,kind,full_scan,source_id,source_path,started_at,reorganize`, requested).Scan(&id, &lib, &userID, &kind, &full, &sourceID, &sourcePath, &started, &reorganize)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -432,6 +440,9 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 	if err != nil || !allowed {
 		_, _ = s.db.Exec(ctx, "UPDATE music_jobs SET status='failed',error='library_access_required',finished_at=now() WHERE id=$1", id)
 		return err
+	}
+	if kind == "reorganize" {
+		return s.runMusicReorganize(ctx, id, lib, *reorganize)
 	}
 	if kind == "import" {
 		rows, e := s.db.Query(ctx, "SELECT id,root FROM music_sources WHERE library_id=$1 AND ($2='' OR id=$2) ORDER BY root", lib, sourceID)

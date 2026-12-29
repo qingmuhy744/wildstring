@@ -58,7 +58,15 @@ test('专辑编辑滚到末尾仍能保存和关闭，未保存时询问', async
   const dialog = page.getByRole('dialog', { name: '编辑专辑', exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog).toBeFocused();
-  await expect(dialog.locator('.dialog-close')).not.toBeFocused();
+  const close = dialog.locator('.dialog-close');
+  await expect(close).not.toBeFocused();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await close.hover();
+  await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(close.locator('svg')).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS('outline-style', 'solid');
   await expect(dialog).toContainText('专辑名称 (ALBUM)');
   await expect(dialog).toContainText('专辑艺人 (ALBUMARTIST)');
   await expect(dialog).toContainText('发行日期 (DATE)');

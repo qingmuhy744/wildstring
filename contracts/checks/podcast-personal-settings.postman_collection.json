@@ -42,8 +42,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('owner_id',pm.response.json().id);"
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
             ]
           }
         }
@@ -75,68 +74,6 @@
       ]
     },
     {
-      "name": "03 Read addition switch",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "X-Wildstring-Client",
-            "value": "web"
-          }
-        ],
-        "url": "{{base_url}}/api/v1/podcasts/catalog-settings"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('catalog_version',pm.response.json().version);"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "04 Enable personal RSS addition",
-      "request": {
-        "method": "PUT",
-        "header": [
-          {
-            "key": "X-Wildstring-Client",
-            "value": "web"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "url": "{{base_url}}/api/v1/podcasts/catalog-settings",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"version\": {{catalog_version}}, \"allow_user_subscriptions\": true}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
-            ]
-          }
-        }
-      ]
-    },
-    {
       "name": "05 Owner creates and follows simulated programme",
       "request": {
         "method": "POST",
@@ -150,7 +87,7 @@
             "value": "application/json"
           }
         ],
-        "url": "{{base_url}}/api/v1/podcasts",
+        "url": "{{base_url}}/api/v1/podcasts?library_id=family",
         "body": {
           "mode": "raw",
           "raw": "{\"feed_url\": \"http://rss.wildstring.test/policies.xml\", \"auto_update\": false}",
@@ -270,7 +207,8 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 201',()=>pm.response.to.have.status(201));",
-              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));",
+              "pm.collectionVariables.set('member_id',pm.response.json().id);"
             ]
           }
         }
@@ -338,7 +276,7 @@
       ]
     },
     {
-      "name": "10 Hidden catalogue cannot be enumerated",
+      "name": "10 No access before membership",
       "request": {
         "method": "GET",
         "header": [
@@ -356,7 +294,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.test('new user has no catalogue',()=>pm.expect(pm.response.json()).to.eql([]));"
+              "pm.test('no shows without library membership',()=>pm.expect(pm.response.json()).to.eql([]));"
             ]
           }
         }
@@ -448,7 +386,7 @@
       ]
     },
     {
-      "name": "14 Add the feed to the personal catalogue",
+      "name": "13a RSS is also restricted to members",
       "request": {
         "method": "POST",
         "header": [
@@ -461,7 +399,241 @@
             "value": "application/json"
           }
         ],
-        "url": "{{base_url}}/api/v1/podcasts",
+        "url": "{{base_url}}/api/v1/podcasts?library_id=family",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"feed_url\": \"http://rss.wildstring.test/policies.xml\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13b Logout unassociated member",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/logout"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 204',()=>pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13c Login owner to grant access",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\": \"admin\", \"password\": \"disposable-storage-check-password\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13d Create a second podcast library",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcast-libraries",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\": \"Policy {{run_id}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('second',pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13e Grant contributor in the second library only",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/podcast/{{second}}/members/{{member_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"role\": \"contributor\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13f Logout owner after granting access",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/logout"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 204',()=>pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13g Login contributor",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\": \"policy-member\", \"password\": \"disposable-policy-password\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 Add the same feed to the second library",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts?library_id={{second}}",
         "body": {
           "mode": "raw",
           "raw": "{\"feed_url\": \"http://rss.wildstring.test/policies.xml\"}",
@@ -775,7 +947,7 @@
       ]
     },
     {
-      "name": "23 Historical association and bookmark access retained",
+      "name": "23 Membership still allows progress access after unfollow",
       "request": {
         "method": "GET",
         "header": [
@@ -885,44 +1057,7 @@
       ]
     },
     {
-      "name": "26a Join the shared directory as manager",
-      "request": {
-        "method": "PUT",
-        "header": [
-          {
-            "key": "X-Wildstring-Client",
-            "value": "web"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "url": "{{base_url}}/api/v1/sharing/podcast/family/members/{{owner_id}}",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"role\": \"manager\"}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "26b Owner cannot manage a private RSS by ID",
+      "name": "26a Refresh requires a library",
       "request": {
         "method": "POST",
         "header": [
@@ -939,14 +1074,14 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+              "pm.test('HTTP 422', () => pm.response.to.have.status(422));"
             ]
           }
         }
       ]
     },
     {
-      "name": "26c Publish before managing the programme",
+      "name": "26b Refresh through family",
       "request": {
         "method": "POST",
         "header": [
@@ -955,31 +1090,7 @@
             "value": "web"
           }
         ],
-        "url": "{{base_url}}/api/v1/podcasts/{{show}}/share"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "26d Reconcile unchanged shared RSS",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "X-Wildstring-Client",
-            "value": "web"
-          }
-        ],
-        "url": "{{base_url}}/api/v1/podcasts/{{show}}/refresh"
+        "url": "{{base_url}}/api/v1/podcasts/{{show}}/refresh?library_id=family"
       },
       "event": [
         {
@@ -995,7 +1106,7 @@
       ]
     },
     {
-      "name": "26e Reconcile unchanged shared RSS again",
+      "name": "26c Refresh through the second library",
       "request": {
         "method": "POST",
         "header": [
@@ -1004,7 +1115,7 @@
             "value": "web"
           }
         ],
-        "url": "{{base_url}}/api/v1/podcasts/{{show}}/refresh"
+        "url": "{{base_url}}/api/v1/podcasts/{{show}}/refresh?library_id={{second}}"
       },
       "event": [
         {

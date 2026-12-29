@@ -24,7 +24,7 @@ type voiceAnchor struct {
 }
 
 // Use one fixed exemplar per recurring voice; matches never train a new sample.
-func inspectVoices(ctx context.Context, db mediaQuery, show, person string, scope voiceScope) (object, map[voiceHit]bool, error) {
+func inspectVoices(ctx context.Context, db mediaQuery, actor, show, person string, scope voiceScope) (object, map[voiceHit]bool, error) {
 	if person != "" {
 		if err := db.QueryRow(ctx, `SELECT show_id FROM podcast_episodes WHERE id=$1
 			AND EXISTS(SELECT FROM podcast_episode_people WHERE episode_id=$1 AND person_id=$2)`, scope.Episode, person).Scan(&show); err != nil {
@@ -34,13 +34,13 @@ func inspectVoices(ctx context.Context, db mediaQuery, show, person string, scop
 			return nil, nil, err
 		}
 	}
-	registry, err := podcastVoices(ctx, db, show, scope.Cross)
+	registry, err := podcastVoices(ctx, db, show, actor, scope.Cross)
 	if err != nil {
 		return nil, nil, err
 	}
 	rows, err := db.Query(ctx, `SELECT e.id,coalesce(e.metadata->>'title',''),e.show_id,p.title FROM podcast_episodes e JOIN podcast_shows p ON p.id=e.show_id
- JOIN podcast_episode_transcripts t ON t.episode_id=e.id WHERE `+voiceShowScope+` AND e.id<>$3 AND t.status='ready'
- AND t.embedding_model IS NOT NULL AND t.review_scope IN ('none','unreviewed') AND t.cluster_embeddings_json<>'{}' ORDER BY e.published_at DESC,e.id`, show, scope.Cross, scope.Episode)
+ JOIN podcast_episode_transcripts t ON t.episode_id=e.id WHERE `+voiceShowScope+` AND e.id<>$4 AND t.status='ready'
+ AND t.embedding_model IS NOT NULL AND t.review_scope IN ('none','unreviewed') AND t.cluster_embeddings_json<>'{}' ORDER BY e.published_at DESC,e.id`, show, scope.Cross, actor, scope.Episode)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,7 +57,7 @@ func inspectVoices(ctx context.Context, db mediaQuery, show, person string, scop
 	}
 	anchors := map[model][]voiceAnchor{}
 	for _, ep := range episodes {
-		t, err := episodeVoiceData(ctx, db, ep.ID, false, false, &registry)
+		t, err := episodeVoiceData(ctx, db, ep.ID, actor, false, false, &registry)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -127,7 +127,7 @@ func (s *server) podcastPeopleDiscovery(w http.ResponseWriter, r *http.Request, 
 	if err := s.podcastRole(r, u, r.PathValue("podcast_id"), false); err != nil {
 		return err
 	}
-	result, _, err := inspectVoices(r.Context(), s.db, r.PathValue("podcast_id"), "", voiceScope{})
+	result, _, err := inspectVoices(r.Context(), s.db, u.ID, r.PathValue("podcast_id"), "", voiceScope{})
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func (s *server) previewPersonMatches(w http.ResponseWriter, r *http.Request, u 
 	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, body.Episode); err != nil {
 		return err
 	}
-	result, _, err := inspectVoices(r.Context(), s.db, "", r.PathValue("person_id"), body)
+	result, _, err := inspectVoices(r.Context(), s.db, u.ID, "", r.PathValue("person_id"), body)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func (s *server) applyPersonMatches(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	person := r.PathValue("person_id")
-	preview, valid, err := inspectVoices(ctx, tx, "", person, body.voiceScope)
+	preview, valid, err := inspectVoices(ctx, tx, u.ID, "", person, body.voiceScope)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (s *server) applyPersonMatches(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	for _, episode := range episodes {
-		t, err := loadEpisodeVoices(ctx, tx, episode, body.Cross, true)
+		t, err := loadEpisodeVoices(ctx, tx, episode, u.ID, body.Cross, true)
 		if err != nil {
 			return err
 		}
@@ -262,7 +262,7 @@ func (s *server) undoPersonMatchBatch(w http.ResponseWriter, r *http.Request, u 
 		if err := requirePodcastEpisodeEditor(ctx, tx, u, ep); err != nil {
 			return err
 		}
-		t, err := loadEpisodeVoices(ctx, tx, ep, false, true)
+		t, err := loadEpisodeVoices(ctx, tx, ep, u.ID, false, true)
 		if err != nil {
 			return err
 		}

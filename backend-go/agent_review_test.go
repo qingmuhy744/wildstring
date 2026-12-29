@@ -24,7 +24,7 @@ func TestMetadataReviewAtomicAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, ddl := range []string{schema, serverSettingsSchema, musicSchema, providerTaskSchema, providerReleaseSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentDeliverySchema, agentResearchSchema, agentMemorySchema, agentReviewSchema, agentCoverDraftSchema} {
+	for _, ddl := range []string{schema, serverSettingsSchema, musicSchema, pluginLyricsSchema, providerTaskSchema, providerReleaseSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentDeliverySchema, agentResearchSchema, agentMemorySchema, agentReviewSchema, agentCoverDraftSchema} {
 		if _, err = db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
@@ -376,5 +376,60 @@ func TestMetadataReviewAtomicAcceptance(t *testing.T) {
 	w = call("POST", "/api/v1/agent/metadata-review/accept", string(different), session)
 	if w.Code != 409 {
 		t.Fatalf("idempotency conflict: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestMetadataReviewPendingScope(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if _, err := s.db.Exec(ctx, `
+	 INSERT INTO users(id,username,password_hash,profile) VALUES('editor','editor','x','user');
+	 INSERT INTO libraries(id,name) VALUES('music','Music'),('other','Other');
+	 INSERT INTO user_library_access(user_id,library_id,role) VALUES('editor','music','editor'),('editor','other','viewer');
+	 INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+	 SELECT id,lib,id,1,1,id,id,jsonb_build_object('title','Song','artists',jsonb_build_array('A','B'),'status','available','duration_ms',60000,'format','flac','album','Album','album_id',lib,'track_number',pos)
+	 FROM (VALUES('old','music',1),('art','music',2),('order','music',3),('stale','music',4),('other','other',1)) AS row(id,lib,pos);
+	 INSERT INTO music_provider_jobs(id,track_id,metadata_version,status,options) SELECT id,id,1,'completed','{}' FROM tracks;`); err != nil {
+		t.Fatal(err)
+	}
+	fp := agentLookupFingerprint(object{"title": "Song", "album": "Album", "duration_ms": 60000, "artists": []string{"A", "B"}})
+	if _, err := s.db.Exec(ctx, `INSERT INTO music_provider_suggestions(id,job_id,track_id,metadata_version,provider,source_url,fields,match,cover_url)
+	 SELECT id,id,id,1,'demo','',CASE WHEN id IN ('order','stale') THEN '{"artists":["B","A"]}'::jsonb ELSE '{"title":"Song"}'::jsonb END,
+	 jsonb_build_object('input_fingerprint',CASE WHEN id='stale' THEN 'different' ELSE $1::text END),
+	 CASE WHEN id='art' THEN 'https://example.test/art' END FROM tracks`, fp); err != nil {
+		t.Fatal(err)
+	}
+	u := user{ID: "editor", Profile: "user", editsMusic: true}
+	read := func(handler actorHandler, path string) object {
+		t.Helper()
+		out := httptest.NewRecorder()
+		if err := handler(out, httptest.NewRequest("GET", path, nil), u); err != nil {
+			t.Fatal(err)
+		}
+		var data object
+		if err := json.Unmarshal(out.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	albums := read(s.agentReviewAlbums, "/albums")
+	list := remoteItems(albums["items"])
+	if len(list) != 1 || remoteObject(list[0])["count"] != float64(2) {
+		t.Fatal(albums)
+	}
+	track := read(s.agentReview, "/review?track_id=art&limit=1")
+	items := remoteItems(track["items"])
+	if track["offset"] != float64(1) || len(items) != 1 || remoteObject(items[0])["id"] != "art" {
+		t.Fatal(track)
+	}
+	if other := read(s.agentReview, "/review?album_id=other"); other["total"] != float64(0) {
+		t.Fatal(other)
+	}
+	out := httptest.NewRecorder()
+	if err := s.agentReviewPurge(out, httptest.NewRequest("POST", "/purge", nil), u); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := s.db.QueryRow(ctx, "SELECT array_agg(id ORDER BY id) FROM music_provider_suggestions WHERE status='pending'").Scan(&ids); err != nil || strings.Join(ids, ",") != "art,order,other" {
+		t.Fatalf("remaining pending %v: %v", ids, err)
 	}
 }

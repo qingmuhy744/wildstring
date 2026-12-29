@@ -183,22 +183,24 @@ ALTER TABLE libraries ADD COLUMN IF NOT EXISTS require_confirmation boolean NOT 
 ALTER TABLE user_library_access ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'viewer' CHECK(role IN ('viewer','contributor','editor','manager')),
     ADD COLUMN IF NOT EXISTS displayed boolean NOT NULL DEFAULT true;
 
-CREATE TABLE IF NOT EXISTS podcast_directories (
+CREATE TABLE IF NOT EXISTS podcast_libraries (
     id text PRIMARY KEY, name text NOT NULL, require_confirmation boolean NOT NULL DEFAULT false
 );
-INSERT INTO podcast_directories(id,name) VALUES('family','共享播客') ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS podcast_directory_members (
-    library_id text REFERENCES podcast_directories ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS podcast_library_members (
+    library_id text REFERENCES podcast_libraries ON DELETE CASCADE,
     user_id text REFERENCES users ON DELETE CASCADE,
     role text NOT NULL DEFAULT 'viewer' CHECK(role IN ('viewer','contributor','editor','manager')),
     displayed boolean NOT NULL DEFAULT true,
     PRIMARY KEY(library_id,user_id)
 );
-CREATE TABLE IF NOT EXISTS podcast_publications (
-    show_id text PRIMARY KEY REFERENCES podcast_shows ON DELETE CASCADE, title text NOT NULL,
-    library_id text NOT NULL REFERENCES podcast_directories ON DELETE CASCADE,
-    published_at timestamptz NOT NULL DEFAULT now()
+CREATE INDEX IF NOT EXISTS podcast_member_user ON podcast_library_members(user_id,library_id);
+CREATE TABLE IF NOT EXISTS podcast_library_shows (
+    library_id text REFERENCES podcast_libraries ON DELETE CASCADE,
+    show_id text REFERENCES podcast_shows ON DELETE CASCADE,
+    added_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(library_id,show_id)
 );
+CREATE INDEX IF NOT EXISTS podcast_mount_show ON podcast_library_shows(show_id,library_id);
 CREATE TABLE IF NOT EXISTS media_submissions (
     id text PRIMARY KEY, kind text NOT NULL CHECK(kind IN ('music','book','podcast')),
     library_id text NOT NULL, submitter_id text NOT NULL REFERENCES users ON DELETE CASCADE,
@@ -217,3 +219,5 @@ CREATE TABLE IF NOT EXISTS media_sharing_history (
     kind text NOT NULL, library_id text NOT NULL, actor_id text NOT NULL,
     action text NOT NULL, target_id text NOT NULL, detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE podcast_episodes ADD COLUMN IF NOT EXISTS media_bytes bigint;

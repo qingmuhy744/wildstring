@@ -47,11 +47,7 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     data: { username: name, password: 'personal-test-password', library_ids: [] },
   });
   expect(created.status()).toBe(201);
-  const original = await (await page.request.get('/api/v1/podcasts/catalog-settings')).json();
-  await page.request.put('/api/v1/podcasts/catalog-settings', {
-    headers,
-    data: { version: original.version, allow_user_subscriptions: true },
-  });
+  await grantRole(page.request, 'podcast/family', (await created.json()).id, 'viewer');
   const otherContext = await browser.newContext({ viewport: page.viewportSize()! });
   const other = await otherContext.newPage();
   try {
@@ -88,15 +84,13 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
       page.getByRole('button', { name: '自动保存 · 另作手动保存', exact: true }),
     ).toHaveCount(5);
     await signIn(other, name, 'personal-test-password');
-    expect(await (await other.request.get('/api/v1/podcasts')).json()).toEqual([]);
-    const feed = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
-    const added = await other.request.post('/api/v1/podcasts', {
+    const added = await other.request.put('/api/v1/podcasts/radio-test/follow', {
       headers,
-      data: { feed_url: feed.podcast.feed_url },
+      data: { followed: true },
     });
     expect(added.status()).toBe(200);
     await section(other, '播客');
-    await expect(other.getByRole('button', { name: '本服节目', exact: true })).toHaveCount(0);
+    await expect(other.getByRole('button', { name: '+ 添加节目', exact: true })).toHaveCount(0);
     await other.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
     await other.getByRole('button', { name: '午后广播测试的更多操作', exact: true }).click();
     await expect(other.getByRole('menuitem', { name: '取消关注' })).toBeVisible();
@@ -192,14 +186,6 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
         headers,
         data: { followed: false },
       });
-    const current = await (await page.request.get('/api/v1/podcasts/catalog-settings')).json();
-    await page.request.put('/api/v1/podcasts/catalog-settings', {
-      headers,
-      data: {
-        version: current.version,
-        allow_user_subscriptions: original.allow_user_subscriptions,
-      },
-    });
     await otherContext.close();
   }
 });

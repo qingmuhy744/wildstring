@@ -5,10 +5,7 @@ import com.google.gson.annotations.SerializedName
 data class Sharing(
     val spaces: List<SharingSpace> = emptyList(),
     val submissions: List<Submission> = emptyList(),
-    val podcasts: List<SharedShow> = emptyList(),
-) {
-    val directory get() = spaces.find { it.kind == "podcast" }
-}
+)
 
 enum class LibraryRole {
     @SerializedName("viewer") Viewer,
@@ -45,7 +42,6 @@ data class MissingTrack(
     @SerializedName("listened_ms") val listenedMs: Long, val position: Int?,
 )
 
-data class SharedShow(val id: String, val title: String, val author: String?, val followed: Boolean)
 data class TrashedBook(val id: String, val title: String, @SerializedName("library_id") val libraryId: String)
 
 data class Submission(

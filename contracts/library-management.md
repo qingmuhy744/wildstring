@@ -12,7 +12,7 @@
 
 ## 导入与扫描任务
 
-- `POST /jobs`：提交 `{kind: "import"|"scan", full: false|true}`，返回 202 和任务。导入复制新文件并扫描；扫描只检查托管库，`full` 要求重新读取全部标签。
+- `POST /jobs`：提交 `{kind: "import"|"scan", full: false|true}`，返回 202 和任务。导入复制新文件并扫描，扫描只检查托管库，`full` 要求重新读取全部标签。文件重排也使用这一接口，见[批量重排](#批量重排托管文件)。
 - 音乐库管理卡片的快捷菜单和详情页可为有来源的启用本地库提交扫描。请求通过 `X-Wildstring-Library` 指定目标库。创建库不提交扫描任务。
 - `GET /jobs?limit=20&offset=0`、`GET /jobs/{id}`：分页任务历史和单项状态。包含关联导入/扫描记录、当前计数与最多 100 条逐文件错误；不伪造全库处理百分比。
 - 状态为 `queued`、`running`、`completed`、`completed_with_errors`、`failed`、`interrupted`。网页任务历史从本功能启用后开始记录；既有 CLI 扫描可在“最近扫描”查看。
@@ -32,7 +32,7 @@
 
 Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保存响应丢失时，只读核对最新值并保留草稿。覆盖键的存在与否区分手填同值与恢复文件值。文件观测值变化后恢复文件值需要确认。独立字段无重叠时最多按最新版本自动合并一次，保留未编辑的覆盖键。有序多值字段整体比较。专辑与专辑艺人、碟号与总碟数、曲号与总曲数分别成组确认。选择服务器值时，同一草稿中无冲突的修改继续保存。重新载入最新值需要明确放弃草稿。
 
-首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲重组织，音频内嵌标签写回仍未实现。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
+首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲和批量重组织，音频内嵌标签写回仍未实现。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
 
 ### 单曲历史版本
 
@@ -49,7 +49,9 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 
 以下路径均位于 `/api/v1/manage`，写入需 `metadata:write` 与客户端标识：
 
-- `PUT /metadata/folders`、`PUT /metadata/albums`：按文件夹或专辑批量更新元数据。每首曲目只合并请求显式提交的字段，其余手工覆盖及字段来源继续保留。读取选定目录或专辑返回每曲版本及实际覆盖键。事务内校验成员与版本，任一曲目失配则整批回滚。Web 按开窗时选定的曲目快照提交。发生冲突时对比变动、移出和新增曲目，用户可选择仍在该组内的原曲目或最新曲目集合。响应丢失时核对目标覆盖键与曲目成员。目录核对要求全部目标仍在原目录，专辑核对要求全部目标属于同一张专辑。封面自动续写还要求该专辑的成员与请求目标完全一致。明确冲突由用户确认范围。专辑只提交改过的字段，单独换封面跳过元数据请求；元数据成功后封面步骤失败时，使用返回的专辑 ID 重试封面。
+- `GET /metadata/folders` 按托管相对路径的直接父目录汇总可用歌曲。支持 `limit`、`offset`，Web 用 `all=true` 一次获取全部摘要，在本地按文件夹、专辑和艺人筛选。每项包含 `track_count`、`album_count`、`album_variants`、`album_artist_variants`、`warning`、`automatic_mixed`、`marked_mixed` 和 `mixed`。列表最多显示五个专辑名，超过时附专辑总数。
+- 同一目录超过 10 张专辑或 200 首歌曲时自动识别为混合目录，覆盖超过单批 1000 首上限的情形。库管理员可用 `PUT /metadata/folders/mixed` 提交 `{folder,mixed}` 设置或清除按库、相对目录持久化的人工标记，返回 204。解除人工标记后重新按规模判断。两类标记任一生效时 `mixed=true`、`warning=false`，不计入待核对。此时 `GET /metadata/folders?folder=…` 返回摘要和空的 `tracks`，整组修改返回 409 `mixed_folder`。仍可按专辑分别修改资料。
+- `PUT /metadata/folders`、`PUT /metadata/albums`：按文件夹或专辑批量更新元数据。每首曲目只合并请求显式提交的字段，其余手工覆盖及字段来源继续保留。读取选定的可编辑目录或专辑返回每曲版本及实际覆盖键。事务内校验成员与版本，任一曲目失配则整批回滚。Web 按开窗时选定的曲目快照提交。发生冲突时对比变动、移出和新增曲目，用户可选择仍在该组内的原曲目或最新曲目集合。响应丢失时核对目标覆盖键与曲目成员。目录核对要求全部目标仍在原目录，专辑核对要求全部目标属于同一张专辑。封面自动续写还要求该专辑的成员与请求目标完全一致。明确冲突由用户确认范围。专辑只提交改过的字段，单独换封面跳过元数据请求；元数据成功后封面步骤失败时，使用返回的专辑 ID 重试封面。
 - `GET /metadata/albums?album_id=…` 的顶层 `description` 和 `album_metadata_version` 只来自该库的独立专辑记录，缺省为 `""` 和 `0`。曲目自己的说明仍见 `tracks[].metadata.description`，不自动提升到专辑。
 - `PUT /metadata/albums` 用顶层 `album_description` 提交简介，建议附读取时的 `album_metadata_version`。可省略 `tracks` 和 `overrides`。简介最多 8000 字符，换行统一为 LF，去首尾空白与非法控制字符，空串清空，未提供或 null 不修改。仅旧专辑编辑请求中的 `overrides.description` 视为简介别名（旧 null 清空），同时提供两种写法返回 422。单独保存简介的 `updated` 为 0，曲目覆盖、历史、说明与版本不变。保存后按返回的 `album_id` 重读简介版本。
 - 无可用曲目返回 404 `album_not_found`。首次写入接受版本 0 或省略，已有记录可省略版本兼容旧客户端，提供时须匹配，否则返回 409 `album_metadata_version_conflict`。与年份、厂牌等曲目公共字段同传时共用事务，各自校验对应版本。失败保留草稿，重读两类版本后重新确认。
@@ -58,9 +60,16 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 - 专辑元数据读取返回可用曲目 ID 集合的指纹 `membership`。写入成功返回 `updated`、第一首请求曲目所在的 `album_id` 及按请求顺序去重的 `album_ids`。只有一个目标专辑时，同时返回事务内计算的 `destination_track_count` 与 `destination_membership`。拆分时两者为 `null`。目标唯一且成员数等于本次提交数时，Web 可自动续写封面。拆分后须在各专辑分别设置封面。合并扩大范围时，须确认对目标专辑全部曲目应用封面变更。
 - `POST /albums/{album_id}/cover` 上传专辑封面并刷新 `.wildstring/` 便携封面。可用 `save_sidecar` 额外写入传统 `cover.jpg`。`DELETE` 同路径移除覆盖封面。Web 上传时通过表单、删除时通过查询参数传入已确认的 `expected_membership`。写事务内若指纹失配，返回 409 `album_membership_changed`，封面记录、版本和侧车保持原值。Web 保留草稿并只读核对，用户重新确认最新范围后才再次写入。省略指纹时沿用原写入规则。
 - `GET /tracks/{track_id}/file-info`（以及面向普通有权限曲库访客的 `GET /api/v1/tracks/{track_id}/file-info`）：读取源文件名（`source_filename`）、当前托管库相对路径（`path`）、建议路径（`suggested_path`）、对齐状态（`in_sync`、`file_exists`）及格式大小信息；宿主机物理路径字段（`absolute_path`、`full_path`、`library_root`、`source_path`）仅对 `owner` 返回真实值，普通账号统一返回 `null`。
-- `POST /tracks/{track_id}/reorganize-file`：显式重组织单曲托管文件，在扫描锁下移动音频及同名附属文件，保留曲目 ID 并更新路径映射；路径不变时返回 `already_organized`。
+- `POST /tracks/{track_id}/reorganize-file`：显式重组织单曲托管文件，核对文件版本并移动音频及同名附属文件，保留曲目 ID 并更新路径映射；路径不变时返回 `already_organized`。
 
-单曲重组织不具备持久批量任务、备份补偿或断点恢复保证；这些仍是 [后续设计目标](../docs/architecture/metadata-repair.md)。
+### 批量重排托管文件
+
+库管理员用 `X-Wildstring-Library` 指定一个本地音乐库。Google Drive 库隐藏入口并拒绝操作。
+
+1. `POST /api/v1/manage/reorganize-files/preview` 提交 `{folder?,complete_only?}`。省略或留空目录表示全库，`.` 仅表示根目录，其余相对路径只选直接包含的歌曲。使用有效元数据和[单曲命名规则](managed-library.md)。默认 `complete_only=true`，要求专辑艺人或歌曲艺人、专辑和歌名齐全。仅由文件名推断的歌名视为缺失。关闭该选项可使用缺省名称。
+2. 预览不写入文件。返回 `counts` 中的 `movable`、`organized`、`missing_metadata`、`conflicts`、`errors`，最多三条 `samples[{old_path,new_path}]`、逐项错误和 `preview_token`。目标已存在、由缺失曲目占用或多首歌指向同一目标时全部跳过，冲突检查涵盖同名附属文件。
+3. `POST /api/v1/manage/jobs` 提交 `{kind:"reorganize",reorganize:{folder?,complete_only?,preview_token}}`，返回 202。与导入、扫描和迁移共用同库任务互斥约束。执行时重查权限和可移动清单，版本、路径或范围改变导致令牌不符时以 `reorganize_preview_changed` 结束，请重新预览。通过 `GET /api/v1/manage/jobs/{id}` 查看状态，结果在 `result.counts` 用 `moved` 替代 `movable`，逐项错误最多保留 100 条。
+4. [执行器](../backend-go/music_reorganize.go)按曲创建目标硬链接，事务提交路径更新后移除旧链接。提交失败时回收本曲新建的链接。保留曲目 ID、歌单、喜欢、播放记录及只读来源关联。结束时按涉及的新旧专辑目录合并刷新[便携侧车](wildstring-sidecar.md)，仅移除搬空的旧目录。部分失败保留已提交的移动，可再次预览剩余项。服务重启后运行中的任务标记中断，不提供整批回滚和断点续跑。
 
 ## 模型连接
 

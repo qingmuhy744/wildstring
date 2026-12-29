@@ -160,7 +160,9 @@ func (s *server) processProviderJob(ctx context.Context, cfg providerSettings, c
 				return err
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO music_provider_suggestions(id,job_id,track_id,metadata_version,provider,source_url,cover_url,fields,match)
-			 VALUES($1,$2,$3,$4,$5,$6,nullif($7,''),$8,$9)`, id, job.ID, job.Track, version, item.Provider, item.URL, item.Cover, item.Fields, item.Match); err != nil {
+			 SELECT $1,$2,t.id,$4,$5,$6,s.cover_url,s.fields,$9 FROM tracks t
+ CROSS JOIN (VALUES (nullif($7,''),$8::jsonb)) s(cover_url,fields)
+ WHERE t.id=$3 AND `+providerHasChanges, id, job.ID, job.Track, version, item.Provider, item.URL, item.Cover, item.Fields, item.Match); err != nil {
 				return err
 			}
 		}

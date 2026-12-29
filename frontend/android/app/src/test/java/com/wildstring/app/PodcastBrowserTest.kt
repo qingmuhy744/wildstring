@@ -20,12 +20,11 @@ class PodcastBrowserTest {
         var lists = 0
         var reads = 0
         var refreshes = 0
-        var refreshAlls = 0
         var list: suspend () -> List<PodcastSummary> = { emptyList() }
         var read: suspend (String) -> PodcastDetail = { error("missing fixture") }
         var refresh: suspend (String) -> PodcastDetail = { read(it) }
         val browser = PodcastBrowser(scope, { owner }, { lists++; list() }, { null },
-            { reads++; read(it) }, { refreshes++; refresh(it) }, { refreshAlls++; true })
+            { reads++; read(it) }, { id, library -> assertEquals("broadcast", library); refreshes++; refresh(id) })
         override fun close() { scope.cancel() }
     }
 
@@ -49,7 +48,6 @@ class PodcastBrowserTest {
             assertEquals(1, f.lists)
             assertEquals(1, f.reads)
             assertEquals(0, f.refreshes)
-            assertEquals(0, f.refreshAlls)
             assertEquals("单集", f.browser.state.value.details["show"]!!.episodes.single().title)
             assertFalse(f.browser.state.value.listLoading)
             assertTrue(f.browser.state.value.loadingDetails.isEmpty())
@@ -76,8 +74,8 @@ class PodcastBrowserTest {
             f.browser.ensureDetail("show")
             val gate = CompletableDeferred<Unit>()
             f.refresh = { gate.await(); detail("新单集") }
-            f.browser.refresh("show")
-            f.browser.refresh("show")
+            f.browser.refresh("show", "broadcast")
+            f.browser.refresh("show", "broadcast")
             assertEquals(1, f.refreshes)
             assertEquals("旧单集", f.browser.state.value.details["show"]!!.episodes.single().title)
             assertTrue("show" in f.browser.state.value.loadingDetails)
@@ -91,14 +89,14 @@ class PodcastBrowserTest {
         Fixture().use { f ->
             f.read = { detail() }; f.browser.ensureDetail("show")
             f.refresh = { throw IOException("offline") }
-            f.browser.refresh("show")
+            f.browser.refresh("show", "broadcast")
             assertNotNull(f.browser.state.value.detailErrors["show"])
             assertEquals(detail(), f.browser.state.value.details["show"])
             assertTrue(f.browser.state.value.loadingDetails.isEmpty())
             f.browser.ensureDetail("show")
             assertEquals(1, f.reads)
             assertEquals(1, f.refreshes)
-            f.refresh = { detail("重试成功") }; f.browser.refresh("show")
+            f.refresh = { detail("重试成功") }; f.browser.refresh("show", "broadcast")
             assertEquals("重试成功", f.browser.state.value.details["show"]!!.episodes.single().title)
         }
     }
@@ -109,7 +107,7 @@ class PodcastBrowserTest {
             f.browser.ensureDetail("show")
             assertNotNull(f.browser.state.value.details["show"])
             f.read = { throw HttpException(Response.error<Unit>(404, "{}".toResponseBody())) }
-            f.browser.refresh("show", synchronize = false)
+            f.browser.refresh("show")
             assertTrue(f.browser.state.value.podcasts.isEmpty())
             assertNull(f.browser.state.value.details["show"])
             assertNotNull(f.browser.state.value.detailErrors["show"])
@@ -140,7 +138,7 @@ class PodcastBrowserTest {
             f.browser.remember(corrected)
             gate.complete(Unit)
             assertEquals(corrected, f.browser.state.value.details["show"])
-            assertEquals(corrected.podcast, f.browser.state.value.podcasts.single())
+            assertTrue("Opening a hidden show must not add it to the list", f.browser.state.value.podcasts.isEmpty())
             f.browser.ensureDetail("show")
             assertEquals(1, f.reads)
         }
@@ -150,10 +148,9 @@ class PodcastBrowserTest {
         Fixture().use { f ->
             f.list = { listOf(podcast) }; f.read = { detail() }
             f.browser.ensureList(); f.browser.ensureDetail("show")
-            f.browser.reloadList(); f.browser.refresh("show", synchronize = false)
+            f.browser.reloadList(); f.browser.refresh("show")
             assertEquals(2, f.lists)
             assertEquals(2, f.reads)
-            assertEquals(0, f.refreshAlls)
             assertEquals(0, f.refreshes)
         }
     }
@@ -162,10 +159,9 @@ class PodcastBrowserTest {
         Fixture().use { f ->
             f.list = { listOf(podcast) }; f.read = { detail("旧单集") }
             f.browser.ensureList(); f.browser.ensureDetail("show")
-            f.browser.reloadList(synchronize = true)
+            f.browser.reloadList()
             f.read = { detail("新增单集") }
             f.browser.ensureDetail("show"); f.browser.ensureDetail("show")
-            assertEquals(1, f.refreshAlls)
             assertEquals(2, f.reads)
             assertEquals("新增单集", f.browser.state.value.details["show"]!!.episodes.single().title)
         }

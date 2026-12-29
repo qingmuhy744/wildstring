@@ -8,6 +8,7 @@ test('单一队列说明待办原因，归档与清理都可恢复且历史默�
     archived = false,
     cleared = false,
     reject = true;
+  let reads = 0;
   const mutations: { path: string; body: unknown }[] = [];
   await page.route('**/api/v1/manage/providers/tasks**', async (route) => {
     const url = new URL(route.request().url());
@@ -19,6 +20,7 @@ test('单一队列说明待办原因，归档与清理都可恢复且历史默�
       return route.fulfill({ json: { reviewed: 1, cleared: 1 } });
     }
     const view = url.searchParams.get('view') || 'queue';
+    if (view === 'queue') reads++;
     const counts = {
       active: completed ? 0 : 1,
       pending: completed && !archived ? 1 : 0,
@@ -55,6 +57,7 @@ test('单一队列说明待办原因，归档与清理都可恢复且历史默�
       },
     });
   });
+  await page.clock.install();
   if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '任务记录');
@@ -62,11 +65,15 @@ test('单一队列说明待办原因，归档与清理都可恢复且历史默�
   await expect(panel).toContainText('没有需要补充的歌曲信息');
   await expect(panel).toContainText('正在查询 1 首');
   completed = true;
-  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.clock.fastForward(2100);
   await expect(panel).toContainText('还有 1 首需要确认');
   await expect(panel.getByRole('list', { name: '需要补全的歌曲' })).toContainText(track.title);
   await expect(panel).toContainText('有 2 项信息等待确认');
   await expect(panel).toContainText('合并 2 次查询');
+  const finished = reads;
+  await page.clock.fastForward(4100);
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect.poll(() => reads).toBe(finished + 1);
   await expect(panel.getByRole('button', { name: '清理历史', exact: true })).toBeHidden();
   await page.screenshot({
     path: `../../artifacts/metadata-tasks-${info.project.name}.png`,

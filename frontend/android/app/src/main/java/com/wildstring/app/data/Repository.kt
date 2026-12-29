@@ -113,14 +113,14 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     val knownTracks = java.util.concurrent.ConcurrentHashMap<String, Track>()
     private val favoriteClock = java.util.concurrent.atomic.AtomicLong()
     private val favoriteVersions = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val discoveryCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, PodcastDirectoryPage>>()
+    private val discoveryCache = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Pair<Long, PodcastDirectoryPage>>()
     val podcastFavoriteIds = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
 
     /** Drops the in-memory directory cache; tests and scope switches start from a clean lookup. */
     internal fun clearDiscoveryCache() = discoveryCache.clear()
 
-    fun cachedPodcastDirectory(region: String = ""): PodcastDirectoryPage? {
-        val key = region.trim()
+    fun cachedPodcastDirectory(libraryId: String, region: String = ""): PodcastDirectoryPage? {
+        val key = libraryId to region.trim()
         val entry = discoveryCache[key] ?: return null
         if (System.currentTimeMillis() - entry.first < DISCOVERY_CACHE_TTL) {
             return entry.second
@@ -226,7 +226,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         }
     fun stream(id: String, original: String = originalStream(id)): String = PlaybackRequest.url(original, if (podcastEpisodeId(id) != null || downloads.file(id) != null) 0 else settings.state.value.aacBitrate)
 
-    suspend fun podcasts(): List<PodcastSummary> = api().podcasts(true)
+    suspend fun podcasts(): List<PodcastSummary> = api().podcasts()
     suspend fun libraries(includeDisabled: Boolean = false): List<MusicLibrary> {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().libraries(includeDisabled).also { requireProfile(owner) }
@@ -253,31 +253,32 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         val owner = session.cacheScope()
         return (if (saved) api().savePodcastEpisode(id, RequestOwner(owner)) else api().releasePodcastEpisode(id, RequestOwner(owner))).also { requireProfile(owner) }
     }
-    suspend fun podcastCatalogPolicy(): PodcastCatalogPolicy {
+    suspend fun addPodcast(libraryId: String, feedUrl: String, itunesId: String?): PodcastAddResult {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().podcastCatalogPolicy(RequestOwner(owner)).also { requireProfile(owner) }
+        return api().addPodcast(libraryId, PodcastSubscribeRequest(feedUrl, itunesId), RequestOwner(owner)).also {
+            requireProfile(owner); clearDiscoveryCache()
+        }
     }
-    suspend fun subscribePodcast(feedUrl: String, itunesId: String? = null): PodcastDetail {
-        val owner = session.cacheScope(); requireProfile(owner)
-        return api().subscribePodcast(PodcastSubscribeRequest(feedUrl, itunesId), RequestOwner(owner)).also { requireProfile(owner) }
-    }
-    suspend fun podcastDirectory(query: String, region: String, forceRefresh: Boolean = false): PodcastDirectoryPage {
+    suspend fun podcastDirectory(libraryId: String, query: String, region: String, forceRefresh: Boolean = false): PodcastDirectoryPage {
         val owner = session.cacheScope(); requireProfile(owner)
         val trimmedQuery = query.trim()
         if (trimmedQuery.isBlank() && !forceRefresh) {
-            cachedPodcastDirectory(region)?.let { return it }
+            cachedPodcastDirectory(libraryId, region)?.let { return it }
         }
         val parameters = if (trimmedQuery.isNotBlank()) mapOf("q" to trimmedQuery) else if (region.isNotEmpty()) mapOf("region" to region) else emptyMap()
-        val data = feature(if (trimmedQuery.isBlank()) "podcasts/discover" else "podcasts/search", query = parameters)
+        val data = feature(if (trimmedQuery.isBlank()) "podcasts/discover" else "podcasts/search", query = parameters + ("library_id" to libraryId))
         val page = gson.fromJson(data, PodcastDirectoryPage::class.java)
         requireProfile(owner)
         if (trimmedQuery.isBlank()) {
-            discoveryCache[region.trim()] = Pair(System.currentTimeMillis(), page)
+            discoveryCache[libraryId to region.trim()] = Pair(System.currentTimeMillis(), page)
         }
         return page
     }
-    suspend fun previewPodcast(feedUrl: String): PodcastFeedPreview {
-        val data = feature("podcasts/preview", "POST", com.google.gson.JsonObject().apply { addProperty("feed_url", feedUrl) })
+    suspend fun previewPodcast(libraryId: String, feedUrl: String, itunesId: String?): PodcastFeedPreview {
+        val data = feature("podcasts/preview", "POST", com.google.gson.JsonObject().apply {
+            addProperty("feed_url", feedUrl)
+            itunesId?.let { addProperty("itunes_id", it) }
+        }, query = mapOf("library_id" to libraryId))
         return gson.fromJson(data, PodcastFeedPreview::class.java)
     }
     suspend fun podcastDetail(id: String): PodcastDetail {
@@ -354,15 +355,12 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         requireProfile(owner)
         return rememberTrack(track)
     }
-    suspend fun refreshPodcast(id: String): PodcastDetail {
+    suspend fun refreshPodcast(id: String, libraryId: String): PodcastDetail {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().refreshPodcast(id).also { detail ->
+        return api().refreshPodcast(id, libraryId, RequestOwner(owner)).also { detail ->
             requireProfile(owner); save("podcast:$id", detail, owner)
         }
     }
-    suspend fun refreshAllPodcasts(): Boolean = try { api().refreshAllPodcasts(); true }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { false }
     suspend fun podcastDownloadSettings(id: String): PodcastDownloadSettings {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastDownloadSettings(id, RequestOwner(owner)).also { requireProfile(owner) }
@@ -371,27 +369,27 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         val owner = expectedOwner; requireProfile(owner)
         return api().updatePodcastDownloadSettings(id, PodcastDownloadSettingsUpdate(settings.version, settings.downloadPolicy, settings.retentionPolicy), RequestOwner(owner)).also { requireProfile(owner) }
     }
-    suspend fun updatePodcastServerSettings(id: String, slowDownload: Boolean, expectedOwner: String? = session.cacheScope()): PodcastDetail {
+    suspend fun updatePodcastServerSettings(id: String, libraryId: String, body: com.google.gson.JsonObject, expectedOwner: String? = session.cacheScope()): PodcastDetail {
         val owner = expectedOwner; requireProfile(owner)
-        return api().updatePodcastServerSettings(id, PodcastServerSettingsUpdate(slowDownload), RequestOwner(owner)).also { detail ->
+        return api().updatePodcastServerSettings(id, libraryId, body, RequestOwner(owner)).also { detail ->
             requireProfile(owner); save("podcast:$id", detail, owner)
         }
     }
-    suspend fun podcastDownloadQueue(): PodcastDownloadQueueInfo {
+    suspend fun podcastDownloadQueue(libraryId: String): PodcastDownloadQueueInfo {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().podcastDownloadQueue(RequestOwner(owner)).also { requireProfile(owner) }
+        return api().podcastDownloadQueue(libraryId, RequestOwner(owner)).also { requireProfile(owner) }
     }
     suspend fun myPodcastDownloadQueue(): PodcastDownloadQueueInfo {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().myPodcastDownloadQueue(RequestOwner(owner)).also { requireProfile(owner) }
     }
-    suspend fun retryFailedPodcastDownloads(): PodcastRetryFailedResult {
+    suspend fun retryFailedPodcastDownloads(libraryId: String): PodcastRetryFailedResult {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().retryFailedPodcastDownloads(RequestOwner(owner)).also { requireProfile(owner) }
+        return api().retryFailedPodcastDownloads(libraryId, RequestOwner(owner)).also { requireProfile(owner) }
     }
-    suspend fun clearCompletedPodcastDownloads() {
+    suspend fun clearCompletedPodcastDownloads(libraryId: String) {
         val owner = session.cacheScope(); requireProfile(owner)
-        api().clearCompletedPodcastDownloads(RequestOwner(owner))
+        api().clearCompletedPodcastDownloads(libraryId, RequestOwner(owner))
         requireProfile(owner)
     }
     suspend fun podcastPlaybackSettings(): PodcastPlaybackSettings {
@@ -931,7 +929,7 @@ fun friendlyError(error: Throwable): String = when (error) {
             409 -> {
                 AppLanguage.string(
                     when {
-                        detail?.contains("already_shared") == true -> R.string.sharing_already
+                        detail?.contains("submission_pending") == true -> R.string.sharing_already
                         detail?.contains("submission_access_changed") == true -> R.string.sharing_permission
                         detail?.contains("submission_version_conflict") == true -> R.string.sharing_version_conflict
                         detail?.contains("book_already_used") == true -> R.string.sharing_book_used

@@ -264,7 +264,9 @@ export function HomeRecommendations({
             {owner && !hidden && (
               <button onClick={onOpenMusicLibraries}>{t('organizeIntake.manageMusic')}</button>
             )}
-            <button onClick={onPodcasts}>{t('podcasts.discoverPodcasts')}</button>
+            {spaces.some((space) => space.kind === 'podcast' && space.displayed) && (
+              <button onClick={onPodcasts}>{t('settings.openPodcasts')}</button>
+            )}
           </div>
         </div>
       )}

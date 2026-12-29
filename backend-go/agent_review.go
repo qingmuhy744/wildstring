@@ -83,13 +83,17 @@ func (s *server) agentReviewAlbums(w http.ResponseWriter, r *http.Request, u use
 	if err != nil {
 		return err
 	}
+	pending, err := s.pendingProviderCounts(r.Context(), catalogArgs(r, u), displayedLibrary)
+	if err != nil {
+		return err
+	}
 	var total int
 	var items []json.RawMessage
 	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+` AND `+canEditMusic+`),grouped AS (
- SELECT v.metadata->>'album_id' id,min(v.metadata->>'album') title,(array_agg(v.metadata->'album_artists' ORDER BY v.id))[1] artists,count(DISTINCT v.id) count
- FROM visible v JOIN music_provider_suggestions s ON s.track_id=v.id AND s.status='pending' WHERE v.metadata->>'status'='available' AND coalesce(v.metadata->>'album_id','')<>'' GROUP BY v.metadata->>'album_id'),
+ SELECT v.metadata->>'album_id' id,min(v.metadata->>'album') title,(array_agg(v.metadata->'album_artists' ORDER BY v.id))[1] artists,count(*) count
+ FROM visible v JOIN jsonb_object_keys($6::jsonb) p(id) ON p.id=v.id WHERE v.metadata->>'status'='available' AND coalesce(v.metadata->>'album_id','')<>'' GROUP BY v.metadata->>'album_id'),
  listed AS (SELECT * FROM grouped ORDER BY title COLLATE "C",id LIMIT $4 OFFSET $5)
- SELECT (SELECT count(*) FROM grouped),coalesce(jsonb_agg(jsonb_build_object('id',id,'title',title,'artists',coalesce(artists,'[]'::jsonb),'count',count) ORDER BY title COLLATE "C",id),'[]'::jsonb) FROM listed`, append(catalogArgs(r, u), limit, offset)...).Scan(&total, &items)
+ SELECT (SELECT count(*) FROM grouped),coalesce(jsonb_agg(jsonb_build_object('id',id,'title',title,'artists',coalesce(artists,'[]'::jsonb),'count',count) ORDER BY title COLLATE "C",id),'[]'::jsonb) FROM listed`, append(catalogArgs(r, u), limit, offset, pending)...).Scan(&total, &items)
 	if err != nil {
 		return err
 	}
@@ -119,69 +123,94 @@ func (s *server) agentReview(w http.ResponseWriter, r *http.Request, u user) err
 		}
 		albumID = data.AlbumID
 	}
+	ctx := r.Context()
 	var ids []string
 	var total int
-	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+` AND `+canEditMusic+`),matched AS (SELECT v.* FROM visible v WHERE v.metadata->>'status'='available' AND (($4<>'' AND v.metadata->>'album_id'=$4) OR ($4='' AND $5<>'' AND v.id=$5) OR ($6<>'' AND EXISTS(SELECT 1 FROM music_provider_batch_members bm WHERE bm.track_id=v.id AND bm.batch_id=$6)))),
- listed AS (SELECT id,sort_key FROM matched ORDER BY coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id LIMIT $7 OFFSET $8)
- SELECT (SELECT count(*) FROM matched),coalesce(array_agg(id ORDER BY sort_key COLLATE "C",id),'{}') FROM listed`, append(catalogArgs(r, u), albumID, trackID, batchID, limit, offset)...).Scan(&total, &ids)
+	err = s.db.QueryRow(ctx, `WITH visible AS (`+displayedTracks+` AND `+canEditMusic+`),
+	matched AS (
+	 SELECT id, row_number() OVER (ORDER BY coalesce((metadata->>'disc_number')::int,1),
+	  coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id)-1 pos
+	 FROM visible v WHERE v.metadata->>'status'='available'
+	  AND (($4<>'' AND v.metadata->>'album_id'=$4) OR ($4='' AND $5<>'' AND v.id=$5)
+	   OR ($6<>'' AND EXISTS(SELECT FROM music_provider_batch_members bm JOIN music_provider_batches b ON b.id=bm.batch_id
+	     WHERE bm.track_id=v.id AND bm.batch_id=$6 AND b.library_id=v.library_id)))),
+	paging AS (SELECT coalesce((SELECT pos/$7::bigint*$7 FROM matched WHERE id=$5),$8::bigint) start)
+	SELECT (SELECT count(*) FROM matched), start,
+	 ARRAY(SELECT id FROM matched ORDER BY pos LIMIT $7 OFFSET start) FROM paging`,
+		append(catalogArgs(r, u), albumID, trackID, batchID, limit, offset)...).Scan(&total, &offset, &ids)
+	if err != nil {
+		return err
+	}
+
+	providers := object{}
+	suggestions := map[string][]agentCandidate{}
+	rows, err := s.db.Query(ctx, `SELECT id,track_id,metadata_version,provider,source_url,cover_url,fields,match,status
+	 FROM music_provider_suggestions WHERE track_id=ANY($1) AND status='pending' ORDER BY created_at DESC,id DESC`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var c agentCandidate
+		if err = rows.Scan(&c.ID, &c.TrackID, &c.MetadataVersion, &c.Provider, &c.SourceURL, &c.CoverURL, &c.Fields, &c.Match, &c.Status); err != nil {
+			rows.Close()
+			return err
+		}
+		c.Digest = c.fingerprint()
+		fields, err := agentDecodeObject(c.Fields)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		c.Fields, _ = json.Marshal(agentEditableFields(fields))
+		providers[c.Provider] = c.Provider
+		suggestions[c.TrackID] = append(suggestions[c.TrackID], c)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+
+	rows, err = s.db.Query(ctx, `SELECT t.id,t.library_id,t.metadata,coalesce(m.version,1),
+	  coalesce(m.observed,t.metadata),coalesce(m.overrides,'{}'::jsonb),t.relative_path,t.size_bytes,t.mtime_ns,c.files
+	 FROM unnest($1::text[]) WITH ORDINALITY page(id,pos)
+	 JOIN tracks t ON t.id=page.id LEFT JOIN music_metadata m ON m.track_id=t.id
+	 LEFT JOIN (SELECT track_id, array_agg(data->>'file_version') files
+	   FROM plugin_lyric_candidates c JOIN tracks v ON v.id=c.track_id
+	   WHERE c.track_id=ANY($1) AND c.data->>'lyrics_version'=v.lyrics_version::text
+	   GROUP BY track_id) c ON c.track_id=t.id ORDER BY page.pos`, ids)
 	if err != nil {
 		return err
 	}
 	items := []object{}
-	providers := object{}
-	for _, id := range ids {
-		track, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
-		if err != nil {
+	for rows.Next() {
+		var id, library string
+		var metadata, observed, overrides object
+		var version int
+		var file trackRecord
+		var lyricFiles []string
+		if err = rows.Scan(&id, &library, &metadata, &version, &observed, &overrides, &file.RelativePath, &file.Size, &file.Mtime, &lyricFiles); err != nil {
+			rows.Close()
 			return err
 		}
-		var metadata map[string]any
-		if err = json.Unmarshal(track.Metadata, &metadata); err != nil {
-			return err
+		candidates := suggestions[id]
+		if candidates == nil {
+			candidates = []agentCandidate{}
 		}
-		version, observed, overrides, err := loadMetadataEdit(r.Context(), s.db, id)
-		if err != nil {
-			return err
+		for i, c := range candidates {
+			candidates[i].Stale = c.MetadataVersion != version || !agentCandidateMatches(c, metadata)
 		}
-		original := agentEditableFields(observed)
-		overrides = agentEditableFields(overrides)
-		current := map[string]any{}
-		for k, v := range original {
-			current[k] = v
-		}
-		for k, v := range overrides {
-			current[k] = v
-		}
-		rows, err := s.db.Query(r.Context(), `SELECT id,track_id,metadata_version,provider,source_url,cover_url,fields,match,status FROM music_provider_suggestions WHERE track_id=$1 AND status='pending' ORDER BY created_at DESC,id DESC`, id)
-		if err != nil {
-			return err
-		}
-		suggestions := []agentCandidate{}
-		for rows.Next() {
-			var candidate agentCandidate
-			if err = rows.Scan(&candidate.ID, &candidate.TrackID, &candidate.MetadataVersion, &candidate.Provider, &candidate.SourceURL, &candidate.CoverURL, &candidate.Fields, &candidate.Match, &candidate.Status); err != nil {
-				rows.Close()
-				return err
+		lyricCount := 0
+		if len(lyricFiles) > 0 {
+			signature := pluginTrackVersion(id, file)
+			for _, version := range lyricFiles {
+				if version == signature {
+					lyricCount++
+				}
 			}
-			candidate.Digest = candidate.fingerprint()
-			candidate.Stale = candidate.MetadataVersion != version || !agentCandidateMatches(candidate, metadata)
-			fields, err := agentDecodeObject(candidate.Fields)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			candidate.Fields, _ = json.Marshal(agentEditableFields(fields))
-			if len(candidate.Match) == 0 || string(candidate.Match) == "null" {
-				candidate.Match = json.RawMessage(`{}`)
-			}
-			suggestions = append(suggestions, candidate)
-			providers[candidate.Provider] = candidate.Provider
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		items = append(items, object{"id": id, "library_id": track.LibraryID, "title": metadata["title"], "album": metadata["album"], "album_id": metadata["album_id"], "artists": metadata["artists"], "metadata_version": version, "has_cover": metadata["has_cover"], "disc_number": metadata["disc_number"], "track_number": metadata["track_number"], "current": current, "original": original, "overrides": overrides, "suggestions": suggestions})
+		items = append(items, object{"id": id, "library_id": library, "title": metadata["title"], "album": metadata["album"], "album_id": metadata["album_id"], "artists": metadata["artists"], "metadata_version": version, "has_cover": metadata["has_cover"], "disc_number": metadata["disc_number"], "track_number": metadata["track_number"], "current": agentEditableFields(metadata), "original": agentEditableFields(observed), "overrides": agentEditableFields(overrides), "suggestions": candidates, "lyric_candidate_count": lyricCount})
+	}
+	if err = rows.Err(); err != nil {
+		return err
 	}
 	result := page(items, total, limit, offset)
 	result["album_id"] = albumID
@@ -285,7 +314,7 @@ func (s *server) agentReviewPurge(w http.ResponseWriter, r *http.Request, u user
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`) SELECT s.id,s.metadata_version,coalesce(m.version,1),s.match,v.metadata FROM visible v JOIN music_provider_suggestions s ON s.track_id=v.id AND s.status='pending' LEFT JOIN music_metadata m ON m.track_id=v.id`, catalogArgs(r, u)...)
+	rows, err := tx.Query(ctx, `WITH visible AS (`+visibleTracks+` AND `+canEditMusic+`) SELECT s.id,s.metadata_version,coalesce(m.version,1),s.match,t.metadata,`+providerHasChanges+` FROM visible t JOIN music_provider_suggestions s ON s.track_id=t.id AND s.status='pending' LEFT JOIN music_metadata m ON m.track_id=t.id`, catalogArgs(r, u)...)
 	if err != nil {
 		return err
 	}
@@ -295,7 +324,8 @@ func (s *server) agentReviewPurge(w http.ResponseWriter, r *http.Request, u user
 		var id string
 		var before, current int
 		var match, metadata []byte
-		if err = rows.Scan(&id, &before, &current, &match, &metadata); err != nil {
+		var changed bool
+		if err = rows.Scan(&id, &before, &current, &match, &metadata, &changed); err != nil {
 			rows.Close()
 			return err
 		}
@@ -304,7 +334,7 @@ func (s *server) agentReviewPurge(w http.ResponseWriter, r *http.Request, u user
 			rows.Close()
 			return err
 		}
-		if before != current || !agentCandidateMatches(agentCandidate{Match: match}, values) {
+		if !changed || before != current || !agentCandidateMatches(agentCandidate{Match: match}, values) {
 			stale = append(stale, id)
 		} else {
 			remaining++

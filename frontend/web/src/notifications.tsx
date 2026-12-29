@@ -33,6 +33,7 @@ const notificationTitleKeys: Record<string, string> = {
   草案已撤销: 'notificationsPage.eventTitleDraftReverted',
   歌词补全与洗版扫描结束: 'notificationsPage.eventTitleLyricScanCompleted',
   导入任务结束: 'notificationsPage.eventTitleImportCompleted',
+  文件重排任务结束: 'notificationsPage.eventTitleReorganizeCompleted',
   扫描任务结束: 'notificationsPage.eventTitleScanCompleted',
   元数据查询结束: 'notificationsPage.eventTitleMetadataCompleted',
 };

@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS music_jobs (
  started_at timestamptz, finished_at timestamptz, error text, result jsonb
 );
 CREATE UNIQUE INDEX IF NOT EXISTS music_one_active_job ON music_jobs(library_id) WHERE status IN ('queued','running');
+ALTER TABLE music_jobs ADD COLUMN IF NOT EXISTS reorganize jsonb;
+CREATE TABLE IF NOT EXISTS music_mixed_folders (
+ library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE, folder text NOT NULL,
+ PRIMARY KEY(library_id,folder)
+);
 CREATE TABLE IF NOT EXISTS music_gain_settings (
  user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE, version integer NOT NULL,
  mode text NOT NULL, preamp_db double precision NOT NULL, prevent_clipping boolean NOT NULL

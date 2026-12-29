@@ -14,7 +14,7 @@ import {
   useBookCurationBatch,
 } from './book-curation-batch';
 import { useModelConnections } from './model-connection';
-import { StorageCheck } from './library-storage';
+import { StorageActions } from './library-storage';
 import { BookLibraryRules } from './book-library-rules';
 import { BookIntakeQueue } from './book-intake';
 import { FolderPicker, parentFolder } from './folder-picker';
@@ -982,13 +982,6 @@ export function BookLibraryManager({
               </>
             )}
           </dl>
-          {canOwner && selected.storage_backend !== 'gdrive' && (
-            <StorageCheck
-              key={'probe-' + selected.id + '-' + selected.version}
-              kind="book"
-              library={selected}
-            />
-          )}
           {selected.role === 'manager' && (
             <BookLibraryRules
               key={selected.id}
@@ -1054,16 +1047,6 @@ export function BookLibraryManager({
                   >
                     {t('bookshelf.repair')}
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy || !!activeJob}
-                    onClick={() => void exportSidecars()}
-                  >
-                    {t('bookshelf.export')}
-                  </button>
-                  {exported !== null && (
-                    <span role="status">{t('bookshelf.exported', { count: exported })}</span>
-                  )}
                 </div>
                 <BookIntakeQueue
                   key={selected.id}
@@ -1075,74 +1058,104 @@ export function BookLibraryManager({
                 />
               </section>
             )}
-            {canOwner && selected.storage_backend !== 'gdrive' && (
+            {(canOwner || selected.role === 'manager') && selected.storage_backend !== 'gdrive' && (
               <section className="book-library-section" aria-labelledby={`${id}-storage`}>
                 <h3 id={`${id}-storage`}>{t('bookshelf.storageAndMigration')}</h3>
-                <form onSubmit={(event) => void startMigration(event)}>
-                  <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
-                  <select
-                    id={`${id}-migrate-mode`}
-                    className="book-migration-mode"
-                    value={migrateMode}
-                    disabled={busy || !!activeJob}
-                    onChange={(event) => setMigrateMode(event.target.value as 'copy' | 'hardlink')}
-                  >
-                    <option value="copy">{t('bookshelf.copy')}</option>
-                    <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                  </select>
-                  {migrateMode === 'hardlink' && migrationChanged && (
-                    <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
+                <StorageActions
+                  key={selected.id + '-' + selected.version}
+                  kind="book"
+                  library={canOwner ? selected : { id: selected.id }}
+                >
+                  {selected.role === 'manager' && (
+                    <button
+                      type="button"
+                      disabled={busy || !!activeJob}
+                      onClick={() => void exportSidecars()}
+                    >
+                      {t('bookshelf.export')}
+                    </button>
                   )}
-                  <label htmlFor={`${id}-migrate-root`}>{t('bookshelf.targetManagedRoot')}</label>
-                  <input
-                    id={`${id}-migrate-root`}
-                    value={migrateRoot}
-                    onChange={(event) => setMigrateRoot(event.target.value)}
-                    placeholder={t('libraryStorage.newManagedDirPlaceholder')}
-                    disabled={busy || !!activeJob}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy || !!activeJob}
-                    onClick={() => setPicker('migrate')}
-                  >
-                    {t('libraryStorage.browseMigrationTarget')}
-                  </button>
-                  {migrationError && (
-                    <p ref={migrationAlert} role="alert" className="error" tabIndex={-1}>
-                      {migrationError}
-                    </p>
-                  )}
-                  <button type="submit" disabled={busy || !!activeJob || !migrationChanged}>
-                    {t('bookshelf.migrate')}
-                  </button>
-                </form>
-
-                {jobs.map((job) => (
-                  <div key={job.id} className="library-migration-status" role="status">
-                    <strong>{t(`bookshelf.job.${job.status}`)}</strong>
-                    <p className="storage-path">{job.target_root}</p>
-                    {(job.status === 'queued' || job.status === 'running') && (
-                      <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
-                    )}
-                    <p>
-                      {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}
-                      {t('bookshelf.estimate', { bytes: job.reclaimed_bytes.toLocaleString() })} ·{' '}
-                      {t('bookshelf.retained', { count: job.kept_standalone_files })} ·{' '}
-                      {t('bookshelf.exported', { count: job.sidecars_written })}
-                    </p>
-                    {job.error && <p>{t(`errors.${job.error}`, { defaultValue: job.error })}</p>}
-                    {job.status === 'failed' && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void retryMigration(job.id)}
+                </StorageActions>
+                {exported !== null && (
+                  <span role="status">{t('bookshelf.exported', { count: exported })}</span>
+                )}
+                {canOwner && (
+                  <>
+                    <form onSubmit={(event) => void startMigration(event)}>
+                      <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
+                      <select
+                        id={`${id}-migrate-mode`}
+                        className="book-migration-mode"
+                        value={migrateMode}
+                        disabled={busy || !!activeJob}
+                        onChange={(event) =>
+                          setMigrateMode(event.target.value as 'copy' | 'hardlink')
+                        }
                       >
-                        {t('bookshelf.retry')}
+                        <option value="copy">{t('bookshelf.copy')}</option>
+                        <option value="hardlink">{t('bookshelf.hardlink')}</option>
+                      </select>
+                      {migrateMode === 'hardlink' && migrationChanged && (
+                        <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
+                      )}
+                      <label htmlFor={`${id}-migrate-root`}>
+                        {t('bookshelf.targetManagedRoot')}
+                      </label>
+                      <div className="library-storage-target">
+                        <input
+                          id={`${id}-migrate-root`}
+                          value={migrateRoot}
+                          onChange={(event) => setMigrateRoot(event.target.value)}
+                          placeholder={t('libraryStorage.newManagedDirPlaceholder')}
+                          disabled={busy || !!activeJob}
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || !!activeJob}
+                          onClick={() => setPicker('migrate')}
+                        >
+                          {t('libraryStorage.browseMigrationTarget')}
+                        </button>
+                      </div>
+                      {migrationError && (
+                        <p ref={migrationAlert} role="alert" className="error" tabIndex={-1}>
+                          {migrationError}
+                        </p>
+                      )}
+                      <button type="submit" disabled={busy || !!activeJob || !migrationChanged}>
+                        {t('bookshelf.migrate')}
                       </button>
-                    )}
-                  </div>
-                ))}
+                    </form>
+
+                    {jobs.map((job) => (
+                      <div key={job.id} className="library-migration-status" role="status">
+                        <strong>{t(`bookshelf.job.${job.status}`)}</strong>
+                        <p className="storage-path">{job.target_root}</p>
+                        {(job.status === 'queued' || job.status === 'running') && (
+                          <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
+                        )}
+                        <p>
+                          {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}
+                          {t('bookshelf.estimate', { bytes: job.reclaimed_bytes.toLocaleString() })}{' '}
+                          · {t('bookshelf.retained', { count: job.kept_standalone_files })} ·{' '}
+                          {t('bookshelf.exported', { count: job.sidecars_written })}
+                        </p>
+                        {job.error && (
+                          <p>{t(`errors.${job.error}`, { defaultValue: job.error })}</p>
+                        )}
+                        {job.status === 'failed' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void retryMigration(job.id)}
+                          >
+                            {t('bookshelf.retry')}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </>
+                )}
               </section>
             )}
             {canOwner && (

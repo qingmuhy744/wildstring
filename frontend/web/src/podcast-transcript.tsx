@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { time } from './api';
+import { api, time } from './api';
+import { SharingDialog } from './sharing';
 import { PodcastPeople } from './podcast-people';
 import type { PlaybackPosition } from './playback-state';
 import {
@@ -114,7 +115,7 @@ export function useEpisodeTranscript(episodeId: string | null) {
       setBusy(false);
     }
   }
-  return { remote, error, busy, refresh, submit };
+  return { remote, error, busy, refresh, submit, setData };
 }
 
 export function PodcastTranscript({
@@ -162,6 +163,43 @@ export function PodcastTranscript({
   }
   const [error, setError] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
+  const [draft, setDraft] = useState<{
+    index: number;
+    original: string;
+    version: number;
+    start: number;
+  }>();
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const closeEditor = () => {
+    if (text === draft?.original || confirm(t('common.discardUnsavedChanges'))) setDraft(undefined);
+  };
+  async function saveCorrection() {
+    if (!draft || !remote) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const updated = await api<EpisodeTranscriptResponse>(
+        '/podcasts/episodes/' + encodeURIComponent(remote.episode_id) + '/transcript',
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            transcript_version: draft.version,
+            index: draft.index,
+            text: text.trim(),
+          }),
+        },
+      );
+      session.setData(updated);
+      setDraft(undefined);
+    } catch (error) {
+      setSaveError((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   const [following, setFollowing] = useState(true);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -288,8 +326,17 @@ export function PodcastTranscript({
             }}
           />
         )}
-        {!hasLocalOverride && remote?.can_transcribe && remote.transcript && (
+        {!hasLocalOverride && remote?.can_edit && remote.transcript && (
           <>
+            {!position && (
+              <button
+                type="button"
+                aria-pressed={correcting}
+                onClick={() => setCorrecting(!correcting)}
+              >
+                {t('podcasts.correctText')}
+              </button>
+            )}
             <button type="button" onClick={() => setPeopleOpen(true)}>
               {t('podcastPeople.title')}
             </button>
@@ -452,11 +499,30 @@ export function PodcastTranscript({
       )}
       {segments && !position ? (
         <ol className="episode-reading-lines">
-          {segments.map(({ start, speaker, text }, i) => (
+          {segments.map((segment, i) => (
             <li key={i}>
-              <time>{time(start)}</time>
-              <span>{speaker}</span>
-              <p>{text}</p>
+              <time>{time(segment.start)}</time>
+              <span>{segment.speaker}</span>
+              {correcting && remote?.can_edit && remote.transcript && (
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-label={t('podcasts.correctLine', { time: time(segment.start) })}
+                  onClick={() => {
+                    setDraft({
+                      index: source!.indexOf(segment),
+                      original: segment.text,
+                      version: remote.transcript!.transcript_version,
+                      start: segment.start,
+                    });
+                    setText(segment.text);
+                    setSaveError('');
+                  }}
+                >
+                  {t('podcasts.correctText')}
+                </button>
+              )}
+              <p>{segment.text}</p>
             </li>
           ))}
         </ol>
@@ -482,6 +548,38 @@ export function PodcastTranscript({
       ) : timeline ? (
         <p>{t('podcastStage.noTimeline')}</p>
       ) : null}
+      {draft && remote?.can_edit && (
+        <SharingDialog
+          title={t('podcasts.correctLine', { time: time(draft.start) })}
+          busy={saving}
+          onClose={closeEditor}
+          footer={
+            <>
+              <button disabled={saving} onClick={closeEditor}>
+                {t('common.cancel')}
+              </button>
+              <button
+                className="primary"
+                disabled={saving || !text.trim() || text.trim() === draft.original}
+                onClick={() => void saveCorrection()}
+              >
+                {t('podcasts.saveText')}
+              </button>
+            </>
+          }
+        >
+          <textarea
+            maxLength={2000}
+            rows={6}
+            data-initial-focus
+            aria-label={t('podcasts.correctText')}
+            value={text}
+            disabled={saving}
+            onChange={(event) => setText(event.target.value)}
+          />
+          {saveError && <p role="alert">{saveError}</p>}
+        </SharingDialog>
+      )}
     </section>
   );
 }

@@ -175,7 +175,7 @@ class PadLayoutTest {
                         )
                         path.endsWith("/pad-book/reading-progress") -> json("""{"version":1}""")
                         path.endsWith("/pad-book/annotations") || path.endsWith("/pad-book/bookmarks") -> page("", 0)
-                        path.endsWith("/catalog-settings") -> json("""{"can_add":false,"version":1}""")
+                        path.endsWith("/sharing") -> json("""{"spaces":[{"id":"family","name":"家庭电台","kind":"podcast","role":"viewer","displayed":true}]}""")
                         path.endsWith("/podcasts/queue/preferences") -> json("""{"version":1,"global":{"action":"off","limit":0},"shows":{}}""")
                         path.endsWith("/podcasts/queue") -> json("""{"version":1,"items":[]}""")
                         path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")

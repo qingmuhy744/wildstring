@@ -654,7 +654,6 @@
     <string name="agent_plat_err_podcast_search_failed">播客目录暂时不可用，请稍后重试。</string>
     <string name="agent_plat_err_podcast_search_rate_limited">探索或搜索较频繁，请稍后重试。</string>
     <string name="agent_plat_err_podcast_search_upstream_rate_limited">播客目录暂时限制了请求，请稍后重试。</string>
-    <string name="agent_plat_err_podcast_subscriptions_disabled">管理员尚未开放添加节目。</string>
     <string name="agent_plat_err_search_daily_budget_exhausted">今日搜索与读取请求已达到上限。</string>
     <string name="agent_plat_err_search_provider_key_required">请填写所选搜索服务的 API Key，再启用联网。</string>
     <string name="agent_plat_err_session_changed">服务器或账号已变化。</string>
@@ -1196,8 +1195,7 @@
     <string name="pl_tools_tag_contains">标签包含（可选）</string>
     <string name="pl_tools_track_count">%1$d 首</string>
     <string name="pod_brw_episodes_failed">加载单集列表失败：%1$s</string>
-    <string name="pod_brw_fetch_failed">获取播客订阅失败：%1$s</string>
-    <string name="pod_brw_sync_failed">服务端暂时无法更新订阅，请稍后下拉重试。</string>
+    <string name="pod_brw_fetch_failed">未能读取节目，请重试。%1$s</string>
     <string name="pod_dl_active_summary">%1$d 集正在下载 · %2$d 集排队等待</string>
     <string name="pod_dl_auto_download_label">自动下载</string>
     <string name="pod_dl_cancel">取消</string>
@@ -1249,14 +1247,13 @@
     <string name="pod_exp_add_and_follow">添加并关注</string>
     <string name="pod_exp_author_episodes">%1$s · %2$d 集</string>
     <string name="pod_exp_back_to_list">返回探索列表</string>
-    <string name="pod_exp_cannot_add_hint">管理员尚未开放添加节目</string>
     <string name="pod_exp_clear_search">清空搜索</string>
     <string name="pod_exp_close_explore">关闭探索</string>
     <string name="pod_exp_explicit">成人内容</string>
     <string name="pod_exp_explicit_hidden">已按管理员设置隐藏成人内容</string>
     <string name="pod_exp_follow_show">关注节目</string>
     <string name="pod_exp_followed">已关注</string>
-    <string name="pod_exp_following">正在关注…</string>
+    <string name="pod_exp_following">正在提交…</string>
     <string name="pod_exp_hot_ranking">Apple Podcasts 区域热门榜 · %1$s</string>
     <string name="pod_exp_hot_ranking_plain">Apple Podcasts 区域热门榜</string>
     <string name="pod_exp_latest_episodes">最新单集</string>
@@ -1272,9 +1269,7 @@
     <string name="pod_exp_region_us">美国</string>
     <string name="pod_exp_rss_previewing">已识别为 RSS 地址，正在直接预览该订阅源</string>
     <string name="pod_exp_search_apple">搜索 Apple Podcasts 公开目录</string>
-    <string name="pod_exp_search_label">搜索节目名称</string>
     <string name="pod_exp_search_label_rss">搜索节目名称，或粘贴 RSS 地址</string>
-    <string name="pod_exp_title">探索播客</string>
     <string name="pod_exp_title_add">探索与添加播客</string>
     <string name="pod_player_back_to_episodes">返回单集列表</string>
     <string name="pod_player_fallback_album">播客</string>
@@ -1343,8 +1338,7 @@
     <string name="pod_pub_retry">重试</string>
     <string name="pod_pub_saving">保存中…</string>
     <string name="pod_pub_show_count">%1$s · %2$d 档节目</string>
-    <string name="pod_pub_shows_personal">我关注的 %1$d 档已确认节目</string>
-    <string name="pod_pub_shows_server">本服已有 %1$d 档已确认节目</string>
+    <string name="pod_pub_shows_server">共 %1$d 档节目</string>
     <string name="pod_pub_unconfirmed">未确认</string>
     <string name="pod_qpol_list_failure_suffix">%1$s 请重试。</string>
     <string name="pod_qpol_sync_failed">暂时无法同步，本机播放不受影响</string>
@@ -1364,10 +1358,7 @@
     <string name="pod_scr_episode_details">单集详情</string>
     <string name="pod_scr_episodes_count">%1$d 集</string>
     <string name="pod_scr_episodes_fallback">单集列表</string>
-    <string name="pod_scr_explore">探索</string>
     <string name="pod_scr_explore_and_add">探索与添加</string>
-    <string name="pod_scr_explore_or_add">探索或添加节目</string>
-    <string name="pod_scr_explore_trending">探索热门播客</string>
     <string name="pod_scr_favorite_desc">已收藏</string>
     <string name="pod_scr_filter_all">全部</string>
     <string name="pod_scr_follow">关注</string>
@@ -1391,7 +1382,7 @@
     <string name="pod_scr_pub_date">发布时间：%1$s</string>
     <string name="pod_scr_publisher_saved">出品方归属已保存</string>
     <string name="pod_scr_refresh_episodes">刷新单集列表</string>
-    <string name="pod_scr_refresh_subscriptions">刷新播客订阅</string>
+    <string name="pod_scr_refresh_subscriptions">刷新节目列表</string>
     <string name="pod_scr_remove_from_queue">从待播移除</string>
     <string name="pod_scr_save_to_server">保存到服务器</string>
     <string name="pod_scr_saved">已保存</string>

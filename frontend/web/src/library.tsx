@@ -368,7 +368,10 @@ export function Library({
   const canManageTrack = (track: Track) => musicRole(track) === 'manager';
   const canImport = spaces.some((item) => item.kind !== 'podcast' && item.role === 'manager');
   const canManage =
-    owner || canImport || spaces.some((item) => item.kind === 'music' && item.role === 'editor');
+    owner ||
+    spaces.some(
+      (item) => item.role === 'manager' || (item.kind === 'music' && item.role === 'editor'),
+    );
   const canManageMusic = spaces.some(
     (item) => item.kind === 'music' && item.id === selectedLibrary() && item.role === 'manager',
   );
@@ -565,7 +568,7 @@ export function Library({
     managementOpener.current = null;
   }, [manageOpen]);
   const refreshLibrary = useCallback(() => setRevision((value) => value + 1), []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const update = () => {
       sharing.refresh();
       refreshLibrary();
@@ -2098,6 +2101,11 @@ export function Library({
               }
               onOpenConnections={openModelConnections}
               onViewPodcast={openPodcastShow}
+              onOpenAlbums={() => {
+                rememberLocation();
+                switchView('albums', false);
+                setTemporary({ kind: 'music', id: selectedLibrary() });
+              }}
               onOpenMusicLibrary={(id) => {
                 setFocusPodcastId(null);
                 enterSpace({ kind: 'music', id });
@@ -2331,6 +2339,7 @@ export function Library({
             )}
             {(view === 'podcasts' || !!focusPodcastId) && (
               <PodcastsPage
+                sharingFeedback={sharing.feedback}
                 favorites={favorites.episodes}
                 userId={currentUser.id}
                 onNotice={setNotice}

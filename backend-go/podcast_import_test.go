@@ -40,7 +40,7 @@ func TestPodcastSQLiteSettingsAndDelivery(t *testing.T) {
 	if _, err := importSQLite(ctx, s.db, sqliteImportOptions{sqlitePath: fx.SQLitePath, dataDir: fx.DataDir, mediaDir: s.media.Name()}); err != nil {
 		t.Fatal(err)
 	}
-	due, err := s.readRefreshIDs(ctx, true)
+	due, err := s.readRefreshIDs(ctx, "")
 	if err != nil || !slices.Equal(due, []string{"show-1", "b"}) {
 		t.Errorf("scheduled refreshes %v: %v", due, err)
 	}
@@ -63,7 +63,7 @@ func TestPodcastSQLiteSettingsAndDelivery(t *testing.T) {
 	}
 	for _, id := range []string{"show-1", "b"} {
 		feed := loadedFeed{title: id, episodes: []feedEpisode{{guid: "new", metadata: object{"guid": "new"}, published: time.Now()}}}
-		if _, err := s.storeRSS(ctx, feed, id, "", feedInput{}); err != nil {
+		if err := s.refreshFeed(ctx, feed, id); err != nil {
 			t.Fatalf("refresh %s: %v", id, err)
 		}
 	}
@@ -82,7 +82,11 @@ func TestPodcastPreviousPostgresImport(t *testing.T) {
 			('one','One','https://example.com/1','{"serial":true,"auto_update":true,"last_updated_at":"2021-01-02T10:11:12+08:00","update_interval_minutes":90}',NULL),
 			('two','Two','https://example.com/2','{"serial":true,"auto_update":true,"update_interval_minutes":60}','2030-01-01T00:00:00Z'),
 			('off','Off','https://example.com/3','{"auto_update":false}',NULL);
-		INSERT INTO podcast_follows VALUES('a','one'),('b','one'),('b','two'),('c','two');
+		CREATE TABLE podcast_directories AS SELECT 'family' AS id,'家庭电台' AS name,true AS require_confirmation;
+        CREATE TABLE podcast_directory_members AS SELECT 'family' AS library_id,'b' AS user_id,'editor' AS role,false AS displayed;
+        CREATE TABLE podcast_publications AS SELECT 'family' AS library_id,'one' AS show_id,now() AS published_at;
+        CREATE TABLE podcast_catalog_access AS SELECT 'c' AS user_id,'off' AS show_id;
+        INSERT INTO podcast_follows VALUES('a','one'),('b','one'),('b','two'),('c','two');
 		INSERT INTO podcast_queue_prefs VALUES
 			('a','{"":{"action":"ignore","auto_limit":0,"episode_order":"follow","skip_completed":true,"auto_continue":false},
 				"one":{"action":"queue_next","auto_limit":3,"episode_order":"off","skip_completed":false,"auto_continue":false}}'),
@@ -96,6 +100,11 @@ func TestPodcastPreviousPostgresImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, check := range []string{
+		`SELECT count(*)=3 FROM podcast_library_shows WHERE library_id='family'`,
+		`SELECT require_confirmation FROM podcast_libraries WHERE id='family'`,
+		`SELECT count(*)=3 AND bool_and(role=CASE user_id WHEN 'a' THEN 'manager' WHEN 'b' THEN 'editor' ELSE 'viewer' END AND displayed=(user_id<>'b')) FROM podcast_library_members`,
+		`SELECT count(*)=4 FROM podcast_active_follows`,
+		`SELECT to_regclass('podcast_directories') IS NULL AND to_regclass('podcast_catalog_access') IS NULL`,
 		`SELECT refresh_at='2021-01-02T03:41:12Z' FROM podcast_shows WHERE id='one'`,
 		`SELECT refresh_at='2030-01-01T00:00:00Z' FROM podcast_shows WHERE id='two'`,
 		`SELECT refresh_at IS NULL FROM podcast_shows WHERE id='off'`,

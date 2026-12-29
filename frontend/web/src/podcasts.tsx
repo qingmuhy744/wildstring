@@ -1,4 +1,12 @@
-import { SharingDialog, useSharingResource, type Sharing, type UploadResult } from './sharing';
+import { hasRole, useSpaces } from './sharing';
+import { PodcastInfoEditor } from './podcast-info-editor';
+import {
+  editableLibrary,
+  libraryQuery,
+  syncPodcastLibrary,
+  PodcastLibraryPicker,
+  type PodcastLibrary,
+} from './podcast-libraries';
 import { ActionLabel } from './action-label';
 import { PodcastCover } from './podcast-cover';
 import { visibleInterval } from './visible-interval';
@@ -17,7 +25,6 @@ import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
 import { ShowPeople } from './podcast-show-people';
 import { PodcastFollowMenu, PodcastInboxDialog } from './podcast-inbox';
-import { useCanAddPodcast } from './podcast-catalog-settings';
 import { OPML_EXPORT_URL, PodcastOpmlImportDialog } from './podcast-opml';
 import {
   invalidatePodcastDiscoverCache,
@@ -55,7 +62,7 @@ import type { EpisodeFavorites } from './podcast-favorites';
 import { useTranslation } from 'react-i18next';
 
 export interface PodcastSummary {
-  can_share?: boolean;
+  libraries: PodcastLibrary[];
   can_manage?: boolean;
   can_edit?: boolean;
   id: string;
@@ -202,6 +209,7 @@ function safeParseDate(str?: string | null): number {
 }
 
 interface PodcastsProps {
+  sharingFeedback: React.ReactNode;
   favorites: EpisodeFavorites;
   userId: string;
   owner: boolean;
@@ -287,6 +295,7 @@ function ShowDescription({ text }: { text: string }) {
 
 const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
+  sharingFeedback,
   favorites,
   userId,
   owner,
@@ -319,18 +328,25 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [pageError, setPageError] = useState<PodcastLoadError | null>(null);
   const [appending, setAppending] = useState(false);
   const moreActions = useRef<HTMLButtonElement>(null);
+  const showHeader = useRef<HTMLElement>(null);
   const [editingPublisher, setEditingPublisher] = useState<string>();
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
-  const sharing = useSharingResource<Sharing>('/sharing');
-  const [showDirectory, setShowDirectory] = useState(false);
-  const [sharingBusy, setSharingBusy] = useState(false);
-  const directory = sharing.data?.spaces.find((space) => space.kind === 'podcast');
-  const published = sharing.data?.podcasts.some((item) => item.id === selectedPodcast?.id);
+  const libraries = useSpaces().filter((item) => item.kind === 'podcast');
+  const displayed = libraries.filter((item) => item.displayed);
+  const targets = libraries.filter((item) => hasRole(item.role, 'contributor'));
+  const [targetId, setTargetId] = useState('');
+  const target = targets.find((item) => item.id === targetId) ?? targets[0];
+  const [browse, setBrowse] = useState(false);
+  const [libraryId, setLibraryId] = useState('');
+  const filter = displayed.find((item) => item.id === libraryId);
+  const currentLibrary = displayed.length === 1 ? displayed[0] : browse ? filter : undefined;
+  const [syncing, setSyncing] = useState(false);
+  const [editingInfo, setEditingInfo] = useState(false);
   const canEditShow = !!selectedPodcast?.can_edit;
   const canManageShow = !!selectedPodcast?.can_manage;
   const [followBusy, setFollowBusy] = useState<string | null>(null);
-  const overviewPodcasts = publisherView?.podcasts ?? podcasts;
-  const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
+  const visiblePodcasts =
+    publisherView?.podcasts ?? (browse ? podcasts : podcasts.filter((item) => item.followed));
   const [showTranscript, setShowTranscript] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
   const [peopleShow, setPeopleShow] = useState<string>();
@@ -350,9 +366,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [showOpmlImport, setShowOpmlImport] = useState(false);
   const [startingQueue, setStartingQueue] = useState(false);
   const [showInbox, setShowInbox] = useState(false);
-  const canAddPodcast = useCanAddPodcast(userId);
-  const [modalFeedUrl, setModalFeedUrl] = useState('');
-  const [refreshingAll, setRefreshingAll] = useState(false);
   const [listError, setListError] = useState<PodcastLoadError | null>(null);
   const [detailError, setDetailError] = useState<PodcastLoadError | null>(null);
   const [playbackSettings, setPlaybackSettings] = useState<PodcastPlaybackSettings | null>(null);
@@ -479,16 +492,25 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     q: searchTerm,
   }).toString();
 
+  const displayScope = displayed.map((item) => item.id).join(',');
+  const listPath = !browse
+    ? '/podcasts?followed=true'
+    : '/podcasts' + (filter ? libraryQuery(filter.id) : '');
+  const listRequest = useRef<AbortController | null>(null);
   const loadPodcasts = async (background = false) => {
+    listRequest.current?.abort();
+    const request = new AbortController();
+    listRequest.current = request;
     try {
       if (!background) setLoading(true);
       setListError(null);
-      const res = await api<PodcastSummary[]>('/podcasts?followed=true');
+      const res = await api<PodcastSummary[]>(listPath, { signal: request.signal });
       setPodcasts(res);
     } catch (e) {
+      if (request.signal.aborted) return;
       setListError(loadError(e, t('podcasts.loadSubscriptionsFailed'), t('podcasts.accessDenied')));
     } finally {
-      if (!background) setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   };
 
@@ -637,6 +659,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     setDetailTarget(null);
     setSelectedPodcast(null);
     setEditingPublisher(undefined);
+    setEditingInfo(false);
     setSelectedDetail(null);
   }
 
@@ -693,42 +716,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     return () => document.removeEventListener('visibilitychange', refresh);
   }, [selectedPodcast?.id, detailLoading, detailError, loadDetail]);
 
-  async function shareShow(show: PodcastSummary, remove: boolean) {
-    if (!directory || sharingBusy) return;
-    const confirmKey = remove
-      ? 'sharing.confirmUnshareShow'
-      : directory.require_confirmation && directory.role !== 'manager'
-        ? 'sharing.confirmSubmitShow'
-        : 'sharing.confirmShareShow';
-    if (!window.confirm(t(confirmKey, { title: show.title, name: directory.name }))) return;
-    setSharingBusy(true);
-    try {
-      const result = await api<UploadResult>(
-        remove
-          ? '/sharing/podcasts/' + encodeURIComponent(show.id)
-          : '/podcasts/' + encodeURIComponent(show.id) + '/share',
-        remove ? { method: 'DELETE' } : { method: 'POST', body: '{}' },
-      );
-      sharing.refresh();
-      showNotice(
-        t(
-          remove
-            ? 'sharing.removedShow'
-            : 'status' in result
-              ? 'sharing.submitted'
-              : 'sharing.publishedTo',
-          { name: directory.name },
-        ),
-      );
-      if (remove && !show.followed) returnToStationList();
-      else void loadDetail(show.id);
-    } catch (reason) {
-      showNotice((reason as Error).message);
-    } finally {
-      setSharingBusy(false);
-    }
-  }
-
   async function toggleFollow(podcast: PodcastSummary) {
     if (followBusy) return;
     setFollowBusy(podcast.id);
@@ -747,7 +734,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       setSelectedDetail((item) => item && { ...item, podcast: update(item.podcast) });
       setPublisherView((value) => value && { ...value, podcasts: value.podcasts.map(update) });
       invalidatePodcastDiscoverCache();
-      if (directory) sharing.refresh();
+      if (result.followed && !browse) void loadPodcasts(true);
       showNotice(result.followed ? t('podcasts.followed') : t('podcasts.unfollowed'));
     } catch (reason) {
       showNotice(reason instanceof Error ? reason.message : t('podcasts.followSaveFailed'));
@@ -780,7 +767,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     void loadPublisher(publisher.id);
   };
 
-  const publisherSaved = (detail: PodcastDetail) => {
+  const showSaved = (detail: PodcastDetail) => {
+    setEditingInfo(false);
     setEditingPublisher(undefined);
     setSelectedPodcast(detail.podcast);
     setSelectedDetail((old) => old && { ...old, podcast: detail.podcast });
@@ -799,16 +787,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       };
     });
     void loadPodcasts(true);
-    showNotice(t('podcasts.publisherSaved'));
+    showNotice(t(editingInfo ? 'podcasts.infoSaved' : 'podcasts.publisherSaved'));
   };
 
-  const handleRefreshPodcast = async (id: string) => {
+  const handleRefreshPodcast = async ({ id, libraries }: PodcastSummary) => {
+    const library = editableLibrary(libraries, true);
+    if (!library) return;
     const inDetail = selectedPodcast?.id === id;
     if (inDetail) cancelDetail();
     const seq = detailRequestSeqRef.current;
     try {
       if (inDetail) setDetailLoading(true);
-      await api(`/podcasts/${encodeURIComponent(id)}/refresh`, {
+      await api(`/podcasts/${encodeURIComponent(id)}/refresh` + libraryQuery(library.id), {
         method: 'POST',
       });
       if (inDetail && seq === detailRequestSeqRef.current) {
@@ -819,21 +809,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       showNotice(e instanceof Error ? e.message : t('podcasts.refreshFailed'));
     } finally {
       if (inDetail && seq === detailRequestSeqRef.current) setDetailLoading(false);
-    }
-  };
-
-  const handleRefreshAll = async () => {
-    try {
-      setRefreshingAll(true);
-      const res = await api<{ refreshed_count: number }>('/podcasts/refresh-all', {
-        method: 'POST',
-      });
-      showNotice(t('podcasts.refreshAllDone', { count: res.refreshed_count }));
-      await loadPodcasts(true);
-    } catch (e) {
-      showNotice(e instanceof Error ? e.message : t('podcasts.refreshAllFailed'));
-    } finally {
-      setRefreshingAll(false);
     }
   };
 
@@ -914,11 +889,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const handleSaveSettings = async () => {
     if (!settingsPodcast) return;
+    const library = editableLibrary(settingsPodcast.libraries, true);
+    if (!library) return;
     try {
       setSavingSettings(true);
       setSettingsError(null);
       const updated = await api<PodcastDetail>(
-        `/podcasts/${encodeURIComponent(settingsPodcast.id)}/settings`,
+        `/podcasts/${encodeURIComponent(settingsPodcast.id)}/settings` + libraryQuery(library.id),
         {
           method: 'PUT',
           body: JSON.stringify({
@@ -947,7 +924,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const handleCleanDownloads = async (targetPodcast?: PodcastSummary) => {
     const podcast = targetPodcast || settingsPodcast;
-    if (!podcast?.can_manage) return;
+    if (!owner || !podcast) return;
     const returnToSettings = !targetPodcast && settingsPodcast?.id === podcast.id;
     try {
       setCleaningDownloads(true);
@@ -971,7 +948,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   const confirmCleanDownloads = async () => {
-    if (!cleanupState?.podcast.can_manage) return;
+    if (!owner || !cleanupState) return;
     const { podcast, returnToSettings } = cleanupState;
     try {
       setCleaningDownloads(true);
@@ -1100,7 +1077,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const closeSubscribe = () => {
     setExploring(false);
     setShowSearch(false);
-    setModalFeedUrl('');
   };
 
   const openFromSearch = async (podcastId: string) => {
@@ -1145,17 +1121,22 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   useEffect(() => {
+    setPodcasts([]);
     void loadPodcasts();
+    return () => listRequest.current?.abort();
+  }, [listPath, displayScope]);
+
+  useEffect(() => {
     void loadPlaybackSettings();
   }, []);
 
   useEffect(() => {
-    if (showSearch || selectedPodcast) return;
+    if (!target || showSearch || selectedPodcast) return;
     const timer = window.setTimeout(() => {
-      prefetchPodcastDiscover();
+      prefetchPodcastDiscover(target.id);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [showSearch, selectedPodcast]);
+  }, [showSearch, selectedPodcast, target]);
 
   const showingDetail = Boolean(selectedPodcast || detailTarget);
   const detailFailure = detailError && detailTarget && (
@@ -1196,7 +1177,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             <>
               <h2>{publisherView.publisher.name}</h2>
               <p className="publisher-help">
-                {t('podcasts.publisherFollowedCount', { count: visiblePodcasts.length })}
+                {t('podcasts.publisherCount', { count: visiblePodcasts.length })}
               </p>
             </>
           )}
@@ -1204,72 +1185,48 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
         <div className="podcasts-actions">
           {!showingDetail &&
-            !showSearch &&
             !publisherView &&
-            (directory?.displayed || sharing.error) && (
+            !showSearch &&
+            currentLibrary?.role === 'manager' && (
               <button
                 type="button"
-                className="podcasts-action-btn podcasts-directory-btn"
-                aria-label={t('sharing.directory')}
-                title={t('sharing.directory')}
-                onClick={() => {
-                  setShowDirectory(true);
-                  sharing.refresh();
+                className="podcasts-action-btn"
+                disabled={syncing || loading}
+                aria-label={t(
+                  syncing
+                    ? 'podcastProgrammesAdmin.refreshing'
+                    : 'podcastProgrammesAdmin.refreshActiveShows',
+                )}
+                title={t('podcasts.syncLibrary', { name: currentLibrary.name })}
+                onClick={async () => {
+                  const list = listRequest.current;
+                  setSyncing(true);
+                  try {
+                    const result = await syncPodcastLibrary(currentLibrary.id);
+                    showNotice(result.message);
+                    if (!list?.signal.aborted) void loadPodcasts(true);
+                  } catch (reason) {
+                    showNotice(
+                      reason instanceof Error
+                        ? reason.message
+                        : t('podcastProgrammesAdmin.refreshAllFailed'),
+                    );
+                  } finally {
+                    setSyncing(false);
+                  }
                 }}
               >
-                <Icon name="folder" />
-                <span>{t('sharing.directory')}</span>
+                <Icon name="refresh" />
+                <span className="podcasts-refresh-label">
+                  <ActionLabel
+                    active={syncing}
+                    label={t('podcastProgrammesAdmin.refreshActiveShows')}
+                    alternate={t('podcastProgrammesAdmin.refreshing')}
+                  />
+                </span>
               </button>
             )}
-          {showDirectory && (
-            <SharingDialog title={t('sharing.directory')} onClose={() => setShowDirectory(false)}>
-              {sharing.feedback}
-              {sharing.data && !directory?.displayed && (
-                <p role="alert">{t('errors.permission_denied')}</p>
-              )}
-              {directory?.displayed && sharing.data?.podcasts.length === 0 && (
-                <p className="muted">{t('sharing.emptyDirectory')}</p>
-              )}
-              {directory?.displayed &&
-                sharing.data?.podcasts.map((show) => (
-                  <div key={show.id} className="sharing-line sharing-row">
-                    <div>
-                      <strong>{show.title}</strong>
-                      <p className="muted">{show.author}</p>
-                    </div>
-                    <button
-                      onClick={() => {
-                        setShowDirectory(false);
-                        pushWorkspaceDetail({ view: 'podcasts', show: show.id, publisher: '' });
-                        void openById(show.id);
-                      }}
-                    >
-                      {t('sharing.openShow')}
-                    </button>
-                  </div>
-                ))}
-            </SharingDialog>
-          )}
-          {!showingDetail && directory?.role === 'manager' && (
-            <button
-              type="button"
-              className="podcasts-action-btn"
-              disabled={refreshingAll || loading}
-              onClick={handleRefreshAll}
-              aria-label={refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
-              title={t('podcasts.refreshAllTitle')}
-            >
-              <Icon name="podcast" />
-              <span className="podcasts-refresh-label">
-                <ActionLabel
-                  active={refreshingAll}
-                  label={t('podcasts.refreshAll')}
-                  alternate={t('podcasts.refreshing')}
-                />
-              </span>
-            </button>
-          )}
-          {!showingDetail && showSearch && canAddPodcast && (
+          {!showingDetail && showSearch && target && (
             <button
               type="button"
               className="podcasts-action-btn"
@@ -1279,7 +1236,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               {t('podcasts.importOpml')}
             </button>
           )}
-          {!showingDetail && !showSearch && (
+          {!showingDetail && !publisherView && !showSearch && target && (
             <button
               type="button"
               className="podcasts-action-btn primary"
@@ -1288,7 +1245,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 setShowSearch(true);
               }}
             >
-              {canAddPodcast ? t('podcasts.addShow') : t('podcasts.searchShows')}
+              {t('podcasts.addShow')}
             </button>
           )}
           {!showingDetail && queuedSet.size > 0 && (
@@ -1388,45 +1345,73 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
       </div>
 
+      {!showingDetail && !publisherView && sharingFeedback}
       {!showingDetail && !publisherView && (
-        <div
-          className="podcast-catalog-tabs"
-          role="group"
-          aria-label={t('podcasts.catalogTabsLabel')}
-        >
-          <button
-            type="button"
-            aria-pressed={!showSearch}
-            onClick={() => {
-              closeSubscribe();
-            }}
+        <div className="podcast-browse">
+          <div
+            className="podcast-catalog-tabs"
+            role="group"
+            aria-label={t('podcasts.catalogTabsLabel')}
           >
-            {!showSearch && (
-              <motion.span
-                aria-hidden="true"
-                layoutId="podcast-catalog-tab"
-                transition={{ duration: 0.2, ease: 'easeInOut' }}
+            {(['myFollows', 'library', 'discoverPodcasts'] as const).map((tab) => {
+              if (tab === 'discoverPodcasts' && !target) return null;
+              const active =
+                showSearch && target
+                  ? tab === 'discoverPodcasts'
+                  : tab === (browse ? 'library' : 'myFollows');
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    if (tab === 'discoverPodcasts') {
+                      setExploring(true);
+                      setShowSearch(true);
+                    } else {
+                      closeSubscribe();
+                      setBrowse(tab === 'library');
+                    }
+                  }}
+                >
+                  {active && (
+                    <motion.span
+                      aria-hidden="true"
+                      layoutId={
+                        matchMedia('(prefers-reduced-motion: reduce)').matches
+                          ? undefined
+                          : 'podcast-catalog-tab'
+                      }
+                      transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    />
+                  )}
+                  {t('podcasts.' + tab)}
+                </button>
+              );
+            })}
+          </div>
+          {showSearch && target ? (
+            <PodcastLibraryPicker
+              libraries={targets}
+              label={t('podcasts.destination')}
+              selected={target.id}
+              change={setTargetId}
+            />
+          ) : (
+            browse &&
+            displayed.length > 1 && (
+              <PodcastLibraryPicker
+                libraries={displayed}
+                label={t('podcasts.filterLibrary')}
+                all={t('podcasts.allLibraries')}
+                selected={filter?.id ?? ''}
+                change={(id) => {
+                  setLibraryId(id);
+                  setTargetId(id);
+                }}
               />
-            )}
-            {t('podcasts.myFollows')}
-          </button>
-          <button
-            type="button"
-            aria-pressed={showSearch}
-            onClick={() => {
-              setExploring(true);
-              setShowSearch(true);
-            }}
-          >
-            {showSearch && (
-              <motion.span
-                aria-hidden="true"
-                layoutId="podcast-catalog-tab"
-                transition={{ duration: 0.2, ease: 'easeInOut' }}
-              />
-            )}
-            {t('podcasts.discoverPodcasts')}
-          </button>
+            )
+          )}
         </div>
       )}
 
@@ -1436,17 +1421,20 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             {t('podcasts.loadingEpisodes')}
           </div>
         )
-      ) : showSearch && !selectedPodcast && !publisherView ? (
+      ) : showSearch && target && !selectedPodcast && !publisherView ? (
         <PodcastSearchPage
-          canAdd={canAddPodcast}
-          initialQuery={modalFeedUrl}
+          target={target}
+          onPending={() => {
+            showNotice(t('sharing.submitted', { name: target.name }));
+            closeSubscribe();
+          }}
           initialExplore={exploring}
           onSubscribed={handleSubscribed}
           onOpen={openFromSearch}
         />
       ) : selectedPodcast ? (
         <div className="podcast-detail-view">
-          <header className="podcast-meta-card">
+          <header ref={showHeader} className="podcast-meta-card">
             <div className="podcast-meta-cover" aria-hidden="true">
               <PodcastCover src={selectedPodcast.cover_url} />
             </div>
@@ -1482,15 +1470,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     showNotice(t(copied ? 'podcasts.showLinkCopied' : 'podcasts.copyLinkFailed'));
                   },
                 },
-                ...(directory &&
-                (published ? directory.role === 'manager' : selectedPodcast.can_share)
+                ...(canEditShow
                   ? [
                       {
-                        label: t(published ? 'sharing.removeShow' : 'sharing.shareShow'),
-                        icon: published ? ('remove' as const) : ('podcast' as const),
-                        disabled: sharingBusy || sharing.loading,
-                        danger: !!published,
-                        run: () => void shareShow(selectedPodcast, !!published),
+                        label: t('podcasts.editInfo'),
+                        icon: 'edit' as const,
+                        run: () => {
+                          showHeader.current
+                            ?.querySelector<HTMLButtonElement>('.row-menu-trigger')
+                            ?.focus({ preventScroll: true });
+                          setEditingInfo(true);
+                        },
                       },
                     ]
                   : []),
@@ -1500,7 +1490,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         label: detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow'),
                         icon: 'refresh' as const,
                         disabled: detailLoading,
-                        run: () => void handleRefreshPodcast(selectedPodcast.id),
+                        run: () => void handleRefreshPodcast(selectedPodcast),
                       },
                       {
                         label: t('podcasts.storageSettings'),
@@ -1558,11 +1548,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 </button>
               )}
             </RowMenu>
+            {canEditShow && editingInfo && (
+              <PodcastInfoEditor
+                podcast={selectedPodcast}
+                onClose={() => setEditingInfo(false)}
+                onSaved={showSaved}
+              />
+            )}
             {canEditShow && editingPublisher === selectedPodcast.id && (
               <PublisherEditor
                 podcast={selectedPodcast}
                 onClose={() => setEditingPublisher(undefined)}
-                onSaved={publisherSaved}
+                onSaved={showSaved}
               />
             )}
             {canEditShow && peopleShow === selectedPodcast.id && (
@@ -1713,7 +1710,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
               {!selection && (
                 <div className="episode-scope-actions">
-                  {canEditShow && (
+                  {canManageShow && (
                     <button
                       type="button"
                       className="podcast-toolbar-btn"
@@ -1743,7 +1740,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 </div>
               )}
             </div>
-            {canEditShow && !selection && monitor === selectedPodcast.id && (
+            {canManageShow && !selection && monitor === selectedPodcast.id && (
               <BatchMonitor key={monitor} podcastId={monitor} />
             )}
             {selection && (
@@ -1751,7 +1748,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 key={selectedPodcast.id + episodeQuery}
                 podcastId={selectedPodcast.id}
                 userId={userId}
-                canTranscribe={canEditShow}
+                canTranscribe={canManageShow}
                 query={episodeQuery}
                 selection={selection}
                 setSelection={setSelection}
@@ -2126,17 +2123,30 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             <div className="podcasts-empty-state">
               <h3>{t('podcasts.publisherEmpty')}</h3>
             </div>
-          ) : !loading && !listError && !detailError && visiblePodcasts.length === 0 ? (
+          ) : !loading &&
+            !sharingFeedback &&
+            !listError &&
+            !detailError &&
+            visiblePodcasts.length === 0 ? (
             <div className="podcasts-empty-state">
-              <h3>{t('podcasts.emptyFollows')}</h3>
-              <p>
-                {canAddPodcast ? t('podcasts.emptyFollowsCanAdd') : t('podcasts.emptyFollowsNoAdd')}
-              </p>
-              <div className="podcasts-empty-actions">
-                <button type="button" onClick={() => setShowSearch(true)}>
-                  {canAddPodcast ? t('podcasts.searchOrAddShows') : t('podcasts.searchShows')}
-                </button>
-              </div>
+              <h3>
+                {t(
+                  !libraries.length
+                    ? 'podcasts.noAccess'
+                    : !displayed.length
+                      ? 'podcasts.noneDisplayed'
+                      : browse
+                        ? 'podcasts.libraryEmpty'
+                        : 'podcasts.emptyFollows',
+                )}
+              </h3>
+              {displayed.length > 0 && !browse && (
+                <div className="podcasts-empty-actions">
+                  <button type="button" onClick={() => setBrowse(true)}>
+                    {t('podcasts.browseLibrary')}
+                  </button>
+                </div>
+              )}
             </div>
           ) : loading && visiblePodcasts.length === 0 ? (
             <div className="podcasts-loading">{t('podcasts.loadingShows')}</div>
@@ -2225,7 +2235,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                                     </Menu.Item>
                                     <Menu.Item
                                       className="podcast-context-item"
-                                      onClick={() => void handleRefreshPodcast(p.id)}
+                                      onClick={() => void handleRefreshPodcast(p)}
                                     >
                                       {t('podcasts.contextRefresh')}
                                     </Menu.Item>
@@ -2551,7 +2561,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 )}
               </details>
 
-              {settingsPodcast.can_manage && (
+              {owner && (
                 <details className="storage-cleanup">
                   <summary>{t('podcasts.cleanupTitle')}</summary>
                   <p className="podcast-settings-desc">{t('podcasts.cleanupDesc')}</p>
@@ -2644,10 +2654,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           onConfirmCleanup={() => void confirmCleanDownloads()}
         />
       )}
-      {showOpmlImport && (
+      {showOpmlImport && target && (
         <PodcastOpmlImportDialog
+          target={target}
           onClose={() => setShowOpmlImport(false)}
-          onImported={() => void loadPodcasts()}
+          onImported={() => {
+            invalidatePodcastDiscoverCache();
+            void loadPodcasts();
+          }}
         />
       )}
     </div>

@@ -2,6 +2,7 @@ import { visibleInterval } from './visible-interval';
 import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { PodcastAdminScope, libraryQuery } from './podcast-libraries';
 import { api } from './api';
 import { Icon } from './icons';
 import type { DownloadQueueInfo, DownloadTaskItem } from './podcasts';
@@ -46,7 +47,17 @@ export function localizeTaskError(t: TFunction, error?: string | null): string {
   return error;
 }
 
-export function PodcastDownloadManager() {
+export function PodcastDownloadManager({ owner }: { owner: boolean }) {
+  return (
+    <PodcastAdminScope owner={owner}>
+      {(library) => (
+        <DownloadQueue key={library?.id} query={library ? libraryQuery(library.id) : ''} />
+      )}
+    </PodcastAdminScope>
+  );
+}
+
+function DownloadQueue({ query }: { query: string }) {
   const { t } = useTranslation();
   const [notice, showNotice] = useState('');
   const [queueInfo, setQueueInfo] = useState<DownloadQueueInfo | null>(null);
@@ -66,7 +77,7 @@ export function PodcastDownloadManager() {
 
   const fetchQueue = async () => {
     try {
-      const q = await api<DownloadQueueInfo>('/podcasts/downloads/queue');
+      const q = await api<DownloadQueueInfo>('/podcasts/downloads/queue' + query);
       setQueueInfo(q);
       setQueueError(null);
     } catch (err) {
@@ -77,7 +88,7 @@ export function PodcastDownloadManager() {
   const handleRetryFailed = async () => {
     try {
       setRetryingFailed(true);
-      const res = await api<{ retried_count: number }>('/podcasts/downloads/retry-failed', {
+      const res = await api<{ retried_count: number }>('/podcasts/downloads/retry-failed' + query, {
         method: 'POST',
       });
       showNotice(t('podcastDownloads.requeuedNotice', { count: res.retried_count }));
@@ -92,7 +103,7 @@ export function PodcastDownloadManager() {
 
   const handleClearCompleted = async () => {
     try {
-      await api('/podcasts/downloads/clear-completed', { method: 'POST' });
+      await api('/podcasts/downloads/clear-completed' + query, { method: 'POST' });
       await fetchQueue();
       showNotice(t('podcastDownloads.clearCompletedNotice'));
     } catch (err) {
@@ -124,40 +135,42 @@ export function PodcastDownloadManager() {
       <h2>{t('podcastDownloads.title')}</h2>
       <p className="muted">{t('podcastDownloads.description')}</p>
       {notice && <p role="status">{notice}</p>}
-      <div
-        className="download-views"
-        role="group"
-        aria-label={t('podcastDownloads.downloadStatusAria')}
-      >
-        {(
-          [
-            {
-              value: 'active',
-              label: t('podcastDownloads.tabActive'),
-              count: queueInfo?.total_pending || 0,
-            },
-            {
-              value: 'failed',
-              label: t('podcastDownloads.tabFailed'),
-              count: queueInfo?.failed_count || 0,
-            },
-            {
-              value: 'completed',
-              label: t('podcastDownloads.tabCompleted'),
-              count: queueInfo?.recent_completed.length || 0,
-            },
-          ] as const
-        ).map((view) => (
-          <button
-            key={view.value}
-            type="button"
-            aria-pressed={activeQueueView === view.value}
-            onClick={() => setQueueView(view.value)}
-          >
-            {view.label} <span>{view.count}</span>
-          </button>
-        ))}
-      </div>
+      {queueInfo && (
+        <div
+          className="download-views"
+          role="group"
+          aria-label={t('podcastDownloads.downloadStatusAria')}
+        >
+          {(
+            [
+              {
+                value: 'active',
+                label: t('podcastDownloads.tabActive'),
+                count: queueInfo?.total_pending || 0,
+              },
+              {
+                value: 'failed',
+                label: t('podcastDownloads.tabFailed'),
+                count: queueInfo?.failed_count || 0,
+              },
+              {
+                value: 'completed',
+                label: t('podcastDownloads.tabCompleted'),
+                count: queueInfo?.recent_completed.length || 0,
+              },
+            ] as const
+          ).map((view) => (
+            <button
+              key={view.value}
+              type="button"
+              aria-pressed={activeQueueView === view.value}
+              onClick={() => setQueueView(view.value)}
+            >
+              {view.label} <span>{view.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {queueError && (
         <div className="download-error" role="alert">

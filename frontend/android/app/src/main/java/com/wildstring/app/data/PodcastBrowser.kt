@@ -30,8 +30,7 @@ class PodcastBrowser(
     private val fetchList: suspend () -> List<PodcastSummary>,
     private val cachedDetail: suspend (String) -> PodcastDetail?,
     private val fetchDetail: suspend (String) -> PodcastDetail,
-    private val refreshDetail: suspend (String) -> PodcastDetail,
-    private val refreshAll: suspend () -> Boolean,
+    private val refreshDetail: suspend (String, String) -> PodcastDetail,
 ) {
     private val mutable = MutableStateFlow(PodcastBrowserState())
     val state = mutable.asStateFlow()
@@ -58,16 +57,15 @@ class PodcastBrowser(
         owner == currentOwner() && owner == mutable.value.owner && epoch == generation
 
     fun ensureList() = loadList(force = false)
-    fun reloadList(synchronize: Boolean = false) = loadList(force = true, synchronize = synchronize)
+    fun reloadList() = loadList(force = true)
 
-    private fun loadList(force: Boolean, synchronize: Boolean = false) {
+    private fun loadList(force: Boolean) {
         val owner = owner() ?: return
         if (mutable.value.listLoading || (!force && mutable.value.listLoaded)) return
         val epoch = generation
         mutable.update { it.copy(listLoaded = true, listLoading = true, listError = null) }
         listJob = scope.launch {
             try {
-                if (synchronize && !refreshAll()) error(AppLanguage.string(R.string.pod_brw_sync_failed))
                 val podcasts = fetchList()
                 if (valid(owner, epoch)) mutable.update { it.copy(podcasts = podcasts,
                     loadedDetails = if (force) it.loadingDetails else it.loadedDetails) }
@@ -82,11 +80,11 @@ class PodcastBrowser(
 
     fun ensureDetail(id: String) = loadDetail(id, force = false)
     fun refreshForeground(id: String) {
-        if (System.nanoTime() / 1_000_000 - (lastDetailFetch[id] ?: Long.MIN_VALUE / 2) >= 30_000) refresh(id, synchronize = false)
+        if (System.nanoTime() / 1_000_000 - (lastDetailFetch[id] ?: Long.MIN_VALUE / 2) >= 30_000) refresh(id)
     }
-    fun refresh(id: String, synchronize: Boolean = true) = loadDetail(id, force = true, synchronize = synchronize)
+    fun refresh(id: String, sourceLibrary: String? = null) = loadDetail(id, force = true, sourceLibrary = sourceLibrary)
 
-    private fun loadDetail(id: String, force: Boolean, synchronize: Boolean = false) {
+    private fun loadDetail(id: String, force: Boolean, sourceLibrary: String? = null) {
         val owner = owner() ?: return
         if (id in mutable.value.loadingDetails || (!force && id in mutable.value.loadedDetails)) return
         val epoch = generation
@@ -100,7 +98,7 @@ class PodcastBrowser(
                     val cached = cachedDetail(id)
                     if (cached != null && active()) mutable.update { it.copy(details = it.details + (id to cached)) }
                 }
-                val detail = if (synchronize) refreshDetail(id) else fetchDetail(id)
+                val detail = if (sourceLibrary != null) refreshDetail(id, sourceLibrary) else fetchDetail(id)
                 if (active()) { lastDetailFetch[id] = System.nanoTime() / 1_000_000; putDetail(detail) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -127,9 +125,8 @@ class PodcastBrowser(
         mutable.update { value -> value.copy(
             details = value.details + (detail.podcast.id to detail),
             detailErrors = value.detailErrors - detail.podcast.id,
-            podcasts = if (value.podcasts.any { it.id == detail.podcast.id })
-                value.podcasts.map { if (it.id == detail.podcast.id) detail.podcast else it }
-                else value.podcasts + detail.podcast,
+            // A detail opened from the queue may belong only to hidden libraries.
+            podcasts = value.podcasts.map { if (it.id == detail.podcast.id) detail.podcast else it },
         ) }
     }
 

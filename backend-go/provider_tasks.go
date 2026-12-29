@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS music_provider_jobs (
  status text NOT NULL DEFAULT 'queued', error text, warnings jsonb NOT NULL DEFAULT '[]', options jsonb NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  next_attempt timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0, acknowledged_at timestamptz);
+CREATE INDEX IF NOT EXISTS music_provider_jobs_track ON music_provider_jobs(track_id);
 CREATE UNIQUE INDEX IF NOT EXISTS music_provider_one_active ON music_provider_jobs(track_id) WHERE status IN ('queued','running');
 CREATE TABLE IF NOT EXISTS music_provider_intents (
  track_id text PRIMARY KEY REFERENCES tracks ON DELETE CASCADE, metadata_version integer NOT NULL, options jsonb NOT NULL);
@@ -352,15 +353,49 @@ func (s *server) providerProgress(w http.ResponseWriter, r *http.Request, u user
 	return nil
 }
 
+// Merge at the top level: artist order and exact external IDs matter, unlike jsonb containment.
+const providerHasChanges = `(coalesce(s.cover_url,'')<>'' OR (t.metadata || s.fields)<>t.metadata)`
+
+// Check the same Go lookup fingerprint as acceptance. Group before decoding so a
+// track's lookup data is read and hashed just once, even with multiple sources.
+func (s *server) pendingProviderCounts(ctx context.Context, args []any, visibility string) (map[string]int, error) {
+	rows, err := s.db.Query(ctx, `SELECT t.id,t.metadata,array_agg(coalesce(s.match->>'input_fingerprint',''))
+  FROM tracks t JOIN libraries l ON l.id=t.library_id
+  JOIN music_provider_suggestions s ON s.track_id=t.id AND s.status='pending'
+  LEFT JOIN music_metadata m ON m.track_id=t.id
+  WHERE `+visibility+` AND `+canEditMusic+` AND ($3='' OR l.id=$3) AND NOT t.trashed
+  AND t.metadata->>'status'='available' AND s.metadata_version=coalesce(m.version,1)
+  AND `+providerHasChanges+` GROUP BY t.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var id string
+		var metadata object
+		var fingerprints []string
+		if err = rows.Scan(&id, &metadata, &fingerprints); err != nil {
+			return nil, err
+		}
+		current := agentLookupFingerprint(metadata)
+		for _, fp := range fingerprints {
+			if fp == current {
+				counts[id]++
+			}
+		}
+	}
+	return counts, rows.Err()
+}
+
 const providerTaskRows = `SELECT j.id,t.id track_id,t.metadata->>'title' title,j.status,j.error,j.warnings::text warnings,
  extract(epoch from j.created_at) created_at,extract(epoch from j.updated_at) updated_at,
  extract(epoch from j.acknowledged_at) acknowledged_at,
- (SELECT count(*) FROM music_provider_jobs o WHERE o.track_id=t.id) job_count,
- (SELECT count(*) FROM music_provider_suggestions s WHERE s.track_id=t.id AND s.status='pending') suggestion_count,
+ count(*) OVER (PARTITION BY j.track_id) job_count,coalesce(p.value::int,0) suggestion_count,
  CASE WHEN j.status='failed' OR j.warnings<>'[]' THEN 1 ELSE 0 END has_issue,
  CASE WHEN j.acknowledged_at IS NULL AND (j.status='failed' OR j.warnings<>'[]') THEN 1 ELSE 0 END requires_attention
- FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id WHERE t.library_id=$1
- AND ($2='' OR EXISTS(SELECT 1 FROM music_provider_batch_members b WHERE b.batch_id=$2 AND b.job_id=j.id))`
+ FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id
+ LEFT JOIN jsonb_each_text($7::jsonb) p ON p.key=j.track_id WHERE t.library_id=$1`
 
 func (s *server) providerTasks(w http.ResponseWriter, r *http.Request, u user) error {
 	q := r.URL.Query()
@@ -379,7 +414,13 @@ func (s *server) providerTasks(w http.ResponseWriter, r *http.Request, u user) e
 		limit = 20
 	}
 	jobs := strings.HasSuffix(r.URL.Path, "/jobs")
-	rows, err := s.db.Query(r.Context(), `WITH all_jobs AS (`+providerTaskRows+`), latest AS (
+	pending, err := s.pendingProviderCounts(r.Context(), catalogArgs(r, u), allowedLibrary)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), `WITH counted AS (`+providerTaskRows+`), all_jobs AS (
+  SELECT * FROM counted WHERE $2='' OR id IN (SELECT job_id FROM music_provider_batch_members WHERE batch_id=$2)
+ ), latest AS (
 	 SELECT DISTINCT ON (track_id) * FROM all_jobs ORDER BY track_id,(status IN ('queued','running')) DESC,updated_at DESC,id DESC
 	 ), selected AS (SELECT * FROM latest WHERE CASE $3 WHEN 'history' THEN status NOT IN ('queued','running') AND (acknowledged_at IS NOT NULL OR (suggestion_count=0 AND requires_attention=0))
 	 WHEN 'attention' THEN requires_attention=1 WHEN 'active' THEN status IN ('queued','running')
@@ -394,7 +435,7 @@ func (s *server) providerTasks(w http.ResponseWriter, r *http.Request, u user) e
 	  'pending',(SELECT count(*) FROM latest WHERE acknowledged_at IS NULL AND suggestion_count>0 AND requires_attention=0),
 	  'attention',(SELECT count(*) FROM latest WHERE requires_attention=1),
 	  'history',(SELECT count(*) FROM latest WHERE status NOT IN ('queued','running') AND (acknowledged_at IS NOT NULL OR (suggestion_count=0 AND requires_attention=0)))))`,
-		selectedLibrary(r), q.Get("batch_id"), view, limit, offset, jobs)
+		selectedLibrary(r), q.Get("batch_id"), view, limit, offset, jobs, pending)
 	if err != nil {
 		return err
 	}
