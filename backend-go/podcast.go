@@ -109,9 +109,7 @@ func (s *server) listPodcasts(w http.ResponseWriter, r *http.Request, u user, ma
 			query = showFields + showDetails
 			filter = "true"
 		} else {
-			if library == "" {
-				return failure(422, "library_required")
-			}
+			query = showFields + " AND g.role='manager'" + showDetails
 			if _, err := s.podcastTaskLibraries(r, u); err != nil {
 				return err
 			}

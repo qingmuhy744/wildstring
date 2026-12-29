@@ -268,7 +268,7 @@ func (s *server) createMusicFolder(w http.ResponseWriter, r *http.Request, u use
 }
 
 const musicJobDoc = `jsonb_build_object(
-	'id',id,'kind',kind,'full',full_scan,'status',status,'automatic',0,'created_by',user_id,
+	'id',id,'library_id',library_id,'kind',kind,'full',full_scan,'status',status,'automatic',0,'created_by',user_id,
 	'source_id',nullif(source_id,''),'scope_path',CASE WHEN kind='reorganize' THEN nullif(reorganize->>'folder','') ELSE nullif(source_path,'') END,
 	'import_id',CASE WHEN kind='import' THEN result->'id' END,
 	'scan_id',CASE WHEN kind='import' THEN result->'scan'->'id' WHEN kind='scan' THEN result->'id' END,
