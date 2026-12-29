@@ -2,7 +2,7 @@ import { SharingAccess } from './sharing-access';
 import { useSpaces, hasRole } from './sharing';
 import { writePreference } from './user-preferences';
 import { selectedLibrary } from './library-context';
-import { visibleInterval } from './visible-interval';
+import { useVisiblePoll, visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
 import { DriveAccounts, type DriveBinding } from './remote-storage';
 import { MusicUploader } from './music-uploader';
@@ -61,6 +61,7 @@ interface Job {
   import: Run | null;
   scan: Run | null;
 }
+const jobActive = (job: Job) => job.status === 'queued' || job.status === 'running';
 interface Jobs {
   items: Job[];
   total: number;
@@ -372,22 +373,6 @@ export function Management({
     failed_count: number;
   } | null>(null);
   const downloadPending = downloadQueue?.total_pending ?? 0;
-  useEffect(() => {
-    if (!canPodcastAdmin) return;
-    let cancelled = false;
-    const load = () =>
-      api<{ total_pending: number; failed_count: number }>('/podcasts/downloads/queue')
-        .then((queue) => {
-          if (!cancelled) setDownloadQueue(queue);
-        })
-        .catch(() => undefined);
-    void load();
-    const timer = visibleInterval(load, downloadPending > 0 ? 5000 : 12000);
-    return () => {
-      cancelled = true;
-      timer?.();
-    };
-  }, [canPodcastAdmin, downloadPending]);
   const groups: (SettingsCategory & { tabs: { id: ManagementTab; label: string }[] })[] = [
     ...(canOwner || canEditMusic
       ? [
@@ -528,6 +513,21 @@ export function Management({
   const group =
     groups.find((group) => group.tabs.some((item) => item.id === requestedTab)) ?? groups[0];
   const tab = group.tabs.find((item) => item.id === requestedTab)?.id ?? group.tabs[0].id;
+  useVisiblePoll(
+    canPodcastAdmin ? 'downloads' : null,
+    downloadPending ? 5000 : group.id === 'podcasts' ? 12000 : null,
+    async (signal) => {
+      try {
+        const queue = await api<{ total_pending: number; failed_count: number }>(
+          '/podcasts/downloads/queue',
+          { signal },
+        );
+        if (!signal.aborted) setDownloadQueue(queue);
+      } catch (reason) {
+        if (reason instanceof ApiError && reason.status === 403) setDownloadQueue(null);
+      }
+    },
+  );
   useEffect(() => {
     writePreference('wildstring:management-tab', tab);
   }, [tab]);
@@ -600,8 +600,17 @@ function ManagementContent({
   }, [tab]);
   const focusedJob = useWorkspaceResource<Job>(
     tab === 'jobs' && focusedJobId ? `/manage/jobs/${encodeURIComponent(focusedJobId)}` : null,
-    2000,
   );
+  const watchFocused =
+    focusedJob.value &&
+    jobActive(focusedJob.value) &&
+    !focusedJob.loading &&
+    !focusedJob.error &&
+    !focusedJob.unsupported;
+  useEffect(() => {
+    // useWorkspaceResource already refreshes once on resume.
+    if (watchFocused) return visibleInterval(focusedJob.reload, 2000, { refreshOnResume: false });
+  }, [watchFocused, focusedJob.reload]);
   const focusedTitle =
     focusedJob.value?.kind === 'reorganize'
       ? t('reorganize.progress')
@@ -628,6 +637,7 @@ function ManagementContent({
   const [name, setName] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [readDenied, setReadDenied] = useState(false),
     [loading, setLoading] = useState(true),
     [tick, setTick] = useState(0),
     [full, setFull] = useState(false);
@@ -639,8 +649,11 @@ function ManagementContent({
   }, [initialAction]);
   useEffect(() => {
     setError('');
+    setReadDenied(false);
     if (!['overview', 'intake', 'library-settings', 'status', 'jobs'].includes(tab)) return;
     if (canImport && !canManageMusic && tab !== 'status') return;
+    if (document.hidden && ['overview', 'jobs', 'intake'].includes(tab)) return;
+    setLoading(true);
     const controller = new AbortController();
     const request =
       tab === 'jobs'
@@ -650,7 +663,13 @@ function ManagementContent({
         : api<Overview>('/manage/overview', { signal: controller.signal }).then(setOverview);
     request
       .catch((reason) => {
-        if (!controller.signal.aborted) setError(reason.message);
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 403) {
+          setReadDenied(true);
+          if (tab === 'jobs') setJobs(null);
+          else setOverview(null);
+        }
+        setError(reason.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -674,10 +693,12 @@ function ManagementContent({
   useEffect(() => {
     if (overview) setName(overview.preferences.name);
   }, [overview?.preferences.name]);
+  const active = !!overview?.active_job;
+  const polling = !loading && (tab === 'jobs' ? jobs?.items.some(jobActive) : active);
   useEffect(() => {
     if (!['overview', 'jobs', 'intake'].includes(tab)) return;
-    return visibleInterval(() => setTick((v) => v + 1), 2000);
-  }, [tab]);
+    return visibleInterval(() => setTick((v) => v + 1), polling ? 2000 : null);
+  }, [tab, polling]);
   useEffect(() => {
     const controller = new AbortController();
     if (tab === 'tracks') {
@@ -730,7 +751,6 @@ function ManagementContent({
       setBusy(false);
     }
   }
-  const active = !!overview?.active_job;
   const needsOverview = musicTabs.includes(tab) || tab === 'status';
   const independent = tab === 'tracks' || tab === 'jobs';
   return (
@@ -783,13 +803,15 @@ function ManagementContent({
       {needsOverview && error && (
         <p role="alert" className="error">
           {error}
-          <button className="text-button" onClick={() => setTick((v) => v + 1)}>
-            {t('management.reload')}
-          </button>
+          {!readDenied && (
+            <button className="text-button" onClick={() => setTick((v) => v + 1)}>
+              {t('management.reload')}
+            </button>
+          )}
         </p>
       )}
       {needsOverview &&
-        (loading && !independent ? (
+        (loading && !overview && !independent ? (
           <p role="status">{t('management.loadingOverview')}</p>
         ) : (
           (overview || independent) && (
@@ -843,7 +865,7 @@ function ManagementContent({
                           onChanged={onChanged}
                           onViewJob={viewJob}
                         />
-                        <IntakePanel />
+                        <IntakePanel polling={active} revision={revision} />
                       </>
                     )}
                   {tab === 'overview' && overview && (

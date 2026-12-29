@@ -1707,11 +1707,12 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
       json: { detail: 'scan_busy' },
     }),
   );
-  await panel.getByRole('button', { name: '立即扫描', exact: true }).click();
-  await expect(panel.getByText('书库正在扫描，完成后重试。', { exact: true })).toBeVisible();
+  await page.clock.install();
+  let scanReads = 0;
   let status = 'running';
-  await page.route(`**/api/v1/book-libraries/${id}/scans`, (route) =>
-    route.fulfill({
+  await page.route(`**/api/v1/book-libraries/${id}/scans`, (route) => {
+    scanReads++;
+    return route.fulfill({
       json: {
         items: [
           {
@@ -1723,8 +1724,10 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
           },
         ],
       },
-    }),
-  );
+    });
+  });
+  await panel.getByRole('button', { name: '立即扫描', exact: true }).click();
+  await expect(panel.getByText('书库正在扫描，完成后重试。', { exact: true })).toBeVisible();
   const running = panel.getByText('正在扫描 · 已扫描 8 个文件', { exact: false });
   await expect(running).toBeVisible();
   await running.evaluate((element) => element.scrollIntoView({ block: 'center' }));
@@ -1735,15 +1738,20 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
       path: info.outputPath(`alpha3-scan-progress-${theme}.png`),
     });
   }
+  await captureExperience(page, 'poll-book-scan');
+  status = 'completed_with_errors';
+  await page.clock.fastForward(1100);
+  await expect(panel.locator('.book-scan-status')).toContainText('部分文件扫描失败');
   for (const [next, label] of [
-    ['completed_with_errors', '部分文件扫描失败'],
     ['failed', '扫描失败'],
     ['completed', '扫描完成'],
   ]) {
     status = next;
-    await expect(panel.getByText(`${label} · 已扫描 8 个文件`, { exact: false })).toBeVisible({
-      timeout: 7000,
-    });
+    const reads = scanReads;
+    await page.clock.fastForward(5000);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(panel.getByText(`${label} · 已扫描 8 个文件`, { exact: false })).toBeVisible();
+    expect(scanReads).toBe(reads + 1);
   }
 
   await manageTab(page, '元数据来源');

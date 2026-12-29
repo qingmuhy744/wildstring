@@ -61,7 +61,8 @@ type ReviewPage = AgentPage<ReviewTrack> & {
     snapshot: Values;
   } | null;
 };
-type Choice = { source: string; fields: string[] };
+type Choice = { source: string; digest: string; fields: string[] };
+const reviewPageSize = 100;
 const fieldKeys: Record<string, string> = {
   title: 'metadataReview.fieldTitle',
   artists: 'metadataReview.fieldArtists',
@@ -150,6 +151,7 @@ function defaultChoice(
 ): Choice {
   return {
     source: source?.id || '',
+    digest: source?.candidate_digest || '',
     fields: changes(track, source).filter((field) => !Object.hasOwn(track.overrides, field)),
   };
 }
@@ -240,7 +242,7 @@ export function MetadataReviewWorkbench({
     [conflicts, setConflicts] = useState<Record<string, string>>({});
   const [albumLoading, setAlbumLoading] = useState(true);
   const [albumError, setAlbumError] = useState('');
-  const [failedQuery, setFailedQuery] = useState('');
+  const [failedQuery, setFailedQuery] = useState<Parameters<typeof load>>();
   const [loadingAlbum, setLoadingAlbum] = useState('');
   const workbench = useRef<HTMLElement>(null);
   const reviewPane = useRef<HTMLElement>(null);
@@ -248,6 +250,8 @@ export function MetadataReviewWorkbench({
   const sequence = useRef(0),
     request = useRef(false),
     key = useRef({ signature: '', value: eventId() });
+  // Keep only the choices and focus for visited pages. Writes use the current page.
+  const visited = useRef(new Map<number, { active: string; choices: Record<string, Choice> }>());
   const items = page?.items ?? [];
   const pending = items.filter(pendingCandidate);
   const visible = showAll ? items : pending;
@@ -285,6 +289,7 @@ export function MetadataReviewWorkbench({
   function reportError(reason: unknown) {
     if (reason instanceof ApiError && reason.status === 403) {
       setPage(null);
+      visited.current.clear();
       setAlbums([]);
       setAlbumTotal(0);
       resetCover();
@@ -313,11 +318,16 @@ export function MetadataReviewWorkbench({
     const generation = ++sequence.current;
     setLoading(true);
     setLoadingAlbum(new URLSearchParams(query).get('album_id') ?? '');
-    setFailedQuery('');
+    setFailedQuery(undefined);
     setError('');
-    if (!mode) setNotice('');
+    if (!mode) {
+      visited.current.clear();
+      setNotice('');
+    } else if (page) visited.current.set(page.offset, { active, choices });
+    const readPage = (params: string) =>
+      api<ReviewPage>(`/agent/metadata-review?limit=${reviewPageSize}&${params}`);
     try {
-      let result = await api<ReviewPage>(`/agent/metadata-review?limit=500&${query}`);
+      let result = await readPage(query);
       // Keep the full album page available for cover targets. A large album
       // can have its first genuine change beyond the first page.
       while (
@@ -327,11 +337,10 @@ export function MetadataReviewWorkbench({
         result.offset + result.limit < result.total &&
         !result.items.some(pendingCandidate)
       ) {
-        result = await api<ReviewPage>(
-          `/agent/metadata-review?limit=500&${pageQuery(result, result.offset + result.limit)}`,
-        );
+        result = await readPage(pageQuery(result, result.offset + result.limit));
       }
       if (generation !== sequence.current) return;
+      const saved = visited.current.get(result.offset);
       const keepAll = mode
         ? showAll
         : !!next && result.items.some((item) => item.id === next && !pendingCandidate(item));
@@ -343,23 +352,23 @@ export function MetadataReviewWorkbench({
         ? [...result.items.slice(index + 1), ...result.items.slice(0, index + 1)].find(
             pendingCandidate,
           )
-        : list.find((item) => item.id === next);
+        : list.find((item) => item.id === (next ?? saved?.active));
       setActive(target?.id || list[0]?.id || '');
       setShowAll(keepAll);
       setTab('fields');
       setPage(result);
-      setChoices((previous) =>
+      setChoices(
         Object.fromEntries(
           result.items.map((track) => {
-            const choice = previous[track.id];
+            const choice = saved?.choices[track.id];
             if (
-              mode &&
               (mode !== 'preserve' || track.id !== next) &&
               choice &&
-              page?.items.find((old) => old.id === track.id)?.metadata_version ===
-                track.metadata_version &&
               track.suggestions.some(
-                (source) => source.id === choice.source && !candidateStale(source, track),
+                (source) =>
+                  source.id === choice.source &&
+                  source.candidate_digest === choice.digest &&
+                  !candidateStale(source, track),
               )
             )
               return [track.id, choice];
@@ -378,7 +387,7 @@ export function MetadataReviewWorkbench({
         setPage(null);
         resetCover();
         setError(reportError(reason));
-        setFailedQuery(query);
+        setFailedQuery([query, next, mode]);
       }
     } finally {
       if (generation === sequence.current) setLoading(false);
@@ -396,7 +405,7 @@ export function MetadataReviewWorkbench({
     const albums = await loadAlbums();
     if (!albums || generation !== sequence.current) return;
     if (page) await load(pageQuery(page), current?.id, 'reload');
-    else if (failedQuery) await load(failedQuery);
+    else if (failedQuery) await load(...failedQuery);
     else if (initialTrackId)
       await load(`track_id=${encodeURIComponent(initialTrackId)}`, initialTrackId);
     else if (initialBatchId) await load(`batch_id=${encodeURIComponent(initialBatchId)}`);
@@ -857,9 +866,11 @@ export function MetadataReviewWorkbench({
               <div className="review-album">
                 <strong>
                   {t(
-                    page.batch_id
-                      ? 'metadataReview.batchTrackCount'
-                      : 'metadataReview.tracksPending',
+                    page.total > page.limit
+                      ? 'metadataReview.pagePending'
+                      : page.batch_id
+                        ? 'metadataReview.batchTrackCount'
+                        : 'metadataReview.tracksPending',
                     { count: pending.length },
                   )}
                 </strong>

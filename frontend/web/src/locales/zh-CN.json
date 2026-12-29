@@ -3201,6 +3201,7 @@
     "tabFields": "文字资料",
     "tabLyrics": "歌词预览",
     "trackDiffAria": "当前歌曲差异",
+    "pagePending": "本页 {{count}} 首待核对",
     "tracksPending": "{{count}} 首待核对",
     "unlockRelease": "解除锁定",
     "workbenchAria": "批量核对工作台",

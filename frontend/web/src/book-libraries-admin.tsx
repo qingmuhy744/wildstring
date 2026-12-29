@@ -1,10 +1,10 @@
 import { InitialMember } from './sharing-access';
 import type { Role } from './sharing';
-import { visibleInterval } from './visible-interval';
+import { useVisiblePoll } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, errorCodeMessage, NetworkError } from './api';
+import { api, ApiError, errorCodeMessage, NetworkError } from './api';
 import {
   BookCurationAdvancedFields,
   BookCurationBatchStatus,
@@ -145,7 +145,8 @@ export function BookLibraryManager({
   const [picker, setPicker] = useState<'source' | 'managed' | 'migrate' | null>(null);
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
   const [scanFailures, setScanFailures] = useState<{ id: string; count: number } | null>(null);
-  const [scanPending, setScanPending] = useState(false);
+  const [pending, setPending] = useState<'scan' | 'migration' | null>(null);
+  const scanPending = pending === 'scan';
   const [scanAi, setScanAi] = useState(false);
   const [scanConnection, setScanConnection] = useState('');
   const [scanMaxCalls, setScanMaxCalls] = useState(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
@@ -238,65 +239,54 @@ export function BookLibraryManager({
     if (view !== 'list') viewTitle.current?.focus();
   }, [view, selectedId]);
 
-  useEffect(() => {
-    if (!canOwner || !detailId) return;
-    const controller = new AbortController();
-    const loadMigrations = () =>
-      void api<{ items: MigrationJob[] }>(`/book-libraries/${detailId}/migrations`, {
-        signal: controller.signal,
-      })
-        .then(async (result) => {
-          if (controller.signal.aborted) return;
-          const latest = result.items[0];
-          if (
-            latest?.status === 'completed' &&
-            (latest.target_root !== currentRoot ||
-              (latest.target_storage_mode && latest.target_storage_mode !== currentMode))
-          ) {
-            await loadLibraries((items) => {
-              if (controller.signal.aborted) return;
-              const library = items.find((item) => item.id === detailId);
-              if (library) setMigrateMode(library.storage_mode);
-            });
-            if (controller.signal.aborted) return;
-          }
-          setJobs(result.items);
-        })
-        .catch((cause: Error) => {
-          if (!controller.signal.aborted) setError(cause.message);
-        });
-    if (selected?.storage_backend !== 'gdrive') loadMigrations();
-    const timer =
-      selected?.storage_backend === 'gdrive' ? undefined : visibleInterval(loadMigrations, 2500);
-    return () => {
-      controller.abort();
-      timer?.();
-    };
-  }, [canOwner, detailId, selected?.storage_backend, currentMode, currentRoot, loadLibraries]);
-
-  useEffect(() => {
-    if (!detailId || selected?.role !== 'manager' || selected.storage_backend === 'gdrive') return;
-    const request = new AbortController();
-    let timer: number | undefined;
-    async function poll() {
+  const localDetail = selected?.storage_backend === 'gdrive' ? null : detailId;
+  const refreshMigrations = useVisiblePoll(
+    canOwner ? localDetail : null,
+    pending === 'migration' || activeJob ? 2500 : null,
+    async (signal) => {
       try {
-        const result = await api<{ items: ScanJob[] }>(`/book-libraries/${detailId}/scans`, {
-          signal: request.signal,
-        });
-        if (request.signal.aborted) return;
-        const latest = result.items[0] ?? null;
-        setScanJob(latest);
-        timer = window.setTimeout(poll, scanPending || latest?.status === 'running' ? 1000 : 4000);
+        const { items } = await api<{ items: MigrationJob[] }>(
+          `/book-libraries/${detailId}/migrations`,
+          { signal },
+        );
+        if (signal.aborted) return;
+        const latest = items[0];
+        if (
+          latest?.status === 'completed' &&
+          (latest.target_root !== currentRoot ||
+            (latest.target_storage_mode && latest.target_storage_mode !== currentMode))
+        ) {
+          await loadLibraries((updated) => {
+            if (signal.aborted) return;
+            const library = updated.find((item) => item.id === detailId);
+            if (library) setMigrateMode(library.storage_mode);
+          });
+        }
+        if (!signal.aborted) setJobs(items);
       } catch (cause) {
-        if (!request.signal.aborted) setError((cause as Error).message);
+        if (signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 403) setJobs([]);
+        setError((cause as Error).message);
       }
-    }
-    void poll();
-    return () => {
-      request.abort();
-      window.clearTimeout(timer);
-    };
-  }, [detailId, selected?.role, selected?.storage_backend, scanPending]);
+    },
+  );
+
+  const refreshScans = useVisiblePoll(
+    selected?.role === 'manager' ? localDetail : null,
+    scanPending || scanJob?.status === 'running' ? 1000 : null,
+    async (signal) => {
+      try {
+        const { items } = await api<{ items: ScanJob[] }>(`/book-libraries/${detailId}/scans`, {
+          signal,
+        });
+        if (!signal.aborted) setScanJob(items[0] ?? null);
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 403) setScanJob(null);
+        setError((cause as Error).message);
+      }
+    },
+  );
 
   const parsedSources = folders
     .split('\n')
@@ -424,7 +414,7 @@ export function BookLibraryManager({
   async function runScan(library: BookLibrary, repair = false) {
     if (view !== 'detail') show('detail', library);
     setBusy(true);
-    setScanPending(true);
+    setPending('scan');
     if (!scanCuration.running) {
       scanCuration.clear();
       curationLibrary.current = null;
@@ -462,7 +452,8 @@ export function BookLibraryManager({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
-      setScanPending(false);
+      setPending(null);
+      refreshScans();
       setBusy(false);
     }
   }
@@ -485,46 +476,31 @@ export function BookLibraryManager({
     }
   }
 
-  async function startMigration(event: FormEvent) {
-    event.preventDefault();
-    if (!selected || !canOwner || !migrationChanged) return;
+  async function migrate(retryId?: string) {
+    if (!selected || !canOwner || (!retryId && !migrationChanged)) return;
     setBusy(true);
+    setPending('migration');
     setMigrationError('');
+    const path = `/book-libraries/${selected.id}/migrations`;
     try {
-      await api(`/book-libraries/${selected.id}/migrations`, {
-        method: 'POST',
-        body: JSON.stringify({
-          version: selected.version,
-          target_storage_mode: migrateMode,
-          ...(migrateRoot.trim() ? { managed_root: migrateRoot.trim() } : {}),
-        }),
-      });
-      setMigrateRoot('');
-      const refreshed = await api<{ items: MigrationJob[] }>(
-        `/book-libraries/${selected.id}/migrations`,
-      );
-      setJobs(refreshed.items);
-      await loadLibraries();
+      if (retryId) {
+        await api(`${path}/${retryId}/retry`, { method: 'POST' });
+      } else {
+        await api(path, {
+          method: 'POST',
+          body: JSON.stringify({
+            version: selected.version,
+            target_storage_mode: migrateMode,
+            ...(migrateRoot.trim() ? { managed_root: migrateRoot.trim() } : {}),
+          }),
+        });
+        setMigrateRoot('');
+      }
     } catch (cause) {
       setMigrationError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function retryMigration(jobId: string) {
-    if (!selected) return;
-    setBusy(true);
-    setMigrationError('');
-    try {
-      await api(`/book-libraries/${selected.id}/migrations/${jobId}/retry`, { method: 'POST' });
-      const refreshed = await api<{ items: MigrationJob[] }>(
-        `/book-libraries/${selected.id}/migrations`,
-      );
-      setJobs(refreshed.items);
-    } catch (cause) {
-      setMigrationError(cause instanceof Error ? cause.message : t('common.actionError'));
-    } finally {
+      setPending(null);
+      refreshMigrations();
       setBusy(false);
     }
   }
@@ -1081,7 +1057,12 @@ export function BookLibraryManager({
                 )}
                 {canOwner && (
                   <>
-                    <form onSubmit={(event) => void startMigration(event)}>
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void migrate();
+                      }}
+                    >
                       <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
                       <select
                         id={`${id}-migrate-mode`}
@@ -1147,7 +1128,7 @@ export function BookLibraryManager({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void retryMigration(job.id)}
+                            onClick={() => void migrate(job.id)}
                           >
                             {t('bookshelf.retry')}
                           </button>

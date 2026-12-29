@@ -3201,6 +3201,7 @@
     "tabFields": "Text metadata",
     "tabLyrics": "Lyrics preview",
     "trackDiffAria": "Current track difference",
+    "pagePending": "{{count}} pending on this page",
     "tracksPending": "{{count}} pending",
     "unlockRelease": "Unlock release",
     "workbenchAria": "Metadata review workbench",
