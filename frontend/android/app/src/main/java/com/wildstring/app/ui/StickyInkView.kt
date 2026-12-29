@@ -6,7 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
 import android.view.MotionEvent
-import android.widget.FrameLayout
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
@@ -44,8 +44,10 @@ internal class StickyInkView(
     context: Context,
     private val viewport: StickyViewport,
     private val commit: (List<PdfStroke>) -> Boolean,
-) : FrameLayout(context) {
-    private val jet = PdfJetInk(this, .5f)
+) : View(context) {
+    // A note can resize or close while a stroke is still in flight. Draw its
+    // preview and saved strokes together, with no separate surface to tear down.
+    private val jet = InkStrokeRenderer(.5f)
     private var pen = PdfBrush.create(Nib.Ballpoint)
     private var eraser = false
     private val paper = RectF()
@@ -65,8 +67,6 @@ internal class StickyInkView(
     private var centerX = 0f
     private var centerY = 0f
 
-    init { setWillNotDraw(false) }
-
     fun show(value: List<PdfStroke>, brush: PdfBrush, erase: Boolean, edge: Int = edgePaint.color) {
         edgePaint.color = edge
         pen = brush
@@ -80,10 +80,8 @@ internal class StickyInkView(
     }
 
     // Another down/up may arrive before Compose supplies the next list to AndroidView.
-    private fun applyEdit(next: List<PdfStroke>): Boolean {
-        if (!commit(next)) return false
-        show(next, pen, eraser)
-        return true
+    private fun applyEdit(next: List<PdfStroke>) {
+        if (commit(next)) show(next, pen, eraser)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -96,13 +94,11 @@ internal class StickyInkView(
         val saved = canvas.save()
         canvas.clipRect(paper)
         strokes.forEachIndexed { i, stroke -> if (i !in erased) jet.draw(canvas, paper, stroke) }
+        if (samples.isNotEmpty() && (stylus || samples.size > 1)) jet.drawPreview(canvas, paper, pen, samples)
         canvas.restoreToCount(saved)
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent) = true
-
     private fun cancel() {
-        jet.cancel()
         samples.clear()
         erased.clear()
         segments = emptyList()
@@ -172,23 +168,20 @@ internal class StickyInkView(
                     if (current) event.pressure else event.getHistoricalPressure(i)))
             }
         }
-        if (removing) invalidate() else jet.startOrAppend(pen, samples, null, 0f, 0f, paper)
+        invalidate()
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
             if (removing) {
                 if (erased.isNotEmpty()) applyEdit(strokes.filterIndexed { index, _ -> index !in erased })
                 erased.clear()
                 segments = emptyList()
                 removing = false
-            } else jet.buildLiveStroke()?.let {
-                if (applyEdit(strokes + it)) jet.finish(it, samples.last()) else jet.cancel()
+            } else if (samples.isNotEmpty()) {
+                applyEdit(strokes + InkCodec.strokeFromSamples(
+                    pen.tool, pen.inkFamily(), pen.color, pen.width, pen.opacity / 100f, samples, .5f,
+                ))
             }
             samples.clear()
         }
         return true
-    }
-
-    override fun onDetachedFromWindow() {
-        jet.dispose()
-        super.onDetachedFromWindow()
     }
 }
