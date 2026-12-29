@@ -319,7 +319,7 @@ func readDriveMusicTags(r *http.Request, tagFile *os.File, file driveFile) (obje
 			metadata["_embedded_lyrics"] = parsed
 		}
 	}
-	if image := readEmbeddedMusicCover(ctx, tagFile.Name(), probe); len(image) > 0 {
+	if image := readEmbeddedMusicCover(ctx, tagFile, probe); len(image) > 0 {
 		metadata["_embedded_cover"] = image
 	}
 	return metadata, nil

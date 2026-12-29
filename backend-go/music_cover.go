@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-func importMusicCover(ctx context.Context, source *os.Root, audio, managed, media, name string, probe probeResult) (string, string, error) {
+func importMusicCover(ctx context.Context, source *os.Root, audio *os.File, managed, media, name string, probe probeResult) (string, string, error) {
 	data := readEmbeddedMusicCover(ctx, audio, probe)
 	origin := "embedded"
 	if len(data) == 0 {
@@ -83,14 +83,15 @@ func importMusicCover(ctx context.Context, source *os.Root, audio, managed, medi
 	rel, err := filepath.Rel(media, filename)
 	return rel, origin, err
 }
-func readEmbeddedMusicCover(ctx context.Context, audio string, probe probeResult) []byte {
+func readEmbeddedMusicCover(ctx context.Context, audio *os.File, probe probeResult) []byte {
 	var data []byte
 	for _, stream := range probe.Streams {
 		if stream.Disposition.AttachedPic != 1 {
 			continue
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		cmd := exec.CommandContext(probeCtx, "ffmpeg", "-v", "error", "-i", audio, "-map", "0:"+strconv.Itoa(stream.Index), "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1")
+		cmd := exec.CommandContext(probeCtx, "ffmpeg", "-v", "error", "-i", "/dev/fd/3", "-map", "0:"+strconv.Itoa(stream.Index), "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1")
+		cmd.ExtraFiles = []*os.File{audio}
 		pipe, err := cmd.StdoutPipe()
 		if err == nil {
 			err = cmd.Start()

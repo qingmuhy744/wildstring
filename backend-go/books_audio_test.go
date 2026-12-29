@@ -768,7 +768,7 @@ func TestBookHardlinkAndIntakeFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	audioPath := filepath.Join(source, "Novel", "audio.mp3")
-	if err = os.WriteFile(audioPath, audio, 0600); err != nil {
+	if err = os.WriteFile(audioPath, audio, 0400); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(source, "Novel", "note.txt"), []byte("A short useful description."), 0600); err != nil {
@@ -825,9 +825,12 @@ func TestBookHardlinkAndIntakeFixture(t *testing.T) {
 	}
 	books := decode(request("GET", "/api/v1/books?library_id="+lib, ""), 200)
 	bookID := books["items"].([]any)[0].(map[string]any)["id"].(string)
-	var managed string
-	if err = db.QueryRow(ctx, `SELECT managed_path FROM book_audio_files WHERE book_id=$1`, bookID).Scan(&managed); err != nil {
+	var managed, audioHash string
+	if err = db.QueryRow(ctx, `SELECT managed_path,source_sha256 FROM book_audio_files WHERE book_id=$1`, bookID).Scan(&managed, &audioHash); err != nil {
 		t.Fatal(err)
+	}
+	if audioHash != fmt.Sprintf("%x", sha256.Sum256(audio)) {
+		t.Fatal("wrong digest for hardlinked audio")
 	}
 	a, err := os.Stat(audioPath)
 	if err != nil {
@@ -966,10 +969,11 @@ func TestBookStorageMigrationFixture(t *testing.T) {
 	}
 	audioSource := filepath.Join(source, "Book", "audio.mp3")
 	ebookSource := filepath.Join(source, "Book", "book.txt")
+	ebook := []byte("第一章 开始\n合成内容\n")
 	if err = os.WriteFile(audioSource, audio, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(ebookSource, []byte("第一章 开始\n合成内容\n"), 0600); err != nil {
+	if err = os.WriteFile(ebookSource, ebook, 0600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.OpenRoot(media)
@@ -1004,13 +1008,38 @@ func TestBookStorageMigrationFixture(t *testing.T) {
 	list := decode(request("GET", "/api/v1/books?library_id="+lib, ""), 200)
 	book := list["items"].([]any)[0].(map[string]any)
 	id := book["id"].(string)
-	var audioPath, ebookPath string
-	if err = db.QueryRow(ctx, `SELECT managed_path FROM book_audio_files WHERE book_id=$1`, id).Scan(&audioPath); err != nil {
+	var audioPath, ebookPath, audioHash, ebookHash string
+	if err = db.QueryRow(ctx, `SELECT managed_path,source_sha256 FROM book_audio_files WHERE book_id=$1`, id).Scan(&audioPath, &audioHash); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.QueryRow(ctx, `SELECT path FROM books WHERE id=$1`, id).Scan(&ebookPath); err != nil {
+	if err = db.QueryRow(ctx, `SELECT path,sha256 FROM books WHERE id=$1`, id).Scan(&ebookPath, &ebookHash); err != nil {
 		t.Fatal(err)
 	}
+	if audioHash != fmt.Sprintf("%x", sha256.Sum256(audio)) || ebookHash != fmt.Sprintf("%x", sha256.Sum256(ebook)) {
+		t.Fatal("wrong digest for independent book files")
+	}
+	files := []struct {
+		source, managed string
+		data            []byte
+	}{{audioSource, audioPath, audio}, {ebookSource, ebookPath, ebook}}
+	checkFiles := func(base string, linked bool) {
+		t.Helper()
+		for _, file := range files {
+			a, err := os.Stat(file.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(base, file.managed)
+			b, err := os.Stat(path)
+			if err != nil || os.SameFile(a, b) != linked {
+				t.Fatalf("%s: want hardlink=%t: %v", path, linked, err)
+			}
+			if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, file.data) {
+				t.Fatalf("unexpected content in %s: %v", path, err)
+			}
+		}
+	}
+	checkFiles(media, false)
 	decode(request("POST", "/api/v1/book-libraries/"+lib+"/export-sidecars", `{}`), 200)
 	bad := filepath.Join(source, "do-not-create")
 	decode(request("POST", "/api/v1/book-libraries/"+lib+"/migrations", fmt.Sprintf(`{"version":1,"target_storage_mode":"hardlink","managed_root":%q}`, bad)), 422)
@@ -1021,16 +1050,7 @@ func TestBookStorageMigrationFixture(t *testing.T) {
 	if job["status"] != "completed" {
 		t.Fatal(job)
 	}
-	for _, pair := range [][2]string{{audioSource, filepath.Join(target, audioPath)}, {ebookSource, filepath.Join(target, ebookPath)}} {
-		a, err := os.Stat(pair[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.Stat(pair[1])
-		if err != nil || !os.SameFile(a, b) {
-			t.Fatalf("not linked: %v", err)
-		}
-	}
+	checkFiles(target, true)
 	if _, err = os.Stat(filepath.Join(target, "books", lib, id, ".wildstring", "manifest.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -1039,14 +1059,7 @@ func TestBookStorageMigrationFixture(t *testing.T) {
 	if job["status"] != "completed" {
 		t.Fatal(job)
 	}
-	a, err := os.Stat(audioSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.Stat(filepath.Join(target, audioPath))
-	if err != nil || os.SameFile(a, b) {
-		t.Fatalf("copy did not break hardlink: %v", err)
-	}
+	checkFiles(target, false)
 	jobs := decode(request("GET", "/api/v1/book-libraries/"+lib+"/migrations", ""), 200)
 	if len(jobs["items"].([]any)) != 2 {
 		t.Fatal(jobs)
@@ -1083,8 +1096,12 @@ func TestBookStorageMigrationFixture(t *testing.T) {
 	if err = db.QueryRow(ctx, `SELECT state->>'status' FROM book_migration_jobs WHERE id=$1`, recoveryJob).Scan(&recoveredStatus); err != nil || recoveredStatus != "failed" {
 		t.Fatalf("recovery status %q %v", recoveredStatus, err)
 	}
-	after, err := os.ReadFile(audioSource)
-	if err != nil || !bytes.Equal(after, audio) {
-		t.Fatal("source changed")
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(target, file.managed), []byte("edited"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := os.ReadFile(file.source); err != nil || !bytes.Equal(after, file.data) {
+			t.Fatalf("source changed: %s: %v", file.source, err)
+		}
 	}
 }

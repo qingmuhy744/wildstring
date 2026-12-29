@@ -496,36 +496,43 @@ func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id strin
 	if err = storage.MkdirAll(dir, 0700); err != nil {
 		return out, err
 	}
-	temp := dir + "/." + importID(item.name, time.Now().UTC().Format(time.RFC3339Nano))
-	file, err := storage.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	var mode string
+	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
 		return out, err
 	}
-	defer storage.Remove(temp)
+	var size int64
+	var temp string
+	probe := in
 	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, hash), in)
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if err = errors.Join(copyErr, syncErr, closeErr); err != nil {
+	if mode == "hardlink" {
+		size, err = io.Copy(hash, in)
+	} else {
+		temp = dir + "/" + newID(".audio-")
+		probe, err = storage.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			return out, err
+		}
+		defer storage.Remove(temp)
+		size, err = copyIndependent(probe, in, hash)
+	}
+	if err == nil {
+		out, err = probeBookAudio(r.Context(), item.name, probe)
+	}
+	if probe != in {
+		err = errors.Join(err, probe.Sync(), probe.Close())
+	}
+	if err != nil {
 		return out, err
 	}
 	info, err := in.Stat()
 	if err != nil {
 		return out, err
 	}
-	if info.Size() != item.size || info.ModTime().UnixNano() != item.mtime {
+	if size != item.size || info.Size() != item.size || info.ModTime().UnixNano() != item.mtime {
 		return out, errors.New("source changed during copy")
-	}
-	out, err = probeBookAudio(r.Context(), filepath.Join(storage.Name(), temp), item.name, in)
-	if err != nil {
-		return out, err
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
 	final := dir + "/" + importID(item.name) + "-" + digest + strings.ToLower(filepath.Ext(item.name))
-	var mode string
-	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
-		return out, err
-	}
 	if mode == "hardlink" {
 		if err = linkBookFile(root, item.name, storage, final, in); err != nil {
 			return out, err
@@ -537,11 +544,15 @@ func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id strin
 	return out, nil
 }
 
-func probeBookAudio(ctx context.Context, path, name string, in *os.File) (bookAudioCopy, error) {
+func probeBookAudio(ctx context.Context, name string, in *os.File) (bookAudioCopy, error) {
 	var out bookAudioCopy
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		return out, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", path)
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", "/dev/fd/3")
+	cmd.ExtraFiles = []*os.File{in}
 	data, err := cmd.Output()
 	if err != nil {
 		return out, err
@@ -687,7 +698,35 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 		return false, false, err
 	}
 	defer in.Close()
-	data, err := io.ReadAll(io.LimitReader(in, 256<<20+1))
+	var mode string
+	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
+		return false, false, err
+	}
+	// Read the snapshot once so parsing, hashing and publication use the same bytes.
+	input := in
+	var snapshot string
+	if mode != "hardlink" {
+		dir := "books/" + library
+		if err = storage.MkdirAll(dir, 0700); err != nil {
+			return false, false, err
+		}
+		temp := dir + "/" + newID(".ebook-")
+		file, err := storage.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			return false, false, err
+		}
+		defer storage.Remove(temp)
+		cloned, err := cloneFile(file, in)
+		if cloned {
+			input, snapshot = file, temp
+		} else if err = errors.Join(err, file.Close()); err != nil {
+			return false, false, err
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(input, 256<<20+1))
+	if snapshot != "" {
+		err = errors.Join(err, input.Close())
+	}
 	if err != nil {
 		return false, false, err
 	}
@@ -695,7 +734,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	if err != nil {
 		return false, false, err
 	}
-	if int64(len(data)) != item.size || after.ModTime().UnixNano() != item.mtime {
+	if int64(len(data)) != item.size || after.Size() != item.size || after.ModTime().UnixNano() != item.mtime {
 		return false, false, errors.New("source changed during copy")
 	}
 	extension := strings.ToLower(filepath.Ext(item.name))
@@ -754,12 +793,13 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	if err = storage.MkdirAll(filepath.Dir(managed), 0700); err != nil {
 		return false, false, err
 	}
-	var mode string
-	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
-		return false, false, err
-	}
 	if mode == "hardlink" {
 		if err = linkBookFile(root, item.name, storage, managed, in); err != nil {
+			return false, false, err
+		}
+	} else if snapshot != "" {
+		// Publish the private clone without replacing an existing destination.
+		if err = storage.Link(snapshot, managed); err != nil {
 			return false, false, err
 		}
 	} else {

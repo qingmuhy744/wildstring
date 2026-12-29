@@ -39,9 +39,9 @@ func (imp *sqliteImporter) importTrackAssets(ctx context.Context, path, sidecarP
 	if err != nil {
 		return assets, err
 	}
-	info, probe, native, probeErr := probeAudioWithFallback(ctx, audio, size, format, path)
+	defer audio.Close()
+	info, probe, native, probeErr := probeAudioWithFallback(ctx, audio, size, format)
 	tags := readMusicAudioTags(audio, format, probe.Format.Tags)
-	audio.Close()
 	if err = copyMusicSidecars(source, managed, target, name, nil); err != nil {
 		return assets, err
 	}
@@ -64,7 +64,7 @@ func (imp *sqliteImporter) importTrackAssets(ctx context.Context, path, sidecarP
 		assets.cover, err = saveNativeCoverBytes(managed, media, info.CoverData, info.CoverExt)
 		assets.origin = "embedded"
 	case !native && probeErr == nil:
-		if data := readEmbeddedMusicCover(ctx, path, probe); len(data) > 0 {
+		if data := readEmbeddedMusicCover(ctx, audio, probe); len(data) > 0 {
 			assets.cover, err = saveNativeCoverBytes(managed, media, data, coverExt(data))
 			assets.origin = "embedded"
 		}

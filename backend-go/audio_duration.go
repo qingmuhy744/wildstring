@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -118,16 +119,18 @@ func probeAudioNative(r io.ReaderAt, size int64, format string) (nativeAudioInfo
 
 // probeAudioWithFallback tries pure-Go parsing first and falls back to ffprobe
 // only for unknown formats or files whose native metadata cannot be parsed.
-func probeAudioWithFallback(ctx context.Context, r io.ReaderAt, size int64, format, filePath string) (nativeAudioInfo, probeResult, bool, error) {
+func probeAudioWithFallback(ctx context.Context, r *os.File, size int64, format string) (nativeAudioInfo, probeResult, bool, error) {
 	if info, err := probeAudioNative(r, size, format); err == nil {
 		return info, info.toProbeResult(), true, nil
 	}
-	if filePath == "" {
-		return nativeAudioInfo{}, probeResult{}, false, errors.New("native audio probe failed")
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return nativeAudioInfo{}, probeResult{}, false, err
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", filePath).Output()
+	cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "/dev/fd/3")
+	cmd.ExtraFiles = []*os.File{r}
+	output, err := cmd.Output()
 	if err != nil {
 		return nativeAudioInfo{}, probeResult{}, false, fmt.Errorf("read audio metadata: %w", err)
 	}

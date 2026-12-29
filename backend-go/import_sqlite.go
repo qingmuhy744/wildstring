@@ -418,7 +418,7 @@ func (imp *sqliteImporter) transferMedia(src, dstRel string) (string, error) {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if _, err := io.Copy(tmp, in); err != nil {
+	if _, err := copyIndependent(tmp, in, nil); err != nil {
 		tmp.Close()
 		return "", err
 	}

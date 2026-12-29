@@ -102,7 +102,7 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 			}
 		}
 	}
-	roots, err := s.prepareMusicSources(r, input, id)
+	roots, err := s.prepareMusicSources(ctx, input, id)
 	if err != nil {
 		return err
 	}

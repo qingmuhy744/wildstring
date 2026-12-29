@@ -36,6 +36,24 @@ curl --fail http://127.0.0.1:18791/health/ready
 
 容器内的 `/music` 为只读来源。在管理中心创建音乐库，选择可读取的来源并发起导入。也可通过 `make docker-import LIBRARY=<库标识> SOURCE=/music` 导入。书籍来源与音乐来源分别挂载，托管目录和导入目录分开。
 
+### Docker 与 Btrfs
+
+音乐和书籍默认创建独立副本。Linux 上服务先尝试 `FICLONE`，副本拥有独立的文件身份，底层数据块可共享。若文件系统不支持、属性不兼容或来源与目标分属两个文件系统，按普通复制所需空间规划容量。权限不足、空间不足和 I/O 错误仍报告失败。写入副本时可能再分配空间，共享块无法替代异盘备份。
+
+以下示例适合下载区和托管区同在一个 Btrfs 文件系统的部署。在私有 Compose 覆盖文件中增加以下挂载，保留原有数据卷。先建立宿主目录，确保容器用户能读来源并能写托管父目录。
+
+```yaml
+services:
+  api:
+    volumes:
+      - /srv/media/downloads:/import:ro
+      - /srv/media/managed:/managed
+```
+
+建库时选择来源 `/import/music`、托管目录 `/managed/music`，书籍另用 `/import/books`、`/managed/books`。托管目录必须为空或尚不存在，两个目录不能相互包含。已有库请走存储迁移。Btrfs 在 Linux 5.18 起支持同一文件系统跨挂载点克隆，仍需来源和目标的校验与写时复制属性相容。详见 [Btrfs Reflink](https://btrfs.readthedocs.io/en/latest/Reflink.html)。在有已登记文件后，可按库[检测克隆能力](../contracts/storage-and-podcast-resources.md#独立副本的克隆检测)。
+
+只有明确选择硬链接，托管路径与来源才会指向同一个文件。该模式需要相同挂载点、文件系统和子卷，并具备创建链接的权限。单独挂载来源和目标即使设备号相同也可能无法建立硬链接。确实需要时，将共同父目录挂载一次，通过宿主权限限制导入源写入。不要为尝试硬链接而放宽下载区的权限。硬链接失败时检查挂载和文件属主，或改选独立副本。
+
 ## 检查与测试
 
 `make check` 运行静态检查，`make test-affected` 选择受影响的 Go、开发工具及浏览器用例。安装 Docker、FFmpeg、fpcalc、Poppler 和 Chromium（`make browser-install`）后运行 `make ci`。集成回归请使用[隔离测试库](../backend-go/README.md#验收入口)。浏览器测试和 Android 设备回归通过 Go 合成服务和独立 PostgreSQL 运行，测试数据在退出时释放。

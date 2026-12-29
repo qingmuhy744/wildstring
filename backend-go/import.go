@@ -103,46 +103,37 @@ type importEntry struct {
 	id     string
 }
 
-func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourceDir string) error {
+func importMusic(ctx context.Context, db *pgxpool.Pool, defaultMediaDir, library, sourceDir string) error {
 	var found bool
-	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM libraries WHERE id=$1 AND enabled)", library).Scan(&found); err != nil {
+	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l WHERE l.id=$1 AND l.enabled
+		AND NOT EXISTS(SELECT 1 FROM drive_music_libraries d WHERE d.library_id=l.id))`, library).Scan(&found); err != nil {
 		return err
 	}
 	if !found {
-		return errors.New("target library does not exist or is disabled")
+		return errors.New("import requires an enabled local music library")
 	}
-	mediaDir, err := filepath.EvalSymlinks(mediaDir)
+	media, err := os.OpenRoot(defaultMediaDir)
 	if err != nil {
 		return err
 	}
-	sourceDir, err = filepath.EvalSymlinks(sourceDir)
-	if err != nil {
+	defer media.Close()
+	s := server{db: db, media: media}
+	sourceDir = filepath.Clean(sourceDir)
+	if _, err := s.prepareMusicSources(ctx, localLibraryInput{SourceRoots: []string{sourceDir}}, library); err != nil {
 		return err
-	}
-	mediaDir, err = filepath.Abs(mediaDir)
-	if err != nil {
-		return err
-	}
-	sourceDir, err = filepath.Abs(sourceDir)
-	if err != nil {
-		return err
-	}
-	within := func(root, path string) bool {
-		rel, err := filepath.Rel(root, path)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
-	if within(mediaDir, sourceDir) || within(sourceDir, mediaDir) {
-		return errors.New("import source and managed media directories must be separate")
 	}
 	source, err := os.OpenRoot(sourceDir)
 	if err != nil {
 		return err
 	}
 	defer source.Close()
-	managed := filepath.Join(mediaDir, "imported", importID(library))
-	if err := os.MkdirAll(managed, 0700); err != nil {
+	target, err := s.openMusicImportTarget(ctx, library)
+	if err != nil {
 		return err
 	}
+	defer target.release()
+	mediaDir := target.storage.Name()
+	options := target.sourceOptions(source)
 	var entries []importEntry
 	err = fs.WalkDir(source.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -227,7 +218,7 @@ func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourc
 						r := ref
 						existing = &r
 					}
-					results[idx] = prepareTrackImport(ctx, source, mediaDir, managed, library, sourceDir, e.name, e.format, importOverrides{}, existing)
+					results[idx] = prepareTrackImport(ctx, source, mediaDir, target.managed, library, sourceDir, e.name, e.format, options, existing)
 				}
 			}()
 		}
@@ -477,24 +468,26 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	}
 	digest := sha256.New()
 	target := source
-	staged := name
-	if overrides.inPlace {
-		_, err = io.Copy(digest, in)
-	} else {
+	if !overrides.inPlace && existing == nil {
 		target, err = os.OpenRoot(managed)
 		if err != nil {
 			res.err = err
 			return res
 		}
 		defer target.Close()
+	}
+	var staged string
+	if overrides.inPlace || existing != nil || overrides.hardlinkSource != nil {
+		_, err = io.Copy(digest, in)
+	} else {
 		staged = newID(".import-") + "." + format
-		temp, createErr := target.OpenFile(staged, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		temp, createErr := target.OpenFile(staged, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if createErr != nil {
 			res.err = createErr
 			return res
 		}
 		defer target.Remove(staged)
-		_, copyErr := io.Copy(io.MultiWriter(temp, digest), in)
+		_, copyErr := copyIndependent(temp, in, digest)
 		err = errors.Join(copyErr, temp.Close())
 	}
 	if err != nil {
@@ -548,7 +541,7 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	}
 
 	tagFile := in
-	if !overrides.inPlace {
+	if staged != "" {
 		tagFile, err = target.Open(staged)
 		if err != nil {
 			res.err = err
@@ -556,9 +549,7 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		}
 		defer tagFile.Close()
 	}
-	audioPath := tagFile.Name()
-
-	nativeInfo, probe, usedNative, err := probeAudioWithFallback(ctx, tagFile, before.Size(), format, audioPath)
+	nativeInfo, probe, usedNative, err := probeAudioWithFallback(ctx, tagFile, before.Size(), format)
 	if err != nil {
 		res.err = err
 		return res
@@ -598,24 +589,33 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	if overrides.inPlace {
 		filename = name
 	} else if overrides.hardlinkSource != nil {
-		original, err := overrides.hardlinkSource.Open(name)
-		if err != nil {
-			res.err = err
-			return res
-		}
-		defer original.Close()
-		stat, err := original.Stat()
-		if err != nil || !stat.Mode().IsRegular() {
-			res.err = errors.New("source_changed")
-			return res
-		}
-		hash := sha256.New()
-		if _, err := io.Copy(hash, original); err != nil {
-			res.err = err
-			return res
+		original, stat := in, before
+		// An approved review is read from an independent snapshot. Link the
+		// original only after confirming that it still matches that snapshot.
+		if overrides.hardlinkSource != source {
+			original, err = overrides.hardlinkSource.Open(name)
+			if err != nil {
+				res.err = err
+				return res
+			}
+			defer original.Close()
+			stat, err = original.Stat()
+			if err != nil || !stat.Mode().IsRegular() {
+				res.err = errors.New("source_changed")
+				return res
+			}
+			hash := sha256.New()
+			if _, err := io.Copy(hash, original); err != nil {
+				res.err = err
+				return res
+			}
+			if hex.EncodeToString(hash.Sum(nil)) != sourceDigest {
+				res.err = errors.New("source_changed")
+				return res
+			}
 		}
 		after, err := original.Stat()
-		if err != nil || stat.Size() != after.Size() || !stat.ModTime().Equal(after.ModTime()) || hex.EncodeToString(hash.Sum(nil)) != sourceDigest {
+		if err != nil || stat.Size() != after.Size() || !stat.ModTime().Equal(after.ModTime()) {
 			res.err = errors.New("source_changed")
 			return res
 		}
@@ -682,7 +682,7 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	} else if usedNative {
 		cover, coverSource, err = importSidecarCover(source, managed, media, name)
 	} else {
-		cover, coverSource, err = importMusicCover(ctx, source, audioPath, managed, media, name, probe)
+		cover, coverSource, err = importMusicCover(ctx, source, tagFile, managed, media, name, probe)
 	}
 	if err != nil {
 		res.err = err
@@ -942,7 +942,7 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	if input.Name == "" || len([]rune(input.Name)) > 120 {
 		return failure(422, "invalid_library_name")
 	}
-	roots, err := s.prepareMusicSources(r, input, "")
+	roots, err := s.prepareMusicSources(r.Context(), input, "")
 	if err != nil {
 		return err
 	}
