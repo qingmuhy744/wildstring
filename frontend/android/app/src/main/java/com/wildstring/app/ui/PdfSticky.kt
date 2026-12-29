@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -382,13 +383,13 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
         Surface(pane.testTag("sticky-pane"), content = edit)
     } else {
         Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            if (fullScreen) Surface(Modifier.fillMaxSize().testTag("sticky-expanded")) {
-                Box(Modifier.safeDrawingPadding()) { edit() }
-            } else Surface(
-                Modifier.safeDrawingPadding().imePadding().padding(12.dp).widthIn(max = if (handwriting) 680.dp else 520.dp)
-                    .fillMaxWidth().testTag("sticky-window"),
-                shape = MaterialTheme.shapes.extraLarge, content = edit,
-            )
+            // Keep the same Ink view attached while the dialog changes size.
+            val window = if (fullScreen) Modifier.fillMaxSize().testTag("sticky-expanded")
+                else Modifier.safeDrawingPadding().imePadding().padding(12.dp)
+                    .widthIn(max = if (handwriting) 680.dp else 520.dp).fillMaxWidth().testTag("sticky-window")
+            Surface(window, shape = if (fullScreen) RectangleShape else MaterialTheme.shapes.extraLarge) {
+                Box(if (fullScreen) Modifier.safeDrawingPadding() else Modifier) { edit() }
+            }
         }
     }
     if (recognizing) StickyRecognition(strokes, transcript, { recognizing = false }) { result ->

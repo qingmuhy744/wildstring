@@ -81,6 +81,38 @@ class PdfInputFrameTest {
         assertEquals(255, Color.alpha(crop.getPixel(crop.width / 2, crop.height / 2)))
     }
 
+    @Test fun stickyWaitsForFingerIntentButStartsStylusInkImmediately() {
+        compose.activityRule.scenario.onActivity { activity ->
+            var saved = 0
+            val pad = StickyInkView(activity, StickyViewport()) { saved = it.size; true }
+            activity.addContentView(pad, FrameLayout.LayoutParams(600, 300))
+            pad.layout(0, 0, 600, 300)
+            val frame = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(frame)
+            fun tap(tool: Int, x: Int) {
+                pad.draw(canvas)
+                val blank = frame.getPixel(x, 100)
+                val down = SystemClock.uptimeMillis()
+                val pointer = MotionEvent.PointerProperties().apply { id = 0; toolType = tool }
+                val point = MotionEvent.PointerCoords().apply { this.x = x.toFloat(); y = 100f; pressure = .5f }
+                val stylus = tool == MotionEvent.TOOL_TYPE_STYLUS
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val e = MotionEvent.obtain(down, if (action == MotionEvent.ACTION_DOWN) down else down + 10L, action, 1, arrayOf(pointer), arrayOf(point),
+                        0, 0, 1f, 1f, 0, 0, if (stylus) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN, 0)
+                    pad.onTouchEvent(e)
+                    e.recycle()
+                    pad.draw(canvas)
+                    assertEquals(stylus || action == MotionEvent.ACTION_UP, frame.getPixel(x, 100) != blank)
+                }
+            }
+            tap(MotionEvent.TOOL_TYPE_FINGER, 100)
+            assertEquals(1, saved)
+            tap(MotionEvent.TOOL_TYPE_STYLUS, 200)
+            assertEquals(2, saved)
+            frame.recycle()
+        }
+    }
+
     @Test fun unifiedJetInkHandoffScratchEraseAndZoomStayContinuous() {
         compose.activityRule.scenario.onActivity { activity ->
             val store = activity.getSharedPreferences("frame-pens", 0)

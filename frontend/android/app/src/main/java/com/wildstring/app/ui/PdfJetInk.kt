@@ -59,14 +59,41 @@ internal fun drawJetStrokePaths(
     }
 }
 
-/** Always-on Jetpack Ink renderer and low-latency front layer in 800-unit page-width space. */
-internal class PdfJetInk(private val host: FrameLayout, private val aspect: Float) {
-    private val front = InProgressStrokesView(host.context)
+/** Jetpack Ink paths shared by the page and the resizable note canvas. */
+internal open class InkStrokeRenderer(protected val aspect: Float) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val scratchPath = Path()
     private val transform = Matrix()
+    protected var rendered = IdentityHashMap<PdfStroke, CachedJetInk>()
+
+    fun retain(strokes: List<PdfStroke>) {
+        val next = IdentityHashMap<PdfStroke, CachedJetInk>()
+        for (stroke in strokes) rendered[stroke]?.let { next[stroke] = it }
+        rendered = next
+    }
+
+    open fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float = 0f, dy: Float = 0f) {
+        val cached = rendered.getOrPut(stroke) { extractJetStrokePaths(InkCodec.toJetStroke(stroke)) }
+        transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
+        transform.postTranslate(paper.left + dx * paper.width(), paper.top + dy * paper.height())
+        // Draw PartitionedMesh outlines via Skia Path instead of Canvas.drawMesh to avoid FP16 UByte3 unpacking artifacts.
+        drawJetStrokePaths(canvas, cached, transform, fillPaint, scratchPath)
+    }
+
+    fun drawPreview(canvas: Canvas, paper: RectF, pen: PdfBrush, samples: List<InkSample>) {
+        if (samples.isEmpty()) return
+        val batch = InkCodec.buildBatch(samples, aspect)
+        val preview = Stroke(pen.toJetBrush(), batch)
+        transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
+        transform.postTranslate(paper.left, paper.top)
+        drawJetStrokePaths(canvas, extractJetStrokePaths(preview), transform, fillPaint, scratchPath)
+    }
+}
+
+/** Page drawing also uses a low-latency front layer until each stroke is handed off. */
+internal class PdfJetInk(private val host: FrameLayout, aspect: Float) : InkStrokeRenderer(aspect) {
+    private val front = InProgressStrokesView(host.context)
     private val frontPaper = RectF()
-    private var rendered = IdentityHashMap<PdfStroke, CachedJetInk>()
     private val pending = mutableMapOf<InProgressStrokeId, PdfStroke>()
     private var id: InProgressStrokeId? = null
     private var sent = 0
@@ -237,27 +264,8 @@ internal class PdfJetInk(private val host: FrameLayout, private val aspect: Floa
         host.removeView(front)
     }
 
-    fun retain(strokes: List<PdfStroke>) {
-        val next = IdentityHashMap<PdfStroke, CachedJetInk>()
-        for (stroke in strokes) rendered[stroke]?.let { next[stroke] = it }
-        rendered = next
-    }
-
-    fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float = 0f, dy: Float = 0f) {
+    override fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float, dy: Float) {
         if (canvas.isHardwareAccelerated && frontPaper == paper && pending.values.any { it === stroke }) return
-        val cached = rendered.getOrPut(stroke) { extractJetStrokePaths(InkCodec.toJetStroke(stroke)) }
-        transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
-        transform.postTranslate(paper.left + dx * paper.width(), paper.top + dy * paper.height())
-        // Draw PartitionedMesh outlines via Skia Path instead of Canvas.drawMesh to avoid FP16 UByte3 unpacking artifacts.
-        drawJetStrokePaths(canvas, cached, transform, fillPaint, scratchPath)
-    }
-
-    fun drawPreview(canvas: Canvas, paper: RectF, pen: PdfBrush, samples: List<InkSample>) {
-        if (samples.isEmpty()) return
-        val batch = InkCodec.buildBatch(samples, aspect)
-        val preview = Stroke(pen.toJetBrush(), batch)
-        transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
-        transform.postTranslate(paper.left, paper.top)
-        drawJetStrokePaths(canvas, extractJetStrokePaths(preview), transform, fillPaint, scratchPath)
+        super.draw(canvas, paper, stroke, dx, dy)
     }
 }
