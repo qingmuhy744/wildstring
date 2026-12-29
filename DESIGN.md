@@ -113,7 +113,8 @@
     - `我的音乐`: `全部歌曲`, `专辑`, `艺人`, `歌单`, `我喜欢`, `收听记录`, `离线音乐`
     - `工具`: `助手`, `整理`
   - Bottom pinned area: `管理中心` (for managers), `个人设置`, `快捷键 ?` (opens the two-column non-scrolling shortcut help modal with macOS physical key notes where applicable; also linked from Personal Settings → About), compact appearance cycle toggle + `退出 ↗`.
-- **Web 与 PWA 管理中心** 从侧栏直接进入上次访问的子页，按当前站点和账号在本机记忆。首次进入或子页不可用时显示「概览」。通知、书库、曲库及授权回调指定的目标优先。宽度大于 760px 时在左侧切换分类，其他宽度在顶部下拉选择。切换分类或子页时返回入口与分类控件保持原位，浏览器历史只保留本次进入的一条记录，返回一次回到来处。个人设置保留分类目录。
+- **Web 与 PWA 个人设置和管理中心** 从侧栏直接进入上次访问的子页，按当前站点和账号在本机分别记忆。首次进入或子页不可用时，个人设置显示「账号与安全」，管理中心显示「概览」或首个有权访问的分类。通知、书库、曲库及授权回调指定的目标优先。宽度大于 760px 时在左侧切换分类，其他宽度在顶部下拉选择。切换分类或子页时返回入口与分类控件保持原位，浏览器历史只保留本次进入的一条记录，返回一次回到来处。
+- **Web 歌曲列表** 的右键菜单与行尾更多操作共用动作、授权和选择范围。鼠标右键、触控板双指点击在命中位置打开，靠近窗口边缘时避让。输入框、选中文字与列表外空白保留浏览器菜单。Ctrl 或 ⌘ 单击切换选中，Shift 单击连续选择。多选操作条浮在底部播放器上方，给末行留出可滚动空间，进入和退出多选均保持曲目位置。歌单的整单操作放在更多菜单。
 - **Main Content Area (`flex: 1`, `background: var(--bg)`)**:
   - Content max-width `1180px` (`860px` for reading-heavy podcast detail panes), `24px` horizontal padding.
 - **Right Inspector & Queue Overlay**:
