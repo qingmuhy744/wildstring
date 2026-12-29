@@ -1,6 +1,9 @@
 package com.wildstring.app
 
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.activity.compose.setContent
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
@@ -9,18 +12,18 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.ui.WildStringApp
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -564,9 +567,21 @@ class AgentWorkspaceTest {
             assertFalse(fixture.requests.any { it.first.endsWith("/messages") })
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Test fun composingRewritingAndNewlinesWaitForExplicitSendAndFailureKeepsDraft() {
         val vm = vm()
         Fixture().use { fixture -> try {
+            // Only the test IME should own the composing region. Hiding a real keyboard
+            // while it attaches can finish composition before the test confirms the candidate.
+            val ime = java.util.concurrent.atomic.AtomicReference<InputConnection>()
+            compose.runOnIdle {
+                compose.activity.setContent {
+                    InterceptPlatformTextInput(interceptor = { request, _ ->
+                        ime.set(request.createInputConnection(EditorInfo()))
+                        awaitCancellation()
+                    }) { WildStringApp(vm) }
+                }
+            }
             connect(vm, fixture)
             val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
             compose.runOnIdle { vm.settings.appearance(theme) }
@@ -576,14 +591,8 @@ class AgentWorkspaceTest {
             val input = compose.onNodeWithTag("agent-chat-input")
             val send = compose.onNodeWithTag("agent-chat-send")
             input.performClick().assertIsFocused()
-            // Let the system IME finish attaching before taking over its connection.
-            val view = compose.runOnIdle { requireNotNull(compose.activity.currentFocus) }
-            val ime = WindowInsetsCompat.Type.ime()
-            compose.runOnIdle { ViewCompat.getWindowInsetsController(view)?.hide(ime) }
-            compose.waitUntil(10_000) {
-                compose.runOnIdle { ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == false }
-            }
-            val connection = compose.runOnIdle { requireNotNull(view.onCreateInputConnection(EditorInfo())) }
+            compose.waitUntil(10_000) { ime.get() != null }
+            val connection = requireNotNull(ime.get())
             compose.runOnIdle {
                 connection.commitText("海边的风", 1)
                 connection.setComposingText("hen", 1)
