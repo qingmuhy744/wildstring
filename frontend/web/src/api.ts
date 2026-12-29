@@ -1,6 +1,6 @@
 import i18n from './i18n';
 import type { LanguagePreference } from './i18n';
-import { selectedLibrary, libraryUser } from './library-context';
+import { selectedLibrary, managementLibrary, libraryUser } from './library-context';
 
 export interface Track {
   id: string;
@@ -130,7 +130,11 @@ export async function api<T>(
   readStream?: (body: ReadableStream<Uint8Array>, checkAccount: () => void) => Promise<T>,
 ): Promise<T> {
   const expectedOwner = libraryUser();
-  const libraryId = options.libraryId ?? selectedLibrary();
+  const libraryId =
+    options.libraryId ??
+    (path.startsWith('/manage/') || path.startsWith('/agent/metadata-review')
+      ? managementLibrary()
+      : selectedLibrary());
   const timeoutMs = options.timeoutMs ?? 20000;
   const controller = new AbortController();
   let timedOut = false;

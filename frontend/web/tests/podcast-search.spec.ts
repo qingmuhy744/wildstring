@@ -356,8 +356,8 @@ test('切换目标库重读预览，已关注的节目也能向其他库提交�
       expect(submissions).toContainEqual(
         expect.objectContaining({ library_id: library.id, status: 'pending' }),
       );
-      await manageTab(listener, '库内节目');
-      const scope = listener.getByRole('region', { name: '库内节目' });
+      await manageTab(listener, '节目管理');
+      const scope = listener.getByRole('region', { name: '节目管理' });
       await expect(scope.getByText('午后广播测试')).toBeVisible();
       await expect(listener.getByRole('button', { name: '共享音频管理' })).toHaveCount(0);
       await scope.getByRole('button', { name: '午后广播测试的更多操作' }).click();

@@ -157,8 +157,8 @@ test('零音乐库冷启动、管理页无阻塞切换、首库自选硬链建�
     await expect(page.getByLabel('选择音乐库', { exact: true })).toHaveCount(0);
     await captureThemes(page, 'zero-overview');
 
-    await manageTab(page, '全服节目');
-    await expect(page.getByRole('heading', { name: '全服节目', exact: true })).toBeVisible();
+    await manageTab(page, '节目管理');
+    await expect(page.getByRole('heading', { name: '节目管理', exact: true })).toBeVisible();
 
     await manageTab(page, '书库与存储');
     await expect(page.getByRole('region', { name: '书库与存储配置', exact: true })).toBeVisible();

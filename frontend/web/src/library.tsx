@@ -9,7 +9,12 @@ import { trackUnavailableReason } from './api';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
 import { CatalogSortControl, useCatalogSorting } from './catalog-sort';
-import { bindLibraryUser, selectLibrary, selectedLibrary } from './library-context';
+import {
+  bindLibraryUser,
+  selectLibrary,
+  selectedLibrary,
+  managementLibrary,
+} from './library-context';
 import { OrganizeIntake, type IntakeLocation } from './organize-intake';
 import { AddMusic } from './music-libraries';
 import { hasRole, Spaces, useSharingResource, type Sharing, type Space } from './sharing';
@@ -379,9 +384,6 @@ export function Library({
   const canManageTrack = (track: Track) => musicRole(track) === 'manager';
   const canImport = spaces.some((item) => item.kind !== 'podcast' && item.role === 'manager');
   const canManage = owner || spaces.some((item) => item.role === 'manager');
-  const canManageMusic = spaces.some(
-    (item) => item.kind === 'music' && item.id === selectedLibrary() && item.role === 'manager',
-  );
   const offlineStart = usingOfflineAccess() || !navigator.onLine;
   const [manageOpen, setManageOpen] = useState(
     () =>
@@ -551,7 +553,9 @@ export function Library({
         setMetadataReviewBatch(batchId);
         return;
       }
-      if (action.params?.library_id) selectLibrary(action.params.library_id);
+      if (action.params?.library_id) {
+        writePreference('wildstring:management-library:music', action.params.library_id);
+      }
       setManagementAction({ type: 'metadata-center', batchId });
       openManagement('jobs');
       return;
@@ -2167,21 +2171,22 @@ export function Library({
               revision={revision}
               onBack={closeSettingsWorkspace}
               canEditTrack={canEditTrack}
-              canManageMusic={canManageMusic}
               onEdit={setEditingTrack}
               onChanged={refreshLibrary}
               onRefresh={() =>
                 setMetadataRefresh({
                   scope: 'library',
-                  libraryId: selectedLibrary(),
+                  libraryId: managementLibrary(),
                   label: t('library.entireLibrary'),
                 })
               }
               onViewPodcast={openPodcastShow}
               onOpenAlbums={() => {
+                const id = managementLibrary();
                 rememberLocation();
                 switchView('albums', false);
-                setTemporary({ kind: 'music', id: selectedLibrary() });
+                selectLibrary(id);
+                setTemporary({ kind: 'music', id });
               }}
               onOpenMusicLibrary={(id) => {
                 setFocusPodcastId(null);

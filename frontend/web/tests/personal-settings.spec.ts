@@ -225,7 +225,7 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await leaveSettings(page);
   await section(page, '管理中心');
   await expect(sidebar.getByRole('button', { name: '播客', exact: true })).toHaveCount(0);
-  await manageTab(page, '全服节目');
+  await manageTab(page, '节目管理');
   await expect(page.locator('.management .settings-content')).toHaveAccessibleName('播客');
   await leaveSettings(page);
   await signOut(page);

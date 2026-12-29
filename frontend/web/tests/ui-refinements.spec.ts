@@ -182,32 +182,34 @@ test('点击侧边栏撒野品牌进入发现页且不触发整页刷新', async
 
 test('管理中心播客下载管理近期已完成配色温润且高对比度', async ({ page }, info) => {
   if (info.project.name !== 'desktop') return;
-  await page.route('**/api/v1/podcasts/downloads/queue', (route) =>
-    route.fulfill({
-      json: {
-        active_count: 0,
-        queued_count: 0,
-        failed_count: 0,
-        total_pending: 0,
-        downloading: [],
-        queued: [],
-        recent_completed: [
-          {
-            episode_id: 'ep-1',
-            episode_title: '中国社保太“欺负”：大陆该跟中华民国学点什么？【王局拍案播客】',
-            podcast_title: "王志安的播客Wang's Podcast",
-            status: 'completed',
-          },
-          {
-            episode_id: 'ep-2',
-            episode_title: '责任全在美方',
-            podcast_title: "王志安的播客Wang's Podcast",
-            status: 'completed',
-          },
-        ],
-        failed: [],
-      },
-    }),
+  await page.route(
+    (url) => url.pathname === '/api/v1/podcasts/downloads/queue',
+    (route) =>
+      route.fulfill({
+        json: {
+          active_count: 0,
+          queued_count: 0,
+          failed_count: 0,
+          total_pending: 0,
+          downloading: [],
+          queued: [],
+          recent_completed: [
+            {
+              episode_id: 'ep-1',
+              episode_title: '中国社保太“欺负”：大陆该跟中华民国学点什么？【王局拍案播客】',
+              podcast_title: "王志安的播客Wang's Podcast",
+              status: 'completed',
+            },
+            {
+              episode_id: 'ep-2',
+              episode_title: '责任全在美方',
+              podcast_title: "王志安的播客Wang's Podcast",
+              status: 'completed',
+            },
+          ],
+          failed: [],
+        },
+      }),
   );
   await login(page);
   await manageTab(page, '下载管理');

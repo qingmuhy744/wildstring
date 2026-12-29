@@ -31,6 +31,93 @@ async function manage(page: Page) {
   return page.getByRole('region', { name: '音乐库配置', exact: true });
 }
 
+test('管理中心按媒体记住范围，汇总可浏览，写入须选库', async ({ page }, info) => {
+  const music = await owner(page);
+  const id = music.find((item) => item.name === '古典测试库')!.id;
+  const center = page.locator('.management');
+  const selector = (name: string) => center.getByRole('combobox', { name, exact: true });
+  const picker = selector('选择音乐库');
+  const shelves: string[] = [];
+  const display = (displayed: boolean) =>
+    page.request.put('/api/v1/sharing/music/' + id + '/display', { headers, data: { displayed } });
+  try {
+    for (const name of ['散文集', '冬季随笔']) {
+      const created = await page.request.post('/api/v1/book-libraries', {
+        headers,
+        data: { name },
+      });
+      expect(created.status()).toBe(201);
+      const { id: library_id } = await created.json();
+      shelves.push(library_id);
+      const result = await page.request.post('/api/v1/books', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: name + '.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('第一章\n冬日阳光。'),
+          },
+        },
+      });
+      expect(result.ok()).toBeTruthy();
+    }
+    expect((await display(false)).ok()).toBeTruthy();
+    await page.reload();
+    await manageTab(page, '概览');
+    await expect(picker).toHaveValue('');
+    await expect(picker.locator('option:checked')).toHaveText('全部音乐库');
+    await expect(
+      center.getByRole('region', { name: '曲库概览' }).locator('strong').first(),
+    ).toHaveText('3');
+    await expect(center.getByRole('region', { name: '按文件夹批量整理' })).toHaveCount(0);
+    await captureThemes(page, picker, info, 'all-music', { viewport: true });
+    await manageTab(page, '歌曲信息');
+    await expect(center.getByText('跨库测试曲', { exact: true })).toBeVisible();
+    await expect(center.getByRole('button', { name: '编辑 跨库测试曲' })).toHaveCount(0);
+    await center.getByRole('button', { name: '古典测试库', exact: true }).click();
+    await expect(picker).toHaveValue(id);
+    await expect(center.getByRole('button', { name: '编辑 跨库测试曲' })).toBeVisible();
+    await picker.selectOption('');
+    await manageTab(page, '导入与整理');
+    await expect(center.getByText('请先选择一个音乐库。')).toBeVisible();
+    await picker.selectOption(id);
+    await expect(center.getByRole('button', { name: '导入与整理', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await manageTab(page, '歌曲信息');
+    await expect(center.getByRole('button', { name: '编辑 跨库测试曲' })).toBeVisible();
+    await expect(center.getByText('晴天测试曲', { exact: true })).toHaveCount(0);
+    await manageTab(page, '书目');
+    const books = selector('选择书库');
+    await expect(books).toHaveValue('');
+    await expect(
+      center.locator('.manage-track-list strong').filter({ hasText: '冬季随笔' }),
+    ).toBeVisible();
+    await captureThemes(page, books, info, 'all-books', { viewport: true });
+    await books.selectOption(shelves[0]);
+    await expect(center.locator('.manage-track-list li')).toHaveCount(1);
+    await expect(center.locator('.manage-track-list')).toContainText('散文集');
+    await manageTab(page, '节目管理');
+    await expect(center.getByRole('heading', { name: '节目管理' })).toBeVisible();
+    await expect(selector('选择播客库')).toHaveCount(0);
+    await manageTab(page, '概览');
+    await expect(picker).toHaveValue(id);
+    await page.reload();
+    await expect(picker).toHaveValue(id);
+    await picker.selectOption('');
+    await manageTab(page, '书目');
+    await expect(books).toHaveValue(shelves[0]);
+    await leaveSettings(page);
+    await expect(page.getByRole('table', { name: '歌曲列表' })).not.toContainText('跨库测试曲');
+  } finally {
+    await display(true);
+    for (const shelf of shelves)
+      await page.request.delete('/api/v1/book-libraries/' + shelf, { headers });
+  }
+});
+
 test('切换音乐库保留获授权的播放，跨库歌单统一显示', async ({ page }, info) => {
   const libraries = await owner(page);
   const classical = libraries.find((item) => item.name === '古典测试库')!;
@@ -59,6 +146,17 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   await page.getByRole('combobox', { name: '筛选音乐库' }).selectOption(classical.id);
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(2);
   await expect(page.getByRole('table', { name: '歌曲列表' })).toContainText('跨库测试曲');
+  await expect(page.getByRole('region', { name: '音乐播放器', exact: true })).toContainText(
+    '晴天测试曲',
+  );
+  await section(page, '管理中心');
+  await manageTab(page, '概览');
+  const range = page.getByRole('combobox', { name: '选择音乐库' });
+  await expect(range).toHaveValue('');
+  await range.selectOption(libraries.find((l) => l.id !== classical.id)!.id);
+  await expect(page.getByRole('region', { name: '按文件夹批量整理' })).toBeVisible();
+  await leaveSettings(page);
+  await expect(page.getByRole('combobox', { name: '筛选音乐库' })).toHaveValue(classical.id);
   await expect(page.getByRole('region', { name: '音乐播放器', exact: true })).toContainText(
     '晴天测试曲',
   );

@@ -4,7 +4,7 @@ import { HelpText } from './desktop-help';
 import { hints } from './help-content';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from './icons';
-import { selectedLibrary } from './library-context';
+import { managementLibrary } from './library-context';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, eventId } from './api';
 import type { AgentDraft, AgentPage } from './agent-api';
@@ -690,7 +690,7 @@ export function MetadataReviewWorkbench({
       }
     : {
         scope: 'library' as const,
-        libraryId: selectedLibrary(),
+        libraryId: managementLibrary(),
         label: t('metadataReview.library'),
       };
   const coverTracks = current?.album_id

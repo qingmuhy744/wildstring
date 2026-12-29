@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { selectedLibrary } from './library-context';
+import { managementLibrary } from './library-context';
 import { Icon } from './icons';
 import { SharingDialog, type Space } from './sharing';
 import {
@@ -58,7 +58,7 @@ export function MusicUploader({
   useEffect(() => () => active.current?.abort(), []);
 
   const target = dialog?.targets.find((space) => space.id === destination);
-  const libraryId = dialog ? target?.id : selectedLibrary();
+  const libraryId = dialog ? target?.id : managementLibrary();
   const locked = uploading || reading;
   const canPick = canImport && !locked && !!libraryId;
   const accept = dialog

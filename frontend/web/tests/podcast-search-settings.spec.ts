@@ -92,7 +92,7 @@ for (const role of ['manager', 'editor'] as const)
     expect((await page.request.get('/api/v1/podcasts/identity/backfill')).status()).toBe(403);
   });
 
-test('全服节目忽略个人隐藏，读取失败不显示零计数，选库后只移除该库的节目', async ({
+test('节目管理忽略个人隐藏，读取失败不显示零计数，选库后只移除该库的节目', async ({
   page,
 }, info) => {
   await login(page);
@@ -116,16 +116,16 @@ test('全服节目忽略个人隐藏，读取失败不显示零计数，选库�
       (route) => route.fulfill({ status: 503, json: { detail: 'unavailable' } }),
       { times: 1 },
     );
-    await manageTab(page, '全服节目');
-    const all = page.getByRole('region', { name: '全服节目管理' });
+    await manageTab(page, '节目管理');
+    const all = page.getByRole('region', { name: '节目管理' });
     await expect(all.getByRole('alert')).toBeVisible();
     await expect(all.getByText('节目总数')).toHaveCount(0);
     await expect(all.getByText('当前筛选条件下没有节目。')).toHaveCount(0);
     await all.getByRole('button', { name: '重试' }).click();
     await expect(all.getByText('午后广播测试')).toBeVisible();
     await expect(all.getByRole('button', { name: '同步活跃节目' })).toHaveCount(0);
-    const scoped = page.getByRole('region', { name: '库内节目' });
-    const picker = page.getByRole('combobox', { name: '播客库' });
+    const scoped = page.getByRole('region', { name: '节目管理' });
+    const picker = page.getByRole('combobox', { name: '选择播客库' });
     await picker.selectOption(library.id);
     await expect(scoped.getByText('午后广播测试')).toHaveCount(0);
     await expect(scoped.getByRole('button', { name: '全部 (0)' })).toBeVisible();

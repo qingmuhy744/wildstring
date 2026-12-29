@@ -2,7 +2,7 @@ import { visibleInterval } from './visible-interval';
 import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { PodcastAdminScope, libraryQuery } from './podcast-libraries';
+import { type PodcastLibrary, libraryQuery } from './podcast-libraries';
 import { api } from './api';
 import { Icon } from './icons';
 import type { DownloadQueueInfo, DownloadTaskItem } from './podcasts';
@@ -47,17 +47,9 @@ export function localizeTaskError(t: TFunction, error?: string | null): string {
   return error;
 }
 
-export function PodcastDownloadManager({ owner }: { owner: boolean }) {
-  return (
-    <PodcastAdminScope owner={owner}>
-      {(library) => (
-        <DownloadQueue key={library?.id} query={library ? libraryQuery(library.id) : ''} />
-      )}
-    </PodcastAdminScope>
-  );
-}
-
-function DownloadQueue({ query }: { query: string }) {
+export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }) {
+  const query = library ? libraryQuery(library.id) : '';
+  const canManage = library?.role === 'manager';
   const { t } = useTranslation();
   const [notice, showNotice] = useState('');
   const [queueInfo, setQueueInfo] = useState<DownloadQueueInfo | null>(null);
@@ -186,15 +178,17 @@ function DownloadQueue({ query }: { query: string }) {
           <div className="queue-block">
             <h4>
               <span>{t('podcastDownloads.failedCount', { count: queueInfo.failed.length })}</span>
-              <button
-                type="button"
-                className="podcast-toolbar-btn"
-                disabled={retryingFailed}
-                onClick={handleRetryFailed}
-              >
-                <Icon name="refresh" />{' '}
-                {retryingFailed ? t('podcastDownloads.retrying') : t('podcastDownloads.retryAll')}
-              </button>
+              {canManage && (
+                <button
+                  type="button"
+                  className="podcast-toolbar-btn"
+                  disabled={retryingFailed}
+                  onClick={handleRetryFailed}
+                >
+                  <Icon name="refresh" />{' '}
+                  {retryingFailed ? t('podcastDownloads.retrying') : t('podcastDownloads.retryAll')}
+                </button>
+              )}
             </h4>
             <div className="queue-cards-group">
               {queueInfo.failed.map((task) => (
@@ -204,13 +198,15 @@ function DownloadQueue({ query }: { query: string }) {
                     <div className="queue-task-sub">{task.podcast_title}</div>
                     <div className="queue-task-error">{localizeTaskError(t, task.error)}</div>
                   </div>
-                  <button
-                    type="button"
-                    className="queue-retry-single-btn"
-                    onClick={() => void handleRetryDownload(task)}
-                  >
-                    {t('podcastDownloads.retry')}
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      className="queue-retry-single-btn"
+                      onClick={() => void handleRetryDownload(task)}
+                    >
+                      {t('podcastDownloads.retry')}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -305,9 +301,11 @@ function DownloadQueue({ query }: { query: string }) {
                   count: queueInfo.recent_completed.length,
                 })}
               </span>
-              <button type="button" className="queue-clear-btn" onClick={handleClearCompleted}>
-                {t('podcastDownloads.clearRecords')}
-              </button>
+              {canManage && (
+                <button type="button" className="queue-clear-btn" onClick={handleClearCompleted}>
+                  {t('podcastDownloads.clearRecords')}
+                </button>
+              )}
             </h4>
             <div className="queue-cards-group">
               {queueInfo.recent_completed.map((task) => (
