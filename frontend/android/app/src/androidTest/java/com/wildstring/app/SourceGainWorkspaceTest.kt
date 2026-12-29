@@ -34,6 +34,7 @@ class SourceGainWorkspaceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private class Fixture : AutoCloseable {
         val server = MockWebServer()
+        val lyricsTrack = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000, albumId = "album-one", libraryId = "music-one")
         val paths = java.util.concurrent.ConcurrentLinkedQueue<String>()
         @Volatile var album = 0.0; @Volatile var track = 0.0
         var albumVersion = 0; var trackVersion = 0
@@ -65,6 +66,7 @@ class SourceGainWorkspaceTest {
                 when {
                     path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"source-alice","username":"alice","profile":"owner"}}""")
                     path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=source-alice; Path=/; Max-Age=3600")
+                    path == "/api/v1/libraries" -> json("""[{"id":"music-one","name":"合成曲库","enabled":true,"displayed":true,"role":"editor"}]""")
                     path == "/api/v1/auth/avatar/info" -> json("""{"version":${avatarVersion()?.let { "\"$it\"" } ?: "null"}}""")
                     path == "/api/v1/manage/tracks/song-one/lyrics" -> json("""{"version":1,"file_version":"fixture-file","text":"","effective":{"kind":"none","lines":[]},"selected_candidate":${if (lyricApplyBody == null) "null" else "{}"}}""")
                     path == "/api/v1/manage/tracks/song-one/online-lyrics" -> {
@@ -137,7 +139,7 @@ class SourceGainWorkspaceTest {
         org.junit.Assume.assumeTrue(compose.activity.resources.configuration.run { screenWidthDp >= 840 && screenHeightDp >= 600 })
         Fixture().use { fixture ->
             val vm = connect(fixture)
-            val track = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000)
+            val track = fixture.lyricsTrack
             val dark = mutableStateOf(false)
             val open = mutableStateOf(true)
             compose.runOnUiThread {
@@ -195,7 +197,7 @@ class SourceGainWorkspaceTest {
     @Test fun singleTrackOnlineLyricsSearchPreviewAndApply() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
-            val track = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000, albumId = "album-one")
+            val track = fixture.lyricsTrack
             val open = mutableStateOf(true)
             compose.runOnUiThread {
                 compose.activity.setContent {
