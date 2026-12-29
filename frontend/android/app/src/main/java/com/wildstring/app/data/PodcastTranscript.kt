@@ -47,8 +47,8 @@ data class EpisodeTranscriptResponse(
     @SerializedName("episode_id") val episodeId: String = "",
     val status: String = "none",
     @SerializedName("can_transcribe") val canTranscribe: Boolean = false,
-    @SerializedName("configured_workers") val configuredWorkers: Int = 0,
-    @SerializedName("online_workers") val onlineWorkers: Int = 0,
+    @SerializedName("transcription_available") val transcriptionAvailable: Boolean = false,
+    @SerializedName("transcription_online") val transcriptionOnline: Boolean = false,
     val job: TranscriptionJobState? = null,
     val transcript: ServerTranscriptBody? = null,
 ) {

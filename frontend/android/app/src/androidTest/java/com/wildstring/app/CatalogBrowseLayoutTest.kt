@@ -619,6 +619,7 @@ class CatalogBrowseLayoutTest {
                         path.endsWith("/auth/status") -> json(mapOf("configured" to true, "authenticated" to (request.getHeader("Cookie") != null), "user" to mapOf("id" to "catalog-user", "username" to "catalog", "profile" to "user")))
                         path.endsWith("/auth/login") -> json(emptyMap<String, Any>()).setHeader("Set-Cookie", "wildstring_session=catalog; Path=/; Max-Age=3600")
                         path.endsWith("/playlists") -> page(emptyList())
+                        path.endsWith("/agent/access") -> json(mapOf("enabled" to true))
                         path.endsWith("/agent/connections") -> page(listOf(mapOf("id" to "sample", "name" to "合成连接名称很长", "model" to "sample-model-with-a-long-label", "enabled" to true)))
                         path.startsWith("/api/v1/agent/") -> page(emptyList())
                         path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"catalog-v1\"")

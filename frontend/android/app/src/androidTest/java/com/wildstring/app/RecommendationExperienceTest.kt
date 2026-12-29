@@ -101,7 +101,8 @@ class RecommendationExperienceTest {
                         if (request.method == "POST") { podcastAdded = true; return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""") }
                         return@synchronized json(if (podcastAdded) "[$podcast]" else "[]")
                     }
-                    if (path.endsWith("/agent/connections")) return@synchronized json("""{"items":[{"id":"personal-one","name":"我的模型","model":"synthetic-one","scope":"personal","enabled":true,"daily_call_budget":20,"daily_calls_used":20},{"id":"shared-one","name":"共享模型","model":"synthetic-two","scope":"instance","enabled":true,"daily_call_budget":30,"daily_calls_used":4}],"total":2}""")
+                    if (path.endsWith("/agent/access")) return@synchronized json("""{"enabled":true}""")
+                    if (path.endsWith("/agent/connections")) return@synchronized json("""{"items":[{"id":"personal-one","name":"我的模型","model":"synthetic-one","enabled":true},{"id":"shared-one","name":"共享模型","model":"synthetic-two","enabled":true}],"total":2}""")
                     if (path.endsWith("/agent/notifications")) return@synchronized json("""{"items":[],"total":0,"unread_count":0,"high_watermark":0,"next_cursor":"test-cursor"}""")
                     if (path.endsWith("/recommendations/preferences")) {
                         if (request.method == "PUT") preferences = JsonParser.parseString(body).asJsonObject.apply { addProperty("version", 2) }.toString()

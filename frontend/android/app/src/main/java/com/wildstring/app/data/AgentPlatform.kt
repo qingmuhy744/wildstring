@@ -16,6 +16,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import java.util.concurrent.TimeUnit
 
+internal class AiAccess(value: JsonObject) {
+    val enabled = value.flag("enabled")
+    val dailyLimit = value.get("daily_limit")?.takeUnless { it.isJsonNull }?.asLong
+    val usedToday = value.number("used_today")
+    val remaining = value.get("remaining")?.takeUnless { it.isJsonNull }?.asLong
+    val searchAvailable = value.flag("search_available")
+    val searchEnabled = value.flag("search_enabled")
+}
+
 class AgentRequestPolicy
 class AgentTimeoutInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): okhttp3.Response =
@@ -72,7 +81,11 @@ internal fun agentError(status: Int, code: String): String {
         code == "source_plugin_worker_failed" -> AppLanguage.string(R.string.agent_plat_err_source_plugin_worker_failed)
         code == "loudness_tool_missing" -> AppLanguage.string(R.string.agent_plat_err_loudness_tool_missing)
         code == "conversation_busy" -> AppLanguage.string(R.string.agent_plat_err_conversation_busy)
-        code == "search_provider_key_required" -> AppLanguage.string(R.string.agent_plat_err_search_provider_key_required)
+        code == "ai_access_denied" -> AppLanguage.string(R.string.ai_access_denied)
+        code == "ai_daily_budget_exhausted" -> AppLanguage.string(R.string.ai_connection_limit)
+        code == "ai_daily_limit_exhausted" -> AppLanguage.string(R.string.ai_limit_reached)
+        code == "ai_background_denied" -> AppLanguage.string(R.string.ai_background_denied)
+        code == "search_not_configured" -> AppLanguage.string(R.string.ai_search_unavailable)
         code == "search_daily_budget_exhausted" -> AppLanguage.string(R.string.agent_plat_err_search_daily_budget_exhausted)
         code == "native_search_requires_deepseek_pro" -> AppLanguage.string(R.string.agent_plat_err_native_search_requires_deepseek_pro)
         code == "ai_output_incomplete" -> AppLanguage.string(R.string.agent_plat_err_ai_output_incomplete)
@@ -103,10 +116,9 @@ internal fun agentError(status: Int, code: String): String {
         status == 409 -> AppLanguage.string(R.string.agent_plat_err_status_409)
         status == 410 -> AppLanguage.string(R.string.agent_plat_err_status_410)
         status == 429 -> AppLanguage.string(R.string.agent_plat_err_status_429)
-        code.contains("endpoint") || code.contains("host") -> AppLanguage.string(R.string.agent_plat_err_endpoint_policy)
         code.contains("capabil") || code.contains("tool") -> AppLanguage.string(R.string.agent_plat_err_tool_capability)
         code.contains("budget") -> AppLanguage.string(R.string.agent_plat_err_budget_insufficient)
-        code.contains("connection") -> AppLanguage.string(R.string.agent_plat_err_connection_unavailable)
+        code.contains("connection") || code == "invalid_ai_endpoint" -> AppLanguage.string(R.string.agent_plat_err_connection_unavailable)
         code.contains("verif") -> AppLanguage.string(R.string.agent_plat_err_verification_failed)
         status == 422 || status == 400 -> AppLanguage.string(R.string.agent_plat_err_validation_failed)
         else -> AppLanguage.string(R.string.agent_plat_err_generic, status)

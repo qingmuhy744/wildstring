@@ -60,7 +60,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
 
 @Composable internal fun ExternalMusicPanel(vm: MusicViewModel) {
     var result by remember { mutableStateOf<ExternalMusicResult?>(null) }; var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
-    var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var connectionsError by remember { mutableStateOf<String?>(null) }
+    val connections = LocalAssistantModels.current
     var settings by remember { mutableStateOf(false) }; var wantedOnly by remember { mutableStateOf(false) }
     var versionSelection by remember { mutableStateOf<ExternalMusicItem?>(null) }
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
@@ -70,7 +70,6 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     LaunchedEffect(Unit) {
         action.run {
             preferences = vm.repository.api().recommendationPreferences()
-            try { connections = vm.agent.all("connections") } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { connectionsError = friendlyError(error) }
             result = vm.repository.agentApi().externalMusic()
         }
         if (action.message == DONE_STATUS) action.message = null
@@ -164,7 +163,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
             confirmButton = { TextButton({ versionSelection = null }) { Text(stringResource(R.string.ext_music_cancel)) } },
         )
     }
-    if (settings) preferences?.let { original -> ExternalMusicSettings(original, connections, connectionsError, action.busy, action.message, { settings = false }) { updated -> scope.launch { action.run {
+    if (settings) preferences?.let { original -> ExternalMusicSettings(original, connections, action.busy, action.message, { settings = false }) { updated -> scope.launch { action.run {
         val saved = vm.repository.api().saveRecommendationPreferences(updated.writeBody())
         preferences = saved
         settings = false
@@ -178,7 +177,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     } } } }
 }
 
-@Composable private fun ExternalMusicSettings(original: RecommendationPreferences, connections: List<JsonObject>, connectionError: String?, busy: Boolean, message: String?, dismiss: () -> Unit, save: (RecommendationPreferences) -> Unit) {
+@Composable private fun ExternalMusicSettings(original: RecommendationPreferences, connections: List<JsonObject>, busy: Boolean, message: String?, dismiss: () -> Unit, save: (RecommendationPreferences) -> Unit) {
     var value by remember { mutableStateOf(original) }; var tags by remember { mutableStateOf(original.lastfmTags.joinToString(", ")) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.ext_music_settings_dialog_title)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -194,11 +193,10 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
                 value = value.copy(externalSources = it)
             }
             if ("lastfm_tags" in value.externalSources && "lastfm_tags" in available) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.ext_music_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(value.externalUseAi, { value = value.copy(externalUseAi = it) }); Text(stringResource(R.string.ext_music_ai_curate_label)) }
-            if (value.externalUseAi) {
+            if (connections.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(value.externalUseAi, { value = value.copy(externalUseAi = it) }); Text(stringResource(R.string.ext_music_ai_curate_label)) }
+            if (connections.isNotEmpty() && value.externalUseAi) {
                 AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, allowLocal = true) { value = value.copy(connectionId = it ?: "local") }
                 Text(stringResource(R.string.ext_music_ai_shared_budget_hint), style = MaterialTheme.typography.bodySmall)
-                connectionError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }, confirmButton = {

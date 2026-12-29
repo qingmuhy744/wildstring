@@ -83,7 +83,6 @@ private const val CHAT_LIMIT = 8_000
                     "notifications" -> AgentNotifications(vm, { type, id -> selected = id; tab = type }, onOpenAction)
                     "drafts" -> AgentDrafts(vm, selected)
                     "tasks" -> WebManagement(vm, taskId = selected)
-                    "connections" -> ModelConnectionsLink(vm)
                     "research" -> AgentResearch(vm)
                     else -> AgentChannels(vm)
                 }
@@ -545,12 +544,6 @@ internal fun managementWebLink(endpoint: okhttp3.HttpUrl?) =
     endpoint?.newBuilder()?.setQueryParameter("manage", "1")?.build()?.toString()
 
 @Composable
-internal fun ModelConnectionsLink(vm: MusicViewModel) {
-    val url = vm.repository.session.endpoint?.newBuilder()?.setQueryParameter("view", "assistant-settings")?.build()
-    WebLinkActions(url?.toString(), R.string.manage_open_web)
-}
-
-@Composable
 internal fun WebManagement(vm: MusicViewModel, taskId: String? = null, compact: Boolean = false) {
     val endpoint = vm.repository.session.endpoint
     val uri = if (taskId == null) managementWebLink(endpoint) else draftWebLink(endpoint, taskId, task = true)
@@ -892,12 +885,12 @@ internal fun TranscriptReviewDraftBody(draft: JsonObject, modifier: Modifier = M
     }
 }
 
-internal fun generateFollowUpSuggestions(content: String): List<Pair<String, String>> {
+internal fun generateFollowUpSuggestions(content: String, allowSearch: Boolean): List<Pair<String, String>> {
     val result = mutableListOf<Pair<String, String>>()
     val text = content.lowercase()
 
     // 1. 联网查询建议
-    if (text.contains("联网") || text.contains("平台") || text.contains("全网") || text.contains("日期") || text.contains("榜单") || text.contains("具体平台") || text.contains("未能")) {
+    if (allowSearch && (text.contains("联网") || text.contains("平台") || text.contains("全网") || text.contains("日期") || text.contains("榜单") || text.contains("具体平台") || text.contains("未能"))) {
         result.add(AppLanguage.string(R.string.agent_ws_suggestion_web_search) to AppLanguage.string(R.string.agent_ws_suggestion_web_search_prompt))
     }
 
@@ -977,6 +970,10 @@ internal fun catalogGapArtist(content: String): String? {
     var showSummary by remember { mutableStateOf(false) }
     var conversations by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var conversation by remember { mutableStateOf<JsonObject?>(null) }
     val connections = LocalAssistantModels.current
+    val access = LocalAiAccess.current
+    val exhausted = access?.remaining == 0L
+    val allowSearch = access?.searchAvailable == true && access.searchEnabled
+    val refreshAccess = LocalRefreshAiAccess.current
     if (connections.isEmpty()) return
     var selectedModel by rememberSaveable { mutableStateOf<String?>(null) }
     val connection = (connections.firstOrNull { it.text("id") == selectedModel } ?: connections.first()).text("id")
@@ -1219,7 +1216,7 @@ internal fun catalogGapArtist(content: String): String? {
                     val limit = (CHAT_LIMIT - prefix.codePointCount(0, prefix.length)).coerceAtLeast(0)
                     val draft = input.text.trim()
                     val tooLong = draft.codePointCount(0, draft.length) > limit
-                    fun canSend() = !action.busy && !running && !tooLong && draft.isNotEmpty()
+                    fun canSend() = !exhausted && !action.busy && !running && !tooLong && draft.isNotEmpty()
                     fun sendMessage() {
                         if (!canSend()) return
                         val text = input.text
@@ -1246,7 +1243,7 @@ internal fun catalogGapArtist(content: String): String? {
                                 catch (cancelled: CancellationException) { throw cancelled }
                                 catch (_: Exception) { /* The original operation still supplies its diagnostic ID. */ }
                                 throw error
-                            }
+                            } finally { refreshAccess() }
                         } }
                     }
 
@@ -1352,7 +1349,7 @@ internal fun catalogGapArtist(content: String): String? {
                                         key(selectedConversationId, draft.asString) { ReplyDraft(vm, draft.asString, openDraft) }
                                     }
                                     if (isLatestAssistant && !message.flag("partial") && !running) {
-                                        val suggestions = remember(message.text("content")) { generateFollowUpSuggestions(message.text("content")) }
+                                        val suggestions = remember(message.text("content"), allowSearch) { generateFollowUpSuggestions(message.text("content"), allowSearch) }
                                         if (suggestions.isNotEmpty()) {
                                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 suggestions.forEach { (label, prompt) ->
@@ -1418,7 +1415,11 @@ internal fun catalogGapArtist(content: String): String? {
                             textStyle = MaterialTheme.typography.bodyMedium,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             isError = tooLong,
-                            supportingText = if (tooLong) { { DraftLengthError(limit) } } else null,
+                            supportingText = when {
+                                exhausted -> { { Text(stringResource(R.string.ai_limit_reached)) } }
+                                tooLong -> { { DraftLengthError(limit) } }
+                                else -> null
+                            },
                             // Candidate confirmation can arrive as an IME action. A button tap is explicit.
                             keyboardActions = KeyboardActions(onSend = { if (input.composition == null) sendMessage() }),
                             trailingIcon = {
@@ -1469,20 +1470,19 @@ internal fun catalogGapArtist(content: String): String? {
 @Composable internal fun AgentConnectionChoice(connections: List<JsonObject>, selected: String?, enabled: Boolean = true, emptyLabel: String? = null, compact: Boolean = false, allowLocal: Boolean = false, choose: (String?) -> Unit) {
     val resolvedEmptyLabel = emptyLabel ?: stringResource(R.string.agent_ws_empty_ai_model)
     var open by remember { mutableStateOf(false) }
-    val enabledConnections = connections.filter { it.flag("enabled") }
-    val chosen = enabledConnections.firstOrNull { it.text("id") == selected }
-        ?: if (allowLocal) null else enabledConnections.firstOrNull()
+    val chosen = connections.firstOrNull { it.text("id") == selected }
+        ?: if (allowLocal) null else connections.firstOrNull()
 
     // Recommendations can run locally. Only model-only tasks select a default connection.
-    if (!allowLocal) LaunchedEffect(enabledConnections) {
-        if (selected == null && enabledConnections.isNotEmpty()) {
-            choose(enabledConnections.first().text("id"))
+    if (!allowLocal) LaunchedEffect(connections) {
+        if (selected == null && connections.isNotEmpty()) {
+            choose(connections.first().text("id"))
         }
     }
 
     Column {
         Box {
-            if (!allowLocal && enabledConnections.isEmpty()) {
+            if (!allowLocal && connections.isEmpty()) {
                 Text(
                     text = if (compact) resolvedEmptyLabel else stringResource(R.string.agent_ws_no_channel_configured),
                     style = MaterialTheme.typography.labelMedium,
@@ -1491,7 +1491,7 @@ internal fun catalogGapArtist(content: String): String? {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = if (compact) 0.dp else 10.dp, vertical = if (compact) 0.dp else 6.dp),
                 )
-            } else if (!allowLocal && enabledConnections.size == 1) {
+            } else if (!allowLocal && connections.size == 1) {
                 Surface(
                     shape = RoundedCornerShape(if (compact) 14.dp else 8.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -1543,13 +1543,12 @@ internal fun catalogGapArtist(content: String): String? {
                             onClick = { choose(null); open = false },
                         )
                     }
-                    enabledConnections.forEach { item ->
+                    connections.forEach { item ->
                         DropdownMenuItem(
                             modifier = Modifier.testTag("ai-connection-${item.text("id")}"),
                             text = {
                                 Column {
                                     Text("${item.text("name")} · ${item.text("model")}")
-                                    Text(connectionBudget(item), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
                                 }
                             },
                             onClick = {
@@ -1561,21 +1560,17 @@ internal fun catalogGapArtist(content: String): String? {
                 }
             }
         }
-        if (!compact && chosen != null && (allowLocal || enabledConnections.size > 1)) {
-            Text(connectionBudget(chosen), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+        if (!compact && chosen != null) {
+            LocalAiAccess.current?.let { access ->
+                Text(aiUsage(access), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+            }
         }
     }
 }
 
-internal fun connectionBudget(connection: JsonObject): String {
-    val scope = when {
-        connection.flag("read_only") -> AppLanguage.string(R.string.agent_ws_budget_scope_readonly)
-        connection.text("scope") == "instance" -> AppLanguage.string(R.string.agent_ws_budget_scope_instance)
-        else -> AppLanguage.string(R.string.agent_ws_budget_scope_personal)
-    }
-    val used = connection.get("daily_calls_used")?.takeUnless { it.isJsonNull }?.asLong
-    return AppLanguage.string(R.string.agent_ws_budget_daily, scope, connection.number("daily_call_budget")) + used?.let { AppLanguage.string(R.string.agent_ws_budget_used, it) }.orEmpty()
-}
+internal fun aiUsage(access: AiAccess): String = access.dailyLimit?.let {
+    AppLanguage.string(R.string.ai_usage_limited, access.usedToday, it)
+} ?: AppLanguage.string(R.string.ai_usage_unlimited, access.usedToday)
 
 @Composable internal fun AgentChannels(vm: MusicViewModel) {
     var targets by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var deliveries by remember { mutableStateOf<List<JsonObject>>(emptyList()) }

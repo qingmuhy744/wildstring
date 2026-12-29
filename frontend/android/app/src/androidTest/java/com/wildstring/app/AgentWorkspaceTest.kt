@@ -35,6 +35,8 @@ class AgentWorkspaceTest {
     private class Fixture : AutoCloseable {
         val server = MockWebServer(); val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
         val writes = AtomicInteger(); var status = "pending"; var version = 1; var read = false
+        @Volatile var aiEnabled = true
+        @Volatile var remaining = 7
         @Volatile var connections = """[{"id":"test","name":"测试","model":"test","enabled":true}]"""
         @Volatile var tasks = "[]"
         @Volatile var schedulesGate: CountDownLatch? = null
@@ -74,9 +76,12 @@ class AgentWorkspaceTest {
                     if (requests.count { it.first.endsWith("/catalog-gaps") } == 1) return@synchronized json("{}").setResponseCode(503)
                     return@synchronized json("""{"artist":"许嵩","total_target":0,"matched":[],"missing":[]}""")
                 }
-                if (path == "/api/v1/agent/search-settings") {
-                    if (request.method == "PUT") searchEnabled = body.flag("enabled")
-                    return@synchronized json("""{"provider":"deepseek","enabled":$searchEnabled,"daily_budget":10,"version":1,"has_api_key":false,"requests_today":0}""")
+                if (path == "/api/v1/agent/access") {
+                    if (request.method == "PUT") {
+                        assertEquals(setOf("search_enabled"), body.keySet())
+                        searchEnabled = body.flag("search_enabled")
+                    }
+                    return@synchronized json("""{"enabled":$aiEnabled,"daily_limit":10,"used_today":${10-remaining},"remaining":$remaining,"background_allowed":false,"search_available":$aiEnabled,"search_enabled":$searchEnabled}""")
                 }
                 if (path == "/api/v1/agent/assistant-preferences") return@synchronized json("""{"retention_days":30,"context_summary":true,"long_term_memory":true}""")
                 if (path == "/api/v1/agent/memories" || path == "/api/v1/agent/memories/memory-one") {
@@ -151,7 +156,7 @@ class AgentWorkspaceTest {
         val address = fixture.server.url("/").newBuilder().host("127.0.0.1").build().toString()
         val login = compose.runOnIdle { vm.connect(address, "alice", "synthetic-password", true) }
         compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.connecting }
-        if (JsonParser.parseString(fixture.connections).asJsonArray.any { it.asJsonObject.flag("enabled") }) {
+        if (fixture.aiEnabled && JsonParser.parseString(fixture.connections).asJsonArray.any { it.asJsonObject.flag("enabled") }) {
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("nav-assistant").fetchSemanticsNodes().isNotEmpty() }
         }
     }
@@ -170,20 +175,36 @@ class AgentWorkspaceTest {
         if (settingsBack.isDisplayed()) settingsBack.performClick()
         compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
     }
-    @Test fun disabledModelsHideAssistantButKeepWebSettingsOnPhone() {
+    @Test fun disabledAiHidesAssistantAndSearchButKeepsMemory() {
         val vm = vm()
         Fixture().use { fixture -> try {
-            fixture.connections = """[{"id":"disabled","enabled":false}]"""
+            fixture.aiEnabled = false
             connect(vm, fixture)
             openPreferences()
-            compose.onNodeWithTag("setting-models").performScrollTo().assertHasClickAction()
+            compose.onNodeWithTag("setting-models").assertDoesNotExist()
             compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
             compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
             compose.onNodeWithTag("agent-tab-connections").assertDoesNotExist()
             compose.onNodeWithText("整理方式", substring = false).assertDoesNotExist()
             assertFalse(fixture.requests.any { it.first.contains("/application-policy") })
-            compose.onNodeWithTag("setting-models").performClick()
-            compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
+            compose.onNodeWithText(uiString(R.string.settings_research)).performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.ai_access_denied)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("ai-search-enabled").assertDoesNotExist()
+            compose.onNodeWithTag("agent-memory-input").performScrollTo().assertIsDisplayed()
+            assertFalse(fixture.requests.any { it.first.endsWith("/search-settings") })
+            capture("ai-disabled-phone.png")
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun dailyAiLimitPreservesChatButDisablesSending() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.remaining = 0
+            connect(vm, fixture)
+            compose.onNodeWithTag("nav-assistant").performClick()
+            capture("ai-exhausted-phone.png")
+            compose.onNodeWithTag("agent-chat-input").performTextInput("测试额度")
+            compose.onNodeWithText(uiString(R.string.ai_limit_reached)).assertIsDisplayed()
+            compose.onNodeWithTag("agent-chat-send").assertIsNotEnabled()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
     @Test fun researchSettingsAndExplicitMemoryCanBeSavedEditedAndDeleted() {
@@ -193,10 +214,21 @@ class AgentWorkspaceTest {
             openPreferences()
             compose.onNodeWithText(uiString(R.string.settings_research)).performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("agent-memory-input").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("ai-search-enabled").performScrollTo().assertIsOff().performClick()
+            compose.waitUntil(10_000) { fixture.searchEnabled }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("ai-search-enabled") and isOn()).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle { vm.settings.appearance("light") }
+            capture("ai-usage-light-phone.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("ai-usage-dark-phone.png", dark = true)
             val memoryInput = compose.onNodeWithTag("agent-memory-input")
             memoryInput.performScrollTo().performClick().assertIsFocused()
             compose.onNodeWithText(uiString(R.string.research_memory_example)).assertExists()
+            // Opening the IME resizes the dialog before Compose scrolls the editor into view.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(500, 5_000)
+            compose.waitForIdle()
+            memoryInput.assertIsDisplayed()
+            compose.onNodeWithTag("agent-memory-save").assertIsDisplayed()
             capture("research-memory-input-dark-phone.png", dark = true)
             memoryInput.performTextInput("优先录音室版本")
             memoryInput.assertTextContains("优先录音室版本")

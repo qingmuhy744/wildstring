@@ -71,6 +71,8 @@ private fun scopeAfter(a: JsonObject, spine: Int, anchor: Int, offset: Int): Boo
 @Composable
 internal fun companionLocale() = if (LocalConfiguration.current.locales[0].language == "zh") "zh" else "en"
 
+internal val LocalAiAccess = compositionLocalOf<AiAccess?> { null }
+internal val LocalRefreshAiAccess = compositionLocalOf<() -> Unit> { {} }
 internal val LocalAssistantModels = compositionLocalOf<List<JsonObject>> { emptyList() }
 
 @Composable
@@ -78,15 +80,24 @@ internal fun ProvideAssistantModels(vm: MusicViewModel, content: @Composable () 
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var models by remember(profile) { mutableStateOf<List<JsonObject>>(emptyList()) }
-    LaunchedEffect(profile, lifecycle) {
+    var access by remember(profile) { mutableStateOf<AiAccess?>(null) }
+    var revision by remember(profile) { mutableIntStateOf(0) }
+    LaunchedEffect(profile, lifecycle, revision) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            models = try {
-                vm.agent.all("connections").filter { it.flag("enabled") }
+            try {
+                val current = AiAccess(vm.agent.request("access"))
+                access = current
+                models = if (current.enabled) vm.agent.all("connections").filter { it.flag("enabled") } else emptyList()
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { emptyList() }
+            catch (_: Exception) { access = null; models = emptyList() }
         }
     }
-    CompositionLocalProvider(LocalAssistantModels provides models, content = content)
+    CompositionLocalProvider(
+        LocalAssistantModels provides models,
+        LocalAiAccess provides access,
+        LocalRefreshAiAccess provides { revision++ },
+        content = content,
+    )
 }
 
 @Composable
@@ -94,7 +105,8 @@ internal fun CompanionModel(selected: String, enabled: Boolean, notice: Int?, ch
     AgentConnectionChoice(LocalAssistantModels.current, selected, enabled, compact = true) {
         if (it != null && it != selected) change(it)
     }
-    if (notice != null) Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
+    if (LocalAiAccess.current?.remaining == 0L) Text(stringResource(R.string.ai_limit_reached), style = MaterialTheme.typography.bodySmall)
+    else if (notice != null) Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -116,6 +128,8 @@ internal fun ReadingCompanion(
     val scope = rememberCoroutineScope()
     val locale = companionLocale()
     val models = LocalAssistantModels.current
+    val exhausted = LocalAiAccess.current?.remaining == 0L
+    val refreshAccess = LocalRefreshAiAccess.current
     if (models.isEmpty()) return
     var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
     var full by remember(question.book) { mutableStateOf(false) }
@@ -230,7 +244,7 @@ internal fun ReadingCompanion(
     }
 
     fun ask(text: String, card: Boolean = false) {
-        if (busy) return
+        if (busy || exhausted) return
         val quote = pdf?.text ?: question.range?.text.orEmpty()
         if (quote.codePointCount(0, quote.length) + text.codePointCount(0, text.length) > 8000) {
             error = tooLong
@@ -294,6 +308,7 @@ internal fun ReadingCompanion(
                 error = friendlyError(e)
             } finally {
                 busy = false
+                refreshAccess()
             }
         }
     }
@@ -472,18 +487,18 @@ internal fun ReadingCompanion(
                     for (label in listOfNotNull(R.string.pdf_appreciate, R.string.pdf_plain_language,
                         R.string.pdf_describe.takeIf { pdf.bitmap != null })) {
                         val title = stringResource(label)
-                        SuggestionChip({ ask(title) }, { Text(title) }, enabled = !busy)
+                        SuggestionChip({ ask(title) }, { Text(title) }, enabled = !busy && !exhausted)
                     }
                 }
             } else if (activeTurns.isEmpty()) {
                 FlowRow {
-                    TextButton({ ask(recap) }, enabled = !busy, modifier = Modifier.testTag("reading-recap")) {
+                    TextButton({ ask(recap) }, enabled = !busy && !exhausted, modifier = Modifier.testTag("reading-recap")) {
                         Text(recap)
                     }
                     if (question.name.isNotEmpty()) {
                         for (label in listOf(R.string.book_who, R.string.book_relations, R.string.book_events)) {
                             val title = stringResource(label)
-                            TextButton({ ask(title, true) }, enabled = !busy) { Text(title) }
+                            TextButton({ ask(title, true) }, enabled = !busy && !exhausted) { Text(title) }
                         }
                     }
                 }
@@ -545,7 +560,7 @@ internal fun ReadingCompanion(
         OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().testTag("reading-input"), maxLines = 3,
             placeholder = { Text(stringResource(R.string.book_question_hint)) }, enabled = !busy,
             trailingIcon = {
-                IconButton({ ask(input.trim()) }, enabled = !busy && input.isNotBlank(), modifier = Modifier.testTag("reading-send")) {
+                IconButton({ ask(input.trim()) }, enabled = !busy && !exhausted && input.isNotBlank(), modifier = Modifier.testTag("reading-send")) {
                     Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.agent_ws_chat_send))
                 }
             })

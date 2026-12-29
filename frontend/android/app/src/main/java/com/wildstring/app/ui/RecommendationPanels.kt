@@ -89,6 +89,7 @@ internal fun recommendationIssue(code: String): String = when {
     code == "musicbrainz_no_match" -> AppLanguage.string(R.string.rec_artist_unknown)
     code == "listenbrainz_empty_seed" -> AppLanguage.string(R.string.rec_no_artist)
     code == "source_call_budget_exhausted" -> AppLanguage.string(R.string.rec_source_budget)
+    code == "ai_daily_limit_exhausted" -> AppLanguage.string(R.string.ai_limit_reached)
     code.contains("budget") -> AppLanguage.string(R.string.rec_panel_issue_budget)
     code.contains("connection") || code.contains("not_found") -> AppLanguage.string(R.string.rec_panel_issue_connection)
     code.contains("unavailable") || code.contains("failed") || code.contains("timeout") -> AppLanguage.string(R.string.rec_panel_issue_unavailable)
@@ -131,7 +132,7 @@ internal fun recommendationIssue(code: String): String = when {
     val noAccess = current.librariesSupported && current.libraries.none { it.displayed }
     val loading = batch?.busy != false && !noAccess
     var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
-    var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    val connections = LocalAssistantModels.current
     var connectionsError by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf(setOf<String>()) }
@@ -148,7 +149,6 @@ internal fun recommendationIssue(code: String): String = when {
         if (subpage == "external") return@LaunchedEffect
         try {
             preferences = vm.repository.api().recommendationPreferences()
-            connections = vm.agent.all("connections")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -465,8 +465,10 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            Text(stringResource(R.string.rec_panel_ai_curation_title), style = MaterialTheme.typography.titleSmall)
-            AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, allowLocal = true) { selected -> value = value.copy(connectionId = selected ?: "local") }
+            if (connections.isNotEmpty()) {
+                Text(stringResource(R.string.rec_panel_ai_curation_title), style = MaterialTheme.typography.titleSmall)
+                AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, allowLocal = true) { selected -> value = value.copy(connectionId = selected ?: "local") }
+            }
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }, confirmButton = {
@@ -479,13 +481,11 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
     val keyboard = LocalSoftwareKeyboardController.current
     var excluded by remember { mutableStateOf(setOf<String>()) }; var draftName by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }; var result by remember { mutableStateOf<DiscoveryResult?>(null) }
-    var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var connection by remember { mutableStateOf<String?>(null) }
-    var connectionError by remember { mutableStateOf<String?>(null) }
+    val connections = LocalAssistantModels.current
+    var connection by remember(connections) { mutableStateOf<String?>(null) }
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { try { connections = vm.agent.all("connections") } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { connectionError = friendlyError(error) } }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        AgentConnectionChoice(connections, connection, !action.busy, allowLocal = true) { connection = it }
-        connectionError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (connections.isNotEmpty()) AgentConnectionChoice(connections, connection, !action.busy, allowLocal = true) { connection = it }
         OutlinedTextField(prompt, { prompt = it.take(2000) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rec_panel_ai_prompt_label)) }, placeholder = { Text(stringResource(R.string.rec_panel_ai_prompt_placeholder)) }, minLines = 2)
         Button({ keyboard?.hide(); scope.launch { action.run { result = vm.repository.agentApi().discover(DiscoveryRequest(prompt, connectionId = connection ?: "local")); draftName = localizeDiscoveryTitle(result!!.title); excluded = emptySet(); action.message = if (result?.mode == "local") AppLanguage.string(R.string.rec_panel_ai_local_search) else AppLanguage.string(R.string.rec_panel_ai_candidates_ready) } } }, enabled = !action.busy && prompt.isNotBlank()) { Text(if (action.busy) stringResource(R.string.rec_panel_ai_finding_music) else stringResource(R.string.rec_panel_ai_generate_candidates)) }
         ActionStatus(action)

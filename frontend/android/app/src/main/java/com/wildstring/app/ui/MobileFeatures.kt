@@ -111,7 +111,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
         "assistant" -> stringResource(R.string.assistant_name); "notifications" -> stringResource(R.string.notifications)
         "login-devices" -> stringResource(R.string.login_devices)
         "drafts" -> stringResource(R.string.playlist_drafts)
-        "connections" -> stringResource(R.string.model_connections); "research" -> stringResource(R.string.settings_research); "channels" -> stringResource(R.string.settings_notifications)
+        "research" -> stringResource(R.string.settings_research); "channels" -> stringResource(R.string.settings_notifications)
         "external" -> stringResource(R.string.discover_new_music); "rankings" -> stringResource(R.string.listening_rankings); "daily" -> stringResource(R.string.daily_recommendations); "ai" -> stringResource(R.string.ai_music_playlists); "offline" -> stringResource(R.string.offline_save); "statistics" -> stringResource(R.string.listening_statistics); "devices" -> stringResource(R.string.settings_music_handoff)
         "playlist" -> if (playlist == null) stringResource(R.string.playlist_new) else stringResource(R.string.playlist_edit); "order" -> stringResource(R.string.playlist_order)
         "lyric-scans" -> stringResource(R.string.lyrics_scan); "gain" -> stringResource(R.string.playback_gain); "source-plugins" -> stringResource(R.string.source_zip_plugins); "management" -> stringResource(R.string.library_management); "album-edit" -> stringResource(R.string.album_edit)
@@ -152,7 +152,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
         }
     }
     val limit = when (route) {
-        "playlist", "gain", "connections" -> 560.dp
+        "playlist", "gain" -> 560.dp
         "metadata", "lyrics", "album-edit", "daily", "rankings", "external", "assistant",
         "statistics", "ai", "offline" -> 1040.dp
         else -> 720.dp
@@ -192,7 +192,6 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "assistant" -> AgentWorkspace(vm, "chat", onOpenAction)
                         "notifications" -> SimpleNotificationsSheet(vm, onOpenAction)
                         "drafts" -> AgentDrafts(vm, initialBatchId)
-                        "connections" -> ModelConnectionsLink(vm)
                         "management", "source-plugins", "lyric-scans", "suggestions" -> WebManagement(vm)
                         "research" -> AgentResearch(vm)
                         "channels" -> AgentChannels(vm)
