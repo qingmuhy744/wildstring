@@ -469,12 +469,16 @@ func TestPodcastLibraryMountsAndStorage(t *testing.T) {
 	if got := call("listener", "GET", "/podcasts", "", 200); strings.Contains(string(got), "Shared") {
 		t.Fatal("hidden show")
 	}
-	for _, tc := range []struct{ actor, path string }{{"owner", "/manage/podcasts"}, {"listener", "/manage/podcasts?library_id=" + library.ID}} {
+	for _, tc := range []struct{ actor, path string }{{"owner", "/manage/podcasts"}, {"listener", "/manage/podcasts"}, {"listener", "/manage/podcasts?library_id=" + library.ID}} {
 		if got := call(tc.actor, "GET", tc.path, "", 200); bytes.Count(got, []byte(`"title":"Shared"`)) != 1 {
 			t.Fatal(string(got))
 		}
 	}
 	call("listener", "GET", "/manage/podcasts?library_id=family", "", 403)
+	for _, action := range []string{"clear-completed", "retry-failed"} {
+		call("owner", "POST", "/podcasts/downloads/"+action, "", 422)
+		call("listener", "POST", "/podcasts/downloads/"+action+"?library_id=family", "", 403)
+	}
 	call("listener", "DELETE", "/podcasts/p", "", 422)
 	call("listener", "DELETE", "/podcast-libraries/"+library.ID, "", 403)
 	call("owner", "PUT", "/sharing/podcast/family/members/listener", `{"role":"editor"}`, 200)
@@ -498,4 +502,53 @@ func TestPodcastLibraryMountsAndStorage(t *testing.T) {
 		t.Fatal(ids, err)
 	}
 	call("listener", "GET", transcript, "", 404)
+}
+
+func TestManagedLibrariesAcrossRoles(t *testing.T) {
+	s, _ := readerTestServer(t)
+	mux := s.handler(t.TempDir())
+	_, err := s.db.Exec(t.Context(), `INSERT INTO libraries(id,name) VALUES ('red','Red'),('blue','Blue'),('private','Private');
+ INSERT INTO user_library_access(user_id,library_id,role,displayed) VALUES
+ ('listener','red','manager',false),('listener','blue','manager',true),('listener','private','viewer',true),('owner','red','manager',true);
+ INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+ SELECT id,id,id||'.flac',25,0,'song','song','{"title":"Song","status":"available","album_id":"same"}'::jsonb FROM libraries;
+ INSERT INTO book_libraries(id,name) VALUES ('bk1','One'),('bk2','Two');
+ INSERT INTO book_library_grants(user_id,library_id,role,displayed) VALUES ('listener','bk1','manager',false),('listener','bk2','editor',true);
+ INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars)
+ SELECT id,id,name,'["Alice"]'::jsonb,id||'.txt',id,'[]'::jsonb,1 FROM book_libraries;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(who, path string, want int) object {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/v1/manage/"+path, nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: who})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var body object
+		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		return body
+	}
+	for _, test := range []struct {
+		who, path string
+		n         int
+	}{
+		{"listener", "library-scopes", 3}, {"listener", "library-summary/music", 2}, {"listener", "library-summary/book", 1}, {"owner", "library-summary/book", 2}, {"owner", "library-summary/music", 3},
+		{"listener", "tracks?q=Song", 2}, {"listener", "tracks?library_id=red", 1}, {"owner", "tracks", 1}, {"listener", "books?q=alice", 1},
+	} {
+		got := read(test.who, test.path, 200)["items"].([]any)
+		if len(got) != test.n {
+			t.Fatalf("%s: %v", test.path, got)
+		}
+	}
+	p := read("listener", "tracks?limit=1&offset=1", 200)
+	if p["total"] != float64(2) || p["items"].([]any)[0].(map[string]any)["library_id"] != "red" {
+		t.Fatal(p)
+	}
+	read("listener", "tracks?library_id=private", 403)
+	read("listener", "library-summary/music?library_id=private", 403)
+	read("listener", "books?library_id=bk2", 403)
+	read("owner", "tracks?library_id=blue", 403)
 }

@@ -18,9 +18,12 @@ func (s *server) registerPodcastAdmin(mux *http.ServeMux) {
 }
 
 func (s *server) podcastTaskLibraries(r *http.Request, u user) ([]string, error) {
+	if r.Method == http.MethodPost && r.URL.Query().Get("library_id") == "" {
+		return nil, failure(422, "library_required")
+	}
 	var ids []string
 	err := s.db.QueryRow(r.Context(), `SELECT ARRAY(SELECT l.id FROM podcast_libraries l LEFT JOIN podcast_library_members g
- ON g.library_id=l.id AND g.user_id=$1 WHERE ($2 OR g.role='manager') AND ($3='' OR l.id=$3))`, u.ID, u.Profile == "owner", r.URL.Query().Get("library_id")).Scan(&ids)
+ ON g.library_id=l.id AND g.user_id=$1 WHERE ($2 OR g.role='manager') AND ($3='' OR l.id=$3))`, u.ID, u.Profile == "owner" && r.Method == http.MethodGet, r.URL.Query().Get("library_id")).Scan(&ids)
 	if err == nil && len(ids) == 0 && (u.Profile != "owner" || r.URL.Query().Get("library_id") != "") {
 		return nil, failure(403, "podcast_catalog_management_required")
 	}

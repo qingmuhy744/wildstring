@@ -32,7 +32,8 @@
 | `manager` | 另可确认、退回、移除节目，管理刷新、下载、转写任务，切换已有成员的只读与可添加角色 |
 | 服务器所有者 | 建删库、完整授权、全服节目清单、搜索源、节目去重与共享音频清理。日常访问和资料维护仍需加入对应库 |
 
-- `GET /api/v1/podcasts` 按个人显示范围列节目。`library_id` 可进一步缩小范围，`followed=true` 只列本人关注。`GET /api/v1/manage/podcasts` 无库参数时由所有者查看全服已挂载节目，带 `library_id` 时供所有者或该库管理员管理。管理清单不受个人显示设置影响。请求失败时提供重试。
+- `GET /api/v1/podcasts` 按个人显示范围列节目。`library_id` 可进一步缩小范围，`followed=true` 只列本人关注。「节目管理」使用 `GET /api/v1/manage/podcasts`，省略 `library_id` 时，服务器所有者查看全服挂载的节目，库管理员查看自己管理的各库节目。同一节目只列一次，只显示管理范围内的库名。指定 `library_id` 可缩小到一个库。管理清单不受个人显示设置影响，请求失败时提供重试。
+- `GET /api/v1/podcasts/downloads/queue` 同样支持汇总和单库查看。批量重试 `POST /api/v1/podcasts/downloads/retry-failed` 和清除完成记录 `POST /api/v1/podcasts/downloads/clear-completed` 均要求查询参数 `library_id` 和该库的管理员角色，缺少目标库返回 422，权限不足返回 403。
 - RSS 预览、添加、OPML 解析与导入，刷新、修改节目设置和移除节目都用查询参数 `library_id` 明确单一目标库。`POST /api/v1/podcasts?library_id=…` 只接受公开源，带凭据、查询参数或片段的地址不可添加。库开启确认后，非管理员添加返回 202 及 `submission_id`、`title`、`status=pending`。确认后才挂载并关注，管理员直接入库。已在库内的节目可直接关注。
 - 列表及详情返回 `libraries`（库 ID、名称和角色）、`can_edit` 和 `can_manage`。同源节目共用资料、单集缓存与逐字稿，单个节目在联合清单只出现一次。`PUT /api/v1/podcasts/{show}/settings` 支持 `title`、`description`，高级选项仅库管理员可改。`PATCH /api/v1/podcasts/episodes/{id}/transcript` 提交 `transcript_version`、从 0 开始的 `index` 和 `text`。修改后版本加一，冲突返回 409。`can_edit` 和 `can_transcribe` 分别表示校对和发起转写的权限。
 - `DELETE /api/v1/podcasts/{show}?library_id=…` 只解除该库挂载。其他库的访问、个人状态和音频独立保留。`POST /api/v1/podcasts/refresh-all?library_id=…` 只刷新该库。无人关注或关注者都已失权时暂停定时刷新，恢复有效关注后继续。音频清理受引用、收藏与租约保护。

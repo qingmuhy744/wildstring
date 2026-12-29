@@ -241,10 +241,10 @@ func (s *server) musicOverview(w http.ResponseWriter, r *http.Request, u user) e
 	var active *string
 	var scan json.RawMessage
 	if configured {
-		if err := s.db.QueryRow(r.Context(), `SELECT count(*),count(*) FILTER(WHERE metadata->>'status'<>'available'),coalesce(sum(size_bytes),0),count(DISTINCT nullif(metadata->>'album_id','')) FROM tracks WHERE library_id=$1`, id).Scan(&tracks, &unavailable, &size, &albums); err != nil {
+		if err := s.db.QueryRow(r.Context(), `SELECT count(*),count(*) FILTER(WHERE metadata->>'status'<>'available'),coalesce(sum(size_bytes),0),count(DISTINCT nullif(metadata->>'album_id','')) FILTER (WHERE metadata->>'status'='available') FROM tracks WHERE library_id=$1 AND NOT trashed`, id).Scan(&tracks, &unavailable, &size, &albums); err != nil {
 			return err
 		}
-		if err := s.db.QueryRow(r.Context(), `SELECT count(DISTINCT ta.artist_id) FROM track_artists ta JOIN tracks t ON t.id=ta.track_id WHERE t.library_id=$1 AND t.metadata->>'status'='available'`, id).Scan(&artists); err != nil {
+		if err := s.db.QueryRow(r.Context(), `SELECT count(DISTINCT ta.artist_id) FROM track_artists ta JOIN tracks t ON t.id=ta.track_id WHERE t.library_id=$1 AND NOT t.trashed AND t.metadata->>'status'='available'`, id).Scan(&artists); err != nil {
 			return err
 		}
 		_ = s.db.QueryRow(r.Context(), "SELECT root FROM music_sources WHERE library_id=$1 ORDER BY root LIMIT 1", id).Scan(&root)
