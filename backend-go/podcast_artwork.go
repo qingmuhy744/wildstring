@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"image"
 	"image/color"
@@ -118,12 +120,9 @@ func (s *server) loadPodcastArtwork(ctx context.Context, key string) ([]byte, er
 	return imageBytes, nil
 }
 
-func privateJPEG(w http.ResponseWriter, r *http.Request, data []byte) {
-	w.Header().Set("Cache-Control", "private, no-cache")
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Vary", "Cookie, Authorization, X-Wildstring-Library")
-	w.Header().Set("ETag", `"`+tokenHash(string(data))+`"`)
+func privateJPEG(w http.ResponseWriter, r *http.Request, data []byte, cacheControl string) {
+	digest := sha256.Sum256(data)
+	setPrivateJPEGHeaders(w, `"`+hex.EncodeToString(digest[:])+`"`, cacheControl)
 	http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
 }
 
@@ -139,7 +138,7 @@ func (s *server) directoryCover(w http.ResponseWriter, r *http.Request, u user) 
 	if err != nil {
 		return err
 	}
-	privateJPEG(w, r, data)
+	privateJPEG(w, r, data, coverCacheControl)
 	return nil
 }
 
@@ -180,7 +179,7 @@ func (s *server) programmeCover(w http.ResponseWriter, r *http.Request, u user) 
 	if len(saved) == 0 {
 		return failure(404, "podcast_artwork_not_found")
 	}
-	privateJPEG(w, r, saved)
+	privateJPEG(w, r, saved, coverCacheControl)
 	return nil
 }
 

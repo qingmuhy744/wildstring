@@ -23,7 +23,13 @@
 
 SQLite 迁移也从音频和同目录图片恢复封面，分碟目录还会检查专辑根目录。手动指定的封面优先于恢复的图片。
 
-服务端校验 JPEG 和 PNG 的格式与尺寸，单张上限 8 MiB、2000 万像素。缩略图按托管路径、文件大小、修改时间和尺寸分档缓存于 `cache/covers/`，不改音频或源图。封面接口在先完成会话与曲库授权后返回 `Cache-Control: private, no-cache`、强内容 SHA-256 `ETag`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `nosniff`，支持 `If-None-Match` 条件请求返回 `304 Not Modified`；外置图片改动或曲库重扫后可刷新验证。其余音频串流（`/stream`）与歌词接口（`/lyrics`）继续返回 `private, no-store` 并先认证。
+服务端校验 JPEG 和 PNG 的格式与尺寸，单张上限 8 MiB、2000 万像素。缩略图缓存于 `cache/covers/`，不改音频或源图。
+
+### 封面缓存
+
+曲目、书籍、播客和播客目录的封面请求先校验会话及对应资源的访问权限。成功响应和 `304 Not Modified` 都返回 `ETag`、`Cache-Control: private, max-age=600, stale-while-revalidate=86400`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `X-Content-Type-Options: nosniff`。客户端可在同一凭据和库选择下复用封面 10 分钟，之后 24 小时内可边显示旧图边后台重验。更换封面后客户端可能短暂显示旧图。
+
+曲目封面的弱 `ETag` 与缩略图缓存键均按托管路径、文件大小、修改时间和尺寸档位生成。`If-None-Match` 命中时直接返回 304，保留 `X-Wildstring-Cover-Source`，跳过缩略图读取和生成。音频串流（`/stream`）与歌词（`/lyrics`）继续要求认证并返回 `private, no-store`。
 
 ## 歌词
 

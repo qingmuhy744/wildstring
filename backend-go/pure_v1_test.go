@@ -105,16 +105,16 @@ func TestCoverPureGoResizeAndETag(t *testing.T) {
 	if format != "jpeg" || cfg.Width != 320 || cfg.Height != 160 {
 		t.Fatalf("got %s %dx%d, want jpeg 320x160", format, cfg.Width, cfg.Height)
 	}
-	if got := coverSourceValue(json.RawMessage(`{"cover_source":"sidecar"}`), "x.jpg"); got != "sidecar" {
+	if got := coverSourceValue("sidecar", "x.jpg"); got != "sidecar" {
 		t.Fatalf("got coverSource %q, want sidecar", got)
 	}
-	if got := coverSourceValue(nil, "provider-covers/abc.jpg"); got != "override" {
+	if got := coverSourceValue("", "provider-covers/abc.jpg"); got != "override" {
 		t.Fatalf("got coverSource %q, want override", got)
 	}
-	if got := coverSourceValue(nil, "imported/abc/embedded.jpg"); got != "embedded" {
+	if got := coverSourceValue("", "imported/abc/embedded.jpg"); got != "embedded" {
 		t.Fatalf("got coverSource %q, want embedded", got)
 	}
-	if !coverETagMatch(`"abc"`, `"abc"`) || !coverETagMatch(`W/"abc"`, `"abc"`) || !coverETagMatch(`"x", "abc"`, `"abc"`) {
+	if !coverETagMatch(`"abc"`, `"abc"`) || !coverETagMatch(`W/"abc"`, `"abc"`) || !coverETagMatch(`"x", "abc"`, `W/"abc"`) {
 		t.Fatal("expected ETag match")
 	}
 	if coverETagMatch(`"def"`, `"abc"`) {

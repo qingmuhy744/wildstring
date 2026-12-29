@@ -500,10 +500,14 @@ func (s *server) handler(webDir string) http.Handler {
 			w.Header().Set("Cache-Control", "no-cache")
 		case "/", "/sw.js", "/index.html":
 			w.Header().Set("Cache-Control", "no-cache")
+		default:
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 		}
 		web.ServeHTTP(w, r)
 	})
-	return withServerTiming(s.diagnosticHandler(s.requestSecurity(mux)))
+	return compressResponses(withServerTiming(s.diagnosticHandler(s.requestSecurity(mux))))
 }
 
 type apiError struct {

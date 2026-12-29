@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestAACPlaybackAndSeek(t *testing.T) {
@@ -93,4 +97,106 @@ func TestAACPlaybackAndSeek(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCoverCacheHTTP(t *testing.T) {
+	s, mux := readerTestServer(t)
+	mux.HandleFunc("GET /api/v1/tracks/{track}/cover", s.protected(s.cover))
+	s.registerPodcasts(mux)
+	s.registerAvatars(mux)
+	art := makeTestJPEG(t, 400, 300)
+	if err := s.media.WriteFile("art.jpg", art, 0600); err != nil {
+		t.Fatal(err)
+	}
+	key := tokenHash("directory")
+	_, err := s.db.Exec(t.Context(), `INSERT INTO libraries(id,name) VALUES('m','Music');
+		INSERT INTO user_library_access(user_id,library_id) VALUES('listener','m');
+		INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path)
+			VALUES('t','m','t.mp3',1,1,'t','t','{"cover_source":"sidecar","status":"available","format":"mp3","duration_ms":1000}','art.jpg');
+		INSERT INTO book_libraries(id,name) VALUES('b','Books');
+		INSERT INTO book_library_grants(library_id,user_id) VALUES('b','listener');
+		INSERT INTO books(id,library_id,title,path,sha256,authors,chapters,total_chars,cover_path)
+			VALUES('b','b','Book','b.txt','sha','[]','[]',0,'art.jpg');
+		INSERT INTO podcast_shows(id,title,metadata) VALUES ('p','Show','{}');
+		INSERT INTO podcast_library_members(library_id,user_id) VALUES('family','listener');
+		INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family','p');
+		INSERT INTO podcast_show_artwork(show_id,source_url,image) VALUES('p','',$1);
+		INSERT INTO podcast_artwork_sources(key,url,image,expires_at) VALUES($2,'',$1,now()+interval '1 hour');
+		INSERT INTO user_avatars(user_id,jpeg,version) VALUES('listener',$1,'v1')`, pgx.QueryExecModeSimpleProtocol, art, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path, who, tag string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/v1"+path, nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: who})
+		r.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s (%s) got %d, want %d", path, who, w.Code, status)
+		}
+		if status >= 400 && (w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("ETag") != "") {
+			t.Fatalf("%s: cacheable error %v", path, w.Header())
+		}
+		return w
+	}
+	const track = "/tracks/t/cover"
+	const book = "/books/b/cover"
+	// A cold conditional hit must not create a thumbnail on disk.
+	cold := get(track, "listener", "*", 304)
+	get(track, "listener", cold.Header().Get("ETag"), 304)
+	if _, err := s.media.Stat("cache/covers"); !os.IsNotExist(err) {
+		t.Fatal("conditional hit generated a thumbnail", err)
+	}
+	tags := map[string]string{}
+	directory := "/podcasts/directory-cover/" + key
+	for _, path := range []string{track, book, "/podcasts/p/cover", directory, "/auth/avatar"} {
+		first := get(path, "listener", "", 200)
+		tag := first.Header().Get("ETag")
+		tags[path] = tag
+		if tag == "" || first.Header().Get("Content-Type") != "image/jpeg" || !validMusicCover(first.Body.Bytes()) {
+			t.Fatalf("%s: missing ETag or invalid image", path)
+		}
+		cached := get(path, "listener", tag, 304)
+		if cached.Body.Len() != 0 || cached.Header().Get("ETag") != tag {
+			t.Fatalf("%s: invalid 304 response", path)
+		}
+		policy := "private, max-age=600, stale-while-revalidate=86400"
+		if path == "/auth/avatar" {
+			policy = "private, no-cache"
+		}
+		for _, w := range []*httptest.ResponseRecorder{first, cached} {
+			h := w.Header()
+			if h.Get("Cache-Control") != policy || h.Get("Vary") != "Cookie, Authorization, X-Wildstring-Library" || h.Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("%s: %d headers %v", path, w.Code, h)
+			}
+			if path == track && h.Get("X-Wildstring-Cover-Source") != "sidecar" {
+				t.Fatal("track cover lost its source")
+			}
+		}
+		get(path, "expired", tag, 401)
+		if path != directory {
+			get(path, "owner", tag, 404)
+		}
+	}
+	get(track+"?size=900", "listener", "*", 422)
+	get(track+"?size=200", "listener", tags[track], 304)
+	if small := get(track+"?size=96", "listener", tags[track], 200); small.Header().Get("ETag") == tags[track] {
+		t.Fatal("different thumbnail sizes shared an ETag")
+	}
+	past := time.Unix(1, 0)
+	if err := s.media.Chtimes("art.jpg", past, past); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{track, book} {
+		if next := get(path, "listener", tags[path], 200); next.Header().Get("ETag") == tags[path] {
+			t.Fatalf("%s: ETag unchanged after mtime change", path)
+		}
+	}
+	if err := s.media.Remove("art.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	get(track, "listener", "*", 404)
+	get(book, "listener", "*", 404)
 }

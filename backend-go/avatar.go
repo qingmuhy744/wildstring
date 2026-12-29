@@ -47,7 +47,7 @@ func (s *server) avatarPicture(w http.ResponseWriter, r *http.Request, u user) e
 	if err != nil {
 		return err
 	}
-	privateJPEG(w, r, image)
+	privateJPEG(w, r, image, "private, no-cache")
 	return nil
 }
 

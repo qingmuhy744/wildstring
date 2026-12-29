@@ -17,6 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/image/draw"
 )
 
@@ -160,13 +161,15 @@ func (s *server) removeUnusedBookCover(r *http.Request, library, name string) {
 	}
 }
 func (s *server) bookCover(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
-	if err != nil {
-		return err
-	}
 	var cover *string
 	var library string
-	if err = s.db.QueryRow(r.Context(), `SELECT cover_path,library_id FROM books WHERE id=$1`, id).Scan(&cover, &library); err != nil {
+	err := s.db.QueryRow(r.Context(), `SELECT b.cover_path,b.library_id FROM books b
+		JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook,
+		u.ID, u.Profile, r.PathValue("book")).Scan(&cover, &library)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "book_not_found")
+	}
+	if err != nil {
 		return err
 	}
 	if cover == nil {
@@ -183,10 +186,10 @@ func (s *server) bookCover(w http.ResponseWriter, r *http.Request, u user) error
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil {
+	if err != nil || !info.Mode().IsRegular() {
 		return failure(404, "book_cover_not_found")
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
+	setPrivateJPEGHeaders(w, `W/"`+coverFileKey(f.Name(), info, 0)+`"`, coverCacheControl)
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	return nil
 }
