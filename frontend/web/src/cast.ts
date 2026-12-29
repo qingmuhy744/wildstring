@@ -648,12 +648,16 @@ export function useCast(userId: string, player: Player) {
     return () => window.clearInterval(timer);
   }, [activeState, playing, position]);
 
+  // A later speaker report can clear the flag before this render's effect runs.
+  const awaitingConfirmation =
+    activeState && stateDeltas.current.get(activeState.target_id)?.awaitingConfirmation;
+
   // A speaker report can confirm an existing session, never create one.
   useEffect(() => {
     if (
       !activeDevice ||
       !activeState ||
-      stateDeltas.current.get(activeState.target_id)?.awaitingConfirmation ||
+      awaitingConfirmation ||
       activeState.state === 'error' ||
       activeState.state === 'buffering'
     )
@@ -711,7 +715,15 @@ export function useCast(userId: string, player: Player) {
       ended ? 'ended' : activeState.state === 'paused' ? 'pause' : 'progress',
       stopped,
     );
-  }, [activeQueueTrackId, activeState, activeDevice, duration, episodeTick, getLiveQueue]);
+  }, [
+    activeQueueTrackId,
+    activeState,
+    activeDevice,
+    awaitingConfirmation,
+    duration,
+    episodeTick,
+    getLiveQueue,
+  ]);
 
   const hasOnlineNodes = useMemo(
     () => snapshot.nodes.some((node) => node.online),

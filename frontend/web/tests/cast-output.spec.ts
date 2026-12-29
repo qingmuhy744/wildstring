@@ -2270,7 +2270,7 @@ test.describe('播客投放书签', () => {
 
   for (const mode of ['restart', 'ask'] as const) {
     test(`P1-01 ${mode} 偏好不应用于设备交接与投放自动续播`, async ({ page }) => {
-      const { node, deviceA, deviceB, trigger, popover, speaker, state } =
+      const { node, deviceA, deviceB, trigger, popover, speaker, compact, state } =
         await openCastFixture(page);
       const commands: CastCommandPayload[] = [];
       const writes: {
@@ -2383,6 +2383,30 @@ test.describe('播客投放书签', () => {
       });
       await expect.poll(() => writes.at(-1)).toMatchObject({ id: 'radio-6', event: 'pause' });
 
+      const stateB: CastPlaybackState = {
+        ...state,
+        device_id: deviceB.id,
+        target_id: deviceB.target_id,
+        duration_ms: 1800000,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-6',
+        queue_index: 0,
+        position_ms: 1215000,
+      };
+      if (mode === 'ask') {
+        // Deliver B's first report between the command ACK render and its passive effects.
+        await page.evaluate((detail) => {
+          const key = Object.keys(localStorage).find(
+            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
+          )!;
+          const observer = new MutationObserver(() => {
+            if (!JSON.parse(localStorage.getItem(key)!).permission_pending) return;
+            observer.disconnect();
+            window.dispatchEvent(new CustomEvent('test-sse-state', { detail }));
+          });
+          observer.observe(document.body, { attributes: true, childList: true, subtree: true });
+        }, stateB);
+      }
       const beforeSwitch = writes.length;
       await popover.getByRole('button', { name: /合成音箱 B/ }).click();
       await expect(page.getByRole('dialog', { name: '播客单集进度' })).toHaveCount(0);
@@ -2394,19 +2418,8 @@ test.describe('播客投放书签', () => {
           start_index: 0,
           position_ms: 1215000,
         });
-      const stateB: CastPlaybackState = {
-        ...state,
-        device_id: deviceB.id,
-        target_id: deviceB.target_id,
-        duration_ms: 1800000,
-      };
-      await sendCastState(page, {
-        ...stateB,
-        state: 'playing',
-        track_id: 'podcast_ep_radio-6',
-        queue_index: 0,
-        position_ms: 1215000,
-      });
+      if (mode === 'restart') await sendCastState(page, stateB);
+      await expect(compact.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
       // The previous pause response can arrive after playback has moved to speaker B.
       releasePause();
       await expect
