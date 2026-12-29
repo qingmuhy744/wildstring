@@ -272,9 +272,20 @@ func TestRecommendationsHTTP(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"role": "assistant", "content": content}}}})
 	}))
 	defer model.Close()
-	_, err = db.Exec(ctx, `UPDATE go_agent_endpoint_policy SET allowed_hosts=ARRAY['127.0.0.1'],allow_private=true; INSERT INTO go_agent_connections(id,user_id,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES('model','listener','test',$1,'mock',5,2,true,'{"protocol":"chat_completions","provider":"generic","max_output_tokens":256}')`, pgx.QueryExecModeSimpleProtocol, model.URL+"/v1")
+	_, err = db.Exec(ctx, `INSERT INTO go_agent_connections(id,shared,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES('model',true,'test',$1,'mock',5,2,true,'{"protocol":"chat_completions","provider":"generic","max_output_tokens":256}')`, pgx.QueryExecModeSimpleProtocol, model.URL+"/v1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	w = call("POST", "/api/v1/ai/discover", `{"prompt":"Denied","connection_id":"model"}`, "listener")
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "ai_access_denied") {
+		t.Fatalf("unauthorized discovery: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := db.Exec(ctx, "UPDATE users SET ai_enabled=true WHERE id='listener'"); err != nil {
+		t.Fatal(err)
+	}
+	w = call("PUT", "/api/v1/recommendations/preferences", `{"version":2,"connection_id":"model","daily_enabled":true}`, "listener")
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "ai_background_denied") {
+		t.Fatalf("unauthorized schedule: %d %s", w.Code, w.Body.String())
 	}
 	w = call("POST", "/api/v1/ai/discover", `{"prompt":"Second","connection_id":"model"}`, "listener")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"mode":"ai"`) || !strings.Contains(w.Body.String(), "Second") || strings.Contains(w.Body.String(), "fake") {

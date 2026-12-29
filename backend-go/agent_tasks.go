@@ -144,21 +144,11 @@ func agentCheckTaskConnection(ctx context.Context, db queryable, u user, p agent
 	if !p.UseAI {
 		return nil
 	}
-	var enabled, allowed bool
-	err := db.QueryRow(ctx, `SELECT c.enabled,c.background_allowed FROM go_agent_connections c JOIN users owner ON owner.id=c.user_id WHERE c.id=$1 AND owner.enabled AND (c.user_id=$2 OR (c.scope='instance' AND c.shared AND owner.profile='owner'))`, *p.ConnectionID, u.ID).Scan(&enabled, &allowed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return failure(404, "ai_connection_not_found")
+	if background {
+		ctx = context.WithValue(ctx, agentBackgroundKey{}, true)
 	}
-	if err != nil {
-		return err
-	}
-	if !enabled {
-		return failure(403, "ai_connection_disabled")
-	}
-	if background && !allowed {
-		return failure(403, "background_authorization_required")
-	}
-	return nil
+	_, err := loadAgentConnection(ctx, db, *p.ConnectionID, u.ID, false)
+	return err
 }
 func agentInsertTask(ctx context.Context, tx pgx.Tx, u user, library string, p agentInspection, schedule *string) (string, error) {
 	if err := agentTaskPermission(u); err != nil {
@@ -197,7 +187,7 @@ func (s *server) agentSubmitTask(w http.ResponseWriter, r *http.Request, u user)
 	if err := readJSON(w, r, &p); err != nil {
 		return err
 	}
-	p.manualAI = p.UseAI && r.Pattern == "POST /api/v1/agent/tasks"
+	p.manualAI = p.UseAI && u.Profile == "owner" && r.Pattern == "POST /api/v1/agent/tasks"
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

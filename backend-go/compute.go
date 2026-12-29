@@ -15,6 +15,9 @@ const (
 )
 
 func (s *server) computeWorkers(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
 	trackID := strings.TrimSpace(r.URL.Query().Get("track_id"))
 	if trackID == "" {
 		writeJSON(w, http.StatusUnprocessableEntity, object{
@@ -150,6 +153,9 @@ func (s *server) computeJob(w http.ResponseWriter, r *http.Request, u user) erro
 			}
 		}
 	}
+	if u.Profile != "owner" {
+		state["target_worker"], state["worker_name"] = nil, nil
+	}
 	writeJSON(w, 200, state)
 	return nil
 }
@@ -185,7 +191,7 @@ func (s *server) computeRescheduleJob(w http.ResponseWriter, r *http.Request, u 
 	if body.Version < 1 {
 		return failure(422, "invalid_job_version")
 	}
-	target, err := s.alignmentTarget(r, library, body.alignmentSchedule)
+	target, err := s.alignmentTarget(r, u, library, body.alignmentSchedule)
 	if err != nil {
 		return err
 	}

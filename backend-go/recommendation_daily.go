@@ -652,13 +652,9 @@ func (s *server) effectiveRecOptions(r *http.Request, u user, opts recommendatio
 		return p, nil, err
 	}
 	if p.ConnectionID != "local" {
-		c, err := s.agentConnection(r.Context(), u, p.ConnectionID)
-		if err != nil || !c.Enabled {
+		if _, err := s.agentConnection(r.Context(), u, p.ConnectionID); err != nil {
 			if explicit {
-				if err != nil {
-					return p, nil, err
-				}
-				return p, nil, failure(403, "ai_connection_disabled")
+				return p, nil, err
 			}
 			p.ConnectionID = "local"
 			warnings = append(warnings, object{"source": "ai", "code": "saved_ai_connection_unavailable"})

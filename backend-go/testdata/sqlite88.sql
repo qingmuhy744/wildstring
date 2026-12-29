@@ -26,11 +26,12 @@ CREATE TABLE agent_connections (
  daily_call_budget INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
  version INTEGER NOT NULL DEFAULT 1, capabilities TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
 , options TEXT NOT NULL DEFAULT '{}');
-INSERT INTO agent_connections VALUES('conn-1','admin','OpenAI Test','personal','https://api.example.com/v1','gpt-test',30,'connsecret01',0,0,100,1,1,'{}','2026-12-25T16:18:21.287547+00:00','{"protocol":"openai"}');
+INSERT INTO agent_connections VALUES('conn-1','admin','OpenAI Test','instance','https://api.example.com/v1','gpt-test',30,'connsecret01',0,0,100,1,1,'{}','2026-12-25T16:18:21.287547+00:00','{"protocol":"openai"}');
 CREATE TABLE agent_contexts (
  conversation_id TEXT PRIMARY KEY REFERENCES agent_conversations(id) ON DELETE CASCADE,
  through_id TEXT NOT NULL, summary TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+INSERT INTO agent_connections VALUES('personal-1','admin','Personal','personal','https://api.example.com/v1','gpt-test',30,'privatekey01',0,0,100,1,1,'{}','2026-12-25T16:18:21.287547+00:00','{}');
 CREATE TABLE agent_conversations (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL,
  connection_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -132,6 +133,7 @@ CREATE TABLE agent_search_settings (
  secret_ref TEXT, enabled INTEGER NOT NULL DEFAULT 0, daily_budget INTEGER NOT NULL DEFAULT 100,
  version INTEGER NOT NULL DEFAULT 1
 );
+INSERT INTO agent_search_settings VALUES('admin','tavily','privatekey02',1,100,1);
 CREATE TABLE agent_search_usage (
  user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(user_id,day)

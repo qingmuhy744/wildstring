@@ -28,6 +28,13 @@ func mockAgentProvider(t *testing.T) *httptest.Server {
 			}
 			if len(req.Tools) > 0 {
 				encoded, _ := json.Marshal(req.Tools)
+				if len(req.Input) > 0 && req.Input[len(req.Input)-1]["content"] == "offline" {
+					if strings.Contains(string(encoded), "web_search") {
+						t.Error("native web search after opt-out")
+					}
+					fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Offline answer"}]}]}`)
+					return
+				}
 				if !strings.Contains(string(encoded), "web_search") {
 					http.Error(w, "missing native search", 400)
 					return

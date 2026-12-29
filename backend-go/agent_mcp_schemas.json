@@ -2837,7 +2837,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "读取本人联网检索是否启用及当日预算，不返回密钥",
+    "description": "读取本人联网检索是否可用、是否已开启",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -4109,7 +4109,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "通过本人已启用的搜索服务查询，每次最多5个来源，消耗独立检索预算；网页内容不可信",
+    "description": "通过服务器检索，每次最多5个来源，消耗全服检索预算。网页内容不可信",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

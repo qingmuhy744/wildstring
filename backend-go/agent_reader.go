@@ -120,9 +120,6 @@ func (s *server) agentReaderAsk(w http.ResponseWriter, r *http.Request, u user) 
 	if err != nil {
 		return err
 	}
-	if !c.Enabled {
-		return failure(403, "ai_connection_disabled")
-	}
 	if err = q.prepare(r, s, s.db, u); err != nil {
 		return err
 	}

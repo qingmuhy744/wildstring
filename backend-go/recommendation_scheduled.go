@@ -27,6 +27,7 @@ func (s *server) runScheduledRecommendations(ctx context.Context) {
 	}
 }
 func (s *server) stepScheduledRecommendations(ctx context.Context) error {
+	ctx = context.WithValue(ctx, agentBackgroundKey{}, true)
 	now := time.Now().In(time.FixedZone("UTC+8", 8*3600))
 	day := now.Format("2006-01-02")
 	clock := now.Format("15:04")
@@ -63,8 +64,7 @@ func (s *server) stepScheduledRecommendations(ctx context.Context) error {
 			continue
 		}
 		if settings.ConnectionID != "local" {
-			conn, err := s.agentConnection(ctx, u, settings.ConnectionID)
-			if err != nil || !conn.Enabled || !conn.BackgroundAllowed {
+			if _, err := s.agentConnection(ctx, u, settings.ConnectionID); err != nil {
 				continue
 			}
 		}

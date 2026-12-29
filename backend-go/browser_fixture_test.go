@@ -22,6 +22,7 @@ func TestBrowserFixture(t *testing.T) {
 	if root == "" {
 		t.Skip("started by scripts/serve_web_tests.py")
 	}
+	t.Setenv("WILDSTRING_GO_AGENT_SECRETS_DIR", t.TempDir())
 	t.Setenv("WILDSTRING_MUSIC_DIR", filepath.Join(root, "source"))
 	parent, s := isolatedContractServer(t)
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)

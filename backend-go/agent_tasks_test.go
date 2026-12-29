@@ -74,6 +74,35 @@ func TestInspectionTasksAndSchedules(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatalf("listener task: %d", w.Code)
 	}
+	// Editing the library grants local inspection, but cannot override either
+	// server permission by manually submitting a background model task.
+	if _, err = db.Exec(ctx, `INSERT INTO user_library_access(user_id,library_id,role) VALUES($1,$2,'editor')`, listener, library); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO go_agent_connections(id,name,shared,enabled,base_url,model,timeout,daily_call_budget,options) VALUES($1,'Shared',true,true,'http://localhost','mock',5,1,'{}')`, prefix); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(ctx, `DELETE FROM go_agent_connections WHERE id=$1`, prefix)
+	request := fmt.Sprintf(`{"scope":"library","max_calls":1,"use_ai":true,"connection_id":%q}`, prefix)
+	for _, state := range []struct {
+		active, account, connection bool
+		code                        string
+	}{
+		{false, true, true, "ai_access_denied"},
+		{true, false, true, "ai_background_denied"},
+		{true, true, false, "ai_background_denied"},
+	} {
+		if _, err = db.Exec(ctx, `UPDATE users SET ai_enabled=$2,ai_background_allowed=$3 WHERE id=$1`, listener, state.active, state.account); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(ctx, `UPDATE go_agent_connections SET background_allowed=$2 WHERE id=$1`, prefix, state.connection); err != nil {
+			t.Fatal(err)
+		}
+		w = call("POST", "/api/v1/agent/tasks", request, prefix+"listener-session")
+		if w.Code != 403 || !strings.Contains(w.Body.String(), state.code) {
+			t.Fatalf("inspection bypass: %d %s", w.Code, w.Body.String())
+		}
+	}
 	w = call("POST", "/api/v1/agent/tasks", `{"scope":"library","max_calls":0,"use_ai":false}`, session)
 	if w.Code != 200 {
 		t.Fatalf("submit: %d %s", w.Code, w.Body.String())

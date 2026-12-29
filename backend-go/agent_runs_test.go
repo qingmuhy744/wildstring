@@ -90,6 +90,7 @@ func TestAgentRunDisconnectRetryAndRecovery(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &connection); err != nil {
 		t.Fatal(err)
 	}
+	defer db.Exec(ctx, "DELETE FROM go_agent_connections WHERE id=$1", connection.ID)
 	w = call("POST", "/api/v1/agent/conversations", fmt.Sprintf(`{"title":"test","connection_id":%q}`, connection.ID))
 	if w.Code != 200 {
 		t.Fatalf("conversation: %d %s", w.Code, w.Body.String())

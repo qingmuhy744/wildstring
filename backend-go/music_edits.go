@@ -267,6 +267,14 @@ func (s *server) lookupTrackSourcePath(ctx context.Context, id string) string {
 	}
 	return filepath.Join(root, rel)
 }
+func (s *server) addOwnerSourcePath(ctx context.Context, u user, id string, doc object) {
+	if u.Profile == "owner" {
+		if path := s.lookupTrackSourcePath(ctx, id); path != "" {
+			doc["source_path"] = path
+		}
+	}
+}
+
 func (s *server) musicMetadata(w http.ResponseWriter, r *http.Request, u user) error {
 	id := r.PathValue("track")
 	t, err := findEditableTrack(r.Context(), s.db, catalogArgs(r, u), id)
@@ -286,9 +294,7 @@ func (s *server) musicMetadata(w http.ResponseWriter, r *http.Request, u user) e
 	var metadata map[string]any
 	_ = json.Unmarshal(t.Metadata, &metadata)
 	doc["album_id"] = metadata["album_id"]
-	if sp := s.lookupTrackSourcePath(r.Context(), id); sp != "" && u.Profile == "owner" {
-		doc["source_path"] = sp
-	}
+	s.addOwnerSourcePath(r.Context(), u, id, doc)
 	writeJSON(w, 200, doc)
 	return nil
 }
@@ -330,9 +336,7 @@ func (s *server) saveMusicMetadata(w http.ResponseWriter, r *http.Request, u use
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if sp := s.lookupTrackSourcePath(ctx, id); sp != "" {
-		doc["source_path"] = sp
-	}
+	s.addOwnerSourcePath(ctx, u, id, doc)
 	s.refreshMusicPortable(ctx, id)
 	writeJSON(w, 200, doc)
 	return nil

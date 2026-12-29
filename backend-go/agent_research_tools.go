@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,14 +12,18 @@ import (
 func init() {
 	const scope = "web:search"
 	text := object{"type": "string"}
-	registerExtendedAgentTool("get_search_settings", scope, "Read your research settings and daily budget.", true, nil, nil,
+	registerExtendedAgentTool("get_search_settings", scope, "Read your web search availability and consent.", true, nil, nil,
 		func(s *server, r *http.Request, u user, raw json.RawMessage) (any, error) {
 			if err := decodeScopedArgs(raw, &struct{}{}); err != nil {
 				return nil, err
 			}
-			return s.loadAgentSearch(r.Context(), u.ID)
+			access, err := s.loadAgentAccess(r.Context(), u.ID)
+			if err != nil {
+				return nil, err
+			}
+			return object{"available": access.externalSearch, "enabled": access.SearchEnabled && access.externalSearch}, nil
 		})
-	registerExtendedAgentTool("search_web", scope, "Search for up to five public sources using your configured service.", false,
+	registerExtendedAgentTool("search_web", scope, "Search for up to five public sources via the server.", false,
 		object{"query": object{"type": "string", "minLength": 1, "maxLength": 128}}, []string{"query"}, (*server).agentExtendedWebSearch)
 	registerExtendedAgentTool("read_webpage", scope, "Read an untrusted public source found by your account within the past 24 hours.", false,
 		object{"source_id": text}, []string{"source_id"}, (*server).agentExtendedWebRead)
@@ -32,7 +37,7 @@ func (s *server) agentExtendedWebSearch(r *http.Request, u user, raw json.RawMes
 		return nil, err
 	}
 	ctx := r.Context()
-	settings, err := s.loadAgentSearch(ctx, u.ID)
+	settings, err := s.authorizedAgentSearch(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +73,7 @@ func (s *server) agentExtendedWebRead(r *http.Request, u user, raw json.RawMessa
 		return nil, failure(422, "agent_invalid_input")
 	}
 	ctx := r.Context()
-	settings, err := s.loadAgentSearch(ctx, u.ID)
+	settings, err := s.authorizedAgentSearch(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -87,4 +92,12 @@ func (s *server) agentExtendedWebRead(r *http.Request, u user, raw json.RawMessa
 	}
 	result["untrusted_content"] = true
 	return result, nil
+}
+
+func (s *server) authorizedAgentSearch(ctx context.Context, id string) (agentSearchConfig, error) {
+	cfg, err := s.agentChatSearch(ctx, id)
+	if err == nil && !cfg.Enabled {
+		return cfg, failure(403, "ai_access_denied")
+	}
+	return cfg, err
 }

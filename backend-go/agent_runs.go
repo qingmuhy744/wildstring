@@ -184,17 +184,11 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 	}
 	var timeout int
 	if selected != nil {
-		var enabled bool
-		err = tx.QueryRow(ctx, `SELECT c.enabled,c.timeout FROM go_agent_connections c JOIN users owner ON owner.id=c.user_id WHERE c.id=$1 AND owner.enabled AND (c.user_id=$2 OR (c.scope='instance' AND c.shared AND owner.profile='owner')) FOR SHARE OF c`, *selected, u.ID).Scan(&enabled, &timeout)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return failure(404, "ai_connection_not_found")
-		}
+		c, err := loadAgentConnection(ctx, tx, *selected, u.ID, false)
 		if err != nil {
 			return err
 		}
-		if !enabled {
-			return failure(403, "ai_connection_disabled")
-		}
+		timeout = c.Timeout
 	}
 	encoded, _ := json.Marshal(previous)
 	_, err = tx.Exec(ctx, `INSERT INTO go_agent_runs(id,conversation_id,status,connection_id,draft_ids) VALUES($1,$2,'running',$3,$4)`, runID, id, selected, encoded)

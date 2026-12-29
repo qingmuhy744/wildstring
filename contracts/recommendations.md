@@ -1,6 +1,6 @@
 # 推荐、排行与库外收藏建议
 
-所有端点在 `/api/v1`，要求当前用户登录；写请求继续要求 `X-Wildstring-Client`。响应 `private, no-store`，设置、反馈、批次缓存按用户和曲库隔离。模型与助手使用 `/agent/connections` 的相同连接权限、版本校验和原子每日总调用额度；不会默选第一个付费连接。token 用量仅展示本人，连接使用总量仅返回汇总。
+所有端点在 `/api/v1`，要求当前用户登录；写请求继续要求 `X-Wildstring-Client`。响应 `private, no-store`，设置、反馈、批次缓存按用户和曲库隔离。模型筛选与助手共用[账号授权、个人额度和连接总预算](agent-platform.md#账号授权与用量)。定时调用还需账号与连接同时允许后台任务，保存偏好和实际执行时均校验。不会默选第一个付费连接。
 
 ## 推荐首页
 
@@ -31,9 +31,9 @@ Web 与 Android 允许取消已保存但已停用的来源，禁止新选不可�
 | `external_use_ai` | false；开启并选择非 local 连接后，外部批次生成才能调用模型 |
 | `external_call_limit` | 6，1–8 次来源网络请求/批，缓存命中不占次数 |
 
-`use_ai/use_lastfm` 是由连接和来源计算出的响应字段。旧版请求传入 `use_ai=true` 但未选择 `connection_id` 时返回 `422 ai_connection_required`，不会读取旧实例 AI 配置；数据库升级会把此前的 AI 推荐偏好迁移为 `local` 并关闭 AI。旧版 `use_lastfm` 仍映射到 `lastfm_similar`。`null` 连接明确表示 local。
+`use_ai/use_lastfm` 是由连接和来源计算出的响应字段。旧版请求传入 `use_ai=true` 但未选择 `connection_id` 时返回 `422 ai_connection_required`。旧版 `use_lastfm` 仍映射到 `lastfm_similar`。`null` 连接明确表示 local。
 
-`POST /ai/discover`：`{prompt,limit?,connection_id?,sources?}`。`GET /recommendations/daily` 使用保存偏好和今日缓存；`POST /recommendations/daily/refresh` 可无 body，或 `{connection_id?,sources?}` 临时覆盖，数量仍来自保存偏好。一次性参数不修改偏好。未显式传 connection_id 时，已保存连接后续被删除、禁用、撤销共享或端点权限取消，返回 local 结果及 `warnings:[{source:"ai",code:"saved_ai_connection_unavailable"}]`、degraded=true；保留偏好原 ID 供用户修复。显式请求无权/失效连接仍返回 403/404，不更换其他付费连接。此警告同样合并到今日缓存与外部关闭/缓存/刷新响应。
+`POST /ai/discover`：`{prompt,limit?,connection_id?,sources?}`。`GET /recommendations/daily` 使用保存偏好和今日缓存；`POST /recommendations/daily/refresh` 可无 body，或 `{connection_id?,sources?}` 临时覆盖，数量仍来自保存偏好。一次性参数不修改偏好。未显式传 connection_id 时，已保存连接后续被删除、禁用、撤销共享或账号 AI 授权取消，返回 local 结果及 `warnings:[{source:"ai",code:"saved_ai_connection_unavailable"}]`、degraded=true；保留偏好原 ID 供用户修复。显式请求无权/失效连接仍返回 403/404，不更换其他付费连接。此警告同样合并到今日缓存与外部关闭/缓存/刷新响应。
 
 找歌的 `limit` 默认为 20，取值范围 1–50。提示写明「两首」「12 首」「3 songs」或「3 tracks」时，实际首数取提示和 `limit` 中较小的值。服务端先合并来源，再按当前账号有权播放的曲目资料识别提示中的艺人、作曲、作词、编曲、歌名、专辑和流派。同一字段的多个名称可任选其一，跨字段须同时满足。支持「排除」「不要」「别放」「不想听」等排除条件。年份和年代按发行日期匹配，缺失时不推断。
 

@@ -399,10 +399,6 @@ connection_policy = "mixed"
 [network]
 proxy = "direct"
 
-[ai_endpoint_policy]
-allow_private = true
-allowed_hosts = ["127.0.0.1"]
-
 [[music_libraries]]
 name = "真实默认音乐库"
 source_roots = [{json.dumps(str(music_default_src))}]
@@ -432,7 +428,6 @@ acoustid = false
 
 [[ai_connections]]
 name = "Loopback Gemini"
-scope = "personal"
 protocol = "gemini"
 provider = "gemini"
 base_url = {json.dumps(gemini_url)}

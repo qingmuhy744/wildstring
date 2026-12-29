@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,21 +17,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const agentModelSchema = `
+const agentModelSchema = agentAccessSchema + `
 CREATE TABLE IF NOT EXISTS go_agent_connections (
- id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+ id text PRIMARY KEY, shared boolean NOT NULL DEFAULT false, background_allowed boolean NOT NULL DEFAULT false,
  name text NOT NULL, base_url text NOT NULL, model text NOT NULL, secret_ref text,
  timeout integer NOT NULL, daily_call_budget integer NOT NULL, enabled boolean NOT NULL,
  options jsonb NOT NULL, version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now());
-ALTER TABLE go_agent_connections ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'personal';
-ALTER TABLE go_agent_connections ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
-ALTER TABLE go_agent_connections ADD COLUMN IF NOT EXISTS background_allowed boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS go_agent_connection_usage (
  connection_id text NOT NULL REFERENCES go_agent_connections ON DELETE CASCADE,
  day date NOT NULL, calls integer NOT NULL DEFAULT 0, PRIMARY KEY(connection_id,day));
-CREATE TABLE IF NOT EXISTS go_agent_endpoint_policy (
- singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), allowed_hosts text[] NOT NULL DEFAULT '{}', allow_private boolean NOT NULL DEFAULT false);
-INSERT INTO go_agent_endpoint_policy(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 ALTER TABLE go_agent_conversations ADD COLUMN IF NOT EXISTS connection_id text;
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'local_fallback';
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS connection_id text;
@@ -40,32 +33,36 @@ ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS error_code text;
 ALTER TABLE go_agent_messages ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DEFAULT '[]';
 `
 
+type modelOptions struct {
+	Protocol        string `json:"protocol"`
+	Provider        string `json:"provider"`
+	Reasoning       string `json:"reasoning_effort"`
+	MaxOutputTokens int    `json:"max_output_tokens"`
+	NativeSearch    bool   `json:"native_search"`
+	StreamOutput    bool   `json:"stream_output"`
+}
+
 type modelConnection struct {
-	ID                string    `json:"id"`
-	Name              string    `json:"name"`
-	Scope             string    `json:"scope"`
-	BaseURL           string    `json:"base_url"`
-	Model             string    `json:"model"`
-	APIKey            *string   `json:"api_key,omitempty"`
-	ClearAPIKey       bool      `json:"clear_api_key"`
-	Timeout           int       `json:"timeout"`
-	Shared            bool      `json:"shared"`
-	BackgroundAllowed bool      `json:"background_allowed"`
-	DailyBudget       int       `json:"daily_call_budget"`
-	Enabled           bool      `json:"enabled"`
-	Version           int       `json:"version"`
-	Protocol          string    `json:"protocol"`
-	Provider          string    `json:"provider"`
-	Reasoning         string    `json:"reasoning_effort"`
-	MaxOutputTokens   int       `json:"max_output_tokens"`
-	NativeSearch      bool      `json:"native_search"`
-	StreamOutput      bool      `json:"stream_output"`
-	SecretRef         *string   `json:"-"`
-	CreatedAt         time.Time `json:"created_at"`
-	HasAPIKey         bool      `json:"has_api_key"`
-	Capabilities      any       `json:"capabilities"`
-	Owner             string    `json:"-"`
-	ReadOnly          bool      `json:"read_only"`
+	ID                  string  `json:"id"`
+	Name                string  `json:"name"`
+	BaseURL             string  `json:"base_url"`
+	Model               string  `json:"model"`
+	APIKey              *string `json:"api_key,omitempty"`
+	ClearAPIKey         bool    `json:"clear_api_key"`
+	Timeout             int     `json:"timeout"`
+	Shared              bool    `json:"shared"`
+	BackgroundAllowed   bool    `json:"background_allowed"`
+	DailyBudget         int     `json:"daily_call_budget"`
+	DailyCallsUsed      int     `json:"daily_calls_used"`
+	DailyCallsRemaining int     `json:"daily_calls_remaining"`
+	Enabled             bool    `json:"enabled"`
+	Version             int     `json:"version"`
+	modelOptions
+	SecretRef    *string   `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	HasAPIKey    bool      `json:"has_api_key"`
+	Capabilities any       `json:"capabilities"`
+	ReadOnly     bool      `json:"read_only"`
 }
 
 func (s *server) registerAgentModels(mux *http.ServeMux) {
@@ -73,69 +70,18 @@ func (s *server) registerAgentModels(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/agent/connections/{connection}", s.protected(s.agentSaveConnection))
 	mux.HandleFunc("DELETE /api/v1/agent/connections/{connection}", s.protected(s.agentDeleteConnection))
 	mux.HandleFunc("POST /api/v1/agent/connections/{connection}/test", s.protected(s.agentTestConnection))
-	mux.HandleFunc("GET /api/v1/agent/endpoint-policy", s.protected(s.agentGetPolicy))
-	mux.HandleFunc("PUT /api/v1/agent/endpoint-policy", s.protected(s.agentPutPolicy))
+	mux.HandleFunc("GET /api/v1/agent/access", s.protected(s.agentAccess))
+	mux.HandleFunc("PUT /api/v1/agent/access", s.protected(s.agentAccess))
+	mux.HandleFunc("GET /api/v1/manage/users/{user}/ai-access", s.protected(s.agentAccess))
+	mux.HandleFunc("PUT /api/v1/manage/users/{user}/ai-access", s.protected(s.agentAccess))
 }
-func (s *server) agentGetPolicy(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" {
-		return failure(403, "permission_denied")
-	}
-	var hosts []string
-	var allow bool
-	if err := s.db.QueryRow(r.Context(), `SELECT allowed_hosts,allow_private FROM go_agent_endpoint_policy`).Scan(&hosts, &allow); err != nil {
-		return err
-	}
-	writeJSON(w, 200, object{"allowed_hosts": hosts, "allow_private": allow})
-	return nil
-}
-func (s *server) agentPutPolicy(w http.ResponseWriter, r *http.Request, u user) error {
-	if u.Profile != "owner" {
-		return failure(403, "permission_denied")
-	}
-	var body struct {
-		AllowedHosts []string `json:"allowed_hosts"`
-		AllowPrivate bool     `json:"allow_private"`
-	}
-	if err := readJSON(w, r, &body); err != nil {
-		return err
-	}
-	if body.AllowedHosts == nil {
-		body.AllowedHosts = []string{}
-	}
-	if len(body.AllowedHosts) > 100 {
-		return failure(422, "invalid_ai_endpoint")
-	}
-	for i, host := range body.AllowedHosts {
-		host = strings.ToLower(strings.TrimSpace(host))
-		if host == "" || strings.ContainsAny(host, " /?#@") {
-			return failure(422, "invalid_ai_endpoint")
-		}
-		body.AllowedHosts[i] = host
-	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE go_agent_endpoint_policy SET allowed_hosts=$1,allow_private=$2`, body.AllowedHosts, body.AllowPrivate); err != nil {
-		return err
-	}
-	return s.agentGetPolicy(w, r, u)
-}
-func (s *server) agentEndpoint(ctx context.Context, u user, raw string) (*url.URL, bool, error) {
+
+func agentEndpoint(raw string) (*url.URL, error) {
 	endpoint, err := url.Parse(raw)
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || strings.ContainsAny(raw, " \r\n\t") {
-		return nil, false, failure(422, "invalid_ai_endpoint")
+		return nil, failure(422, "invalid_ai_endpoint")
 	}
-	if u.Profile == "owner" {
-		return endpoint, true, nil
-	}
-	var hosts []string
-	var allow bool
-	if err = s.db.QueryRow(ctx, `SELECT allowed_hosts,allow_private FROM go_agent_endpoint_policy`).Scan(&hosts, &allow); err != nil {
-		return nil, false, err
-	}
-	for _, host := range hosts {
-		if strings.EqualFold(host, endpoint.Hostname()) {
-			return endpoint, allow, nil
-		}
-	}
-	return nil, false, failure(403, "ai_endpoint_not_allowed")
+	return endpoint, nil
 }
 func agentSecretsDir() string {
 	if path := os.Getenv("WILDSTRING_GO_AGENT_SECRETS_DIR"); path != "" {
@@ -167,24 +113,37 @@ func agentDeleteSecret(ref *string) {
 		_ = os.Remove(filepath.Join(agentSecretsDir(), *ref))
 	}
 }
-func (s *server) agentConnection(ctx context.Context, u user, id string) (modelConnection, error) {
+func loadAgentConnection(ctx context.Context, db queryable, id, userID string, manage bool) (modelConnection, error) {
 	var c modelConnection
-	var options []byte
-	err := s.db.QueryRow(ctx, `SELECT c.id,c.user_id,c.name,c.scope,c.shared,c.background_allowed,c.base_url,c.model,c.secret_ref,c.timeout,c.daily_call_budget,c.enabled,c.options,c.version,c.created_at
- FROM go_agent_connections c JOIN users owner ON owner.id=c.user_id WHERE c.id=$1 AND owner.enabled AND (c.user_id=$2 OR (c.scope='instance' AND c.shared AND owner.profile='owner'))`, id, u.ID).Scan(&c.ID, &c.Owner, &c.Name, &c.Scope, &c.Shared, &c.BackgroundAllowed, &c.BaseURL, &c.Model, &c.SecretRef, &c.Timeout, &c.DailyBudget, &c.Enabled, &options, &c.Version, &c.CreatedAt)
+	var authorized bool
+	err := db.QueryRow(ctx, `SELECT c.id,c.name,c.shared,c.background_allowed AND ($3 OR a.background_allowed),c.base_url,c.model,
+ c.secret_ref,c.timeout,c.daily_call_budget,c.enabled,c.options,c.version,c.created_at,a.enabled,coalesce(usage.calls,0)
+ FROM go_agent_connections c JOIN go_agent_access a ON a.id=$2
+ LEFT JOIN go_agent_connection_usage usage ON usage.connection_id=c.id AND usage.day=(now() AT TIME ZONE 'UTC')::date
+ WHERE c.id=$1 AND a.active AND (a.owner OR (NOT $3 AND c.shared AND c.enabled))`, id, userID, manage).Scan(&c.ID, &c.Name, &c.Shared, &c.BackgroundAllowed, &c.BaseURL, &c.Model, &c.SecretRef, &c.Timeout, &c.DailyBudget, &c.Enabled, &c.modelOptions, &c.Version, &c.CreatedAt, &authorized, &c.DailyCallsUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, failure(404, "ai_connection_not_found")
 	}
 	if err != nil {
 		return c, err
 	}
-	if err = json.Unmarshal(options, &c); err != nil {
-		return c, err
+	if !manage {
+		if !authorized {
+			return c, failure(403, "ai_access_denied")
+		}
+		if !c.Enabled {
+			return c, failure(403, "ai_connection_disabled")
+		}
+		if ctx.Value(agentBackgroundKey{}) != nil && !c.BackgroundAllowed {
+			return c, failure(403, "ai_background_denied")
+		}
 	}
-	c.ReadOnly = c.Owner != u.ID
+	c.DailyCallsRemaining = max(0, c.DailyBudget-c.DailyCallsUsed)
 	c.HasAPIKey = c.SecretRef != nil
-	c.Capabilities = nil
 	return c, nil
+}
+func (s *server) agentConnection(ctx context.Context, u user, id string) (modelConnection, error) {
+	return loadAgentConnection(ctx, s.db, id, u.ID, false)
 }
 func (s *server) agentConnections(w http.ResponseWriter, r *http.Request, u user) error {
 	limit, offset, err := pageValues(r, 100)
@@ -193,35 +152,40 @@ func (s *server) agentConnections(w http.ResponseWriter, r *http.Request, u user
 	}
 	var ids []string
 	var total int
-	err = s.db.QueryRow(r.Context(), `WITH visible AS (SELECT c.id,c.created_at FROM go_agent_connections c JOIN users owner ON owner.id=c.user_id WHERE owner.enabled AND (c.user_id=$1 OR (c.scope='instance' AND c.shared AND owner.profile='owner'))),
+	err = s.db.QueryRow(r.Context(), `WITH visible AS (SELECT c.id,c.created_at FROM go_agent_connections c JOIN go_agent_access a ON a.id=$1
+ WHERE a.active AND (a.owner OR (a.enabled AND c.shared AND c.enabled))),
  listed AS (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3)
  SELECT (SELECT count(*) FROM visible),coalesce(array_agg(id ORDER BY created_at DESC,id DESC),'{}') FROM listed`, u.ID, limit, offset).Scan(&total, &ids)
 	if err != nil {
 		return err
 	}
-	items := []modelConnection{}
+	items := []any{}
 	for _, id := range ids {
-		c, err := s.agentConnection(r.Context(), u, id)
+		c, err := loadAgentConnection(r.Context(), s.db, id, u.ID, u.Profile == "owner")
 		if err != nil {
 			return err
 		}
-		items = append(items, c)
+		if u.Profile == "owner" {
+			items = append(items, c)
+		} else {
+			items = append(items, object{"id": c.ID, "name": c.Name, "model": c.Model, "enabled": true, "read_only": true, "background_allowed": c.BackgroundAllowed})
+		}
 	}
 	writeJSON(w, 200, page(items, total, limit, offset))
 	return nil
 }
 func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
 	id := r.PathValue("connection")
-	c := modelConnection{Scope: "personal", Timeout: 90, DailyBudget: 100, Enabled: true, Protocol: "chat_completions", Provider: "generic", Reasoning: "low", MaxOutputTokens: 8192, StreamOutput: true}
+	c := modelConnection{Timeout: 90, DailyBudget: 100, Enabled: true, modelOptions: modelOptions{Protocol: "chat_completions", Provider: "generic", Reasoning: "low", MaxOutputTokens: 8192, StreamOutput: true}}
 	var old modelConnection
 	var err error
 	if id != "" {
-		old, err = s.agentConnection(r.Context(), u, id)
+		old, err = loadAgentConnection(r.Context(), s.db, id, u.ID, true)
 		if err != nil {
 			return err
-		}
-		if old.Owner != u.ID {
-			return failure(403, "permission_denied")
 		}
 		c = old
 	}
@@ -254,12 +218,6 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
 	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || c.Model == "" || utf8.RuneCountInString(c.Model) > 200 || len(c.BaseURL) > 2048 || c.Timeout < 1 || c.Timeout > 120 || c.DailyBudget < 0 || c.DailyBudget > 10000 || c.MaxOutputTokens < 128 || c.MaxOutputTokens > 32768 {
 		return failure(422, "agent_invalid_input")
-	}
-	if (c.Scope != "personal" && c.Scope != "instance") || (c.Shared && c.Scope != "instance") {
-		return failure(422, "agent_invalid_input")
-	}
-	if (c.Scope == "instance" || c.Shared) && u.Profile != "owner" {
-		return failure(403, "permission_denied")
 	}
 	if c.Protocol != "chat_completions" && c.Protocol != "responses" && c.Protocol != "gemini" {
 		return failure(422, "invalid_ai_protocol")
@@ -296,7 +254,7 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 			}
 		}
 	}
-	if _, _, err := s.agentEndpoint(r.Context(), u, c.BaseURL); err != nil {
+	if _, err := agentEndpoint(c.BaseURL); err != nil {
 		return err
 	}
 	ref := old.SecretRef
@@ -309,14 +267,14 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 		}
 		ref = &newRef
 	}
-	options, err := json.Marshal(object{"protocol": c.Protocol, "provider": c.Provider, "reasoning_effort": c.Reasoning, "max_output_tokens": c.MaxOutputTokens, "native_search": c.NativeSearch, "stream_output": c.StreamOutput})
+	options, err := json.Marshal(c.modelOptions)
 	if err != nil {
 		return err
 	}
 	if r.Method == http.MethodPost {
-		_, err = s.db.Exec(r.Context(), `INSERT INTO go_agent_connections(id,user_id,name,base_url,model,secret_ref,timeout,daily_call_budget,enabled,options,scope,shared,background_allowed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, u.ID, c.Name, c.BaseURL, c.Model, ref, c.Timeout, c.DailyBudget, c.Enabled, options, c.Scope, c.Shared, c.BackgroundAllowed)
+		_, err = s.db.Exec(r.Context(), `INSERT INTO go_agent_connections(id,name,base_url,model,secret_ref,timeout,daily_call_budget,enabled,options,shared,background_allowed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, c.Name, c.BaseURL, c.Model, ref, c.Timeout, c.DailyBudget, c.Enabled, options, c.Shared, c.BackgroundAllowed)
 	} else {
-		result, updateErr := s.db.Exec(r.Context(), `UPDATE go_agent_connections SET name=$1,base_url=$2,model=$3,secret_ref=$4,timeout=$5,daily_call_budget=$6,enabled=$7,options=$8,scope=$12,shared=$13,background_allowed=$14,version=version+1 WHERE id=$9 AND user_id=$10 AND version=$11`, c.Name, c.BaseURL, c.Model, ref, c.Timeout, c.DailyBudget, c.Enabled, options, id, u.ID, c.Version, c.Scope, c.Shared, c.BackgroundAllowed)
+		result, updateErr := s.db.Exec(r.Context(), `UPDATE go_agent_connections SET name=$1,base_url=$2,model=$3,secret_ref=$4,timeout=$5,daily_call_budget=$6,enabled=$7,options=$8,shared=$11,background_allowed=$12,version=version+1 WHERE id=$9 AND version=$10`, c.Name, c.BaseURL, c.Model, ref, c.Timeout, c.DailyBudget, c.Enabled, options, id, c.Version, c.Shared, c.BackgroundAllowed)
 		err = updateErr
 		if err == nil && result.RowsAffected() == 0 {
 			err = failure(409, "ai_connection_version_conflict")
@@ -331,7 +289,7 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 	if old.SecretRef != nil && (ref == nil || *ref != *old.SecretRef) {
 		agentDeleteSecret(old.SecretRef)
 	}
-	saved, err := s.agentConnection(r.Context(), u, id)
+	saved, err := loadAgentConnection(r.Context(), s.db, id, u.ID, true)
 	if err != nil {
 		return err
 	}
@@ -339,14 +297,14 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 	return nil
 }
 func (s *server) agentDeleteConnection(w http.ResponseWriter, r *http.Request, u user) error {
-	c, err := s.agentConnection(r.Context(), u, r.PathValue("connection"))
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	c, err := loadAgentConnection(r.Context(), s.db, r.PathValue("connection"), u.ID, true)
 	if err != nil {
 		return err
 	}
-	if c.Owner != u.ID {
-		return failure(403, "permission_denied")
-	}
-	_, err = s.db.Exec(r.Context(), `DELETE FROM go_agent_connections WHERE id=$1 AND user_id=$2`, c.ID, u.ID)
+	_, err = s.db.Exec(r.Context(), `DELETE FROM go_agent_connections WHERE id=$1`, c.ID)
 	if err != nil {
 		return err
 	}
@@ -354,30 +312,23 @@ func (s *server) agentDeleteConnection(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, 200, object{"ok": true})
 	return nil
 }
-func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, messages []object, tools bool, onText func(string)) (object, error) {
-	if !c.Enabled {
-		return nil, failure(403, "ai_connection_disabled")
-	}
-	checkActor := u
-	if c.Owner != u.ID && c.Scope == "instance" && c.Shared {
-		checkActor.Profile = "owner"
-	}
-	endpoint, allowPrivate, err := s.agentEndpoint(ctx, checkActor, c.BaseURL)
-	if err != nil {
-		return nil, err
-	}
-	var calls int
-	err = s.db.QueryRow(ctx, `WITH permitted AS (SELECT c.id FROM go_agent_connections c JOIN users owner ON owner.id=c.user_id WHERE c.id=$1 AND c.version=$3 AND c.enabled AND c.daily_call_budget>0 AND owner.enabled AND (c.user_id=$2 OR (c.scope='instance' AND c.shared AND owner.profile='owner')) FOR UPDATE OF c),
- usage AS (INSERT INTO go_agent_connection_usage(connection_id,day,calls) SELECT id,(now() AT TIME ZONE 'UTC')::date,1 FROM permitted
- ON CONFLICT(connection_id,day) DO UPDATE SET calls=go_agent_connection_usage.calls+1 WHERE go_agent_connection_usage.calls<$4 RETURNING calls) SELECT calls FROM usage`, c.ID, u.ID, c.Version, c.DailyBudget).Scan(&calls)
-	if errors.Is(err, pgx.ErrNoRows) {
+func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, messages []object, tools bool, onText func(string)) (reply object, err error) {
+	if c.DailyBudget <= 0 {
 		return nil, failure(429, "ai_daily_budget_exhausted")
 	}
+	endpoint, err := agentEndpoint(c.BaseURL)
 	if err != nil {
 		return nil, err
 	}
 	definitions := []object{}
 	if tools {
+		// Native web search has no separate tool request where consent can be
+		// checked. Read it for each model round that could submit a query.
+		if c.NativeSearch {
+			if err = s.db.QueryRow(ctx, "SELECT ai_search_enabled FROM users WHERE id=$1", u.ID).Scan(&c.NativeSearch); err != nil {
+				return nil, err
+			}
+		}
 		if research, _ := ctx.Value(agentResearchKey{}).(*agentResearchState); research != nil && research.settings.Enabled {
 			definitions = append(definitions, agentResearchDefinitions...)
 		}
@@ -443,32 +394,25 @@ func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, 
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		for _, ip := range ips {
-			if !allowPrivate && (!ip.IP.IsGlobalUnicast() || ip.IP.IsPrivate() || ip.IP.IsLoopback() || ip.IP.IsLinkLocalUnicast()) {
-				return nil, errors.New("private endpoint")
-			}
-		}
-		for _, ip := range ips {
-			conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
-			if err == nil {
-				return conn, nil
-			}
-		}
-		return nil, errors.New("connection failed")
-	}
 	client := http.Client{Timeout: time.Duration(c.Timeout) * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if s.agentTransport != nil {
 		client.Transport = s.agentTransport
 	}
+	day, err := s.reserveAgentCall(ctx, u.ID, c)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			// The request context may already have timed out.
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_, refundErr := s.db.Exec(cleanup, `UPDATE go_agent_user_usage SET calls=calls-1 WHERE user_id=$1 AND day=$2`, u.ID, day)
+			if refundErr != nil {
+				err = errors.Join(err, refundErr)
+			}
+		}
+	}()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, failure(502, "ai_request_failed")
@@ -493,9 +437,23 @@ func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, 
 		return nil, failure(502, "ai_sensitive_response")
 	}
 
-	return agentModelResponse(c, raw)
+	reply, err = agentModelResponse(c, raw)
+	if err != nil {
+		return nil, err
+	}
+	content := remoteText(reply["content"])
+	if secret != "" && strings.Contains(content, secret) {
+		return nil, failure(502, "ai_sensitive_response")
+	}
+	if strings.TrimSpace(content) == "" && len(remoteItems(reply["tool_calls"])) == 0 {
+		return nil, failure(502, "ai_response_invalid")
+	}
+	return reply, nil
 }
 func (s *server) agentTestConnection(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
 	var body struct{}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -521,7 +479,7 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 	sources := []object{}
 	var research *agentResearchState
 	if !c.NativeSearch {
-		settings, err := s.loadAgentSearch(r.Context(), u.ID)
+		settings, err := s.agentChatSearch(r.Context(), u.ID)
 		if err != nil {
 			return "", drafts, sources, err
 		}

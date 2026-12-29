@@ -160,12 +160,9 @@ func (s *server) agentCreateConversation(w http.ResponseWriter, r *http.Request,
 	}
 	var connection *string
 	if body.ConnectionID != nil && *body.ConnectionID != "" && *body.ConnectionID != "local" {
-		c, err := s.agentConnection(r.Context(), u, *body.ConnectionID)
+		_, err := s.agentConnection(r.Context(), u, *body.ConnectionID)
 		if err != nil {
 			return err
-		}
-		if !c.Enabled {
-			return failure(403, "ai_connection_disabled")
 		}
 		connection = body.ConnectionID
 	}

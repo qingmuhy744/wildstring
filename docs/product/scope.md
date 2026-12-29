@@ -9,7 +9,7 @@
 - [v0.11.0](../releases/v0.11.0.md) 要求服务端和客户端同步升级。服务器账号分为所有者和普通用户，音乐库、书库和播客库分别授予只读、添加、编辑或管理权限。推荐汇总当前用户可见的音乐、播客与书籍。支持扫码登录、查看登录设备及撤销会话。
 - 当前稳定发布基线 [0.11.0](../releases/v0.11.0.md) 使用 [Go 和 PostgreSQL](../../backend-go/README.md)。旧 Python 镜像保留在 0.9.2。切换到 Go 需要单独[导入 SQLite 数据](../../backend-go/README.md#从-python-sqlite-迁移)，使用新的数据库和媒体目录，客户端需重新登录。Android Room 保持 v3。正式发布状态以 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 为准。
 - Go 支持[数据源插件 ABI v3](../../contracts/plugin-abi-v3.md) 和[转写节点协议 V1](../../contracts/compute.md)。迁移的 Python v2 插件保持禁用，需另行安装兼容包。Web 恢复上次播放时默认暂停，等待曲目授权期间按下播放，在授权通过后从保存位置继续。
-- Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。助手和阅读、听书问答需要已启用的模型连接。EPUB 和 TXT 支持跨段选取、批注、服务端托管自定义阅读字体与本机排版偏好。PDF 支持原版页阅读、内嵌目录、全文与笔记检索、按书与横竖屏缩放记忆；Android 平板支持 Jetpack Ink / Google Ink 手写与离线识别，手机和 Web 只读回显。阅读「问 AI」区分按书保存的历史会话与一次性提问通道。有声书支持逐字稿与原文对齐及站内校订草案，配套 [Worker v0.1.3](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.3)（协议 V1）。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
+- Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。助手和阅读、听书问答需要账号获准使用 AI 且有可用的服务器模型。EPUB 和 TXT 支持跨段选取、批注、服务端托管自定义阅读字体与本机排版偏好。PDF 支持原版页阅读、内嵌目录、全文与笔记检索、按书与横竖屏缩放记忆；Android 平板支持 Jetpack Ink / Google Ink 手写与离线识别，手机和 Web 只读回显。阅读「问 AI」区分按书保存的历史会话与一次性提问通道。有声书支持逐字稿与原文对齐及站内校订草案，配套 [Worker v0.1.3](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.3)（协议 V1）。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
 - Schema 85 为本地有声书扩展章节转写及独立书库授权。Web 支持[原文匹配与逐字稿跟读](../../contracts/bookshelf.md#有声书跟读)、播客查找、按说话人筛选和专注阅读。Web、Android 复用账号事件核对接续。使用 [Worker v0.1.2](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.2) 的节点可分别接受播客、有声书、补声纹与歌词任务，批量播客和授权有声书共用一个预取槽。
@@ -61,7 +61,7 @@
 
 ## AI 边界
 
-- AI 助手、MCP、诊断与通知已按 0.4.0 交付：保留用户配置的 AI API，统一网络与日志，开放 MCP 和受控巡检；结果默认保存为站内通知，由 Web／Android 上线或回到前台后拉取，Telegram 为可选外部渠道；暂不实施 SIWC。真实上线状态以发布记录、[Agent 契约](../../contracts/agent-platform.md)和 [Agent 运行说明](../architecture/agent-platform.md) 为准。
+- 服务器所有者配置模型与检索服务，按账号设置 AI 权限、每日调用额度和后台授权。普通成员默认停用 AI，联网检索由本人选择开启。MCP 和受控巡检遵守相同的调用权限。结果默认保存为站内通知，由 Web／Android 上线或回到前台后拉取，Telegram 为可选外部渠道；暂不实施 SIWC。真实上线状态以发布记录、[Agent 契约](../../contracts/agent-platform.md)和 [Agent 运行说明](../architecture/agent-platform.md) 为准。
 - 受控工具先提供搜索曲库、读取曲目、生成歌单草案和保存歌单；共用普通业务服务和权限。
 - 从元数据与结构化搜索开始，根据真实查询效果再补文本向量检索。
 - 听感、音色和音频相似性需要音频分析证据，不由模型猜测补成事实。
