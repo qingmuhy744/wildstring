@@ -48,7 +48,8 @@ class AgentWorkspaceTest {
         @Volatile var rejectHistoryDelete = false
         @Volatile var rejectMessage = false
         @Volatile var memoryContent = ""
-        var memoryVersion = 1; var searchEnabled = false
+        var memoryVersion = 1
+        @Volatile var searchEnabled = false
         var replacementDraft: JsonObject? = null
         var noticeEventType = "draft.pending"; var noticeTitle = "新草案待确认"; var noticeSummary = "已生成 1 份草案，尚未应用。"
         var noticeDraftStatus: String? = null; var noticeDraftRevertible = false
@@ -214,6 +215,10 @@ class AgentWorkspaceTest {
             openPreferences()
             compose.onNodeWithText(uiString(R.string.settings_research)).performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("agent-memory-input").fetchSemanticsNodes().isNotEmpty() }
+            // The switch is visible but disabled while preferences and memories load.
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("ai-search-enabled") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithTag("ai-search-enabled").performScrollTo().assertIsOff().performClick()
             compose.waitUntil(10_000) { fixture.searchEnabled }
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("ai-search-enabled") and isOn()).fetchSemanticsNodes().isNotEmpty() }
@@ -583,7 +588,11 @@ class AgentWorkspaceTest {
                 connection.commitText("海边的风", 1)
                 connection.setComposingText("hen", 1)
             }
-            input.assertTextContains("海边的风hen").performImeAction()
+            input.assertTextContains("海边的风hen")
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("agent-chat-send") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            input.performImeAction()
             send.assertIsEnabled()
             compose.runOnIdle { connection.commitText("很轻", 1) }
             input.assertTextContains("海边的风很轻")
@@ -635,11 +644,16 @@ class AgentWorkspaceTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
             assertFalse(fixture.requests.any { it.first.endsWith("/catalog-gaps") })
             submit("许嵩的代表作")
-            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.gap_failed)).fetchSemanticsNodes().isNotEmpty() }
+            // A lookup can finish while the assistant is still replacing the draft with its reply.
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(uiString(R.string.gap_failed)).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
             assertEquals("许嵩", fixture.requests.single { it.first.endsWith("/catalog-gaps") }.second.text("artist"))
             auditShot("gap-error")
-            compose.onNodeWithText(uiString(R.string.retry)).performClick()
+            compose.onNodeWithText(uiString(R.string.retry)).performScrollTo().assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.gap_empty)).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(2, fixture.requests.count { it.first.endsWith("/catalog-gaps") })
             compose.onNodeWithText(uiString(R.string.gap_card_all_collected)).assertDoesNotExist()
             auditShot("gap-empty")
         } finally {
@@ -879,6 +893,7 @@ class AgentWorkspaceTest {
             openNotifications()
             runBlocking { vm.agent.refreshInbox(force = true) }
             val copy = uiString(R.string.diagnostic_copy)
+            compose.waitUntil(10_000) { compose.onNodeWithText(copy).isDisplayed() }
             compose.onNodeWithText(copy).assertIsDisplayed()
             compose.onNodeWithText(fixture.trace, substring = true).assertDoesNotExist()
             capture("inbox-service.png")
