@@ -204,9 +204,7 @@ func (s *server) restoreTrackHistoryEntry(w http.ResponseWriter, r *http.Request
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	if sp := s.lookupTrackSourcePath(ctx, trackID); sp != "" {
-		doc["source_path"] = sp
-	}
+	s.addOwnerSourcePath(ctx, u, trackID, doc)
 	s.refreshMusicPortable(ctx, trackID)
 	writeJSON(w, 200, object{"object_kind": "track_metadata", "track_id": trackID, "restored": true, "record": doc})
 	return nil

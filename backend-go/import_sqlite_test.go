@@ -83,6 +83,8 @@ func buildSQLiteFixture(t *testing.T) migrationFixture {
 	write("library/COVER.JPG", avatar.Bytes())
 	write("podcasts/podcast-show-1/cover.jpg", avatar.Bytes())
 	write("books/bl-1/bk-1/sample.pdf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"))
+	write("agent-secrets/privatekey01", []byte("synthetic-private-model"))
+	write("agent-secrets/privatekey02", []byte("synthetic-private-search"))
 	write("agent-secrets/"+fx.ConnSecret, []byte("sk-test-key-value"))
 	write("agent-secrets/"+fx.TgSecret, []byte("123456:ABCDEF"))
 	write("providers/.env", []byte(`{"api_key":"abc","source:demo-plugin:cookie":"synthetic-cookie","source:other:cookie":"other-cookie","source:demo-plugin:unused":"unused-secret"}`))
@@ -216,6 +218,12 @@ func TestImportSQLiteEndToEnd(t *testing.T) {
 	assertCount("book_personal_items", 2) // 1 bookmark + 1 annotation
 	assertCount("book_pdf_ink", 1)
 	assertCount("go_agent_connections", 1)
+	assertCount("go_agent_search_settings", 0)
+	for _, ref := range []string{"privatekey01", "privatekey02"} {
+		if _, err := os.Stat(filepath.Join(secretsDir, ref)); !os.IsNotExist(err) {
+			t.Fatalf("personal key imported: %s", ref)
+		}
+	}
 	assertCount("go_agent_conversations", 1)
 	assertCount("go_agent_runs", 1)
 	assertCount("go_agent_messages", 2)

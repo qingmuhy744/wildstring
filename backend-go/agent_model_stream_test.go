@@ -19,7 +19,7 @@ data: [DONE]
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply, err := agentModelResponse(modelConnection{Protocol: "chat_completions"}, raw)
+	reply, err := agentModelResponse(modelConnection{modelOptions: modelOptions{Protocol: "chat_completions"}}, raw)
 	if err != nil {
 		t.Fatal(err)
 	}

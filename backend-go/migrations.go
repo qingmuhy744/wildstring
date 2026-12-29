@@ -169,6 +169,7 @@ UPDATE media_submissions SET status='published', updated_at=now()
 DROP TABLE IF EXISTS podcast_catalog_access,podcast_catalog_settings,podcast_publications,podcast_directory_members,podcast_directories;`,
 	},
 	{version: 11, name: "library_query_indexes_and_podcast_sizes", sql: performanceSchema},
+	{version: 12, name: "server_managed_ai_access", sql: migrateAgentAccess},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

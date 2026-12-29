@@ -456,19 +456,6 @@ def _sync_providers_and_network(client: ApiClient, config: dict[str, Any]) -> No
     client.put("/api/v1/manage/providers", json_body=payload)
 
 
-def _sync_ai_endpoint_policy(client: ApiClient, config: dict[str, Any]) -> None:
-    policy = config.get("ai_endpoint_policy")
-    if not isinstance(policy, dict) or not policy:
-        return
-    client.put(
-        "/api/v1/agent/endpoint-policy",
-        json_body={
-            "allowed_hosts": [str(item) for item in policy.get("allowed_hosts", [])],
-            "allow_private": bool(policy.get("allow_private", False)),
-        },
-    )
-
-
 def _poll_music_job(
     client: ApiClient, library_id: str, job_id: str, timeout: float
 ) -> dict[str, Any]:
@@ -666,20 +653,20 @@ def _sync_book_libraries(
 def _sync_ai_connections(client: ApiClient, config: dict[str, Any]) -> dict[str, str]:
     entries = config.get("ai_connections") or []
     existing = client.get("/api/v1/agent/connections?limit=100").get("items", [])
-    by_key = {(item.get("scope", "personal"), item["name"]): item for item in existing}
+    by_name = {item["name"]: item for item in existing}
     result: dict[str, str] = {}
 
     for entry in entries:
         name = str(entry.get("name") or "").strip()
         if not name:
             raise LocalEnvError("Every `[[ai_connections]]` entry requires a non-empty `name`.")
-        scope = str(entry.get("scope", "personal"))
+        if "scope" in entry:
+            raise LocalEnvError("Review server AI credentials and remove the obsolete scope field.")
         protocol = str(entry.get("protocol", "chat_completions"))
         default_provider = "gemini" if protocol == "gemini" else "generic"
         provider = str(entry.get("provider", default_provider))
         payload: dict[str, Any] = {
             "name": name,
-            "scope": scope,
             "base_url": str(entry["base_url"]),
             "model": str(entry["model"]),
             "protocol": protocol,
@@ -700,13 +687,13 @@ def _sync_ai_connections(client: ApiClient, config: dict[str, Any]) -> dict[str,
         elif entry.get("clear_api_key"):
             payload["clear_api_key"] = True
 
-        match = by_key.get((scope, name))
+        match = by_name.get(name)
         if match is not None:
             payload["version"] = int(match["version"])
             saved = client.patch(f"/api/v1/agent/connections/{match['id']}", json_body=payload)
         else:
             saved = client.post("/api/v1/agent/connections", json_body=payload)
-        result[f"{scope}:{name}"] = str(saved["id"])
+        result[name] = str(saved["id"])
     return result
 
 
@@ -1022,7 +1009,6 @@ def sync_environment(
     summary = SyncSummary(server=client.server)
     _sync_server(client, config)
     _sync_providers_and_network(client, config)
-    _sync_ai_endpoint_policy(client, config)
     summary.music_libraries = _sync_music_libraries(
         client, config, base_dir=base_dir, scan_timeout=scan_timeout
     )
@@ -1106,11 +1092,10 @@ def verify_environment(
     conn_entries = config.get("ai_connections") or []
     if conn_entries:
         existing = client.get("/api/v1/agent/connections?limit=100").get("items", [])
-        by_key = {(item.get("scope", "personal"), item["name"]): item for item in existing}
+        by_name = {item["name"]: item for item in existing}
         for entry in conn_entries:
-            scope = str(entry.get("scope", "personal"))
             name = str(entry["name"])
-            conn = by_key.get((scope, name))
+            conn = by_name.get(name)
             if conn is None:
                 results.append(CheckResult(f"ai:{name}", False, "connection missing"))
                 continue

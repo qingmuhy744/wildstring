@@ -239,7 +239,10 @@ func (s *server) listLyricsAlignments(w http.ResponseWriter, r *http.Request, u 
 	return nil
 }
 
-func (s *server) alignmentTarget(r *http.Request, library string, schedule alignmentSchedule) (*string, error) {
+func (s *server) alignmentTarget(r *http.Request, actor user, library string, schedule alignmentSchedule) (*string, error) {
+	if schedule.Mode == "dedicated" && actor.Profile != "owner" {
+		return nil, failure(403, "owner_required")
+	}
 	var available, canSwitch bool
 	err := s.db.QueryRow(r.Context(), `SELECT count(*)>0,coalesce(bool_or((w.capabilities_json->>'after_chunk')::boolean),false)
  FROM transcription_workers w JOIN worker_libraries g ON g.worker_id=w.id JOIN users u ON u.id=w.owner_user_id
@@ -306,7 +309,7 @@ func (s *server) createLyricsAlignment(w http.ResponseWriter, r *http.Request, u
 	if req.Mode != payload.Mode {
 		return failure(422, "invalid_alignment_mode")
 	}
-	target, err := s.alignmentTarget(r, t.LibraryID, req.Schedule)
+	target, err := s.alignmentTarget(r, u, t.LibraryID, req.Schedule)
 	if err != nil {
 		return err
 	}

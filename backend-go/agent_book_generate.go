@@ -220,7 +220,9 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 		return nil
 	}
 	if input.Connection == "" {
-		err := s.db.QueryRow(r.Context(), `SELECT id FROM go_agent_connections WHERE user_id=$1 AND enabled ORDER BY created_at LIMIT 1`, u.ID).Scan(&input.Connection)
+		err := s.db.QueryRow(r.Context(), `SELECT c.id FROM go_agent_connections c JOIN go_agent_access a ON a.id=$1
+ WHERE a.enabled AND a.background_allowed AND c.enabled AND c.background_allowed AND (a.owner OR c.shared)
+ ORDER BY c.created_at DESC,c.id DESC LIMIT 1`, u.ID).Scan(&input.Connection)
 		if err != nil {
 			return failure(404, "ai_connection_not_found")
 		}
@@ -254,7 +256,7 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 	}
-	if _, err := s.agentConnection(r.Context(), u, input.Connection); err != nil {
+	if _, err := s.agentConnection(context.WithValue(r.Context(), agentBackgroundKey{}, true), u, input.Connection); err != nil {
 		return err
 	}
 	job, err := agentID()
@@ -269,7 +271,7 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 		defer cancel()
-		request := r.Clone(ctx)
+		request := r.Clone(context.WithValue(ctx, agentBackgroundKey{}, true))
 		drafts := []string{}
 		status := "completed"
 		var errorCode any

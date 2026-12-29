@@ -61,7 +61,7 @@ func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	if preview {
-		writeJSON(w, 200, object{"episode_ids": available, "duration_seconds": duration, "unknown": unknown, "ready": ready, "busy": busy, "configured_workers": configured, "online_workers": online})
+		writeJSON(w, 200, object{"episode_ids": available, "duration_seconds": duration, "unknown": unknown, "ready": ready, "busy": busy, "transcription_available": configured > 0, "transcription_online": online > 0})
 		return nil
 	}
 	if configured == 0 {
@@ -150,8 +150,8 @@ func (s *server) computeBatch(w http.ResponseWriter, r *http.Request, u user) er
 		}
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT to_jsonb(a) FROM (SELECT j.id,j.episode_id,e.metadata->>'title' AS title,j.status,j.stage,j.progress_chunk,j.total_chunks,
- j.worker_name,j.error_code,j.started_at,j.completed_at,j.prefetched FROM compute_jobs j JOIN podcast_episodes e ON e.id=j.episode_id
- WHERE j.batch_id=$1 ORDER BY j.status='running' DESC,j.status='failed' DESC,j.created_at,j.id LIMIT 50 OFFSET $2) a`, id, offset)
+ CASE WHEN $3 THEN j.worker_name END AS worker_name,j.error_code,j.started_at,j.completed_at,j.prefetched FROM compute_jobs j JOIN podcast_episodes e ON e.id=j.episode_id
+ WHERE j.batch_id=$1 ORDER BY j.status='running' DESC,j.status='failed' DESC,j.created_at,j.id LIMIT 50 OFFSET $2) a`, id, offset, u.Profile == "owner")
 	if err != nil {
 		return err
 	}

@@ -19,13 +19,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const agentResearchSchema = `
+const agentSearchSettingsSchema = `
 CREATE TABLE IF NOT EXISTS go_agent_search_settings (
- user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE, provider text NOT NULL, enabled boolean NOT NULL,
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), provider text NOT NULL, enabled boolean NOT NULL,
  daily_budget integer NOT NULL, secret_ref text, version integer NOT NULL);
 CREATE TABLE IF NOT EXISTS go_agent_search_usage (
- user_id text NOT NULL REFERENCES users ON DELETE CASCADE, day date NOT NULL, requests integer NOT NULL,
- PRIMARY KEY(user_id,day));
+ day date PRIMARY KEY, requests integer NOT NULL);
+`
+
+const agentResearchSchema = agentSearchSettingsSchema + `
 CREATE TABLE IF NOT EXISTS go_agent_search_cache (
  cache_key text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE, value jsonb NOT NULL, expires_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS go_agent_search_sources (
@@ -41,17 +43,29 @@ type agentSearchConfig struct {
 	Configured bool    `json:"has_api_key"`
 	Requests   int     `json:"requests_today"`
 	Secret     *string `json:"-"`
+	test       bool
 }
 
-func (s *server) loadAgentSearch(ctx context.Context, id string) (agentSearchConfig, error) {
+func (s *server) loadAgentSearch(ctx context.Context) (agentSearchConfig, error) {
 	cfg := agentSearchConfig{Provider: "deepseek", Budget: 100}
 	err := s.db.QueryRow(ctx, `SELECT provider,enabled,daily_budget,version,secret_ref,
-	 coalesce((SELECT requests FROM go_agent_search_usage WHERE user_id=$1 AND day=(now() AT TIME ZONE 'UTC')::date),0)
-	 FROM go_agent_search_settings WHERE user_id=$1`, id).Scan(&cfg.Provider, &cfg.Enabled, &cfg.Budget, &cfg.Version, &cfg.Secret, &cfg.Requests)
+	 coalesce((SELECT requests FROM go_agent_search_usage WHERE day=(now() AT TIME ZONE 'UTC')::date),0)
+	 FROM go_agent_search_settings`).Scan(&cfg.Provider, &cfg.Enabled, &cfg.Budget, &cfg.Version, &cfg.Secret, &cfg.Requests)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, nil
 	}
 	cfg.Configured = cfg.Secret != nil
+	return cfg, err
+}
+
+func (s *server) agentChatSearch(ctx context.Context, id string) (agentSearchConfig, error) {
+	var cfg agentSearchConfig
+	err := s.db.QueryRow(ctx, `SELECT s.provider,s.version,s.secret_ref FROM go_agent_search_settings s
+ JOIN go_agent_access a ON a.id=$1 WHERE a.active AND a.enabled AND a.search_enabled AND s.enabled AND s.secret_ref IS NOT NULL`, id).Scan(&cfg.Provider, &cfg.Version, &cfg.Secret)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cfg, nil
+	}
+	cfg.Enabled = err == nil
 	return cfg, err
 }
 
@@ -61,7 +75,10 @@ func (s *server) registerAgentResearch(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/agent/search-settings/test", s.protected(s.agentTestSearch))
 }
 func (s *server) agentSearchSettings(w http.ResponseWriter, r *http.Request, u user) error {
-	cfg, err := s.loadAgentSearch(r.Context(), u.ID)
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	cfg, err := s.loadAgentSearch(r.Context())
 	if err != nil {
 		return err
 	}
@@ -69,6 +86,9 @@ func (s *server) agentSearchSettings(w http.ResponseWriter, r *http.Request, u u
 	return nil
 }
 func (s *server) agentSaveSearch(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
 	body := struct {
 		Provider string  `json:"provider"`
 		Enabled  bool    `json:"enabled"`
@@ -90,13 +110,13 @@ func (s *server) agentSaveSearch(w http.ResponseWriter, r *http.Request, u user)
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", u.ID); err != nil {
+	if _, err = tx.Exec(ctx, "LOCK TABLE go_agent_search_settings IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return err
 	}
 	var old *string
 	var previous string
 	version := 0
-	err = tx.QueryRow(ctx, "SELECT provider,version,secret_ref FROM go_agent_search_settings WHERE user_id=$1", u.ID).Scan(&previous, &version, &old)
+	err = tx.QueryRow(ctx, "SELECT provider,version,secret_ref FROM go_agent_search_settings").Scan(&previous, &version, &old)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -130,9 +150,9 @@ func (s *server) agentSaveSearch(w http.ResponseWriter, r *http.Request, u user)
 	if body.Enabled && ref == nil {
 		return failure(422, "search_provider_key_required")
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO go_agent_search_settings VALUES($1,$2,$3,$4,$5,$6)
-	 ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider,enabled=excluded.enabled,daily_budget=excluded.daily_budget,
-	 secret_ref=excluded.secret_ref,version=excluded.version`, u.ID, body.Provider, body.Enabled, body.Budget, ref, version+1)
+	_, err = tx.Exec(ctx, `INSERT INTO go_agent_search_settings VALUES(true,$1,$2,$3,$4,$5)
+	 ON CONFLICT(singleton) DO UPDATE SET provider=excluded.provider,enabled=excluded.enabled,daily_budget=excluded.daily_budget,
+	 secret_ref=excluded.secret_ref,version=excluded.version`, body.Provider, body.Enabled, body.Budget, ref, version+1)
 	if err != nil {
 		return err
 	}
@@ -153,10 +173,14 @@ type agentResearchState struct {
 }
 
 func (s *server) agentTestSearch(w http.ResponseWriter, r *http.Request, u user) error {
-	settings, err := s.loadAgentSearch(r.Context(), u.ID)
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	settings, err := s.loadAgentSearch(r.Context())
 	if err != nil {
 		return err
 	}
+	settings.test = true
 	state := &agentResearchState{settings: settings, sources: map[string]object{}}
 	result, _, err := s.agentResearchTool(r.Context(), u, state, "search_web", `{"query":"MusicBrainz music database"}`)
 	if err != nil {
@@ -268,8 +292,8 @@ func (s *server) agentSearchRequest(ctx context.Context, u user, settings agentS
 	var enabled bool
 	var budget int
 	var ref string
-	err = tx.QueryRow(ctx, `SELECT s.version,s.enabled,s.daily_budget,coalesce(s.secret_ref,'') FROM go_agent_search_settings s JOIN users u ON u.id=s.user_id
-	 WHERE s.user_id=$1 AND u.enabled FOR UPDATE OF s`, u.ID).Scan(&oldVersion, &enabled, &budget, &ref)
+	err = tx.QueryRow(ctx, `SELECT s.version,s.enabled,s.daily_budget,coalesce(s.secret_ref,'') FROM go_agent_search_settings s JOIN go_agent_access a ON a.id=$1
+ WHERE a.active AND ((a.enabled AND a.search_enabled) OR ($2 AND a.owner)) FOR UPDATE OF s`, u.ID, settings.test).Scan(&oldVersion, &enabled, &budget, &ref)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!enabled || oldVersion != settings.Version || ref == "")) {
 		return nil, failure(409, "search_settings_changed")
 	}
@@ -285,8 +309,8 @@ func (s *server) agentSearchRequest(ctx context.Context, u user, settings agentS
 		return nil, err
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO go_agent_search_usage
-	 SELECT $1,(now() AT TIME ZONE 'UTC')::date,1 WHERE $2::int>0
-	 ON CONFLICT(user_id,day) DO UPDATE SET requests=go_agent_search_usage.requests+1 WHERE go_agent_search_usage.requests<$2`, u.ID, budget)
+	 SELECT (now() AT TIME ZONE 'UTC')::date,1 WHERE $1::int>0
+	 ON CONFLICT(day) DO UPDATE SET requests=go_agent_search_usage.requests+1 WHERE go_agent_search_usage.requests<$1`, budget)
 	if err != nil {
 		return nil, err
 	}

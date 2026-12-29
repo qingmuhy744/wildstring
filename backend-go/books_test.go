@@ -375,9 +375,10 @@ func TestBookHTTPFixture(t *testing.T) {
 	}))
 	defer model.Close()
 	connection := "fixture-model-" + lib
-	if _, err = db.Exec(ctx, `INSERT INTO go_agent_connections(id,user_id,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES($1,'owner','Fixture',$2,'mock',5,10,true,$3)`, connection, model.URL, object{"protocol": "chat_completions", "provider": "generic", "max_output_tokens": 256}); err != nil {
+	if _, err = db.Exec(ctx, `INSERT INTO go_agent_connections(id,background_allowed,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES($1,true,'Fixture',$2,'mock',5,10,true,$3)`, connection, model.URL, object{"protocol": "chat_completions", "provider": "generic", "max_output_tokens": 256}); err != nil {
 		t.Fatal(err)
 	}
+	defer db.Exec(ctx, "DELETE FROM go_agent_connections WHERE id=$1", connection)
 	batchBody, _ := json.Marshal(object{"mode": "selection", "book_ids": []string{richID, id}, "connection_id": connection})
 	batchReq := httptest.NewRequest("POST", "/api/v1/agent/book-libraries/"+lib+"/curate-batch", bytes.NewReader(batchBody))
 	batchReq.SetPathValue("library", lib)

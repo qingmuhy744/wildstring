@@ -39,9 +39,7 @@ func (imp *sqliteImporter) migrateServices(ctx context.Context, tx pgx.Tx) error
 		{"podcast_resource_state", "podcast_resource_state", "episode_id,protected,strftime('%Y-%m-%dT%H:%M:%fZ',zero_since,'unixepoch') AS zero_since,version"},
 		{"podcast_episodes", "podcast_download_history", "SELECT id AS episode_id,created_at AS completed_at FROM podcast_episodes WHERE coalesce(local_path,'')<>''"},
 		{"agent_audit", "go_agent_draft_audit", "id AS source_id,user_id,draft_id,action,object_id,trace_id,created_at"},
-		{"agent_search_settings", "go_agent_search_settings", "*"},
-		{"agent_search_usage", "go_agent_search_usage", "*"},
-		{"agent_usage", "go_agent_connection_usage", `SELECT connection_id,day,sum(calls) AS calls FROM agent_usage WHERE connection_id IN (SELECT id FROM agent_connections) GROUP BY connection_id,day`},
+		{"agent_usage", "go_agent_connection_usage", `SELECT connection_id,day,sum(calls) AS calls FROM agent_usage WHERE connection_id IN (SELECT id FROM agent_connections WHERE ` + sqliteInstanceModel + `) GROUP BY connection_id,day`},
 		{"agent_notifications", "go_agent_notifications", `SELECT n.id,n.user_id,e.kind AS event_type,e.title,e.summary,e.severity,e.draft_id,e.task_id,n.created_at,n.read_at,n.version,n.changed_seq,e.trace_id,e.counts FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id`},
 		{"cast_nodes", "cast_nodes", "*"},
 		{"transcription_workers", "transcription_workers", `SELECT w.*,s.sample AS telemetry,s.received_at AS sampled_at,s.hardware_key,s.hardware_since
@@ -67,7 +65,7 @@ func (imp *sqliteImporter) migrateServices(ctx context.Context, tx pgx.Tx) error
 		return err
 	}
 	var retired int
-	if err := imp.sdb.QueryRowContext(ctx, `SELECT count(*) FROM agent_usage WHERE connection_id NOT IN (SELECT id FROM agent_connections)`).Scan(&retired); err != nil {
+	if err := imp.sdb.QueryRowContext(ctx, `SELECT count(*) FROM agent_usage WHERE connection_id NOT IN (SELECT id FROM agent_connections WHERE `+sqliteInstanceModel+`)`).Scan(&retired); err != nil {
 		return err
 	}
 	if retired > 0 {
@@ -133,17 +131,6 @@ func (imp *sqliteImporter) transferTables(ctx context.Context, tx pgx.Tx, tables
 					value = json.RawMessage(v)
 				}
 				row[name] = value
-			}
-			if table.source == "agent_search_settings" {
-				if ref, _ := row["secret_ref"].(string); ref != "" {
-					ok, err := imp.copySecretFile(ref)
-					if err != nil {
-						return err
-					}
-					if !ok {
-						return fmt.Errorf("missing search credentials file")
-					}
-				}
 			}
 			if table.source == "reader_fonts" {
 				name, _ := row["filename"].(string)

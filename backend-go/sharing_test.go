@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -103,6 +104,21 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	call("manager", "PUT", club+"members/reviewer", read, 403)
 	call("manager", "PUT", "/sharing/music/family/members/listener", member, 403)
 	call("manager", "PUT", club+"settings", confirm, 403)
+	// An account may manage a library without acquiring server administration.
+	for _, route := range []string{
+		"/sharing/storage", "/manage/users", "/manage/access", "/manage/server", "/libraries/folders",
+		"/libraries/club/migrations", "/book-libraries/club/migrations", "/compute/workers?track_id=track", "/podcasts/transcription-workers",
+		"/manage/overview?library_id=family",
+	} {
+		call("manager", "GET", route, "", 403)
+	}
+	for _, route := range []string{"/libraries", "/book-libraries", "/podcast-libraries"} {
+		call("manager", "POST", route, `{"name":"No creation"}`, 403)
+		call("manager", "DELETE", route+"/club", "", 403)
+	}
+	if _, err := s.alignmentTarget(httptest.NewRequest("GET", "/", nil), user{ID: "manager", Profile: "user"}, "club", alignmentSchedule{Mode: "dedicated", Worker: "private"}); err == nil {
+		t.Fatal("library manager assigned a server worker")
+	}
 	call("owner", "PUT", club+"settings", confirm, 200)
 	call("owner", "GET", "/sharing/storage", "", 200)
 	if got := call("owner", "GET", "/sharing", "", 200)["spaces"].([]any); len(got) != 0 {
@@ -202,7 +218,25 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	if got := call("other", "GET", "/tracks/"+track, "", 200)["title"]; got != "Revision" {
 		t.Fatalf("published title: %v", got)
 	}
-	call("manager", "GET", "/manage/tracks/"+track+"/metadata", "", 200)
+	exec(`INSERT INTO music_sources(id,library_id,root) VALUES('private-source','club','/private/import')`)
+	exec(`INSERT INTO music_source_files(source_id,path,size_bytes,mtime_ns,status,track_id) VALUES('private-source','source.mp3',1,1,'imported',$1)`, track)
+	endpoint := "/manage/tracks/" + track
+	originalMeta := call("manager", "GET", endpoint+"/metadata", "", 200)
+	editedMeta := call("manager", "PUT", endpoint+"/metadata", fmt.Sprintf(`{"version":%v,"overrides":{"title":"Updated"}}`, originalMeta["version"]), 200)
+	var editID string
+	if err := s.db.QueryRow(ctx, "SELECT id FROM track_edit_history WHERE track_id=$1 ORDER BY created_at DESC LIMIT 1", track).Scan(&editID); err != nil {
+		t.Fatal(err)
+	}
+	restoredMeta := call("manager", "POST", endpoint+"/history/"+editID+"/restore", fmt.Sprintf(`{"version":%v}`, editedMeta["version"]), 200)
+	for _, doc := range []object{originalMeta, editedMeta, remoteObject(restoredMeta["record"])} {
+		if p, _ := doc["source_path"].(string); p == "" || filepath.IsAbs(p) {
+			t.Fatalf("unexpected manager source path %q", p)
+		}
+	}
+	if got := call("manager", "GET", endpoint+"/file-info", "", 200); got["library_root"] != nil || got["absolute_path"] != nil || got["source_path"] != nil {
+		t.Fatal("source details exposed to a manager")
+	}
+	exec(`DELETE FROM music_sources WHERE id='private-source'`)
 	call("owner", "PUT", "/sharing/music/family/members/manager", admin, 200)
 	call("owner", "PUT", "/sharing/music/family/settings", confirm, 200)
 	// Force the organizer to fail after preparing the audio, lyrics and cover.

@@ -118,8 +118,8 @@ func TestAssistantResearchAndMemory(t *testing.T) {
 		writeJSON(w, 200, object{"choices": []object{{"message": response}}})
 	}))
 	defer model.Close()
-	client.request("PUT", "/agent/endpoint-policy", object{"allowed_hosts": []string{"127.0.0.1"}, "allow_private": true}, 200)
-	account := client.request("POST", "/agent/connections", object{"name": "Synthetic", "scope": "personal", "base_url": model.URL + "/v1",
+	client.request("PUT", "/agent/access", object{"search_enabled": true}, 200)
+	account := client.request("POST", "/agent/connections", object{"name": "Synthetic", "base_url": model.URL + "/v1",
 		"model": "mock", "timeout": 5, "daily_call_budget": 10, "enabled": true, "protocol": "chat_completions", "provider": "generic"}, 200)
 	conversation := client.request("POST", "/agent/conversations", object{"title": "Research test", "connection_id": account["id"]}, 200)
 	id := conversation["id"].(string)
@@ -141,7 +141,7 @@ func TestAssistantResearchAndMemory(t *testing.T) {
 	if last["content"] != "I found the relevant recording." || len(sources) != 1 || remoteObject(sources[0])["url"] != "https://music.example.org/work?q=recording" || live.Load() != 3 {
 		t.Fatalf("research answer or source capture failed: %v", last)
 	}
-	options, err := s.loadAgentSearch(ctx, "admin")
+	options, err := s.loadAgentSearch(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,5 +162,78 @@ func TestAssistantResearchAndMemory(t *testing.T) {
 	conversation = client.request("GET", "/agent/conversations/"+id, nil, 200)
 	if conversation["context_summary"] != nil {
 		t.Fatal("memory delete did not invalidate summaries")
+	}
+}
+
+func TestServerSearchAccess(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	t.Setenv("WILDSTRING_GO_AGENT_SECRETS_DIR", t.TempDir())
+	const password = "synthetic-account-password"
+	if err := bootstrapOwner(ctx, s.db, password); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	s.providerTransport = contractTransport(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"results":[{"title":"fixture","url":"https://example.org/test"}]}`))}, nil
+	})
+	app := httptest.NewServer(s.handler(t.TempDir()))
+	defer app.Close()
+	owner := newRSSFixtureClient(t, app.URL)
+	owner.request("POST", "/auth/login", object{"username": "admin", "password": password}, 200)
+	created := owner.request("POST", "/manage/users", object{"username": "listener", "password": password}, 201)
+	member := newRSSFixtureClient(t, app.URL)
+	member.request("POST", "/auth/login", object{"username": "listener", "password": password}, 200)
+	for _, item := range []struct{ method, path string }{
+		{"GET", "/agent/search-settings"}, {"PUT", "/agent/search-settings"}, {"POST", "/agent/search-settings/test"},
+	} {
+		member.request(item.method, item.path, object{}, 403)
+	}
+	optIn := object{"search_enabled": true}
+	member.request("PUT", "/agent/access", optIn, 403)
+	member.request("PUT", "/agent/access", object{"enabled": true, "daily_limit": 99}, 422)
+	path := "/manage/users/" + created["id"].(string) + "/ai-access"
+	owner.request("PUT", path, object{"enabled": true, "daily_limit": 10, "background_allowed": false}, 200)
+	member.request("PUT", "/agent/access", optIn, 409)
+	owner.request("PUT", "/agent/search-settings", object{"provider": "tavily", "api_key": "synthetic-search-credential", "enabled": true, "daily_budget": 1}, 200)
+	args := object{"query": "synthetic"}
+	member.request("POST", "/agent/tools/search_web", args, 403)
+	access := member.request("PUT", "/agent/access", optIn, 200)
+	if access["search_available"] != true || access["search_enabled"] != true {
+		t.Fatal(access)
+	}
+	pat := member.request("POST", "/agent/credentials", object{"name": "Research", "scopes": []string{"web:search"}, "expires_in_days": 1}, 200)
+	t.Setenv("WILDSTRING_MCP_URL", app.URL)
+	t.Setenv("WILDSTRING_MCP_TOKEN", pat["token"].(string))
+	mcp := func(request string) string {
+		t.Helper()
+		var out strings.Builder
+		if err := mcpStdio(strings.NewReader(request), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	settings := mcp(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_search_settings","arguments":{}}}`)
+	if !strings.Contains(settings, `"available":true`) || !strings.Contains(settings, `"enabled":true`) || strings.Contains(settings, "provider") || strings.Contains(settings, "budget") || strings.Contains(settings, "api_key") {
+		t.Fatal("MCP exposed server settings or missed user consent")
+	}
+	const search = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_web","arguments":{"query":"synthetic"}}}`
+	if got := mcp(search); !strings.Contains(got, "example.org/test") {
+		t.Fatalf("search failed: %s", got)
+	}
+	member.request("POST", "/agent/tools/search_web", args, 200)
+	owner.request("PUT", "/agent/access", optIn, 200)
+	owner.request("POST", "/agent/tools/search_web", args, 429)
+	if got := owner.request("GET", "/agent/search-settings", nil, 200); got["requests_today"] != float64(1) || calls.Load() != 1 {
+		t.Fatalf("global budget: %v", got)
+	}
+	member.request("PUT", "/agent/access", object{"search_enabled": false}, 200)
+	if !strings.Contains(mcp(search), "ai_access_denied") {
+		t.Fatal("MCP bypassed opt-out through cache")
+	}
+	member.request("PUT", "/agent/access", optIn, 200)
+	owner.request("PUT", path, object{"enabled": false, "daily_limit": nil, "background_allowed": false}, 200)
+	if !strings.Contains(mcp(search), "ai_access_denied") {
+		t.Fatal("MCP bypassed AI revocation")
 	}
 }

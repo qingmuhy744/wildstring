@@ -368,7 +368,7 @@ func TestBookRecapOnlyUsesFinishedLinesOfCurrentAudio(t *testing.T) {
 
 func TestReaderImageProtocols(t *testing.T) {
 	for protocol, field := range map[string]string{"chat_completions": "image_url", "responses": "input_image", "gemini": "inlineData"} {
-		_, body, err := agentModelRequest(modelConnection{Protocol: protocol, Model: "fixture"}, []object{{"role": "user", "content": "describe", "_jpeg": "aW1hZ2U="}}, nil, false)
+		_, body, err := agentModelRequest(modelConnection{modelOptions: modelOptions{Protocol: protocol}, Model: "fixture"}, []object{{"role": "user", "content": "describe", "_jpeg": "aW1hZ2U="}}, nil, false)
 		data, _ := json.Marshal(body)
 		if err != nil || !bytes.Contains(data, []byte(field)) || !bytes.Contains(data, []byte("aW1hZ2U=")) || !bytes.Contains(data, []byte("describe")) || bytes.Contains(data, []byte("_jpeg")) {
 			t.Fatal(protocol, string(data), err)

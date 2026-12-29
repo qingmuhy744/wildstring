@@ -85,17 +85,31 @@ Android 横屏平板从右上角弹出通知，其他布局保留独立页面。
 
 `GET /tasks` 返回任务列表，`summary=true` 时返回状态、范围及计数摘要。`GET /tasks/{id}` 返回 `id,status,stage,checkpoint,counts,parameters,error_code,created_at,updated_at,trace_id,version,results:[]`。计数包括 `processed` 与 `total`。传 `result_offset` 时逐页返回至多 20 条结果及 `result_total`，省略内部歌曲 ID 与版本快照。结果包含 `track_id,title,issues,metadata_version`，新检查还提供专辑与艺人信息。传 `group_by_issue=true` 返回整次任务当前已保存的 `issue_groups:[{code,count}]` 和独立的 `analyses`。每类按歌曲计数，歌曲可出现在多类。传 `issue` 与 `result_offset` 查看本类歌曲和本类总数，未能读取歌曲归入 `inspection_failed`。`POST /tasks/{id}/cancel {}` 协作取消，`POST /tasks/{id}/resume {}` 从原快照及 checkpoint 恢复。状态 `queued,running,retry_wait,paused_authorization,paused_budget,cancel_requested,cancelled,succeeded,partial,failed,interrupted`。
 
-`GET /schedules`；`POST /schedules {name,enabled:false,interval_hours:24,timezone:Asia/Shanghai,parameters:{…任务参数}}`；`PATCH /schedules/{id}` 同字段加 version；`DELETE /schedules/{id}`。interval 1–720 小时，错过多周期只补一次，任务去重；timezone 校验 IANA，next_run_at 为 UTC。计划默认关闭，AI 后台需连接明确授权。
+`GET /schedules`；`POST /schedules {name,enabled:false,interval_hours:24,timezone:Asia/Shanghai,parameters:{…任务参数}}`；`PATCH /schedules/{id}` 同字段加 version；`DELETE /schedules/{id}`。interval 1–720 小时，错过多周期只补一次，任务去重；timezone 校验 IANA，next_run_at 为 UTC。计划默认关闭，AI 定时任务需要账号和连接同时允许后台调用。
 
-已登录的 UI 通过 `POST /tasks` 显式选择 `use_ai=true`、本人或管理员明确共享的连接及调用上限，授予本次任务使用该连接的权限，无需 `background_allowed`。仅该入口在服务端持久记录单次授权，不增加客户端可写字段，也不开放配置编辑权限。定时计划及 `submit_inspection` 工具仍要求 `background_allowed=true`；恢复任务不提升原来的授权。所有模型请求继续检查连接版本、当前用户权限、每日额度及任务调用上限。旧任务没有单次授权记录时保留原限制。
+普通成员使用 `POST /tasks` 手动发起 AI 巡检也需要账号和模型连接均设置 `background_allowed=true`。仅服务器所有者从站内会话显式选择 `use_ai=true`、模型和调用上限时可为该次巡检单独授权。单次授权由服务端记录，执行时重查所有者角色。定时计划和 MCP 的 `submit_inspection` 不享有此例外。恢复任务不能扩大原授权。
 
 ## 连接与助手
 
-`GET /endpoint-policy` 管理员读取；`PUT /endpoint-policy {allowed_hosts:[域名/IP],allow_private:false}` 管理员设置个人连接允许的精确端点；私网需显式 allow_private 和主机允许。管理员自己的连接可以配置局域网。`GET /connections` 只包含本人连接和显式共享实例连接。`POST /connections {name,scope:personal|instance,base_url,model,api_key?,timeout:30,shared:false,background_allowed:false,daily_call_budget:100,enabled:true}`；`PATCH /connections/{id}` 同字段加 version；`DELETE /connections/{id}`；`POST /connections/{id}/test {}` 返回文本/工具能力及检测时间。仅管理员可创建 instance/shared。字段 `id,name,scope,base_url,model,timeout,shared,background_allowed,daily_call_budget,enabled,has_api_key,version,capabilities,created_at`。不返回密钥。
+### 账号授权与用量
 
-Web 和 Android 仅在当前账号至少有一个启用的模型连接时显示助手及「问 AI」，未配置时保留设置中的连接管理、搜索、推荐和整理。发送与重试使用当前显示的模型。停用或删除最后一条连接后关闭助手，不删除历史。普通站内助手核对有声书时，服务端为已授权的 `get_book_detail` 结果补充 `transcript_coverage`，包含可见章节数、音频签名相符的已完成章节数以及 `text_included=false`。无权据此读取正文。外部工具的输入、输出和授权均未修改。
+`GET /access` 返回本人 `{enabled,daily_limit,used_today,remaining,background_allowed,search_available,search_enabled}`。服务器所有者可用 `GET /api/v1/manage/users/{user}/ai-access` 查看单个账号，`PUT` 提交 `{enabled,daily_limit,background_allowed}`，响应字段相同。
 
-`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（允许先创建空会话）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 时沿用会话连接。未指定有效连接且会话未绑定连接，或显式传 null，返回 422 `ai_connection_required`。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
+- `enabled` 表示账号的 AI 授权，独立于库角色。未单独设置时普通成员默认关闭 AI 和后台调用，所有者默认启用两者。停用或撤销后保留个人历史和本地检索能力。
+- `daily_limit` 为 1–10000 或 `null`（不限）。`used_today` 按账号跨模型累计，`remaining` 为非负剩余次数，不限时返回 `null`。所有日额度于 UTC 00:00 重置。
+- 助手、摘要、工具续轮、阅读与听书问答、书目整理、推荐、巡检及连接测试每发起一次模型请求，就在同一事务预占个人额度和该连接的全服预算。上游报错、超时或协议解析失败会释放原日期的个人额度，连接预算按已发起的请求计。两项上限互不替代。
+- 缺少授权返回 403 `ai_access_denied`，后台权限不足返回 403 `ai_background_denied`，模型不可见返回 404 `ai_connection_not_found`。个人或连接额度耗尽分别为 429 `ai_daily_limit_exhausted` 和 `ai_daily_budget_exhausted`。已启动的会话在运行记录内返回失败码。支持本地降级的推荐按[推荐契约](recommendations.md)返回警告。
+- `PUT /access {search_enabled}` 只修改本人联网意愿，默认关闭。开启需账号已获 AI 授权且 `search_available=true`，即已启用服务器检索服务或有获准使用的原生联网模型。未配置返回 409 `search_not_configured`。关闭后不再使用联网检索，已保存的会话和来源继续可读。
+
+### 服务器模型
+
+所有模型连接由服务器所有者统一管理。仅所有者可 `POST /connections {name,base_url,model,api_key?,timeout?,shared?,background_allowed?,daily_call_budget?,enabled?}`、`PATCH /connections/{id}`（带 `version`）、`DELETE /connections/{id}` 和 `POST /connections/{id}/test {}`。可以指定局域网模型地址。连接的 `shared` 和 `background_allowed` 默认关闭，`daily_call_budget` 是全服共用的单连接请求上限，范围 0–10000，0 表示禁止调用。连接测试返回文本与工具能力标志、检测时间。密钥只能写入或清除。
+
+`GET /connections` 对所有者返回全部管理配置（包括未启用连接、`has_api_key`、版本和创建时间），以及每条连接的全服当日统计 `daily_calls_used` 和 `daily_calls_remaining`。`shared=false` 的连接只允许所有者使用。普通成员须已获授权，且只收到已启用和共享的 `{id,name,model,enabled,read_only:true,background_allowed}`。其中后台标志取账号与连接许可的交集，不包含端点、密钥状态、供应商配置或全服预算。无权使用 AI 的普通成员收到空列表。
+
+Web 和 Android 在账号获准且至少有一个启用的模型连接时显示助手及「问 AI」。未配置时保留本地搜索、推荐和整理。发送与重试使用当前显示的模型。停用或删除最后一条连接后关闭助手，不删除历史。普通站内助手核对有声书时，服务端为已授权的 `get_book_detail` 结果补充 `transcript_coverage`，包含可见章节数、音频签名相符的已完成章节数以及 `text_included=false`。无权据此读取正文。外部工具的输入、输出和授权均未修改。
+
+`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（允许先创建空会话）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 时沿用会话连接。普通会话未绑定模型或显式传 null 时可走本地检索。阅读提问缺少连接时返回 422 `ai_connection_required`。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
 
 `PATCH /conversations/{id} {title}` 修改本人对话名称，首尾空白会去除，长度 1–200；消息、所选连接和草案不变。对话列表提供改名和逐条删除，删除前需用户确认。删除正在生成回复的对话返回 `409 conversation_busy`；删除会清理该对话消息和运行记录，已有草案和业务对象独立保留。
 
@@ -142,7 +156,11 @@ Web 和 Android 仅在当前账号至少有一个启用的模型连接时显示�
 
 ## 0.5.0 助手扩展
 
-模型连接增加可选 `protocol`、`provider`、`reasoning_effort`、`max_output_tokens`、`native_search`；未提交选项时保留原值。`GET/PUT /search-settings` 管理本人的独立检索连接，`POST /search-settings/test` 消耗一次检索请求（缓存命中除外）。密钥只接受写入，不回传。
+模型连接可选 `protocol`、`provider`、`reasoning_effort`、`max_output_tokens`、`native_search` 和 `stream_output`，编辑时未提交的选项保留原值。原生搜索只在本人允许联网时启用，属于模型调用。阅读、摘要和推荐不使用聊天联网工具。
+
+`GET/PUT /search-settings` 与 `POST /search-settings/test` 仅供服务器所有者使用。读取返回 `{provider,enabled,daily_budget,version,has_api_key,requests_today}`，更新提交 `{provider,enabled,daily_budget,version,api_key?,clear_api_key?}`。支持 `tavily`、`deepseek`。独立检索的全服每日总预算为 0–10000，请求测试、搜索与读取均计入，命中本人缓存时免计。用尽返回 429 `search_daily_budget_exhausted`。密钥不回传。
+
+MCP 仍需 `web:search`。只读的 `get_search_settings` 仅返回本人 `{available,enabled}`，不含服务器连接和用量。使用 `search_web` 和 `read_webpage` 还要有有效的服务器检索配置、账号 AI 授权与本人联网许可，命中缓存也重新核验。来源按账号隔离。
 
 `GET/POST /memories` 与 `PATCH/DELETE /memories/{id}` 为本人显式记忆管理，修改使用版本校验；不开放为模型或 MCP 写工具。`assistant-preferences` 增加 `context_summary` 与 `long_term_memory`，旧客户端只提交保留天数不会重置开关。
 
@@ -245,7 +263,7 @@ remote + headers + oauth=false，Antigravity 使用 serverUrl + headers 占位�
 
 `POST /api/v1/agent/book-libraries/{library_id}/curate-batch` 需要 Cookie 会话和客户端标头。请求字段为 `mode`、`book_ids?`、`seed_book_ids?`、`connection_id?`、`max_calls?`（1–24，默认 8）、`instructions?`（最多 1000 字符）和 `locale?`（`zh-CN`、`zh`、`en`，默认 `zh-CN`）。`scan` 模式要求 `books:manage_libraries` 与 `drafts:write`，用种子 ID 扩展邻近书目后最多筛出 30 个疑点；无种子时筛查整库。无疑点返回 200 `skipped_clean`，`job_id=null`、`candidate_count=0`、`draft_ids=[]`，且不调用模型。`selection` 模式要求 `books:write` 与 `drafts:write`，并提交 1–50 个当前书库的书目 ID。
 
-需要模型时先校验连接，省略连接 ID 时使用最近创建且已启用的可访问连接。成功启动后返回 202，含 `job_id,library_id,mode,status,candidate_count,draft_ids,summary,error_code,tool_calls,trace_id`。模型获得脱敏的公开元数据、相对文件线索、疑点及系列参考书。若在 `max_calls >= 2` 的最后一轮仍未生成草案，系统会附加收敛提醒，请模型直接调用 `create_draft` 或说明无需改动；超出轮数或等待时限会以 `failed` 结束，分别返回 `ai_run_budget_exhausted` 或 `ai_run_time_budget_exhausted`。草案仅限本库已观测状态的书目，均需人工确认。`GET /api/v1/agent/book-curation-jobs/{job_id}` 返回相同结构，可轮询 `running`、`completed` 或 `failed`；其他用户或未知任务返回 404 `book_curation_job_not_found`。任务存于进程内，保留最近 200 条已结束记录。
+需要模型时先校验账号和连接的后台调用权限，省略连接 ID 时使用最近创建且已启用的可用后台连接。成功启动后返回 202，含 `job_id,library_id,mode,status,candidate_count,draft_ids,summary,error_code,tool_calls,trace_id`。模型获得脱敏的公开元数据、相对文件线索、疑点及系列参考书。若在 `max_calls >= 2` 的最后一轮仍未生成草案，系统会附加收敛提醒，请模型直接调用 `create_draft` 或说明无需改动；超出轮数或等待时限会以 `failed` 结束，分别返回 `ai_run_budget_exhausted` 或 `ai_run_time_budget_exhausted`。草案仅限本库已观测状态的书目，均需人工确认。`GET /api/v1/agent/book-curation-jobs/{job_id}` 返回相同结构，可轮询 `running`、`completed` 或 `failed`；其他用户或未知任务返回 404 `book_curation_job_not_found`。任务存于进程内，保留最近 200 条已结束记录。
 
 ### 书库系列规则草案
 

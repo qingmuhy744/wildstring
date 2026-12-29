@@ -276,7 +276,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	}
 	provider := mockAgentProvider(t)
 	defer provider.Close()
-	sharedConfig := fmt.Sprintf(`{"name":"Shared","scope":"instance","shared":true,"base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":5,"enabled":true,"protocol":"chat_completions","provider":"generic","reasoning_effort":"low","max_output_tokens":256,"native_search":false,"stream_output":true}`, provider.URL+"/v1")
+	sharedConfig := fmt.Sprintf(`{"name":"Shared","shared":true,"base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":5,"enabled":true,"protocol":"chat_completions","provider":"generic","reasoning_effort":"low","max_output_tokens":256,"native_search":false,"stream_output":true}`, provider.URL+"/v1")
 	w = call("POST", "/api/v1/agent/connections", sharedConfig, prefix+"owner-session", "", "")
 	if w.Code != 200 {
 		t.Fatalf("shared model create: %d %s", w.Code, w.Body.String())
@@ -287,8 +287,32 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &shared); err != nil {
 		t.Fatal(err)
 	}
+	ownerSession := prefix + "owner-session"
+	accessPath := "/api/v1/manage/users/" + listener + "/ai-access"
+	w = call("GET", "/api/v1/agent/access", "", session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"enabled":false`) || !strings.Contains(w.Body.String(), `"background_allowed":false`) {
+		t.Fatalf("default access: %d %s", w.Code, w.Body.String())
+	}
 	w = call("GET", "/api/v1/agent/connections", "", session, "", "")
-	if !strings.Contains(w.Body.String(), shared.ID) || !strings.Contains(w.Body.String(), `"read_only":true`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Fatalf("disabled user sees models: %d %s", w.Code, w.Body.String())
+	}
+	for _, item := range []struct{ method, path string }{
+		{"GET", accessPath}, {"PUT", accessPath},
+		{"POST", "/api/v1/agent/connections"}, {"DELETE", "/api/v1/agent/connections/" + shared.ID}, {"POST", "/api/v1/agent/connections/" + shared.ID + "/test"},
+		{"POST", "/api/v1/agent/conversations"},
+	} {
+		w = call(item.method, item.path, fmt.Sprintf(`{"connection_id":%q}`, shared.ID), session, "", "")
+		if w.Code != 403 {
+			t.Fatalf("access bypass %s %s: %d %s", item.method, item.path, w.Code, w.Body.String())
+		}
+	}
+	w = call("PUT", accessPath, `{"enabled":true,"daily_limit":1,"background_allowed":false}`, ownerSession, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"remaining":1`) {
+		t.Fatalf("grant access: %d %s", w.Code, w.Body.String())
+	}
+	w = call("GET", "/api/v1/agent/connections", "", session, "", "")
+	if !strings.Contains(w.Body.String(), shared.ID) || !strings.Contains(w.Body.String(), `"read_only":true`) || strings.Contains(w.Body.String(), "base_url") || strings.Contains(w.Body.String(), "api_key") || strings.Contains(w.Body.String(), "daily_call_budget") || strings.Contains(w.Body.String(), "daily_calls_") {
 		t.Fatalf("shared visibility: %s", w.Body.String())
 	}
 	w = call("PATCH", "/api/v1/agent/connections/"+shared.ID, `{"version":1,"name":"change"}`, session, "", "")
@@ -309,6 +333,30 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"succeeded"`) {
 		t.Fatalf("shared run: %d %s", w.Code, w.Body.String())
 	}
+	w = call("POST", "/api/v1/agent/conversations/"+sharedChat.ID+"/messages", `{"content":"again","max_calls":1}`, session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "ai_daily_limit_exhausted") {
+		t.Fatalf("daily limit bypass: %d %s", w.Code, w.Body.String())
+	}
+	w = call("GET", accessPath, "", ownerSession, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"used_today":1`) || !strings.Contains(w.Body.String(), `"remaining":0`) {
+		t.Fatalf("usage: %d %s", w.Code, w.Body.String())
+	}
+	w = call("PUT", accessPath, `{"enabled":false,"daily_limit":null,"background_allowed":false}`, ownerSession, "", "")
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	w = call("POST", "/api/v1/agent/conversations/"+sharedChat.ID+"/messages", `{"content":"again","max_calls":1}`, session, "", "")
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "ai_access_denied") {
+		t.Fatalf("revoked conversation: %d %s", w.Code, w.Body.String())
+	}
+	w = call("GET", "/api/v1/agent/conversations/"+sharedChat.ID, "", session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "hello") {
+		t.Fatalf("history after revocation: %d %s", w.Code, w.Body.String())
+	}
+	w = call("PUT", accessPath, `{"enabled":true,"daily_limit":null,"background_allowed":false}`, ownerSession, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"remaining":null`) {
+		t.Fatalf("unlimited access: %d %s", w.Code, w.Body.String())
+	}
 	w = call("PATCH", "/api/v1/agent/connections/"+shared.ID, `{"version":1,"shared":false}`, prefix+"owner-session", "", "")
 	if w.Code != 200 {
 		t.Fatalf("unshare: %d %s", w.Code, w.Body.String())
@@ -321,13 +369,8 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("delete shared model: %d", w.Code)
 	}
-	policy := `{"allowed_hosts":["127.0.0.1"],"allow_private":true}`
-	w = call("PUT", "/api/v1/agent/endpoint-policy", policy, prefix+"owner-session", "", "")
-	if w.Code != 200 {
-		t.Fatalf("policy: %d %s", w.Code, w.Body.String())
-	}
-	config := fmt.Sprintf(`{"name":"Synthetic","scope":"personal","base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":3,"enabled":true,"protocol":"chat_completions","provider":"generic","reasoning_effort":"low","max_output_tokens":256,"native_search":false,"stream_output":true}`, provider.URL+"/v1")
-	w = call("POST", "/api/v1/agent/connections", config, session, "", "")
+	config := fmt.Sprintf(`{"name":"Synthetic","shared":true,"base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":3,"enabled":true,"protocol":"chat_completions","provider":"generic","reasoning_effort":"low","max_output_tokens":256,"native_search":false,"stream_output":true}`, provider.URL+"/v1")
+	w = call("POST", "/api/v1/agent/connections", config, ownerSession, "", "")
 	if w.Code != 200 || strings.Contains(w.Body.String(), "synthetic-test-key") {
 		t.Fatalf("model config: %d %s", w.Code, w.Body.String())
 	}
@@ -350,7 +393,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), conn.ID) || strings.Contains(w.Body.String(), "synthetic-test-key") {
 		t.Fatalf("model list: %d %s", w.Code, w.Body.String())
 	}
-	w = call("POST", "/api/v1/agent/connections/"+conn.ID+"/test", `{}`, session, "", "")
+	w = call("POST", "/api/v1/agent/connections/"+conn.ID+"/test", `{}`, ownerSession, "", "")
 	if w.Code != 200 {
 		t.Fatalf("model test: %d %s", w.Code, w.Body.String())
 	}
@@ -373,7 +416,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatalf("model budget: %d %s", w.Code, w.Body.String())
 	}
 	stale := strings.TrimSuffix(config, "}") + `,"version":99}`
-	w = call("PATCH", "/api/v1/agent/connections/"+conn.ID, stale, session, "", "")
+	w = call("PATCH", "/api/v1/agent/connections/"+conn.ID, stale, ownerSession, "", "")
 	if w.Code != 409 {
 		t.Fatalf("model stale version: %d %s", w.Code, w.Body.String())
 	}
@@ -381,8 +424,8 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if err = db.QueryRow(ctx, `SELECT calls FROM go_agent_connection_usage WHERE connection_id=$1`, conn.ID).Scan(&used); err != nil || used != 3 {
 		t.Fatalf("daily usage: %d %v", used, err)
 	}
-	w = call("PATCH", "/api/v1/agent/connections/"+conn.ID, `{"version":1,"name":"Renamed","daily_call_budget":8}`, session, "", "")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"daily_call_budget":8`) || !strings.Contains(w.Body.String(), `"has_api_key":true`) {
+	w = call("PATCH", "/api/v1/agent/connections/"+conn.ID, `{"version":1,"name":"Renamed","daily_call_budget":8}`, ownerSession, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"daily_call_budget":8`) || !strings.Contains(w.Body.String(), `"daily_calls_remaining":5`) || !strings.Contains(w.Body.String(), `"has_api_key":true`) {
 		t.Fatalf("partial model update: %d %s", w.Code, w.Body.String())
 	}
 	w = call("POST", "/api/v1/agent/conversations/"+modelConversation.ID+"/messages", `{"content":"leak","max_calls":1}`, session, "", "")
@@ -516,8 +559,8 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatalf("reject draft: %d %s", w.Code, w.Body.String())
 	}
 	for _, protocol := range []struct{ name, provider, want string }{{"responses", "openai", "Responses model reply"}, {"gemini", "gemini", "Gemini model reply"}} {
-		input := fmt.Sprintf(`{"name":%q,"scope":"personal","base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":3,"enabled":true,"protocol":%q,"provider":%q,"reasoning_effort":"low","max_output_tokens":256,"native_search":true,"stream_output":true}`, protocol.name, provider.URL+"/v1", protocol.name, protocol.provider)
-		w = call("POST", "/api/v1/agent/connections", input, session, "", "")
+		input := fmt.Sprintf(`{"name":%q,"shared":true,"base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":4,"enabled":true,"protocol":%q,"provider":%q,"reasoning_effort":"low","max_output_tokens":256,"native_search":true,"stream_output":true}`, protocol.name, provider.URL+"/v1", protocol.name, protocol.provider)
+		w = call("POST", "/api/v1/agent/connections", input, ownerSession, "", "")
 		if w.Code != 200 {
 			t.Fatalf("%s config: %d %s", protocol.name, w.Code, w.Body.String())
 		}
@@ -527,9 +570,13 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		if err = json.Unmarshal(w.Body.Bytes(), &model); err != nil {
 			t.Fatal(err)
 		}
-		w = call("POST", "/api/v1/agent/connections/"+model.ID+"/test", `{}`, session, "", "")
+		w = call("POST", "/api/v1/agent/connections/"+model.ID+"/test", `{}`, ownerSession, "", "")
 		if w.Code != 200 {
 			t.Fatalf("%s test: %d %s", protocol.name, w.Code, w.Body.String())
+		}
+		w = call("PUT", "/api/v1/agent/access", `{"search_enabled":true}`, session, "", "")
+		if w.Code != 200 {
+			t.Fatalf("enable native search: %d %s", w.Code, w.Body.String())
 		}
 		w = call("POST", "/api/v1/agent/conversations", fmt.Sprintf(`{"title":%q,"connection_id":%q}`, protocol.name, model.ID), session, "", "")
 		if w.Code != 200 {
@@ -545,21 +592,31 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), protocol.want) || !strings.Contains(w.Body.String(), `"status":"succeeded"`) || !strings.Contains(w.Body.String(), "example.test/story?a=1") {
 			t.Fatalf("%s tool roundtrip: %d %s", protocol.name, w.Code, w.Body.String())
 		}
-		w = call("DELETE", "/api/v1/agent/connections/"+model.ID, "", session, "", "")
+		if protocol.name == "responses" {
+			w = call("PUT", "/api/v1/agent/access", `{"search_enabled":false}`, session, "", "")
+			if w.Code != 200 {
+				t.Fatal(w.Body.String())
+			}
+			w = call("POST", "/api/v1/agent/conversations/"+chat.ID+"/messages", `{"content":"offline","max_calls":2}`, session, "", "")
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "Offline answer") {
+				t.Fatalf("native search opt-out: %d %s", w.Code, w.Body.String())
+			}
+		}
+		w = call("DELETE", "/api/v1/agent/connections/"+model.ID, "", ownerSession, "", "")
 		if w.Code != 200 {
 			t.Fatalf("%s delete: %d", protocol.name, w.Code)
 		}
 	}
 	updated := strings.Replace(config, `,"api_key":"synthetic-test-key"`, "", 1)
 	updated = strings.TrimSuffix(updated, "}") + `,"version":2,"clear_api_key":true}`
-	w = call("PATCH", "/api/v1/agent/connections/"+conn.ID, updated, session, "", "")
+	w = call("PATCH", "/api/v1/agent/connections/"+conn.ID, updated, ownerSession, "", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"has_api_key":false`) || !strings.Contains(w.Body.String(), `"version":3`) {
 		t.Fatalf("model update: %d %s", w.Code, w.Body.String())
 	}
 	if _, err = os.Stat(filepath.Join(agentSecretsDir(), secretRef)); !os.IsNotExist(err) {
 		t.Fatalf("secret file not removed: %v", err)
 	}
-	w = call("DELETE", "/api/v1/agent/connections/"+conn.ID, "", session, "", "")
+	w = call("DELETE", "/api/v1/agent/connections/"+conn.ID, "", ownerSession, "", "")
 	if w.Code != 200 {
 		t.Fatalf("model delete: %d %s", w.Code, w.Body.String())
 	}

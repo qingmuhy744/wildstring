@@ -272,12 +272,12 @@ func (s *server) saveRecommendationPreferences(w http.ResponseWriter, r *http.Re
 		return err
 	}
 	if settings.ConnectionID != "local" {
-		conn, err := s.agentConnection(r.Context(), u, settings.ConnectionID)
-		if err != nil {
-			return err
+		ctx := r.Context()
+		if settings.DailyEnabled {
+			ctx = context.WithValue(ctx, agentBackgroundKey{}, true)
 		}
-		if !conn.Enabled {
-			return failure(403, "ai_connection_disabled")
+		if _, err := loadAgentConnection(ctx, tx, settings.ConnectionID, u.ID, false); err != nil {
+			return err
 		}
 	}
 	settings.Version++

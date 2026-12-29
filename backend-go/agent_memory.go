@@ -309,6 +309,7 @@ func (s *server) runAssistantRetention(ctx context.Context) {
 		 c.updated_at<now()-make_interval(days=>coalesce((SELECT retention_days FROM go_agent_assistant_preferences p WHERE p.user_id=c.user_id),30))
 		 AND NOT EXISTS(SELECT 1 FROM go_agent_runs r WHERE r.conversation_id=c.id AND r.status='running');
 		 DELETE FROM go_agent_search_cache WHERE expires_at<=now();
+		 DELETE FROM go_agent_user_usage WHERE day<(now() AT TIME ZONE 'UTC')::date-7;
 		 DELETE FROM go_agent_search_usage WHERE day<(now() AT TIME ZONE 'UTC')::date-7`)
 		if err != nil && ctx.Err() == nil {
 			s.diagnosticEmit(ctx, "WARNING", "agent.retention.failed", "agent", object{}, err)

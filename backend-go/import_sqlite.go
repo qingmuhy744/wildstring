@@ -2690,25 +2690,26 @@ func (imp *sqliteImporter) migrateBooks(ctx context.Context, tx pgx.Tx) error {
 
 // --- Domain 9: Assistant Data ---
 
+const sqliteInstanceModel = `scope='instance' AND user_id IN (SELECT id FROM users WHERE profile='owner')`
+
 func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) error {
 	// Connections + secrets
 	if ok, _ := imp.sqliteHasTable(ctx, "agent_connections"); ok {
 		src := imp.queryCount(ctx, "agent_connections")
-		rows, err := imp.sdb.QueryContext(ctx, `SELECT id, user_id, name, scope, base_url, model, timeout, secret_ref, shared, background_allowed, daily_call_budget, enabled, version, created_at, options FROM agent_connections`)
+		rows, err := imp.sdb.QueryContext(ctx, `SELECT id, user_id, name, base_url, model, timeout, secret_ref, shared, background_allowed, daily_call_budget, enabled, version, created_at, options FROM agent_connections WHERE `+sqliteInstanceModel)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		n, sk, secretsCopied := 0, 0, 0
+		n, secretsCopied := 0, 0
 		for rows.Next() {
-			var id, uid, name, scope, baseURL, model, createdAt, options string
+			var id, uid, name, baseURL, model, createdAt, options string
 			var secretRef sql.NullString
 			var timeout, shared, bgAllowed, budget, enabled, version int
-			if err := rows.Scan(&id, &uid, &name, &scope, &baseURL, &model, &timeout, &secretRef, &shared, &bgAllowed, &budget, &enabled, &version, &createdAt, &options); err != nil {
+			if err := rows.Scan(&id, &uid, &name, &baseURL, &model, &timeout, &secretRef, &shared, &bgAllowed, &budget, &enabled, &version, &createdAt, &options); err != nil {
 				return err
 			}
 			if !imp.userIDs[uid] {
-				sk++
 				continue
 			}
 			var refPtr *string
@@ -2724,14 +2725,14 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 				}
 			}
 			if !imp.opts.dryRun {
-				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_connections(id,user_id,name,base_url,model,secret_ref,timeout,daily_call_budget,enabled,options,version,created_at,scope,shared,background_allowed)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_connections(id,name,base_url,model,secret_ref,timeout,daily_call_budget,enabled,options,version,created_at,shared,background_allowed)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 					ON CONFLICT(id) DO UPDATE SET name=excluded.name,base_url=excluded.base_url,model=excluded.model,
 					secret_ref=excluded.secret_ref,timeout=excluded.timeout,daily_call_budget=excluded.daily_call_budget,
-					enabled=excluded.enabled,options=excluded.options,version=excluded.version,scope=excluded.scope,
+					enabled=excluded.enabled,options=excluded.options,version=excluded.version,
 					shared=excluded.shared,background_allowed=excluded.background_allowed`,
-					id, uid, name, baseURL, model, refPtr, timeout, budget, enabled != 0, jsonRawOr(options, "{}"), version,
-					parseSQLiteTime(sql.NullString{String: createdAt, Valid: true}, time.Now().UTC()), scope, shared != 0, bgAllowed != 0); err != nil {
+					id, name, baseURL, model, refPtr, timeout, budget, enabled != 0, jsonRawOr(options, "{}"), version,
+					parseSQLiteTime(sql.NullString{String: createdAt, Valid: true}, time.Now().UTC()), shared != 0, bgAllowed != 0); err != nil {
 					return err
 				}
 			}
@@ -2740,7 +2741,7 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		imp.record("assistant", "go_agent_connections", src, n, sk, fmt.Sprintf("secrets copied=%d", secretsCopied))
+		imp.record("assistant", "go_agent_connections", src, n, src-n, fmt.Sprintf("server model secrets copied=%d; personal connections excluded", secretsCopied))
 	}
 
 	// Conversations
@@ -3127,21 +3128,9 @@ func (imp *sqliteImporter) migrateAssistant(ctx context.Context, tx pgx.Tx) erro
 		imp.record("assistant", "go_agent_telegram_targets", src, n, sk, "secrets repacked to Go JSON")
 	}
 
-	// Endpoint policy
-	if ok, _ := imp.sqliteHasTable(ctx, "agent_policy"); ok {
-		var hostsJSON string
-		var allowPriv int
-		if err := imp.sdb.QueryRowContext(ctx, `SELECT allowed_hosts, allow_private FROM agent_policy WHERE id=1`).Scan(&hostsJSON, &allowPriv); err == nil {
-			if !imp.opts.dryRun {
-				if _, err := tx.Exec(ctx, `INSERT INTO go_agent_endpoint_policy(singleton,allowed_hosts,allow_private)
-					VALUES(true,$1,$2)
-					ON CONFLICT(singleton) DO UPDATE SET allowed_hosts=excluded.allowed_hosts,allow_private=excluded.allow_private`,
-					jsonStringSlice(hostsJSON), allowPriv != 0); err != nil {
-					return err
-				}
-			}
-			imp.record("assistant", "go_agent_endpoint_policy", 1, 1, 0, "")
-		}
+	// Search credentials in SQLite always belong to a person.
+	if n := imp.queryCount(ctx, "agent_search_settings"); n > 0 {
+		imp.record("assistant", "agent_search_settings", n, 0, n, "personal search credentials excluded")
 	}
 
 	// Assistant preferences
