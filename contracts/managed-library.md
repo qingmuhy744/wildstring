@@ -2,7 +2,7 @@
 
 导入源只读。[Compose](../deploy/compose.go.yaml) 将 `WILDSTRING_MUSIC_DIR` 挂载到 `/music`，托管文件使用独立的媒体卷。源码运行时指定独立的媒体根目录。导入源与托管目录不能相互包含。初始化与迁移见 [Go 服务说明](../backend-go/README.md)。
 
-命令行导入需要已启用的音乐库 ID 和绝对路径，参数见 [Makefile](../Makefile) 的 `import-music` 与 `docker-import`。网页端通过[曲库管理](library-management.md#导入与扫描任务)提交导入或扫描任务。
+命令行导入需要已启用的音乐库 ID 和绝对路径，参数见 [Makefile](../Makefile) 的 `import-music` 与 `docker-import`。网页端通过[曲库管理](library-management.md#导入与扫描任务)提交导入或扫描任务。直接上传选中的音频与配套文件见[添加音乐](multiple-libraries.md#添加音乐)。
 
 导入时为托管文件生成由曲目 ID 和内容摘要构成的文件名。显式执行[文件重组织](../backend-go/music_file.go)时使用以下目录结构。
 

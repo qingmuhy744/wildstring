@@ -108,8 +108,7 @@ func (s *server) submissionDecision(w http.ResponseWriter, r *http.Request, u us
 		s.invalidateCatalogCache()
 	}
 	if v.Kind == "music" && (v.Status == "published" || v.Status == "withdrawn") {
-		_ = s.media.Remove(v.Path)
-		_ = s.media.Remove(filepath.Dir(v.Path))
+		_ = s.media.RemoveAll(filepath.Join("submissions", v.ID))
 	}
 	if v.Kind == "book" && v.Status == "withdrawn" {
 		if root, closeRoot, e := s.bookStorageRoot(ctx, v.LibraryID); e == nil {

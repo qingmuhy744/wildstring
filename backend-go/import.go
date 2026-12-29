@@ -765,7 +765,17 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	p := prepareTrackImport(ctx, source, media, managed, library, sourceDir, name, format, overrides, existing)
+	// A failed addition must not leave a managed audio or lyric file that
+	// blocks a retry with corrected sidecars.
+	staging := managed
+	if overrides.addOnly {
+		staging, err = os.MkdirTemp(managed, ".upload-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(staging)
+	}
+	p := prepareTrackImport(ctx, source, media, staging, library, sourceDir, name, format, overrides, existing)
 	if p.err != nil {
 		return p.err
 	}
@@ -781,6 +791,15 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var stagedCover, sharedCover string
+	if cover, ok := p.coverPath.(string); overrides.addOnly && ok {
+		stagedCover = filepath.Join(media, cover)
+		sharedCover = filepath.Join(managed, filepath.Base(cover))
+		p.coverPath, err = filepath.Rel(media, sharedCover)
+		if err != nil {
+			return err
+		}
+	}
 	query := `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
 	if overrides.addOnly {
@@ -838,6 +857,12 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 	finish, err := organizeImportedMusic(ctx, tx, media, library, p.id, p.relative, p.sourceDigest)
 	if err != nil {
 		return err
+	}
+	if stagedCover != "" {
+		if err := os.Link(stagedCover, sharedCover); err != nil && !errors.Is(err, fs.ErrExist) {
+			finish(false)
+			return err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		finish(false)

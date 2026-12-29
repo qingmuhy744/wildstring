@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -109,28 +110,71 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	mp := multipart.NewWriter(&buf)
-	part, err := mp.CreateFormFile("file", "music.mp3")
+	cover, err := os.ReadFile("../tests/fixtures/audio/cover.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = part.Write(original); err != nil {
-		t.Fatal(err)
-	}
-	if err = mp.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upload := func() object {
+	lyrics := []byte("[00:01.00]Original")
+	upload := func(who, library string, audio, text, image []byte, status int) object {
 		t.Helper()
-		data := do("listener", "POST", "/manage/library/upload?library_id=club", mp.FormDataContentType(), bytes.NewReader(buf.Bytes()), 202)
-		var queued object
-		if err = json.Unmarshal(data, &queued); err != nil {
+		var buf bytes.Buffer
+		mp := multipart.NewWriter(&buf)
+		if err := mp.WriteField("intent", "add"); err != nil {
 			t.Fatal(err)
 		}
-		return queued
+		for _, file := range []struct {
+			field, name string
+			data        []byte
+		}{{"file", "music.mp3", audio}, {"lyrics", "Music.LRYC", text}, {"cover", "Folder" + strings.ToUpper(coverExt(image)), image}} {
+			part, err := mp.CreateFormFile(file.field, file.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = part.Write(file.data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := mp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data := do(who, "POST", "/manage/library/upload?library_id="+library, mp.FormDataContentType(), &buf, status)
+		var result object
+		if err := json.Unmarshal(data, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
 	}
-	path := "/sharing/submissions/" + upload()["submission_id"].(string)
+	assertImported := func(id string, text, image []byte) {
+		t.Helper()
+		var audioPath, coverPath, firstLine string
+		err := s.db.QueryRow(ctx, `SELECT relative_path,cover_path,lyrics->'lines'->0->>'text' FROM tracks WHERE id=$1`, id).Scan(&audioPath, &coverPath, &firstLine)
+		if err != nil || firstLine == "" || !strings.HasSuffix(string(text), firstLine) {
+			t.Fatal("missing imported lyrics", id, firstLine, err)
+		}
+		for path, want := range map[string][]byte{strings.TrimSuffix(audioPath, ".mp3") + ".lryc": text, coverPath: image} {
+			if got, err := s.media.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("incorrect sidecar %s: %v", path, err)
+			}
+		}
+	}
+	assertClean := func() {
+		t.Helper()
+		for _, pattern := range []string{"wildstring-upload-*", "submissions/*"} {
+			if found, err := filepath.Glob(filepath.Join(s.media.Name(), pattern)); err != nil || len(found) != 0 {
+				t.Fatalf("upload left staged files %v: %v", found, err)
+			}
+		}
+	}
+	upload("listener", "club", []byte("bad audio"), lyrics, cover, 422)
+	upload("listener", "club", original, []byte{0}, cover, 422)
+	upload("listener", "club", original, lyrics, []byte("bad image"), 422)
+	upload("listener", "club", original, make([]byte, (512<<10)+1), cover, 413)
+	assertClean()
+	pending := upload("listener", "club", original, lyrics, cover, 202)
+	if pending["status"] != "pending" || upload("listener", "club", original, lyrics, cover, 200)["status"] != "duplicate" {
+		t.Fatal("repeated upload created a second submission")
+	}
+	path := "/sharing/submissions/" + pending["submission_id"].(string)
 	call("other", "GET", path, "", 404)
 	call("other", "GET", path+"/preview", "", 404)
 	call("listener", "POST", path+"/approve", `{"version":1}`, 403)
@@ -141,23 +185,46 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	if !bytes.Equal(do("reviewer", "GET", path+"/preview", "", nil, 200), original) {
 		t.Fatal("incorrect preview")
 	}
-	call("manager", "POST", path+"/edit", `{"version":1,"title":"Revision"}`, 200)
+	call("manager", "POST", path+"/return", `{"version":1,"reason":"Check title"}`, 200)
+	call("listener", "POST", path+"/resubmit", `{"version":2,"title":"New title"}`, 200)
+	call("manager", "POST", path+"/edit", `{"version":3,"title":"Revision"}`, 200)
 	call("manager", "POST", path+"/approve", `{"version":1}`, 409)
 	call("owner", "PUT", club+"members/listener", read, 200)
-	call("manager", "POST", path+"/approve", `{"version":2}`, 409)
+	call("manager", "POST", path+"/approve", `{"version":4}`, 409)
 	call("owner", "PUT", club+"members/listener", member, 200)
-	published := call("manager", "POST", path+"/approve", `{"version":2}`, 200)
+	published := call("manager", "POST", path+"/approve", `{"version":4}`, 200)
 	call("owner", "PUT", club+"settings", `{"require_confirmation":false}`, 200)
 	track := published["published_id"].(string)
+	assertImported(track, lyrics, cover)
+	assertClean()
 	if got := call("other", "GET", "/tracks/"+track, "", 200)["title"]; got != "Revision" {
 		t.Fatalf("published title: %v", got)
 	}
 	call("manager", "GET", "/manage/tracks/"+track+"/metadata", "", 200)
 	call("owner", "PUT", "/sharing/music/family/members/manager", admin, 200)
 	call("owner", "PUT", "/sharing/music/family/settings", confirm, 200)
+	// Force the organizer to fail after preparing the audio, lyrics and cover.
+	// Retrying with a corrected sidecar must not hit a stale-file conflict.
+	folder := filepath.Join("imported", importID("family"))
+	if err = s.media.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(folder, "野弦测试")
+	if err = s.media.WriteFile(blocker, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	upload("manager", "family", original, []byte("Draft"), cover, 503)
+	if err = s.media.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(filepath.Join(s.media.Name(), folder)); err != nil || len(left) != 0 {
+		t.Fatalf("failed import left managed files: %v %v", left, err)
+	}
 	// A manager uploads a byte-identical file to a second library. Searching and
 	// browsing must keep both records even with confirmation enabled.
-	do("manager", "POST", "/manage/library/upload?library_id=family", mp.FormDataContentType(), bytes.NewReader(buf.Bytes()), 200)
+	direct := upload("manager", "family", original, lyrics, cover, 200)
+	assertImported(direct["id"].(string), lyrics, cover)
+	assertClean()
 	exec(`UPDATE tracks SET metadata=jsonb_set(metadata,'{title}','"Revision"'),search_text='revision' WHERE library_id IN ('club','family')`)
 	assertCount := func(query string, want float64) {
 		t.Helper()
@@ -178,7 +245,17 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	call("manager", "GET", "/tracks/"+track, "", 200)
 	call("manager", "PUT", club+"display", `{"displayed":true}`, 200)
 	call("listener", "GET", "/manage/tracks/"+track+"/metadata", "", 403)
-	conflict := upload()
+	otherLyrics, otherCover := []byte("[00:02.00]Other"), makeTestJPEG(t, 20, 20)
+	otherAudio := append(bytes.Clone(original), 0)
+	for _, who := range []string{"listener", "manager"} {
+		if duplicate := upload(who, "club", original, otherLyrics, otherCover, 200); duplicate["status"] != "duplicate" {
+			t.Fatal(duplicate)
+		}
+	}
+	withdraw := upload("manager", "club", otherAudio, otherLyrics, otherCover, 202)
+	call("manager", "POST", "/sharing/submissions/"+withdraw["submission_id"].(string)+"/withdraw", `{"version":1}`, 200)
+	assertClean()
+	conflict := upload("listener", "club", otherAudio, otherLyrics, otherCover, 202)
 	if conflict["status"] != "conflict" {
 		t.Fatal(conflict)
 	}
@@ -191,6 +268,9 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	if got := call("other", "GET", "/tracks/"+track, "", 200)["title"]; got != "Revision" {
 		t.Fatal("original was overwritten")
 	}
+	assertImported(track, lyrics, cover)
+	assertImported(resolved["published_id"].(string), otherLyrics, otherCover)
+	assertClean()
 	call("owner", "PUT", club+"members/manager", read, 200)
 	call("manager", "GET", "/manage/tracks/"+track+"/metadata", "", 403)
 	call("owner", "PUT", directory+"members/manager", admin, 200)
