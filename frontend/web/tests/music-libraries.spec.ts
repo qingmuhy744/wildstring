@@ -19,13 +19,6 @@ async function owner(page: Page) {
   await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
   await page.getByRole('button', { name: '进入曲库' }).click();
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(4);
-  const policy = await (await page.request.get('/api/v1/podcasts/catalog-settings')).json();
-  if (policy.allow_user_subscriptions) {
-    await page.request.put('/api/v1/podcasts/catalog-settings', {
-      headers,
-      data: { version: policy.version, allow_user_subscriptions: false },
-    });
-  }
   return (await (await page.request.get('/api/v1/libraries')).json()) as Library[];
 }
 
@@ -234,24 +227,15 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   );
 });
 
-test('没有音乐库授权的听众可以关注节目，取关保留个人进度', async ({ page, request }, info) => {
+test('没有音乐库授权的听众可以关注节目，取关保留个人进度', async ({ page }, info) => {
   await owner(page);
-  const feed = (await (await page.request.get('/api/v1/podcasts/radio-test')).json()).podcast
-    .feed_url;
-  const initialPolicy = await (await page.request.get('/api/v1/podcasts/catalog-settings')).json();
-  await page.request.put('/api/v1/podcasts/catalog-settings', {
-    headers,
-    data: { version: initialPolicy.version, allow_user_subscriptions: true },
-  });
   const username = `follows-ui-${info.project.name}`;
-  expect(
-    (
-      await page.request.post('/api/v1/manage/users', {
-        headers,
-        data: { username, password: 'follows-test-password', library_ids: [] },
-      })
-    ).status(),
-  ).toBe(201);
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password: 'follows-test-password', library_ids: [] },
+  });
+  expect(created.status()).toBe(201);
+  await grantRole(page.request, 'podcast/family', (await created.json()).id, 'viewer');
   await page.request.post('/api/v1/auth/logout', { headers });
   expect(
     (
@@ -267,26 +251,12 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
   await expect(page.getByText('暂无可播放的音乐，可联系管理员分配访问权限。')).toBeHidden();
   await page.getByRole('button', { name: '我的关注', exact: true }).click();
   await expect(page.getByText('还没有关注的节目', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '本服节目', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '浏览本服节目', exact: true })).toHaveCount(0);
-  expect(
-    (
-      await page.request.post('/api/v1/podcasts', {
-        headers,
-        data: { feed_url: feed },
-      })
-    ).status(),
-  ).toBe(200);
-  await request.post('/api/v1/auth/login', {
-    headers,
-    data: { username: 'admin', password: 'disposable-browser-test-password' },
-  });
-  const latestPolicy = await (await request.get('/api/v1/podcasts/catalog-settings')).json();
-  await request.put('/api/v1/podcasts/catalog-settings', {
-    headers,
-    data: { version: latestPolicy.version, allow_user_subscriptions: false },
-  });
-  await page.reload();
+  await page.getByRole('button', { name: '浏览播客库', exact: true }).click();
+  await page
+    .locator('.podcast-card')
+    .filter({ hasText: '午后广播测试' })
+    .getByRole('button', { name: '关注节目' })
+    .click();
   const showActions = page.getByRole('button', { name: '午后广播测试的节目操作', exact: true });
   await showActions.click();
   const unfollow = page.getByRole('menuitem', { name: '取消关注', exact: true });
@@ -296,8 +266,7 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
   await expect(page.locator('.podcast-card')).toHaveCount(1);
   await expect(page.getByRole('button', { name: '+ 添加节目', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '下载管理', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '探索播客', exact: true }).click();
-  await expect(page.getByRole('searchbox')).toBeVisible();
+  await expect(page.getByRole('button', { name: '探索播客', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '导入 OPML' })).toHaveCount(0);
   await page.locator('.podcasts-more-trigger').click();
   await expect(page.getByRole('menuitem', { name: '导出 OPML' })).toBeVisible();
@@ -591,14 +560,8 @@ test('目录选择器新建文件夹、拒绝重名并直接选用新目录', as
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('管理员可切换普通用户添加 RSS，普通用户只添加并关注', async ({ page }, info) => {
+test('播客库贡献者可以添加 RSS，不能维护节目或清理缓存', async ({ page }, info) => {
   await owner(page);
-  await manage(page);
-  await manageTab(page, '节目准入');
-  const policy = page.getByRole('region', { name: '播客添加权限', exact: true });
-  await policy.getByRole('checkbox', { name: '允许普通用户添加 RSS 并关注', exact: true }).check();
-  await policy.getByRole('button', { name: '保存播客添加权限', exact: true }).click();
-  await expect(policy.getByRole('status')).toContainText('播客添加权限已保存');
   const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   const username = `rss-ui-${info.project.name}`;
   const created = await page.request.post('/api/v1/manage/users', {
@@ -606,6 +569,7 @@ test('管理员可切换普通用户添加 RSS，普通用户只添加并关注'
     data: { username, password: 'rss-ui-test-password', library_ids: [] },
   });
   expect(created.status()).toBe(201);
+  await grantRole(page.request, 'podcast/family', (await created.json()).id, 'contributor');
   await page.request.post('/api/v1/auth/logout', { headers });
   await page.request.post('/api/v1/auth/login', {
     headers,
@@ -613,11 +577,10 @@ test('管理员可切换普通用户添加 RSS，普通用户只添加并关注'
   });
   await page.reload();
   await section(page, '播客');
-  await expect(page.getByRole('button', { name: '本服节目', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '+ 添加节目', exact: true }).click();
   const search = page.getByRole('region', { name: '搜索或添加节目', exact: true });
   await search.getByLabel('节目名称或 RSS 地址', { exact: true }).fill(detail.podcast.feed_url);
-  await search.getByRole('button', { name: '添加并关注', exact: true }).click();
+  await search.getByRole('button', { name: /关注并打开|添加并关注/ }).click();
   await expect(page.getByRole('button', { name: /^已关注/ })).toBeVisible();
   await page
     .getByRole('button', { name: `${detail.podcast.title}的更多操作`, exact: true })

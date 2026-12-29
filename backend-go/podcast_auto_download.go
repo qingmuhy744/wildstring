@@ -111,7 +111,7 @@ func reconcilePodcastDownloads(ctx context.Context, tx pgx.Tx, show, actor strin
 	_, err = tx.Exec(ctx, `WITH ranked AS (
 		SELECT p.user_id,e.id,p.download_policy,p.retention_policy,coalesce(progress.completed,false) AS completed,
 			row_number() OVER(PARTITION BY p.user_id ORDER BY e.published_at DESC,e.id) AS ordinal
-		FROM podcast_download_preferences p JOIN podcast_follows f ON f.show_id=p.show_id AND f.user_id=p.user_id
+		FROM podcast_download_preferences p JOIN podcast_active_follows f ON f.show_id=p.show_id AND f.user_id=p.user_id
 		JOIN users u ON u.id=p.user_id AND u.enabled JOIN podcast_episodes e ON e.show_id=p.show_id
 		LEFT JOIN podcast_progress progress ON progress.episode_id=e.id AND progress.user_id=p.user_id
 		WHERE p.show_id=$1 AND ($2='' OR p.user_id=$2) AND p.download_policy<>'none'

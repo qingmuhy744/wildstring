@@ -308,7 +308,7 @@ func (s *server) setWorkerBookLibraries(w http.ResponseWriter, r *http.Request, 
 func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u user) error {
 	id := r.PathValue("episode_id")
 	ctx := r.Context()
-	editable, err := podcastEpisodeEditable(ctx, s.db, u, id)
+	editable, err := podcastEpisodeRole(ctx, s.db, u, id, false)
 	if err != nil {
 		return err
 	}
@@ -322,14 +322,14 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
  FROM compute_jobs WHERE episode_id=$1 ORDER BY created_at DESC LIMIT 1),
  nodes AS (SELECT count(*) AS configured,count(*) FILTER (WHERE last_seen_at>=now()-interval '120 seconds') AS online
  FROM transcription_workers WHERE revoked_at IS NULL AND protocol_version=1 AND (last_seen_at IS NULL OR capabilities_json->'job_types' ? 'transcribe'))
- SELECT jsonb_build_object('episode_id',$1::text,'can_transcribe',$2::boolean,'configured_workers',n.configured,'online_workers',n.online,
+ SELECT jsonb_build_object('episode_id',$1::text,'can_edit',$2::boolean,'transcript_version',t.transcript_version,'can_transcribe',EXISTS(SELECT FROM podcast_edit_access g JOIN podcast_episodes e USING(show_id) WHERE e.id=$1 AND g.user_id=$3 AND g.role='manager'),'configured_workers',n.configured,'online_workers',n.online,
  'job',to_jsonb(j),'status',CASE WHEN j.status IN ('queued','running') THEN j.status WHEN t.status='ready' THEN 'ready' WHEN j.status='failed' THEN 'failed' ELSE 'none' END,
- 'transcript',CASE WHEN t.status='ready' THEN jsonb_build_object('transcription_model',t.transcription_model,'embedding_model',t.embedding_model,'audio_source',t.audio_source,
+ 'transcript',CASE WHEN t.status='ready' THEN jsonb_build_object('transcript_version',t.transcript_version,'transcription_model',t.transcription_model,'embedding_model',t.embedding_model,'audio_source',t.audio_source,
  'updated_at',t.updated_at,'segments',p.items,'speaker_count',p.speakers,'segment_count',jsonb_array_length(p.items)) END)
  FROM nodes n LEFT JOIN last_job j ON true LEFT JOIN podcast_episode_transcripts t ON t.episode_id=$1
  LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('text',v->>'text','start',v->'start','end',v->'end','speaker',speaker) ORDER BY idx) AS items,count(distinct speaker) AS speakers
  FROM jsonb_array_elements(coalesce(nullif(nullif(t.polished_segments_json,'null'::jsonb),'[]'::jsonb),t.raw_segments_json)) WITH ORDINALITY a(v,idx)
- CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>coalesce(nullif(v->>'cluster_id',''),(v->>'chunk')||':'||(v->>'speaker'),v->>'speaker'),v->>'speaker','说话人') AS speaker) names) p ON true`, id, editable).Scan(&state)
+ CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>coalesce(nullif(v->>'cluster_id',''),(v->>'chunk')||':'||(v->>'speaker'),v->>'speaker'),v->>'speaker','说话人') AS speaker) names) p ON true`, id, editable, u.ID).Scan(&state)
 	if err != nil {
 		return err
 	}
@@ -339,7 +339,7 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
 
 func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request, u user) error {
 	epID := r.PathValue("episode_id")
-	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, epID); err != nil {
+	if err := requirePodcastEpisodeRole(r.Context(), s.db, u, epID, true); err != nil {
 		return err
 	}
 	var body struct {
@@ -389,7 +389,7 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 }
 func (s *server) cancelEpisodeTranscribe(w http.ResponseWriter, r *http.Request, u user) error {
 	epID := r.PathValue("episode_id")
-	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, epID); err != nil {
+	if err := requirePodcastEpisodeRole(r.Context(), s.db, u, epID, true); err != nil {
 		return err
 	}
 	var jobID string
@@ -408,4 +408,48 @@ func nullIfEmpty(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func (s *server) correctEpisodeTranscript(w http.ResponseWriter, r *http.Request, u user) error {
+	var in struct {
+		Version int    `json:"transcript_version"`
+		Index   *int   `json:"index"`
+		Text    string `json:"text"`
+	}
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	in.Text = strings.TrimSpace(in.Text)
+	if in.Index == nil || *in.Index < 0 || in.Text == "" || len([]rune(in.Text)) > 2000 {
+		return failure(422, "invalid_request")
+	}
+	ctx, id := r.Context(), r.PathValue("episode_id")
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = requirePodcastEpisodeEditor(ctx, tx, u, id); err != nil {
+		return err
+	}
+	state, err := loadPodcastReview(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if state.Version != in.Version {
+		return failure(409, "podcast_transcript_conflict")
+	}
+	if *in.Index >= len(state.Segments) {
+		return failure(422, "invalid_request")
+	}
+	state.Segments[*in.Index]["text"] = in.Text
+	if _, err = tx.Exec(ctx, `UPDATE podcast_episode_transcripts SET polished_segments_json=$2,
+ review_scope=CASE WHEN review_scope='complete' THEN 'complete' ELSE 'partial' END,
+ transcript_version=transcript_version+1,updated_at=now() WHERE episode_id=$1`, id, state.Segments); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.getEpisodeTranscript(w, r, u)
 }

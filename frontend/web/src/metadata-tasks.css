@@ -9,7 +9,14 @@
   color: var(--muted);
 }
 .metadata-task-copy small {
-  font-size: 11px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.metadata-task-copy small span {
+  white-space: nowrap;
 }
 /* The row states the reason in plain words; it is the only text that carries a warning tone. */
 .metadata-task-reason {

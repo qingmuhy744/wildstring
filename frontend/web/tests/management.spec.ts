@@ -76,7 +76,7 @@ test('管理直达链接遵守成员权限并可返回播放', async ({ page }) 
     await route.fulfill({ response, json: status });
   });
   await page.route('**/api/v1/sharing', (route) =>
-    route.fulfill({ json: { spaces: [], submissions: [], podcasts: [] } }),
+    route.fulfill({ json: { spaces: [], submissions: [] } }),
   );
   await page.goto('/?manage=1');
   await expect(page.getByRole('button', { name: '播放全部', exact: true })).toBeVisible();

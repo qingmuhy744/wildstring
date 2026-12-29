@@ -36,7 +36,7 @@ func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u us
 	}
 	defer tx.Rollback(ctx)
 	pid := r.PathValue("podcast_id")
-	if err := s.podcastRole(r, u, pid, false); err != nil {
+	if err := s.podcastRole(r, u, pid, true); err != nil {
 		return err
 	}
 	var available []string
@@ -115,7 +115,7 @@ func (s *server) computeBatches(w http.ResponseWriter, r *http.Request, u user) 
 		}}})
 		return nil
 	}
-	if err := s.podcastRole(r, u, pid, false); err != nil {
+	if err := s.podcastRole(r, u, pid, true); err != nil {
 		return err
 	}
 	rows, err := s.db.Query(r.Context(), computeSummary+" WHERE b.podcast_id=$1 ORDER BY b.created_at DESC LIMIT 20", pid)
@@ -194,7 +194,7 @@ func (s *server) computeBatchAction(w http.ResponseWriter, r *http.Request, u us
 
 func (s *server) requireBatchAccess(r *http.Request, u user, id string) error {
 	var ok bool
-	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM compute_batches b JOIN podcast_edit_access g ON g.show_id=b.podcast_id WHERE b.id=$1 AND g.user_id=$2)`, id, u.ID).Scan(&ok); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM compute_batches b JOIN podcast_edit_access g ON g.show_id=b.podcast_id WHERE b.id=$1 AND g.user_id=$2 AND g.role='manager')`, id, u.ID).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {

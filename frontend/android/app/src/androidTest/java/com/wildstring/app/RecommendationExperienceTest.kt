@@ -54,8 +54,10 @@ class RecommendationExperienceTest {
         var wanted = false
         @Volatile var podcastAdded = false
         @Volatile var catalogGate: CountDownLatch? = null
+        @Volatile var review = false
         @Volatile var directoryThrottled = false
-        val podcast = """{"can_manage":${profile == "owner"},"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
+        val podcastRole get() = if (!canAddPodcasts) "viewer" else if (profile == "owner") "manager" else "contributor"
+        val podcast get() = """{"libraries":[{"id":"family","name":"电台","role":"$podcastRole"}],"can_manage":${podcastRole == "manager"},"id":"explore-show","title":"探索测试节目","author":"合成工作室","description":"公开节目简介","feed_url":"https://podcast.example/feed.xml","cover_url":"","total_episodes":1,"followed":true}"""
         val episode = """{"id":"explore-episode","podcast_id":"explore-show","guid":"episode-1","title":"探索后的第一集","audio_url":"https://podcast.example/episode.mp3","duration_seconds":1800,"pub_date":"2026-11-01T00:00:00Z"}"""
         val warnings = """[{"source":"ai","code":"budget_exhausted"},{"source":"apple_music_charts","code":"source_unavailable","region":"hk"}]"""
         val sources = """[{"id":"personal","status":"ok","matched":1},{"id":"listenbrainz_artists","status":"ok","matched":1},{"id":"apple_music_charts","status":"unavailable","matched":0,"error_code":"source_unavailable"}]"""
@@ -78,10 +80,6 @@ class RecommendationExperienceTest {
                     if (path.endsWith("/episodes/explore-episode")) return@synchronized json(episode)
                     if (path.endsWith("/episodes/explore-episode/progress")) return@synchronized json(
                         """{"episode_id":"explore-episode","position_seconds":4,"duration_seconds":12,"completed":false,"version":1,"device_id":"","session_id":"","sequence":0}""")
-                    if (path.endsWith("/podcasts/catalog-settings")) {
-                        catalogGate?.await(15, TimeUnit.SECONDS)
-                        return@synchronized json("""{"can_add":$canAddPodcasts,"allow_user_subscriptions":$canAddPodcasts,"version":1}""")
-                    }
                     if (path.endsWith("/podcasts/discover") || path.endsWith("/podcasts/search")) {
                         if (directoryThrottled) return@synchronized json("""{"detail":{"code":"podcast_search_upstream_rate_limited","retry_after":60}}""").setResponseCode(429)
                         val results = (0 until directoryCount).joinToString(",") { index ->
@@ -99,6 +97,7 @@ class RecommendationExperienceTest {
                     if (path.endsWith("/podcasts/explore-show/settings")) return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""")
                     if (path.endsWith("/podcasts/explore-show")) return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""")
                     if (path.endsWith("/podcasts")) {
+                        if (request.method == "POST" && review) return@synchronized json("""{"status":"pending","submission_id":"draft"}""").setResponseCode(202)
                         if (request.method == "POST") { podcastAdded = true; return@synchronized json("""{"podcast":$podcast,"episodes":[$episode]}""") }
                         return@synchronized json(if (podcastAdded) "[$podcast]" else "[]")
                     }
@@ -111,7 +110,10 @@ class RecommendationExperienceTest {
                         }.toString())
                     }
                     if (path.endsWith("/libraries")) return@synchronized json(libraries)
-                    if (path.endsWith("/sharing")) return@synchronized json("""{"spaces":[{"kind":"music","id":"mountain","role":"editor","name":"Mountain","displayed":true},{"id":"family","name":"电台","kind":"podcast","role":"manager","displayed":true}],"podcasts":[$podcast]}""")
+                    if (path.endsWith("/sharing")) {
+                        catalogGate?.await(15, TimeUnit.SECONDS)
+                        return@synchronized json("""{"spaces":[{"kind":"music","id":"mountain","role":"editor","name":"Mountain","displayed":true},{"id":"family","name":"电台","kind":"podcast","role":"$podcastRole","displayed":true,"require_confirmation":$review}]}""")
+                    }
                     if (path.endsWith("/albums/a")) return@synchronized json(com.google.gson.Gson().toJson(album))
                     if (path.endsWith("/manage/metadata/albums")) {
                         if (request.requestUrl!!.queryParameter("library_id") != "mountain") return@synchronized json("{}").setResponseCode(422)
@@ -645,6 +647,7 @@ class RecommendationExperienceTest {
                                 compose.onNodeWithTag("podcast-explore-12345").performClick()
                                 compose.waitUntil(10_000) { compose.onAllNodesWithText("公开节目简介").fetchSemanticsNodes().isNotEmpty() }
                                 compose.onNodeWithTag("podcast-explore-results").assertDoesNotExist()
+                                android.os.SystemClock.sleep(350)
                                 capture("podcast-directory-preview-$width-$theme.png")
                                 compose.onNodeWithContentDescription(uiString(R.string.pod_exp_back_to_list)).performClick()
                             }
@@ -700,7 +703,7 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("服务器默认", substring = false).performClick()
                 compose.onNodeWithText("台湾", substring = false).performClick()
-                compose.waitUntil(10_000) { fixture.requests.any { it.first == "GET /api/v1/podcasts/discover?region=tw" } }
+                compose.waitUntil(10_000) { fixture.requests.any { it.first == "GET /api/v1/podcasts/discover?region=tw&library_id=family" } }
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }
                 capture("podcast-explore-list-phone.png")
                 compose.onNodeWithTag("podcast-explore-12345").performClick()
@@ -724,6 +727,8 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-episode-explore-episode").fetchSemanticsNodes().isNotEmpty() }
                 val additions = fixture.requests.filter { it.first.startsWith("POST /api/v1/podcasts?") }
                 assertEquals(1, additions.size)
+                assertEquals("POST /api/v1/podcasts?library_id=family", additions.single().first)
+                assertTrue(fixture.requests.any { it.first == "POST /api/v1/podcasts/preview?library_id=family" })
                 val added = JsonParser.parseString(additions.single().second).asJsonObject
                 assertEquals("https://podcast.example/feed.xml", added.text("feed_url"))
                 assertEquals("12345", added.text("itunes_id"))
@@ -732,6 +737,25 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { vm.state.value.podcastId == null }
                 compose.onNodeWithTag("podcast-list").assertIsDisplayed()
                 compose.onNodeWithTag("podcast-episode-explore-episode").assertDoesNotExist()
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun contributorSubmissionWaitsForApprovalWithoutOpeningAShow() {
+        Fixture(profile = "user").use { fixture ->
+            fixture.review = true
+            val vm = connect(fixture)
+            try {
+                compose.onNodeWithTag("nav-podcast").performClick()
+                compose.onNodeWithTag("podcast-open-explore").performClick()
+                compose.onNodeWithTag("podcast-explore-search").performTextInput("https://podcast.example/feed.xml")
+                val submit = compose.onNodeWithTag("podcast-explore-follow")
+                compose.waitUntil(10_000) { compose.onNode(hasTestTag("podcast-explore-follow") and isEnabled()).isDisplayed() }
+                submit.assertTextContains(uiString(R.string.sharing_submit)).performClick()
+                compose.waitUntil(10_000) { !compose.onNodeWithTag("podcast-explore").isDisplayed() }
+                assertEquals(1, fixture.requests.count { it.first == "POST /api/v1/podcasts?library_id=family" })
+                assertFalse(fixture.podcastAdded)
+                assertNull(vm.state.value.podcastId)
             } finally { cleanup(vm) }
         }
     }
@@ -782,7 +806,7 @@ class RecommendationExperienceTest {
                 val writes = fixture.requests.filter { it.first.startsWith(endpoint) }
                 val personal = writes.single { it.first.startsWith(endpoint + "download-settings") }
                 assertFalse(JsonParser.parseString(personal.second).asJsonObject.has("slow_download"))
-                val shared = writes.single { it.first.startsWith(endpoint + "settings") }
+                val shared = writes.single { it.first == endpoint + "settings?library_id=family" }
                 assertEquals(JsonParser.parseString("""{"slow_download":false}"""), JsonParser.parseString(shared.second))
             } finally {
                 cleanup(vm)
@@ -790,7 +814,7 @@ class RecommendationExperienceTest {
         }
     }
 
-    @Test fun podcastExploreKeepsAddUntilPolicyRefreshOnReturn() {
+    @Test fun podcastExploreDisappearsWhenMembershipChangesOnReturn() {
         Fixture(profile = "user").use { fixture ->
             fixture.podcastAdded = true
             val vm = connect(fixture)
@@ -815,10 +839,8 @@ class RecommendationExperienceTest {
                 assertEquals(bounds, button.getBoundsInRoot())
                 capture("podcast-return-pending.png")
                 refresh.countDown()
-                val explore = uiString(R.string.pod_scr_explore)
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(explore).fetchSemanticsNodes().isNotEmpty() }
-                button.assertContentDescriptionEquals(explore)
-                assertEquals(bounds, button.getBoundsInRoot())
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-open-explore").fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithTag("podcast-library").assertIsDisplayed()
                 compose.runOnIdle { vm.settings.appearance("dark") }
                 capture("podcast-return-revoked.png")
             } finally {
@@ -828,8 +850,8 @@ class RecommendationExperienceTest {
         }
     }
 
-    @Test fun podcastExploreCanRetryThrottlingButCannotBypassAddPermissions() {
-        Fixture(canAddPodcasts = false, profile = "user").use { fixture ->
+    @Test fun podcastContributorCanRetryThrottling() {
+        Fixture(profile = "user").use { fixture ->
             fixture.directoryThrottled = true
             val vm = connect(fixture)
             compose.runOnIdle { vm.repository.clearDiscoveryCache() }
@@ -842,8 +864,7 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-12345").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("podcast-explore-12345").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-follow").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithTag("podcast-explore-follow").assertIsNotEnabled()
-                compose.onNodeWithText("管理员尚未开放添加节目").assertIsDisplayed()
+                compose.onNodeWithTag("podcast-explore-follow").assertIsEnabled()
                 assertFalse(fixture.podcastAdded)
                 assertTrue(fixture.requests.none { it.first.startsWith("POST /api/v1/podcasts?") })
             } finally { cleanup(vm) }

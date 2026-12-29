@@ -4,19 +4,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS podcast_show_feeds ON podcast_shows (feed_url)
 CREATE INDEX IF NOT EXISTS podcast_refresh_due ON podcast_shows (refresh_at) WHERE refresh_at IS NOT NULL;
 ALTER TABLE podcast_episodes ADD COLUMN IF NOT EXISTS upstream_audio text NOT NULL DEFAULT '';
 ALTER TABLE podcast_queues ADD COLUMN IF NOT EXISTS notice text NOT NULL DEFAULT '';
-CREATE TABLE IF NOT EXISTS podcast_catalog_access (
-    user_id text REFERENCES users ON DELETE CASCADE,
-    show_id text REFERENCES podcast_shows ON DELETE CASCADE,
-    PRIMARY KEY (user_id, show_id)
-);
-INSERT INTO podcast_catalog_access SELECT user_id,show_id FROM podcast_follows ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS podcast_catalog_settings (
-    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    allow_user_subscriptions boolean NOT NULL DEFAULT true,
-    version integer NOT NULL DEFAULT 1
-);
-ALTER TABLE podcast_catalog_settings ADD COLUMN IF NOT EXISTS blocked_user_ids text[] NOT NULL DEFAULT '{}';
-INSERT INTO podcast_catalog_settings(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS podcast_saved_episodes (
     user_id text REFERENCES users ON DELETE CASCADE,
     episode_id text REFERENCES podcast_episodes ON DELETE CASCADE,
@@ -124,18 +111,18 @@ CREATE TABLE IF NOT EXISTS podcast_identity_runs (
 );
 INSERT INTO podcast_identity_runs(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 
--- Directory membership is a live read grant. Following a published show records
--- the listener's own independent grant via addPodcastSubscription.
+-- Personal state never grants access. A shared feed is counted once per listener.
 CREATE OR REPLACE VIEW podcast_visible_access AS
- SELECT user_id,show_id FROM podcast_catalog_access
- UNION SELECT g.user_id,p.show_id FROM podcast_publications p JOIN podcast_directory_members g USING(library_id);
+ SELECT DISTINCT g.user_id,p.show_id FROM podcast_library_shows p JOIN podcast_library_members g USING(library_id);
 
--- Hiding a directory narrows discovery without revoking a subscription,
--- saved episode, queue item, or active playback session.
 CREATE OR REPLACE VIEW podcast_displayed_access AS
- SELECT user_id,show_id FROM podcast_catalog_access
- UNION SELECT g.user_id,p.show_id FROM podcast_publications p JOIN podcast_directory_members g USING(library_id) WHERE g.displayed;
+ SELECT DISTINCT g.user_id,p.show_id FROM podcast_library_shows p JOIN podcast_library_members g USING(library_id)
+ WHERE g.displayed;
 
 CREATE OR REPLACE VIEW podcast_edit_access AS
- SELECT g.user_id,p.show_id,g.role FROM podcast_publications p JOIN podcast_directory_members g USING(library_id)
- WHERE g.role IN ('editor','manager');
+ SELECT g.user_id,p.show_id,CASE WHEN bool_or(g.role='manager') THEN 'manager' ELSE 'editor' END AS role
+ FROM podcast_library_shows p JOIN podcast_library_members g USING(library_id)
+ WHERE g.role IN ('editor','manager') GROUP BY g.user_id,p.show_id;
+
+CREATE OR REPLACE VIEW podcast_active_follows AS
+ SELECT f.user_id,f.show_id FROM podcast_follows f JOIN podcast_visible_access USING(user_id,show_id);

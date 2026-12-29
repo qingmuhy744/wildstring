@@ -48,7 +48,7 @@ class SettingsExperienceTest {
                             language = JsonParser.parseString(request.body.readUtf8()).asJsonObject.get("language").asString
                             json(account())
                         }
-                        path.endsWith("/podcasts/downloads/queue") -> {
+                        path.endsWith("/podcasts/downloads/mine") -> {
                             queuePolls.incrementAndGet()
                             json("{}")
                         }

@@ -827,10 +827,10 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	}
 	defer tx.Rollback(r.Context())
 	if paired {
-		_, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,sha256=$3,chapters=$4,total_chars=$5,
- reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1`, bookID, managed, hex.EncodeToString(digest[:]), chapters, total)
+		_, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,ebook_bytes=$6,sha256=$3,chapters=$4,total_chars=$5,
+ reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1`, bookID, managed, hex.EncodeToString(digest[:]), chapters, total, len(data))
 	} else {
-		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, bookID, library, title, authors, managed, hex.EncodeToString(digest[:]), chapters, total)
+		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,ebook_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, bookID, library, title, authors, managed, hex.EncodeToString(digest[:]), chapters, total, len(data))
 	}
 	if err == nil {
 		var cover string

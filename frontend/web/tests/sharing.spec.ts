@@ -22,6 +22,68 @@ async function captureWindows(page: Page, info: Parameters<typeof captureThemes>
   await page.setViewportSize({ width: 1360, height: 900 });
 }
 
+test('按库展示存储限制，创建播客库时默认收起成员，删除只从更多菜单发起', async ({ page }, info) => {
+  await login(page);
+  const route = '**/api/v1/sharing/storage';
+  await page.route(route, async (r) => {
+    const response = await r.fetch();
+    const storage = await response.json();
+    for (const [id, name, storage_mode, storage_backend] of [
+      ['local-link', '档案馆', 'hardlink', 'local'],
+      ['remote-storage', '远端书库', 'copy', 'gdrive'],
+    ]) {
+      storage.spaces.push({
+        id,
+        name,
+        kind: 'book',
+        storage_mode,
+        storage_backend,
+        member_count: 1,
+        size_bytes: 0,
+        role: 'manager',
+        require_confirmation: false,
+      });
+    }
+    await r.fulfill({ response, json: storage });
+  });
+  await manageTab(page, '存储与成员');
+  for (const [name, mode] of [
+    ['档案馆', '硬链接'],
+    ['远端书库', 'Google Drive'],
+  ]) {
+    const row = page.getByRole('region', { name, exact: true });
+    await expect(row.getByRole('checkbox')).toBeDisabled();
+    await expect(row).toContainText(mode);
+    await expect(row).toContainText('不支持暂存');
+  }
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await captureThemes(
+      page,
+      page.getByRole('region', { name: '远端书库', exact: true }),
+      info,
+      'storage-' + width,
+      { viewport: true },
+    );
+  }
+  await page.unroute(route);
+  const name = '临时播客库 ' + Date.now();
+  await page.getByRole('button', { name: '新建播客库' }).click();
+  await page.getByLabel('播客库名称').fill(name);
+  await page.locator('form').getByRole('button', { name: '新建播客库' }).click();
+  const row = page.getByRole('region', { name, exact: true });
+  await expect(row.getByRole('button', { name: '库成员' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await expect(row.getByRole('checkbox')).toBeEnabled();
+  await expect(page.getByText('删除播客库', { exact: true })).not.toBeVisible();
+  await row.getByRole('button', { name: name + '的更多操作' }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('menuitem', { name: '删除播客库' }).click();
+  await expect(row).not.toBeVisible();
+});
+
 test('跨账号投稿明确上传目标，退回、修订及确认入库后可以移入回收站和恢复', async ({
   page,
   browser,
@@ -54,7 +116,7 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
     await expect(role).toHaveValue('viewer');
     await role.selectOption('contributor');
     await expect(role).toHaveValue('contributor');
-    const confirmation = storage.getByLabel('他人上传需确认入库');
+    const confirmation = storage.getByLabel('他人新增内容需管理员确认');
     await confirmation.click();
     await expect(confirmation).toBeChecked();
     await captureWindows(page, info, 'grants');
@@ -541,7 +603,9 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     expect(spaces.spaces).not.toContainEqual(expect.objectContaining({ kind: 'music', id }));
     await manageTab(page, '存储与成员');
     const row = page.getByRole('region', { name, exact: true });
-    await expect(row).toContainText(manager.username);
+    await expect(row).not.toContainText(manager.username);
+    await expect(row).toContainText('本地独立副本');
+    await expect(row.getByRole('button', { name: '删除音乐库' })).toHaveCount(0);
     await row.getByRole('button', { name: '库成员' }).click();
     await expect(row.getByLabel(manager.username + ' 的库角色')).toHaveValue('manager');
     await row
@@ -565,7 +629,7 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     await role.selectOption('contributor');
     await expect(role).toHaveValue('contributor');
     await expect(panel.getByRole('button', { name: '移除' })).toHaveCount(0);
-    await expect(panel.getByLabel('他人上传需确认入库')).toHaveCount(0);
+    await expect(panel.getByLabel('他人新增内容需管理员确认')).toHaveCount(0);
     await captureWindows(other, info, 'manager');
     await section(other, '全部歌曲');
     const add = other.getByRole('button', { name: '添加音乐', exact: true });

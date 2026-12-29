@@ -114,6 +114,10 @@ func readOPML(content string) ([]opmlPreview, int, int, error) {
 }
 
 func (s *server) parseOPML(w http.ResponseWriter, r *http.Request, u user) error {
+	a, err := s.podcastAddTarget(r, u)
+	if err != nil {
+		return err
+	}
 	var body struct {
 		Content string `json:"content"`
 	}
@@ -134,8 +138,8 @@ func (s *server) parseOPML(w http.ResponseWriter, r *http.Request, u user) error
         LEFT JOIN podcast_feed_keys k ON k.key=input.key
         LEFT JOIN podcast_shows exact ON exact.feed_url=input.feed
         JOIN podcast_shows s ON s.id=coalesce(exact.id,k.show_id)
-        WHERE EXISTS(SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)`,
-		u.ID, feeds, keys)
+        WHERE EXISTS(SELECT 1 FROM podcast_library_shows a WHERE a.show_id=s.id AND a.library_id=$4)`,
+		u.ID, feeds, keys, a.ID)
 	if err != nil {
 		return err
 	}
@@ -167,19 +171,22 @@ func (s *server) importOPML(w http.ResponseWriter, r *http.Request, u user) erro
 	if len(body.Feeds) < 1 || len(body.Feeds) > 10 {
 		return failure(422, "invalid_request")
 	}
-	if err := s.canSubscribeRSS(r.Context(), u, feedInput{}); err != nil {
+	a, err := s.podcastAddTarget(r, u)
+	if err != nil {
 		return err
 	}
 	result := make([]object, 0, len(body.Feeds))
 	for _, item := range body.Feeds {
 		v := object{"feed_url": item.FeedURL}
-		id, title, status, err := s.subscribeRSSAddress(r.Context(), u, feedInput{FeedURL: item.FeedURL})
+		id, title, status, err := s.subscribeRSSAddress(r.Context(), u, a, feedInput{FeedURL: item.FeedURL})
 		if err != nil {
 			var problem apiError
 			if !errors.As(err, &problem) {
 				return err
 			}
 			v["status"], v["code"] = "failed", problem.code
+		} else if status == "pending" {
+			v["status"], v["submission_id"], v["title"] = status, id, title
 		} else {
 			v["status"], v["podcast_id"], v["title"] = status, id, title
 		}
@@ -191,7 +198,7 @@ func (s *server) importOPML(w http.ResponseWriter, r *http.Request, u user) erro
 
 func (s *server) exportOPML(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), `SELECT s.title,s.feed_url FROM podcast_shows s
-		JOIN podcast_follows f ON f.show_id=s.id WHERE f.user_id=$1 AND s.feed_url<>'' ORDER BY s.title,s.id`, u.ID)
+		JOIN podcast_active_follows f ON f.show_id=s.id WHERE f.user_id=$1 AND s.feed_url<>'' ORDER BY s.title,s.id`, u.ID)
 	if err != nil {
 		return err
 	}

@@ -149,17 +149,17 @@ type voiceRegistry struct {
 	Samples []voiceSample
 }
 
-// Cross-show lookup can expand only inside the source show's directory.
+// Cross-show lookup can expand only inside a library the editor can maintain.
 const voiceShowScope = `(e.show_id=$1 OR ($2 AND EXISTS(
-	SELECT FROM podcast_publications source JOIN podcast_publications target USING(library_id)
-	WHERE source.show_id=$1 AND target.show_id=e.show_id)))`
+	SELECT FROM podcast_library_shows source JOIN podcast_library_shows target USING(library_id) JOIN podcast_library_members g USING(library_id)
+	WHERE g.user_id=$3 AND g.role IN ('manager','editor') AND source.show_id=$1 AND target.show_id=e.show_id)))`
 
-func podcastVoices(ctx context.Context, db bookAudioQuery, show string, cross bool) (voiceRegistry, error) {
+func podcastVoices(ctx context.Context, db bookAudioQuery, show, actor string, cross bool) (voiceRegistry, error) {
 	registry := voiceRegistry{People: []object{}}
 	rows, err := db.Query(ctx, `SELECT a.person_id,a.name,a.episode_id,e.show_id,coalesce(e.metadata->>'title',''),coalesce(a.sample_model,''),a.sample_json
  FROM podcast_episode_people a JOIN podcast_episodes e ON e.id=a.episode_id JOIN podcast_episode_transcripts t ON t.episode_id=e.id
  WHERE a.person_id IS NOT NULL AND `+voiceShowScope+` AND t.speaker_map_json->>a.speaker_id=a.name
- ORDER BY a.name,a.person_id,a.episode_id,a.speaker_id`, show, cross)
+ ORDER BY a.name,a.person_id,a.episode_id,a.speaker_id`, show, cross, actor)
 	if err != nil {
 		return registry, err
 	}
@@ -219,10 +219,10 @@ type episodeVoices struct {
 	Registry        voiceRegistry
 }
 
-func loadEpisodeVoices(ctx context.Context, db mediaQuery, episode string, cross, lock bool) (episodeVoices, error) {
-	return episodeVoiceData(ctx, db, episode, cross, lock, nil)
+func loadEpisodeVoices(ctx context.Context, db mediaQuery, episode, actor string, cross, lock bool) (episodeVoices, error) {
+	return episodeVoiceData(ctx, db, episode, actor, cross, lock, nil)
 }
-func episodeVoiceData(ctx context.Context, db mediaQuery, episode string, cross, lock bool, registry *voiceRegistry) (episodeVoices, error) {
+func episodeVoiceData(ctx context.Context, db mediaQuery, episode, actor string, cross, lock bool, registry *voiceRegistry) (episodeVoices, error) {
 	t := episodeVoices{ID: episode, ByKey: map[string]*voiceGroup{}, Groups: []*voiceGroup{}}
 	query := `SELECT e.show_id,t.transcript_version,t.review_scope NOT IN ('none','unreviewed'),t.speaker_map_json,
  coalesce(t.embedding_model,''),coalesce(t.embedding_dim,0),t.cluster_embeddings_json,coalesce(nullif(t.polished_segments_json,'null'::jsonb),t.raw_segments_json)
@@ -239,7 +239,7 @@ func episodeVoiceData(ctx context.Context, db mediaQuery, episode string, cross,
 	}
 	if registry != nil {
 		t.Registry = *registry
-	} else if t.Registry, err = podcastVoices(ctx, db, t.Show, cross); err != nil {
+	} else if t.Registry, err = podcastVoices(ctx, db, t.Show, actor, cross); err != nil {
 		return t, err
 	}
 	for i, seg := range t.Segments {

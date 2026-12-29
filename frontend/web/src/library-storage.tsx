@@ -1,5 +1,5 @@
 import { visibleInterval } from './visible-interval';
-import { useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
 import { FolderPicker, parentFolder } from './folder-picker';
@@ -39,10 +39,12 @@ type CopyProbe = {
   sources: { source_id: string; reflink: 'available' | 'fallback' | 'unknown' }[];
 };
 
-export function StorageCheck({
+export function StorageActions({
+  children,
   kind,
   library,
 }: {
+  children: ReactNode;
   kind: 'music' | 'book';
   library: Pick<MusicLibrary, 'id' | 'sources'>;
 }) {
@@ -50,7 +52,7 @@ export function StorageCheck({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CopyProbe>();
   const [error, setError] = useState('');
-  if (!library.sources?.length) return null;
+
   async function probe() {
     setBusy(true);
     setError('');
@@ -68,14 +70,19 @@ export function StorageCheck({
     }
   }
   return (
-    <div className="copy-probe">
-      <button type="button" disabled={busy} onClick={() => void probe()}>
-        {t(busy ? 'common.loading' : 'libraryStorage.probe')}
-      </button>
+    <div className="library-storage-actions">
+      <div className="button-row">
+        {children}
+        {!!library.sources?.length && (
+          <button type="button" disabled={busy} onClick={() => void probe()}>
+            {t(busy ? 'common.loading' : 'libraryStorage.probe')}
+          </button>
+        )}
+      </div>
       {error && <p role="alert">{error}</p>}
       {result && (
         <div role="status">
-          {library.sources.map(({ id, root }) => {
+          {library.sources?.map(({ id, root }) => {
             const state =
               result.sources.find((source) => source.source_id === id)?.reflink ?? 'unknown';
             return (
@@ -337,16 +344,17 @@ export function LibraryStorage({
         </form>
       )}
       <h3>{t('libraryStorage.managedDirTitle')}</h3>
-      <p className="storage-path">{library.managed_root}</p>
-      <div className="bookshelf-controls">
+      <div className="library-storage-current">
+        <bdi className="storage-path">{library.managed_root}</bdi>
         <span>
           {t(library.storage_mode === 'hardlink' ? 'bookshelf.hardlink' : 'bookshelf.copy')}
         </span>
+      </div>
+      <StorageActions key={library.version} kind="music" library={library}>
         <button type="button" disabled={busy || moving} onClick={() => void exportSidecars()}>
           {t('bookshelf.export')}
         </button>
-      </div>
-      <StorageCheck key={library.version} kind="music" library={library} />
+      </StorageActions>
       <p className="muted">{t('libraryStorage.managedDirHint')}</p>
       <form
         onSubmit={(event) => {
@@ -369,20 +377,22 @@ export function LibraryStorage({
           <option value="hardlink">{t('bookshelf.hardlink')}</option>
         </select>
         <label htmlFor={`${id}-target`}>{t('libraryStorage.newManagedDirLabel')}</label>
-        <input
-          id={`${id}-target`}
-          value={target}
-          onChange={(e) => {
-            setTarget(e.target.value);
-            setReview(null);
-          }}
-          required={mode === 'copy' && mode === (library.storage_mode || 'copy')}
-          disabled={busy || moving}
-          placeholder={t('libraryStorage.newManagedDirPlaceholder')}
-        />
-        <button type="button" disabled={busy || moving} onClick={() => setPicking(true)}>
-          {t('libraryStorage.browseMigrationTarget')}
-        </button>
+        <div className="library-storage-target">
+          <input
+            id={`${id}-target`}
+            value={target}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setReview(null);
+            }}
+            required={mode === 'copy' && mode === (library.storage_mode || 'copy')}
+            disabled={busy || moving}
+            placeholder={t('libraryStorage.newManagedDirPlaceholder')}
+          />
+          <button type="button" disabled={busy || moving} onClick={() => setPicking(true)}>
+            {t('libraryStorage.browseMigrationTarget')}
+          </button>
+        </div>
         {review && (
           <RebindReview
             items={review.items}

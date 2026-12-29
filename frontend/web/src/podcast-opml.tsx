@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { libraryQuery } from './podcast-libraries';
+import type { Space } from './sharing';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
 import { DialogTitleBar } from './dialog-title-bar';
@@ -22,7 +24,7 @@ interface OpmlParseResponse {
 
 export interface OpmlImportResult {
   feed_url: string;
-  status: 'added' | 'followed' | 'already_followed' | 'failed';
+  status: 'added' | 'followed' | 'already_followed' | 'pending' | 'failed';
   podcast_id?: string;
   title?: string;
   code?: string;
@@ -36,13 +38,16 @@ const STATUS_KEYS: Record<OpmlImportResult['status'], string> = {
   added: 'statusAdded',
   followed: 'statusFollowed',
   already_followed: 'statusAlreadyFollowed',
+  pending: 'statusPending',
   failed: 'statusFailed',
 };
 
 export function PodcastOpmlImportDialog({
+  target,
   onClose,
   onImported,
 }: {
+  target: Space;
   onClose: () => void;
   onImported: () => void;
 }) {
@@ -78,7 +83,7 @@ export function PodcastOpmlImportDialog({
     setParsing(true);
     try {
       const content = await file.text();
-      const body = await api<OpmlParseResponse>('/podcasts/opml/parse', {
+      const body = await api<OpmlParseResponse>('/podcasts/opml/parse' + libraryQuery(target.id), {
         method: 'POST',
         body: JSON.stringify({ content }),
       });
@@ -113,11 +118,14 @@ export function PodcastOpmlImportDialog({
       for (let start = 0; start < chosen.length && !cancelled.current; start += BATCH) {
         const batch = chosen.slice(start, start + BATCH);
         try {
-          const body = await api<{ results: OpmlImportResult[] }>('/podcasts/opml/import', {
-            method: 'POST',
-            body: JSON.stringify({ feeds: batch.map((feed) => ({ feed_url: feed.feed_url })) }),
-            timeoutMs: 180000,
-          });
+          const body = await api<{ results: OpmlImportResult[] }>(
+            '/podcasts/opml/import' + libraryQuery(target.id),
+            {
+              method: 'POST',
+              body: JSON.stringify({ feeds: batch.map((feed) => ({ feed_url: feed.feed_url })) }),
+              timeoutMs: 180000,
+            },
+          );
           collected.push(...body.results);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -140,6 +148,7 @@ export function PodcastOpmlImportDialog({
 
   const titleOf = (url: string) =>
     parsed?.feeds.find((feed) => feed.feed_url === url)?.title || url;
+  const pending = results?.filter((item) => item.status === 'pending').length ?? 0;
   const failed = results?.filter((item) => item.status === 'failed').length ?? 0;
 
   return (
@@ -163,8 +172,14 @@ export function PodcastOpmlImportDialog({
         disabled={importing}
       />
       <div className="scroll-dialog-body">
-        {' '}
-        <p className="podcast-search-hint">{t('podcastOpml.dialogHint')}</p>
+        <p className="podcast-search-hint">
+          {t(
+            target.require_confirmation && target.role !== 'manager'
+              ? 'podcastOpml.reviewHint'
+              : 'podcastOpml.dialogHint',
+            { name: target.name },
+          )}
+        </p>
         <label className="podcast-opml-file">
           <span>{t('podcastOpml.selectFile')}</span>
           <input
@@ -247,7 +262,11 @@ export function PodcastOpmlImportDialog({
             <div className="podcast-opml-summary" role="status">
               {importing
                 ? t('podcastOpml.importingProgress', { done, total: chosen.length })
-                : t('podcastOpml.importComplete', { succeeded: results.length - failed, failed })}
+                : t(pending ? 'podcastOpml.importWithPending' : 'podcastOpml.importComplete', {
+                    succeeded: results.length - failed - pending,
+                    pending,
+                    failed,
+                  })}
             </div>
             <progress
               max={chosen.length || 1}

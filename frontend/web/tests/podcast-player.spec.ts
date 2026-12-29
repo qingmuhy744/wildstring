@@ -275,7 +275,9 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
   await dialog.getByLabel('失败后重试').selectOption('5');
   await dialog.getByLabel('首次重试等待').selectOption('10');
   const saved = page.waitForResponse(
-    (response) => response.url().endsWith('/settings') && response.request().method() === 'PUT',
+    (response) =>
+      response.url().endsWith('/radio-test/settings?library_id=family') &&
+      response.request().method() === 'PUT',
   );
   await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
   const response = await saved;

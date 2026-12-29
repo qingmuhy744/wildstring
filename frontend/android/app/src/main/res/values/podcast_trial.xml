@@ -3,4 +3,16 @@
     <string name="pod_pub_browse">View shows by this publisher</string>
     <string name="pod_queue_pick">Add episodes from shows you follow</string>
     <string name="pod_queue_pick_action">Pick episodes</string>
+    <string name="podcast_target">Add to</string>
+    <string name="podcast_all_libraries">All podcast libraries</string>
+    <string name="podcast_library">Podcast libraries</string>
+    <string name="podcast_library_empty">No shows in this library yet.</string>
+    <string name="podcast_no_access">Ask the server owner for access to a podcast library.</string>
+    <string name="podcast_choose_display">Select a podcast library in Content display.</string>
+    <string name="podcast_browse">Browse podcast libraries</string>
+    <string name="podcast_edit_info">Edit show details</string>
+    <string name="podcast_name">Show title</string>
+    <string name="podcast_description">Description</string>
+    <string name="podcast_shared_info">Changes apply to all libraries that include this show.</string>
+    <string name="podcast_sync_source">Refresh feed</string>
 </resources>

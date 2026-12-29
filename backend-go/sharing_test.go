@@ -57,11 +57,13 @@ func TestSharingRolesAndPublication(t *testing.T) {
  INSERT INTO user_library_access(library_id,user_id) VALUES('club','listener'),('family','manager'),('club','other');
  INSERT INTO podcast_shows(id,title,feed_url,metadata) VALUES('public','Waves','https://radio.example.org/feed.xml','{"author":"Fixture"}'),('private','Private','https://radio.example.org/feed?token=private','{}');
  INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES('episode','public','fixture.mp3',now(),'{"title":"Episode"}');
- INSERT INTO podcast_catalog_access VALUES('listener','public'),('listener','private');
- UPDATE podcast_catalog_settings SET allow_user_subscriptions=false;`)
-	if err := s.media.WriteFile("fixture.mp3", []byte("episode"), 0600); err != nil {
-		t.Fatal(err)
-	}
+ UPDATE podcast_episodes SET upstream_audio='https://radio.example.org/one.mp3' WHERE id='episode';`)
+	s.podcastHTTP = &http.Client{Transport: contractTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/one.mp3" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"audio/mpeg"}}, Body: io.NopCloser(strings.NewReader("episode"))}, nil
+	})}
 	for _, name := range []string{"manager", "reviewer", "other"} {
 		exec(`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1h')`, tokenHash(name), name)
 	}
@@ -278,8 +280,8 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	call("owner", "PUT", directory+"members/other", read, 200)
 	call("owner", "PUT", directory+"members/reviewer", edit, 200)
 	call("owner", "PUT", directory+"settings", confirm, 200)
-	call("listener", "POST", "/podcasts/private/share", `{}`, 422)
-	pod := call("listener", "POST", "/podcasts/public/share", `{}`, 202)
+	call("listener", "POST", "/podcasts?library_id=family", `{"feed_url":"https://radio.example.org/feed?token=private"}`, 422)
+	pod := call("listener", "POST", "/podcasts?library_id=family", `{"feed_url":"https://radio.example.org/feed.xml"}`, 202)
 	path = "/sharing/submissions/" + pod["submission_id"].(string)
 	call("other", "GET", "/podcasts/public", "", 404)
 	call("reviewer", "GET", path, "", 200)
@@ -288,15 +290,17 @@ func TestSharingRolesAndPublication(t *testing.T) {
 	}
 	call("reviewer", "GET", "/podcasts/public", "", 404)
 	call("manager", "POST", path+"/approve", `{"version":1}`, 200)
-	if got := call("other", "GET", "/sharing", "", 200)["podcasts"].([]any); len(got) != 1 || got[0].(map[string]any)["followed"] != false {
+	if got := call("other", "GET", "/podcasts/public", "", 200)["podcast"].(map[string]any); got["followed"] != false {
 		t.Fatal(got)
 	}
 	call("other", "PUT", "/podcasts/public/follow", `{"followed":true}`, 200)
-	call("listener", "DELETE", "/sharing/podcasts/public", "", 403)
-	call("manager", "DELETE", "/sharing/podcasts/public", "", 200)
+	call("listener", "DELETE", "/podcasts/public?library_id=family", "", 403)
+	call("manager", "DELETE", "/podcasts/public?library_id=family", "", 200)
 	call("reviewer", "GET", "/podcasts/public", "", 404)
+	call("other", "GET", "/podcasts/public", "", 404)
+	call("manager", "POST", "/podcasts?library_id=family", `{"feed_url":"https://radio.example.org/feed.xml"}`, 200)
 	if got := call("other", "GET", "/podcasts/public", "", 200)["podcast"].(map[string]any); got["followed"] != true {
-		t.Fatal("lost independent access")
+		t.Fatal("lost personal follow")
 	}
 }
 
@@ -310,7 +314,7 @@ func TestMediaRoleMigration(t *testing.T) {
  ('music','music','x','librarian'),('editor','editor','x','editor'),('reader','reader','x','listener'),('admin','admin','x','owner');
  INSERT INTO libraries(id,name) VALUES('old','Old');
  INSERT INTO user_library_access(library_id,user_id,role) VALUES('old','music','editor'),('old','reader','viewer'),('old','admin','viewer');
- INSERT INTO podcast_directory_members(library_id,user_id) VALUES('family','admin');
+ INSERT INTO podcast_library_members(library_id,user_id) VALUES('family','admin');
  INSERT INTO book_libraries(id,name,default_access) VALUES('open','Open','all'),('public','Public','public'),('closed','Restricted','restricted');
  INSERT INTO book_library_grants(library_id,user_id,role) VALUES('closed','editor','manager'),('closed','admin','viewer');`)
 	if err != nil {
@@ -326,13 +330,13 @@ func TestMediaRoleMigration(t *testing.T) {
  (SELECT count(*)=10 AND bool_and(role=CASE WHEN user_id='admin' THEN 'manager' ELSE 'viewer' END)
     FROM book_library_grants WHERE library_id<>'closed' OR user_id IN ('admin','editor')) AND
  (SELECT count(*) FROM book_library_grants WHERE library_id='closed')=2 AND
- (SELECT role='manager' FROM podcast_directory_members WHERE library_id='family' AND user_id='admin') AND
+ (SELECT role='manager' FROM podcast_library_members WHERE library_id='family' AND user_id='admin') AND
  NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid IN ('libraries'::regclass,'book_libraries'::regclass) AND attname='default_access')`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("migration changed access", err)
 	}
 	if _, err = s.db.Exec(ctx, `UPDATE user_library_access SET role='editor' WHERE user_id='music';
- UPDATE podcast_directory_members SET role='viewer' WHERE user_id='admin'`); err != nil {
+ UPDATE podcast_library_members SET role='viewer' WHERE user_id='admin'`); err != nil {
 		t.Fatal(err)
 	}
 	if err = runMigrations(ctx, s.db); err != nil {
@@ -359,10 +363,105 @@ func TestMediaRoleMigration(t *testing.T) {
 		}
 		err := s.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM user_library_access WHERE user_id=u.id AND role='viewer')=$2
 			AND NOT EXISTS(SELECT FROM book_library_grants WHERE user_id=u.id)
-			AND NOT EXISTS(SELECT FROM podcast_directory_members WHERE user_id=u.id)
+			AND NOT EXISTS(SELECT FROM podcast_library_members WHERE user_id=u.id)
 			FROM users u WHERE username=$1`, tc.username, tc.want).Scan(&ok)
 		if err != nil || !ok {
 			t.Fatal("unexpected grants for", tc.username, err)
 		}
 	}
+}
+
+func TestPodcastLibraryMountsAndStorage(t *testing.T) {
+	s, _ := readerTestServer(t)
+	ctx := t.Context()
+	mux := s.handler(t.TempDir())
+	call := func(actor, method, path, body string, status int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Wildstring-Client", "web")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: actor})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s %s: want %d got %d: %s", actor, method, path, status, w.Code, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	call("listener", "POST", "/podcast-libraries", `{"name":"Hidden"}`, 403)
+	var library struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(call("owner", "POST", "/podcast-libraries", `{"name":"Radio","initial_member_id":"listener"}`, 201), &library); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `INSERT INTO podcast_shows(id,title,feed_url,metadata,refresh_at) VALUES('p','Shared','https://radio.example.org/feed.xml','{}',now());
+ INSERT INTO podcast_follows VALUES('listener','p');
+ INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES ('a','p','shared.mp3',now(),'{}'),('b','p','shared.mp3',now(),'{}');
+ INSERT INTO podcast_episode_transcripts(episode_id,status,raw_segments_json) VALUES('a','ready','[{"text":"original"}]');
+ INSERT INTO book_libraries(id,name) VALUES('b','Book');
+ INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES('t','b','Test','[]','old.txt','old','[]',0);
+ INSERT INTO podcast_library_shows(library_id,show_id) SELECT id,'p' FROM podcast_libraries;`); err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string]string{"shared.mp3": "sample", "old.txt": "book"} {
+		if err := s.media.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.backfillMediaSizes(ctx)
+	for _, path := range []string{"shared.mp3", "old.txt"} {
+		if err := s.media.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Storage totals survive a temporarily unavailable mount. Count a shared path once per library.
+	var listing struct {
+		Spaces []storedSpace `json:"spaces"`
+	}
+	if err := json.Unmarshal(call("owner", "GET", "/sharing/storage", "", 200), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Spaces) != 3 {
+		t.Fatal(listing)
+	}
+	for _, a := range listing.Spaces {
+		if a.Kind == "podcast" && a.Size != 6 || a.Kind == "book" && a.Size != 4 {
+			t.Fatal("cached size", a)
+		}
+	}
+	call("owner", "GET", "/podcasts/p", "", 404)
+	call("listener", "PUT", "/sharing/podcast/"+library.ID+"/display", `{"displayed":false}`, 200)
+	if got := call("listener", "GET", "/podcasts", "", 200); strings.Contains(string(got), "Shared") {
+		t.Fatal("hidden show")
+	}
+	for _, tc := range []struct{ actor, path string }{{"owner", "/manage/podcasts"}, {"listener", "/manage/podcasts?library_id=" + library.ID}} {
+		if got := call(tc.actor, "GET", tc.path, "", 200); bytes.Count(got, []byte(`"title":"Shared"`)) != 1 {
+			t.Fatal(string(got))
+		}
+	}
+	call("listener", "GET", "/manage/podcasts?library_id=family", "", 403)
+	call("listener", "DELETE", "/podcasts/p", "", 422)
+	call("listener", "DELETE", "/podcast-libraries/"+library.ID, "", 403)
+	call("owner", "PUT", "/sharing/podcast/family/members/listener", `{"role":"editor"}`, 200)
+	call("listener", "POST", "/podcasts/p/refresh?library_id=family", "", 403)
+	call("owner", "DELETE", "/podcast-libraries/"+library.ID, "", 200)
+	call("listener", "GET", "/podcasts/p", "", 200)
+	const transcript = "/podcasts/episodes/a/transcript"
+	const correction = `{"transcript_version":1,"index":0,"text":"fixed"}`
+	if got := call("listener", "PATCH", transcript, correction, 200); !bytes.Contains(got, []byte(`"text":"fixed"`)) || !bytes.Contains(got, []byte(`"can_transcribe":false`)) {
+		t.Fatal(string(got))
+	}
+	call("listener", "PATCH", transcript, correction, 409)
+	call("owner", "PUT", "/sharing/podcast/family/members/listener", `{"role":"viewer"}`, 200)
+	call("listener", "PATCH", transcript, correction, 403)
+	call("listener", "GET", "/podcasts/search?q=sample", "", 403)
+	if ids, err := s.readRefreshIDs(ctx, ""); err != nil || len(ids) != 1 {
+		t.Fatal(ids, err)
+	}
+	call("owner", "DELETE", "/sharing/podcast/family/members/listener", "", 200)
+	if ids, err := s.readRefreshIDs(ctx, ""); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
+	call("listener", "GET", transcript, "", 404)
 }

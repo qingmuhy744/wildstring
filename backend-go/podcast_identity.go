@@ -36,7 +36,7 @@ type podcastIdentity struct {
 }
 
 const identitySelect = `SELECT s.id,s.title,coalesce(s.metadata->>'author',''),s.feed_url,s.itunes_id,
-	(SELECT count(*) FROM podcast_follows f WHERE f.show_id=s.id),
+	(SELECT count(*) FROM podcast_active_follows f WHERE f.show_id=s.id),
 	(SELECT count(*) FROM podcast_episodes e WHERE e.show_id=s.id),
 	(SELECT count(*) FROM podcast_episodes e WHERE e.show_id=s.id AND e.relative_path<>''),
 	coalesce(s.metadata->>'created_at',''),coalesce((s.metadata->>'redirects')::boolean,false)
@@ -78,7 +78,7 @@ func podcastPreferred(a, b podcastIdentity) bool {
 }
 
 func (s *server) duplicatePodcasts(ctx context.Context) ([]podcastDuplicate, int, int, error) {
-	values, err := podcastIdentities(ctx, s.db, " WHERE EXISTS(SELECT FROM podcast_publications p WHERE p.show_id=s.id AND p.library_id='family') ORDER BY s.id")
+	values, err := podcastIdentities(ctx, s.db, " WHERE EXISTS(SELECT FROM podcast_library_shows p WHERE p.show_id=s.id) ORDER BY s.id")
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -143,7 +143,7 @@ func (s *server) duplicatePodcasts(ctx context.Context) ([]podcastDuplicate, int
 }
 
 func (s *server) podcastDuplicates(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := s.requirePodcastDirectoryManager(r, u); err != nil {
+	if err := userOwner(u); err != nil {
 		return err
 	}
 	duplicates, verified, possible, err := s.duplicatePodcasts(r.Context())
@@ -291,7 +291,7 @@ func (s *server) mergePodcasts(ctx context.Context, ids []string) (object, error
 			}
 		}
 		if target.path == "" && e.path != "" {
-			if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2 WHERE id=$1", target.id, e.path); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2,media_bytes=(SELECT media_bytes FROM podcast_episodes WHERE id=$3) WHERE id=$1", target.id, e.path, e.id); err != nil {
 				return nil, err
 			}
 			res["downloads_moved"] = res["downloads_moved"].(int) + 1
@@ -312,7 +312,7 @@ func (s *server) mergePodcasts(ctx context.Context, ids []string) (object, error
 	}
 	res["follows_moved"] = follows.RowsAffected()
 	for _, statement := range []string{
-		`INSERT INTO podcast_catalog_access SELECT user_id,$1 FROM podcast_catalog_access WHERE show_id=$2 ON CONFLICT DO NOTHING`,
+		`INSERT INTO podcast_library_shows(library_id,show_id) SELECT library_id,$1 FROM podcast_library_shows WHERE show_id=$2 ON CONFLICT DO NOTHING`,
 		`INSERT INTO podcast_download_preferences SELECT user_id,$1,version,download_policy,retention_policy FROM podcast_download_preferences WHERE show_id=$2 ON CONFLICT DO NOTHING`,
 		`UPDATE podcast_queue_prefs SET preferences=jsonb_set(preferences,'{shows}',
 			CASE WHEN preferences->'shows' ? $1 THEN (preferences->'shows')-$2

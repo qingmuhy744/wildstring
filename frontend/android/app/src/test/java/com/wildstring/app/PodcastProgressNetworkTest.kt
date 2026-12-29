@@ -72,7 +72,7 @@ class PodcastProgressNetworkTest {
     @Test fun switchingAndLoggingOutClearPodcastAccountCaches() = ProgressFixture().use { fixture ->
         fixture.server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path?.startsWith("/api/v1/podcasts/discover") == true ->
+                request.path == "/api/v1/podcasts/discover?library_id=family" ->
                     json("""{"results":[],"regions":[],"sources":[],"total":0,"has_more":false}""")
                 request.path == "/api/v1/podcasts/favorites/ids" -> json("""{"ids":["private-episode"]}""")
                 else -> MockResponse().setResponseCode(200)
@@ -80,17 +80,18 @@ class PodcastProgressNetworkTest {
         }
         runBlocking {
             val repository = fixture.repository
-            repository.podcastDirectory("", "")
-            assertNotNull(repository.cachedPodcastDirectory())
+            repository.podcastDirectory("family", "", "")
+            assertNotNull(repository.cachedPodcastDirectory("family"))
+            assertNull(repository.cachedPodcastDirectory("work"))
             assertEquals(setOf("private-episode"), repository.getPodcastFavoriteIds())
             assertTrue(repository.acceptAccount(Account("second", "second", "user")))
-            assertNull(repository.cachedPodcastDirectory())
+            assertNull(repository.cachedPodcastDirectory("family"))
             assertTrue(repository.podcastFavoriteIds.value.isEmpty())
 
-            repository.podcastDirectory("", "")
+            repository.podcastDirectory("family", "", "")
             repository.getPodcastFavoriteIds()
             repository.logout()
-            assertNull(repository.cachedPodcastDirectory())
+            assertNull(repository.cachedPodcastDirectory("family"))
             assertTrue(repository.podcastFavoriteIds.value.isEmpty())
         }
     }

@@ -1,5 +1,8 @@
 import { PodcastCover } from './podcast-cover';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { libraryUser } from './library-context';
+import { libraryQuery } from './podcast-libraries';
+import type { Space } from './sharing';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api } from './api';
 import i18n from './i18n';
@@ -65,7 +68,17 @@ export function invalidatePodcastDiscoverCache() {
   discoverCache.clear();
 }
 
-export function prefetchPodcastDiscover(region = '') {
+function discoveryPath(libraryId: string, region = '') {
+  return (
+    '/podcasts/discover' +
+    libraryQuery(libraryId) +
+    (region ? '&region=' + encodeURIComponent(region) : '')
+  );
+}
+
+export function prefetchPodcastDiscover(libraryId: string) {
+  const path = discoveryPath(libraryId);
+  const key = libraryUser() + path;
   if (!cachedAvailableRegions) {
     void api<{ regions: string[] }>('/podcasts/search-settings')
       .then((settings) => {
@@ -73,19 +86,16 @@ export function prefetchPodcastDiscover(region = '') {
       })
       .catch(() => {});
   }
-  if (discoverCache.has(region) || inflightDiscover.has(region)) return;
-  const request = api<PodcastSearchResponse>(
-    `/podcasts/discover${region ? `?region=${encodeURIComponent(region)}` : ''}`,
-    { timeoutMs: 30000 },
-  )
+  if (discoverCache.has(key) || inflightDiscover.has(key)) return;
+  const request = api<PodcastSearchResponse>(path, { timeoutMs: 30000 })
     .then((value) => {
-      discoverCache.set(region, value);
+      discoverCache.set(key, value);
       return value;
     })
     .finally(() => {
-      inflightDiscover.delete(region);
+      inflightDiscover.delete(key);
     });
-  inflightDiscover.set(region, request);
+  inflightDiscover.set(key, request);
   void request.catch(() => {});
 }
 
@@ -109,7 +119,7 @@ function shortDate(value: string | null) {
   if (!value) return '';
   const time = Date.parse(value);
   if (Number.isNaN(time)) return '';
-  return new Date(time).toLocaleDateString(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+  return new Date(time).toLocaleDateString(i18n.language, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -129,27 +139,29 @@ function minutes(seconds: number | null) {
 }
 
 export function PodcastSearchPage({
-  canAdd,
-  initialQuery = '',
+  target,
+  onPending,
   initialExplore = false,
   onSubscribed,
   onOpen,
 }: {
-  canAdd: boolean;
-  initialQuery?: string;
+  target: Space;
+  onPending: () => void;
   initialExplore?: boolean;
   onSubscribed: (podcastId: string, title: string) => void | Promise<void>;
   onOpen: (podcastId: string) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState('');
   const [explore, setExplore] = useState(initialExplore);
   const [region, setRegion] = useState('');
+  const path = discoveryPath(target.id, region);
+  const key = libraryUser() + path;
   const [availableRegions, setAvailableRegions] = useState<string[]>(
     () => cachedAvailableRegions ?? [],
   );
-  const [response, setResponse] = useState<PodcastSearchResponse | null>(() =>
-    !initialQuery.trim() ? (discoverCache.get('') ?? null) : null,
+  const [response, setResponse] = useState<PodcastSearchResponse | null>(
+    () => discoverCache.get(key) ?? null,
   );
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<ErrorState | null>(null);
@@ -208,8 +220,8 @@ export function PodcastSearchPage({
       );
       return () => window.clearTimeout(timer);
     }
-    if (!term && submitted === 0 && discoverCache.has(region)) {
-      setResponse(discoverCache.get(region)!);
+    if (!term && submitted === 0 && discoverCache.has(key)) {
+      setResponse(discoverCache.get(key)!);
       setSearching(false);
       setSelection((current) => (current?.kind === 'url' ? null : current));
       return;
@@ -220,12 +232,12 @@ export function PodcastSearchPage({
     const delayMs = submitted || (!term && explore) ? 0 : SEARCH_DEBOUNCE_MS;
     const timer = window.setTimeout(() => {
       const request =
-        !term && submitted === 0 && inflightDiscover.has(region)
-          ? inflightDiscover.get(region)!
+        !term && submitted === 0 && inflightDiscover.has(key)
+          ? inflightDiscover.get(key)!
           : api<PodcastSearchResponse>(
               term
-                ? `/podcasts/search?q=${encodeURIComponent(term)}`
-                : `/podcasts/discover${region ? `?region=${encodeURIComponent(region)}` : ''}`,
+                ? `/podcasts/search?q=${encodeURIComponent(term)}&library_id=${encodeURIComponent(target.id)}`
+                : path,
               {
                 signal: controller.signal,
                 timeoutMs: 30000,
@@ -233,7 +245,7 @@ export function PodcastSearchPage({
             );
       request
         .then((value) => {
-          if (!term) discoverCache.set(region, value);
+          if (!term) discoverCache.set(key, value);
           if (controller.signal.aborted) return;
           setResponse(value);
           setSelection((current) => (current?.kind === 'url' ? null : current));
@@ -252,7 +264,7 @@ export function PodcastSearchPage({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [term, urlMode, submitted, explore, region]);
+  }, [term, urlMode, submitted, explore, key, path, target.id]);
 
   const selectedFeed =
     selection?.kind === 'result' ? selection.result.feed_url : selection?.feedUrl || '';
@@ -267,7 +279,7 @@ export function PodcastSearchPage({
     const controller = new AbortController();
     previewAbort.current = controller;
     setPreviewing(true);
-    api<PodcastFeedPreview>('/podcasts/preview', {
+    api<PodcastFeedPreview>('/podcasts/preview' + libraryQuery(target.id), {
       method: 'POST',
       body: JSON.stringify({
         feed_url: selectedFeed,
@@ -288,7 +300,7 @@ export function PodcastSearchPage({
         if (!controller.signal.aborted) setPreviewing(false);
       });
     return () => controller.abort();
-  }, [selectedFeed, selectedItunes]);
+  }, [selectedFeed, selectedItunes, target.id]);
 
   useEffect(
     () => () => {
@@ -299,32 +311,28 @@ export function PodcastSearchPage({
   );
 
   const result = selection?.kind === 'result' ? selection.result : null;
-  const state = useMemo(() => {
-    const source = preview ?? result;
-    return {
-      inCatalog: Boolean(source?.in_catalog),
-      podcastId: source?.catalog_podcast_id ?? null,
-      followed: Boolean(source?.followed),
-    };
-  }, [preview, result]);
+  const review = target.require_confirmation && target.role !== 'manager';
+  const existing = preview?.in_catalog ? preview.catalog_podcast_id : null;
 
   async function subscribe() {
     if (!selectedFeed) return;
     setBusy(true);
     setActionError(null);
     try {
-      if (state.inCatalog && state.podcastId) {
-        if (!state.followed) {
-          await api(`/podcasts/${encodeURIComponent(state.podcastId)}/follow`, {
+      if (existing) {
+        if (!preview?.followed) {
+          await api(`/podcasts/${encodeURIComponent(existing)}/follow`, {
             method: 'PUT',
             body: JSON.stringify({ followed: true }),
           });
         }
         invalidatePodcastDiscoverCache();
-        await onSubscribed(state.podcastId, preview?.title || result?.title || '');
+        await onSubscribed(existing, preview?.title || result?.title || '');
         return;
       }
-      const detail = await api<{ podcast: { id: string; title: string } }>('/podcasts', {
+      const detail = await api<
+        { podcast: { id: string; title: string } } | { status: 'pending'; submission_id: string }
+      >('/podcasts' + libraryQuery(target.id), {
         method: 'POST',
         body: JSON.stringify({
           feed_url: selectedFeed,
@@ -332,6 +340,10 @@ export function PodcastSearchPage({
         }),
         timeoutMs: 60000,
       });
+      if ('submission_id' in detail) {
+        onPending();
+        return;
+      }
       invalidatePodcastDiscoverCache();
       await onSubscribed(detail.podcast.id, detail.podcast.title);
     } catch (reason) {
@@ -346,20 +358,12 @@ export function PodcastSearchPage({
   const regions = response?.regions ?? [];
   const showDetail = Boolean(selection);
 
-  const actionLabel = state.followed
-    ? t('podcastSearch.actionOpen')
-    : state.inCatalog
-      ? t('podcastSearch.actionFollowAndOpen')
-      : canAdd
-        ? t('podcastSearch.actionAddAndFollow')
-        : t('podcastSearch.actionNotAllowed');
-  // A failed preview of a pasted address can still be added: the server dedupes against
-  // the catalog first and reports its own fetch error, matching the previous RSS dialog.
-  const actionDisabled =
-    busy ||
-    previewing ||
-    (!state.inCatalog && !canAdd) ||
-    (!preview && !result && !(urlMode && previewError));
+  const actionLabel = existing
+    ? t('podcastSearch.actionFollowAndOpen')
+    : review
+      ? t('podcastSearch.submit')
+      : t('podcastSearch.actionAddAndFollow');
+  const actionDisabled = busy || previewing || !selectedFeed || (!preview && !previewError);
 
   return (
     <section
@@ -378,11 +382,7 @@ export function PodcastSearchPage({
         ref={heading}
         tabIndex={-1}
       >
-        {explore
-          ? t('podcastSearch.headingExplore')
-          : canAdd
-            ? t('podcastSearch.headingSearchOrAdd')
-            : t('podcastSearch.headingSearch')}
+        {explore ? t('podcastSearch.headingExplore') : t('podcastSearch.headingSearchOrAdd')}
       </h2>
       <div className="podcast-search-controls">
         <form
@@ -647,11 +647,11 @@ export function PodcastSearchPage({
               </div>
             )}
             <div className="modal-actions">
-              {state.followed && state.podcastId ? (
+              {preview?.followed && existing ? (
                 <button
                   type="button"
                   className="modal-submit-btn primary"
-                  onClick={() => void onOpen(state.podcastId!)}
+                  onClick={() => void onOpen(existing!)}
                 >
                   {t('podcastSearch.followedOpenShow')}
                 </button>

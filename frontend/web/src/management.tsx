@@ -32,7 +32,6 @@ import { ReaderFontsManager } from './reader-fonts';
 import { PodcastIdentityAdmin } from './podcast-identity-admin';
 import { PodcastProgrammesAdmin } from './podcast-programmes-admin';
 import { PodcastSearchSettings } from './podcast-search-settings';
-import { PodcastCatalogSettings } from './podcast-catalog-settings';
 import { TranscriptionWorkerSettings } from './transcription-worker-settings';
 import { useTranslation } from 'react-i18next';
 import { useWorkspaceResource } from './workspace-ui';
@@ -50,7 +49,9 @@ type Run = {
 };
 interface Job {
   id: string;
-  kind: 'import' | 'scan';
+  kind: 'import' | 'scan' | 'reorganize';
+  result: Run | null;
+  scope_path: string | null;
   full: boolean;
   status: string;
   created_at: string;
@@ -92,6 +93,9 @@ const statuses: Record<string, string> = {
   interrupted: 'management.statusInterrupted',
 };
 const counterLabels: Record<string, string> = {
+  organized: 'reorganize.organized',
+  missing_metadata: 'reorganize.missing_metadata',
+  moved: 'reorganize.moved',
   visited: 'management.counterVisited',
   added: 'management.counterAdded',
   updated: 'management.counterUpdated',
@@ -108,6 +112,10 @@ const counterLabels: Record<string, string> = {
   converted: 'management.counterConverted',
 };
 const errorLabels: Record<string, string> = {
+  reorganize_preview_changed: 'reorganize.stale',
+  reorganize_sidecar_failed: 'reorganize.sidecarError',
+  reorganize_move_failed: 'reorganize.moveError',
+  managed_path_unavailable: 'reorganize.moveError',
   metadata_invalid: 'management.errorMetadataInvalid',
   file_unreadable: 'management.errorFileUnreadable',
   file_changed: 'management.errorFileChanged',
@@ -215,17 +223,17 @@ function HistoryCleanup() {
 function timestamp(value: string | null) {
   return value ? new Date(value).toLocaleString() : '—';
 }
-function RunDetail({ title, run }: { title: string; run: Run | null }) {
+function RunDetail({ title, run, folder }: { title: string; run: Run | null; folder?: string }) {
   const { t } = useTranslation();
   return (
     run && (
       <section className="run-detail">
         <h4>
-          {title} · {t(statuses[run.status] || run.status)}
+          {title} · {folder || t(statuses[run.status] || run.status)}
         </h4>
         <div className="run-counters">
           {Object.entries(run.counts).map(([key, n]) => (
-            <HelpText key={key} text={importCounterHelp[key]}>
+            <HelpText key={key} text={folder ? undefined : importCounterHelp[key]}>
               {t(counterLabels[key] || key)} <b>{n}</b>
             </HelpText>
           ))}
@@ -252,7 +260,11 @@ function JobDetail({ job, open }: { job: Job; open?: boolean }) {
       <summary>
         <div>
           <strong>
-            {job.kind === 'import' ? t('management.importMusic') : t('management.scanLibrary')}
+            {job.kind === 'reorganize'
+              ? t('reorganize.title')
+              : job.kind === 'import'
+                ? t('management.importMusic')
+                : t('management.scanLibrary')}
             {job.full ? t('management.fullTags') : ''}
           </strong>
           <small>{timestamp(job.created_at)}</small>
@@ -275,6 +287,13 @@ function JobDetail({ job, open }: { job: Job; open?: boolean }) {
                 : t('management.jobIncomplete')}
           </p>
         )}
+        {job.kind === 'reorganize' && (
+          <RunDetail
+            title={t('reorganize.result')}
+            folder={job.scope_path || t('reorganize.wholeLibrary')}
+            run={job.result}
+          />
+        )}
         <RunDetail title={t('management.runImport')} run={job.import} />
         <RunDetail title={t('management.runScan')} run={job.scan} />
         {job.status === 'queued' && !job.error && (
@@ -296,7 +315,6 @@ export type ManagementTab =
   | 'sharing'
   | 'diagnostics'
   | 'programmes'
-  | 'catalog'
   | 'search'
   | 'identity'
   | 'resources'
@@ -317,6 +335,7 @@ type ManagementActions = {
   onRefresh: () => void;
   onOpenConnections: () => void;
   onViewPodcast: (podcastId: string) => void;
+  onOpenAlbums: () => void;
   onOpenMusicLibrary: (id: string) => void;
   onOpenBookLibrary: (id: string) => void;
   onOpenDrafts?: OpenDrafts;
@@ -345,7 +364,8 @@ export function Management({
     (space) => space.kind === 'music' && hasRole(space.role, 'editor'),
   );
   const canManageBooks = spaces.some((space) => space.kind === 'book' && space.role === 'manager');
-  const canPodcastAdmin = canOwner;
+  const canPodcastAdmin =
+    canOwner || spaces.some((space) => space.kind === 'podcast' && space.role === 'manager');
   const { t } = useTranslation();
   const [downloadQueue, setDownloadQueue] = useState<{
     total_pending: number;
@@ -400,9 +420,10 @@ export function Management({
             description: t('management.groupPodcastsDescription'),
             icon: 'podcast' as const,
             tabs: [
-              { id: 'programmes' as const, label: t('management.tabProgrammes') },
-              { id: 'search' as const, label: t('management.tabSearch') },
-              { id: 'identity' as const, label: t('management.tabIdentity') },
+              {
+                id: 'programmes' as const,
+                label: t(canOwner ? 'management.tabProgrammes' : 'management.tabLibraryShows'),
+              },
               {
                 id: 'downloads' as const,
                 label:
@@ -414,7 +435,8 @@ export function Management({
               },
               ...(canOwner
                 ? [
-                    { id: 'catalog' as const, label: t('management.tabCatalog') },
+                    { id: 'search' as const, label: t('management.tabSearch') },
+                    { id: 'identity' as const, label: t('management.tabIdentity') },
                     { id: 'resources' as const, label: t('management.tabResources') },
                   ]
                 : []),
@@ -554,6 +576,7 @@ function ManagementContent({
   onRefresh,
   onOpenConnections,
   onViewPodcast,
+  onOpenAlbums,
   onOpenMusicLibrary,
   onOpenBookLibrary,
   onOpenDrafts,
@@ -579,6 +602,15 @@ function ManagementContent({
     tab === 'jobs' && focusedJobId ? `/manage/jobs/${encodeURIComponent(focusedJobId)}` : null,
     2000,
   );
+  const focusedTitle =
+    focusedJob.value?.kind === 'reorganize'
+      ? t('reorganize.progress')
+      : t('librarySources.importProgressTitle');
+  function viewJob(id: string) {
+    setFocusedJobId(id);
+    setJobOffset(0);
+    setTab('jobs');
+  }
   const [reviewOpen, setReviewOpen] = useState(false);
   const [metadataBatchId, setMetadataBatchId] = useState<string | undefined>(
     initialAction?.batchId,
@@ -713,20 +745,12 @@ function ManagementContent({
           <DriveAccounts />
         </>
       )}
-      {tab === 'programmes' && canOwner && (
-        <PodcastProgrammesAdmin
-          canManageDirectory={spaces.some(
-            (space) => space.kind === 'podcast' && space.role === 'manager',
-          )}
-          onView={onViewPodcast}
-        />
-      )}
-      {tab === 'catalog' && canOwner && <PodcastCatalogSettings />}
+      {tab === 'programmes' && <PodcastProgrammesAdmin owner={canOwner} onView={onViewPodcast} />}
       {tab === 'search' && canOwner && <PodcastSearchSettings />}
       {tab === 'identity' && canOwner && <PodcastIdentityAdmin />}
       {tab === 'resources' && canOwner && <PodcastResourceManager />}
       {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
-      {tab === 'downloads' && canOwner && <PodcastDownloadManager />}
+      {tab === 'downloads' && <PodcastDownloadManager owner={canOwner} />}
       {tab === 'book-libraries' && (
         <>
           <BookLibraryManager
@@ -817,11 +841,7 @@ function ManagementContent({
                           canDelete={canManageMusic}
                           canPurge={canOwner}
                           onChanged={onChanged}
-                          onViewJob={(id) => {
-                            setFocusedJobId(id);
-                            setJobOffset(0);
-                            setTab('jobs');
-                          }}
+                          onViewJob={viewJob}
                         />
                         <IntakePanel />
                       </>
@@ -956,7 +976,22 @@ function ManagementContent({
                           <p className="muted">{t('management.noScanRecords')}</p>
                         )}
                       </section>
-                      {canManageMusic && <FolderMetadataEditor onChanged={onChanged} />}
+                      {canManageMusic && (
+                        <FolderMetadataEditor
+                          local={
+                            overview.storage_backend !== 'gdrive' &&
+                            spaces.some(
+                              (space) =>
+                                space.kind === 'music' &&
+                                space.id === selectedLibrary() &&
+                                space.storage_backend === 'local',
+                            )
+                          }
+                          onChanged={onChanged}
+                          onOpenAlbums={onOpenAlbums}
+                          onViewJob={viewJob}
+                        />
+                      )}
                     </>
                   )}
                   {tab === 'tracks' && (
@@ -1060,11 +1095,8 @@ function ManagementContent({
                     </section>
                   )}
                   {tab === 'jobs' && focusedJobId && (
-                    <section
-                      className="management-card"
-                      aria-label={t('librarySources.importProgressTitle')}
-                    >
-                      <h2>{t('librarySources.importProgressTitle')}</h2>
+                    <section className="management-card" aria-label={focusedTitle}>
+                      <h2>{focusedTitle}</h2>
                       {focusedJob.value ? (
                         <JobDetail key={focusedJob.value.id} job={focusedJob.value} open />
                       ) : focusedJob.error || focusedJob.unsupported ? (

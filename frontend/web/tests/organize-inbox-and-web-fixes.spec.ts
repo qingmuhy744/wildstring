@@ -164,7 +164,7 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
   );
   await section(page, '书架');
   await page.route('**/api/v1/sharing', (route) =>
-    route.fulfill({ json: { spaces: [localBook, otherBook], submissions: [], podcasts: [] } }),
+    route.fulfill({ json: { spaces: [localBook, otherBook], submissions: [] } }),
   );
   await openBookLibrary(page, localBook.id);
   await expect(page.getByText('有 2 个扫描跳过的待确认文件')).toBeVisible();
@@ -194,7 +194,7 @@ test('零音乐库的所有者可以去管理，推荐页不发出每日歌曲�
   await login(page);
   await page.route('**/api/v1/libraries', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/v1/sharing', (route) =>
-    route.fulfill({ json: { spaces: [], submissions: [], podcasts: [] } }),
+    route.fulfill({ json: { spaces: [], submissions: [] } }),
   );
   await page.reload();
   await page.route('**/api/v1/recommendations/home', (route) =>
@@ -260,7 +260,6 @@ for (const role of ['manager', 'viewer']) {
         json: {
           spaces: [{ ...otherBook, role, storage_mode: 'hardlink' }],
           submissions: [],
-          podcasts: [],
         },
       }),
     );
@@ -271,7 +270,7 @@ for (const role of ['manager', 'viewer']) {
     await expect(page.getByText(/暂无可上传的书库/)).toBeVisible();
     await evidence(page, info, 'books-upload-unavailable');
     await section(page, '推荐');
-    await expect(page.getByRole('button', { name: '探索播客' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '前往我的播客' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '前往管理音乐库' })).toHaveCount(0);
     await section(page, '整理');
     await expect(page.getByRole('button', { name: '待确认文件', exact: true })).toHaveCount(

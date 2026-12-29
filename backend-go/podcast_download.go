@@ -115,13 +115,17 @@ func (s *server) releasePodcastEpisode(w http.ResponseWriter, r *http.Request, u
 func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
 	all := strings.HasSuffix(r.URL.Path, "/queue")
 	show := r.URL.Query().Get("podcast_id")
+	var libraries []string
 	if all {
-		if show != "" {
-			if err := s.podcastRole(r, u, show, true); err != nil {
+		var err error
+		libraries, err = s.podcastTaskLibraries(r, u)
+		if err != nil {
+			return err
+		}
+		if show != "" && u.Profile != "owner" {
+			if err = s.podcastRole(r, u, show, true); err != nil {
 				return err
 			}
-		} else if !managesPodcasts(u) {
-			return failure(403, "podcast_catalog_management_required")
 		}
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object(
@@ -133,12 +137,13 @@ func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u 
 		LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id
 		LEFT JOIN podcast_download_history h ON h.episode_id=e.id
 		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL) AND ($3='' OR e.show_id=$3)
-		AND EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1)
-		AND ($2 OR EXISTS (
+		AND CASE WHEN $2 THEN EXISTS(SELECT FROM podcast_library_shows p WHERE p.show_id=e.show_id AND p.library_id=ANY($4))
+ ELSE EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=e.show_id AND a.user_id=$1) END
+ AND ($2 OR EXISTS (
 		SELECT 1 FROM podcast_saved_episodes a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id AND a.user_id=$1
 		UNION ALL SELECT 1 FROM podcast_playback_cache a WHERE a.episode_id=e.id AND a.user_id=$1))
-		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all, show)
+		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all, show, libraries)
 	if err != nil {
 		return err
 	}
@@ -367,7 +372,7 @@ func (s *server) downloadEpisode(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2 WHERE id=$1", id, target); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2,media_bytes=$3 WHERE id=$1", id, target, size); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM podcast_download_jobs WHERE episode_id=$1", id); err != nil {

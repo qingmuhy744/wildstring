@@ -139,7 +139,9 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 		ON CONFLICT DO NOTHING`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO podcast_catalog_access SELECT user_id,show_id FROM podcast_follows WHERE show_id='demo-radio' ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO podcast_libraries(id,name) VALUES('family','家庭播客库') ON CONFLICT DO NOTHING;
+	INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family','demo-radio') ON CONFLICT DO NOTHING;
+	INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('family','admin','manager'),('family','demo-listener','viewer') ON CONFLICT DO NOTHING`); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

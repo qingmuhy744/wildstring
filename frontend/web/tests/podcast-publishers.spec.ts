@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { captureThemes, login, section, podcastCatalog } from './helpers';
+import { captureThemes, grantRole, login, section, podcastCatalog } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PUBLISHERS !== '1', 'Run make test-publisher-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -202,20 +202,13 @@ test('听众可以查看聚合但没有修改入口', async ({ page }, info) => 
       })
     ).status(),
   ).toBe(200);
-  const catalogPolicy = await (await page.request.get('/api/v1/podcasts/catalog-settings')).json();
-  await page.request.put('/api/v1/podcasts/catalog-settings', {
-    headers,
-    data: { version: catalogPolicy.version, allow_user_subscriptions: true },
-  });
   const username = `pub-listener-${info.project.name}`;
-  expect(
-    (
-      await page.request.post('/api/v1/manage/users', {
-        headers,
-        data: { username, password: 'publisher-test-password', profile: 'user' },
-      })
-    ).status(),
-  ).toBe(201);
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password: 'publisher-test-password', profile: 'user' },
+  });
+  expect(created.status()).toBe(201);
+  await grantRole(page.request, 'podcast/family', (await created.json()).id, 'viewer');
   await page.request.post('/api/v1/auth/logout', { headers });
   expect(
     (
@@ -225,9 +218,9 @@ test('听众可以查看聚合但没有修改入口', async ({ page }, info) => 
       })
     ).status(),
   ).toBe(200);
-  await page.request.post('/api/v1/podcasts', {
+  await page.request.put('/api/v1/podcasts/radio-test/follow', {
     headers,
-    data: { feed_url: current.podcast.feed_url },
+    data: { followed: true },
   });
   await page.reload();
   await section(page, '播客');

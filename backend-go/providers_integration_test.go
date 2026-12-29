@@ -52,7 +52,7 @@ func isolatedContractServer(t *testing.T) (context.Context, *server) {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if _, err = db.Exec(ctx, applicationSchema); err != nil {
+	if _, err = db.Exec(ctx, applicationSchema+`INSERT INTO podcast_libraries(id,name) VALUES('family','Family') ON CONFLICT DO NOTHING;`); err != nil {
 		t.Fatal(err)
 	}
 	media, err := os.OpenRoot(t.TempDir())
@@ -120,6 +120,8 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 					t.Error("invalid OAuth exchange")
 				}
 				reply = `{"session":{"key":"synthetic-key","name":"fixture-user"}}`
+			case "track.getInfo":
+				reply = `{"track":{"name":"Song","artist":{"name":"Tester"}}}`
 			case "track.scrobble":
 				if r.Form.Get("sk") != "synthetic-key" || r.Form.Get("timestamp") == "" || r.Form.Get("track") != "Song" {
 					t.Error("incorrect outgoing scrobble")
@@ -156,12 +158,38 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 			t.Fatalf("probe: %v", item)
 		}
 	}
-	queued := actor.request("POST", "/manage/providers/refresh?library_id=demo", object{"scope": "track", "id": "song", "sources": []string{"musicbrainz"}, "mode": "all"}, 200)
-	batch := queued["batch_id"].(string)
 	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A successful lookup with identical scalar and artist array values leaves
+	// no pending work. Simulate a pre-upgrade suggestion with the same values.
+	actor.request("POST", "/manage/providers/refresh?library_id=demo", object{"scope": "track", "id": "song", "mode": "all", "sources": []string{"lastfm"}}, 200)
+	if err = s.processProviderJob(ctx, cfg, creds); err != nil {
+		t.Fatal(err)
+	}
+	if n := remoteItems(actor.request("GET", "/manage/providers/tracks/song", nil, 200)["suggestions"]); len(n) != 0 {
+		t.Fatalf("unchanged result stored: %v", n)
+	}
+	var original object
+	if err = s.db.QueryRow(ctx, "SELECT metadata FROM tracks WHERE id='song'").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(ctx, `INSERT INTO music_provider_suggestions(id,job_id,track_id,metadata_version,provider,source_url,fields,match)
+	 SELECT 'unchanged',id,track_id,1,'lastfm','','{"title":"Song","artists":["Tester"]}',$1 FROM music_provider_jobs WHERE track_id='song'`, object{"input_fingerprint": agentLookupFingerprint(original)}); err != nil {
+		t.Fatal(err)
+	}
+	if tasks := actor.request("GET", "/manage/providers/tasks?library_id=demo", nil, 200); tasks["total"] != float64(0) {
+		t.Fatal(tasks)
+	}
+	if albums := actor.request("GET", "/agent/metadata-review/albums", nil, 200); albums["total"] != float64(0) {
+		t.Fatal(albums)
+	}
+	if purged := actor.request("POST", "/agent/metadata-review/stale/purge", nil, 200); purged["purged_count"] != float64(1) {
+		t.Fatal(purged)
+	}
+	queued := actor.request("POST", "/manage/providers/refresh?library_id=demo", object{"scope": "track", "id": "song", "sources": []string{"musicbrainz"}, "mode": "all"}, 200)
+	batch := queued["batch_id"].(string)
 	if err = s.processProviderJob(ctx, cfg, creds); err != nil {
 		t.Fatal(err)
 	}
@@ -169,8 +197,9 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 	if progress["completed"] != float64(1) {
 		t.Fatalf("refresh status %v", progress)
 	}
-	tasks := actor.request("GET", "/manage/providers/tasks?library_id=demo", nil, 200)
-	if tasks["total"] != float64(1) {
+	tasks := actor.request("GET", "/manage/providers/tasks?library_id=demo&batch_id="+batch, nil, 200)
+	items := remoteItems(tasks["items"])
+	if tasks["total"] != float64(1) || len(items) != 1 || remoteObject(items[0])["job_count"] != float64(2) || remoteObject(items[0])["suggestion_count"] != float64(1) {
 		t.Fatalf("tasks %v", tasks)
 	}
 	results := actor.request("GET", "/manage/providers/tracks/song", nil, 200)
@@ -243,7 +272,7 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 	}
 	actor.request("DELETE", "/lastfm", nil, 200)
 	logs := actor.request("GET", "/manage/diagnostics/events?event=provider.task.finished", nil, 200)
-	if len(logs["items"].([]any)) != 1 {
+	if len(logs["items"].([]any)) != 2 {
 		data, _ := json.Marshal(logs)
 		t.Fatalf("provider trace missing: %s", data)
 	}

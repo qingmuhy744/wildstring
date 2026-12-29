@@ -2654,6 +2654,7 @@
 }
 
 .podcast-catalog-tabs {
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2665,7 +2666,6 @@
 }
 .podcast-catalog-tabs > button {
   position: relative;
-  isolation: isolate;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -2692,7 +2692,6 @@
 .podcasts-actions .podcasts-action-btn {
   white-space: nowrap;
 }
-.podcasts-directory-btn .ui-icon,
 .podcasts-queue-count {
   display: none;
 }
@@ -2702,12 +2701,8 @@
     .podcasts-actions {
       gap: 8px;
     }
-    .podcasts-actions .podcasts-refresh-label,
-    .podcasts-directory-btn span {
+    .podcasts-actions .podcasts-refresh-label {
       display: none;
-    }
-    .podcasts-directory-btn .ui-icon {
-      display: block;
     }
     .podcasts-header-title h1 {
       white-space: nowrap;
@@ -3273,4 +3268,36 @@
   height: 32%;
   max-width: 88px;
   max-height: 88px;
+}
+
+.podcast-library-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.podcast-library-picker :is(strong, select) {
+  color: var(--text);
+  max-width: 20em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.podcast-library-picker select {
+  font-size: inherit;
+  width: auto;
+}
+.podcast-browse {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.podcast-browse .podcast-catalog-tabs {
+  margin: 0;
 }

@@ -22,11 +22,11 @@ const opml = `<?xml version="1.0"?><opml version="2.0"><body>${feeds
 test('OPML 导入先预览、可勾选，再分批导入并逐条显示结果', async ({ page }) => {
   const parsedBodies: string[] = [];
   const batches: string[][] = [];
-  await page.route('**/api/v1/podcasts/opml/parse', async (route: Route) => {
+  await page.route('**/api/v1/podcasts/opml/parse?library_id=family', async (route: Route) => {
     parsedBodies.push(route.request().postDataJSON().content);
     await route.fulfill({ json: { feeds, invalid: 1, duplicates: 2 } });
   });
-  await page.route('**/api/v1/podcasts/opml/import', async (route: Route) => {
+  await page.route('**/api/v1/podcasts/opml/import?library_id=family', async (route: Route) => {
     const urls: string[] = route
       .request()
       .postDataJSON()
@@ -39,7 +39,7 @@ test('OPML 导入先预览、可勾选，再分批导入并逐条显示结果', 
             ? { feed_url: url, status: 'failed', code: 'podcast_feed_fetch_failed' }
             : {
                 feed_url: url,
-                status: 'added',
+                status: url.endsWith('show-4.xml') ? 'pending' : 'added',
                 podcast_id: url,
                 title: feeds.find((f) => f.feed_url === url)!.title,
               },
@@ -69,7 +69,9 @@ test('OPML 导入先预览、可勾选，再分批导入并逐条显示结果', 
   await dialog.getByRole('button', { name: '导入所选（10）' }).click();
 
   const results = dialog.getByRole('region', { name: '导入结果' });
-  await expect(results.getByRole('status')).toHaveText('导入完成：成功 9 个，失败 1 个');
+  await expect(results.getByRole('status')).toHaveText(
+    '导入完成，成功 8 个，待确认 1 个，失败 1 个',
+  );
   expect(batches).toEqual([feeds.slice(1, 11).map((feed) => feed.feed_url)]);
   await expect(results).toContainText('导入节目 3');
   await expect(results).toContainText('失败：无法获取这个 RSS 源，请检查地址或稍后重试。');
@@ -84,10 +86,10 @@ test('导入超过一批时按 10 个一批提交', async ({ page }) => {
     feed_url: `https://feeds.example.com/batch-${index}.xml`,
   }));
   const sizes: number[] = [];
-  await page.route('**/api/v1/podcasts/opml/parse', (route) =>
+  await page.route('**/api/v1/podcasts/opml/parse?library_id=family', (route) =>
     route.fulfill({ json: { feeds: many, invalid: 0, duplicates: 0 } }),
   );
-  await page.route('**/api/v1/podcasts/opml/import', async (route) => {
+  await page.route('**/api/v1/podcasts/opml/import?library_id=family', async (route) => {
     const batch = route.request().postDataJSON().feeds;
     sizes.push(batch.length);
     await route.fulfill({
@@ -116,7 +118,7 @@ test('导入超过一批时按 10 个一批提交', async ({ page }) => {
 });
 
 test('解析失败时显示中文错误', async ({ page }) => {
-  await page.route('**/api/v1/podcasts/opml/parse', (route) =>
+  await page.route('**/api/v1/podcasts/opml/parse?library_id=family', (route) =>
     route.fulfill({ status: 422, json: { detail: 'podcast_opml_empty' } }),
   );
   await login(page);

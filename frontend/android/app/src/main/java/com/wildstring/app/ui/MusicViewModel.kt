@@ -210,7 +210,7 @@ class MusicViewModel @Inject constructor(
 
     val podcastBrowser = PodcastBrowser(viewModelScope, repository.session::cacheScope,
         repository::podcasts, repository::cachedPodcastDetail, repository::podcastDetail,
-        repository::refreshPodcast, repository::refreshAllPodcasts)
+        repository::refreshPodcast)
     private val mutablePosition = MutableStateFlow(0L)
     val position = mutablePosition.asStateFlow()
     private val mutableBuffered = MutableStateFlow(0L)
@@ -814,6 +814,7 @@ class MusicViewModel @Inject constructor(
             val followed = repository.followPodcast(podcast.id, !podcast.followed)
             requireOwner(owner)
             podcastBrowser.followed(podcast.id, followed)
+            repository.clearDiscoveryCache()
             notify(if (followed) AppLanguage.string(R.string.vm_followed_podcast) else AppLanguage.string(R.string.vm_unfollowed_podcast))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { notify(friendlyError(e)) }
@@ -836,6 +837,10 @@ class MusicViewModel @Inject constructor(
         requireOwner(owner)
         val previous = state.value.sharing.data?.spaces
         val changed = previous != null && next.data != null && previous != next.data.spaces
+        if (changed && previous.filter { it.kind == "podcast" } != next.data.spaces.filter { it.kind == "podcast" }) {
+            podcastBrowser.reset()
+            repository.clearDiscoveryCache()
+        }
         mutable.update { it.copy(sharing = next, home = if (changed) null else it.home) }
         if (changed && state.value.kind == "discover") load()
     }

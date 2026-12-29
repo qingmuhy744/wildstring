@@ -1,5 +1,13 @@
 import { expect, type Page, type Route } from '@playwright/test';
-import { login, podcastCatalog, test } from './helpers';
+import {
+  captureThemes,
+  grantRole,
+  login,
+  manageTab,
+  podcastCatalog,
+  section,
+  test,
+} from './helpers';
 
 test.skip(
   process.env.WILDSTRING_TEST_PODCAST !== '1',
@@ -85,8 +93,10 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
     regions.push(new URL(route.request().url()).searchParams.get('region') || 'default');
     return route.fulfill({ json: searchBody('', { regions: ['tw'], results: discoveries }) });
   });
-  await page.route('**/api/v1/podcasts/preview', (route) => route.fulfill({ json: previewBody }));
-  await page.route('**/api/v1/podcasts', (route) => {
+  await page.route('**/api/v1/podcasts/preview?library_id=family', (route) =>
+    route.fulfill({ json: previewBody }),
+  );
+  await page.route('**/api/v1/podcasts?library_id=family', (route) => {
     if (route.request().method() === 'POST') additions++;
     return route.fallback();
   });
@@ -187,12 +197,12 @@ test('预览不落库，确认后带 itunes_id 添加并打开节目', async ({ 
     route.fulfill({ json: searchBody('声东击西') }),
   );
   const previews: unknown[] = [];
-  await page.route('**/api/v1/podcasts/preview', async (route) => {
+  await page.route('**/api/v1/podcasts/preview?library_id=family', async (route) => {
     previews.push(route.request().postDataJSON());
     await route.fulfill({ json: previewBody });
   });
   let created: unknown = null;
-  await page.route('**/api/v1/podcasts', async (route) => {
+  await page.route('**/api/v1/podcasts?library_id=family', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     created = route.request().postDataJSON();
     const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
@@ -222,7 +232,7 @@ test('粘贴 RSS 地址时直接预览，不调用目录搜索', async ({ page }
     searched += 1;
     return route.fulfill({ json: searchBody('x') });
   });
-  await page.route('**/api/v1/podcasts/preview', (route) =>
+  await page.route('**/api/v1/podcasts/preview?library_id=family', (route) =>
     route.fulfill({ json: { ...previewBody, in_catalog: true, catalog_podcast_id: 'radio-test' } }),
   );
   const panel = await openSearch(page);
@@ -261,4 +271,102 @@ test('限流、部分区域失败与无结果都有明确提示', async ({ page 
   await expect(panel.getByRole('status')).toContainText('部分区域暂时无法搜索：中国大陆');
   await input.fill('没有这个节目');
   await expect(panel).toContainText('没有找到与「没有这个节目」相关的节目');
+});
+
+test('切换目标库重读预览，已关注的节目也能向其他库提交入库确认', async ({ page }, info) => {
+  const headers = { 'X-Wildstring-Client': 'web' };
+  await login(page);
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username: 'podcast-curator', password: 'trial-podcast-password', library_ids: [] },
+  });
+  const id = (await created.json()).id;
+  const library = await (
+    await page.request.post('/api/v1/podcast-libraries', { headers, data: { name: '试播库' } })
+  ).json();
+  try {
+    await grantRole(page.request, 'podcast/family', id, 'manager');
+    await grantRole(page.request, 'podcast/' + library.id, id, 'contributor');
+    await page.request.put('/api/v1/sharing/podcast/' + library.id + '/settings', {
+      headers,
+      data: { require_confirmation: true },
+    });
+    const listener = await page.context().browser()!.newPage();
+    try {
+      const auth = await listener.request.post('/api/v1/auth/login', {
+        headers,
+        data: { username: 'podcast-curator', password: 'trial-podcast-password' },
+      });
+      expect(auth.ok()).toBeTruthy();
+      await listener.request.put('/api/v1/podcasts/radio-test/follow', {
+        headers,
+        data: { followed: true },
+      });
+      await listener.route('**/api/v1/podcasts/discover?**', (route) =>
+        route.fulfill({ json: searchBody('') }),
+      );
+      await listener.route('**/api/v1/podcasts/preview?**', (route) => {
+        const family = new URL(route.request().url()).searchParams.get('library_id') === 'family';
+        return route.fulfill({
+          json: {
+            ...previewBody,
+            title: '午后广播测试',
+            in_catalog: family,
+            followed: family,
+            catalog_podcast_id: family ? 'radio-test' : null,
+          },
+        });
+      });
+      await listener.goto('/');
+      await section(listener, '播客');
+      await listener.getByRole('button', { name: '播客库', exact: true }).click();
+      const filter = listener.getByRole('combobox', { name: '筛选', exact: true });
+      await expect(filter).toHaveValue('');
+      const sync = listener.getByRole('button', { name: '同步活跃节目' });
+      await expect(sync).toHaveCount(0);
+      await filter.selectOption(library.id);
+      await expect(sync).toHaveCount(0);
+      await filter.selectOption('family');
+      await listener.route('**/api/v1/podcasts/refresh-all?library_id=family', (route) =>
+        route.fulfill({ json: { refreshed_count: 1, failed_count: 0 } }),
+      );
+      await sync.click();
+      await expect(listener.getByText('已检查 1 档有关注者的节目。')).toBeVisible();
+      await listener.getByRole('button', { name: '+ 添加节目' }).click();
+      const picker = listener.getByRole('combobox', { name: '添加到' });
+      await picker.selectOption('family');
+      await listener
+        .getByLabel('节目名称或 RSS 地址')
+        .fill('https://example.invalid/radio-test.xml');
+      await expect(listener.getByRole('button', { name: /已关注.*打开/ })).toBeVisible();
+      await picker.selectOption(library.id);
+      const submit = listener.getByRole('button', { name: '提交入库确认' });
+      await expect(submit).toBeEnabled();
+      await captureThemes(
+        listener,
+        listener.locator('.podcast-search-preview'),
+        info,
+        'library-submit',
+        { viewport: true },
+      );
+      await submit.click();
+      await expect(listener.getByText(/已提交到「试播库」/)).toBeVisible();
+      await expect(listener.locator('.podcast-meta-card')).toHaveCount(0);
+      const { submissions } = await (await page.request.get('/api/v1/sharing')).json();
+      expect(submissions).toContainEqual(
+        expect.objectContaining({ library_id: library.id, status: 'pending' }),
+      );
+      await manageTab(listener, '库内节目');
+      const scope = listener.getByRole('region', { name: '库内节目' });
+      await expect(scope.getByText('午后广播测试')).toBeVisible();
+      await expect(listener.getByRole('button', { name: '共享音频管理' })).toHaveCount(0);
+      await scope.getByRole('button', { name: '午后广播测试的更多操作' }).click();
+      await expect(listener.getByRole('menuitem', { name: '从库中移除' })).toBeVisible();
+      await expect(listener.getByRole('menuitem', { name: '清理零引用缓存' })).toHaveCount(0);
+    } finally {
+      await listener.close();
+    }
+  } finally {
+    await page.request.delete('/api/v1/podcast-libraries/' + library.id, { headers });
+  }
 });

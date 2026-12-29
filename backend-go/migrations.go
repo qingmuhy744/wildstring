@@ -25,7 +25,8 @@ INSERT INTO user_library_access(user_id,library_id,role)
 INSERT INTO book_library_grants(library_id,user_id,role)
  SELECT l.id,u.id,'manager' FROM book_libraries l CROSS JOIN users u WHERE u.profile='owner'
  ON CONFLICT(library_id,user_id) DO UPDATE SET role='manager';
-INSERT INTO podcast_directory_members(library_id,user_id,role)
+INSERT INTO podcast_libraries(id,name) VALUES('family','家庭播客库') ON CONFLICT DO NOTHING;
+INSERT INTO podcast_library_members(library_id,user_id,role)
  SELECT 'family',id,'manager' FROM users WHERE profile='owner'
  ON CONFLICT(library_id,user_id) DO UPDATE SET role='manager';
 `
@@ -132,6 +133,36 @@ INSERT INTO book_library_grants(library_id,user_id,role)
 ` + grantExistingOwners + `
 ALTER TABLE libraries DROP COLUMN IF EXISTS default_access;
 ALTER TABLE book_libraries DROP COLUMN IF EXISTS default_access;` + missingTrackMigration,
+	},
+	{
+		version: 10, name: "podcast_libraries",
+		sql: `DO $$
+BEGIN
+ IF to_regclass('podcast_directories') IS NOT NULL THEN
+  INSERT INTO podcast_libraries(id,name,require_confirmation)
+   SELECT id,CASE WHEN id='family' AND name='共享播客' THEN '家庭播客库' ELSE name END,require_confirmation
+   FROM podcast_directories ON CONFLICT(id) DO UPDATE SET require_confirmation=excluded.require_confirmation;
+  INSERT INTO podcast_library_members(library_id,user_id,role,displayed)
+   SELECT library_id,user_id,role,displayed FROM podcast_directory_members ON CONFLICT DO NOTHING;
+  INSERT INTO podcast_library_shows(library_id,show_id,added_at)
+   SELECT library_id,show_id,published_at FROM podcast_publications ON CONFLICT DO NOTHING;
+ END IF;
+ INSERT INTO podcast_libraries(id,name) VALUES('family','家庭播客库') ON CONFLICT DO NOTHING;
+ INSERT INTO podcast_library_members(library_id,user_id,role)
+ SELECT 'family',id,'manager' FROM users WHERE profile='owner' ON CONFLICT DO NOTHING;
+ IF to_regclass('podcast_catalog_access') IS NOT NULL THEN
+  INSERT INTO podcast_library_members(library_id,user_id)
+   SELECT DISTINCT 'family',user_id FROM podcast_catalog_access ON CONFLICT DO NOTHING;
+ END IF;
+END $$;
+INSERT INTO podcast_library_members(library_id,user_id)
+ SELECT DISTINCT 'family',user_id FROM podcast_follows ON CONFLICT DO NOTHING;
+INSERT INTO podcast_library_shows(library_id,show_id)
+ SELECT 'family',id FROM podcast_shows ON CONFLICT DO NOTHING;
+UPDATE media_submissions SET status='published', updated_at=now()
+ WHERE kind='podcast' AND status='pending' AND EXISTS(
+ SELECT FROM podcast_library_shows p WHERE p.library_id=media_submissions.library_id AND p.show_id=data->>'show_id');
+DROP TABLE IF EXISTS podcast_catalog_access,podcast_catalog_settings,podcast_publications,podcast_directory_members,podcast_directories;`,
 	},
 }
 

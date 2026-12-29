@@ -17,8 +17,6 @@ interface Api {
     @POST("api/v1/books/{id}/trash") suspend fun trashBook(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject())
     @GET("api/v1/books/trash") suspend fun bookTrash(@Tag owner: RequestOwner): BookItems<TrashedBook>
     @POST("api/v1/books/{id}/restore") suspend fun restoreBook(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject())
-    @POST("api/v1/podcasts/{id}/share") suspend fun sharePodcast(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject()): JsonObject
-    @DELETE("api/v1/sharing/podcasts/{id}") suspend fun unsharePodcast(@Path("id") id: String, @Tag owner: RequestOwner)
 
     @PUT("api/v1/sharing/{kind}/{id}/display") suspend fun setDisplay(
         @Path("kind") kind: String, @Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
@@ -251,19 +249,17 @@ interface Api {
         @Part file: okhttp3.MultipartBody.Part,
         @Tag owner: RequestOwner,
     ): JsonObject
-    @GET("api/v1/podcasts") suspend fun podcasts(@Query("followed") followed: Boolean? = null): List<PodcastSummary>
+    @GET("api/v1/podcasts") suspend fun podcasts(): List<PodcastSummary>
     @GET("api/v1/podcasts/publishers") suspend fun podcastPublishers(@Tag owner: RequestOwner): List<PodcastPublisher>
     @GET("api/v1/podcasts/publishers/{id}") suspend fun podcastPublisher(@Path("id") id: String, @Tag owner: RequestOwner): PodcastPublisherDetail
     @PUT("api/v1/podcasts/{id}/publisher") suspend fun assignPodcastPublisher(@Path("id") id: String,
         @Body body: PodcastPublisherAssignment, @Tag owner: RequestOwner): PodcastDetail
     @POST("api/v1/podcasts/episodes/{id}/download") suspend fun savePodcastEpisode(@Path("id") id: String, @Tag owner: RequestOwner): PodcastSaveResult
     @DELETE("api/v1/podcasts/episodes/{id}/download") suspend fun releasePodcastEpisode(@Path("id") id: String, @Tag owner: RequestOwner): PodcastSaveResult
-    @GET("api/v1/podcasts/catalog-settings") suspend fun podcastCatalogPolicy(@Tag owner: RequestOwner): PodcastCatalogPolicy
-    @POST("api/v1/podcasts") suspend fun subscribePodcast(@Body body: PodcastSubscribeRequest, @Tag owner: RequestOwner): PodcastDetail
+    @POST("api/v1/podcasts") suspend fun addPodcast(@Query("library_id") libraryId: String, @Body body: PodcastSubscribeRequest, @Tag owner: RequestOwner): PodcastAddResult
     @GET("api/v1/podcasts/{id}") suspend fun podcastDetail(@Path("id") id: String): PodcastDetail
     @GET("api/v1/podcasts/episodes/{id}") suspend fun podcastEpisode(@Path("id") id: String): PodcastEpisode
-    @POST("api/v1/podcasts/{id}/refresh") suspend fun refreshPodcast(@Path("id") id: String): PodcastDetail
-    @POST("api/v1/podcasts/refresh-all") suspend fun refreshAllPodcasts(): JsonObject
+    @POST("api/v1/podcasts/{id}/refresh") suspend fun refreshPodcast(@Path("id") id: String, @Query("library_id") libraryId: String, @Tag owner: RequestOwner): PodcastDetail
     @GET("api/v1/podcasts/resume-mode") suspend fun podcastResumeMode(@Tag owner: RequestOwner): PodcastResumeMode
     @PUT("api/v1/podcasts/resume-mode") suspend fun updatePodcastResumeMode(@Body body: PodcastResumeMode, @Tag owner: RequestOwner): PodcastResumeMode
     @GET("api/v1/podcasts/episodes/{id}/progress") suspend fun podcastProgress(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeProgress
@@ -273,11 +269,11 @@ interface Api {
     ): EpisodeProgress
     @GET("api/v1/podcasts/{id}/download-settings") suspend fun podcastDownloadSettings(@Path("id") id: String, @Tag owner: RequestOwner): PodcastDownloadSettings
     @PUT("api/v1/podcasts/{id}/download-settings") suspend fun updatePodcastDownloadSettings(@Path("id") id: String, @Body body: PodcastDownloadSettingsUpdate, @Tag owner: RequestOwner): PodcastDownloadSettings
-    @PUT("api/v1/podcasts/{id}/settings") suspend fun updatePodcastServerSettings(@Path("id") id: String, @Body body: PodcastServerSettingsUpdate, @Tag owner: RequestOwner): PodcastDetail
-    @GET("api/v1/podcasts/downloads/queue") suspend fun podcastDownloadQueue(@Tag owner: RequestOwner): PodcastDownloadQueueInfo
+    @PUT("api/v1/podcasts/{id}/settings") suspend fun updatePodcastServerSettings(@Path("id") id: String, @Query("library_id") libraryId: String, @Body body: JsonObject, @Tag owner: RequestOwner): PodcastDetail
+    @GET("api/v1/podcasts/downloads/queue") suspend fun podcastDownloadQueue(@Query("library_id") libraryId: String, @Tag owner: RequestOwner): PodcastDownloadQueueInfo
     @GET("api/v1/podcasts/downloads/mine") suspend fun myPodcastDownloadQueue(@Tag owner: RequestOwner): PodcastDownloadQueueInfo
-    @POST("api/v1/podcasts/downloads/retry-failed") suspend fun retryFailedPodcastDownloads(@Tag owner: RequestOwner): PodcastRetryFailedResult
-    @POST("api/v1/podcasts/downloads/clear-completed") suspend fun clearCompletedPodcastDownloads(@Tag owner: RequestOwner): JsonObject
+    @POST("api/v1/podcasts/downloads/retry-failed") suspend fun retryFailedPodcastDownloads(@Query("library_id") libraryId: String, @Tag owner: RequestOwner): PodcastRetryFailedResult
+    @POST("api/v1/podcasts/downloads/clear-completed") suspend fun clearCompletedPodcastDownloads(@Query("library_id") libraryId: String, @Tag owner: RequestOwner): JsonObject
     @GET("api/v1/podcasts/playback-settings") suspend fun podcastPlaybackSettings(@Tag owner: RequestOwner): PodcastPlaybackSettings
     @PUT("api/v1/podcasts/playback-settings") suspend fun updatePodcastPlaybackSettings(@Body body: PodcastPlaybackSettingsUpdate, @Tag owner: RequestOwner): PodcastPlaybackSettings
     @GET("api/v1/podcasts/queue") suspend fun podcastQueue(@Tag owner: RequestOwner): PodcastQueueSnapshot

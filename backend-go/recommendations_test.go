@@ -433,7 +433,8 @@ func TestRecommendationHome(t *testing.T) {
  VALUES ('old',0,'a',1,1,'a.mp3','a.mp3',5000,'mp3',1,0,'One');
  INSERT INTO book_listening_progress VALUES('old','u','{"chapter_index":0,"book_position_ms":1200,"updated_at":3,"completed":false}',1,'s','d',1);
  INSERT INTO podcast_shows(id,title,metadata) VALUES ('p','Show','{}'),('not-followed','Other','{}');
- INSERT INTO podcast_catalog_access VALUES('u','p'),('u','not-followed');
+ INSERT INTO podcast_library_members(library_id,user_id) VALUES('family','u');
+ INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family','p'),('family','not-followed');
  INSERT INTO podcast_follows VALUES('u','p');
  INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES
  ('e','p','e',now(),'{"title":"Continue"}'),('update','p','up',now(),'{"title":"Update"}'),('outside','not-followed','un',now(),'{}');
@@ -471,7 +472,7 @@ func TestRecommendationHome(t *testing.T) {
 	}
 	exec(`UPDATE book_listening_progress SET state=state||'{"completed":true}' WHERE book_id='old';
  UPDATE user_library_access SET displayed=false WHERE user_id='u';
- DELETE FROM podcast_catalog_access WHERE user_id='u';`)
+ DELETE FROM podcast_library_members WHERE user_id='u';`)
 	h = home()
 	if h.Track != nil || h.PositionMS != 0 || len(h.Albums) != 0 ||
 		h.Episode != nil || len(h.Episodes) != 0 || h.Book["resume_kind"] != "reading" {

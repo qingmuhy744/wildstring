@@ -101,7 +101,7 @@ func (s *server) computeAccess(r *http.Request, u user) (string, error) {
 		request.SetPathValue("book", book)
 		return "", s.requireBookAccess(request, u, "edit")
 	}
-	return "", requirePodcastEpisodeEditor(ctx, s.db, u, episode)
+	return "", requirePodcastEpisodeRole(ctx, s.db, u, episode, true)
 }
 func (s *server) computeJob(w http.ResponseWriter, r *http.Request, u user) error {
 	library, err := s.computeAccess(r, u)

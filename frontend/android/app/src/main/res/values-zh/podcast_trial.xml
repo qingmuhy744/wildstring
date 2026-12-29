@@ -3,4 +3,16 @@
     <string name="pod_pub_browse">查看同一出品方的节目</string>
     <string name="pod_queue_pick">从关注的节目中添加单集</string>
     <string name="pod_queue_pick_action">选单集</string>
+    <string name="podcast_target">添加到</string>
+    <string name="podcast_all_libraries">全部播客库</string>
+    <string name="podcast_library">播客库</string>
+    <string name="podcast_library_empty">库里还没有节目。</string>
+    <string name="podcast_no_access">暂无可访问的播客库，请联系服务器所有者。</string>
+    <string name="podcast_choose_display">请在「内容显示」中勾选要浏览的播客库。</string>
+    <string name="podcast_browse">浏览播客库</string>
+    <string name="podcast_edit_info">编辑节目资料</string>
+    <string name="podcast_name">节目名称</string>
+    <string name="podcast_description">节目简介</string>
+    <string name="podcast_shared_info">资料修改会同步到收录此节目的其他库。</string>
+    <string name="podcast_sync_source">同步节目源</string>
 </resources>

@@ -218,7 +218,8 @@
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
               "pm.collectionVariables.set('saver_username',pm.response.json().username);",
-              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));"
+              "pm.test('Regular account', () => pm.expect(pm.response.json().profile).to.eql('user'));",
+              "pm.collectionVariables.set('saver_id',pm.response.json().id);"
             ]
           }
         }
@@ -367,68 +368,6 @@
       ]
     },
     {
-      "name": "09c Read personal addition policy",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "X-Wildstring-Client",
-            "value": "web"
-          }
-        ],
-        "url": "{{base_url}}/api/v1/podcasts/catalog-settings"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('catalog_version',pm.response.json().version);"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "09d Allow member personal additions",
-      "request": {
-        "method": "PUT",
-        "header": [
-          {
-            "key": "X-Wildstring-Client",
-            "value": "web"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "url": "{{base_url}}/api/v1/podcasts/catalog-settings",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"version\": {{catalog_version}}, \"allow_user_subscriptions\": true}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));"
-            ]
-          }
-        }
-      ]
-    },
-    {
       "name": "10 Owner logout",
       "request": {
         "method": "POST",
@@ -514,7 +453,31 @@
       ]
     },
     {
-      "name": "11b Member adds existing feed to personal catalogue",
+      "name": "11b Sign out before grant",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/logout"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11c Owner grants podcast access",
       "request": {
         "method": "POST",
         "header": [
@@ -527,10 +490,10 @@
             "value": "application/json"
           }
         ],
-        "url": "{{base_url}}/api/v1/podcasts",
+        "url": "{{base_url}}/api/v1/auth/login",
         "body": {
           "mode": "raw",
-          "raw": "{\"feed_url\": \"https://fixture.example/rss\"}",
+          "raw": "{\"username\": \"admin\", \"password\": \"disposable-storage-check-password\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -544,15 +507,149 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
-              "pm.test('existing programme is followed',()=>pm.expect(pm.response.json().podcast.followed).to.eql(true));"
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
             ]
           }
         }
       ]
     },
     {
-      "name": "11c Playback reuses shared bytes for the member",
+      "name": "11d Grant family viewer role",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/sharing/podcast/family/members/{{saver_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"role\": \"viewer\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11e Owner signs out after grant",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/logout"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11f Login family viewer",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\": \"{{saver_username}}\", \"password\": \"disposable-saver-password\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11g Viewer follows the existing show",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Wildstring-Client",
+            "value": "web"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/podcasts/storage-resource-fixture/follow",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"followed\": true}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11h Playback reuses shared bytes for the member",
       "request": {
         "method": "GET",
         "header": [
@@ -580,7 +677,7 @@
       ]
     },
     {
-      "name": "11d Playback cache enters personal downloads without manual retention",
+      "name": "11i Playback cache is independent of explicit saves",
       "request": {
         "method": "GET",
         "header": [

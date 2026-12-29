@@ -13,6 +13,8 @@ import androidx.test.runner.lifecycle.Stage
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.wildstring.app.data.EpisodeProgress
+import com.wildstring.app.data.LibraryRole
+import com.wildstring.app.data.PodcastLibrary
 import com.wildstring.app.data.PodcastDetail
 import com.wildstring.app.data.PodcastEpisode
 import com.wildstring.app.data.PodcastProgressUpdate
@@ -108,6 +110,7 @@ class PodcastQueueDetailLayoutTest {
             coverUrl = "", description = "用于待播布局验证的节目简介。", followed = true,
             totalEpisodes = maxOf(3, queued), unplayedEpisodes = maxOf(3, queued),
             canEdit = canEdit,
+            libraries = listOf(PodcastLibrary("family", "家庭电台", if (canEdit) LibraryRole.Editor else LibraryRole.Viewer)),
             publisher = if (linked) PodcastPublisher("studio", "合成主播") else null,
         )
         // episode-1 is half listened: its progress bar must not squeeze the title.
@@ -118,6 +121,7 @@ class PodcastQueueDetailLayoutTest {
                 pubDate = "2026-11-${11 + it}T00:00:00Z", positionSeconds = if (it == 1) 900 else 0,
             )
         }
+        @Volatile var shows = listOf(show)
         @Volatile var onQueueRead: (() -> Unit)? = null
         @Volatile private var queue = gson.toJson(PodcastQueueSnapshot(
             version = 1, deviceId = "qa", items = episodes.take(queued).map { PodcastQueueItem(it.id) },
@@ -142,7 +146,7 @@ class PodcastQueueDetailLayoutTest {
                         path == "/api/v1/podcasts/publishers/studio" -> json(
                             gson.toJson(mapOf("publisher" to show.publisher, "podcasts" to listOf(show, show.copy(id = "show-1", title = "同出品方新节目"))))
                         )
-                        path == "/api/v1/podcasts" -> json(gson.toJson(listOf(show)))
+                        path == "/api/v1/podcasts" -> json(gson.toJson(shows))
                         path == "/api/v1/podcasts/show-0" -> json("""{"podcast":${gson.toJson(show)},"episodes":${gson.toJson(episodes)}}""")
                         path.endsWith("/resume-mode") -> json("""{"resume_mode":"auto"}""")
                         path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"queue-playback\"")
@@ -169,7 +173,7 @@ class PodcastQueueDetailLayoutTest {
                             queue = """{"version":${body.get("version").asInt + 1},"device_id":"qa","items":$items}"""
                             json(queue)
                         } else json(queue).also { onQueueRead?.invoke() }
-                        path.endsWith("/catalog-settings") -> json("""{"can_add":false,"version":1}""")
+                        path.endsWith("/sharing") -> json("""{"spaces":[{"id":"family","name":"家庭电台","kind":"podcast","role":"viewer","displayed":true}]}""")
                         path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
                         path.endsWith("/tracks") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                         path.endsWith("/artists") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
@@ -300,6 +304,12 @@ class PodcastQueueDetailLayoutTest {
                     compose.onNodeWithText(uiString(R.string.pod_scr_unfollow_show)).assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.pod_pub_set)).assertIsDisplayed()
                     capture("show-actions-$width-$mode")
+                    compose.onNodeWithText(uiString(R.string.podcast_sync_source)).assertDoesNotExist()
+                    compose.onNodeWithText(uiString(R.string.podcast_edit_info)).performClick()
+                    compose.onNodeWithText(uiString(R.string.podcast_name)).assertIsDisplayed()
+                    capture("show-edit-$width-$mode")
+                    compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                    anchor.performClick()
                     compose.onNodeWithText(uiString(R.string.pod_pub_set)).performClick()
                     compose.onNodeWithText(uiString(R.string.pod_pub_dialog_title)).assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.pod_pub_cancel)).performClick()
@@ -384,7 +394,9 @@ class PodcastQueueDetailLayoutTest {
             appearance(vm, "dark")
             capture("podcast-queue-empty-dark")
             val other = fixture.show.copy(id = "other", title = "另一档节目")
-            compose.runOnIdle { vm.podcastBrowser.remember(PodcastDetail(other)) }
+            fixture.shows = listOf(fixture.show, other)
+            compose.runOnIdle { vm.podcastBrowser.reloadList() }
+            compose.waitUntil(10_000) { vm.podcastBrowser.state.value.podcasts.size == 2 }
             compose.onNodeWithText(uiString(R.string.podcast_select_show)).performClick()
             compose.onNode(hasText(fixture.show.title) and hasAnyAncestor(isPopup())).performClick()
             compose.onNodeWithTag("podcast-queue-rules").performClick()
@@ -410,9 +422,9 @@ class PodcastQueueDetailLayoutTest {
                 vm.podcastBrowser.followed(other.id, false)
                 vm.removePodcastQueueEpisode(latest.id)
             }
-            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.pod_exp_title)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.pod_exp_title)).performClick()
-            compose.onNodeWithTag("podcast-explore").assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.podcast_browse_shows)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.podcast_browse_shows)).performClick()
+            compose.onNodeWithTag("library-show-${fixture.show.id}").assertIsDisplayed()
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system"); vm.settings.orientation("auto") }
         } }

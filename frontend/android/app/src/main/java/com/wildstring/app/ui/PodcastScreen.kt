@@ -58,8 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.text.HtmlCompat
-import com.wildstring.app.data.Sharing
-import com.wildstring.app.data.LibraryRole
 import com.wildstring.app.data.mayAdd
 import com.wildstring.app.data.PodcastDetail
 import com.wildstring.app.data.PodcastEpisode
@@ -136,25 +134,21 @@ fun PodcastChannelPage(
     var exploring by remember(owner) { mutableStateOf(false) }
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
-    var canAddPodcast by key(owner) { rememberSaveable { mutableStateOf(false) } }
     val sharing = state.sharing
-    val directory = sharing.data?.directory?.takeIf { it.displayed }
-    var directoryOpen by rememberSaveable(owner) { mutableStateOf(false) }
-    if (directoryOpen) SharedShowsDialog(
-        sharing, retry = { vm.refreshSharing() },
-        close = { directoryOpen = false },
-        select = { id -> directoryOpen = false; vm.openPodcast(id) },
+    val libraries = sharing.data?.spaces.orEmpty().filter { it.kind == "podcast" }
+    val displayed = libraries.filter { it.displayed }
+    val targets = libraries.filter { it.role.mayAdd }
+    var browsing by rememberSaveable(owner) { mutableStateOf(false) }
+    if (browsing) PodcastLibraryDialog(
+        displayed, podcasts, browser.listLoading || sharing.data == null, sharing.error ?: browser.listError,
+        retry = { vm.refreshSharing(); vm.podcastBrowser.reloadList() },
+        close = { browsing = false },
+        select = { id -> browsing = false; vm.openPodcast(id) },
     )
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val currentPending = currentEpisode?.takeIf { it in queuedEpisodes && vm.followsPodcastQueue }
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
-    LaunchedEffect(owner, browser.listLoading) {
-        try {
-            val policy = vm.repository.podcastCatalogPolicy()
-            if (owner == vm.repository.session.cacheScope()) canAddPodcast = policy.canAdd
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { canAddPodcast = false }
-    }
+    LaunchedEffect(owner) { vm.refreshSharing() }
     BackHandler(enabled = selectedId == null && selectedPublisher != null) { closePublisher() }
 
     LaunchedEffect(owner, browser.listLoaded) { vm.podcastBrowser.ensureList() }
@@ -182,16 +176,19 @@ fun PodcastChannelPage(
                                 listState = subscriptions,
                                 podcasts = podcasts.filter { it.followed },
                                 selectedId = selectedId,
-                                onDirectory = if (directory != null) ({ directoryOpen = true; vm.refreshSharing() }) else null,
-                                canAdd = canAddPodcast,
+                                onLibrary = { browsing = true },
+                                librariesEmpty = libraries.isEmpty(),
+                                displayed = displayed.isNotEmpty(),
+                                canAdd = targets.isNotEmpty(),
                                 onFollow = vm::togglePodcastFollow,
                                 onAutoDownload = { autoDownloadPodcast = it },
-                                loading = loading,
-                                loadError = browser.listError.takeIf { browser.owner == owner },
+                                loading = loading || (sharing.data == null && sharing.error == null),
+                                loadError = sharing.error ?: browser.listError.takeIf { browser.owner == owner },
                                 onSelect = { vm.openPodcast(it.id) },
                                 onExplore = { exploring = true },
                                 onRefreshAll = {
-                                    vm.podcastBrowser.reloadList(synchronize = false)
+                                    vm.refreshSharing()
+                                    vm.podcastBrowser.reloadList()
                                     vm.refreshPodcastCloud()
                                 },
                                 queueHeader = {
@@ -219,14 +216,14 @@ fun PodcastChannelPage(
                                     PodcastDetailView(
                                         vm = vm,
                                         podcast = selectedPodcast,
-                                        sharing = sharing.data,
                                         detail = selectedDetail,
                                         positions = positions,
                                         loading = detailLoading,
                                         loadError = browser.detailErrors[selectedPodcast.id].takeIf { browser.owner == owner },
                                         onBack = vm::back,
                                         showBack = !split,
-                                        onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
+                                        onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id) },
+                                        onSync = { library -> vm.podcastBrowser.refresh(selectedPodcast.id, library) },
                                         onPlayEpisode = { ep ->
                                             if (ep.id == currentEpisode) vm.toggle() else vm.playPodcastEpisode(ep, selectedPodcast)
                                         },
@@ -252,7 +249,7 @@ fun PodcastChannelPage(
                                         onRetryPreference = vm::refreshPodcastQueuePreferences,
                                         onFollow = { vm.togglePodcastFollow(selectedPodcast) },
                                         onAutoDownload = { autoDownloadPodcast = selectedPodcast },
-                                        onReadDownloads = { vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
+                                        onReadDownloads = { vm.podcastBrowser.refresh(selectedPodcast.id) },
                                         onSaveEpisode = { episode -> scope.launch {
                                             try {
                                                 val result = vm.repository.savePodcastEpisode(episode.id, !episode.resourceSaved)
@@ -300,14 +297,14 @@ fun PodcastChannelPage(
 
         autoDownloadPodcast?.let { podcast ->
             PodcastDownloadSettingsDialog(vm, podcast, onDismiss = { autoDownloadPodcast = null }, onSaved = {
-                vm.podcastBrowser.refresh(podcast.id, synchronize = false)
+                vm.podcastBrowser.refresh(podcast.id)
                 vm.notify(AppLanguage.string(R.string.pod_scr_download_settings_saved))
             })
         }
-        if (exploring) key(owner) {
-            PodcastExploreDialog(vm, canAddPodcast, onDismiss = { exploring = false }) { id ->
+        if (exploring && targets.isNotEmpty()) key(owner) {
+            PodcastExploreDialog(vm, targets, onDismiss = { exploring = false }) { id ->
                 exploring = false
-                vm.podcastBrowser.reloadList(synchronize = false)
+                vm.podcastBrowser.reloadList()
                 vm.openPodcast(id)
             }
         }
@@ -325,7 +322,7 @@ fun PodcastChannelPage(
                     if (!phone) showQueueSheet = false
                 },
                 onUpdateShowDelivery = { podcastId, action -> vm.updatePodcastShowPreference(podcastId, action, 3) },
-                onBrowse = { showQueueSheet = false; exploring = true },
+                onBrowse = { showQueueSheet = false; browsing = true },
                 onRetry = vm::retryPodcastQueueSync,
             )
         }
@@ -951,7 +948,7 @@ private fun PodcastQueuePicker(
         if (shows.isEmpty()) {
             if (listError == null) {
                 Text(stringResource(R.string.pod_scr_no_followed_shows_yet), style = MaterialTheme.typography.bodyMedium)
-                FilledTonalButton(onClick = onBrowse) { Text(stringResource(R.string.pod_exp_title)) }
+                FilledTonalButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
             }
             return@Column
         }
@@ -989,14 +986,14 @@ private fun PodcastQueuePicker(
         val episodes = browser.details[id]?.episodes
         val recent = remember(episodes) { sortedPodcastEpisodes(episodes.orEmpty(), descending = true).take(2) }
         browser.detailErrors[id]?.let {
-            PodcastStatusCard(it, { vm.podcastBrowser.refresh(id, synchronize = false) }, stringResource(R.string.retry), "podcast-queue-episodes-error")
+            PodcastStatusCard(it, { vm.podcastBrowser.refresh(id) }, stringResource(R.string.retry), "podcast-queue-episodes-error")
         }
         if (recent.isEmpty()) {
             if (!loaded || id in browser.loadingDetails) {
                 repeat(2) { SkeletonLine(widthFraction = .75f) }
             } else if (id !in browser.detailErrors) {
                 Text(stringResource(R.string.pod_scr_no_episodes), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onBrowse) { Text(stringResource(R.string.pod_exp_title)) }
+                TextButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
             }
         }
         val queueButton = rememberEpisodeQueueButton()
@@ -1116,7 +1113,9 @@ private fun PodcastListView(
     vm: MusicViewModel,
     listState: LazyListState,
     podcasts: List<PodcastSummary>,
-    onDirectory: (() -> Unit)?,
+    onLibrary: () -> Unit,
+    librariesEmpty: Boolean,
+    displayed: Boolean,
     canAdd: Boolean,
     onFollow: (PodcastSummary) -> Unit,
     onAutoDownload: (PodcastSummary) -> Unit,
@@ -1143,16 +1142,16 @@ private fun PodcastListView(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            if (onDirectory != null) IconButton(onDirectory, Modifier.testTag("podcast-directory")) {
-                Icon(Icons.Default.PeopleOutline, stringResource(R.string.sharing_directory))
+            if (displayed && (podcasts.isNotEmpty() || loading)) IconButton(onLibrary, Modifier.testTag("podcast-library")) {
+                Icon(Icons.Default.LibraryMusic, stringResource(R.string.podcast_library))
             }
-            if (podcasts.isNotEmpty() || loading || loadError != null) FilledTonalIconButton(
+            if (canAdd) FilledTonalIconButton(
                 onClick = onExplore,
                 modifier = Modifier.size(48.dp).testTag("podcast-open-explore"),
             ) {
                 Icon(
-                    if (canAdd) Icons.Default.Add else Icons.Default.Search,
-                    contentDescription = if (canAdd) stringResource(R.string.pod_scr_explore_and_add) else stringResource(R.string.pod_scr_explore),
+                    Icons.Default.Add,
+                    contentDescription = stringResource(R.string.pod_scr_explore_and_add),
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -1186,8 +1185,12 @@ private fun PodcastListView(
                 }
                 if (podcasts.isEmpty() && !loading && loadError == null) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(R.string.pod_scr_no_followed_shows_yet))
-                        TextButton(onExplore, Modifier.testTag("podcast-open-explore")) { Text(if (canAdd) stringResource(R.string.pod_scr_explore_or_add) else stringResource(R.string.pod_scr_explore_trending)) }
+                        Text(stringResource(when {
+                            librariesEmpty -> R.string.podcast_no_access
+                            !displayed -> R.string.podcast_choose_display
+                            else -> R.string.pod_scr_no_followed_shows_yet
+                        }))
+                        if (displayed) TextButton(onLibrary, Modifier.testTag("podcast-library")) { Text(stringResource(R.string.podcast_browse)) }
                     }
                 }
                 items(podcasts, key = { it.id }) { podcast ->
@@ -1346,7 +1349,7 @@ private fun sortedPodcastEpisodes(list: List<PodcastEpisode>, descending: Boolea
 @Composable
 private fun PodcastDetailView(
     vm: MusicViewModel,
-    sharing: Sharing?,
+    onSync: (String) -> Unit,
     podcast: PodcastSummary,
     detail: PodcastDetail?,
     positions: Map<String, EpisodeProgress>,
@@ -1395,13 +1398,8 @@ private fun PodcastDetailView(
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val shareTitle = stringResource(R.string.pod_scr_share_show)
-    val directory = sharing?.directory
-    val listed = sharing?.podcasts?.any { it.id == podcast.id } == true
-    val canShare = directory != null && if (listed) directory.role == LibraryRole.Manager
-        else directory.role.mayAdd && podcast.canShare
-    var publishing by rememberSaveable(podcast.id) { mutableStateOf(false) }
-    if (publishing && canShare) ShareShowDialog(vm, podcast, directory, listed,
-        close = { publishing = false }, changed = { vm.refreshSharing() })
+    var editingInfo by rememberSaveable(podcast.id) { mutableStateOf(false) }
+    if (editingInfo && podcast.canEdit) PodcastInfoDialog(vm, podcast) { editingInfo = false }
     var headerActionsExpanded by rememberSaveable(podcast.id) { mutableStateOf(false) }
     var editingPublisher by remember(podcast.id) { mutableStateOf(false) }
 
@@ -1447,12 +1445,19 @@ private fun PodcastDetailView(
                     onDismissRequest = { headerActionsExpanded = false },
                     modifier = Modifier.testTag("podcast-show-actions-menu"),
                 ) {
-                    if (canShare) DropdownMenuItem(
-                        text = { Text(stringResource(if (listed) R.string.sharing_unlist else R.string.sharing_list)) },
-                        leadingIcon = { Icon(Icons.Default.PeopleOutline, null) },
-                        onClick = { headerActionsExpanded = false; publishing = true },
-                        modifier = Modifier.testTag("podcast-share"),
+                    if (podcast.canEdit) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.podcast_edit_info)) },
+                        leadingIcon = { Icon(Icons.Default.Edit, null) },
+                        onClick = { headerActionsExpanded = false; editingInfo = true },
                     )
+                    podcast.managedLibrary?.let { library ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.podcast_sync_source)) },
+                            leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                            onClick = { headerActionsExpanded = false; onSync(library.id) },
+                            enabled = !loading,
+                        )
+                    }
                     DropdownMenuItem(text = { Text(stringResource(R.string.pod_scr_share_show)) }, onClick = {
                         headerActionsExpanded = false
                         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, podcast.title + " · " + podcast.feedUrl)

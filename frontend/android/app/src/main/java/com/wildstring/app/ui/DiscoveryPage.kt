@@ -70,7 +70,6 @@ internal fun DiscoveryPage(
     val book = home?.resumeBook
     val resumeCount = listOfNotNull(track, episode, book).size
     val empty = !music && resumeCount == 0 && home?.episodes.isNullOrEmpty() && home?.books.isNullOrEmpty()
-    // Personal subscriptions remain visible even when the shared directory is hidden.
     val hidden = empty && !spaces.isNullOrEmpty() && spaces.none { it.displayed }
     val dailyState by vm.daily.collectAsStateWithLifecycle()
     val owner = vm.repository.session.cacheScope()

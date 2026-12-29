@@ -71,7 +71,7 @@ func openParityTestDB(t *testing.T) (*server, *http.ServeMux, user, string) {
 	}
 	t.Cleanup(db.Close)
 
-	if _, err := db.Exec(ctx, applicationSchema); err != nil {
+	if _, err := db.Exec(ctx, applicationSchema+`INSERT INTO podcast_libraries(id,name) VALUES('family','Family') ON CONFLICT DO NOTHING;`); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
 
@@ -458,7 +458,7 @@ func TestComputeWorkersRequiresTrackIDAndReviewToolsWired(t *testing.T) {
 			t.Fatalf("expected review tool %q registered in agentTools", toolName)
 		}
 	}
-	if _, err := s.db.Exec(ctx, `INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family',$1,'editor') ON CONFLICT DO NOTHING`, u.ID); err != nil {
+	if _, err := s.db.Exec(ctx, `INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('family',$1,'editor') ON CONFLICT DO NOTHING`, u.ID); err != nil {
 		t.Fatal(err)
 	}
 	u.editsPodcasts = true

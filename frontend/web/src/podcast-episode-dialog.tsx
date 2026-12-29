@@ -51,7 +51,9 @@ export function PodcastEpisodeDialog({
       ref={dialog}
       className="podcast-episode-dialog"
       aria-labelledby="podcast-episode-heading"
-      onCancel={onClose}
+      onCancel={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           const bounds = event.currentTarget.getBoundingClientRect();

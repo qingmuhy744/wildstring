@@ -208,7 +208,7 @@
   margin: 0 0 0.75em;
 }
 
-.episode-dialog-description :last-child {
+.episode-dialog-description :last-child:not(dialog) {
   margin-bottom: 0;
 }
 

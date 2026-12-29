@@ -39,7 +39,6 @@ func TestBrowserFixture(t *testing.T) {
 	s.transcoding = newTranscodeCache(ctx, s.db, filepath.Join(s.media.Name(), "cache", "transcoding"))
 	must(s.startDiagnostics(ctx, ctx))
 	must(bootstrapOwner(ctx, s.db, "disposable-browser-test-password"))
-	sql("INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','admin','manager')")
 	var err error
 	s.dummyHash, err = hashPassword("unused-browser-password")
 	must(err)
@@ -60,8 +59,7 @@ func TestBrowserFixture(t *testing.T) {
 		show := func(id, name, author string) {
 			feed := "https://example.invalid/" + id + ".xml"
 			sql("INSERT INTO podcast_shows(id,title,feed_url,metadata) VALUES($1,$2,$3,$4)", id, name, feed, object{"author": author, "description": "", "download_policy": "none", "retention_policy": "keep", "auto_update": false, "update_interval_minutes": 60, "feed_url": feed, "created_at": "2026-01-01T00:00:00Z"})
-			sql("INSERT INTO podcast_catalog_access(user_id,show_id) VALUES('admin',$1)", id)
-			sql("INSERT INTO podcast_publications(library_id,show_id,title) VALUES('family',$1,$2)", id, name)
+			sql("INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family',$1)", id)
 		}
 		show("radio-test", "午后广播测试", "撒野测试")
 		if on("PUBLISHERS") {

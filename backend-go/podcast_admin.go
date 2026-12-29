@@ -3,23 +3,37 @@ package main
 import (
 	"context"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func (s *server) registerPodcastAdmin(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/podcast-libraries", s.protected(s.createPodcastLibrary))
+	mux.HandleFunc("DELETE /api/v1/podcast-libraries/{library}", s.protected(s.deletePodcastLibrary))
+	mux.HandleFunc("GET /api/v1/manage/podcasts", s.protected(s.managePodcasts))
 	mux.HandleFunc("DELETE /api/v1/podcasts/{show}", s.protected(s.deletePodcast))
 	mux.HandleFunc("POST /api/v1/podcasts/downloads/retry-failed", s.protected(s.retryPodcastDownloads))
 	mux.HandleFunc("POST /api/v1/podcasts/downloads/clear-completed", s.protected(s.clearPodcastDownloads))
 }
 
-func (s *server) retryPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+func (s *server) podcastTaskLibraries(r *http.Request, u user) ([]string, error) {
+	var ids []string
+	err := s.db.QueryRow(r.Context(), `SELECT ARRAY(SELECT l.id FROM podcast_libraries l LEFT JOIN podcast_library_members g
+ ON g.library_id=l.id AND g.user_id=$1 WHERE ($2 OR g.role='manager') AND ($3='' OR l.id=$3))`, u.ID, u.Profile == "owner", r.URL.Query().Get("library_id")).Scan(&ids)
+	if err == nil && len(ids) == 0 && (u.Profile != "owner" || r.URL.Query().Get("library_id") != "") {
+		return nil, failure(403, "podcast_catalog_management_required")
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE podcast_download_jobs SET status='queued',queued_at=now(),error=NULL WHERE status='failed'`)
+	return ids, err
+}
+
+func (s *server) retryPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
+	ids, err := s.podcastTaskLibraries(r, u)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.Exec(r.Context(), `UPDATE podcast_download_jobs SET status='queued',queued_at=now(),error=NULL WHERE status='failed'
+ AND episode_id IN (SELECT e.id FROM podcast_episodes e JOIN podcast_library_shows p ON e.show_id=p.show_id WHERE p.library_id=ANY($1))`, ids)
 	if err != nil {
 		return err
 	}
@@ -28,70 +42,15 @@ func (s *server) retryPodcastDownloads(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *server) clearPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
-	if !managesPodcasts(u) {
-		return failure(403, "podcast_catalog_management_required")
+	ids, err := s.podcastTaskLibraries(r, u)
+	if err != nil {
+		return err
 	}
-	if _, err := s.db.Exec(r.Context(), "DELETE FROM podcast_download_history"); err != nil {
+	if _, err := s.db.Exec(r.Context(), `DELETE FROM podcast_download_history WHERE episode_id IN
+ (SELECT e.id FROM podcast_episodes e JOIN podcast_library_shows p ON e.show_id=p.show_id WHERE p.library_id=ANY($1))`, ids); err != nil {
 		return err
 	}
 	writeJSON(w, 200, object{"status": "ok"})
-	return nil
-}
-
-func (s *server) deletePodcast(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := userOwner(u); err != nil {
-		return err
-	}
-	id := r.PathValue("show")
-	if err := s.podcastRole(r, u, id, true); err != nil {
-		return err
-	}
-	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if err := lockPodcastResources(ctx, tx); err != nil {
-		return err
-	}
-	var found, busy bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM podcast_shows WHERE id=$1),EXISTS(
-		SELECT 1 FROM podcast_episodes e WHERE e.show_id=$1 AND `+podcastResourceActive+`)`, id).Scan(&found, &busy)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return failure(404, "podcast_not_found")
-	}
-	if busy {
-		return failure(409, "podcast_delete_busy")
-	}
-	rows, err := tx.Query(ctx, `SELECT DISTINCT e.relative_path FROM podcast_episodes e WHERE e.show_id=$1
-		AND e.relative_path LIKE 'podcasts/%' AND NOT EXISTS(
-			SELECT 1 FROM podcast_episodes other WHERE other.relative_path=e.relative_path AND other.show_id<>$1)`, id)
-	if err != nil {
-		return err
-	}
-	paths, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	if err := rewritePodcastQueue(ctx, tx, id, nil); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "DELETE FROM podcast_shows WHERE id=$1", id); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	for _, relative := range paths {
-		if strings.HasPrefix(relative, "podcasts/") {
-			_ = s.media.Remove(relative)
-		}
-	}
-	writeJSON(w, 200, object{"id": id, "status": "deleted"})
 	return nil
 }
 

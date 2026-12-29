@@ -1,229 +1,11 @@
-.metadata-review {
-  color: var(--workspace-text);
-  min-width: 0;
-}
-.metadata-review .review-heading {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  align-items: center;
-}
-.review-layout {
-  display: grid;
-  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-  gap: 20px;
-}
-.review-layout aside {
-  border-right: 1px solid var(--border);
-  padding-right: 12px;
-}
-.review-layout aside > label {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.review-layout aside input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 38px;
-  padding: 8px 12px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--workspace-panel);
-  color: inherit;
-}
-.review-layout aside ul {
-  list-style: none;
-  padding: 0;
-  max-height: 62vh;
-  overflow: auto;
-}
-.review-layout aside button {
-  width: 100%;
-  text-align: left;
-  margin-bottom: 8px;
-}
-.review-layout aside small,
-.review-song-list small {
-  display: block;
-  color: var(--muted);
-  font-size: 0.8em;
-}
-.review-layout aside [aria-pressed='true'],
-.review-song-list .active {
-  background: var(--workspace-selected);
-}
-.review-layout main {
-  min-width: 0;
-}
-.review-album {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.review-album h3 {
-  width: 100%;
-  margin: 0;
-}
-.review-song-list {
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  margin: 16px 0;
-}
-.review-song-list > div {
-  display: flex;
-  gap: 12px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--border);
-  align-items: center;
-}
-.review-song-list button {
-  border: 0;
-  background: none;
-  flex: 1;
-  text-align: left;
-}
-.review-detail {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-}
-.review-song-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin: 8px 0 4px;
-}
-.review-song-heading h3 {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.review-count {
-  color: var(--muted);
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
-}
-.review-diff {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-}
-.review-diff th,
-.review-diff td {
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-  padding: 12px 8px;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-}
-.review-diff th label {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  line-height: 1.4;
-}
-.review-diff th small {
-  display: block;
-  margin-top: 4px;
-  padding-left: 24px;
-  color: var(--accent-text);
-}
-.review-diff td button {
-  font-size: 0.75rem;
-  margin-top: 8px;
-}
-.metadata-review input[type='checkbox'] {
-  accent-color: var(--accent);
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  padding: 0;
-  flex-shrink: 0;
-}
-.metadata-review select {
-  max-width: 100%;
-  min-height: 38px;
-  box-sizing: border-box;
-  font: inherit;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background-color: var(--workspace-panel);
-  color: inherit;
-  padding: 8px 36px 8px 12px;
-}
-.metadata-review details {
-  margin: 18px 0;
-}
-.metadata-review dl > div {
-  display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: 12px;
-  border-bottom: 1px solid var(--border);
-  padding: 8px;
-}
-.metadata-review dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.metadata-review pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.review-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 4;
-  background: var(--workspace-bg);
-  border-top: 1px solid var(--border);
-  padding: 14px 0;
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-.review-actions > div {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.review-covers {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin: 18px 0;
-}
-.review-covers figure {
-  margin: 0;
-  text-align: center;
-}
-.review-covers img,
-.review-no-cover {
-  width: 100%;
-  max-width: 280px;
-  aspect-ratio: 1;
-  object-fit: contain;
-  border-radius: 12px;
-}
-.review-no-cover {
-  display: grid;
-  place-items: center;
-  background: var(--workspace-selected);
-  color: var(--muted);
-}
 .metadata-review-dialog {
-  width: min(1680px, 98vw);
+  width: min(1360px, 98vw);
   max-width: 98vw;
   height: 92dvh;
   max-height: 92dvh;
   box-sizing: border-box;
-  background: var(--workspace-bg);
-  color: var(--workspace-text);
+  background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 16px;
   box-shadow: var(--modal-shadow);
@@ -234,65 +16,402 @@
   background: var(--modal-backdrop);
   backdrop-filter: blur(4px);
 }
-@media (max-width: 760px) {
-  .review-layout {
-    grid-template-columns: 1fr;
-  }
-  .review-layout aside {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    padding: 0;
-  }
-  .review-layout aside ul {
-    display: flex;
-    gap: 8px;
-    max-height: 130px;
-    overflow: auto;
-  }
-  .review-layout aside li {
-    min-width: 170px;
-    max-width: 240px;
-  }
-  .review-diff thead {
-    display: none;
-  }
-  .review-diff tr {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 10px;
-    margin: 12px 0;
-    gap: 10px;
-  }
-  .review-diff th {
-    grid-column: 1/-1;
-  }
-  .review-diff th,
-  .review-diff td {
-    display: block;
-    padding: 4px;
-    border: 0;
-  }
-  .review-diff td:before {
-    content: attr(data-label);
-    display: block;
-    font-size: 0.75em;
-    color: var(--muted);
-    margin-bottom: 6px;
-  }
-  .review-diff td:last-child {
-    grid-column: 1/-1;
-  }
-  .review-actions {
-    display: block;
-    padding-bottom: max(14px, env(safe-area-inset-bottom));
-  }
-  .review-actions > div {
-    margin-top: 10px;
-  }
+.metadata-review-dialog[open],
+.metadata-review,
+.review-layout aside,
+.review-tracks {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+.metadata-review {
+  padding: 16px var(--review-padding) 0;
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+.metadata-review > p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.metadata-review > .error,
+.review-layout .error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.metadata-review .review-more {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  background-color: transparent;
+}
+.metadata-review .review-more:is(:hover, [aria-expanded='true']) {
+  background-color: var(--surface-subtle);
+}
+.metadata-review .row-action-menu [role='menuitem'] {
+  cursor: pointer;
+  min-height: 36px;
+  font-size: 14px;
+}
+.metadata-review .row-action-menu [data-disabled] {
+  cursor: default;
+  color: var(--muted);
+  opacity: 0.65;
+}
+.review-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 20%) minmax(200px, 23%) minmax(0, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+.review-layout aside,
+.review-tracks {
+  border-right: 1px solid var(--border);
+  padding-right: 12px;
+  gap: 8px;
+}
+.review-layout input[type='search'],
+.review-sources select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--surface);
+  color: inherit;
+  padding: 8px 12px;
+}
+.review-sources select {
+  padding-right: 36px;
+  text-overflow: ellipsis;
+}
+.review-layout aside ul,
+.review-song-list,
+.review-layout main {
+  margin: 0;
+  padding: 0 4px 4px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.review-layout aside ul,
+.review-song-list {
+  flex: 1;
+}
+.review-layout main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-layout aside li button,
+.review-song-list > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+.review-layout aside li button,
+.review-song-list button {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding-block: 10px;
+  font-size: 14px;
+}
+.review-layout aside li button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.review-song-list button {
+  padding-inline: 0;
+  flex: 1;
+}
+.review-song-list > div,
+.review-layout aside li {
+  margin-bottom: 4px;
+}
+.review-layout aside strong,
+.review-song-list button span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.review-layout aside small,
+.review-song-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-song-list small {
+  margin-top: 4px;
+}
+.review-layout aside li button:hover,
+.review-song-list > div:not(.active):hover {
+  background: var(--surface-subtle);
+}
+.metadata-review .review-song-list button:hover {
+  background: transparent;
+}
+.review-layout aside li [aria-pressed='true'],
+.review-song-list > .active {
+  background: var(--accent-container);
+}
+.review-layout aside li [aria-pressed='true'] strong,
+.review-song-list .active span {
+  color: var(--on-accent-container);
+  font-weight: 600;
+}
+.review-album,
+.review-sources,
+.review-song-heading,
+.review-actions,
+.review-actions > div,
+.review-tabs,
+.review-empty,
+.review-stale-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.review-album,
+.review-song-heading,
+.review-actions {
+  justify-content: space-between;
+}
+.review-album {
+  min-height: 36px;
+  padding-inline: 4px;
+  font-size: 14px;
+}
+.metadata-review .check-label,
+.review-diff th label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 13px;
+}
+.metadata-review .check-label {
+  margin: 0;
+  color: var(--muted);
+}
+.metadata-review input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+}
+.review-song-heading h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.review-detail > p {
+  margin: 4px 0 12px;
+}
+.review-count {
+  color: var(--muted);
+  font-size: 13px;
+}
+.review-sources {
+  margin-bottom: 12px;
+}
+.review-sources select {
+  flex: 1;
+}
+.review-sources a {
+  font-size: 13px;
+  color: var(--accent-text);
+  line-height: 28px;
+}
+.review-tabs {
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.metadata-review .review-tabs button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  padding: 8px;
+  font-size: 14px;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.metadata-review .review-tabs button:hover {
+  background: var(--surface-subtle);
+}
+.metadata-review .review-tabs button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.review-tabs button span {
+  font-size: 12px;
+}
+.review-diff {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.review-diff th,
+.review-diff td {
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  padding: 10px 8px;
+  vertical-align: top;
+  line-height: 1.5;
+}
+.review-diff td[data-label] {
+  padding-top: 14px;
+}
+.review-diff thead th:nth-child(3) {
+  padding-left: 24px;
+}
+.review-diff thead th {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.review-diff th:first-child {
+  width: 22%;
+}
+.review-diff th:nth-child(4) {
+  width: 72px;
+}
+.review-diff th small {
+  display: block;
+  padding-left: 24px;
+  color: var(--accent-text);
+  font-size: 12px;
+}
+.review-diff td:nth-child(2) {
+  color: var(--muted);
+}
+.review-diff td:nth-child(3) {
+  position: relative;
+  padding-left: 24px;
+}
+.review-diff td:nth-child(3) > span {
+  position: absolute;
+  left: 0;
+  color: var(--muted);
+}
+.review-diff td button {
+  min-height: 28px;
+  font-size: 12px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.review-detail details {
+  margin: 16px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.review-detail summary {
+  min-height: 28px;
+  line-height: 28px;
+  cursor: pointer;
+}
+.review-detail dl > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 8px;
+}
+.review-detail dd {
+  margin: 0;
+}
+.review-detail pre {
+  white-space: pre-wrap;
+}
+.review-empty,
+.review-stale-notice {
+  color: var(--muted);
+  padding-block: 12px;
+}
+.review-actions {
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  flex-shrink: 0;
+  font-size: 14px;
+}
+.review-actions button {
+  white-space: nowrap;
+}
+.review-covers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0;
+}
+.review-covers figure {
+  margin: 0;
+  text-align: center;
+}
+.review-covers img,
+.review-no-cover {
+  display: grid;
+  margin: 0 auto 8px;
+  width: 100%;
+  max-width: 280px;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.review-no-cover {
+  place-items: center;
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+@media (max-width: 980px) {
   .metadata-review-dialog {
     --review-padding: 12px;
+  }
+  .review-layout {
+    gap: 8px;
+    grid-template-columns: minmax(150px, 20%) minmax(180px, 23%) minmax(0, 1fr);
+  }
+  .review-layout aside,
+  .review-tracks {
+    padding-right: 8px;
+  }
+  .review-layout aside li button,
+  .review-song-list > div {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .metadata-review-dialog {
     width: 100vw;
     max-width: 100vw;
     height: 100dvh;
@@ -300,179 +419,57 @@
     border-radius: 0;
     margin: 0;
   }
-  .review-covers {
-    gap: 8px;
+  .review-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
-}
-
-/* Keep dialog chrome out of the two independent scroll regions. */
-.metadata-review-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.metadata-review-dialog .metadata-review {
-  padding: var(--review-padding);
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.metadata-review-dialog .review-heading {
-  flex-shrink: 0;
-  padding-bottom: 12px;
-}
-.metadata-review-dialog .review-heading p {
-  margin: 0;
-}
-.metadata-review-dialog .review-layout {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-.metadata-review-dialog .review-layout aside {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.metadata-review-dialog .review-layout aside ul {
-  flex: 1;
-  min-height: 0;
-  max-height: none;
-  overscroll-behavior: contain;
-}
-.metadata-review-dialog .review-layout main {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding-right: 8px;
-}
-.metadata-review-dialog .review-actions {
-  position: static;
-  flex-shrink: 0;
-  padding-bottom: 0;
-}
-.review-song-toggle {
-  margin: 12px 0;
-}
-.review-detail .workspace-actions {
-  align-items: flex-end;
-  margin-bottom: 14px;
-}
-.review-detail .workspace-actions > label {
-  display: grid;
-  gap: 6px;
-  flex: 1 1 320px;
-  min-width: 0;
-  max-width: 100%;
-  font-size: 13px;
-  color: var(--muted);
-}
-.review-detail .workspace-actions > button {
-  min-height: 38px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.review-detail select {
-  width: 100%;
-  min-width: 0;
-}
-.review-candidate-note {
-  font-size: 0.85rem;
-}
-.review-stale-notice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  color: var(--accent-text);
-}
-@media (max-width: 760px) {
-  .metadata-review-dialog .review-heading {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    padding-bottom: 8px;
+  .review-layout aside,
+  .review-tracks {
+    border-right: 0;
+    padding-right: 0;
+    gap: 4px;
   }
-  .metadata-review-dialog .review-heading > div {
-    width: 100%;
-  }
-  .metadata-review-dialog .review-heading p {
-    font-size: 0.8rem;
-    margin: 4px 0 0;
-  }
-  .metadata-review-dialog .review-heading-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-    width: 100%;
-  }
-  .metadata-review-dialog .review-heading-actions button {
-    flex: 1 1 auto;
-    font-size: 0.8rem;
-    padding: 6px 8px;
-    white-space: normal;
-  }
-  .metadata-review-dialog .review-layout {
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .metadata-review-dialog .review-layout aside ul {
+  .review-layout aside ul,
+  .review-song-list {
+    display: flex;
+    gap: 4px;
     flex: none;
-    max-height: 100px;
-    margin: 8px 0;
+    max-height: 96px;
   }
-  .metadata-review-dialog .review-actions {
-    padding: 8px 0 env(safe-area-inset-bottom);
-    gap: 8px;
+  .review-layout aside li,
+  .review-song-list > div {
+    flex: 0 0 168px;
   }
-  .metadata-review-dialog .review-actions > div {
-    gap: 6px;
+  .review-diff tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
   }
-  .metadata-review-dialog .review-actions button {
-    padding: 6px 10px;
-    font-size: 0.82rem;
+  .review-diff thead {
+    display: none;
   }
-}
-
-.metadata-review-dialog .review-heading > div {
-  min-width: 0;
-}
-.metadata-review-dialog .review-heading-actions button {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.review-heading-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.metadata-review-dialog .review-album h3 {
-  flex: 0 1 auto;
-  width: auto;
-  font-size: 1.05rem;
-}
-.metadata-review-dialog .review-album p {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 0;
-  font-size: 0.85rem;
-  line-height: 1.4;
-}
-.metadata-review-dialog .review-song-toggle {
-  margin: 0;
-}
-.metadata-review-dialog .review-detail > p {
-  margin: 4px 0 10px;
-}
-.metadata-review-dialog .workspace-tabs {
-  padding-bottom: 8px;
-  margin-bottom: 12px;
+  .review-diff th:first-child {
+    grid-column: 1/-1;
+    width: auto;
+  }
+  .review-diff td,
+  .review-diff th {
+    display: block;
+    padding: 4px;
+    border: 0;
+  }
+  .review-diff td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .review-actions {
+    padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+  }
+  .review-actions button {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
 }

@@ -1,4 +1,4 @@
-import { grantRole, login, section, manageTab } from './helpers';
+import { captureThemes, grantRole, login, section, manageTab } from './helpers';
 import { expect, test, type Page } from '@playwright/test';
 
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -87,3 +87,65 @@ for (const role of ['manager', 'editor'] as const)
     expect(denied.status()).toBe(403);
     expect((await page.request.get('/api/v1/podcasts/identity/backfill')).status()).toBe(403);
   });
+
+test('全服节目忽略个人隐藏，读取失败不显示零计数，选库后只移除该库的节目', async ({
+  page,
+}, info) => {
+  await login(page);
+  const library = await (
+    await page.request.post('/api/v1/podcast-libraries', {
+      headers,
+      data: { name: '试听与访谈 · 年度选集' },
+    })
+  ).json();
+  const feed = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
+  const display = (displayed: boolean) =>
+    page.request.put('/api/v1/sharing/podcast/family/display', {
+      headers,
+      data: { displayed },
+    });
+  try {
+    await display(false);
+    expect(await (await page.request.get('/api/v1/podcasts')).json()).toEqual([]);
+    await page.route(
+      '**/api/v1/manage/podcasts',
+      (route) => route.fulfill({ status: 503, json: { detail: 'unavailable' } }),
+      { times: 1 },
+    );
+    await manageTab(page, '全服节目');
+    const all = page.getByRole('region', { name: '全服节目管理' });
+    await expect(all.getByRole('alert')).toBeVisible();
+    await expect(all.getByText('节目总数')).toHaveCount(0);
+    await expect(all.getByText('当前筛选条件下没有节目。')).toHaveCount(0);
+    await all.getByRole('button', { name: '重试' }).click();
+    await expect(all.getByText('午后广播测试')).toBeVisible();
+    await expect(all.getByRole('button', { name: '同步活跃节目' })).toHaveCount(0);
+    const scoped = page.getByRole('region', { name: '库内节目' });
+    const picker = page.getByRole('combobox', { name: '播客库' });
+    await picker.selectOption(library.id);
+    await expect(scoped.getByText('午后广播测试')).toHaveCount(0);
+    await expect(scoped.getByRole('button', { name: '全部 (0)' })).toBeVisible();
+    const addition = await page.request.post('/api/v1/podcasts?library_id=' + library.id, {
+      headers,
+      data: { feed_url: feed.podcast.feed_url },
+    });
+    expect(addition.ok()).toBeTruthy();
+    await picker.selectOption('');
+    await expect(all.getByText('午后广播测试')).toHaveCount(1);
+    await expect(all.getByText(/试听与访谈 · 年度选集/)).toBeVisible();
+    await captureThemes(page, all, info, 'all-shows', { viewport: true });
+    await page.setViewportSize({ width: 900, height: 720 });
+    await picker.selectOption(library.id);
+    await expect(scoped.getByRole('button', { name: '立即同步' })).toBeVisible();
+    await captureThemes(page, scoped, info, 'library-shows-narrow', { viewport: true });
+    await scoped.getByRole('button', { name: '午后广播测试的更多操作' }).click();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('menuitem', { name: '从库中移除' }).click();
+    await expect(scoped.getByRole('button', { name: '全部 (0)' })).toBeVisible();
+    await picker.selectOption('family');
+    await expect(scoped.getByText('午后广播测试')).toBeVisible();
+  } finally {
+    await display(true);
+    await page.request.delete('/api/v1/podcast-libraries/' + library.id, { headers });
+  }
+});

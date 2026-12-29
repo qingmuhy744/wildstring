@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { hints } from './help-content';
 import { useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { MetadataReviewDialog } from './metadata-review';
 import { Icon } from './icons';
 import { type ProviderJob, providerReason } from './provider-diagnostics';
@@ -92,8 +92,17 @@ export function MetadataJobs({
         }
         setValue(result);
         setError('');
-      } catch {
-        if (!controller.signal.aborted) setError(t('metadataTasks.loadError'));
+        if (!result.queued && !result.running) return;
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 403) {
+          setValue(null);
+          setHistory(null);
+          setHistoryOpen(false);
+          setError(t('metadataReview.permissionError'));
+          return;
+        }
+        setError(t('metadataTasks.loadError'));
       }
       if (!controller.signal.aborted) timer = setTimeout(() => void load(), 2000);
     }
@@ -162,6 +171,8 @@ export function MetadataJobs({
 
   /** One sentence that answers "what is wrong with this song", not a job status. */
   function reason(task: Task): string {
+    if (task.status === 'running' || task.status === 'queued')
+      return t(`providerDiagnostics.${task.status === 'running' ? 'jobRunning' : 'jobQueued'}`);
     if (task.suggestion_count > 0) {
       return t('metadataTasks.reasonSuggestions', { count: task.suggestion_count });
     }
@@ -197,13 +208,13 @@ export function MetadataJobs({
                   current === 'queue' ? 'metadata-task-reason' : 'metadata-task-reason muted'
                 }
               >
-                {current === 'history' ? reason(task) : reason(task)}
+                {reason(task)}
               </span>
               <small>
-                {new Date(task.created_at * 1000).toLocaleString()}
-                {task.job_count > 1
-                  ? t('metadataTasks.mergedQueries', { count: task.job_count })
-                  : ''}
+                <time>{new Date(task.created_at * 1000).toLocaleString()}</time>
+                {task.job_count > 1 && (
+                  <span>{t('metadataTasks.mergedQueries', { count: task.job_count })}</span>
+                )}
               </small>
             </div>
             <div className="metadata-task-actions">
@@ -269,10 +280,10 @@ export function MetadataJobs({
           onClose={() => {
             setReviewOpen(false);
             setReviewTrackId(undefined);
+            setTick((n) => n + 1);
           }}
           trackId={reviewTrackId}
           batchId={reviewTrackId ? undefined : batchId}
-          onApplied={() => setTick((n) => n + 1)}
         />
       )}
       <div className="management-section-heading">
@@ -283,7 +294,7 @@ export function MetadataJobs({
               ? pendingCount
                 ? t('metadataTasks.queueSummary', { count: pendingCount })
                 : t('metadataTasks.queueClear')
-              : t('metadataTasks.loadingTasks')}
+              : !error && t('metadataTasks.loadingTasks')}
             {activeCount ? t('metadataTasks.activeSummary', { count: activeCount }) : ''}
           </p>
           {batchId && (
@@ -354,7 +365,7 @@ export function MetadataJobs({
           )}
         </>
       ) : (
-        <p role="status">{t('metadataTasks.loading')}</p>
+        !error && <p role="status">{t('metadataTasks.loading')}</p>
       )}
       <details
         className="metadata-task-history"

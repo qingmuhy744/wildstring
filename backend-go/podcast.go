@@ -49,15 +49,16 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 
 const showCoverField = `'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=s.id) THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END`
 
-const showDocuments = `SELECT (s.metadata - 'upstream_cover') || jsonb_build_object('id',s.id,'title',s.title,
-	'can_share',s.feed_url<>'' AND s.feed_url !~ '[?#]' AND EXISTS(SELECT FROM podcast_catalog_access c WHERE c.user_id=$1 AND c.show_id=s.id)
-    AND NOT EXISTS(SELECT FROM podcast_publications p WHERE p.show_id=s.id)
-    AND EXISTS(SELECT FROM podcast_directory_members dm WHERE dm.user_id=$1 AND dm.library_id='family' AND dm.role<>'viewer'),
+const showDocuments = showFields + " AND g.user_id IS NOT NULL" + showDetails
+const showFields = `SELECT (s.metadata - 'upstream_cover' - 'description_override' - 'title_override') || jsonb_build_object('id',s.id,'title',s.title,
+ 'libraries', (SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'name',l.name,'role',coalesce(g.role,'')) ORDER BY l.name,l.id),'[]')
+ FROM podcast_library_shows m JOIN podcast_libraries l ON l.id=m.library_id LEFT JOIN podcast_library_members g ON g.library_id=l.id AND g.user_id=$1 WHERE m.show_id=s.id`
+const showDetails = `),
     'can_manage',EXISTS(SELECT FROM podcast_edit_access g WHERE g.show_id=s.id AND g.user_id=$1 AND g.role='manager'),
     'can_edit',EXISTS(SELECT FROM podcast_edit_access g WHERE g.show_id=s.id AND g.user_id=$1),
     'publisher_version',s.publisher_version,'publisher',(SELECT jsonb_build_object('id',pp.id,'name',pp.name) FROM podcast_publishers pp WHERE pp.id=s.publisher_id),
 	'followed',f.user_id IS NOT NULL,` + showCoverField + `,
-	'follower_count',(SELECT count(*) FROM podcast_follows WHERE show_id=s.id),
+	'follower_count',(SELECT count(*) FROM podcast_active_follows WHERE show_id=s.id),
 	'total_episodes',count(e.id),'downloaded_episodes',count(e.id) FILTER(WHERE e.relative_path<>''),
 	'unplayed_episodes',count(e.id) FILTER(WHERE NOT coalesce(p.completed,false))) AS document
 	FROM podcast_shows s LEFT JOIN podcast_follows f ON f.show_id=s.id AND f.user_id=$1
@@ -92,9 +93,35 @@ const episodeJoins = episodePlaybackJoins + `
 	LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id`
 
 func (s *server) podcasts(w http.ResponseWriter, r *http.Request, u user) error {
-	rows, err := s.db.Query(r.Context(), showDocuments+` WHERE (NOT $2 OR f.user_id IS NOT NULL)
-		AND EXISTS(SELECT 1 FROM podcast_displayed_access a WHERE a.show_id=s.id AND a.user_id=$1)
-		GROUP BY s.id,f.user_id ORDER BY s.title,s.id`, u.ID, r.URL.Query().Get("followed") == "true")
+	return s.listPodcasts(w, r, u, false)
+}
+
+func (s *server) managePodcasts(w http.ResponseWriter, r *http.Request, u user) error {
+	return s.listPodcasts(w, r, u, true)
+}
+
+func (s *server) listPodcasts(w http.ResponseWriter, r *http.Request, u user, manage bool) error {
+	library := r.URL.Query().Get("library_id")
+	query := showDocuments
+	filter := `g.user_id=$1 AND g.displayed`
+	if manage {
+		if u.Profile == "owner" {
+			query = showFields + showDetails
+			filter = "true"
+		} else {
+			if library == "" {
+				return failure(422, "library_required")
+			}
+			if _, err := s.podcastTaskLibraries(r, u); err != nil {
+				return err
+			}
+			filter = "g.user_id=$1 AND g.role='manager'"
+		}
+	}
+	rows, err := s.db.Query(r.Context(), query+` WHERE (NOT $2 OR f.user_id IS NOT NULL)
+ AND EXISTS(SELECT FROM podcast_library_shows m LEFT JOIN podcast_library_members g ON g.library_id=m.library_id AND g.user_id=$1
+ WHERE m.show_id=s.id AND ($3='' OR m.library_id=$3) AND `+filter+`)
+ GROUP BY s.id,f.user_id ORDER BY s.title,s.id`, u.ID, r.URL.Query().Get("followed") == "true", library)
 	if err != nil {
 		return err
 	}

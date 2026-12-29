@@ -48,7 +48,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(ctx, applicationSchema); err != nil {
+	if _, err := db.Exec(ctx, applicationSchema+`INSERT INTO podcast_libraries(id,name) VALUES('family','Family'),('friends','Friends');`); err != nil {
 		t.Fatal(err)
 	}
 	const password = "fixture-podcast-password"
@@ -60,6 +60,9 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, "INSERT INTO users(id,username,password_hash,profile) VALUES ('reader','reader',$1,'user'),('browser','browser',$1,'user')", hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('friends','reader','contributor')`); err != nil {
 		t.Fatal(err)
 	}
 	media, err := os.OpenRoot(t.TempDir())
@@ -133,13 +136,13 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	owner.request("POST", "/auth/login", object{"username": "admin", "password": password}, 200)
 	reader.request("POST", "/auth/login", object{"username": "reader", "password": password}, 200)
 	feed := object{"feed_url": "http://broadcast.example.com/feed.xml"}
-	preview := reader.request("POST", "/podcasts/preview", feed, 200)
+	preview := reader.request("POST", "/podcasts/preview?library_id=friends", feed, 200)
 	if preview["title"] != "合成 RSS 电台" || preview["in_catalog"] != false || preview["episode_count"] != float64(1) {
 		t.Fatalf("unexpected preview: %v", preview)
 	}
-	reader.request("POST", "/podcasts/preview", object{"feed_url": "http://127.0.0.1/hidden"}, 422)
-	reader.request("POST", "/podcasts/preview", object{"feed_url": "http://broadcast.example.com/redirect"}, 422)
-	detail := owner.request("POST", "/podcasts", feed, 200)
+	reader.request("POST", "/podcasts/preview?library_id=friends", object{"feed_url": "http://127.0.0.1/hidden"}, 422)
+	reader.request("POST", "/podcasts/preview?library_id=friends", object{"feed_url": "http://broadcast.example.com/redirect"}, 422)
+	detail := owner.request("POST", "/podcasts?library_id=family", feed, 200)
 	show := detail["podcast"].(map[string]any)["id"].(string)
 	episode := detail["episodes"].([]any)[0].(map[string]any)["id"].(string)
 	coverURL := "/podcasts/" + show + "/cover"
@@ -151,7 +154,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		<outline text="Fixture"><outline xmlUrl="https://broadcast.example.com/feed.xml"/>
 		<outline xmlurl="http://broadcast.example.com/feed.xml"/><outline xmlUrl="file:///not-allowed"/>
 		</outline></body></opml>`}
-	hidden := reader.request("POST", "/podcasts/opml/parse", previewOPML, 200)["feeds"].([]any)[0].(map[string]any)
+	hidden := reader.request("POST", "/podcasts/opml/parse?library_id=friends", previewOPML, 200)["feeds"].([]any)[0].(map[string]any)
 	if hidden["in_catalog"] != false || hidden["catalog_podcast_id"] != nil || hidden["followed"] != false {
 		t.Fatal("OPML preview showed another account's subscription")
 	}
@@ -173,7 +176,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	}
 	reader.request("GET", "/podcasts/"+show, nil, 404)
 	reader.request("GET", "/podcasts/episodes/"+episode+"/stream?proxy=1", nil, 404)
-	detail = reader.request("POST", "/podcasts", feed, 200)
+	detail = reader.request("POST", "/podcasts?library_id=friends", feed, 200)
 	if detail["podcast"].(map[string]any)["id"] != show {
 		t.Fatal("duplicate programme created")
 	}
@@ -196,42 +199,23 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	reader.assertRange(mediaPath, audio[10:30])
 	reader.request("DELETE", savePath, nil, 200)
 	reader.assertRange(mediaPath, audio[10:30])
-	opml := reader.request("POST", "/podcasts/opml/parse", previewOPML, 200)
+	opml := reader.request("POST", "/podcasts/opml/parse?library_id=friends", previewOPML, 200)
 	if opml["duplicates"] != float64(1) || opml["invalid"] != float64(1) || opml["feeds"].([]any)[0].(map[string]any)["followed"] != true {
 		t.Fatalf("unexpected OPML preview: %v", opml)
 	}
-	batch := reader.request("POST", "/podcasts/opml/import", object{"feeds": []object{feed}}, 200)
+	batch := reader.request("POST", "/podcasts/opml/import?library_id=friends", object{"feeds": []object{feed}}, 200)
 	if batch["results"].([]any)[0].(map[string]any)["status"] != "already_followed" {
 		t.Fatalf("unexpected OPML import: %v", batch)
 	}
-	const policy = "/podcasts/catalog-settings"
 	browser := newRSSFixtureClient(t, app.URL)
 	browser.request("POST", "/auth/login", object{"username": "browser", "password": password}, 200)
-	change := object{"version": 1, "allow_user_subscriptions": true, "blocked_user_ids": []string{"reader"}}
-	reader.request("PUT", policy, change, 403)
-	owner.request("PUT", policy, object{"version": 1, "allow_user_subscriptions": true, "blocked_user_ids": []string{"missing"}}, 422)
-	owner.request("PUT", policy, change, 200)
-	owner.request("PUT", policy, change, 409)
-	if v := reader.request("GET", policy, nil, 200); v["can_add"] != false || v["blocked_user_ids"] != nil {
-		t.Fatalf("policy leaked identities or did not block: %v", v)
-	}
-	if browser.request("GET", policy, nil, 200)["can_add"] != true {
-		t.Fatal("unrelated member restricted")
-	}
-	reader.request("POST", "/podcasts", feed, 403)
-	reader.request("POST", "/podcasts/opml/import", object{"feeds": []object{feed}}, 403)
+	owner.request("PUT", "/sharing/podcast/friends/members/reader", object{"role": "viewer"}, 200)
+	reader.request("POST", "/podcasts?library_id=friends", feed, 403)
+	reader.request("POST", "/podcasts/opml/import?library_id=friends", object{"feeds": []object{feed}}, 403)
+	reader.request("POST", "/podcasts/preview?library_id=friends", feed, 403)
 	reader.request("PUT", "/podcasts/"+show+"/follow", object{"followed": false}, 200)
 	reader.request("PUT", "/podcasts/"+show+"/follow", object{"followed": true}, 200)
-	owner.request("PUT", policy, object{"version": 2, "allow_user_subscriptions": false}, 200)
-	if browser.request("GET", policy, nil, 200)["can_add"] != false {
-		t.Fatal("server policy not applied")
-	}
-	owner.request("PUT", policy, object{"version": 3, "allow_user_subscriptions": true}, 200)
-	reader.request("POST", "/podcasts", feed, 403)
-	owner.request("PUT", policy, object{"version": 4, "allow_user_subscriptions": true, "blocked_user_ids": []string{}}, 200)
-	if reader.request("GET", policy, nil, 200)["can_add"] != true {
-		t.Fatal("could not lift member restriction")
-	}
+	owner.request("PUT", "/sharing/podcast/friends/members/reader", object{"role": "contributor"}, 200)
 	prefs := "/podcasts/" + show + "/download-settings"
 	reader.request("PUT", prefs, object{"version": 1, "download_policy": "unplayed", "retention_policy": "delete_after_played"}, 200)
 	if entry := reader.request("GET", "/podcasts/episodes/"+episode, nil, 200); entry["resource_automatic"] != true {
@@ -241,23 +225,21 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	if ownerEntry["resource_automatic"] != false {
 		t.Fatal("automatic save leaked across users")
 	}
-	owner.request("POST", "/podcasts/"+show+"/refresh", nil, 403)
-	owner.request("PUT", "/sharing/podcast/family/members/admin", object{"role": "manager"}, 200)
-	owner.request("POST", "/podcasts/"+show+"/share", nil, 201)
+	owner.request("POST", "/podcasts/"+show+"/refresh?library_id=friends", nil, 404)
 	owner.request("PUT", "/sharing/podcast/family/members/reader", object{"role": "manager"}, 200)
-	reader.request("GET", "/podcasts/downloads/queue", nil, 403)
+	reader.request("GET", "/podcasts/downloads/queue", nil, 200)
 	reader.request("GET", "/podcasts/downloads/queue?podcast_id="+show, nil, 200)
 	reader.request("POST", "/podcasts/resources/cleanup", object{"dry_run": true}, 403)
-	reader.request("POST", "/podcasts/resources/cleanup", object{"dry_run": true, "podcast_id": show}, 200)
+	reader.request("POST", "/podcasts/resources/cleanup", object{"dry_run": true, "podcast_id": show}, 403)
 	owner.request("PUT", "/sharing/podcast/family/members/reader", object{"role": "viewer"}, 200)
 	reader.request("GET", "/podcasts/downloads/queue?podcast_id="+show, nil, 403)
 	reader.request("POST", "/podcasts/resources/cleanup", object{"dry_run": true, "podcast_id": show}, 403)
-	if ids, err := s.readRefreshIDs(ctx, false); err != nil || !reflect.DeepEqual(ids, []string{show}) {
+	if ids, err := s.readRefreshIDs(ctx, "family"); err != nil || !reflect.DeepEqual(ids, []string{show}) {
 		t.Fatal(ids, err)
 	}
 	newer.Store(true)
-	owner.request("POST", "/podcasts/"+show+"/refresh", nil, 200)
-	owner.request("POST", "/podcasts/"+show+"/refresh", nil, 200)
+	owner.request("POST", "/podcasts/"+show+"/refresh?library_id=family", nil, 200)
+	owner.request("POST", "/podcasts/"+show+"/refresh?library_id=family", nil, 200)
 	queue := reader.request("GET", "/podcasts/queue", nil, 200)
 	if entries := queue["items"].([]any); len(entries) != 1 || entries[0].(map[string]any)["origin"] != "rule" {
 		t.Fatalf("new episode was not queued exactly once: %v", queue)
@@ -275,23 +257,24 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		const path = "/podcasts/queue/preferences"
 		newer.Store(false)
 		serial := object{"feed_url": "http://broadcast.example.com/serial.xml"}
-		detail := reader.request("POST", "/podcasts", serial, 200)
+		detail := reader.request("POST", "/podcasts?library_id=friends", serial, 200)
 		id := detail["podcast"].(map[string]any)["id"].(string)
 		follow := "/podcasts/" + id + "/follow"
 		owner.request("PUT", path, object{"default_action": "ignore", "auto_continue": false}, 200)
-		if ids, err := s.readRefreshIDs(ctx, false); err != nil || !reflect.DeepEqual(ids, []string{show}) {
+		if ids, err := s.readRefreshIDs(ctx, "family"); err != nil || !reflect.DeepEqual(ids, []string{show}) {
 			t.Fatal("private RSS in directory refresh", ids, err)
 		}
 		owner.request("GET", "/podcasts/"+id, nil, 404)
 		owner.request("PUT", follow, object{"followed": true}, 404)
 		owner.request("PUT", "/sharing/podcast/family/members/reader", object{"role": "contributor"}, 200)
-		reader.request("POST", "/podcasts/"+id+"/share", nil, 201)
+		reader.request("POST", "/podcasts?library_id=family", serial, 200)
 		owner.request("PUT", follow, object{"followed": true}, 200)
 		denied := browser.request("PUT", path, object{"shows": object{id: object{"action": "queue_next"}}}, 200)
 		if !reflect.DeepEqual(denied["dropped_podcast_ids"], []any{id}) || len(denied["shows"].(map[string]any)) != 0 {
 			t.Errorf("saved rule for inaccessible show: %v", denied)
 		}
-		browser.request("POST", "/podcasts/opml/import", object{"feeds": []object{serial}}, 200)
+		owner.request("PUT", "/sharing/podcast/friends/members/browser", object{"role": "contributor"}, 200)
+		browser.request("POST", "/podcasts/opml/import?library_id=friends", object{"feeds": []object{serial}}, 200)
 		want := map[string]any{"action": "ignore", "order": "asc", "auto_limit": float64(3), "skip_completed": true, "auto_continue": true}
 		for _, client := range []rssFixtureClient{reader, owner, browser} {
 			result := client.request("GET", path, nil, 200)
@@ -313,7 +296,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		}
 		reader.request("PUT", path, object{"default_action": "queue_last", "shows": object{}}, 200)
 		newer.Store(true)
-		refreshed := owner.request("POST", "/podcasts/"+id+"/refresh", nil, 200)
+		refreshed := owner.request("POST", "/podcasts/"+id+"/refresh?library_id=family", nil, 200)
 		fresh := refreshed["episodes"].([]any)[0].(map[string]any)["id"]
 		if items := browser.request("GET", "/podcasts/queue", nil, 200)["items"].([]any); len(items) != 0 {
 			t.Fatalf("serial default queued new episode: %v", items)
@@ -324,7 +307,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		if items := reader.request("GET", "/podcasts/queue", nil, 200)["items"].([]any); len(items) == 0 || items[len(items)-1].(map[string]any)["episode_id"] != fresh {
 			t.Fatalf("account rule did not resume after clearing override: %v", items)
 		}
-		owner.request("DELETE", "/podcasts/"+id, nil, 200)
+		owner.request("DELETE", "/podcasts/"+id+"?library_id=family", nil, 200)
 		result := owner.request("GET", path, nil, 200)
 		if !reflect.DeepEqual(result["dropped_podcast_ids"], []any{id}) || len(result["shows"].(map[string]any)) != 0 {
 			t.Fatalf("returned rule for deleted show: %v", result)
@@ -433,7 +416,9 @@ func TestPodcastQueueVisibility(t *testing.T) {
 	INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES
 	('a','one','podcasts/a.mp3',now(),'{"title":"A","description":"Long text","audio_url":"upstream"}'),
 	('b','two','',now(),'{"title":"B"}'),('c','one','',now(),'{"title":"C"}');
-	INSERT INTO podcast_catalog_access VALUES('member','one'),('other','two');
+	INSERT INTO podcast_libraries(id,name) VALUES('single','Single');
+ INSERT INTO podcast_library_members(library_id,user_id) VALUES('single','member'),('family','other');
+ INSERT INTO podcast_library_shows(library_id,show_id) VALUES('single','one'),('family','two');
 	INSERT INTO podcast_playback_cache VALUES('member','b');
 	INSERT INTO podcast_download_jobs(episode_id,status) VALUES('b','queued');
 	INSERT INTO podcast_queues(user_id,version,device_id,updated_at,items) VALUES
@@ -457,8 +442,7 @@ func TestPodcastQueueVisibility(t *testing.T) {
 	if got := call(s.podcasts, "", 200).Body.String(); strings.Contains(got, `"Two"`) || !strings.Contains(got, `"One"`) {
 		t.Fatal(got)
 	}
-	exec(`INSERT INTO podcast_directory_members(library_id,user_id,role) VALUES('family','member','editor');
-		INSERT INTO podcast_publications(show_id,library_id,title) VALUES('two','family','Two')`)
+	exec(`INSERT INTO podcast_library_members(library_id,user_id,role) VALUES('family','member','editor')`)
 	if got := call(s.podcasts, "", 200).Body.String(); !strings.Contains(got, `"Two"`) || !strings.Contains(got, `"One"`) {
 		t.Fatal(got)
 	}
@@ -473,19 +457,22 @@ func TestPodcastQueueVisibility(t *testing.T) {
 		INSERT INTO podcast_people(id,name) VALUES('one','Private'),('two','Shared');
 		INSERT INTO podcast_episode_people(episode_id,speaker_id,name,person_id)
 		VALUES('a','p','Private','one'),('b','p','Shared','two')`)
-	voices, err := podcastVoices(ctx, s.db, "two", true)
+	// Two is also present in a separate library where this editor is only a viewer.
+	exec(`INSERT INTO podcast_library_shows(library_id,show_id) VALUES('single','two')`)
+	voices, err := podcastVoices(ctx, s.db, "two", member.ID, true)
+	exec(`DELETE FROM podcast_library_shows WHERE library_id='single' AND show_id='two'`)
 	if err != nil || len(voices.People) != 1 || voices.People[0]["name"] != "Shared" {
 		t.Fatalf("cross-show voices: %v %v", voices.People, err)
 	}
 	call(s.savePodcastQueue, `{"version":0,"device_id":"phone","items":[{"episode_id":"a","origin":"manual"},{"episode_id":"b","origin":"rule"},{"episode_id":"c","origin":"manual"}]}`, 200)
-	exec(`UPDATE podcast_directory_members SET displayed=false WHERE user_id='member'`)
+	exec(`UPDATE podcast_library_members SET displayed=false WHERE user_id='member' AND library_id='family'`)
 	if got := call(s.podcasts, "", 200).Body.String(); strings.Contains(got, `"Two"`) || !strings.Contains(got, `"One"`) {
 		t.Fatal(got)
 	}
 	if got := call(s.podcastQueue, "", 200).Body.String(); !strings.Contains(got, `"episode_id":"b"`) {
 		t.Fatal(got)
 	}
-	exec(`DELETE FROM podcast_directory_members WHERE user_id='member'`)
+	exec(`DELETE FROM podcast_library_members WHERE user_id='member' AND library_id='family'`)
 	if err := requirePodcastEpisodeEditor(ctx, s.db, member, "b"); err != failure(404, "podcast_episode_not_found") {
 		t.Fatal(err)
 	}
@@ -533,7 +520,7 @@ func TestPodcastQueueVisibility(t *testing.T) {
 	if err := json.Unmarshal(write.Body.Bytes(), &q); err != nil || len(q.Items) != 1 || q.Items[0].AddedAt == nil || !q.Items[0].AddedAt.Equal(*original) {
 		t.Fatal("reordering changed server timestamp")
 	}
-	exec(`DELETE FROM podcast_catalog_access WHERE user_id='other'`)
+	exec(`DELETE FROM podcast_library_members WHERE user_id='other'`)
 	if err := json.Unmarshal(call(s.podcastQueue, "", 200).Body.Bytes(), &q); err != nil || q.Version != 5 || len(q.Items) != 0 {
 		t.Fatal("loading the queue did not remove a revoked episode")
 	}

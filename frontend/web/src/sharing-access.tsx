@@ -11,10 +11,11 @@ import {
   type Role,
 } from './sharing';
 import { libraryUser } from './library-context';
+import { RowMenu } from './row-menu';
 import { formatBytes } from './music-uploader';
 
 type ManagedSpace = Omit<Space, 'role'> & { role: Role | '' };
-type Storage = ManagedSpace & { member_count: number; size_bytes: number; members: string[] };
+type Storage = ManagedSpace & { member_count: number; size_bytes: number };
 type Member = { id: string; username: string; role: Role | '' };
 
 export function InitialMember({
@@ -119,9 +120,8 @@ function Members({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function update(member?: Member, role?: string) {
+  async function update(member: Member, role: string) {
     if (
-      member &&
       !role &&
       !window.confirm(t('sharing.confirmRevoke', { username: member.username, name: space.name }))
     )
@@ -129,16 +129,14 @@ function Members({
     setBusy(true);
     setError('');
     try {
-      const endpoint = member ? '/members/' + encodeURIComponent(member.id) : '/settings';
+      const endpoint = '/members/' + encodeURIComponent(member.id);
       await api(
         path + endpoint,
-        member && !role
+        !role
           ? { method: 'DELETE' }
           : {
               method: 'PUT',
-              body: JSON.stringify(
-                member ? { role } : { require_confirmation: !space.require_confirmation },
-              ),
+              body: JSON.stringify({ role }),
             },
       );
       refresh();
@@ -153,17 +151,6 @@ function Members({
   return (
     <section className="sharing-stack">
       {error && <p role="alert">{error}</p>}
-      {owner && space.storage_mode !== 'hardlink' && space.storage_backend !== 'gdrive' && (
-        <label className="sharing-line">
-          <input
-            type="checkbox"
-            disabled={busy || loading}
-            checked={space.require_confirmation}
-            onChange={() => void update()}
-          />
-          {t('sharing.confirmation')}
-        </label>
-      )}
       {feedback}
       {data?.members.map((member) => {
         const editable = owner || member.role === 'viewer' || member.role === 'contributor';
@@ -229,13 +216,34 @@ function SpaceRow({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const drive = space.storage_backend === 'gdrive';
+  const hardlink = space.storage_mode === 'hardlink';
+  const supported = space.kind === 'podcast' || (!drive && !hardlink);
+  async function setConfirmation() {
+    setBusy(true);
+    setError('');
+    try {
+      await api(spacePath(space) + '/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ require_confirmation: !space.require_confirmation }),
+      });
+      onChanged();
+      window.dispatchEvent(new Event('wildstring:libraries-updated'));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function remove() {
     if (
       !window.confirm(
         t(
           space.kind === 'music'
             ? 'musicLibraries.confirmDeleteLibrary'
-            : 'bookshelf.confirmDeleteLibrary',
+            : space.kind === 'podcast'
+              ? 'sharing.confirmDeletePodcast'
+              : 'bookshelf.confirmDeleteLibrary',
           { name: space.name },
         ),
       )
@@ -245,8 +253,11 @@ function SpaceRow({
     setBusy(true);
     try {
       await api(
-        (space.kind === 'music' ? '/libraries/' : '/book-libraries/') +
-          encodeURIComponent(space.id),
+        (space.kind === 'music'
+          ? '/libraries/'
+          : space.kind === 'podcast'
+            ? '/podcast-libraries/'
+            : '/book-libraries/') + encodeURIComponent(space.id),
         { method: 'DELETE' },
       );
       window.dispatchEvent(new Event('wildstring:libraries-updated'));
@@ -257,44 +268,143 @@ function SpaceRow({
       setBusy(false);
     }
   }
+  const toggle = (
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {t('sharing.member')}
+    </button>
+  );
   return (
     <section className="sharing-stack storage-space" aria-label={space.name}>
       <div className="sharing-line sharing-row">
         <div>
           <strong>{space.name}</strong>
           <p className="muted tnum">
-            {t('sharing.' + space.kind)}
+            {t('sharing.' + space.kind)} ·{' '}
+            {t(drive ? 'sharing.drive' : hardlink ? 'sharing.hardlink' : 'sharing.local')}
             {storage &&
               ' · ' +
                 t('sharing.memberCount', { count: storage.member_count }) +
                 ' · ' +
                 formatBytes(storage.size_bytes)}
           </p>
-          {!!storage?.members.length && <p className="muted">{storage.members.join(' · ')}</p>}
         </div>
-        <button aria-expanded={open} onClick={() => setOpen(!open)}>
-          {t('sharing.member')}
-        </button>
+        {storage ? (
+          <RowMenu
+            className="sharing-line"
+            label={space.name}
+            disabled={busy}
+            actions={[
+              {
+                icon: 'remove',
+                danger: true,
+                label: t(
+                  space.kind === 'music'
+                    ? 'musicLibraries.deleteLibrary'
+                    : space.kind === 'book'
+                      ? 'bookshelf.deleteLibrary'
+                      : 'sharing.deletePodcast',
+                ),
+                run: () => void remove(),
+              },
+            ]}
+          >
+            {toggle}
+          </RowMenu>
+        ) : (
+          toggle
+        )}
       </div>
-      {open && <Members space={space} owner={!!storage} onChanged={onChanged} />}
-      {storage && space.kind !== 'podcast' && open && (
-        <div className="sharing-line">
-          <button className="danger" disabled={busy} onClick={() => void remove()}>
-            {t(space.kind === 'music' ? 'musicLibraries.deleteLibrary' : 'bookshelf.deleteLibrary')}
-          </button>
-          {error && <p role="alert">{error}</p>}
+      {storage && (
+        <div className="storage-confirm">
+          <label className="sharing-line">
+            <input
+              type="checkbox"
+              disabled={busy || !supported}
+              checked={supported && space.require_confirmation}
+              onChange={() => void setConfirmation()}
+            />
+            {t('sharing.confirmation')}
+          </label>
+          {!supported && (
+            <p className="muted">{t(drive ? 'sharing.driveReason' : 'sharing.linkReason')}</p>
+          )}
         </div>
       )}
+      {error && <p role="alert">{error}</p>}
+      {open && <Members space={space} owner={!!storage} onChanged={onChanged} />}
     </section>
+  );
+}
+
+function CreatePodcastLibrary({ onChanged }: { onChanged: () => void }) {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [manager, setManager] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function create() {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/podcast-libraries', {
+        method: 'POST',
+        body: JSON.stringify({ name: name.trim(), initial_member_id: manager }),
+      });
+      onChanged();
+      window.dispatchEvent(new Event('wildstring:libraries-updated'));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form
+      className="sharing-line podcast-library-create"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void create();
+      }}
+    >
+      <label>
+        {t('sharing.podcastName')}
+        <input
+          required
+          maxLength={200}
+          disabled={busy}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </label>
+      <InitialMember value={manager} onChange={setManager} disabled={busy} />
+      <button className="primary" disabled={busy || !name.trim()}>
+        {t('sharing.createPodcast')}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
   );
 }
 
 export function SharingAccess() {
   const { t } = useTranslation();
+  const [creating, setCreating] = useState(false);
   const { data, refresh, feedback } = useSharingResource<{ spaces: Storage[] }>('/sharing/storage');
   return (
     <section className="management-card sharing-stack">
-      <h2>{t('sharing.access')}</h2>
+      <div className="sharing-line sharing-row">
+        <h2>{t('sharing.access')}</h2>
+        <button aria-expanded={creating} onClick={() => setCreating(!creating)}>
+          {t(creating ? 'common.cancel' : 'sharing.createPodcast')}
+        </button>
+      </div>
+      {creating && (
+        <CreatePodcastLibrary
+          onChanged={() => {
+            setCreating(false);
+            refresh();
+          }}
+        />
+      )}
       {feedback}
       {data?.spaces.length === 0 && <p className="muted">{t('sharing.noSpaces')}</p>}
       {data?.spaces.map((space) => (

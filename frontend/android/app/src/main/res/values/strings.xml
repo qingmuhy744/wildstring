@@ -654,7 +654,6 @@
     <string name="agent_plat_err_podcast_search_failed">Podcast directory is temporarily unavailable. Please try again later.</string>
     <string name="agent_plat_err_podcast_search_rate_limited">Discovery or search requests are too frequent. Please try again later.</string>
     <string name="agent_plat_err_podcast_search_upstream_rate_limited">Podcast directory is temporarily rate-limiting requests. Please try again later.</string>
-    <string name="agent_plat_err_podcast_subscriptions_disabled">Administrator has not enabled adding podcasts.</string>
     <string name="agent_plat_err_search_daily_budget_exhausted">Daily search and fetch requests limit reached.</string>
     <string name="agent_plat_err_search_provider_key_required">Please fill in the API Key for the selected search service before enabling web search.</string>
     <string name="agent_plat_err_session_changed">Server or account has changed.</string>
@@ -1196,8 +1195,7 @@
     <string name="pl_tools_tag_contains">Tag contains (optional)</string>
     <string name="pl_tools_track_count">%1$d tracks</string>
     <string name="pod_brw_episodes_failed">Failed to load episodes: %1$s</string>
-    <string name="pod_brw_fetch_failed">Failed to fetch podcast subscriptions: %1$s</string>
-    <string name="pod_brw_sync_failed">The server couldn\'t refresh subscriptions. Pull down later to retry.</string>
+    <string name="pod_brw_fetch_failed">Could not load shows. Try again. %1$s</string>
     <string name="pod_dl_active_summary">%1$d downloading · %2$d queued</string>
     <string name="pod_dl_auto_download_label">Auto-download</string>
     <string name="pod_dl_cancel">Cancel</string>
@@ -1249,14 +1247,13 @@
     <string name="pod_exp_add_and_follow">Add &amp; follow</string>
     <string name="pod_exp_author_episodes">%1$s · %2$d episodes</string>
     <string name="pod_exp_back_to_list">Back to explore list</string>
-    <string name="pod_exp_cannot_add_hint">Adding shows has not been enabled by administrators</string>
     <string name="pod_exp_clear_search">Clear search</string>
     <string name="pod_exp_close_explore">Close explore</string>
     <string name="pod_exp_explicit">Explicit</string>
     <string name="pod_exp_explicit_hidden">Explicit content hidden per administrator settings</string>
     <string name="pod_exp_follow_show">Follow show</string>
     <string name="pod_exp_followed">Followed</string>
-    <string name="pod_exp_following">Following…</string>
+    <string name="pod_exp_following">Submitting…</string>
     <string name="pod_exp_hot_ranking">Apple Podcasts top charts · %1$s</string>
     <string name="pod_exp_hot_ranking_plain">Apple Podcasts top charts</string>
     <string name="pod_exp_latest_episodes">Latest episodes</string>
@@ -1272,9 +1269,7 @@
     <string name="pod_exp_region_us">United States</string>
     <string name="pod_exp_rss_previewing">Detected RSS URL, previewing feed directly</string>
     <string name="pod_exp_search_apple">Search Apple Podcasts public directory</string>
-    <string name="pod_exp_search_label">Search show name</string>
     <string name="pod_exp_search_label_rss">Search show name or paste RSS URL</string>
-    <string name="pod_exp_title">Explore podcasts</string>
     <string name="pod_exp_title_add">Explore &amp; add podcasts</string>
     <string name="pod_player_back_to_episodes">Back to episodes</string>
     <string name="pod_player_fallback_album">Podcast</string>
@@ -1343,8 +1338,7 @@
     <string name="pod_pub_retry">Retry</string>
     <string name="pod_pub_saving">Saving…</string>
     <string name="pod_pub_show_count">%1$s · %2$d shows</string>
-    <string name="pod_pub_shows_personal">%1$d confirmed followed shows</string>
-    <string name="pod_pub_shows_server">%1$d confirmed shows on server</string>
+    <string name="pod_pub_shows_server">%1$d shows</string>
     <string name="pod_pub_unconfirmed">Unconfirmed</string>
     <string name="pod_qpol_list_failure_suffix">%1$s Please retry.</string>
     <string name="pod_qpol_sync_failed">Couldn\'t sync just now. Playback on this device is unaffected</string>
@@ -1364,10 +1358,7 @@
     <string name="pod_scr_episode_details">Episode details</string>
     <string name="pod_scr_episodes_count">%1$d episodes</string>
     <string name="pod_scr_episodes_fallback">Episodes</string>
-    <string name="pod_scr_explore">Explore</string>
     <string name="pod_scr_explore_and_add">Explore &amp; add</string>
-    <string name="pod_scr_explore_or_add">Explore or add shows</string>
-    <string name="pod_scr_explore_trending">Explore trending podcasts</string>
     <string name="pod_scr_favorite_desc">Favorited</string>
     <string name="pod_scr_filter_all">All</string>
     <string name="pod_scr_follow">Follow</string>
@@ -1391,7 +1382,7 @@
     <string name="pod_scr_pub_date">Published: %1$s</string>
     <string name="pod_scr_publisher_saved">Publisher assignment saved</string>
     <string name="pod_scr_refresh_episodes">Refresh episode list</string>
-    <string name="pod_scr_refresh_subscriptions">Refresh podcast subscriptions</string>
+    <string name="pod_scr_refresh_subscriptions">Reload shows</string>
     <string name="pod_scr_remove_from_queue">Remove from queue</string>
     <string name="pod_scr_save_to_server">Save to server</string>
     <string name="pod_scr_saved">Saved</string>

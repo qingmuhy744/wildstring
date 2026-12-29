@@ -1,6 +1,15 @@
 import { expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { audio, login, podcastCatalog, simulateClipboardFallback, test } from './helpers';
+import {
+  captureThemes,
+  grantRole,
+  section,
+  audio,
+  login,
+  podcastCatalog,
+  simulateClipboardFallback,
+  test,
+} from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Requires the isolated podcast fixture.');
 
@@ -492,4 +501,93 @@ test('多选读取失败可重试，缺少节点只提示配置，关闭后保�
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   await expect(box).toBeChecked();
+});
+
+test('资料编辑能改节目与筛选后的原稿段落，不显示管理任务入口', async ({ page }, info) => {
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const username = 'podcast-proofreader';
+  const password = 'trial-proofreader-password';
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { username, password, library_ids: [] },
+  });
+  await grantRole(page.request, 'podcast/family', (await created.json()).id, 'editor');
+  await page.request.post('/api/v1/auth/logout', { headers });
+  expect(
+    (await page.request.post('/api/v1/auth/login', { headers, data: { username, password } })).ok(),
+  ).toBeTruthy();
+  await page.reload();
+  await section(page, '播客');
+  await page.getByRole('button', { name: '播客库', exact: true }).click();
+  await expect(page.getByText('午后广播测试', { exact: true })).toBeVisible();
+  await captureThemes(page, page.locator('.podcasts-overview'), info, 'library-browse', {
+    viewport: true,
+  });
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.getByRole('button', { name: '午后广播测试的更多操作' }).click();
+  await expect(page.getByRole('menuitem', { name: '存储与下载设置…' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: '编辑节目资料' }).click();
+  const editor = page.getByRole('dialog', { name: '编辑节目资料' });
+  const note = '午后广播系列访谈';
+  await editor.getByLabel('节目简介').fill(note);
+  await captureThemes(page, editor, info, 'edit-show', { viewport: true });
+  const saved = page.waitForRequest(
+    (req) => req.method() === 'PUT' && req.url().endsWith('/radio-test/settings?library_id=family'),
+  );
+  await editor.getByRole('button', { name: '保存修改' }).click();
+  expect((await saved).postDataJSON()).toEqual({ description: note });
+  await expect(page.getByRole('button', { name: '午后广播测试的更多操作' })).toBeFocused();
+  await expect(page.locator('.podcast-meta-card')).toContainText(note);
+  await page.request.put('/api/v1/podcasts/radio-test/settings?library_id=family', {
+    headers,
+    data: { description: '' },
+  });
+  let correction: { text: string } | undefined;
+  await page.route('**/api/v1/podcasts/episodes/radio-6/transcript', (route) => {
+    const request = route.request();
+    if (request.method() === 'PATCH') correction = request.postDataJSON();
+    return route.fulfill({
+      json: {
+        episode_id: 'radio-6',
+        status: 'ready',
+        can_edit: true,
+        can_transcribe: false,
+        transcript: {
+          transcript_version: correction ? 8 : 7,
+          segments: [
+            { speaker: '主持人', start: 0, end: 1, text: '欢迎收听' },
+            { speaker: '嘉宾', start: 2, end: 4, text: correction?.text ?? '今天天气好' },
+          ],
+        },
+      },
+    });
+  });
+  await page
+    .locator('.podcast-episode-row')
+    .first()
+    .getByRole('button', { name: '逐字稿', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: /第 6 集/ });
+  await expect(dialog.getByRole('button', { name: '生成逐字稿' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: '查找', exact: true }).click();
+  await dialog.getByLabel('搜索逐字稿').fill('天气');
+  await dialog.getByRole('button', { name: '校对文字', exact: true }).click();
+  const open = dialog.getByRole('button', { name: '校对 0:02 的文字' });
+  await open.click();
+  const line = page.getByRole('dialog', { name: '校对 0:02 的文字' });
+  await expect(line.getByLabel('校对文字')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
+  await open.click();
+  await line.getByLabel('校对文字').fill('今天的天气很好');
+  await page.setViewportSize({ width: 900, height: 720 });
+  await captureThemes(page, line, info, 'correct-line', { viewport: true });
+  const bounds = (await line.boundingBox())!;
+  expect(Math.abs(bounds.y + bounds.height / 2 - 360)).toBeLessThan(1);
+  await line.getByRole('button', { name: '保存校对' }).click();
+  await expect(line).toHaveCount(0);
+  expect(correction).toEqual({ index: 1, transcript_version: 7, text: '今天的天气很好' });
+  await expect(dialog.getByText('今天的天气很好')).toBeVisible();
+  await expect(open).toBeFocused();
 });

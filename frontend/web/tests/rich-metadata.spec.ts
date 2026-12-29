@@ -531,7 +531,6 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
           require_confirmation: false,
         })),
         submissions: [],
-        podcasts: [],
       },
     }),
   );

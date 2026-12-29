@@ -14,14 +14,6 @@
     <string name="sharing_book_trash">Move to trash</string>
     <string name="sharing_book_trash_prompt">Remove “%1$s” for everyone in this library? You can restore it from the trash.</string>
     <string name="sharing_conflict">This song may be a duplicate. Check Notifications for updates.</string>
-    <string name="sharing_directory">Shared shows</string>
-    <string name="sharing_directory_empty">No shows have been shared yet.</string>
-    <string name="sharing_list">Share with directory</string>
-    <string name="sharing_unlist">Remove from directory</string>
-    <string name="sharing_unlist_notice">Remove this show from “%1$s”? Existing followers will keep access.</string>
-    <string name="sharing_show_review">Members of “%1$s” can discover this public show after approval. Following stays private.</string>
-    <string name="sharing_show_notice">Members of “%1$s” can discover this public show and choose to follow it.</string>
-    <string name="sharing_unlisted">Removed from directory</string>
     <string name="sharing_needs_resolution">Needs review for duplicates</string>
     <string name="sharing_returned">Returned</string>
     <string name="sharing_withdrawn">Withdrawn</string>
@@ -47,9 +39,8 @@
     <string name="sharing_previous">Previous page</string>
     <string name="sharing_next">Next page</string>
     <string name="sharing_page">Original page %1$d</string>
-    <string name="sharing_public_feed">I confirm this is a public feed without private credentials.</string>
     <string name="sharing_private_feed">This feed has private parameters. Use a public feed URL.</string>
-    <string name="sharing_already">This show is already shared or pending review. Refresh the directory.</string>
+    <string name="sharing_already">This show is awaiting approval. Check your notifications for updates.</string>
     <string name="sharing_no_preview">No episode is available to preview. Try again later.</string>
     <string name="sharing_gone">This submission was processed or access changed. Refresh Notifications.</string>
     <string name="content_display">Content visibility</string>

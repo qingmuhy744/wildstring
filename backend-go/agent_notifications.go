@@ -63,6 +63,8 @@ func notifyMusicJob(ctx context.Context, tx pgx.Tx, jobID, kind, status string) 
 	title := "扫描任务结束"
 	if kind == "import" {
 		title = "导入任务结束"
+	} else if kind == "reorganize" {
+		title = "文件重排任务结束"
 	}
 	rows, err := tx.Query(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,severity,trace_id,counts)
         SELECT replace(gen_random_uuid()::text,'-',''),id,$1,$2,$3,$4,$5,jsonb_build_object('total',1,'completed',$6::int)

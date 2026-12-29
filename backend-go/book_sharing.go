@@ -42,6 +42,7 @@ func (s *server) requireBookLibraryManager(r *http.Request, u user, library stri
 }
 
 type parsedUploadBook struct {
+	size     int
 	title    string
 	authors  []string
 	chapters []bookChapter
@@ -51,7 +52,7 @@ type parsedUploadBook struct {
 }
 
 func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedUploadBook, error) {
-	p := parsedUploadBook{authors: []string{}}
+	p := parsedUploadBook{size: len(data), authors: []string{}}
 	var err error
 	switch ext {
 	case ".epub":
@@ -186,10 +187,10 @@ func (s *server) publishSharedBook(ctx context.Context, tx pgx.Tx, sub mediaSubm
 func storeUploadedBook(ctx context.Context, tx pgx.Tx, id string, sub mediaSubmission, parsed parsedUploadBook) (string, error) {
 	if attachID, ok := sub.Data["attach_id"].(string); ok {
 		id = attachID
-		result, err := tx.Exec(ctx, `UPDATE books b SET path=$2,sha256=$3,chapters=$4,total_chars=$5,
+		result, err := tx.Exec(ctx, `UPDATE books b SET path=$2,ebook_bytes=$7,sha256=$3,chapters=$4,total_chars=$5,
 			reader_revision=gen_random_uuid()::text,metadata_version=metadata_version+1
 			WHERE id=$1 AND library_id=$6 AND path='' AND trashed_at IS NULL`,
-			id, sub.Path, parsed.digest, parsed.chapters, parsed.total, sub.LibraryID)
+			id, sub.Path, parsed.digest, parsed.chapters, parsed.total, sub.LibraryID, parsed.size)
 		if err != nil {
 			return "", err
 		}
@@ -197,8 +198,8 @@ func storeUploadedBook(ctx context.Context, tx pgx.Tx, id string, sub mediaSubmi
 			return "", failure(409, "book_ebook_already_attached")
 		}
 	} else {
-		if _, err := tx.Exec(ctx, `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,added_by)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, sub.LibraryID, sub.Title, sub.Data["authors"], sub.Path, parsed.digest, parsed.chapters, parsed.total, sub.SubmitterID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,added_by,ebook_bytes)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, sub.LibraryID, sub.Title, sub.Data["authors"], sub.Path, parsed.digest, parsed.chapters, parsed.total, sub.SubmitterID, parsed.size); err != nil {
 			return "", err
 		}
 	}

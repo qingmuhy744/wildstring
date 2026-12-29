@@ -291,6 +291,7 @@ func run() error {
 			fn(ctx)
 		}()
 	}
+	startWorker(s.backfillMediaSizes)
 	startWorker(s.runPodcastJobs)
 	startWorker(s.runPodcastRefresh)
 	startWorker(s.processPodcastCleanup)

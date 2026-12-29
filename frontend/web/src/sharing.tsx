@@ -73,7 +73,6 @@ export type Submission = {
 export type Sharing = {
   spaces: Space[];
   submissions: Submission[];
-  podcasts: { id: string; title: string; author: string; cover_url: string; followed: boolean }[];
 };
 
 export function useSharingResource<T>(path: string, update = 0) {

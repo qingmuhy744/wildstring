@@ -276,6 +276,8 @@ fun networkGson(): com.google.gson.Gson = com.google.gson.GsonBuilder().serializ
 data class BrowseGroup(val key: String, val offset: Int?, val count: Int)
 data class BrowseIndex(val kind: String, val total: Int, val groups: List<BrowseGroup>)
 
+data class PodcastLibrary(val id: String, val name: String, val role: LibraryRole)
+
 data class PodcastSummary(
     val id: String,
     val title: String,
@@ -295,10 +297,13 @@ data class PodcastSummary(
     val publisher: PodcastPublisher? = null,
     @SerializedName("publisher_version") val publisherVersion: Int = 1,
     val followed: Boolean = false,
-    @SerializedName("can_share") val canShare: Boolean = false,
+    val libraries: List<PodcastLibrary>? = null,
     @SerializedName("can_manage") val canManage: Boolean = false,
     @SerializedName("can_edit") val canEdit: Boolean = false,
-)
+) {
+    val managedLibrary get() = libraries?.find { it.role == LibraryRole.Manager }
+    val editableLibrary get() = managedLibrary ?: libraries?.find { it.role == LibraryRole.Editor }
+}
 
 data class MusicLibrarySource(val id: String, val root: String)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
@@ -391,11 +396,7 @@ data class PodcastDetail(
     val episodes: List<PodcastEpisode> = emptyList(),
 )
 
-data class PodcastCatalogPolicy(
-    @SerializedName("allow_user_subscriptions") val allowUserSubscriptions: Boolean = false,
-    @SerializedName("can_add") val canAdd: Boolean = false,
-    val version: Int = 1,
-)
+data class PodcastAddResult(val podcast: PodcastSummary?, val status: String?)
 
 data class PodcastSubscribeRequest(@SerializedName("feed_url") val feedUrl: String,
     @SerializedName("itunes_id") val itunesId: String? = null)
@@ -528,10 +529,6 @@ data class PodcastQueueConflictEnvelope(val detail: PodcastQueueConflictDetail =
 data class PodcastQueueConflictDetail(
     val code: String = "",
     val current: PodcastQueueSnapshot = PodcastQueueSnapshot(),
-)
-
-data class PodcastServerSettingsUpdate(
-    @SerializedName("slow_download") val slowDownload: Boolean,
 )
 
 data class PodcastDownloadTaskItem(

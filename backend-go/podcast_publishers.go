@@ -128,7 +128,12 @@ func (s *server) assignPodcastPublisher(w http.ResponseWriter, r *http.Request, 
 	if _, err := tx.Exec(ctx, "UPDATE podcast_shows SET publisher_id=$2,publisher_version=publisher_version+1 WHERE id=$1", show, identity); err != nil {
 		return err
 	}
-	if err = auditSharing(ctx, tx, u, "podcast", "family", "publisher", show, object{"before": previous, "after": identity}); err != nil {
+	var library string
+	if err = tx.QueryRow(ctx, `SELECT g.library_id FROM podcast_library_members g JOIN podcast_library_shows p USING(library_id)
+ WHERE p.show_id=$1 AND g.user_id=$2 AND g.role IN ('manager','editor') AND ($3='' OR g.library_id=$3) ORDER BY library_id LIMIT 1`, show, u.ID, r.URL.Query().Get("library_id")).Scan(&library); err != nil {
+		return err
+	}
+	if err = auditSharing(ctx, tx, u, "podcast", library, "publisher", show, object{"before": previous, "after": identity}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

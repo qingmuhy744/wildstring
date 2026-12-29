@@ -122,7 +122,7 @@ func (body workerResult) saveEpisode(ctx context.Context, tx pgx.Tx, job workerJ
 	}
 	count := len(speakers)
 	if len(body.Clusters) > 0 {
-		transcript, err := loadEpisodeVoices(ctx, tx, job.Episode, false, false)
+		transcript, err := loadEpisodeVoices(ctx, tx, job.Episode, "", false, false)
 		if err != nil {
 			return err
 		}
