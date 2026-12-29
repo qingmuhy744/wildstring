@@ -10,6 +10,8 @@
 
 `POST /api/v1/book-libraries` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, initial_member_id?, auto_pair?, external_metadata_mode?, ignore_patterns?}`，`PUT /api/v1/book-libraries/{library_id}` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, auto_pair?, external_metadata_mode?, ignore_patterns?, version}` 更新书库名称、自动配对、扫描来源与每条目录的 `watch_enabled` 自动监听开关（变更 `managed_root` 或 `storage_mode` 需走存储迁移并返回 409 `library_migration_required`）。后台监听循环按 `watch_enabled=1` 目录的文件快照变化自动增量扫描入库，未开启监听的目录仅在手动扫描时纳入。来源可以留空，默认开启自动配对。省略托管目录时使用服务端运行目录下的 `books/<library_id>`。自定义绝对目录须可写且为空，来源须为现存绝对目录。书库与音乐库的托管目录、扫描来源、已保留的迁移目录，以及运行数据、播客和 Web 目录按[共享存储边界](storage-and-podcast-resources.md)校验。硬链接预检和现有库的显式模式迁移使用共享存储契约。
 
+Web 本地书库详情在进入和恢复可见时读取有权查看的任务。扫描或迁移任务在提交、排队和执行期间自动刷新进度，切到后台时暂停，任务完成后停止。
+
 Web 书库配置编辑固定开窗版本。遇版本冲突或响应丢失时重新读取配置并保留草稿。读取结果用于显示名称、自动配对、侧车、忽略规则与来源监听差异。所有者确认后按最新版本覆盖保存，也可以明确放弃草稿后载入最新配置。读取失败时可重新检查，目标已删除时返回列表。
 
 新书库由创建者担任库管理员。传入 `initial_member_id` 时，指定账号是唯一初始成员和库管理员。只有所有者可以建库、删库、配置存储、设置上传确认和增删成员。成员列表与角色使用 `/api/v1/sharing/book/{library_id}/members`，更改或撤销指定账号的角色使用其 `/{user_id}` 子路径。库管理员只可在已有的只读成员和可添加成员间切换角色。`PUT /api/v1/sharing/book/{library_id}/settings` 接收 `{"require_confirmation":true|false}`，仅本地独立副本库可开启。

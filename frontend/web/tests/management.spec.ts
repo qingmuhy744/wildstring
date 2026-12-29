@@ -375,3 +375,171 @@ test('服务器名称的页面覆盖可以保存并恢复环境配置', async ({
     'default',
   );
 });
+
+async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+test('管理页空闲停查，恢复可见和启动任务后读取进度，完成后停查', async ({ page }) => {
+  await login(page);
+  await page.clock.install();
+  const reads = { overview: 0, jobs: 0, intake: 0, downloads: 0 };
+  let active = false;
+  let denied = false;
+  let downloads = 0;
+  const job = { id: 'test-scan', kind: 'scan', status: 'queued', finished_at: null };
+  await page.route('**/api/v1/manage/overview', async (route) => {
+    reads.overview++;
+    if (denied) return route.fulfill({ status: 403, json: { detail: 'permission_required' } });
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), active_job: active ? job.id : null },
+    });
+  });
+  await page.route('**/api/v1/manage/intake/items?*', (route) => {
+    reads.intake++;
+    return route.continue();
+  });
+  await page.route('**/api/v1/manage/jobs**', (route) => {
+    if (route.request().method() === 'POST') return route.fulfill({ status: 202, json: job });
+    reads.jobs++;
+    return route.fulfill({ json: { total: 1, items: [job], limit: 10, offset: 0 } });
+  });
+  await page.route('**/api/v1/podcasts/downloads/queue', (route) => {
+    reads.downloads++;
+    return route.fulfill({ json: { total_pending: downloads, failed_count: 0 } });
+  });
+  await manageTab(page, '导入与整理');
+  await expect.poll(() => reads.intake).toBeGreaterThan(0);
+  await captureExperience(page, 'poll-intake');
+  const idle = { ...reads };
+  await page.clock.fastForward(13000);
+  await setHidden(page, true);
+  await page.clock.fastForward(13000);
+  expect(reads).toEqual(idle);
+  active = true;
+  await setHidden(page, false);
+  await expect.poll(() => reads.overview).toBe(idle.overview + 1);
+  await manageTab(page, '概览');
+  const scan = page.getByRole('button', { name: '扫描曲库', exact: true });
+  await expect(scan).toBeDisabled();
+  await scan.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'poll-overview');
+  active = false;
+  await page.clock.fastForward(2100);
+  await expect(scan).toBeEnabled();
+  await scan.click();
+  const status = page.locator('.management-job .job-status');
+  await expect(status).toHaveText('排队中');
+  job.status = 'running';
+  await page.clock.fastForward(2100);
+  await expect(status).toHaveText('执行中');
+  await status.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'poll-jobs');
+  await setHidden(page, true);
+  const running = { ...reads };
+  await page.clock.fastForward(13000);
+  expect(reads).toEqual(running);
+  job.status = 'completed';
+  await setHidden(page, false);
+  await expect(status).toHaveText('已完成');
+  const done = { ...reads };
+  await page.clock.fastForward(13000);
+  await manageTab(page, '全服节目');
+  expect(reads).toEqual(done);
+  downloads = 1;
+  await page.clock.fastForward(13000);
+  await expect(page.getByRole('button', { name: '下载管理 (1)' })).toBeVisible();
+  await captureExperience(page, 'poll-podcasts');
+  await manageTab(page, '概览');
+  await expect(scan).toBeEnabled();
+  downloads = 0;
+  await page.clock.fastForward(5100);
+  await expect.poll(() => reads.downloads).toBe(done.downloads + 2);
+  await page.clock.fastForward(13000);
+  await manageTab(page, '全服节目');
+  await expect(page.getByRole('button', { name: '下载管理', exact: true })).toBeVisible();
+  expect(reads.downloads).toBe(done.downloads + 2);
+
+  active = true;
+  await manageTab(page, '概览');
+  await expect(scan).toBeDisabled();
+  denied = true;
+  await page.clock.fastForward(2100);
+  const alert = page.locator('.management').getByRole('alert');
+  await expect(alert).toContainText('没有操作权限');
+  await expect(alert.getByRole('button')).toHaveCount(0);
+  await expect(scan).toHaveCount(0);
+  const restricted = reads.overview;
+  await page.clock.fastForward(4100);
+  await manageTab(page, '任务记录');
+  expect(reads.overview).toBe(restricted);
+});
+
+test('书库迁移提交期间更新进度，隐藏和完成后均不轮询', async ({ page }) => {
+  await login(page);
+  const name = '迁移测试 ' + crypto.randomUUID();
+  const library = await page.request.post('/api/v1/book-libraries', { headers, data: { name } });
+  expect(library.status()).toBe(201);
+  const { id, managed_root } = await library.json();
+  const reads = { migrations: 0, scans: 0 };
+  const migration = {
+    id: 'test',
+    status: 'running',
+    target_root: managed_root,
+    copied_bytes: 30,
+    total_bytes: 100,
+    relinked_files: 0,
+    reclaimed_bytes: 0,
+    kept_standalone_files: 0,
+    sidecars_written: 0,
+  };
+  await page.clock.install();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  let started = false;
+  await page.route(`**/api/v1/book-libraries/${id}/migrations`, async (route) => {
+    if (route.request().method() === 'POST') {
+      started = true;
+      await pending;
+      migration.status = 'completed';
+      return route.fulfill({ status: 202, json: migration });
+    }
+    reads.migrations++;
+    return route.fulfill({ json: { items: started ? [migration] : [] } });
+  });
+  await page.route(`**/api/v1/book-libraries/${id}/scans`, (route) => {
+    reads.scans++;
+    return route.continue();
+  });
+  await manageTab(page, '书库与存储');
+  const panel = page.getByRole('region', { name: '书库与存储配置' });
+  await panel.getByRole('button', { name, exact: true }).click();
+  await expect.poll(() => reads).toEqual({ migrations: 1, scans: 1 });
+  await page.clock.fastForward(5100);
+  await panel.getByLabel('目标存储模式').selectOption('hardlink');
+  const progress = panel.locator('.library-migration-status');
+  try {
+    await panel.getByRole('button', { name: '迁移书库存储' }).click();
+    await expect.poll(() => started).toBe(true);
+    await page.clock.fastForward(2600);
+    await expect(progress).toContainText('迁移中');
+    await setHidden(page, true);
+    await page.clock.fastForward(5100);
+    expect(reads).toEqual({ migrations: 2, scans: 1 });
+  } finally {
+    release();
+  }
+  await setHidden(page, false);
+  await expect(progress).toContainText('已完成');
+  await progress.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'poll-migration');
+  const done = { ...reads };
+  await page.clock.fastForward(5100);
+  await panel.getByRole('button', { name: '返回库列表' }).click();
+  expect(reads).toEqual(done);
+});

@@ -33,11 +33,15 @@ type Items = { items: Item[]; total: number; limit: number; offset: number };
 
 export function IntakePanel({
   showSettings = true,
+  polling = true,
+  revision,
   libraryId,
   onTotalChange,
   onOpenSettings,
 }: {
   showSettings?: boolean;
+  polling?: boolean;
+  revision?: number;
   libraryId?: string;
   onTotalChange?: (total: number) => void;
   onOpenSettings?: () => void;
@@ -100,13 +104,13 @@ export function IntakePanel({
         reading = false;
       }
     }
-    void refresh();
-    const timer = visibleInterval(() => void refresh(), 2000);
+    if (!document.hidden) void refresh();
+    const timer = visibleInterval(() => void refresh(), polling ? 2000 : null);
     return () => {
       controller.abort();
       timer?.();
     };
-  }, [offset, tick, onTotalChange, libraryId]);
+  }, [offset, tick, onTotalChange, libraryId, polling, revision]);
   function edit(item: Item) {
     const data = { ...item.metadata, ...item.overrides };
     setEditing(item);

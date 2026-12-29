@@ -1,12 +1,19 @@
 import { expect, type Page } from '@playwright/test';
 import type { ReviewTrack } from '../src/metadata-review';
-import { login, section, test } from './helpers';
+import { captureExperience, login, section, test } from './helpers';
 
 async function fixture(
   page: Page,
-  options: { large?: boolean; multiple?: boolean; fromReview?: boolean; mixed?: boolean } = {},
+  options: {
+    large?: boolean;
+    multiple?: boolean;
+    paged?: boolean;
+    fromReview?: boolean;
+    mixed?: boolean;
+  } = {},
 ) {
   const versions = [1, 1];
+  const pages: { limit: number; offset: number }[] = [];
   const applied = new Set<string>();
   let coverLoaded: (() => void) | undefined;
   const submissions: Record<string, unknown>[] = [];
@@ -151,12 +158,25 @@ async function fixture(
         ],
       });
     }
+    const params = new URL(route.request().url()).searchParams;
+    const limit = Number(params.get('limit'));
+    const offset = Number(params.get('offset'));
+    pages.push({ limit, offset });
+    if (options.paged) {
+      const unchanged = Array.from({ length: 100 }, (_, i) => ({
+        ...items[0],
+        id: `old-${i}`,
+        title: `旧曲 ${i}`,
+        suggestions: [{ ...items[0].suggestions[0], fields: items[0].current, cover_url: null }],
+      }));
+      items.unshift(...unchanged);
+    }
     return route.fulfill({
       json: {
-        items,
+        items: items.slice(offset, offset + limit),
         total: items.length,
-        limit: 500,
-        offset: 0,
+        limit,
+        offset,
         album_id: 'review-album',
         provider_names: { musicbrainz: 'MusicBrainz', lastfm: 'Last.fm' },
       },
@@ -188,6 +208,7 @@ async function fixture(
   await expect(dialog.getByRole('heading', { name: '摇滚测试 1', exact: true })).toBeVisible();
   return {
     dialog,
+    pages,
     submissions,
     rejections,
     failRejectNext: () => {
@@ -425,4 +446,43 @@ test('仅封面变化也优先定位，快速切换与全部歌曲共用当前�
   await unchanged.click();
   await expect(dialog.getByRole('button', { name: '拒绝这条无变化的建议' })).toBeVisible();
   await expect(dialog.getByRole('table')).toHaveCount(0);
+});
+
+test('跨页定位首个有效候选，返回时保留歌曲、来源与选择，提交仅包含本页', async ({ page }) => {
+  const { dialog, pages, submissions } = await fixture(page, { paged: true, multiple: true });
+  await expect(dialog.getByText('第 101 首 / 共 102 首')).toBeVisible();
+  await expect(dialog.getByText('本页 2 首待核对')).toBeVisible();
+  await captureExperience(page, 'review-paged');
+  expect(pages).toEqual([
+    { limit: 100, offset: 0 },
+    { limit: 100, offset: 100 },
+  ]);
+  const second = dialog.getByRole('button', { name: /摇滚测试 2.*个字段/ });
+  await second.click();
+  await dialog.getByLabel('候选来源').selectOption('alternate-1');
+  await dialog.getByRole('checkbox', { name: '采用 专辑', exact: true }).uncheck();
+  await dialog.getByRole('checkbox', { name: '选择 摇滚测试 1' }).uncheck();
+  await dialog.getByRole('button', { name: '上一页' }).click();
+  await expect(dialog.getByText('本页没有其他可核对的资料。')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '接受选中项' })).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: '全部歌曲' }).check();
+  await expect(dialog.getByRole('heading', { name: '旧曲 0' })).toBeVisible();
+  await captureExperience(page, 'review-whole-page');
+  await page.route('**/api/v1/agent/metadata-review?*', (route) => route.abort('failed'), {
+    times: 1,
+  });
+  await dialog.getByRole('button', { name: '下一页' }).click();
+  await dialog.getByRole('alert').getByRole('button', { name: '重新读取候选' }).click();
+  await expect(second).toHaveAttribute('aria-current', 'true');
+  await expect(dialog.getByLabel('候选来源')).toHaveValue('alternate-1');
+  await expect(dialog.getByRole('checkbox', { name: '采用 专辑', exact: true })).not.toBeChecked();
+  await dialog.getByRole('button', { name: '接受选中项' }).click();
+  await expect.poll(() => submissions.length).toBe(1);
+  expect(submissions[0].items).toEqual([
+    expect.objectContaining({
+      track_id: 'review-1',
+      suggestion_id: 'alternate-1',
+      fields: ['release_date'],
+    }),
+  ]);
 });

@@ -75,13 +75,16 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
     await pendingImport;
     return route.fulfill({ status: 202, json: { id: 'scoped-import', status: 'queued' } });
   });
-  await page.route('**/api/v1/manage/jobs/scoped-import', (route) =>
-    route.fulfill({
+  let reads = 0;
+  let status = 'running';
+  await page.route('**/api/v1/manage/jobs/scoped-import', (route) => {
+    reads++;
+    return route.fulfill({
       json: {
         id: 'scoped-import',
         kind: 'import',
         full: false,
-        status: 'running',
+        status,
         created_at: '2026-01-01T00:00:00Z',
         started_at: '2026-01-01T00:00:00Z',
         finished_at: null,
@@ -89,8 +92,8 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
         import: null,
         scan: null,
       },
-    }),
-  );
+    });
+  });
   await login(page);
   await manageTab(page, '导入与整理');
   await expect(page.locator('.music-library-switcher-management')).toBeVisible();
@@ -138,6 +141,7 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
   acceptImport();
   await expect(workspace.getByRole('status')).toHaveText('已提交导入任务。');
   expect(imports).toEqual(Array(2).fill({ source_id: 'source-b', path: '新发行' }));
+  await page.clock.install();
   await workspace.getByRole('button', { name: '查看进度', exact: true }).click();
   const progress = page.getByRole('region', { name: '导入进度', exact: true });
   await expect(progress.locator('details[data-job-id="scoped-import"]')).toHaveAttribute(
@@ -145,6 +149,22 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
     '',
   );
   await expect(progress.locator('.job-status')).toHaveText('执行中');
+  const visibility = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await page.clock.fastForward(2100);
+  await expect.poll(() => reads).toBe(2);
+  await visibility(true);
+  await page.clock.fastForward(4100);
+  expect(reads).toBe(2);
+  status = 'completed';
+  await visibility(false);
+  await expect(progress.locator('.job-status')).toHaveText('已完成');
+  await page.clock.fastForward(4100);
+  await manageTab(page, '概览');
+  expect(reads).toBe(3);
   expect(errors).toEqual([]);
 });
 
