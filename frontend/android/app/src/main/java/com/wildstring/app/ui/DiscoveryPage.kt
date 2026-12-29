@@ -63,7 +63,9 @@ internal fun DiscoveryPage(
     val spaces = state.sharing.data?.spaces
     val music = state.hasHomeMusic
     val musicError = state.error.takeIf { !state.librariesSupported || state.libraries.any { it.displayed } }
-    val track = state.homeTrack(vm.position.value)
+    val position = vm.position.collectAsStateWithLifecycle()
+    // Progress ticks should only update the page when the resumable track changes.
+    val track = remember(state, position) { derivedStateOf { state.homeTrack(position.value) } }.value
     val episode = home?.resumeEpisode
     val book = home?.resumeBook
     val resumeCount = listOfNotNull(track, episode, book).size
